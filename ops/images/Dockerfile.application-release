@@ -143,6 +143,7 @@ FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
 USER 0:0
 RUN rm -rf /usr/share/nginx/html/*
 COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
+COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 ARG VITE_ROCKDEV_MERGIN_URL
