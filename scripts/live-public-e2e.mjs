@@ -376,6 +376,23 @@ async function run(role,mobile){
       }else if(admin!==0)throw Error('Contributor received Administration');
       return {propose,admin};
     });
+    if(role==='viewer')await step('retired-route-rejection',async()=>{
+      const result=await page.evaluate(async()=>{
+        const read=await fetch('/api/v7/rockdev/offline/workspace',{credentials:'same-origin',cache:'no-store'});
+        const mutation=await fetch('/api/v7/rockdev/offline/batches',{method:'POST',credentials:'same-origin',
+          headers:{'content-type':'application/json'},body:'{}'});
+        return {read:{status:read.status,body:await read.json()},
+          mutation:{status:mutation.status,body:await mutation.json()}};
+      });
+      await writeFile(join(evidence,'retired-route.json'),JSON.stringify(result,null,2)+'\n',{mode:0o600});
+      expectedDenials.push({method:'GET',url:`${origin}/api/v7/rockdev/offline/workspace`,status:result.read.status},
+        {method:'POST',url:`${origin}/api/v7/rockdev/offline/batches`,status:410});
+      if(![410,426].includes(result.read.status)||result.read.body?.minimumWorkspaceVersion!==11||
+        !['protocol_retired','upgrade_required'].includes(result.read.body?.error)||
+        result.mutation.status!==410||result.mutation.body?.error!=='protocol_retired')
+        throw Error('Retired workspace routes accepted an old client');
+      return result;
+    });
     if(mobile)await step('mobile-layout',async()=>{
       const layout=await page.evaluate(()=>({width:innerWidth,
         documentWidth:document.documentElement.scrollWidth,mapVisible:!!document.querySelector('.maplibregl-canvas')}));
