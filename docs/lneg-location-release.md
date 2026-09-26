@@ -1,6 +1,6 @@
 # Location-matched LNEG raster release
 
-The `/v5/rockdev/geology/*` routes use LNEG OGC lithology to select 1:50k, 1:200k, or 1:1M at every point and tile pixel. A raster release is inactive until its originals, printed legends, and map tiles have been retained and checked. The UI reports missing local pixels transparently; it never substitutes a coarser map.
+The `/v5/rockdev/geology/context` route uses live LNEG OGC lithology for point units. Raster tiles and viewport legends use the activated, retained LNEG map release, whose map footprints were audited against the matching OGC lithology collection at import. Tiles display the finest retained map pixels first and use a coarser retained map where the finer raster has no pixels. A raster release is inactive until its originals, printed legends, and map tiles have been retained and checked. Gaps without retained pixels stay transparent. The raster is an official map display, not a live per-pixel OGC lithology query.
 
 ## Source intake
 
@@ -27,6 +27,6 @@ On the live stack, stage only absent SHA-256 artifacts and the reviewed manifest
 
 ## Staging checks
 
-For locations in each scale, at polygon boundaries, sheet seams, islands, and local raster gaps, compare `/v5/rockdev/geology/context` with composite tile pixels and `/v5/rockdev/geology/legends`. Verify all matching maps appear at seams, missing pixels stay transparent, and an OGC failure surfaces as an error. Verify visible rendering and persisted browser state through the public live stack in Chromium and Firefox. Monitor OGC failures and context-to-raster scale mismatches after client cutover.
+For locations in each scale, at polygon boundaries, sheet seams, islands, and local raster gaps, compare `/v5/rockdev/geology/context` with composite tile pixels and `/v5/rockdev/geology/legends`. Verify all displayed maps appear at seams, gaps without retained pixels stay transparent, and an OGC context failure surfaces as an error without blocking retained raster display. Verify visible rendering and persisted browser state through the public live stack in Chromium and Firefox. Monitor OGC failures and context-to-raster scale differences after client cutover.
 
 An active release must not be published until the complete matching official footprint inventory, source rights, hashes, and pixel samples have passed these checks. The codebase has no LNEG source maps checked into Git; this gate depends on the retained data volume.

@@ -44,7 +44,7 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
   input.server.get('/v5/rockdev/geology/tiles/:revision/:z/:x/:y.png',async(request,reply)=>safe(request,reply,async()=>{
     const p=z.object({revision:z.string().regex(/^[0-9]{1,18}$/u),z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).strict().parse(request.params);
     const bytes=await service.lneg.tile(p.revision,p.z,p.x,p.y);
-    return reply.header('cache-control','private, max-age=300').type('image/png').send(bytes);
+    return reply.header('cache-control','private, max-age=86400, immutable').type('image/png').send(bytes);
   }));
   for(const values of [false,true])input.server.get(`/v4/rockdev/map-layer-tiles/:layerId/:revision/:z/:x/:y${values?'.values':''}.png`,
     async(request,reply)=>safe(request,reply,async()=>{

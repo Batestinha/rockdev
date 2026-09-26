@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {z} from 'zod';
-import {PublishedRasterReader,publishedTileBounds,compositeLnegPixels} from '@topomare/rockdev-map-delivery';
+import {PublishedRasterReader,publishedTileBounds} from '@topomare/rockdev-map-delivery';
 import {DiscoveryArtifactSchema,geologyContains,LnegBoundsSchema,LnegContextRequestSchema,LnegContextResponseSchema,
   LnegLegendsRequestSchema,LnegLegendsResponseSchema,LnegLocalMapSchema,LnegMapSummarySchema,LnegRasterReleaseSchema,
   LnegScaleSchema,
@@ -122,9 +122,9 @@ export class LnegLocationService {
     return MapLayerDescriptorSchema.parse({id:LNEG_LAYER_ID,title:'LNEG · Cartas geológicas',kind:'GEOLOGY',modality:null,
       revision:current?.revision??'0',availability:current?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,
       tiles:`/api/v5/rockdev/geology/tiles/${current?.revision??'0'}/{z}/{x}/{y}.png`,legend:[],sources:[],cells:[],
-      sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'LIVE',
+      sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG — Carta Geológica de Portugal',attribution:'LNEG — Laboratório Nacional de Energia e Geologia, I.P.',
-        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Raster scale follows the finest LNEG OGC lithology at each location. Printed legends belong to the matching retained map.'}});
+        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Raster pixels come from the retained, OGC-audited LNEG map release. The finest available retained raster is displayed first. Point lithology is queried from the live LNEG OGC API.'}});
   }
   private async mapRows(revision:string,bounds?:z.infer<typeof LnegBoundsSchema>){
     const args:unknown[]=[revision];let clause='';
@@ -162,38 +162,15 @@ export class LnegLocationService {
     if(!found)discoveryFail('lneg_artifact_missing','Artifact is not part of this printed map');
     const artifact=DiscoveryArtifactSchema.parse(found);return {artifact,stream:createReadStream(await this.store.path(artifact))};
   }
-  private async coverage(bounds:z.infer<typeof LnegBoundsSchema>){
-    const scales=[50000,200000,1000000] as const;
-    const values=await Promise.all(scales.map(scale=>lnegCoverage.forBounds(bounds,scale)));
-    return {observedAt:values[0]!.observedAt,byScale:new Map(scales.map((scale,i)=>[scale,values[i]!.features]))};
-  }
   async legends(raw:unknown){
     const input=LnegLegendsRequestSchema.parse(raw),current=await this.current(),{page,zoom,...bounds}=input;
     if(!current)return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
       observedAt:new Date().toISOString(),page,pageSize:20,total:0,maps:[]});
     const rows=await this.mapRows(current.revision,bounds);
     if(rows.length>500)discoveryFail('lneg_map_budget','Too many retained maps in this view');
-    let ids:Set<string>,observedAt:string;
-    if(zoom!==undefined){({ids,observedAt}=await this.usedMapIds(current.revision,bounds,zoom));}
-    else{
-    const coverage=await this.coverage(bounds);observedAt=coverage.observedAt;
-    const geometries=[50000,200000,1000000].map(scale=>coverage.byScale.get(scale as LnegScale)!.map(f=>f.geometry));
-    const result=await this.db.query<{id:string}>(`WITH source AS (
-      SELECT scale,ST_UnaryUnion(ST_Collect(ST_Multi(ST_GeomFromGeoJSON(value::text)))) geom
-      FROM (SELECT 50000 scale,value FROM jsonb_array_elements($1::jsonb)
-        UNION ALL SELECT 200000,value FROM jsonb_array_elements($2::jsonb)
-        UNION ALL SELECT 1000000,value FROM jsonb_array_elements($3::jsonb)) features GROUP BY scale
-    ), selected AS (
-      SELECT scale,CASE WHEN scale=50000 THEN geom ELSE ST_Difference(geom,
-        coalesce((SELECT ST_UnaryUnion(ST_Collect(f.geom)) FROM source f WHERE f.scale<source.scale),
-          ST_GeomFromText('POLYGON EMPTY',4326))) END geom FROM source
-    ) SELECT m.id FROM rockdev.lneg_raster_maps m JOIN rockdev.lneg_raster_releases r ON r.id=m.release_id
-      JOIN selected s ON s.scale=m.scale_denominator
-      WHERE r.revision=$4 AND m.footprint && ST_MakeEnvelope($5,$6,$7,$8,4326)
-        AND ST_Area(ST_Intersection(m.footprint,ST_Intersection(s.geom,ST_MakeEnvelope($5,$6,$7,$8,4326))))>0
-      ORDER BY m.scale_denominator,m.id`,[...geometries.map(value=>JSON.stringify(value)),current.revision,
-        bounds.west,bounds.south,bounds.east,bounds.north]);
-    ids=new Set(result.rows.map(r=>r.id));}
+    const {ids,observedAt}=zoom===undefined?
+      {ids:new Set(rows.map(row=>row.id)),observedAt:new Date().toISOString()}:
+      await this.usedMapIds(current.revision,bounds,zoom);
     const matches=rows.filter(row=>ids.has(row.id)).map(summary);
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
       observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
@@ -221,20 +198,40 @@ export class LnegLocationService {
     const toY=(lat:number)=>Math.max(0,Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)));
     const west=toX(bounds.west),east=toX(bounds.east),north=toY(bounds.north),south=toY(bounds.south);
     if((east-west+1)*(south-north+1)>64)discoveryFail('lneg_view_budget','Zoom in to list all displayed geological maps');
-    const ids=new Set<string>();let observedAt=new Date().toISOString();
+    const ids=new Set<string>(),observedAt=new Date().toISOString();
     for(let y=north;y<=south;y++)for(let x=west;x<=east;x++){
       const result=await this.composite(revision,zoom,x,y,bounds);
-      observedAt=result.observedAt;
       for(const id of result.usedMapIds)ids.add(id);
     }
     return {ids,observedAt};
   }
   private async composite(revision:string,z:number,x:number,y:number,usageBounds?:z.infer<typeof LnegBoundsSchema>){
     const [west,south,east,north]=publishedTileBounds(z,x,y),bounds={west,south,east,north};
-    const coverage=await this.coverage(bounds),rows=await this.mapRows(revision,bounds);
-    const maps=await Promise.all(rows.map(async row=>({id:row.id,scale:row.scale_denominator,footprint:row.footprint,
-      pixels:await this.reader.artifactPixels(row.tiles.artifact,z,x,y)??null})));
-    const features=[...coverage.byScale.values()].flat();
-    return {...compositeLnegPixels(z,x,y,features,maps,usageBounds),observedAt:coverage.observedAt};
+    const rows=(await this.db.query<Pick<MapRow,'id'|'scale_denominator'|'tiles'>>(`
+      SELECT m.id,m.scale_denominator,m.tiles FROM rockdev.lneg_raster_maps m
+      JOIN rockdev.lneg_raster_releases r ON r.id=m.release_id
+      WHERE r.revision=$1 AND m.footprint && ST_MakeEnvelope($2,$3,$4,$5,4326)
+        AND ST_Intersects(m.footprint,ST_MakeEnvelope($2,$3,$4,$5,4326))
+      ORDER BY m.scale_denominator,m.id LIMIT 129`,[revision,west,south,east,north])).rows;
+    if(rows.length>128)discoveryFail('lneg_tile_budget','Too many retained maps intersect this tile');
+    const result=Buffer.alloc(256*256*4),usedMapIds=new Set<string>();
+    const visible=(offset:number)=>{
+      if(!usageBounds)return true;
+      const pixel=offset/4,px=pixel%256,py=Math.floor(pixel/256);
+      const lon=west+(px+0.5)/256*(east-west);
+      const mercY=Math.PI*(1-2*(y+(py+0.5)/256)/2**z);
+      const lat=Math.atan(Math.sinh(mercY))*180/Math.PI;
+      return lon>=usageBounds.west&&lon<=usageBounds.east&&lat>=usageBounds.south&&lat<=usageBounds.north;
+    };
+    for(const row of rows){
+      const pixels=await this.reader.artifactPixels(row.tiles.artifact,z,x,y);
+      if(!pixels)continue;
+      for(let offset=0;offset<result.length;offset+=4){
+        if(result[offset+3]!==0||pixels[offset+3]===0)continue;
+        pixels.copy(result,offset,offset,offset+4);
+        if(!usedMapIds.has(row.id)&&visible(offset))usedMapIds.add(row.id);
+      }
+    }
+    return {pixels:result,usedMapIds:[...usedMapIds]};
   }
 }
