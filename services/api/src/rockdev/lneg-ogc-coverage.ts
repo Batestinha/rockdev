@@ -8,6 +8,11 @@ const COLLECTIONS=[
   {scale:1000000,collectionId:'cgp1m-prt-lneg-en-1m-lithology'},
 ] as const;
 export type LnegScale=typeof COLLECTIONS[number]['scale'];
+export function lnegCollectionId(scale:LnegScale){
+  const collection=COLLECTIONS.find(item=>item.scale===scale);
+  if(!collection)throw Error('Unsupported LNEG scale');
+  return collection.collectionId;
+}
 export interface CoverageFeature {unit:LnegUnit;geometry:z.infer<typeof RockdevGeoJsonAreaSchema>;bounds:[number,number,number,number]}
 export interface Coverage {observedAt:string;features:CoverageFeature[]}
 const Feature=z.object({type:z.literal('Feature'),id:z.union([z.string(),z.number()]),

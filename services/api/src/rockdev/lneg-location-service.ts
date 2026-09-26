@@ -1,5 +1,6 @@
 import {createReadStream} from 'node:fs';
 import {readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {z} from 'zod';
 import {PublishedRasterReader,publishedTileBounds,compositeLnegPixels} from '@topomare/rockdev-map-delivery';
@@ -10,35 +11,19 @@ import {DiscoveryArtifactSchema,geologyContains,LnegBoundsSchema,LnegContextRequ
 import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction} from './discovery-support.js';
-import {lnegCoverage,type LnegScale} from './lneg-ogc-coverage.js';
+import {lnegCoverage,lnegCollectionId,type LnegScale} from './lneg-ogc-coverage.js';
 
 interface MapRow {id:string;scale_denominator:LnegScale;metadata:Omit<LnegLocalMap,'footprint'|'originals'|'printedLegends'|'tiles'>;
   footprint:LnegLocalMap['footprint'];originals:LnegLocalMap['originals'];printed_legends:LnegLocalMap['printedLegends'];tiles:LnegLocalMap['tiles'];revision:string}
 const LNEG_LAYER_ID='lneg-geological-sheets';
 const noReleaseTile=sharp({create:{width:256,height:256,channels:4,
   background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
-const boundsOf=(geometry:LnegLocalMap['footprint'])=>{
-  let west=Infinity,south=Infinity,east=-Infinity,north=-Infinity;
-  for(const polygon of geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates)
-    for(const ring of polygon)for(const [x,y] of ring){west=Math.min(west,x);south=Math.min(south,y);east=Math.max(east,x);north=Math.max(north,y);}
-  return {west,south,east,north};
-};
-/** LNEG's bbox endpoint can return an empty page for a tight sheet envelope.
- * Query the same stable grid used by the retained coverage audit, then test
- * actual polygon overlap in PostGIS. */
-export function lnegAuditWindows(geometry:LnegLocalMap['footprint'],scale:LnegScale){
-  const bounds=boundsOf(geometry),width=scale===50000?0.25:scale===200000?1:2;
-  const windows:{west:number;south:number;east:number;north:number}[]=[];
-  for(let south=Math.floor(bounds.south/width)*width;south<bounds.north;south+=width)
-    for(let west=Math.floor(bounds.west/width)*width;west<bounds.east;west+=width)
-      windows.push({west,south,east:west+width,north:south+width});
-  if(windows.length>128)discoveryFail('lneg_coverage_window_budget','LNEG map spans too many audit windows');
-  return windows;
-}
-export async function importCoverageWindow(window:ReturnType<typeof lnegAuditWindows>[number],scale:LnegScale,
+/** Validate the audit's exact matching feature through the live item endpoint.
+ * A dense bbox may take many pages even when the audited feature is on page one. */
+export async function importAuditedFeature(scale:LnegScale,id:string,
   delay:(ms:number)=>Promise<unknown>=(ms)=>new Promise(resolve=>setTimeout(resolve,ms))){
   for(let attempt=0;attempt<3;attempt++){
-    try{return await lnegCoverage.forBounds(window,scale);}
+    try{return await lnegCoverage.outline(lnegCollectionId(scale),id);}
     catch(error){
       const message=error instanceof Error?error.message:'';
       const transient=error instanceof Error&&
@@ -62,8 +47,10 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
   await store.verify(packet.coverageAudit);
   if(packet.coverageAudit.byteSize>16*1024**2)discoveryFail('lneg_coverage_audit_budget','LNEG coverage audit exceeds 16 MiB');
   const audit=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.lneg-coverage-audit.v1'),
-    observedAt:z.string().datetime({offset:true}),maps:z.array(z.object({id:z.string(),scale:LnegScaleSchema,
-      matched:z.boolean(),featureCount:z.number().int().nonnegative()}).passthrough()).max(500),
+  observedAt:z.string().datetime({offset:true}),maps:z.array(z.object({id:z.string(),scale:LnegScaleSchema,
+      matched:z.boolean(),featureCount:z.number().int().nonnegative(),
+      featureIdsSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+      sampleFeatureIds:z.array(z.string().min(1).max(200)).max(10)}).passthrough()).max(500),
     deferred:z.array(z.object({id:z.string(),matched:z.boolean()}).passthrough()).max(500)}).passthrough()
     .parse(JSON.parse(await readFile(await store.path(packet.coverageAudit),'utf8')));
   if(audit.observedAt!==packet.coverageObservedAt||audit.deferred.some(item=>item.matched)||
@@ -84,19 +71,17 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
     for(const legend of map.printedLegends)await store.verify(legend);
     await store.verify(map.tiles.artifact);
     await reader.verifyRasterArchive(map.tiles.artifact,map.tiles.minimumZoom,map.tiles.maximumZoom);
-    // Every published footprint must have polygon area in the matching OGC collection.
-    let matched=false;
-    for(const window of lnegAuditWindows(map.footprint,map.scale)){
-      if(matched)break;
-      const features=(await importCoverageWindow(window,map.scale)).features;
-      if(!features.length)continue;
-      const result=await pool.query(`SELECT EXISTS(SELECT 1 FROM jsonb_array_elements($2::jsonb) f
-        WHERE ST_Area(ST_Intersection(ST_MakeValid(ST_GeomFromGeoJSON($1)),
-          ST_MakeValid(ST_GeomFromGeoJSON(f::text))))>0) matched`,
-        [JSON.stringify(map.footprint),JSON.stringify(features.map(f=>f.geometry))]);
-      matched=Boolean(result.rows[0]?.matched);
-    }
-    if(!matched)discoveryFail('lneg_unmatched_map',`Map ${map.id} has no matching OGC lithology coverage`);
+    const entry=audited.get(map.id)!;
+    const featureId=entry.sampleFeatureIds[0];
+    if(entry.featureCount!==1||entry.sampleFeatureIds.length!==1||!featureId||
+      createHash('sha256').update(featureId).digest('hex')!==entry.featureIdsSha256)
+      discoveryFail('lneg_coverage_audit','LNEG matching feature evidence changed');
+    const feature=await importAuditedFeature(map.scale,featureId);
+    const result=await pool.query(`SELECT ST_Area(ST_Intersection(ST_MakeValid(ST_GeomFromGeoJSON($1)),
+      ST_MakeValid(ST_GeomFromGeoJSON($2))))>0 matched`,
+      [JSON.stringify(map.footprint),JSON.stringify(feature.geometry)]);
+    if(!result.rows[0]?.matched)
+      discoveryFail('lneg_unmatched_map',`Map ${map.id} has no matching live OGC lithology coverage`);
     onMapValidated?.(map.id);
   }
   return discoveryTransaction(pool,async db=>{
