@@ -1,6 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import sharp from 'sharp';
-import {LnegLocationService} from '../src/rockdev/lneg-location-service.js';
+import {LnegLocationService,lnegAuditWindows} from '../src/rockdev/lneg-location-service.js';
 import {lnegCoverage} from '../src/rockdev/lneg-ogc-coverage.js';
 
 const polygon=(west:number,east:number)=>({type:'Polygon' as const,
@@ -9,6 +9,12 @@ const row=(id:string,scale:50000|200000,footprint:ReturnType<typeof polygon>)=>(
   scale_denominator:scale,footprint,metadata:{title:id,sourcePage:'https://geoportal.lneg.pt/map'},
   printed_legends:[{}],revision:'12'});
 afterEach(()=>vi.restoreAllMocks());
+
+it('queries the stable coverage-audit grid for a sheet whose tight OGC bbox returns zero features',()=>{
+  const footprint={type:'Polygon' as const,coordinates:[[[-8.517250547,41.648723367],[-8.133124883,41.649367442],
+    [-8.133126781,41.829434478],[-8.518326934,41.828786335],[-8.517250547,41.648723367]]]};
+  expect(lnegAuditWindows(footprint,50000)).toContainEqual({west:-8.75,south:41.5,east:-8.5,north:41.75});
+});
 
 it('renders an unavailable release transparently without waiting on live LNEG',async()=>{
   const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('LNEG is unavailable'));

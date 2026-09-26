@@ -23,6 +23,18 @@ const boundsOf=(geometry:LnegLocalMap['footprint'])=>{
     for(const ring of polygon)for(const [x,y] of ring){west=Math.min(west,x);south=Math.min(south,y);east=Math.max(east,x);north=Math.max(north,y);}
   return {west,south,east,north};
 };
+/** LNEG's bbox endpoint can return an empty page for a tight sheet envelope.
+ * Query the same stable grid used by the retained coverage audit, then test
+ * actual polygon overlap in PostGIS. */
+export function lnegAuditWindows(geometry:LnegLocalMap['footprint'],scale:LnegScale){
+  const bounds=boundsOf(geometry),width=scale===50000?0.25:scale===200000?1:2;
+  const windows:{west:number;south:number;east:number;north:number}[]=[];
+  for(let south=Math.floor(bounds.south/width)*width;south<bounds.north;south+=width)
+    for(let west=Math.floor(bounds.west/width)*width;west<bounds.east;west+=width)
+      windows.push({west,south,east:west+width,north:south+width});
+  if(windows.length>128)discoveryFail('lneg_coverage_window_budget','LNEG map spans too many audit windows');
+  return windows;
+}
 const summary=(row:MapRow):LnegMapSummary=>LnegMapSummarySchema.parse({id:row.id,scale:row.scale_denominator,
   title:row.metadata.title,sourcePage:row.metadata.sourcePage,revision:row.revision,legendCount:row.printed_legends.length});
 const asMap=(row:MapRow):LnegLocalMap=>LnegLocalMapSchema.parse({...row.metadata,id:row.id,scale:row.scale_denominator,
@@ -58,17 +70,17 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
     await store.verify(map.tiles.artifact);
     await reader.verifyRasterArchive(map.tiles.artifact,map.tiles.minimumZoom,map.tiles.maximumZoom);
     // Every published footprint must have polygon area in the matching OGC collection.
-    const envelope=boundsOf(map.footprint);let matched=false;
-    for(let south=envelope.south;south<envelope.north&&!matched;south+=1)
-      for(let west=envelope.west;west<envelope.east&&!matched;west+=1){
-        const features=(await lnegCoverage.forBounds({west,south,east:Math.min(west+1,envelope.east),
-          north:Math.min(south+1,envelope.north)},map.scale)).features;
-        if(!features.length)continue;
-        const result=await pool.query(`SELECT EXISTS(SELECT 1 FROM jsonb_array_elements($2::jsonb) f
-          WHERE ST_Area(ST_Intersection(ST_Multi(ST_GeomFromGeoJSON($1)),ST_Multi(ST_GeomFromGeoJSON(f::text))))>0) matched`,
-          [JSON.stringify(map.footprint),JSON.stringify(features.map(f=>f.geometry))]);
-        matched=Boolean(result.rows[0]?.matched);
-      }
+    let matched=false;
+    for(const window of lnegAuditWindows(map.footprint,map.scale)){
+      if(matched)break;
+      const features=(await lnegCoverage.forBounds(window,map.scale)).features;
+      if(!features.length)continue;
+      const result=await pool.query(`SELECT EXISTS(SELECT 1 FROM jsonb_array_elements($2::jsonb) f
+        WHERE ST_Area(ST_Intersection(ST_MakeValid(ST_GeomFromGeoJSON($1)),
+          ST_MakeValid(ST_GeomFromGeoJSON(f::text))))>0) matched`,
+        [JSON.stringify(map.footprint),JSON.stringify(features.map(f=>f.geometry))]);
+      matched=Boolean(result.rows[0]?.matched);
+    }
     if(!matched)discoveryFail('lneg_unmatched_map',`Map ${map.id} has no matching OGC lithology coverage`);
   }
   return discoveryTransaction(pool,async db=>{
