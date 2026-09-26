@@ -281,13 +281,13 @@ async function run(role,mobile){
         await page.waitForTimeout(900);
         const before=await canvas.screenshot({path:join(evidence,`render-${point.name}-before.png`)});
         const tileStart=geologyTileStatuses.length;
-        const tile=page.waitForResponse(response=>response.url().includes('/api/v5/rockdev/geology/tiles/')&&
-          response.status()===200,{timeout:30000});
         await toggle.click();
-        await tile;
-        await page.waitForTimeout(900);
-        const after=await canvas.screenshot({path:join(evidence,`render-${point.name}-after.png`)});
-        const changedPixels=await changedCanvasPixels(before,after);
+        let changedPixels=0;
+        for(let attempt=0;attempt<20&&changedPixels<2000;attempt++){
+          await page.waitForTimeout(500);
+          const after=await canvas.screenshot({path:join(evidence,`render-${point.name}-after.png`)});
+          changedPixels=await changedCanvasPixels(before,after);
+        }
         const attribution=await page.locator('.map-edge-attribution').innerText();
         if(changedPixels<2000||!attribution.includes('LNEG'))throw Error('LNEG did not visibly render with attribution');
         const oldCamera=new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
