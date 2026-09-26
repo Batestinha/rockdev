@@ -11,11 +11,14 @@ import { postgresJsonbText, sha256Hex, verifyCommandIdentity } from
 import { buildNativeRouteLayerEnvelope } from
   "../../services/drawpile-command-agent/src/native-contract.ts";
 
-const [directory, sessionInput] = process.argv.slice(2);
+const [directory, sessionInput, bindingPath] = process.argv.slice(2);
 assert(directory && isAbsolute(directory) && resolve(directory).startsWith("/tmp/"),
-  "usage: node --import tsx scripts/tests/create-scoped-editor-routes.mjs /tmp/fixture-directory SESSION_ULID");
+  "usage: node --import tsx scripts/tests/create-scoped-editor-routes.mjs /tmp/fixture-directory SESSION_ULID [/tmp/binding.json]");
+assert(!bindingPath || isAbsolute(bindingPath) && resolve(bindingPath).startsWith("/tmp/"));
 const drawpileSessionUlid = DrawpileSessionUlidSchema.parse(sessionInput);
 const metadata = JSON.parse(await readFile(`${directory}/metadata.json`, "utf8"));
+const binding = bindingPath ? JSON.parse(await readFile(bindingPath, "utf8")) : undefined;
+if(binding)assert(Array.isArray(binding.problems)&&binding.problems.length===2);
 const provisionEvidence = {
   sessionAlias: metadata.sessionAlias, photoLayerId: 1,
   backgroundPixelSha256: metadata.backgroundPixelSha256,
@@ -23,10 +26,14 @@ const provisionEvidence = {
   bootstrapContractSha256: metadata.bootstrapContractSha256,
 };
 const problems = [];
-for (const [index, name] of ["North arete", null].entries()) {
-  const lineId = randomUUID();
-  const semanticLayerId = randomUUID();
-  const stableCode = `R${String(index + 1).padStart(6, "0")}`;
+for (const [index, defaultName] of ["North arete", null].entries()) {
+  const selected=binding?.problems[index];
+  const name=selected?.name??defaultName;
+  const lineId = selected?.lineId??randomUUID();
+  const semanticLayerId = selected?.semanticLayerId??randomUUID();
+  const stableCode = selected?.stableCode??`R${String(index + 1).padStart(6, "0")}`;
+  for(const value of [lineId,semanticLayerId])assert.match(value,/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
+  assert.match(stableCode,/^R[0-9]{3,}$/u);
   const label = name ?? stableCode;
   const layerName = drawpileRouteLayerName(stableCode, label);
   const idempotencyKey = `drawpile-layer:${lineId}`;

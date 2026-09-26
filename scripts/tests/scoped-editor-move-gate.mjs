@@ -75,6 +75,7 @@ async function verify(report, path, phase, platform, engines) {
   for (const item of report.reports) {
     assert.equal(item.platform, platform);
     assert.deepEqual(item.candidateImages, expectedImages);
+    assert.equal(item.finalLeaseReleased, true, "native editor lease remained active after the final Done action");
     assert(item.redPixelCount > 100 && item.otherRedPixelCount > 100 && item.undoDrawPixelCount === 0);
     assert(item.oldPositionOverlap / item.redPixelCount < 0.15);
     assert(item.photoDifference >= 0 && item.otherProblemDifference >= 0);

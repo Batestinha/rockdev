@@ -5,9 +5,12 @@ import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:https";
 import http from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { DrawpileTokenSigner } from "../../services/api/src/drawpile-auth-service.ts";
+import pg from "pg";
+import { DrawpileExternalAuthService, DrawpileTokenSigner } from "../../services/api/src/drawpile-auth-service.ts";
+import { RockdevPhotoService } from "../../services/api/src/rockdev/photo-service.ts";
+import { RockdevTopoWorkflowService } from "../../services/api/src/rockdev/topo-workflow-service.ts";
 import { RockdevEditorLaunchResponseSchema, RockdevEditorPresentationSchema } from
   "@topomare/rockdev-contracts";
 
@@ -36,17 +39,51 @@ function photoFor(request) {
   return request.headers["user-agent"]?.includes("Firefox/") ? firefoxPhoto : chromiumPhoto;
 }
 const signer = new DrawpileTokenSigner(await readFile(`${directory}/signing-key`), "rockdev-development");
+const databaseUrlFile = process.env.ROCKDEV_SCOPED_EDITOR_DB_URL_FILE;
+assert(!databaseUrlFile || databaseUrlFile.startsWith("/tmp/"),
+  "connected fixture database URL file must be private and under /tmp");
+if (databaseUrlFile) {
+  assert.equal((await stat(databaseUrlFile)).mode & 0o077, 0,
+    "connected fixture database URL file must be owner-private");
+}
+const databaseUrl = databaseUrlFile ? (await readFile(databaseUrlFile, "utf8")).trim() : undefined;
+if (databaseUrl) {
+  const parsed = new URL(databaseUrl);
+  assert.equal(parsed.hostname, "127.0.0.1");
+  assert(["55487", "55488", "55489"].includes(parsed.port));
+  assert.equal(parsed.pathname, "/rockdev");
+}
+const bindingPrefix = process.env.ROCKDEV_SCOPED_EDITOR_BINDING_PREFIX ?? "connected";
+assert.match(bindingPrefix, /^[a-z][a-z0-9-]{0,20}$/u);
+const connectedFixture = databaseUrlFile ? JSON.parse(await readFile(`${directory}/${bindingPrefix}-fixture.json`, "utf8")) : undefined;
+const databasePool = databaseUrl ? new pg.Pool({ connectionString: databaseUrl, max: 4 }) : undefined;
+const photoService = databasePool ? new RockdevPhotoService(databasePool,
+  { check: async () => ({ allowed: true }) }, undefined) : undefined;
+const workflows = databasePool ? new RockdevTopoWorkflowService(databasePool, photoService,
+  undefined, "https://rockdevdraw.topomare.de") : undefined;
+const externalAuth = databasePool ? new DrawpileExternalAuthService(databasePool, signer,
+  { group: "rockdev-drawers", origin: "https://rockdevdraw.topomare.de" }) : undefined;
 const certificate = await readFile(`${directory}/edge-cert.pem`);
 const key = await readFile(`${directory}/edge-key.pem`);
 const handoffRoot = resolve("vendor/drawpile/release/drawpile-auth");
 const handoff = new Map(await Promise.all(["index.html", "handoff.js", "style.css"].map(async (name) =>
   [name, await readFile(`${handoffRoot}/${name}`)])));
-const alias = "tm_0000000000000000001";
-const actor = "10000000-0000-4000-8000-000000000001";
+const alias = connectedFixture?.alias ?? "tm_0000000000000000001";
+const actor = connectedFixture?.actor ?? "10000000-0000-4000-8000-000000000001";
 const group = "rockdev-drawers";
 const nonce = randomUUID();
 const launches = new Map();
 const images = Object.fromEntries(["web", "server"].map((role) => {
+  const tag = `rockdev-drawpile-${role}:local`;
+  const container = `rockdev-scoped-fixture-${role}`;
+  const containerImage = spawnSync("docker", ["inspect", container, "--format", "{{.Image}}"],
+    { encoding: "utf8" });
+  const tagImage = spawnSync("docker", ["image", "inspect", tag, "--format", "{{.Id}}"],
+    { encoding: "utf8" });
+  assert.equal(containerImage.status, 0, containerImage.stderr);
+  assert.equal(tagImage.status, 0, tagImage.stderr);
+  assert.equal(containerImage.stdout.trim(), tagImage.stdout.trim(),
+    `${container} does not run the pinned candidate image`);
   const result = spawnSync("docker", ["image", "inspect", `rockdev-drawpile-${role}:local`,
     "--format", "{{index .RepoDigests 0}}"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
@@ -64,10 +101,16 @@ function send(response, status, body, contentType = "application/json", headers 
     "cache-control": "no-store", "x-content-type-options": "nosniff", ...headers });
   response.end(bytes);
 }
-function launch(problemId, photo) {
+async function launch(problemId, photo) {
   const { metadata, routes } = photo;
   const problem = routes.problems.find((item) => item.problemId === problemId);
   if (!problem) return undefined;
+  if (workflows) {
+    const result = await workflows.launchEditor({ userId: actor, displayName: "Connected fixture operator" },
+      problemId, { mutationId: randomUUID() });
+    launches.set(result.launchId, { problemId });
+    return result;
+  }
   const launchId = randomUUID();
   const leaseId = randomUUID();
   const tokenId = randomUUID();
@@ -148,8 +191,15 @@ const server = createServer({ key, cert: certificate }, async (request, response
       });
     }
     if (url.pathname === "/__synthetic_fixture__/launch" && request.method === "POST") {
-      const result = launch((await bodyJson(request)).problemId, photoFor(request));
+      const result = await launch((await bodyJson(request)).problemId, photoFor(request));
       return send(response, result ? 200 : 404, result ?? { error: "problem not found" });
+    }
+    if (url.pathname === "/__synthetic_fixture__/done" && request.method === "POST" && workflows) {
+      const input = await bodyJson(request);
+      if (!launches.has(input.launchId) || launches.get(input.launchId).problemId !== input.problemId) {
+        return send(response, 404, { error: "launch not found" });
+      }
+      return send(response, 200, await workflows.done(actor, input.problemId, { launchId: input.launchId }));
     }
     if (url.pathname.startsWith("/drawpile-auth/") && request.method === "GET") {
       const name = url.pathname.slice("/drawpile-auth/".length) || "index.html";
@@ -163,13 +213,16 @@ const server = createServer({ key, cert: certificate }, async (request, response
       });
     }
     if (url.pathname === "/api/v1/drawpile/identity" && request.method === "GET") {
-      return send(response, 200, { username: alias });
+      return send(response, 200, externalAuth ? await externalAuth.identity(actor) : { username: alias });
     }
     if (url.pathname === "/api/v1/drawpile/auth" && request.method === "POST") {
       if (request.headers["x-topomare-csrf"] !== "fixture-csrf") {
         return send(response, 403, { error: "csrf" });
       }
       const input = await bodyJson(request);
+      if (externalAuth) {
+        return send(response, 200, await externalAuth.authenticate(actor, input));
+      }
       const record = launches.get(input.launchId);
       if (!record || record.consumed || record.expiresAt.getTime() <= Date.now() ||
           input.username !== alias || input.group !== group ||
@@ -188,6 +241,7 @@ const server = createServer({ key, cert: certificate }, async (request, response
     }
     const match = url.pathname.match(/^\/api\/v6\/rockdev\/editor-launches\/([0-9a-f-]+)\/presentation$/u);
     if (match && request.method === "GET") {
+      if (workflows) return send(response, 200, await workflows.editorPresentation(actor, match[1]));
       const record = launches.get(match[1]);
       if (!record || record.expiresAt.getTime() <= Date.now()) {
         return send(response, 404, { error: "launch expired" });

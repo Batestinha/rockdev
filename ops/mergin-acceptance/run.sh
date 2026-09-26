@@ -130,6 +130,10 @@ run_stage_one() {
     MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL="${MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL:-0}" \
     MERGIN_ACCEPTANCE_REPORT_PATH="${MERGIN_ACCEPTANCE_REPORT_PATH:-}" \
     MERGIN_ACCEPTANCE_NETWORK_SUBNET="${MERGIN_ACCEPTANCE_NETWORK_SUBNET:-10.252.0.0/24}" \
+    MERGIN_ACCEPTANCE_ROCKDEV_PROJECTION_GATE="${MERGIN_ACCEPTANCE_ROCKDEV_PROJECTION_GATE:-0}" \
+    ROCKDEV_DISCOVERY_TEST_DATABASE_FILE="${ROCKDEV_DISCOVERY_TEST_DATABASE_FILE:-}" \
+    ROCKDEV_DISCOVERY_TEST_DATABASE_PORT="${ROCKDEV_DISCOVERY_TEST_DATABASE_PORT:-}" \
+    ROCKDEV_MERGIN_NATIVE_PROJECTION_REPORT="${ROCKDEV_MERGIN_NATIVE_PROJECTION_REPORT:-}" \
     TOPOMARE_MERGIN_ACCEPTANCE_INTERNAL_STAGE='archived-v1' \
     TOPOMARE_MERGIN_ACCEPTANCE_STAGE_ROOT="${stage_one_root}" \
     TOPOMARE_MERGIN_ACCEPTANCE_STAGE_CHECKOUT_ROOT="${checkout_root}" \
@@ -610,6 +614,26 @@ MERGIN_ACCEPTANCE_SOURCE_COMMIT="${commit_sha}" \
 MERGIN_ACCEPTANCE_SOURCE_TREE="${commit_tree}" \
 MERGIN_ACCEPTANCE_SOURCE_PACKAGE_LOCK_SHA256="${package_lock_sha256}" \
 node "${SCRIPT_DIR}/scripts/exercise.mjs"
+
+if [[ "${MERGIN_ACCEPTANCE_ROCKDEV_PROJECTION_GATE:-0}" == '1' ]]; then
+  [[ "${ROCKDEV_DISCOVERY_TEST_DATABASE_FILE:-}" == /* &&
+    -f "${ROCKDEV_DISCOVERY_TEST_DATABASE_FILE}" &&
+    "${ROCKDEV_DISCOVERY_TEST_DATABASE_PORT:-}" == '55489' &&
+    "${ROCKDEV_MERGIN_NATIVE_PROJECTION_REPORT:-}" == /tmp/* ]] ||
+    die 'the optional native Rockdev projection gate requires its isolated database and report'
+  native_actor="$(node --input-type=module -e 'import {randomUUID} from "node:crypto"; process.stdout.write(randomUUID())')"
+  native_login="tm-${native_actor//-/}"
+  native_password="$(random_hex)"
+  acceptance_compose exec --no-TTY server flask user create \
+    "${native_login}" "${native_password}" --is-admin \
+    --email "${native_login}@example.invalid" >/dev/null
+  MERGIN_ACCEPTANCE_URL="${HOST_BASE_URL}" \
+  ROCKDEV_MERGIN_NATIVE_ACTOR="${native_actor}" \
+  ROCKDEV_MERGIN_NATIVE_LOGIN="${native_login}" \
+  ROCKDEV_MERGIN_NATIVE_PASSWORD="${native_password}" \
+  node --import "${checkout_root}/node_modules/tsx/dist/loader.mjs" \
+    "${checkout_root}/scripts/tests/native-mergin-service-projection.ts"
+fi
 
 acceptance_compose exec --no-TTY server flask server check
 

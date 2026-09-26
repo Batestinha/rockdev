@@ -81,7 +81,7 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       const marker={kind:"SERVICE_PROJECTION_V6",ledgerId:mutationId,
         path:serviceProjectionMarkerPath(mutationId),size:bytes.length,
         sha1:createHash("sha1").update(bytes).digest("hex"),sha256:ledger.marker_sha256};
-      const author="rockdev-projection-service";
+      const author=`tm-${actor.replaceAll("-","")}`;
       const receipt={schemaVersion:6,contract:"topomare.rockdev.service-projection-receipt.v6",
         mutationId,projectId:project,projectVersion:3,nativeServiceAuthor:author,
         humanActorUserId:actor,snapshotSha256:ledger.snapshot_sha256,

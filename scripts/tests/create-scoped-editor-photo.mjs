@@ -2,7 +2,7 @@
 // Produce disposable, nonsecret image and native provisioning inputs for a local Drawpile fixture.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import sharp from "sharp";
 import { DrawpileDocumentProvisionAgentRequestSchema } from "@topomare/rockdev-contracts";
@@ -13,8 +13,10 @@ import { buildNativeProvisionEnvelope } from
   "../../services/drawpile-command-agent/src/native-contract.ts";
 
 const output = process.argv[2];
+const bindingPath = process.argv[3];
 assert(output && isAbsolute(output) && resolve(output).startsWith("/tmp/"),
-  "usage: node --import tsx scripts/tests/create-scoped-editor-photo.mjs /tmp/new-fixture-directory");
+  "usage: node --import tsx scripts/tests/create-scoped-editor-photo.mjs /tmp/new-fixture-directory [/tmp/binding.json]");
+assert(!bindingPath || isAbsolute(bindingPath) && resolve(bindingPath).startsWith("/tmp/"));
 await mkdir(output, { mode: 0o755 });
 
 const width = 600;
@@ -32,9 +34,12 @@ for (let y = 0; y < height; y += 1) {
 }
 const photo = await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
 const decoded = await decodeCanonicalImage(photo, 1_000_000);
-const drawingDocumentId = randomUUID();
-const photoId = randomUUID();
-const backgroundBlobId = randomUUID();
+const binding = bindingPath ? JSON.parse(await readFile(bindingPath, "utf8")) : undefined;
+const drawingDocumentId = binding?.drawingDocumentId ?? randomUUID();
+const photoId = binding?.photoId ?? randomUUID();
+const backgroundBlobId = binding?.backgroundBlobId ?? randomUUID();
+for (const value of [drawingDocumentId, photoId, backgroundBlobId])
+  assert.match(value, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u);
 const backgroundBlobSha256 = createHash("sha256").update(photo).digest("hex");
 const adminDescription = `topomare-topo-v2 document=${drawingDocumentId} photo=${photoId} ` +
   `backgroundPixelSha256=${decoded.canonicalPixelSha256} resetThreshold=0 lockedBackground=true`;

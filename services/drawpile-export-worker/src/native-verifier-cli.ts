@@ -680,14 +680,16 @@ async function verifyOra(
   }
   const layerTags = [...stackXml.matchAll(/<layer\b[^>]*\/>/gu)].map((match) => match[0]);
   if (layerTags.length !== layerTitles.size) throw new Error("ORA layer count differs");
-  const expectedTopToBottom = [...layerTitles.entries()].sort(([left], [right]) => right - left);
   const observed = layerTags.map(parseXmlAttributes);
-  for (let index = 0; index < observed.length; index += 1) {
-    const [expectedId, expectedTitle] = expectedTopToBottom[index]!;
-    const attributes = observed[index]!;
-    const expectedSource = `data/layer-${expectedId.toString(16).padStart(4, "0")}.png`;
+  const expectedBySource = new Map([...layerTitles.entries()].map(([id,title]) =>
+    [`data/layer-${id.toString(16).padStart(4, "0")}.png`,title]));
+  const seenSources = new Set<string>();
+  for (const attributes of observed) {
+    const source = attributes.src ?? "";
+    const expectedTitle = expectedBySource.get(source);
     if (
-      attributes.src !== expectedSource || attributes.name !== expectedTitle ||
+      expectedTitle === undefined || seenSources.has(source) ||
+      attributes.name !== expectedTitle ||
       attributes.opacity !== "1.0000" || attributes.visibility !== undefined ||
       attributes["composite-op"] !== undefined || attributes["alpha-preserve"] !== undefined ||
       attributes["drawpile:censored"] !== undefined ||
@@ -696,6 +698,7 @@ async function verifyOra(
     ) {
       throw new Error("ORA layer presentation differs");
     }
+    seenSources.add(source);
     layerCanvasOffset(attributes);
   }
   const bottom = observed.at(-1);

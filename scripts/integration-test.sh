@@ -3,9 +3,11 @@ set -euo pipefail
 
 project_name="${ROCKDEV_TEST_COMPOSE_PROJECT:-rockdev-integration-$$}"
 database_port="${ROCKDEV_TEST_DATABASE_PORT:-55487}"
+database_memory_limit="${ROCKDEV_TEST_DATABASE_MEMORY_LIMIT:-1g}"
 postgres_image="${ROCKDEV_TEST_POSTGRES_IMAGE:-postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f}"
 export ROCKDEV_TEST_POSTGRES_IMAGE="$postgres_image"
 export ROCKDEV_TEST_DATABASE_PORT="$database_port"
+export ROCKDEV_TEST_DATABASE_MEMORY_LIMIT="$database_memory_limit"
 database_url="postgresql://rockdev_owner:rockdev-integration-password-only-0001@127.0.0.1:${database_port}/rockdev"
 secret_root="$(mktemp -d)"
 database_url_file="${secret_root}/database-url"

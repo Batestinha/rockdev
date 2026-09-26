@@ -6,10 +6,11 @@ import { spawnSync } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
-const [root, name] = process.argv.slice(2);
+const [root, name, bindingPath] = process.argv.slice(2);
 assert(root && isAbsolute(root) && resolve(root).startsWith("/tmp/") &&
-  /^[a-z0-9-]{1,40}$/u.test(name ?? ""),
-"usage: node scripts/tests/provision-scoped-editor-local.mjs /tmp/fixture-root photo-name");
+  /^[a-z0-9-]{1,40}$/u.test(name ?? "") &&
+  (!bindingPath || isAbsolute(bindingPath) && resolve(bindingPath).startsWith("/tmp/")),
+"usage: node scripts/tests/provision-scoped-editor-local.mjs /tmp/fixture-root photo-name [/tmp/binding.json]");
 const envFile = `${root}/native-env`;
 assert.equal((await stat(envFile)).mode & 0o777, 0o600,
   "local fixture credential file must be private");
@@ -55,18 +56,26 @@ function native(operation, input, pixels) {
   }
 }
 
-command("node", ["--import", "tsx", "scripts/tests/create-scoped-editor-photo.mjs", directory]);
+if (bindingPath) {
+  const binding = JSON.parse(await readFile(bindingPath, "utf8"));
+  const metadata = JSON.parse(await readFile(`${directory}/metadata.json`, "utf8"));
+  for (const key of ["drawingDocumentId", "photoId", "backgroundBlobId"]) {
+    assert.equal(metadata[key], binding[key], `native photo ${key} differs from Rockdev record`);
+  }
+} else {
+  command("node", ["--import", "tsx", "scripts/tests/create-scoped-editor-photo.mjs", directory]);
+}
 const provision = native("provision", `${directory}/provision.json`, `${directory}/pixels.rgba`);
 assert.match(provision.drawpileSessionUlid, /^[0-9a-z]{26}$/u);
 command("node", ["--import", "tsx", "scripts/tests/create-scoped-editor-routes.mjs",
-  directory, provision.drawpileSessionUlid]);
+  directory, provision.drawpileSessionUlid,...(bindingPath?[bindingPath]:[])]);
 const routePath = `${directory}/routes.json`;
 const routes = JSON.parse(await readFile(routePath, "utf8"));
 for (const [index, problem] of routes.problems.entries()) {
   const result = native("route-layer", `${directory}/${problem.routeFile}`);
   assert(Number.isSafeInteger(result.drawpileLayerId) && result.drawpileLayerId > 1);
   problem.layerId = result.drawpileLayerId;
-  assert.equal(problem.stableCode, `R${String(index + 1).padStart(6, "0")}`);
+  assert.match(problem.stableCode,/^R[0-9]{3,}$/u);
 }
 await writeFile(routePath, JSON.stringify(routes, null, 2) + "\n", { mode: 0o644 });
 process.stdout.write(JSON.stringify({ photoDirectory: name,

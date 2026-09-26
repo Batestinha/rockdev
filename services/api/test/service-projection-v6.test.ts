@@ -14,6 +14,38 @@ const actor="33333333-3333-4333-8333-333333333333";
 const mutation="44444444-4444-4444-8444-444444444444";
 
 describe("service-authored field-v6 projection",()=>{
+  it("upgrades a published field-v5 package for Potential containers without losing existing rows",()=>{
+    const database=new DatabaseSync(":memory:");
+    const region="77777777-7777-4777-8777-777777777777";
+    const observedAt="2026-09-24T12:00:00.000Z";
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      database.prepare(`INSERT INTO development_places
+        (fid,id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,observed_at,geom)
+        VALUES(42,?,'REGION',NULL,'Region','DEVELOPMENT_STARTED',1,1,?,?)`)
+        .run(region,observedAt,geoPackagePoint(-8.5,40));
+      database.prepare(`INSERT INTO development_places
+        (id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,observed_at)
+        VALUES(?,'BOULDER',?,'Boulder','POTENTIAL_UNVISITED',1,1,?)`)
+        .run(boulder,region,observedAt);
+      const projection=(id:string,revision:number)=>({schemaVersion:6,
+        contract:"topomare.rockdev.service-projection.v6",mutationId:id,
+        recordKind:"PLACE",recordId:region,placeId:region,fieldKey:"STRUCTURAL",
+        fieldRevision:1,actorUserId:actor,subjectKind:"CONTAINER_PLACE",characteristics:[],
+        record:{id:region,kind:"REGION",parent_feature_id:null,name:"Region",
+          lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:revision,geometry_revision:1,
+          source_feature_id:region,location:{type:"Point",coordinates:[-8.5,40]},updated_at:observedAt}});
+      applyServiceProjectionV6(database,projection(mutation,2));
+      expect(database.prepare("SELECT fid,lifecycle FROM development_places WHERE id=?").get(region))
+        .toMatchObject({fid:42,lifecycle:"POTENTIAL_UNVISITED"});
+      expect(database.prepare("SELECT parent_id FROM development_places WHERE id=?").get(boulder))
+        .toMatchObject({parent_id:region});
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      applyServiceProjectionV6(database,projection("55555555-5555-4555-8555-555555555555",3));
+      expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+    }finally{database.close();}
+  });
+
   it("verifies a native echo without applying a second Rockdev field edit",async()=>{
     const projectId="rockdev-field-v5",author="rockdev-service-writer";
     const snapshot={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",

@@ -14,7 +14,13 @@ import { reviewCandidate, reviewedPlace, candidatePage, zeroStatus, bootstrap as
 import {rasterMapLayers} from './map-layer-fixture.ts';
 import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope} from '@topomare/rockdev-contracts';
 
-const bootstrap={...baseBootstrap,capabilities:{...baseBootstrap.capabilities,canAdmin:true,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}};
+const fixtureRole=process.env.ROCKDEV_FIXTURE_ROLE??"full";
+assert(["full","viewer","operator","admin"].includes(fixtureRole),"Synthetic role is invalid");
+const capabilities=fixtureRole==="viewer"?baseBootstrap.capabilities:{...baseBootstrap.capabilities,
+  canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true,
+  ...(fixtureRole==="admin"?{canAdmin:true,canCurate:true,canEditAccess:true}:{}),
+  ...(fixtureRole==="full"?{canAdmin:true}:{})};
+const bootstrap={...baseBootstrap,capabilities};
 const fixtureBoulderId='30000000-0000-4000-8000-000000000099';
 const fixtureBoulder={...reviewedPlace({name:'Fixture boulder',lifecycle:'POTENTIAL_UNVISITED'}),placeId:fixtureBoulderId};
 const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scanning plan',origin:[-9.04,38.47],manual:{},
@@ -23,7 +29,7 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -354,9 +360,31 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='smoke'?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='smoke'||mode==='role'?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
-  if(mode==='smoke'){
+  if(mode==='role'){
+    await eventually(()=>evaluate("!!document.querySelector('.workspace-panel-launcher button')"));
+    const visible=await evaluate(`(()=>({
+      admin:[...document.querySelectorAll('.workspace-panel-launcher button')].some(b=>b.textContent==='Administration'),
+      add:[...document.querySelectorAll('button')].some(b=>['Propose','Add place'].includes(b.textContent?.trim())&&!b.disabled),
+      tabs:[...document.querySelectorAll('[role=tab]')].map(t=>t.textContent)
+    }))()`);
+    assert.equal(visible.admin,fixtureRole==="admin");
+    assert.equal(visible.add,fixtureRole!=="viewer");
+    assert(visible.tabs.includes('Browse')&&visible.tabs.includes('Map'));
+    checks.push({name:`${fixtureRole}-visible-capabilities`,passed:true});
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
+    await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+    checks.push({name:`${fixtureRole}-browse-read`,passed:true});
+    if(fixtureRole==="admin"){
+      await evaluate("[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent==='Administration').click()");
+      await eventually(()=>evaluate("document.body.innerText.includes('Source acquisition')"));
+      checks.push({name:'admin-source-controls-visible',passed:true});
+    }
+    assert.equal(requests.filter(r=>r.path==='/api/v4/rockdev/places/point-proposals').length,0);
+    assert.equal(errors.length,0,JSON.stringify(errors));
+    succeeded=true;
+  }else if(mode==='smoke'){
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Map');
     await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
     await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
@@ -411,7 +439,14 @@ try {
   assert(await evaluate("window.originalMap===window.workspaceDiscoveryFixture.map"),'Zoom rebuilt the basemap');
   assert(await evaluate("!!document.querySelector('.legend-scan-stages svg rect')"),'Legend does not show area swatches');
   await record('zoom-retains-coverage-and-map',true);
-  async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0);if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
+  async function button(text){
+    if(text==='Open topo editor'){
+      const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0&&!b.disabled);if(!b)throw Error('Missing enabled button: '+${JSON.stringify(text)});b.dataset.fixtureControl='trusted-click';return '[data-fixture-control=trusted-click]';})()`);
+      try{await click(selector);}finally{await evaluate("document.querySelector('[data-fixture-control=trusted-click]')?.removeAttribute('data-fixture-control')");}
+      return;
+    }
+    await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0&&!b.disabled);if(!b)throw Error('Missing enabled button: '+${JSON.stringify(text)});b.click();})()`);
+  }
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
   async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};
@@ -800,6 +835,7 @@ try {
   await new Promise(done => server.close(done));
   await writeFile(join(runtime, "chromium.log"), browserLog);
   const report = { passed: succeeded, terminalError, checks, requests, errors, build, runtime,
+    fixtureRole,
     syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, browserCleanedUp: true,
     scope: "Real connected Workspace controls and MapLibre candidate rendering; mocked API and synthetic raster. Browser draft durability and backend persistence are separately verified." };
   await writeFile(join(runtime, "report.json"), JSON.stringify(report, null, 2) + "\n");

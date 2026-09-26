@@ -420,9 +420,18 @@ export class CollaborationService {
     try{
       await client.query("BEGIN");
       const dirty=(await client.query<{record_kind:"PLACE"|"PROBLEM";record_id:string;
-        place_id:string;actor_user_id:string}>(`SELECT record_kind,record_id,place_id,actor_user_id
-        FROM rockdev.service_projection_dirty_v6 WHERE processed_at IS NULL
-        ORDER BY changed_at,record_id FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+        place_id:string;actor_user_id:string}>(`SELECT dirty.record_kind,dirty.record_id,
+          dirty.place_id,dirty.actor_user_id
+        FROM rockdev.service_projection_dirty_v6 dirty
+        LEFT JOIN rockdev.development_place_containers container
+          ON dirty.record_kind='PLACE' AND container.id=dirty.record_id
+        LEFT JOIN rockdev.boulders boulder
+          ON dirty.record_kind='PLACE' AND boulder.id=dirty.record_id
+        WHERE dirty.processed_at IS NULL
+        ORDER BY CASE WHEN container.id IS NOT NULL THEN 0
+          WHEN boulder.id IS NOT NULL THEN 1 ELSE 2 END,
+          container.depth NULLS LAST,dirty.changed_at,dirty.record_id
+        FOR UPDATE OF dirty SKIP LOCKED LIMIT 1`)).rows[0];
       if(!dirty){await client.query("COMMIT");return false;}
       const project=(await client.query<{project_id:string}>(`SELECT route.project_id
         FROM rockdev.current_field_project_route route
@@ -443,7 +452,8 @@ export class CollaborationService {
         dirty.actor_user_id,mutationId,1);
       const existing=(await client.query<{present:boolean}>(`SELECT EXISTS(SELECT 1
         FROM rockdev.service_projection_ledger_v6 WHERE record_kind=$1 AND record_id=$2
-          AND target_project_id=$3 AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
+          AND (target_project_id=$3 OR target_project_id IS NULL)
+          AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
       [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision])).rows[0]?.present;
       if(!existing){
         const normalized=ServiceProjectionSnapshotV6Schema.parse(snapshot);

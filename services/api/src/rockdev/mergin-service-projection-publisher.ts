@@ -22,7 +22,17 @@ export class MerginServiceProjectionPublisher {
     if(echo)return echo;
     const dirtyAvailable=(await this.pool.query<{available:boolean}>(
       "SELECT to_regclass('rockdev.service_projection_dirty_v6') IS NOT NULL AS available")).rows[0]?.available;
-    if(dirtyAvailable)await new CollaborationService(this.pool).enqueueNextStructuralProjection();
+    if(dirtyAvailable){
+      const collaboration=new CollaborationService(this.pool);
+      for(let index=0;index<128;index++){
+        if(!await collaboration.enqueueNextStructuralProjection())break;
+      }
+      // New places can create their parent hierarchy in the same commit.
+      // Publish only after every visible structural snapshot is queued.
+      const remaining=(await this.pool.query(`SELECT 1 FROM rockdev.service_projection_dirty_v6
+        WHERE processed_at IS NULL LIMIT 1`)).rows.length;
+      if(remaining)return {status:"IDLE"};
+    }
     const client=await this.pool.connect();let claim:Claim|undefined;
     try{
       if(!(await client.query<{available:boolean}>(`SELECT to_regclass('rockdev.service_projection_ledger_v6') IS NOT NULL AS available`))
@@ -186,6 +196,10 @@ export class MerginServiceProjectionPublisher {
           ledger.actor_user_id,ledger.snapshot,ledger.snapshot_sha256,ledger.attempt_count,
           project.project_path,project.upstream_project_id
         FROM rockdev.service_projection_ledger_v6 ledger
+        LEFT JOIN rockdev.development_place_containers container
+          ON ledger.record_kind='PLACE' AND container.id=ledger.record_id
+        LEFT JOIN rockdev.boulders boulder
+          ON ledger.record_kind='PLACE' AND boulder.id=ledger.record_id
         LEFT JOIN LATERAL(SELECT route.project_id FROM rockdev.current_field_project_route route
           JOIN rockdev.mergin_projects selected ON selected.id=route.project_id
           WHERE route.accepts_new_work AND selected.enabled AND selected.field_schema_version='rockdev-field-v5'
@@ -195,14 +209,20 @@ export class MerginServiceProjectionPublisher {
         WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp()
           AND project.enabled AND project.field_schema_version='rockdev-field-v5'
           AND NOT EXISTS(SELECT 1 FROM rockdev.service_projection_ledger_v6 prior
-            WHERE prior.target_project_id=project.id AND prior.enqueue_order<ledger.enqueue_order
+            WHERE (prior.target_project_id=project.id OR prior.target_project_id IS NULL)
+              AND prior.record_kind=ledger.record_kind AND prior.record_id=ledger.record_id
+              AND prior.enqueue_order<ledger.enqueue_order
               AND prior.state IN ('PENDING','PUBLISHING','FAILED'))
           AND NOT EXISTS(SELECT 1 FROM rockdev.service_projection_ledger_v6 active
             WHERE active.target_project_id=project.id AND active.state='PUBLISHING')
           AND NOT EXISTS(SELECT 1 FROM rockdev.subject_projection_work_v5 old JOIN rockdev.subject_projection_intents_v5 intent
             ON intent.id=old.intent_id WHERE intent.target_project_id=project.id
               AND old.status IN ('PUBLISHING','MERGIN_COMMITTED'))
-        ORDER BY ledger.enqueue_order FOR UPDATE OF ledger SKIP LOCKED LIMIT 1`);
+        ORDER BY CASE WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND container.id IS NOT NULL THEN 0
+          WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND boulder.id IS NOT NULL THEN 1
+          WHEN ledger.origin IN ('BASELINE','STRUCTURAL') THEN 2 ELSE 3 END,
+          CASE WHEN ledger.origin IN ('BASELINE','STRUCTURAL') THEN container.depth END NULLS LAST,
+          ledger.enqueue_order FOR UPDATE OF ledger SKIP LOCKED LIMIT 1`);
       const row=result.rows[0];if(!row){await client.query("COMMIT");return undefined;}
       const lock=await client.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended($1::text,0)) locked",
         [merginProjectPublishLock(row.target_project_id)]);

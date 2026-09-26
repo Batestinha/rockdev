@@ -73,6 +73,19 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       expect(await workflows.done(actor,created.lineId,{launchId:launch.launchId}))
         .toMatchObject({released:true,revisionRequested:true});
       expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"RECONCILING"});
+      const authenticatedBeforeSnapshot=await workflows.launchEditor(editor,created.lineId,
+        {mutationId:randomUUID()});
+      await owner.query("RESET ROLE");
+      await owner.query(`UPDATE rockdev.topo_editor_launches SET consumed_at=clock_timestamp()
+        WHERE id=$1`,[authenticatedBeforeSnapshot.launchId]);
+      await owner.query("SET LOCAL ROLE rockdev_api");
+      expect(await workflows.done(actor,created.lineId,{launchId:authenticatedBeforeSnapshot.launchId}))
+        .toMatchObject({released:true,revisionRequested:true});
+      const consumedDone=(await pool.query<{consumed_at:Date;cancelled_at:Date|null}>(`
+        SELECT consumed_at,cancelled_at FROM rockdev.topo_editor_launches WHERE id=$1`,
+        [authenticatedBeforeSnapshot.launchId])).rows[0]!;
+      expect(consumedDone.consumed_at).toBeInstanceOf(Date);
+      expect(consumedDone.cancelled_at).toBeNull();
       const connected=await workflows.launchEditor(editor,created.lineId,{mutationId:randomUUID()});
       const lease=(await pool.query<{id:string}>(`SELECT id FROM rockdev.topo_editor_leases
         WHERE launch_id=$1`,[connected.launchId])).rows[0]!;

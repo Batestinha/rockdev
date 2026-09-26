@@ -109,6 +109,23 @@ async function editorFromRockdev(page, context, problemName = manifest.problemNa
   return editor;
 }
 
+async function finishEditor(rockdev, editor) {
+  const editorUrl = new URL(editor.url());
+  await editor.getByRole("button", { name: "Done", exact: true }).click();
+  if (manifest.phase === "local") return;
+  const launchId = editorUrl.searchParams.get("launch");
+  const problemId = editorUrl.searchParams.get("problem");
+  assert(launchId && problemId, "scoped editor URL omitted the lease binding");
+  const result = await rockdev.evaluate(async ({ launchId, problemId }) => {
+    const response = await fetch("/__synthetic_fixture__/done", { method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ launchId, problemId }) });
+    return { status: response.status, body: await response.json() };
+  }, { launchId, problemId });
+  assert.equal(result.status, 200, `connected editor Done failed: ${JSON.stringify(result.body)}`);
+  assert.equal(result.body.released, true, "connected editor lease was not released after Done");
+}
+
 const reports = [];
 for (const engine of engines) {
   const browser = await ({ chromium, firefox })[engine].launch({ headless: true,
@@ -136,7 +153,7 @@ for (const engine of engines) {
       await otherEditor.mouse.move(otherScreen.x + other.x2, otherScreen.y + other.y2, { steps: 18 });
       await otherEditor.mouse.up();
       await otherEditor.waitForTimeout(750);
-      await otherEditor.getByRole("button", { name: "Done", exact: true }).click();
+      await finishEditor(rockdev, otherEditor);
       await rockdev.waitForTimeout(1500);
       await rockdev.reload();
     }
@@ -224,7 +241,7 @@ for (const engine of engines) {
     const redone = await capture(editor, "redo", engine);
     assert(Math.hypot(centroid(redone.points).x - movedCenter.x,
       centroid(redone.points).y - movedCenter.y) <= 3, "Redo did not restore the move");
-    await editor.getByRole("button", { name: "Done", exact: true }).click();
+    await finishEditor(rockdev, editor);
     await rockdev.waitForTimeout(1500);
     await rockdev.reload();
     editor = await editorFromRockdev(rockdev, context);
@@ -237,12 +254,14 @@ for (const engine of engines) {
     }
     assert(Math.hypot(centroid(reloaded.points).x - movedCenter.x,
       centroid(reloaded.points).y - movedCenter.y) <= 3, "route move did not survive reload");
+    await finishEditor(rockdev, editor);
     reports.push({ engine, platform: process.platform, candidateImages: manifest.images,
       roi: manifest.roi, photoRoi: manifest.photoRoi, otherProblemRoi: manifest.otherProblemRoi,
       expectedMove: { dx: move.dx, dy: move.dy }, drawnCenter, movedCenter,
       undoneCenter: centroid(undone.points), redrawnCenter: centroid(redrawn.points),
       redoneCenter: centroid(redone.points), reloadedCenter: centroid(reloaded.points),
       redPixelCount: moved.points.length, otherRedPixelCount,
+      finalLeaseReleased: manifest.phase === "local" ? undefined : true,
       undoDrawPixelCount: undoneDraw.points.length,
       oldPositionOverlap: overlap, photoDifference, otherProblemDifference,
       screenshots: { before: before.sha256, blankMove: blankMove.sha256,

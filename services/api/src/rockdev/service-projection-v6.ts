@@ -36,17 +36,52 @@ export const serviceProjectionMarkerBytes=(snapshot:ServiceProjectionSnapshotV6)
   snapshotSha256:createHash("sha256").update(canonicalJson(snapshot)).digest("hex"),
 }),"utf8");
 
+const oldContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
+const currentContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
+
+/** Field-v5 was published before automatic Potential groups existed. Upgrade
+ * the downloaded GeoPackage in one transaction, retaining its native schema
+ * version, rows, feature IDs, and any indexes or triggers added by QGIS. */
+function permitPotentialContainers(database:DatabaseSync):void{
+  const definition=database.prepare(`SELECT sql FROM sqlite_master
+    WHERE type='table' AND name='development_places'`).get() as {sql:string}|undefined;
+  if(!definition?.sql)throw new TerminalPublicationError("field_schema_mismatch","Native place table is missing");
+  if(definition.sql.includes(currentContainerStageCheck))return;
+  if(!definition.sql.includes(oldContainerStageCheck))throw new TerminalPublicationError("field_schema_mismatch",
+    "Native place stage constraint differs from reviewed field-v5 schema");
+  const create=definition.sql.replace(/^CREATE TABLE\s+development_places\s*\(/iu,
+    "CREATE TABLE development_places_rockdev_v6_upgrade (").replace(oldContainerStageCheck,currentContainerStageCheck);
+  if(create===definition.sql||!create.startsWith("CREATE TABLE development_places_rockdev_v6_upgrade ("))
+    throw new TerminalPublicationError("field_schema_mismatch","Native place table cannot be upgraded safely");
+  const dependent=(database.prepare(`SELECT type,sql FROM sqlite_master
+    WHERE tbl_name='development_places' AND type IN ('index','trigger') AND sql IS NOT NULL`).all() as
+    {type:string;sql:string}[]).map(row=>row.sql);
+  database.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE");
+  try{
+    database.exec(create);
+    database.exec(`INSERT INTO development_places_rockdev_v6_upgrade SELECT * FROM development_places;
+      DROP TABLE development_places;
+      ALTER TABLE development_places_rockdev_v6_upgrade RENAME TO development_places;`);
+    for(const sql of dependent)database.exec(sql);
+    if(database.prepare("PRAGMA foreign_key_check").all().length)
+      throw new TerminalPublicationError("field_schema_mismatch","Native place references fail after stage upgrade");
+    database.exec("COMMIT");
+  }catch(error){database.exec("ROLLBACK");throw error;}
+  finally{database.exec("PRAGMA foreign_keys = ON");}
+}
+
 /** The native GeoPackage is a projection. The full committed state remains in
  * Rockdev and in this service-authored sidecar, including metadata absent from
  * older field schema columns. */
 export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):void{
   const snapshot=ServiceProjectionSnapshotV6Schema.parse(input);
+  const schema=database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton=1").get() as
+    {schema_version?:unknown}|undefined;
+  if(schema?.schema_version!=="rockdev-field-v5")throw new TerminalPublicationError("field_schema_mismatch",
+    "Service projections require the current field-v5 GeoPackage");
+  permitPotentialContainers(database);
   database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
   try{
-    const schema=database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton=1").get() as
-      {schema_version?:unknown}|undefined;
-    if(schema?.schema_version!=="rockdev-field-v5")throw new TerminalPublicationError("field_schema_mismatch",
-      "Service projections require the current field-v5 GeoPackage");
     database.exec(`CREATE TABLE IF NOT EXISTS rockdev_service_projection_v6 (
       record_kind TEXT NOT NULL,record_id TEXT NOT NULL,mutation_id TEXT NOT NULL UNIQUE,
       aggregate_revision INTEGER NOT NULL,snapshot_sha256 TEXT NOT NULL,snapshot_json TEXT NOT NULL,

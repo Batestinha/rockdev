@@ -517,7 +517,11 @@ export class RockdevTopoWorkflowService {
       }
       await client.query(`UPDATE rockdev.topo_editor_leases SET released_at=clock_timestamp(),release_reason='DONE'
         WHERE launch_id=$1 AND released_at IS NULL`, [request.launchId]);
-      await client.query("UPDATE rockdev.topo_editor_launches SET cancelled_at=clock_timestamp() WHERE id=$1", [request.launchId]);
+      // A Drawpile login can complete before the next native socket snapshot.
+      // Consumed launches cannot also be cancelled; the released lease blocks
+      // further use while preserving the immutable authentication receipt.
+      await client.query(`UPDATE rockdev.topo_editor_launches SET cancelled_at=clock_timestamp()
+        WHERE id=$1 AND consumed_at IS NULL`, [request.launchId]);
       const remaining = await client.query("SELECT 1 FROM rockdev.topo_editor_leases WHERE drawing_document_id=$1 AND released_at IS NULL LIMIT 1",
         [lease.drawing_document_id]);
       const revisionRequested = remaining.rows.length === 0;
