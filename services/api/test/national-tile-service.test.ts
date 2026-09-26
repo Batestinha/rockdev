@@ -39,7 +39,11 @@ describe("national imagery delivery",()=>{
     const transparent=await sharp({create:{width:256,height:256,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
     const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
     const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response(transparent,{headers:{'content-type':'image/png'}})) as typeof fetch});
-    await expect(service.browserTile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'provider_empty_image'});
+    const delivery=await service.browserTile('ortofotos',catalog.catalogVersion,...coords);
+    expect(delivery.complete).toBe(false);
+    const pixels=await sharp(delivery.bytes).ensureAlpha().raw().toBuffer();
+    expect(pixels.some((value,index)=>index%4===3&&value!==0)).toBe(false);
+    await expect(service.tile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'partial_provider_outage'});
     expect(cache.put).not.toHaveBeenCalled();expect(service.providerHealth()).toEqual({});
   });
   it('retains local pixels during an outage without caching partial tiles or accepting them in packs',async()=>{

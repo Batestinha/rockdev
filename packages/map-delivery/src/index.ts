@@ -225,7 +225,7 @@ export class NationalTileService {
     }
   }
   private async render(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<TileDelivery> {
-    const result=Buffer.alloc(SIZE*SIZE*4);let failed=false,contributed=false;
+    const result=Buffer.alloc(SIZE*SIZE*4);let failed=false,contributed=false,emptyOnly=true;
     // Newest/finer sources own each pixel; older approved coverage fills gaps.
     for(const source of sources) {
       const coverageMask=await mask(source.coverage,z,x,y);
@@ -234,13 +234,21 @@ export class NationalTileService {
         const delivery=await this.sourcePixels(source,z,x,y);
         if(!delivery)continue;
         const pixels=delivery.bytes;failed ||= !delivery.complete;
+        if(!delivery.complete)emptyOnly=false;
         for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
           pixels.copy(result,i,i,i+4);result[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);contributed=true;
         }
-      } catch(error) {failed=true;if(sources.length===1)throw error;}
+      } catch(error) {
+        failed=true;
+        if(!(error instanceof NationalTileError&&error.code==='provider_empty_image')){
+          emptyOnly=false;if(sources.length===1)throw error;
+        }
+      }
     }
-    // Do not make an upstream outage into a permanent empty cached tile.
-    if(failed&&!contributed) throw new NationalTileError("provider_unavailable",503);
+    // A transparent WMS response can be an ocean or source-boundary gap. Show
+    // transparency in the browser without caching it as durable missing data.
+    // Transport, decode and HTTP failures still surface as 503.
+    if(failed&&!contributed&&!emptyOnly) throw new NationalTileError("provider_unavailable",503);
     return {bytes:await sharp(result,{raw:{width:SIZE,height:SIZE,channels:4}}).png().toBuffer(),complete:!failed};
   }
   private async sourcePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<TileDelivery|undefined> {
