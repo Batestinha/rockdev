@@ -147,16 +147,27 @@ def main():
         controls=[]
         for expected,(px,py) in zip(corners(native),native_pixels):
             ix,iy=round(px),round(py)
-            horizontal=gray[iy-24:iy+25,ix-100:ix+101]<135
-            vertical=gray[iy-100:iy+101,ix-24:ix+25]<135
-            hs=horizontal.sum(axis=1);vs=vertical.sum(axis=0)
-            if hs.max()<35 or vs.max()<35:
+            horizontal=gray[iy-24:iy+25,ix-100:ix+101]
+            vertical=gray[iy-100:iy+101,ix-24:ix+25]
+            candidate=None
+            for threshold in (135,165):
+                hs=(horizontal<threshold).sum(axis=1)
+                vs=(vertical<threshold).sum(axis=0)
+                if hs.max()<35 or vs.max()<35:
+                    continue
+                hx=min(np.flatnonzero(vs>=vs.max()*.85),key=lambda n:abs(ix-24+n-px))+ix-24
+                hy=min(np.flatnonzero(hs>=hs.max()*.85),key=lambda n:abs(iy-24+n-py))+iy-24
+                observed=affine*(hx,hy)
+                offset=math.hypot(observed[0]-expected[0],observed[1]-expected[1])
+                if threshold==165 and offset>25:
+                    continue
+                candidate=(hx,hy,observed,offset)
+                break
+            if candidate is None:
                 controls.append({'expectedNative':list(expected),'expectedPixel':[px,py],
                     'detected':False,'reason':'No unambiguous dark printed-frame line in the bounded search window'})
                 continue
-            hx=min(np.flatnonzero(vs>=vs.max()*.85),key=lambda n:abs(ix-24+n-px))+ix-24
-            hy=min(np.flatnonzero(hs>=hs.max()*.85),key=lambda n:abs(iy-24+n-py))+iy-24
-            observed=affine*(hx,hy);offset=math.hypot(observed[0]-expected[0],observed[1]-expected[1])
+            hx,hy,observed,offset=candidate
             controls.append({'expectedNative':list(expected),'detectedPixel':[int(hx),int(hy)],
                 'detectedNative':list(observed),'detected':True,'offsetMetres':offset})
         pixel=max(math.hypot(a,d),math.hypot(b,e));detected=[item['offsetMetres'] for item in controls if item['detected']]
