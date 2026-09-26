@@ -21,7 +21,8 @@ if(createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Rele
 const packet=LnegRasterReleaseSchema.parse(JSON.parse(bytes.toString('utf8')));
 const secret=process.env.ROCKDEV_DATABASE_URL_FILE;if(!secret)throw Error('Rockdev operator database URL file required');
 const pool=createDatabasePool((await readFile(secret,'utf8')).trim());
-try{const result=await importLnegRasterRelease(pool,packet);
+try{const result=await importLnegRasterRelease(pool,packet,undefined,id=>
+  process.stdout.write(JSON.stringify({validatedMap:id})+'\n'));
   if(activate)await activateLnegRasterRelease(pool,result.id);
   process.stdout.write(JSON.stringify({...result,activated:Boolean(activate)})+'\n');
 }finally{await pool.end();}

@@ -35,13 +35,28 @@ export function lnegAuditWindows(geometry:LnegLocalMap['footprint'],scale:LnegSc
   if(windows.length>128)discoveryFail('lneg_coverage_window_budget','LNEG map spans too many audit windows');
   return windows;
 }
+export async function importCoverageWindow(window:ReturnType<typeof lnegAuditWindows>[number],scale:LnegScale,
+  delay:(ms:number)=>Promise<unknown>=(ms)=>new Promise(resolve=>setTimeout(resolve,ms))){
+  for(let attempt=0;attempt<3;attempt++){
+    try{return await lnegCoverage.forBounds(window,scale);}
+    catch(error){
+      const message=error instanceof Error?error.message:'';
+      const transient=error instanceof Error&&
+        (error.name==='TimeoutError'||error.name==='TypeError'||/^LNEG OGC API returned (?:429|5\d\d)$/u.test(message));
+      if(!transient||attempt===2)throw error;
+      await delay(500*2**attempt);
+    }
+  }
+  throw Error('Unreachable LNEG OGC import retry state');
+}
 const summary=(row:MapRow):LnegMapSummary=>LnegMapSummarySchema.parse({id:row.id,scale:row.scale_denominator,
   title:row.metadata.title,sourcePage:row.metadata.sourcePage,revision:row.revision,legendCount:row.printed_legends.length});
 const asMap=(row:MapRow):LnegLocalMap=>LnegLocalMapSchema.parse({...row.metadata,id:row.id,scale:row.scale_denominator,
   footprint:row.footprint,originals:row.originals,printedLegends:row.printed_legends,tiles:row.tiles});
 
 /** Imported maps remain immutable. Activation changes the display release, never scan evidence. */
-export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,store=new DiscoveryArtifactStore()){
+export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,store=new DiscoveryArtifactStore(),
+  onMapValidated?:(id:string)=>void){
   const packet=LnegRasterReleaseSchema.parse(raw),{id,manifestSha256,...content}=packet;
   if(discoveryDigest(content)!==manifestSha256)discoveryFail('lneg_release_digest','LNEG raster manifest changed');
   await store.verify(packet.coverageAudit);
@@ -73,7 +88,7 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
     let matched=false;
     for(const window of lnegAuditWindows(map.footprint,map.scale)){
       if(matched)break;
-      const features=(await lnegCoverage.forBounds(window,map.scale)).features;
+      const features=(await importCoverageWindow(window,map.scale)).features;
       if(!features.length)continue;
       const result=await pool.query(`SELECT EXISTS(SELECT 1 FROM jsonb_array_elements($2::jsonb) f
         WHERE ST_Area(ST_Intersection(ST_MakeValid(ST_GeomFromGeoJSON($1)),
@@ -82,6 +97,7 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
       matched=Boolean(result.rows[0]?.matched);
     }
     if(!matched)discoveryFail('lneg_unmatched_map',`Map ${map.id} has no matching OGC lithology coverage`);
+    onMapValidated?.(map.id);
   }
   return discoveryTransaction(pool,async db=>{
     const existing=(await db.query<{revision:string;manifest_sha256:string}>(`SELECT revision::text,manifest_sha256
