@@ -1819,6 +1819,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 key={selectedPlace.placeId}
                 refreshVersion={reloadVersion}
                 placeId={selectedPlace.placeId}
+                includeArchived={includeArchived}
                 {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
               />

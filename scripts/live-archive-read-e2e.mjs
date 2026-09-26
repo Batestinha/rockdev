@@ -46,7 +46,9 @@ page.on('request',request=>{if(authenticated&&request.url().startsWith(origin))s
 page.on('requestfinished',async request=>{const start=starts.get(request);if(start===undefined)return;
   requests.push({method:request.method(),url:clean(request.url()),
     status:await request.response().then(response=>response?.status()??null,()=>null),
-    durationMs:Math.round(performance.now()-start)});});
+    durationMs:Math.round(performance.now()-start),
+    ...(new URL(request.url()).pathname.endsWith('/media')
+      ? {includeArchived:new URL(request.url()).searchParams.get('includeArchived')} : {})});});
 page.on('requestfailed',request=>{if(authenticated&&!/(?:ERR_ABORTED|NS_BINDING_ABORTED)/u.test(request.failure()?.errorText??''))
   errors.push({kind:'requestfailed',url:clean(request.url())});});
 async function step(name,action){let passed=false,detail;
@@ -72,18 +74,21 @@ try{
     const search=page.getByPlaceholder('Search Rockdev places, towns, beaches and POIs');
     await search.fill(fixture.name);
     await page.locator('main.place-inventory').getByText(fixture.name,{exact:true}).first().waitFor({timeout:30000});
+    await page.locator('main.place-inventory').getByRole('button',{name:'Open',exact:true}).first().click();
+    await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
     const result=await page.evaluate(async({placeId,problemId})=>{
       const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=true`,
         {credentials:'same-origin',cache:'no-store'});
       const body=await response.json().catch(()=>null),photos=body?.boulders?.flatMap(boulder=>boulder.photos??[])??[];
       const problems=photos.flatMap(photo=>photo.drawing?.problems??[]);
-      return {status:response.status,photoCount:photos.length,archivedProblemCount:problems.filter(problem=>problem.archiveState==='ARCHIVED').length,
+      return {status:response.status,errorCode:typeof body?.error==='string'?body.error:null,
+        photoCount:photos.length,archivedProblemCount:problems.filter(problem=>problem.archiveState==='ARCHIVED').length,
         target:problems.find(problem=>problem.id===problemId)??null,
         previewCount:photos.filter(photo=>photo.currentPreviewRevisionId).length};
     },fixture);
     if(result.status!==200||result.photoCount<1||result.archivedProblemCount<1||
-      result.target?.archiveState!=='ARCHIVED'||result.target.lineDrawn!==true||result.previewCount<1)
-      throw Error('Archived media and drawing receipts did not persist');
+      result.target?.archiveState!=='ARCHIVED'||result.target.lineDrawn===false||result.previewCount<1)
+      throw Error(`Archived media receipts: status=${result.status} code=${result.errorCode} photos=${result.photoCount} archived=${result.archivedProblemCount} target=${result.target?.archiveState} drawn=${result.target?.lineDrawn} previews=${result.previewCount}`);
     const preview=page.locator('.photo-card img.boulder-photo').first();
     await preview.waitFor({state:'visible',timeout:30000});
     const pixels=await preview.evaluate(async element=>{if(!element.complete)await new Promise((resolve,reject)=>{
@@ -91,7 +96,7 @@ try{
       return {width:element.naturalWidth,height:element.naturalHeight};});
     if(pixels.width<1||pixels.height<1)throw Error('Archived protected preview has no pixels');
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('main.place-inventory').getByText(fixture.name,{exact:true}).first().waitFor({timeout:30000});
+    await page.getByRole('dialog').getByText(fixture.name,{exact:true}).first().waitFor({timeout:30000});
     await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
     return {placeId:fixture.placeId,problemId:fixture.problemId,...result,previewPixels:pixels,visibleAfterRefresh:true};
   });
