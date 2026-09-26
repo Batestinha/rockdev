@@ -60,8 +60,11 @@ export class MapLayerService {
     const [lidar,visual]=await Promise.all([this.rows(bounds,revision,"LIDAR",query.sourceSha256,501),this.rows(bounds,revision,"VISUAL",query.sourceSha256,501)]);
     const jobs=(await this.pool.query(`SELECT j.payload->>'modality' modality,bool_or(j.failure_code IS NOT NULL) failed
       FROM rockdev.discovery_jobs j JOIN rockdev.discovery_scan_footprints f ON f.job_id=(j.payload->>'scanJobId')::uuid
-      WHERE j.kind='PUBLISH_MAP_LAYERS' AND j.state IN ('QUEUED','RUNNING') AND f.geometry && ST_MakeEnvelope($1,$2,$3,$4,4326)
-      GROUP BY j.payload->>'modality'`,bounds)).rows;
+      WHERE j.kind='PUBLISH_MAP_LAYERS' AND j.state IN ('QUEUED','RUNNING')
+        AND rockdev.scanning_job_allowed(j)
+        AND ($5::text IS NULL OR j.payload->'preparation'->>'sourceManifestSha256'=$5)
+        AND f.geometry && ST_MakeEnvelope($1,$2,$3,$4,4326)
+      GROUP BY j.payload->>'modality'`,[...bounds,query.sourceSha256??null])).rows;
     const layers=definitions.map(definition=>{
       const rows=definition.modality==="LIDAR"?lidar:visual;
       const sources=[...new Map(rows.map(row=>[row.source_sha256,sourceBinding(row)])).values()];
