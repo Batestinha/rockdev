@@ -290,6 +290,7 @@ async function run(role,mobile){
         }
         const attribution=await page.locator('.map-edge-attribution').innerText();
         if(changedPixels<2000||!attribution.includes('LNEG'))throw Error('LNEG did not visibly render with attribution');
+        if(mobile)await page.locator('summary').filter({hasText:'Map & layers'}).first().click();
         const oldCamera=new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
         if(!oldCamera||oldCamera.length!==4)throw Error('Map camera did not persist in URL');
         await page.locator('.site-map .maplibregl-ctrl-zoom-in').first().click();
