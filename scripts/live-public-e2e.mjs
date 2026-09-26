@@ -5,6 +5,7 @@ import {constants} from 'node:fs';
 import {mkdir,open,rm,stat,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
+import sharp from 'sharp';
 
 const roles=['viewer','contributor_a','contributor_b','admin'];
 const origin='https://rockdev.topomare.de';
@@ -65,6 +66,19 @@ function sanitize(url){try{const parsed=new URL(url,origin);return `${parsed.ori
 function sha256(bytes){return createHash('sha256').update(bytes).digest('hex');}
 function xyz(point){const n=2**point.zoom;return {z:point.zoom,x:Math.floor((point.lon+180)/360*n),
   y:Math.floor((1-Math.log(Math.tan(point.lat*Math.PI/180)+1/Math.cos(point.lat*Math.PI/180))/Math.PI)/2*n)};}
+async function changedCanvasPixels(before,after){
+  const first=await sharp(before).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const second=await sharp(after).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  if(first.info.width!==second.info.width||first.info.height!==second.info.height)throw Error('Map canvas size changed');
+  let changed=0;
+  for(let offset=0;offset<first.data.length;offset+=4){
+    const delta=Math.abs(first.data[offset]-second.data[offset])+
+      Math.abs(first.data[offset+1]-second.data[offset+1])+
+      Math.abs(first.data[offset+2]-second.data[offset+2]);
+    if(delta>48)changed++;
+  }
+  return changed;
+}
 
 async function run(role,mobile){
   const credential=await privateCredential(role);
@@ -78,6 +92,7 @@ async function run(role,mobile){
     acceptDownloads:false});
   const page=context.pages()[0]??await context.newPage();
   const events=[],requests=[],browserErrors=[],consoleDiagnostics=[],requestCancellations=[],gateFailures=[],expectedDenials=[];
+  const geologyTileStatuses=[];
   let rasterCatalog;
   let authenticated=false,stage='open',loginSubmittedUsernameMatched=null;
   const started=new WeakMap();
@@ -101,6 +116,8 @@ async function run(role,mobile){
     if(/(?:ERR_ABORTED|NS_BINDING_ABORTED|cancelled)/iu.test(reason))requestCancellations.push(item);
     else browserErrors.push({kind:'requestfailed',...item});
   }});
+  page.on('response',response=>{if(authenticated&&response.url().includes('/api/v5/rockdev/geology/tiles/'))
+    geologyTileStatuses.push(response.status());});
   async function step(name,action){
     const start=performance.now();let passed=false,detail;
     try{detail=await action();passed=true;return detail;}
@@ -220,6 +237,59 @@ async function run(role,mobile){
       }
       return {probes:probes.length,defects:gateFailures};
     });
+    if(role==='viewer')for(const point of covered.filter(item=>item.name.startsWith('lneg-'))){
+      await step(`render-${point.name}-pan-zoom`,async()=>{
+        await page.evaluate(()=>{
+          const key='rockdev-map-layers-v1',states=JSON.parse(localStorage.getItem(key)??'[]');
+          if(Array.isArray(states))localStorage.setItem(key,JSON.stringify(states.map(state=>
+            state?.id==='lneg-geological-sheets'?{...state,visible:false}:state)));
+        });
+        await page.goto(`${origin}/?view=map&map=${point.lon},${point.lat},${point.zoom},0`,
+          {waitUntil:'domcontentloaded',timeout:30000});
+        await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:30000});
+        const canvas=page.locator('.site-map .maplibregl-canvas').first();
+        await canvas.waitFor({state:'visible',timeout:30000});
+        await page.locator('summary').filter({hasText:'Map & layers'}).click();
+        await page.locator('summary').filter({hasText:'Raster maps'}).click();
+        const row=page.locator('.raster-layer-row').filter({hasText:'LNEG · Cartas geológicas'}).first();
+        await row.waitFor({state:'visible',timeout:30000});
+        await page.waitForFunction(()=>{
+          const row=[...document.querySelectorAll('.raster-layer-row')].find(item=>item.textContent?.includes('LNEG · Cartas geológicas'));
+          return row&&!row.textContent?.includes('No published data in this view');
+        },null,{timeout:30000});
+        const toggle=row.getByRole('switch',{name:'Show LNEG · Cartas geológicas'});
+        if(await toggle.getAttribute('aria-checked')==='true')await toggle.click();
+        await page.waitForTimeout(900);
+        const before=await canvas.screenshot({path:join(evidence,`render-${point.name}-before.png`)});
+        const tileStart=geologyTileStatuses.length;
+        const tile=page.waitForResponse(response=>response.url().includes('/api/v5/rockdev/geology/tiles/')&&
+          response.status()===200,{timeout:30000});
+        await toggle.click();
+        await tile;
+        await page.waitForTimeout(900);
+        const after=await canvas.screenshot({path:join(evidence,`render-${point.name}-after.png`)});
+        const changedPixels=await changedCanvasPixels(before,after);
+        const attribution=await page.locator('.map-edge-attribution').innerText();
+        if(changedPixels<2000||!attribution.includes('LNEG'))throw Error('LNEG did not visibly render with attribution');
+        const oldCamera=new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
+        if(!oldCamera||oldCamera.length!==4)throw Error('Map camera did not persist in URL');
+        await page.locator('.site-map .maplibregl-ctrl-zoom-in').first().click();
+        await page.waitForFunction(oldZoom=>{
+          const zoom=Number(new URL(location.href).searchParams.get('map')?.split(',')[2]);
+          return Number.isFinite(zoom)&&zoom>oldZoom+.5;
+        },oldCamera[2],{timeout:12000});
+        const box=await canvas.boundingBox();if(!box)throw Error('Map canvas has no visible bounds');
+        const from={x:box.x+box.width*.55,y:box.y+box.height*.55};
+        await page.mouse.move(from.x,from.y);await page.mouse.down();
+        await page.mouse.move(from.x-120,from.y+65,{steps:12});await page.mouse.up();
+        await page.waitForFunction(oldLon=>{
+          const lon=Number(new URL(location.href).searchParams.get('map')?.split(',')[0]);
+          return Number.isFinite(lon)&&Math.abs(lon-oldLon)>.005;
+        },oldCamera[0],{timeout:12000});
+        const camera=new URL(page.url()).searchParams.get('map');
+        return {changedPixels,attribution,geologyTileStatuses:geologyTileStatuses.slice(tileStart),camera};
+      });
+    }
     await step('notifications',async()=>{
       await page.getByRole('button',{name:/^Notifications, \d+ unread$/u}).click();
       await page.getByText('Notifications',{exact:true}).last().waitFor({timeout:10000});
