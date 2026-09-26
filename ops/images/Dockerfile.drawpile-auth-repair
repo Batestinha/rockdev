@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1.7
+# Source-bound repair on the exact previously compiled Rockdev application images.
+# The only runtime changes are the retained API no-release tile path and the
+# web-hosted Drawpile authentication handoff assets.
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_WEB_BASE_IMAGE
+
+FROM ${ROCKDEV_API_BASE_IMAGE} AS api
+USER 0:0
+ARG ROCKDEV_REPAIRED_API_FILE_SHA256
+RUN test "$(sha256sum /app/services/api/dist/rockdev/lneg-location-service.js | cut -d' ' -f1)" = "${ROCKDEV_REPAIRED_API_FILE_SHA256}"
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
+USER 0:0
+RUN test ! -e /usr/share/nginx/html/drawpile-auth && test -f /usr/share/nginx/html/index.html
+COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
+ARG ROCKDEV_HANDOFF_SHA256
+RUN test "$(sha256sum /usr/share/nginx/html/drawpile-auth/handoff.js | cut -d' ' -f1)" = "${ROCKDEV_HANDOFF_SHA256}"
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 101:101
