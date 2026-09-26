@@ -447,7 +447,9 @@ test("current images require the current schema in both operator gates", () => {
   for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql",
     "213_numbered_topo_presentation_refresh.sql","214_collaboration_topo_status_place_binding.sql",
     "215_acquisition_pending_state_lookup.sql","216_service_projection_writer_login.sql",
-    "217_scanning_invalid_mask_resolution.sql"]){
+    "217_scanning_invalid_mask_resolution.sql",
+    "218_photo_replacement_line_lock_privilege.sql",
+    "219_live_e2e_fixture_archive_receipts.sql"]){
     const staged=new Map(environment);staged.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.doesNotThrow(()=>validateReleaseEnvironment(staged,{allowExample:true}));
   }

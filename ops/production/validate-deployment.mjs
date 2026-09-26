@@ -44,6 +44,8 @@ const productionMigrationTargets = new Set([
   "215_acquisition_pending_state_lookup.sql",
   "216_service_projection_writer_login.sql",
   "217_scanning_invalid_mask_resolution.sql",
+  "218_photo_replacement_line_lock_privilege.sql",
+  "219_live_e2e_fixture_archive_receipts.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
