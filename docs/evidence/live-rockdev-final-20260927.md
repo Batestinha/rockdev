@@ -1,6 +1,8 @@
 # Public live Rockdev verification, 2026-09-27
 
-**Gate: passed after recovery, on the deployed Rockdev images below.** This is a
+**Historical gate for source `76dba65`: passed after recovery.** The current
+signed release and its complete live gate are recorded in
+[the `64adec0` report](live-rockdev-final-64adec0-20260927.md). This is a
 public-stack browser result, not an isolated-service result. One shared-host
 pressure incident interrupted an earlier Firefox run; its failed trace is
 retained. The affected roles passed fresh runs after the host guard recovered.
