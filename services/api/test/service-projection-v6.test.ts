@@ -1,11 +1,13 @@
 import {createHash} from "node:crypto";
-import {readFileSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {describe,expect,it,vi} from "vitest";
 import {canonicalJson} from "@topomare/rockdev-contracts";
 import {applyServiceProjectionV6,serviceProjectionMarkerBytes,serviceProjectionMarkerPath}
   from "../src/rockdev/service-projection-v6.js";
-import {geoPackagePoint} from "../src/rockdev/mergin-offline-publisher.js";
+import {geoPackagePoint,MerginCeOfflinePublisherTransport} from "../src/rockdev/mergin-offline-publisher.js";
 import {MerginReconciliationService} from "../src/rockdev/mergin-reconciliation-service.js";
 
 const boulder="11111111-1111-4111-8111-111111111111";
@@ -14,6 +16,66 @@ const actor="33333333-3333-4333-8333-333333333333";
 const mutation="44444444-4444-4444-8444-444444444444";
 
 describe("service-authored field-v6 projection",()=>{
+  it("accepts a growing Mergin finish response and verifies the committed marker",async()=>{
+    const directory=mkdtempSync(join(tmpdir(),"rockdev-service-finish-"));
+    const path=join(directory,"rockdev.gpkg"),observedAt="2026-09-24T12:00:00.000Z";
+    const sha1=(bytes:Uint8Array)=>createHash("sha1").update(bytes).digest("hex");
+    try{
+      const database=new DatabaseSync(path);
+      try{
+        database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+        database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,
+          aggregate_revision,geometry_revision,observed_at) VALUES(?,'BOULDER',NULL,
+          'Before','POTENTIAL_UNVISITED',1,1,?)`).run(boulder,observedAt);
+      }finally{database.close();}
+      const files=new Map<string,Buffer>([["rockdev.gpkg",readFileSync(path)]]);
+      const projectId="55555555-5555-4555-8555-555555555555",transaction="66666666-6666-4666-8666-666666666666";
+      const uploads=new Map<string,Buffer>();
+      let version=1,changes:{added:Array<{path:string;chunks:string[]}>;
+        updated:Array<{path:string;chunks:string[]}>}|undefined;
+      const response=(value:unknown)=>new Response(JSON.stringify(value),{
+        headers:{"content-type":"application/json"}});
+      const fetcher:typeof fetch=async(raw,init)=>{
+        const url=new URL(String(raw));
+        if(url.pathname==="/v1/auth/login")return response({username:"service-writer",session:{token:"session"}});
+        if(url.pathname==="/v1/project/field/rockdev")return response({id:projectId,
+          namespace:"field",name:"rockdev",version:`v${version}`,
+          files:[...files].map(([file,bytes])=>({path:file,size:bytes.length,checksum:sha1(bytes)}))});
+        if(url.pathname==="/v1/project/raw/field/rockdev"){
+          const bytes=files.get(url.searchParams.get("file")??"");
+          return bytes?new Response(new Uint8Array(bytes),{headers:{"content-type":"application/octet-stream"}}):
+            new Response(null,{status:404});
+        }
+        if(url.pathname==="/v1/project/push/field/rockdev"){
+          changes=(JSON.parse(String(init?.body)) as {changes:typeof changes}).changes;
+          return response({transaction});
+        }
+        if(url.pathname.startsWith(`/v1/project/push/chunk/${transaction}/`)){
+          uploads.set(url.pathname.split("/").at(-1)!,Buffer.from(init?.body as Uint8Array));
+          return response({ok:true});
+        }
+        if(url.pathname===`/v1/project/push/finish/${transaction}`){
+          for(const file of [...changes!.added,...changes!.updated])files.set(file.path,uploads.get(file.chunks[0]!)!);
+          version++;
+          return response({ok:true,project:"x".repeat(19_000)});
+        }
+        throw Error(`Unexpected Mergin request: ${url.pathname}`);
+      };
+      const snapshot={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",
+        mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"NAME",
+        fieldRevision:2,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
+        record:{id:boulder,parent_feature_id:null,name:"After",feature_kind:"BOULDER",
+          lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:2,geometry_revision:1,
+          source_feature_id:boulder,location:null,updated_at:observedAt}};
+      const transport=new MerginCeOfflinePublisherTransport("https://mergin.example.test",1000,fetcher);
+      await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
+        upstreamProjectId:projectId,credential:{login:"service-writer",password:"private",
+          expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot}))
+        .resolves.toEqual({projectVersion:2,author:"service-writer"});
+      expect(files.has(serviceProjectionMarkerPath(mutation))).toBe(true);
+    }finally{rmSync(directory,{recursive:true,force:true});}
+  });
+
   it("upgrades a published field-v5 package for Potential containers without losing existing rows",()=>{
     const database=new DatabaseSync(":memory:");
     const region="77777777-7777-4777-8777-777777777777";

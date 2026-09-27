@@ -641,7 +641,7 @@ export class MerginCeOfflinePublisherTransport implements
         await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`, {
           method: "POST",
           token,
-          maximumBytes: 16_384,
+          maximumBytes: MAXIMUM_JSON_BYTES,
         });
         const committed = ProjectSnapshotSchema.parse(await this.json(projectUrl, {
           token,
@@ -802,7 +802,7 @@ export class MerginCeOfflinePublisherTransport implements
       }
       try {
         await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`, {
-          method: "POST", token, maximumBytes: 16_384,
+          method: "POST", token, maximumBytes: MAXIMUM_JSON_BYTES,
         });
         const committed = ProjectSnapshotSchema.parse(await this.json(projectUrl, {
           token,
@@ -892,7 +892,7 @@ export class MerginCeOfflinePublisherTransport implements
         throw Error("Service writer lease expired before native commit");
       try{
         await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`,{
-          method:"POST",token,maximumBytes:16_384});
+          method:"POST",token,maximumBytes:MAXIMUM_JSON_BYTES});
         const committed=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
         const committedMarker=committed.files.find(file=>file.path===markerPath);
         const committedGpkg=committed.files.find(file=>file.path===GEOPACKAGE_PATH);

@@ -302,9 +302,11 @@ async function run(role,mobile){
         const from={x:box.x+box.width*.55,y:box.y+box.height*.55};
         await page.mouse.move(from.x,from.y);await page.mouse.down();
         await page.mouse.move(from.x-120,from.y+65,{steps:12});await page.mouse.up();
+        // A 120px pan at zoom 14 spans about 0.005 degrees; allow animation
+        // and camera rounding while still requiring a material map move.
         await page.waitForFunction(oldLon=>{
           const lon=Number(new URL(location.href).searchParams.get('map')?.split(',')[0]);
-          return Number.isFinite(lon)&&Math.abs(lon-oldLon)>.005;
+          return Number.isFinite(lon)&&Math.abs(lon-oldLon)>.001;
         },oldCamera[0],{timeout:12000});
         const camera=new URL(page.url()).searchParams.get('map');
         return {changedPixels,attribution,geologyTileStatuses:geologyTileStatuses.slice(tileStart),camera};
@@ -408,7 +410,14 @@ async function run(role,mobile){
       if(layout.documentWidth>layout.width+2||!layout.mapVisible)throw Error('Mobile map layout failed');
       return layout;
     });
-  }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',url:sanitize(page.url()),
+  }catch(error){
+    const message=String(error?.message??error)
+      .replaceAll(credential.username,'[redacted]')
+      .replaceAll(credential.password,'[redacted]')
+      .replaceAll(credential.totpSeed,'[redacted]')
+      .replace(/https?:\/\/[^\s'"`]+/gu,value=>sanitize(value))
+      .slice(0,400);
+    events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',message,url:sanitize(page.url()),
     loginSubmittedUsernameMatched,
     visibleForms:await page.evaluate(()=>[...document.querySelectorAll('form')].map(f=>f.id)).catch(()=>[]),
     errorBanner:await page.locator('.alert-error,.pf-c-alert__title,[role="alert"],#input-error,.kc-feedback-text,#kc-error-message').allTextContents().then(a=>a.map(s=>s.slice(0,120)),()=>[])});
