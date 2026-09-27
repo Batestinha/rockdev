@@ -57,7 +57,10 @@ describe("one map node grouping model",()=>{
   });
 
   it("reveals a child that is visually separated from a small parent footprint",()=>{
-    const narrow={...parent,footprint:undefined} as RockdevPlaceV4;
+    const narrow={...parent,footprint:{type:"Polygon",coordinates:[[
+      [-9.09001,38.43999],[-9.08999,38.43999],[-9.08999,38.44001],
+      [-9.09001,38.44001],[-9.09001,38.43999],
+    ]]}} as RockdevPlaceV4;
     expect(buildMapNodesV1([narrow,child("far",-9.05)],11).map(node=>node.key)).toEqual(["place:far"]);
   });
 
