@@ -101,7 +101,8 @@ describe.skipIf(!file)("Browse on an isolated PostGIS database", () => {
       await workflow.archiveProblem(actor, problem.lineId, { mutationId: randomUUID(), reason: "Retained history" });
       await owner.query("RESET ROLE");
       await owner.query(`UPDATE rockdev.boulders SET archived_at=clock_timestamp(),archived_by=$2,
-        archive_reason='Integration archive fixture' WHERE id=$1`, [boulder, actor]);
+        archive_reason='Integration archive fixture',standalone_lifecycle='BUSTED',
+        aggregate_revision=aggregate_revision+1 WHERE id=$1`, [boulder, actor]);
       await owner.query("SET LOCAL ROLE rockdev_api");
       await expect(photos.listPlaceMedia(actor, boulder)).rejects.toMatchObject({ code: "place_not_found" });
       const history = await workflow.listPlaceMedia(actor, boulder, {
