@@ -41,6 +41,26 @@ describe("one map node grouping model",()=>{
     expect(nodes[0]?.children.map(child=>child.placeId)).toEqual(["a","b"]);
   });
 
+  it("uses the actual fractional zoom to reveal a nested place at one shared point",()=>{
+    const footprint={type:"Polygon",coordinates:[[
+      [-9.090225,38.439775],[-9.089775,38.439775],[-9.089775,38.440225],
+      [-9.090225,38.440225],[-9.090225,38.439775],
+    ]]};
+    const region={...parent,placeId:"region",kind:"REGION",parentPlaceId:null,footprint} as RockdevPlaceV4;
+    const area={...parent,placeId:"area",kind:"AREA",parentPlaceId:"region",footprint} as RockdevPlaceV4;
+    const sector={...parent,placeId:"sector",kind:"SECTOR",parentPlaceId:"area",footprint} as RockdevPlaceV4;
+    const boulder={...child("boulder",-9.09),parentPlaceId:"sector"} as RockdevPlaceV4;
+    const places=[region,area,sector,boulder];
+    expect(buildMapNodesV1(places,17).map(node=>node.key)).toEqual(["place:region"]);
+    expect(buildMapNodesV1(places,17.85).map(node=>node.key)).toEqual(["place:boulder"]);
+    expect(mapPointsGeoJson(places,undefined,17.85).features[0]?.properties?.kind).toBe("BOULDER");
+  });
+
+  it("reveals a child that is visually separated from a small parent footprint",()=>{
+    const narrow={...parent,footprint:undefined} as RockdevPlaceV4;
+    expect(buildMapNodesV1([narrow,child("far",-9.05)],11).map(node=>node.key)).toEqual(["place:far"]);
+  });
+
   it("groups only eligible places after filters",()=>{
     const places=[parent,child("a",-9.09),child("b",-9.09)];
     expect(buildMapNodesV1(places.filter(place=>place.placeId!=="b"),22).map(node=>node.key)).toEqual(["place:a"]);

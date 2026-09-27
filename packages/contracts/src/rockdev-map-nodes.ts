@@ -65,12 +65,21 @@ function representatives(places: readonly RockdevPlaceV4[], zoom: number): Repre
   };
   const result: Representative[] = [];
   const visited = new Set<string>();
+  const separatedChildren = (point:Point,descendants:readonly RockdevPlaceV4[]) => {
+    const projected=[mercator(point,zoom),...descendants.flatMap(child=>{
+      const childPoint=markerPoint(child);
+      return childPoint?[mercator(childPoint,zoom)]:[];
+    })];
+    const xs=projected.map(value=>value[0]),ys=projected.map(value=>value[1]);
+    return Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))>=MAP_NODE_COLLISION_PIXELS;
+  };
   const visit = (place: RockdevPlaceV4) => {
     if (visited.has(place.placeId)) return;
     visited.add(place.placeId);
     const descendants = children.get(place.placeId) ?? [];
     const point = markerPoint(place);
-    if (descendants.length && (!point || footprintPixels(place, zoom) >= MAP_PARENT_FOOTPRINT_PIXELS || zoom >= MAX_ZOOM)) {
+    if (descendants.length && (!point || footprintPixels(place, zoom) >= MAP_PARENT_FOOTPRINT_PIXELS ||
+      separatedChildren(point,descendants))) {
       for (const child of descendants) visit(child);
     } else if (point) result.push({ place, point, descendants: count(place) });
   };
@@ -152,12 +161,12 @@ export function buildMapNodesV1(places: readonly RockdevPlaceV4[], zoom: number,
     return !!point&&point[0]>=viewport.west&&point[0]<=viewport.east&&
       point[1]>=viewport.south&&point[1]<=viewport.north;
   }):places;
-  const level = Math.max(0, Math.min(MAX_ZOOM, Math.floor(zoom)));
+  const level = Math.max(0, Math.min(MAX_ZOOM, zoom));
   const nodes = groupAtZoom(eligible, level);
   const unresolved = new Map(nodes.filter(node=>!(node.kind==="COUNT_GROUP"&&
     node.children.every(child=>child.kind==="BOULDER"&&child.point[0]===node.children[0]?.point[0]&&
       child.point[1]===node.children[0]?.point[1]))).map(node => [node.key, node]));
-  for (let next = level + 1; next <= MAX_ZOOM && unresolved.size; next++) {
+  for (let next = Math.floor(level) + 1; next <= MAX_ZOOM && unresolved.size; next++) {
     const nextNodes = groupAtZoom(eligible, next);
     const nextKeys = new Set(nextNodes.map(node => node.key));
     for (const [key, node] of unresolved) if (!nextKeys.has(key)) {
