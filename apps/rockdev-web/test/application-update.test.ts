@@ -84,6 +84,21 @@ describe("Rockdev application updates", () => {
     expect(state.reload).not.toHaveBeenCalled();
   });
 
+  it("does not announce a first worker that is briefly waiting", async () => {
+    const state = browser();
+    state.serviceWorker.controller = null; state.registration.active = null;
+    const first = new Worker(); first.state = "installed";
+    state.registration.waiting = first;
+    const updates = await import("../src/application-update.js");
+    const notify = vi.fn(); updates.subscribeToRockdevApplicationUpdates(notify);
+    updates.initializeRockdevApplicationUpdates(); await settle();
+    expect(notify).not.toHaveBeenCalled();
+    state.registration.waiting = null; state.registration.active = first;
+    state.serviceWorker.controller = first;
+    state.serviceWorker.dispatchEvent(new Event("controllerchange"));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("waits for both activation and control, then reloads once for an explicit request", async () => {
     const state = browser();
     const replacement = new Worker(); replacement.state = "installed";

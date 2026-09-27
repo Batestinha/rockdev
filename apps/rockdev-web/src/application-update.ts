@@ -21,11 +21,14 @@ function registerApplication(): Promise<ServiceWorkerRegistration> {
   if (!registration) {
     registration = navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" })
       .then((value) => {
+        const replacesControlledWorker = (worker: ServiceWorker) =>
+          (value.active !== null && value.active !== worker) ||
+          (navigator.serviceWorker.controller !== null && navigator.serviceWorker.controller !== worker);
         const observeInstaller = () => {
           const worker = value.installing;
           if (!worker) return;
           const changed = () => {
-            if (worker.state === "installed" && (value.active || navigator.serviceWorker.controller)) announceUpdate();
+            if (worker.state === "installed" && replacesControlledWorker(worker)) announceUpdate();
             if (["installed", "activated", "redundant"].includes(worker.state)) worker.removeEventListener("statechange", changed);
           };
           worker.addEventListener("statechange", changed);
@@ -33,7 +36,9 @@ function registerApplication(): Promise<ServiceWorkerRegistration> {
         };
         value.addEventListener("updatefound", observeInstaller);
         observeInstaller();
-        if (value.waiting) announceUpdate();
+        // A first install can briefly be waiting in Firefox while this tab is
+        // still uncontrolled. It is an update only if another worker exists.
+        if (value.waiting && replacesControlledWorker(value.waiting)) announceUpdate();
         return value;
       }).catch((error: unknown) => { registration = undefined; throw error; });
   }
