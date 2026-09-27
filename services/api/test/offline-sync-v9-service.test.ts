@@ -1,3 +1,4 @@
+import {ZodError} from "zod";
 import {randomUUID} from "node:crypto";
 import {describe,expect,it,vi} from "vitest";
 import type {DatabasePool} from "../src/database.js";
@@ -5,7 +6,7 @@ import type {AccessService} from "../src/access-service.js";
 import type {RockdevPlaceService} from "../src/rockdev/place-service.js";
 import {CollaborationError,CollaborationService} from "../src/rockdev/collaboration-service.js";
 import {RockdevOfflineSyncV9Service} from "../src/rockdev/offline-sync-v9-service.js";
-import {canonicalJson} from "@topomare/rockdev-contracts";
+import {canonicalJson,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {createHash} from "node:crypto";
 
 function fixture(){
@@ -13,6 +14,8 @@ function fixture(){
   const operations=new Map<string,unknown>();
   const commits=new Map<string,unknown>();
   const appliedFields=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
+  const appliedPlaces=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
+  const appliedArchives=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
   let audits=0;
   let failReceiptInsert=false;
   const query=async(sql:string,parameters:unknown[]=[]):Promise<{rows:Record<string,unknown>[];rowCount:number}>=>{
@@ -36,7 +39,10 @@ function fixture(){
       const row=appliedFields.get(String(parameters[1]));
       return {rows:row?[row]:[],rowCount:row?1:0};
     }
-    if(sql.includes("FROM rockdev.boulder_place_actions"))return {rows:[],rowCount:0};
+    if(sql.includes("FROM rockdev.boulder_place_actions")||sql.includes("FROM rockdev.topo_lifecycle_mutations")){
+      const row=(sql.includes("topo_lifecycle_mutations")?appliedArchives:appliedPlaces).get(String(parameters[1]));
+      return {rows:row?[row]:[],rowCount:row?1:0};
+    }
     if(sql.includes("INSERT INTO rockdev.offline_sync_operation_receipts_v9")){
       if(failReceiptInsert){failReceiptInsert=false;throw new Error("receipt connection lost");}
       operations.set(`${key}:${String(parameters[1])}`,JSON.parse(String(parameters[4])) as unknown);
@@ -66,18 +72,35 @@ function fixture(){
       response_snapshot:{fieldRevision:2}});
     return {fieldRevision:2};
   });
+  const positionBoulder=vi.fn(async(_actor:string,boulderId:string,request:{mutationId:string;location:unknown;positionSource:string})=>{
+    const place={placeId:boulderId,kind:"BOULDER",name:"Positioned",parentPlaceId:null,depth:0,
+      source:"DIRECT",lifecycle:"POTENTIAL_UNVISITED",featureKind:"BOULDER",aggregateRevision:2,geometryRevision:2,
+      location:request.location,positionSource:request.positionSource,originatingCandidateId:null,characteristics:[],
+      createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
+      management:{renameMode:"DIRECT",deletion:{status:"ALLOWED",blockers:[]}}};
+    appliedPlaces.set(request.mutationId,{request_sha256:createHash("sha256").update(
+      canonicalJson({boulderId,request})).digest("hex"),response_snapshot:place});
+    return {place};
+  });
+  const archiveProblem=vi.fn(async(_actor:string,targetId:string,request:{mutationId:string;reason:string;expectedLifecycleRevision:number})=>{
+    const result={targetId,targetKind:"PROBLEM",archiveState:"ARCHIVED",lifecycleRevision:request.expectedLifecycleRevision+1,replayed:false};
+    appliedArchives.set(request.mutationId,{request_sha256:createHash("sha256").update(canonicalJson({
+      targetKind:"PROBLEM",targetId,operation:"ARCHIVE",...request})).digest("hex"),response_snapshot:result});
+    return result;
+  });
   const createBoulder=vi.fn().mockResolvedValue({place:{placeId:randomUUID()}});
   const service=new RockdevOfflineSyncV9Service(pool,{check} as unknown as AccessService,
-    {createBoulder} as unknown as RockdevPlaceService,
-    {mutateOffline,offlineMutationDigest} as unknown as CollaborationService);
+    {createBoulder,positionBoulder} as unknown as RockdevPlaceService,
+    {mutateOffline,offlineMutationDigest} as unknown as CollaborationService,
+    {archiveProblem} as never);
   const actor=randomUUID(),recordId=randomUUID();
   const field=(value:string)=>({kind:"FIELD_PATCH" as const,operationId:randomUUID(),
     observedAt:new Date().toISOString(),recordKind:"PLACE" as const,recordId,fieldKey:"NAME",
     expectedFieldRevision:1,value});
-  const batch=(operations:ReturnType<typeof field>[])=>({schemaVersion:9 as const,
+  const batch=(operations:RockdevOfflineOperationV9[])=>({schemaVersion:9 as const,
     contract:"topomare.rockdev.offline-sync.v9" as const,batchId:randomUUID(),deviceId:randomUUID(),
     createdAt:new Date().toISOString(),operations});
-  return {service,actor,field,batch,mutateOffline,createBoulder,check,
+  return {service,actor,field,batch,mutateOffline,createBoulder,positionBoulder,archiveProblem,check,
     loseNextReceipt:()=>{failReceiptInsert=true;},
     count:()=>({operations:operations.size,commits:commits.size,audits})};
 }
@@ -167,4 +190,54 @@ describe("offline sync v9 receipt boundary",()=>{
     expect(f.createBoulder).toHaveBeenCalledWith(f.actor,expect.objectContaining({
       mutationId:operationId,parentPlaceId:null,location:{type:"Point",coordinates:[-25.5,37.8]}}));
   });
+  it("does not apply dependent work after a rejected earlier operation",async()=>{
+    const f=fixture(),first=f.field("first"),second={...f.field("second"),dependsOn:[first.operationId]};
+    f.mutateOffline.mockRejectedValueOnce(new CollaborationError("field_stale","Changed",{fieldRevision:3,value:"other"}));
+    const result=await f.service.submit(f.actor,f.batch([first,second]));
+    expect(result).toMatchObject({stage:"NEEDS_REVIEW",results:[{status:"STALE"},
+      {operationId:second.operationId,status:"REJECTED",reason:"dependency_failed"}]});
+    expect(f.mutateOffline).toHaveBeenCalledTimes(1);
+  });
+  it("keeps dependent operations retryable while a prerequisite is deferred",async()=>{
+    const f=fixture(),first=f.field("first"),second={...f.field("second"),dependsOn:[first.operationId]};
+    const batch=f.batch([first,second]);
+    f.mutateOffline.mockRejectedValueOnce(new CollaborationError("field_locked","Busy"));
+    expect(await f.service.submit(f.actor,batch)).toMatchObject({stage:"RETRY_PENDING",
+      results:[{status:"DEFERRED"},{status:"DEFERRED",reason:"dependency_pending"}]});
+    expect(f.count().operations).toBe(0);
+    expect(await f.service.submit(f.actor,batch)).toMatchObject({stage:"COMMITTED"});
+    expect(f.mutateOffline).toHaveBeenCalledTimes(3);
+  });
+
+  it("recovers a committed position after receipt loss and grant revocation",async()=>{
+    const f=fixture(),operation:RockdevOfflineOperationV9={kind:"BOULDER_POSITION",operationId:randomUUID(),
+      observedAt:new Date().toISOString(),placeId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,
+      location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS",accuracyMetres:5};
+    const batch=f.batch([operation]);f.loseNextReceipt();
+    await expect(f.service.submit(f.actor,batch)).rejects.toThrow("receipt connection lost");
+    f.check.mockResolvedValue({allowed:false});
+    expect(await f.service.submit(f.actor,batch)).toMatchObject({stage:"COMMITTED",
+      results:[{status:"APPLIED",recordId:operation.placeId,aggregateRevision:2,geometryRevision:2}]});
+    expect(f.positionBoulder).toHaveBeenCalledTimes(1);
+  });
+  it("recovers an attributed archive receipt before checking a later revoked grant",async()=>{
+    const f=fixture(),operation:RockdevOfflineOperationV9={kind:"ARCHIVE_STATE",operationId:randomUUID(),
+      observedAt:new Date().toISOString(),targetKind:"PROBLEM",targetId:randomUUID(),expectedLifecycleRevision:1,
+      archiveState:"ARCHIVED",reason:"Field inspection"};
+    const batch=f.batch([operation]);f.loseNextReceipt();
+    await expect(f.service.submit(f.actor,batch)).rejects.toThrow("receipt connection lost");
+    f.check.mockResolvedValue({allowed:false});
+    expect(await f.service.submit(f.actor,batch)).toMatchObject({stage:"COMMITTED",
+      results:[{status:"APPLIED",recordId:operation.targetId,lifecycleRevision:2}]});
+    expect(f.archiveProblem).toHaveBeenCalledTimes(1);
+  });
+
+  it("receipts an invalid field and continues independent work",async()=>{
+    const f=fixture(),request=f.batch([f.field("invalid"),f.field("valid")]);
+    f.mutateOffline.mockRejectedValueOnce(new ZodError([{code:"custom",path:["value"],message:"Invalid field"}]));
+    const result=await f.service.submit(f.actor,request);
+    expect(result).toMatchObject({stage:"NEEDS_REVIEW",results:[{status:"REJECTED",reason:"invalid_field_value"},{status:"APPLIED"}]});
+    expect(f.mutateOffline).toHaveBeenCalledTimes(2);
+  });
+
 });

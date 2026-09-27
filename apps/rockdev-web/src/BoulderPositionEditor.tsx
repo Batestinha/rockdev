@@ -13,7 +13,7 @@ import { useRockdevOffline } from "./RockdevOfflineContext.js";
 type Boulder = Extract<RockdevPlaceV4, { kind: "BOULDER" }>;
 type PositionRequest = z.infer<typeof RockdevBoulderPositionRequestSchema>;
 type Observation = Pick<PositionRequest, "location" | "positionSource" | "accuracyMetres" | "observedAt">;
-type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" };
+type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" | "DEVICE" };
 
 export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone }: {
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
@@ -94,7 +94,11 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
           ...(reason.trim() ? { reason: reason.trim() } : {}),
           ...(capability.transport === "MERGIN_COMMAND" ? { expectedSourceProjectVersion: capability.expectedSourceProjectVersion } : {}) });
         setReviewed({ request, transport: capability.transport });
-      } else throw new Error("Reconnect before positioning this Boulder. Its coordinates remain in this draft.");
+      } else {
+        setReviewed({request:RockdevBoulderPositionRequestSchema.parse({mutationId,...observation,
+          expectedAggregateRevision:place.aggregateRevision,expectedGeometryRevision:place.geometryRevision,
+          ...(reason.trim()?{reason:reason.trim()}:{})}),transport:"DEVICE"});
+      }
       setAttempted(false); setCanRevise(true);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not review this position"); }
     finally { setBusy(false); }
@@ -104,7 +108,12 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
     if (!reviewed || busy) return;
     setBusy(true); setAttempted(true); setCanRevise(false); setError(undefined);
     try {
-      {
+      if(reviewed.transport==="DEVICE"){
+        const {mutationId,...request}=reviewed.request;
+        await offline.queueOperations([{...request,kind:"BOULDER_POSITION",operationId:mutationId,
+          observedAt:request.observedAt??new Date().toISOString(),placeId:place.placeId}]);
+        onDone("Boulder position saved on this device.");
+      }else{
         if (!offline.online) throw new Error("Connect to retry this reviewed position. Its original request is retained.");
         const result = await positionBoulder(place.placeId, reviewed.request);
         onDone("command" in result ? `Boulder position sent to Mergin (${result.command.status}). Its progress is shown under Mergin changes.`
@@ -149,6 +158,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
           ...(reviewed.request.reason ? [{ key: "reason", label: "Reason", children: reviewed.request.reason }] : []),
         ]} />
         <Typography.Paragraph>{reviewed.transport === "DIRECT" ? "Saving updates this Boulder and its derived parent boundaries."
+          : reviewed.transport==="DEVICE"?"Saving keeps this position on your device until Rockdev checks it when connected."
           : "Mergin will publish and reconcile this position before it appears in Rockdev."}</Typography.Paragraph>
         {attempted && !canRevise ? <Alert type="info" message="Retry uses the same reviewed position. You can close this panel and resume from the draft notice." /> : null}
         <Space wrap>

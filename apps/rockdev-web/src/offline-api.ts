@@ -1,5 +1,5 @@
 import {
-  RockdevOfflineWorkspaceManifestV11Schema,
+  RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,canonicalJson,
   RockdevOfflineSyncBatchV8Schema,
   RockdevOfflineSyncResponseV8Schema,
   type RockdevOfflineSyncBatchV8,
@@ -8,6 +8,7 @@ import {
   type RockdevOfflineSyncBatchV9,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
+import {IncrementalSha256} from "./sha256-incremental.js";
 import { parseServerContract } from "./server-contract.js";
 
 async function responseError(response: Response): Promise<Error> {
@@ -21,13 +22,19 @@ async function responseError(response: Response): Promise<Error> {
   }
 }
 
-export async function loadOfflineWorkspace(projectId?: string) {
+export async function loadOfflineWorkspace(projectId?: string,current=false) {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("projectId", projectId);
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-  const response = await apiRequest(`/v8/rockdev/offline/workspace${suffix}`);
+  const response = await apiRequest(`/${current?"v12":"v8"}/rockdev/offline/workspace${suffix}`);
   if (!response.ok) throw await responseError(response);
-  return parseServerContract(RockdevOfflineWorkspaceManifestV11Schema, await response.json(), "offline workspace");
+  const body=await response.json();
+  if(!current)return parseServerContract(RockdevOfflineWorkspaceManifestV11Schema,body,"offline workspace");
+  const workspace=parseServerContract(RockdevOfflineWorkspaceManifestV12Schema,body,"offline workspace v12");
+  const {snapshot,...state}=workspace;
+  const digest=new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex();
+  if(digest!==snapshot.stateSha256)throw new Error("Saved workspace integrity check failed. Retry the download.");
+  return workspace;
 }
 
 export async function submitOfflineFieldBatch(batch:RockdevOfflineSyncBatchV8){

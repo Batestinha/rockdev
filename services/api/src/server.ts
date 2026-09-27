@@ -286,7 +286,6 @@ export function createServer(input: {
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
-  const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
     reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   const retiredWorkspaceRead = async (_request: unknown, reply: FastifyReply) =>
@@ -322,6 +321,7 @@ export function createServer(input: {
     input.rockdevMediaGateway,
     input.drawpileEditorOrigin,
   );
+  const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration,topoWorkflows);
   if (input.drawpileActivityToken) {
     server.put("/internal/v1/drawpile/editor-activity", { bodyLimit: 262_144 }, async (request, reply) => {
       if (!tokenMatches(request.headers.authorization, input.drawpileActivityToken!)) {
@@ -1614,6 +1614,13 @@ export function createServer(input: {
       try{return await offline.nationalWorkspaceManifestV11(actor.topomareUserId);}
       catch(error){return domainError(error,reply);}
     }));
+  server.get("/v12/rockdev/offline/workspace",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(input.featureFlags?.offlineSyncV9!==true)return reply.code(503).send({error:"offline_sync_v9_disabled"});
+      if(actor.credentialKind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      try{return await offline.nationalWorkspaceManifestV12(actor.topomareUserId);}
+      catch(error){return domainError(error,reply);}
+    }));
   server.post("/v8/rockdev/offline/field-batches",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const batch=RockdevOfflineSyncBatchV8Schema.parse(request.body);
@@ -1644,11 +1651,20 @@ export function createServer(input: {
         batchId:batch.batchId,results});
     }));
 
-  server.post("/v9/rockdev/offline/batches",async(request,reply)=>
+  server.post("/v9/rockdev/offline/batches",{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       if(input.featureFlags?.offlineSyncV9!==true)return reply.code(503).send({error:"offline_sync_v9_disabled"});
       if(actor.credentialKind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
       try{return await offlineSyncV9.submit(actor.topomareUserId,request.body);}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get("/v9/rockdev/offline/batches/:batchId",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(input.featureFlags?.offlineSyncV9!==true)return reply.code(503).send({error:"offline_sync_v9_disabled"});
+      if(actor.credentialKind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      const {batchId}=z.object({batchId:UuidSchema}).strict().parse(request.params);
+      try{const receipt=await offlineSyncV9.status(actor.topomareUserId,batchId);
+        return receipt??reply.code(404).send({error:"batch_not_found"});}
       catch(error){return domainError(error,reply);}
     }));
 

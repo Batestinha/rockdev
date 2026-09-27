@@ -8,7 +8,7 @@ import {
   RockdevOfflineWorkspaceManifestV6Schema,
   RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema,
   RockdevOfflineWorkspaceManifestV9Schema,
-  RockdevOfflineWorkspaceManifestV11Schema,
+  RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,
   RockdevOfflineSyncBatchV8Schema,
   RockdevOfflineSyncResponseV8Schema,
   RockdevOfflineSyncBatchV9Schema,
@@ -20,7 +20,7 @@ import {
   type RockdevOfflineWorkspaceManifestV6,
   type RockdevOfflineWorkspaceManifestV7, type RockdevOfflineWorkspaceManifestV8,
   type RockdevOfflineWorkspaceManifestV9,
-  type RockdevOfflineWorkspaceManifestV11,
+  type RockdevOfflineWorkspaceManifestV11,type RockdevOfflineWorkspaceManifestV12,
   type RockdevOfflineSyncResponseV8,
   type RockdevOfflineSyncReceiptV9,
   RockdevOfflinePermitEnrollmentResponseV1Schema,
@@ -55,19 +55,24 @@ interface QueueIndex {
   submissionState?: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 
-export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined};
+export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined; deviceRevokedAt?:string|undefined};
 const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
     RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
-    RockdevOfflineWorkspaceManifestV11Schema]),
+    RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
   permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
-}).strict();
+  deviceRevokedAt:IsoDateTimeSchema.optional(),
+}).strict().superRefine((snapshot,context)=>{
+  if(snapshot.workspace.schemaVersion===12&&snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
+    context.addIssue({code:"custom",path:["workspace","snapshot","accountId"],
+      message:"This snapshot belongs to another account"});
+});
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
-  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11;
+  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11|RockdevOfflineWorkspaceManifestV12;
 const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().extend({
   submissionState:z.literal("NEVER_ATTEMPTED"),objects:z.array(z.never()).length(0),
   sequence:z.number().int().positive().safe(),
@@ -79,7 +84,11 @@ const StoredBatchV9Schema=RockdevOfflineSyncBatchV9Schema.innerType().extend({
   objects:z.array(z.never()).length(0),sequence:z.number().int().positive().safe(),
   recoveryOf:z.object({batchId:UuidSchema,operationId:UuidSchema,
     fieldRevision:z.number().int().positive().safe()}).strict().optional(),
-}).strict();
+}).strict().superRefine((stored,context)=>{
+  const {accountId:_account,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
+  const checked=RockdevOfflineSyncBatchV9Schema.safeParse(batch);
+  if(!checked.success)for(const issue of checked.error.issues)context.addIssue(issue);
+});
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
   z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>;
 
@@ -117,7 +126,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if ([6,7,8,9,11].includes(candidate.workspace.schemaVersion)) {
+  if ([6,7,8,9,11,12].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
     return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };

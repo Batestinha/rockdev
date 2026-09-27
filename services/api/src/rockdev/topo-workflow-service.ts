@@ -738,6 +738,8 @@ export class RockdevTopoWorkflowService {
         const row = (await client.query<{ lifecycle_revision: string; archived_at: Date | null }>(
           "SELECT lifecycle_revision,archived_at FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
         if (!row) throw new RockdevPhotoPolicyError("line_not_found", "Problem was not found");
+        if(request.expectedLifecycleRevision!==undefined&&Number(row.lifecycle_revision)!==request.expectedLifecycleRevision)
+          throw new RockdevPhotoPolicyError("metadata_revision_conflict","Problem archive state changed since it was saved");
         if (operation === "ARCHIVE" && !row.archived_at) {
           await client.query(`UPDATE rockdev.topo_lines SET archived_at=clock_timestamp(),archived_by=$2,
             archive_reason=$3,lifecycle_revision=lifecycle_revision+1,archived_by_topo=false WHERE id=$1`,
@@ -759,6 +761,8 @@ export class RockdevTopoWorkflowService {
         const row = (await client.query<{ lifecycle_revision: string; state: string; archived_at: Date | null }>(
           "SELECT lifecycle_revision,state::text,archived_at FROM rockdev.drawing_documents WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
         if (!row) throw new RockdevPhotoPolicyError("drawing_not_found", "Topo was not found");
+        if(request.expectedLifecycleRevision!==undefined&&Number(row.lifecycle_revision)!==request.expectedLifecycleRevision)
+          throw new RockdevPhotoPolicyError("metadata_revision_conflict","Topo archive state changed since it was saved");
         if (operation === "ARCHIVE" && row.state !== "ARCHIVED") {
           await client.query(`UPDATE rockdev.topo_lines SET archived_at=clock_timestamp(),archived_by=$2,
             archive_reason=$3,archived_by_topo=true,lifecycle_revision=lifecycle_revision+1

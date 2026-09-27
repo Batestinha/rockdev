@@ -1,0 +1,94 @@
+import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
+import {useState} from "react";
+import {canonicalJson,type CharacteristicMutationValue,type RockdevOfflineFieldProblemV12,
+  type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
+import {useRockdevOffline} from "./RockdevOfflineContext.js";
+import {offlineProblemDraft} from "./offline-field-journal.js";
+
+type Fields={name:string;grade:string;description:string;landing?:1|2|3|undefined;highball:boolean;tide:boolean};
+const mutation=(problem:RockdevOfflineFieldProblemV12,key:string):CharacteristicMutationValue|null=>{
+  const value=problem.characteristics.find(characteristic=>characteristic.key===key);
+  return value?{key:value.key,valueSchemaVersion:value.valueSchemaVersion,value:value.value} as CharacteristicMutationValue:null;
+};
+
+export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFieldProblemV12}){
+  const offline=useRockdevOffline();
+  const problem=offlineProblemDraft(baseline,offline.queue,offline.actorId);
+  const [editing,setEditing]=useState(false),[archiveOpen,setArchiveOpen]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
+  const [form]=Form.useForm<Fields>(),[archiveForm]=Form.useForm<{reason:string}>();
+  const name=problem.name??`Problem ${problem.stableCode}`;
+  const open=()=>{
+    const landing=problem.characteristics.find(value=>value.key==="LANDING");
+    form.setFieldsValue({name:problem.name??"",grade:problem.gradeValue??"",description:problem.description,
+      landing:landing?.key==="LANDING"?landing.value.stars:undefined,
+      highball:Boolean(mutation(problem,"HIGHBALL")),tide:Boolean(mutation(problem,"TIDE_DEPENDENT"))});
+    setError(undefined);setEditing(true);
+  };
+  const save=async()=>{
+    const fields=await form.validateFields();
+    const workspace=offline.snapshot?.workspace;
+    if(workspace?.schemaVersion!==12)return;
+    const before:Record<string,unknown>={PROBLEM_NAME:problem.name,GRADE_VALUE:problem.gradeValue,
+      DESCRIPTION:problem.description,CHARACTERISTIC_LANDING:mutation(problem,"LANDING"),
+      CHARACTERISTIC_HIGHBALL:mutation(problem,"HIGHBALL"),CHARACTERISTIC_TIDE_DEPENDENT:mutation(problem,"TIDE_DEPENDENT")};
+    const desired:Record<string,unknown>={PROBLEM_NAME:fields.name.trim()||null,GRADE_VALUE:fields.grade.trim()||null,
+      DESCRIPTION:fields.description.trim(),CHARACTERISTIC_LANDING:fields.landing?
+        {key:"LANDING",valueSchemaVersion:1,value:{stars:fields.landing}}:null,
+      CHARACTERISTIC_HIGHBALL:fields.highball?(before.CHARACTERISTIC_HIGHBALL??{key:"HIGHBALL",valueSchemaVersion:1,value:{}}):null,
+      CHARACTERISTIC_TIDE_DEPENDENT:fields.tide?(before.CHARACTERISTIC_TIDE_DEPENDENT??{key:"TIDE_DEPENDENT",valueSchemaVersion:1,value:{}}):null};
+    setBusy(true);setError(undefined);
+    try{
+      const operations:RockdevOfflineOperationV9[]=[];
+      for(const [fieldKey,value] of Object.entries(desired)){
+        if(canonicalJson(value)===canonicalJson(before[fieldKey]))continue;
+        const revision=workspace.fieldRevisions.find(field=>field.recordKind==="PROBLEM"&&field.recordId===problem.problemId&&field.fieldKey===fieldKey)?.revision;
+        if(!revision)throw new Error("Refresh this problem before editing it offline");
+        operations.push({kind:"FIELD_PATCH",operationId:crypto.randomUUID(),observedAt:new Date().toISOString(),
+          recordKind:"PROBLEM",recordId:problem.problemId,fieldKey,expectedFieldRevision:revision,value});
+      }
+      if(operations.length)await offline.queueOperations(operations);
+      setEditing(false);setNotice(operations.length?"Problem details saved on this device":"No changes to save");
+    }catch(caught){setError(caught instanceof Error?caught.message:"Could not save problem details");}
+    finally{setBusy(false);}
+  };
+  const archive=async()=>{
+    const fields=await archiveForm.validateFields();setBusy(true);setError(undefined);
+    try{
+      await offline.queueOperations([{kind:"ARCHIVE_STATE",operationId:crypto.randomUUID(),observedAt:new Date().toISOString(),
+        targetKind:"PROBLEM",targetId:problem.problemId,expectedLifecycleRevision:problem.lifecycleRevision,
+        archiveState:problem.archiveState==="ACTIVE"?"ARCHIVED":"ACTIVE",reason:fields.reason}]);
+      setArchiveOpen(false);setNotice("Archive change saved on this device");
+    }catch(caught){setError(caught instanceof Error?caught.message:"Could not save archive change");}
+    finally{setBusy(false);}
+  };
+  return <Card size="small" title={name} aria-label={`Saved problem ${name}`}>
+    <Space direction="vertical" style={{width:"100%"}}>
+      <Space wrap>{problem.gradeValue?<Tag>Font {problem.gradeValue}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE"?"Active":"Archived"}</Tag></Space>
+      <Typography.Paragraph>{problem.description}</Typography.Paragraph>
+      <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>Edit saved problem details</Button>
+        <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
+          {problem.archiveState==="ACTIVE"?"Archive saved problem":"Restore saved problem"}</Button></Space>
+      {notice?<Typography.Text>{notice}</Typography.Text>:null}
+      {error?<Alert type="error" message={error}/>:null}
+    </Space>
+    <Modal title={`Edit ${name}`} open={editing} confirmLoading={busy} okText="Save on device" onOk={()=>void save()}
+      onCancel={()=>{if(!busy)setEditing(false);}}>
+      <Form form={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
+        <Form.Item name="name" label="Problem name"><Input maxLength={240}/></Form.Item>
+        <Form.Item name="grade" label="Font grade"><Input maxLength={50}/></Form.Item>
+        <Form.Item name="description" label="Description" rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={10_000}/></Form.Item>
+        <Form.Item name="landing" label="Landing"><Select allowClear options={[1,2,3].map(value=>({value,label:`${value} stars`}))}/></Form.Item>
+        <Form.Item name="highball" label="Highball" valuePropName="checked"><Switch/></Form.Item>
+        <Form.Item name="tide" label="Tide dependent" valuePropName="checked"><Switch/></Form.Item>
+      </Form>
+      {error?<Alert type="error" message={error}/>:null}
+    </Modal>
+    <Modal title={problem.archiveState==="ACTIVE"?`Archive ${name}`:`Restore ${name}`} open={archiveOpen}
+      confirmLoading={busy} okText="Save on device" onOk={()=>void archive()} onCancel={()=>{if(!busy)setArchiveOpen(false);}}>
+      <Form form={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Form.Item name="reason" label="Reason" rules={[{required:true,whitespace:true}]}>
+        <Input.TextArea maxLength={2000}/></Form.Item></Form>
+      {error?<Alert type="error" message={error}/>:null}
+    </Modal>
+  </Card>;
+}

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT, RockdevFieldProjectConfigV2Schema,
@@ -47,6 +47,8 @@ import {
   CharacteristicReadValueSchema,
   ROCKDEV_WORKSPACE_V11_CONTRACT,RockdevOfflineWorkspaceManifestV11Schema,
   type RockdevOfflineWorkspaceManifestV11,
+  ROCKDEV_WORKSPACE_V12_CONTRACT,RockdevOfflineWorkspaceManifestV12Schema,
+  type RockdevOfflineWorkspaceManifestV12,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { AccessService } from "../access-service.js";
@@ -140,23 +142,88 @@ export class RockdevOfflineFieldService {
     private readonly mapCatalog?: RockdevMapCatalog,
   ) {}
 
-  async nationalWorkspaceManifestV11(actorUserId:string):Promise<RockdevOfflineWorkspaceManifestV11> {
+  async nationalWorkspaceManifestV12(actorUserId:string):Promise<RockdevOfflineWorkspaceManifestV12>{
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL statement_timeout='30s'");
+      const base=await this.nationalWorkspaceManifestV11(actorUserId,client,true);
+      if(base.placeHierarchy.truncated)throw new RockdevOfflineFieldError("project_unavailable",
+        "The workspace exceeds the bounded offline snapshot export");
+      const ids=base.placeHierarchy.places.filter(place=>place.kind==="BOULDER").map(place=>place.placeId);
+      const fieldProblems=(await client.query<{record:unknown}>(`
+        SELECT jsonb_build_object('problemId',line.id,'boulderId',submission.boulder_id,
+          'photoId',photo.id,'drawingDocumentId',document.id,'stableCode',line.stable_code,
+          'name',line.problem_name,'description',line.description,'gradeValue',line.grade_value,
+          'metadataRevision',line.metadata_revision,'lifecycleRevision',line.lifecycle_revision,
+          'archiveState',CASE WHEN line.archived_at IS NULL THEN 'ACTIVE' ELSE 'ARCHIVED' END,
+          'characteristics',coalesce((SELECT jsonb_agg(jsonb_build_object(
+            'key',value.key,'valueSchemaVersion',value.value_schema_version,'resolution','DIRECT',
+            'sourceSubject',jsonb_build_object('kind','PROBLEM','subjectId',line.id),
+            'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
+            FROM rockdev.subject_characteristics value WHERE value.topo_line_id=line.id AND value.status='ACTIVE'),'[]'::jsonb)
+        ) record FROM rockdev.topo_lines line
+        JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+        JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+        JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+        WHERE submission.boulder_id=ANY($1::uuid[]) AND line.state='ACTIVE' AND photo.deleted_at IS NULL
+        ORDER BY line.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
+      const drawingBases=(await client.query<{record:unknown}>(`
+        SELECT jsonb_build_object('drawingDocumentId',document.id,'photoId',photo.id,
+          'lifecycleRevision',document.lifecycle_revision,
+          'archiveState',CASE WHEN document.archived_at IS NULL THEN 'ACTIVE' ELSE 'ARCHIVED' END,
+          'revisionId',revision.id,'revisionNumber',revision.revision_number,
+          'renderedPngSha256',revision.rendered_png_sha256,'verifiedAt',revision.verified_at) record
+        FROM rockdev.drawing_documents document
+        JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+        JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
+        WHERE submission.boulder_id=ANY($1::uuid[]) AND photo.deleted_at IS NULL
+        ORDER BY document.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
+      const parsedProblems=RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.fieldProblems.parse(fieldProblems);
+      const problemIds=parsedProblems.map(problem=>problem.problemId);
+      const savedRevisions=(await client.query<{record_id:string;field_key:string;revision:string}>(`
+        SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions
+        WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])`,[problemIds])).rows;
+      const revisionByKey=new Map(savedRevisions.map(row=>[`${row.record_id}:${row.field_key}`,
+        this.safeInteger(row.revision,"field revision")]));
+      const fieldRevisions=[...base.fieldRevisions.filter(field=>field.recordKind==="PLACE"),
+        ...parsedProblems.flatMap(problem=>["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION",
+          "CHARACTERISTIC_LANDING","CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"].map(fieldKey=>({
+          recordKind:"PROBLEM" as const,recordId:problem.problemId,fieldKey,
+          revision:revisionByKey.get(`${problem.problemId}:${fieldKey}`)??1,
+        })))];
+      const body={...base,schemaVersion:12,contract:ROCKDEV_WORKSPACE_V12_CONTRACT,
+        fieldProblems:parsedProblems,drawingBases,fieldRevisions};
+      const result=RockdevOfflineWorkspaceManifestV12Schema.parse({...body,snapshot:{
+        snapshotId:randomUUID(),accountId:actorUserId,
+        stateSha256:createHash("sha256").update(canonicalJson(body)).digest("hex"),
+      }});
+      await client.query("COMMIT");
+      return result;
+    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally{client.release();}
+  }
+
+  async nationalWorkspaceManifestV11(actorUserId:string,snapshotClient?:PoolClient,includeArchived=false):Promise<RockdevOfflineWorkspaceManifestV11> {
+    const db=snapshotClient??this.pool;
     await this.requirePermission(actorUserId,"rockdev.view");
     if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)
       throw new RockdevOfflineFieldError("project_unavailable","The national map catalog is unavailable");
     // A field workspace is granted by Platform. Human Mergin membership is no
     // longer a prerequisite for downloading or editing Rockdev work.
-    const project=(await this.pool.query<{id:string;last_reconciled_version:string}>(`
+    const project=(await db.query<{id:string;last_reconciled_version:string}>(`
       SELECT project.id,project.last_reconciled_version FROM rockdev.current_field_project_route route
       JOIN rockdev.mergin_projects project ON project.id=route.project_id
       WHERE route.accepts_new_work AND project.enabled AND project.last_reconciled_version>=0
       ORDER BY route.occurred_at DESC,route.id DESC LIMIT 1`)).rows[0];
     const hierarchy=await new RockdevPlaceService(this.pool,this.access).tree(actorUserId,{
-      maximumDepth:32,includeArchived:false,limit:50_000,characteristicFilters:[]});
-    const projectedPlaces=project?await this.currentProjectedPlaces(project.id):[];
-    const problems=project?await this.currentProjectedProblems(project.id,projectedPlaces):[];
+      maximumDepth:32,includeArchived,limit:50_000,characteristicFilters:[]},snapshotClient);
+    const projectedPlaces=project?await this.currentProjectedPlaces(project.id,db):[];
+    const problems=project?await this.currentProjectedProblems(project.id,projectedPlaces,db):[];
     const ids=[...new Set([...hierarchy.places.map(place=>place.placeId),...problems.map(problem=>problem.problemId)])];
-    const revisionRows=ids.length?await this.pool.query<{record_kind:"PLACE"|"PROBLEM";record_id:string;field_key:string;revision:string}>(`
+    const revisionRows=ids.length?await db.query<{record_kind:"PLACE"|"PROBLEM";record_id:string;field_key:string;revision:string}>(`
       SELECT record_kind,record_id,field_key,revision FROM rockdev.collaboration_field_revisions
       WHERE record_id=ANY($1::uuid[])`,[ids]):{rows:[]};
     const revisions=new Map(revisionRows.rows.map(row=>[
@@ -1239,8 +1306,8 @@ export class RockdevOfflineFieldService {
     return result.rows.map(row=>this.placeAssignmentRecord(row));
   }
 
-  private async currentProjectedPlaces(projectId:string):Promise<RockdevProjectedPlaceV1[]> {
-    const result=await this.pool.query<{
+  private async currentProjectedPlaces(projectId:string,db:Pick<DatabasePool,"query">=this.pool):Promise<RockdevProjectedPlaceV1[]> {
+    const result=await db.query<{
       projection_id:string;place_id:string;place_kind:RockdevProjectedPlaceV1["placeKind"];
       source_feature_id:string;aggregate_revision:string;geometry_revision:string;
     }>(`
@@ -1267,11 +1334,11 @@ export class RockdevOfflineFieldService {
       expectedGeometryRevision:this.safeInteger(row.geometry_revision,"place geometry revision")}));
   }
 
-  private async currentProjectedProblems(projectId:string,places:RockdevProjectedPlaceV1[]) {
+  private async currentProjectedProblems(projectId:string,places:RockdevProjectedPlaceV1[],db:Pick<DatabasePool,"query">=this.pool) {
     const boulders=places.filter(place=>place.placeKind==="BOULDER");
     if(!boulders.length)return [];
     const sourceById=new Map(boulders.map(place=>[place.placeId,place.sourceFeatureId]));
-    const result=await this.pool.query<{problem_id:string;boulder_id:string;stable_code:string;problem_name:string|null;
+    const result=await db.query<{problem_id:string;boulder_id:string;stable_code:string;problem_name:string|null;
       description:string;metadata_revision:string;projection_id:string;characteristics:unknown}>(`
       SELECT line.id problem_id,submission.boulder_id,line.stable_code,line.problem_name,line.description,line.metadata_revision,
         projection.id projection_id,coalesce((SELECT jsonb_agg(jsonb_build_object(

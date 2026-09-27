@@ -3,6 +3,14 @@
   "catalogueSha256": "ed310db9486053f3ccd5e3991872d28a0e2b0fc58ed91d223501ae4bfde0a95b",
   "operations": [
     {
+      "id": "rockdev.get.v9.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v9/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
       "method": "DELETE",
       "routeTemplate": "/v1/rockdev/access/parkings/:parkingId",
@@ -782,6 +790,12 @@
       "id": "rockdev.get.v8.offline.workspace",
       "method": "GET",
       "routeTemplate": "/v8/rockdev/offline/workspace",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v12.offline.workspace",
+      "method": "GET",
+      "routeTemplate": "/v12/rockdev/offline/workspace",
       "parameterPatterns": {}
     },
     {

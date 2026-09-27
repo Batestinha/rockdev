@@ -454,9 +454,10 @@ export class RockdevPlaceService {
     actorUserId: string,
     input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number;
       characteristicFilters: PlaceCharacteristicFilter[] },
+    snapshotClient?:PoolClient,
   ): Promise<RockdevPlaceFeedResponse> {
     await this.requirePermission(actorUserId, "rockdev.view");
-    const client = await this.pool.connect();
+    const client = snapshotClient ?? await this.pool.connect();
     try {
       const containers = await this.containerFeedRows(client, input);
       const boulders = input.maximumDepth === 0 && input.rootPlaceId !== undefined
@@ -478,7 +479,7 @@ export class RockdevPlaceService {
         truncated: containers.rows.length + boulders.rows.length > input.limit,
       });
     } finally {
-      client.release();
+      if(!snapshotClient)client.release();
     }
   }
 

@@ -43,6 +43,7 @@ export * from "./rockdev-drawpile-administration.js";
 export * from "./rockdev-topo.js";
 export * from "./rockdev-collaboration.js";
 export * from "./rockdev-offline-sync-v9.js";
+export * from "./rockdev-offline-workspace-v12.js";
 
 export * from "./rockdev-place-browse.js";
 export * from "./rockdev-place-inventory.js";

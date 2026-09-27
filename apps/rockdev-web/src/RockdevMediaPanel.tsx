@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import {SavedProblemDetails} from "./SavedProblemDetails.js";
 import {
   RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, beginPhotoReplacement,
   cancelPhotoReplacement, completePhotoUpload, confirmPhotoReplacement, createProblem,
@@ -85,6 +86,8 @@ function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:st
       {url?<Image src={url} alt={`Saved photo for ${boulderName}`} className="boulder-photo"/>:
         <Button loading={busy} onClick={()=>void open()}>Open saved photo</Button>}
       {error?<Alert type="warning" message={error}/>:null}
+      {offline.snapshot?.workspace.schemaVersion===12?offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===photo.id)
+        .map(problem=><SavedProblemDetails key={problem.problemId} problem={problem}/>):null}
     </Space>
   </Card>;
 }
@@ -384,7 +387,7 @@ export function RockdevMediaPanel({
           {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name}/>):
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos for this boulder"/>}
         </Card>)}
-      <Typography.Text type="secondary">Saved originals can be viewed offline. Topo editing and verified previews require a connection.</Typography.Text>
+      <Typography.Text type="secondary">Saved originals and problem details are available offline.</Typography.Text>
     </Space>;
   }
 

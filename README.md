@@ -37,8 +37,8 @@ development ingress rather than weakening the Origin contract to `localhost`.
 ## RockDev offline and mobile
 
 The installable product is named **RockDev**. The browser release is a PWA for Chromium, Gecko, and
-WebKit: its application shell is precached, assigned field state and protected media are encrypted
-at rest behind a device PIN, and edits are queued into immutable Mergin publication batches.
+WebKit: its application shell is precached, saved field state and protected media are encrypted
+at rest behind a device PIN, and field changes retain their original journal identities.
 Offline enablement is based on tested browser capabilities rather than a user-agent allowlist.
 Safari 17/iOS 17 or newer is required for WebKit offline use, and private browsing remains
 unsupported because it cannot guarantee durable protected storage. RockDev has no native mobile
@@ -49,7 +49,7 @@ unexpectedly. Connected navigation fetches current HTML; offline navigation uses
 worker's cached shell. Updates preserve encrypted field queues and downloaded maps. Boulder
 discovery remains independently switchable online even when its status summary is unavailable.
 
-The primary map is MapLibre inside RockDev. Catalog v3 exposes DGT Ortofotos 2025 and the immutable
+The primary map is MapLibre inside RockDev. Catalog v4 exposes DGT Ortofotos 2025 and the immutable
 Portugal PMTiles map as mutually exclusive basemap choices. The selected basemap never changes due
 to zoom, coverage, or connectivity; unavailable Ortofotos leave the neutral background visible.
 Physical OSM trail segments (not hiking itineraries), offline trail navigation, direct canvas
@@ -58,14 +58,24 @@ remain independent overlays and tools. Locally retained LNEG 1:50,000 sheets and
 2 m visualization terrain are display choices. A complete locally retained official CGP50k vector
 snapshot supplies point context and qualified partial-cell scanning masks; the raster-only sheet
 interpretation remains ineligible for scanning decisions. Analytical terrain tools continue to use raw
-detail terrain where covered. Users can also save bounded multi-source PMTiles ranges; encrypted v4
-offline workspaces retain the v2 place hierarchy and exact catalog/source versions while continuing
-to unlock workspace versions 1–3. See the
+detail terrain where covered. Users can also save bounded multi-source PMTiles ranges. Saved areas
+retain exact catalog/source versions and use the same place grouping as the connected map. See the
 [geospatial build boundary](ops/geospatial/README.md). Historical OrtoSat2023 evidence remains for
-v1 compatibility but is not in the active production catalog. Mergin remains the sequential offline
-sync and provenance engine, not a competing user-facing map. Drawpile opens inside RockDev for
+v1 compatibility but is not in the active production catalog. Mergin retains field projections
+and their provenance. Drawpile opens inside RockDev for
 collaborative topo authoring while its native command and export boundaries remain independently
 authenticated.
+
+The new field UI remains gated by `VITE_ROCKDEV_OFFLINE_FIELD_ENABLED` and
+`ROCKDEV_OFFLINE_SYNC_V9_ENABLED` until the complete live offline journeys pass. Enrollment uses
+Platform's signed 30-day device permit; server writes still require current grants. Workspace v12
+exports place state, authoritative problem details, drawing bases and revisions from one database
+snapshot, verifies its digest, and atomically refreshes the encrypted account workspace. The v9
+journal currently supports names, characteristics, geotagged Boulder drafts, positions, stages,
+problem details and archive/restore. Protected upload resumption and attributed native drawing
+replay remain required before enablement. Workspace v11 and queued v8 identities remain supported;
+retired field evidence is preserved. Migration 221 follows the append-only v9 tables in 220 and
+widens conflict receipt bounds without changing retained receipts.
 
 ## Production
 

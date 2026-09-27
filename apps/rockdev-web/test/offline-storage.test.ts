@@ -1,9 +1,10 @@
+import {createHash} from "node:crypto";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { readFileSync } from "node:fs";
 import { loadOfflineWorkspace, submitOfflineFieldBatch,submitOfflineSyncBatchV9 } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV8Schema, RockdevOfflineSyncBatchV9Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV11Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV8Schema, RockdevOfflineSyncBatchV9Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,canonicalJson } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -53,6 +54,12 @@ const workspaceV11=()=>{
   return RockdevOfflineWorkspaceManifestV11Schema.parse({...legacy,
     schemaVersion:11,contract:"topomare.rockdev.offline.v11",fieldSchemaVersion:"rockdev-field-v7",
     projectedPlaces:[],problems:[],fieldRevisions:[]});
+};
+const workspaceV12=()=>{
+  const state={...workspaceV11(),schemaVersion:12,contract:"topomare.rockdev.offline.v12",
+    fieldProblems:[],drawingBases:[]};
+  return RockdevOfflineWorkspaceManifestV12Schema.parse({...state,snapshot:{snapshotId:id,accountId:id,
+    stateSha256:createHash("sha256").update(canonicalJson(state)).digest("hex")}});
 };
 const fieldBatch=()=>RockdevOfflineSyncBatchV8Schema.parse({
   schemaVersion:8,contract:"topomare.rockdev.offline-sync.v8",
@@ -137,6 +144,22 @@ describe("encrypted current offline workspace", () => {
     expect(entries[1]?.batch).toMatchObject({batchId:recovered.batchId,recoveryOf:recovered.recoveryOf});
     expect((await reopened.pendingBatches()).map(item=>item.batchId)).toEqual([recovered.batchId]);
   });
+  it("preserves v8 queued identities during an atomic v12 snapshot refresh and restart",async()=>{
+    const store=await createStore();
+    await store.saveSnapshot({identity:{id,displayName:"Field tester"},workspace:workspaceV11(),mediaByPlace:{},cachedAt:timestamp});
+    const original={...fieldBatch(),submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:1};
+    await store.enqueue(original);await store.markBatchSubmissionAttempted(original.batchId);
+    const queuedBefore=await record(`queue:${original.batchId}`);
+    await store.updateSnapshot(current=>({...current,workspace:workspaceV12()}));
+    const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect((await reopened.loadSnapshot())?.workspace.schemaVersion).toBe(12);
+    expect(await record(`queue:${original.batchId}`)).toEqual(queuedBefore);
+    expect(await reopened.pendingBatches()).toEqual([original]);
+    const next=workspaceV12();next.snapshot.accountId="00000000-0000-4000-8000-000000000099";
+    await expect(store.updateSnapshot(current=>({...current,workspace:next}))).rejects.toThrow("another account");
+    expect((await store.loadSnapshot())?.workspace).toEqual(workspaceV12());
+  });
+
   it("merges snapshot changes from two tabs without losing protected media metadata",async()=>{
     const first=await createStore();
     await first.saveSnapshot({identity:{id,displayName:"Field tester"},workspace:workspaceV11(),
@@ -352,6 +375,14 @@ describe("encrypted current offline workspace", () => {
 });
 
 describe("current offline HTTP transport", () => {
+  it("verifies a v12 download before it can replace the saved workspace",async()=>{
+    vi.mocked(apiRequest).mockResolvedValueOnce(new Response(JSON.stringify(workspaceV12()),{status:200}));
+    expect((await loadOfflineWorkspace(undefined,true)).schemaVersion).toBe(12);
+    const damaged=workspaceV12();damaged.generatedAt="2026-09-27T12:00:00.000Z";
+    vi.mocked(apiRequest).mockResolvedValueOnce(new Response(JSON.stringify(damaged),{status:200}));
+    await expect(loadOfflineWorkspace(undefined,true)).rejects.toThrow("integrity check failed");
+  });
+
   it("posts the immutable v9 payload and validates the commit receipt",async()=>{
     const request=vi.mocked(apiRequest);request.mockReset();
     const saved=geotaggedBatch(),draft=saved.operations[0]!;

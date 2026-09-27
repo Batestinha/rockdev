@@ -1,7 +1,7 @@
 import {
   ROCKDEV_OFFLINE_PERMIT_ENROLL_PATH,ROCKDEV_OFFLINE_PERMIT_V1_CONTRACT,
   RockdevOfflinePermitClaimsV1Schema,RockdevOfflinePermitEnrollmentResponseV1Schema,
-  type RockdevOfflinePermitEnrollmentResponseV1,
+  type RockdevOfflinePermitEnrollmentResponseV1,type RockdevOfflinePermitClaimsV1,
 } from "@topomare/rockdev-contracts";
 import {platformRequest} from "@topomare/rockdev-web-ui";
 
@@ -19,8 +19,8 @@ export async function enrollRockdevOfflineDevice(deviceId:string):Promise<Rockde
   return RockdevOfflinePermitEnrollmentResponseV1Schema.parse(await response.json());
 }
 
-export async function verifyRockdevOfflinePermit(permit:RockdevOfflinePermitEnrollmentResponseV1,
-  userId:string,deviceId:string,requiredPermission?:string):Promise<void>{
+export async function readVerifiedRockdevOfflinePermit(permit:RockdevOfflinePermitEnrollmentResponseV1,
+  userId:string,deviceId:string,requiredPermission?:string):Promise<RockdevOfflinePermitClaimsV1>{
   const parsed=RockdevOfflinePermitEnrollmentResponseV1Schema.parse(permit);
   const parts=parsed.token.split(".");
   if(parts.length!==3||!parts[0]||!parts[1]||!parts[2])throw new Error("Invalid offline permit token");
@@ -38,6 +38,12 @@ export async function verifyRockdevOfflinePermit(permit:RockdevOfflinePermitEnro
     throw new Error("Offline permit expired or belongs to another account or device");
   if(requiredPermission&&!claims.permissions.includes(requiredPermission as typeof claims.permissions[number]))
     throw new Error(`The offline permit does not grant ${requiredPermission}`);
+  return claims;
+}
+
+export async function verifyRockdevOfflinePermit(permit:RockdevOfflinePermitEnrollmentResponseV1,
+  userId:string,deviceId:string,requiredPermission?:string):Promise<void>{
+  await readVerifiedRockdevOfflinePermit(permit,userId,deviceId,requiredPermission);
 }
 
 export async function checkRockdevOfflineDevice(deviceId:string):Promise<boolean>{

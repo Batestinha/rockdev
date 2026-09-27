@@ -54,7 +54,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     persisting.current=result;
   };
   const save=async()=>{
-    if(saving.current||blocked.current||!lease.current)return;
+    if(saving.current||blocked.current||(offline.online&&!lease.current))return;
     if(!latest.current.trim()){setStatus("Name is required; draft retained locally");return;}
     const value=latest.current.trim();
     if(value===savedValue.current&&!pending.current)return;
@@ -69,6 +69,18 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
         setStatus("Could not protect draft on this device. Retry or copy the name before leaving.");return;
       }
       if(pending.current?.id!==attempt.id)return;
+      if(!offline.online){
+        const workspace=offline.snapshot?.workspace;
+        const base=workspace&&(workspace.schemaVersion===11||workspace.schemaVersion===12)?
+          workspace.fieldRevisions.find(field=>field.recordKind==="PLACE"&&field.recordId===placeId&&field.fieldKey==="NAME")?.revision:undefined;
+        if(!base)throw new Error("Refresh this place before saving its name offline");
+        await offline.queueFieldOperation({...target,mutationId:attempt.id,value,expectedFieldRevision:base,
+          observedAt:new Date().toISOString()});
+        await clearConnectedDraft(journalTarget,attempt.id);
+        if(pending.current?.id===attempt.id)pending.current=undefined;
+        savedValue.current=value;setStatus("Name saved on this device");onSaved();return;
+      }
+      if(!lease.current)throw new Error("Focus the name before saving");
       const write=commitField(target,{mutationId:attempt.id,leaseId:lease.current.leaseId,
         expectedFieldRevision:revision.current??lease.current.fieldRevision,value});
       inFlight.current=write.then(()=>undefined,()=>undefined);
@@ -104,7 +116,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
   };
   const onFocus=async()=>{
     focused.current=true;
-    if(!offline.online){setStatus("Connection required; your draft stays on this device");return;}
+    if(!offline.online){setStatus("Edit the name and save it on this device");return;}
     try{const acquired=await focusField(target,lease.current?.leaseId??recoveryLeaseId.current);
       if(!focused.current){void releaseField(target,acquired.leaseId).catch(()=>undefined);return;}
       lease.current=acquired;
@@ -163,7 +175,8 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
         const id=crypto.randomUUID();pending.current={id,value};
         persist(value,revision.current??lease.current?.fieldRevision,id);
         if(timer.current)clearTimeout(timer.current);
-        timer.current=window.setTimeout(()=>void save(),750);}}/>
+        if(offline.online)timer.current=window.setTimeout(()=>void save(),750);}}/>
+    {!offline.online?<Button disabled={!offline.canCapture("rockdev.location.transition")} onClick={()=>void save()}>Save name on device</Button>:null}
     <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
       status.includes("projection failed")?"danger":"secondary"}>
       {status}</Typography.Text>

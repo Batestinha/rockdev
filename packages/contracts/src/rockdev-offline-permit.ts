@@ -19,6 +19,7 @@ export const RockdevOfflinePermitClaimsV1Schema=z.object({
   iat:z.number().int().nonnegative().safe(),exp:z.number().int().positive().safe(),
 }).strict().refine(claims=>claims.exp-claims.iat===ROCKDEV_OFFLINE_PERMIT_LIFETIME_SECONDS,
   "Offline permit lifetime must be exactly 30 days");
+export type RockdevOfflinePermitClaimsV1=z.infer<typeof RockdevOfflinePermitClaimsV1Schema>;
 export const RockdevOfflinePermitPublicKeyV1Schema=z.object({
   kty:z.literal("OKP"),crv:z.literal("Ed25519"),x:z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
 }).strict();

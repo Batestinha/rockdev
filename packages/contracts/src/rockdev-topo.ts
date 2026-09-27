@@ -209,6 +209,7 @@ export const RockdevProblemMutationResponseV2Schema = z.object({
 export const RockdevArchiveRequestSchema = z.object({
   mutationId: UuidSchema,
   reason: z.string().trim().min(1).max(2_000),
+  expectedLifecycleRevision:z.number().int().positive().safe().optional(),
 }).strict();
 export const RockdevRestoreRequestSchema = RockdevArchiveRequestSchema;
 export type RockdevArchiveRequest = z.infer<typeof RockdevArchiveRequestSchema>;

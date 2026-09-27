@@ -1,3 +1,4 @@
+import {offlinePlaceDrafts} from "./offline-field-journal.js";
 import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './offline-geology.js';
 import { loadOfflineWorkspace } from "./offline-api.js";
 import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
@@ -403,31 +404,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const offline = useRockdevOffline();
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
-    storedOfflineWorkspace?.schemaVersion===11
+    (storedOfflineWorkspace?.schemaVersion===11||storedOfflineWorkspace?.schemaVersion===12)
     ? storedOfflineWorkspace:undefined;
-  const offlineDrafts=useMemo(()=>{
-    const names=new Map<string,string>(),ids=new Set<string>();
-    for(const entry of offline.queue){
-      if(entry.batch.schemaVersion!==8)continue;
-      for(const operation of entry.batch.operations){
-        const result=entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===8?
-          entry.receipt.results.find(item=>item.mutationId===operation.mutationId):undefined;
-        if(result?.status==="APPLIED")continue;
-        ids.add(operation.recordId);
-        if(operation.recordKind==="PLACE"&&operation.fieldKey==="NAME"&&typeof operation.value==="string")
-          names.set(operation.recordId,operation.value);
-      }
-    }
-    return {names,ids};
-  },[offline.queue]);
+  const offlineDrafts=useMemo(()=>offlinePlaceDrafts(offline.queue,offline.actorId),[offline.queue,offline.actorId]);
   const offlineBoulderDrafts=useMemo(()=>offlineBoulderDraftPlaces(offline.queue,offline.actorId),
     [offline.queue,offline.actorId]);
   const offlineBoulderDraftIds=useMemo(()=>new Set(offlineBoulderDrafts.map(place=>place.placeId)),
     [offlineBoulderDrafts]);
   const offlinePlaces=useMemo(()=>currentOfflineWorkspace?[
     ...currentOfflineWorkspace.placeHierarchy.places.map(place=>
-      RockdevPlaceV5Schema.parse({...place,name:offlineDrafts.names.get(place.placeId)??place.name,
-        characteristics:"characteristics" in place?place.characteristics:[]})),
+      offlineDrafts.apply(RockdevPlaceV5Schema.parse({...place,characteristics:"characteristics" in place?place.characteristics:[]}))),
     ...offlineBoulderDrafts,
   ]:EMPTY_OFFLINE_PLACES,[currentOfflineWorkspace,offlineDrafts,offlineBoulderDrafts]);
   const [scanCoveragePreference,setScanCoverageVisible]=useState(savedScanCoverageVisibility);
@@ -903,8 +889,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase())));
   const creatableKinds:RockdevPlaceKind[] = (["BOULDER", "SEARCH_AREA"] as RockdevPlaceKind[]).filter((kind) =>
     offline.online ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true:
-      kind==="BOULDER"&&offlineFieldEnabled&&offline.unlocked&&offline.snapshot?.identity.id===offline.actorId&&
-        offline.snapshot?.permit!==undefined);
+      kind==="BOULDER"&&offline.canCapture("rockdev.boulder.add"));
   const canCreate = creatableKinds.length > 0;
 
   useEffect(() => {
@@ -1198,7 +1183,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setActionStatus("command" in result ? `Mergin command ${result.command.commandId}: ${result.command.status}` : "Place stage updated");
         setReloadVersion((current) => current + 1);
       } else {
-        throw new Error("Reconnect before changing a place stage");
+        await offline.queueOperations([{kind:"PLACE_TRANSITION",operationId:transitionMutationId,
+          observedAt:new Date().toISOString(),placeId:place.placeId,
+          expectedAggregateRevision:place.aggregateRevision,expectedGeometryRevision:place.geometryRevision,
+          lifecycle:values.state}]);
+        setActionStatus("Place stage saved on this device");
       }
       setTransitionPlaceRecord(undefined);
       setTransitionMutationId(undefined);
@@ -1257,7 +1246,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
-  const canRenamePlace = (_place: RockdevPlaceV4) => offline.online;
+  const canRenamePlace = (_place: RockdevPlaceV4) => offline.online||offline.canCapture("rockdev.location.transition");
 
   const submitPlaceDelete = async () => {
     const place = deletePlaceRecord;
@@ -1936,13 +1925,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Alert type="info" showIcon message="This Boulder has not been positioned yet. It can still receive protected photos." />
             ) : null}
             {selectedPlace.kind === "BOULDER" ? <Button icon={<Crosshair size={16}/>}
-              disabled={!offline.online||(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate)))}
+              disabled={offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
+                !offline.canCapture("rockdev.boulder.add")||Boolean(selectedPlace.location&&!offline.canCapture("rockdev.curate"))}
               onClick={()=>{if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}}>
               {positionTarget?"Resume position draft":selectedPlace.location?"Adjust Boulder position":"Position Boulder"}</Button>:null}
 
             <Space wrap>
               {(selectedPlace.kind === "BOULDER" || selectedPlace.kind === "SEARCH_AREA") ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
-                disabled={!offline.online||!bootstrap?.capabilities.canTransition}>
+                disabled={offline.online?!bootstrap?.capabilities.canTransition:!offline.canCapture("rockdev.location.transition")}>
                 Change stage
               </Button> : <Typography.Text type="secondary">Lifecycle inherited from its Sector</Typography.Text>}
               <Button icon={<Pencil size={15} />}

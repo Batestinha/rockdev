@@ -1,0 +1,108 @@
+import {RockdevPlaceV5Schema,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,
+  type RockdevOfflineOperationV9,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-storage.js";
+
+export function offlineOperationPermission(operation:RockdevOfflineOperationV9){
+  if(operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION")return "rockdev.boulder.add" as const;
+  if(operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
+  return "rockdev.location.transition" as const;
+}
+
+export function validateOfflineCapture(operation:RockdevOfflineOperationV9,workspace:RockdevOfflineWorkspace){
+  if(operation.kind==="BOULDER_CREATE")return;
+  if(workspace.schemaVersion!==11&&workspace.schemaVersion!==12)
+    throw new Error("Refresh the saved workspace before saving field changes");
+  if(operation.kind==="FIELD_PATCH"){
+    const saved=workspace.fieldRevisions.find(field=>field.recordKind===operation.recordKind&&
+      field.recordId===operation.recordId&&field.fieldKey===operation.fieldKey);
+    if(!saved||saved.revision!==operation.expectedFieldRevision)
+      throw new Error("This field has no matching saved revision. Refresh the area before editing it.");
+    return;
+  }
+  if(operation.kind==="ARCHIVE_STATE"){
+    if(workspace.schemaVersion!==12)throw new Error("Refresh the saved workspace before changing archive state");
+    const target=operation.targetKind==="PROBLEM"?
+      workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
+      workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
+    if(!target||target.lifecycleRevision!==operation.expectedLifecycleRevision)
+      throw new Error("This archive state has no matching saved revision. Refresh the area before editing it.");
+    return;
+  }
+  const place=workspace.placeHierarchy.places.find(item=>item.placeId===operation.placeId);
+  if(!place||place.aggregateRevision!==operation.expectedAggregateRevision||
+    operation.expectedGeometryRevision!==undefined&&place.geometryRevision!==operation.expectedGeometryRevision)
+    throw new Error("This place has no matching saved revision. Refresh the area before editing it.");
+  if(operation.kind==="BOULDER_POSITION"&&place.kind!=="BOULDER")throw new Error("Only a Boulder can be positioned");
+}
+
+/** Apply unapplied device work to map/Browse without changing its saved server baseline. */
+export function offlinePlaceDrafts(entries:readonly RockdevOfflineQueueEntry[],accountId:string){
+  const patches=new Map<string,Partial<RockdevPlaceV5>>(),ids=new Set<string>();
+  const characteristicPatches=new Map<string,Map<string,{value:unknown;observedAt:string}>>();
+  const add=(id:string,patch:Partial<RockdevPlaceV5>)=>{
+    ids.add(id);patches.set(id,{...patches.get(id),...patch});
+  };
+  for(const entry of entries){
+    const batch=entry.batch;
+    if(batch.schemaVersion===9&&batch.accountId!==accountId)continue;
+    if(batch.schemaVersion!==8&&batch.schemaVersion!==9)continue;
+    for(const operation of batch.operations){
+      const receipt=entry.receipt;
+      const status=receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===9&&"operationId" in operation?
+        receipt.results.find(result=>result.operationId===operation.operationId)?.status:
+        receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===8&&"mutationId" in operation?
+          receipt.results.find(result=>result.mutationId===operation.mutationId)?.status:undefined;
+      if(status==="APPLIED")continue;
+      if(!("kind" in operation)||operation.kind==="FIELD_PATCH"){
+        if(operation.recordKind!=="PLACE")continue;
+        if(operation.fieldKey==="NAME"&&typeof operation.value==="string")add(operation.recordId,{name:operation.value});
+        else if(operation.fieldKey.startsWith("CHARACTERISTIC_")){
+          const fields=characteristicPatches.get(operation.recordId)??new Map();
+          fields.set(operation.fieldKey.slice("CHARACTERISTIC_".length),{value:operation.value,observedAt:operation.observedAt});
+          characteristicPatches.set(operation.recordId,fields);ids.add(operation.recordId);
+        }
+        else ids.add(operation.recordId);
+      }else if(operation.kind==="BOULDER_POSITION")add(operation.placeId,{
+        location:operation.location,positionSource:operation.positionSource});
+      else if(operation.kind==="PLACE_TRANSITION")add(operation.placeId,{lifecycle:operation.lifecycle});
+    }
+  }
+  return {ids,apply:(place:RockdevPlaceV5)=>{
+    let characteristics=place.characteristics;
+    for(const [key,patch] of characteristicPatches.get(place.placeId)??[]){
+      characteristics=characteristics.filter(value=>value.key!==key);
+      if(patch.value!==null)characteristics.push({...patch.value as object,resolution:"DIRECT",
+        sourceSubject:{kind:"PLACE",subjectId:place.placeId},observedAt:patch.observedAt} as typeof characteristics[number]);
+    }
+    const preview=RockdevPlaceV5Schema.safeParse({...place,...patches.get(place.placeId),characteristics});
+    return preview.success?preview.data:place;
+  }};
+}
+
+export function offlineProblemDraft(baseline:RockdevOfflineFieldProblemV12,
+  entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevOfflineFieldProblemV12{
+  let problem=baseline;
+  for(const entry of entries){
+    if(entry.batch.schemaVersion!==9||entry.batch.accountId!==accountId)continue;
+    for(const operation of entry.batch.operations){
+      const receipt=entry.receipt;
+      if(receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===9&&
+        receipt.results.some(result=>result.operationId===operation.operationId&&result.status==="APPLIED"))continue;
+      if(operation.kind==="ARCHIVE_STATE"&&operation.targetKind==="PROBLEM"&&operation.targetId===baseline.problemId)
+        problem={...problem,archiveState:operation.archiveState};
+      if(operation.kind!=="FIELD_PATCH"||operation.recordKind!=="PROBLEM"||operation.recordId!==baseline.problemId)continue;
+      const fields:Record<string,string>={PROBLEM_NAME:"name",GRADE_VALUE:"gradeValue",DESCRIPTION:"description"};
+      const field=fields[operation.fieldKey];
+      if(field)problem=RockdevOfflineFieldProblemV12Schema.parse({...problem,[field]:operation.value});
+      else if(operation.fieldKey.startsWith("CHARACTERISTIC_")){
+        const key=operation.fieldKey.slice("CHARACTERISTIC_".length);
+        const characteristics=problem.characteristics.filter(value=>value.key!==key);
+        if(operation.value!==null)characteristics.push({...operation.value as object,
+          resolution:"DIRECT",sourceSubject:{kind:"PROBLEM",subjectId:problem.problemId},
+          observedAt:operation.observedAt} as typeof characteristics[number]);
+        problem=RockdevOfflineFieldProblemV12Schema.parse({...problem,characteristics});
+      }
+    }
+  }
+  return problem;
+}

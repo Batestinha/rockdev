@@ -100,7 +100,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   const [pointForm]=Form.useForm<PointFields>();
   const [routeForm]=Form.useForm<RouteFields>();
   const workspace=offline.snapshot?.workspace;
-  const offlineRevision=workspace?.schemaVersion===11?workspace.fieldRevisions.find(field=>
+  const offlineRevision=(workspace?.schemaVersion===11||workspace?.schemaVersion===12)?workspace.fieldRevisions.find(field=>
     field.recordKind==="PLACE"&&field.recordId===place.placeId&&field.fieldKey==="CHARACTERISTIC_TIDE_DEPENDENT")?.revision:undefined;
   const canEditCharacteristics=(["AREA","SECTOR","BOULDER"] as string[]).includes(place.kind)&&
     (online?place.management.renameMode!=="NONE":Boolean(offline.unlocked&&offlineRevision));
@@ -154,7 +154,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
         finally{await releaseField(target,lease.leaseId);}
         setCharacteristics(desired?[{...desired,resolution:"DIRECT",sourceSubject:{kind:"PLACE",subjectId:place.placeId},observedAt}]:[]);
       }else{
-        if(workspace?.schemaVersion!==11||!offlineRevision)throw new Error("Refresh and unlock a workspace v11");
+        if((workspace?.schemaVersion!==11&&workspace?.schemaVersion!==12)||!offlineRevision)throw new Error("Refresh and unlock the saved workspace");
         await offline.queueFieldOperation({recordKind:"PLACE",recordId:place.placeId,
           fieldKey:"CHARACTERISTIC_TIDE_DEPENDENT",mutationId:crypto.randomUUID(),
           expectedFieldRevision:offlineRevision,value:desired??null,observedAt});
