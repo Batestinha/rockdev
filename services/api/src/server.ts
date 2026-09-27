@@ -1,4 +1,5 @@
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
+import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
 import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
@@ -28,6 +29,9 @@ import {
   RockdevBrowseQuerySchema,
   RockdevBrowseQueryV2Schema,
   RockdevPlaceViewportQueryV7Schema,
+  MapNodeViewportV1Schema,
+  ROCKDEV_MAP_NODES_V1_CONTRACT,
+  buildMapNodesV1,
   RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevPlaceMediaResponseV2Schema,
@@ -261,6 +265,7 @@ export function createServer(input: {
     dgtAcquisition: boolean;
     discovery: boolean;
     merginPlaceCommands?: boolean;
+    offlineSyncV9?: boolean;
   };
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
@@ -281,6 +286,7 @@ export function createServer(input: {
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
+  const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
     reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   const retiredWorkspaceRead = async (_request: unknown, reply: FastifyReply) =>
@@ -454,6 +460,8 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if(error instanceof RockdevOfflineSyncV9Error)return reply.code(error.code==="batch_not_found"?404:409)
+      .send({error:error.code,message:error.message});
     if(error instanceof LnegOgcUnavailableError)return reply.code(503).header('retry-after','60')
       .send({error:error.code});
     if(error instanceof RockdevMediaGatewayError)return reply.code(503).header("retry-after","2")
@@ -1138,6 +1146,27 @@ export function createServer(input: {
       }catch(error){return domainError(error,reply);}
     }));
 
+  server.get(`/v1/rockdev/map-nodes/viewport`,async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async actor=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      try{
+        const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
+        const {west,south,east,north,zoom,limit}=query;
+        const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
+          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]},true);
+        const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
+        const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
+          ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
+          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+        const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
+          query.characteristicFilters,query.archive!=="ACTIVE");
+        const eligible=feed.places.filter(place=>matching.has(place.placeId)&&(!browseMatches||browseMatches.ids.has(place.placeId))&&
+          (query.archive==="ALL"||query.archive==="ARCHIVED"&&!!browseMatches||archived.has(place.placeId)===(query.archive==="ARCHIVED")));
+        return MapNodeViewportV1Schema.parse({schemaVersion:1,contract:ROCKDEV_MAP_NODES_V1_CONTRACT,
+          nodes:buildMapNodesV1(eligible,zoom,{west,south,east,north}),places:eligible,truncated:feed.truncated||!!browseMatches?.truncated});
+      }catch(error){return domainError(error,reply);}
+    }));
+
   server.get(`/v4/rockdev/places/parent-candidates`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -1613,6 +1642,14 @@ export function createServer(input: {
       }
       return RockdevOfflineSyncResponseV8Schema.parse({schemaVersion:8,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
         batchId:batch.batchId,results});
+    }));
+
+  server.post("/v9/rockdev/offline/batches",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(input.featureFlags?.offlineSyncV9!==true)return reply.code(503).send({error:"offline_sync_v9_disabled"});
+      if(actor.credentialKind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      try{return await offlineSyncV9.submit(actor.topomareUserId,request.body);}
+      catch(error){return domainError(error,reply);}
     }));
 
   server.post("/v1/rockdev/boulders/:boulderId/photo-uploads", async (request, reply) =>

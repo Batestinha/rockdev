@@ -31,6 +31,7 @@ import {
   RockdevBrowseQueryV2Schema,
   RockdevBrowsePageV2Schema,
   RockdevPlaceViewportQueryV7Schema,
+  MapNodeViewportV1Schema,
   RockdevBrowsePathPageSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevBrowseTreePageSchema,
@@ -116,6 +117,14 @@ export async function loadFilteredPlaceViewport(input:unknown,signal?:AbortSigna
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v7/rockdev/places/viewport?${parameters}`,signal?{signal}:{});
   return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+}
+
+export async function loadMapNodeViewport(input:unknown,signal?:AbortSignal){
+  const query=RockdevPlaceViewportQueryV7Schema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
+    key==="characteristicFilters"?JSON.stringify(value):String(value));
+  const response=await request(`/v1/rockdev/map-nodes/viewport?${parameters}`,signal?{signal}:{});
+  return MapNodeViewportV1Schema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadBrowseTreeChildren(input:unknown,signal?:AbortSignal) {

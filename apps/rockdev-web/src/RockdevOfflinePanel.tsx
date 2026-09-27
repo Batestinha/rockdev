@@ -2,7 +2,7 @@ import { NationalMapPackPanel } from "./NationalMapPackPanel.js";
 import { Alert, Button, Card, Form, Input, Modal, Space, Switch, Tag, Typography } from "antd";
 import { Cloud, CloudOff, LockKeyhole, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import type { RockdevCurrentMapCatalog } from "@topomare/rockdev-contracts";
+import type { MapLayerDescriptor, RockdevCurrentMapCatalog } from "@topomare/rockdev-contracts";
 import type { MountedNationalMapPack } from "./offline-pmtiles.js";
 import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -17,12 +17,12 @@ export interface RockdevMapViewport {
 
 export function RockdevOfflinePanel({
   mapCatalog,
-  activeSourceIds,layerIds,mapRevision,sourceSha256,
+  activeSourceIds,layerIds,layers,mapRevision,sourceSha256,
   viewport,
   onPortablePackMounted,
 }: {
   mapCatalog?: RockdevCurrentMapCatalog;
-  activeSourceIds: string[];layerIds:string[];
+  activeSourceIds: string[];layerIds:string[];layers:MapLayerDescriptor[];
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
   viewport?: RockdevMapViewport;
   onPortablePackMounted: (pack: MountedNationalMapPack) => void;
@@ -55,8 +55,9 @@ export function RockdevOfflinePanel({
   return (
     <Card size="small" className="offline-panel">
       <Space direction="vertical" className="site-detail-stack">
-        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} mapRevision={mapRevision} sourceSha256={sourceSha256}
-          viewport={viewport} online={offline.online} onMounted={onPortablePackMounted}/> : null}
+        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256}
+          viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
+          {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos}:{})}/> : null}
         <Space wrap>
           {offline.online ? <Tag icon={<Cloud size={13} />} color="green">Online</Tag>
             : <Tag icon={<CloudOff size={13} />} color="orange">Offline</Tag>}

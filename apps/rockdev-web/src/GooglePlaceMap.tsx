@@ -1,7 +1,8 @@
 import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
-import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
+import { PlaceMap } from "./PlaceMap.js";
+import {buildMapNodesV1,mapNodeSelectionAncestors} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
 import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
@@ -16,7 +17,6 @@ import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./Disc
 import { createGoogleCoveragePolygon, googleCoverageFillColor } from "./google-coverage-polygons.js";
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
-  GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
   type GoogleClusterPointProperties,
 } from "./google-map-clusters.js";
@@ -55,7 +55,7 @@ export function GooglePlaceMap(props: Props) {
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; activate: () => void }>());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
   const selectedPolygons=useRef<HTMLElement[]>([]);
-  const lastFootprintFocus=useRef<string | undefined>(undefined);
+  const fanLines=useRef<HTMLElement[]>([]);
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
@@ -69,17 +69,11 @@ export function GooglePlaceMap(props: Props) {
     type:'Feature' as const,geometry:candidate.location,properties:{id:candidate.candidateId,
       selected:candidate.candidateId===props.selectedDetectorCandidateId} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates,props.selectedDetectorCandidateId]);
-  const visiblePlaces=useMemo(()=>{
-    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom).features.flatMap(feature=>
-      typeof feature.id==='string'?[feature.id]:[]));
-    return props.hierarchyPlaces.filter(place=>ids.has(place.placeId));
-  },[props.hierarchyPlaces,props.selectedPlaceId,zoom]);
-  const placesById=useMemo(()=>new Map(visiblePlaces.map(place=>[place.placeId,place])),[visiblePlaces]);
-  const placeClusterIndex=useMemo(()=>googleMarkerClusterIndex(visiblePlaces.flatMap(place=>{
-    const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)return [];
-    return [{type:'Feature' as const,geometry:point,properties:{id:place.placeId,
-      selected:place.placeId===props.selectedPlaceId} satisfies GoogleClusterPointProperties}];
-  }),GOOGLE_PLACE_CLUSTER_RADIUS,GOOGLE_PLACE_CLUSTER_MAX_ZOOM),[visiblePlaces,props.selectedPlaceId]);
+  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport),[props.hierarchyPlaces,zoom,osmViewport]);
+  const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
+    [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
+    [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);
+  const placesById=useMemo(()=>new Map(props.hierarchyPlaces.map(place=>[place.placeId,place])),[props.hierarchyPlaces]);
 
   function moveCamera(next: MapCamera) {
     const instance = map.current;
@@ -167,6 +161,7 @@ export function GooglePlaceMap(props: Props) {
       osmElements.current.clear();
       for(const polygon of polygons.current.values())polygon.element.remove();polygons.current.clear();
       for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
+      for(const line of fanLines.current)line.remove();fanLines.current=[];
       retained.dispose(); map.current = undefined; library.current = undefined;
       session.current = undefined;
     };
@@ -281,14 +276,17 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.selectedFootprint,revision]);
 
   useEffect(()=>{
-    const place=props.selectedFootprint;
-    if(!props.active||!map.current||!place){lastFootprintFocus.current=undefined;return;}
-    const key=`${place.placeId}:${props.footprintFocusRevision??0}`;
-    if(lastFootprintFocus.current===key)return;
-    lastFootprintFocus.current=key;
-    moveCamera({...camera.current,center:place.labelPoint.coordinates as [number,number],
-      zoom:Math.max(camera.current.zoom,place.revealChildrenAtZoom)});
-  },[props.active,props.selectedFootprint,props.footprintFocusRevision,revision]);
+    const node=props.exploreNode?.node;
+    if(!props.active||!map.current||!node||node.nextExpansionZoom===null)return;
+    const height=container.current?.clientHeight||700;
+    const targetZoom=Math.max(camera.current.zoom,node.nextExpansionZoom);
+    const mobile=window.matchMedia('(max-width: 800px)').matches;
+    const latitudeSpan=360*height/(512*2**targetZoom)*Math.cos(node.point[1]*Math.PI/180);
+    const panelShift=mobile?latitudeSpan*Math.min(.2,180/height):0;
+    const width=container.current?.clientWidth||1000;
+    const longitudeShift=mobile?0:360/(512*2**targetZoom)*Math.min(200,width*.2);
+    moveCamera({...camera.current,center:[node.point[0]+longitudeShift,node.point[1]-panelShift],zoom:targetZoom});
+  },[props.active,props.exploreNode?.revision,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
@@ -308,9 +306,6 @@ export function GooglePlaceMap(props: Props) {
     let nextZoom = camera.current.zoom;
     if (props.geographicSelection) {
       coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
-    } else if (props.selectedPlaceId && !props.selectedFootprint) {
-      const place = props.hierarchyPlaces.find(item => item.placeId === props.selectedPlaceId);
-      coordinate = place?.kind === "BOULDER" ? place.location?.coordinates : place?.labelPoint?.coordinates;
     } else if (props.selectedDetectorCandidateId) {
       coordinate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId)?.location.coordinates;
     }
@@ -332,19 +327,21 @@ export function GooglePlaceMap(props: Props) {
     const items:GoogleMarkerItem[]=[];
     if(props.scanningOrigin)items.push({id:'scanning-origin',coordinate:props.scanningOrigin,selected:true,title:'Scanning plan expansion center',
       icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
-    for(const result of googleMarkerClusters(placeClusterIndex,bounds,zoom)){
-      if(result.kind==='cluster'){
-        const nextZoom=placeClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
-        items.push({id:`place-cluster:${result.clusterId}`,coordinate:result.coordinate,selected:false,
-          title:`${result.count.toLocaleString()} development places`,icon:`cluster:place:${result.abbreviatedCount}:${size}`,
-          image:()=>clusterMarkerImage('place',result.count,result.abbreviatedCount,false),size,sizePreserved:true,
-          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:20,
-          activate:()=>moveCamera({...camera.current,center:result.coordinate,zoom:nextZoom})});
+    for(const node of mapNodes){
+      if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
+      if(node.kind==='COUNT_GROUP'){
+        const count=node.immediateMemberCount,size=clusterMarkerSize(count);
+        const selected=node.key===props.selectedNodeKey||node.children.some(child=>selectedAncestors.has(child.placeId));
+        items.push({id:node.key,coordinate:node.point,selected,
+          title:`${count.toLocaleString()} grouped places`,icon:`cluster:place:${count}:${size}:${selected}`,
+          image:()=>clusterMarkerImage('place',count,String(count),selected),size,sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:20,
+          activate:()=>latest.current.onNodeSelect?.(node)});
         continue;
       }
-      const place=placesById.get(result.id);if(!place)continue;
+      const place=placesById.get(node.placeId);if(!place)continue;
       const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)continue;
-      const selected=place.placeId===props.selectedPlaceId;
+      const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:point.coordinates,selected,
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
@@ -377,6 +374,27 @@ export function GooglePlaceMap(props: Props) {
       coordinate: props.geographicSelection.location.coordinates, selected: true,
       title: props.geographicSelection.name, icon: "geographic-selection",image: geographicMarkerImage,size:44,sizePreserved:true,
       collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:120,activate:()=>undefined });
+    for(const line of fanLines.current)line.remove();fanLines.current=[];
+    if(props.fanNode?.kind==='COUNT_GROUP'){
+      const members=props.fanNode.children.slice(0,32);
+      const radius=Math.min(110,Math.max(48,members.length*12));
+      const longitudePerPixel=360/(512*2**zoom),latitudePerPixel=longitudePerPixel*Math.cos(props.fanNode.point[1]*Math.PI/180);
+      members.forEach((child,index)=>{
+        const angle=-Math.PI/2+index*2*Math.PI/members.length;
+        const coordinate:[number,number]=[props.fanNode!.point[0]+Math.cos(angle)*radius*longitudePerPixel,
+          props.fanNode!.point[1]-Math.sin(angle)*radius*latitudePerPixel];
+        items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:`${index+1}. ${child.name}`,
+          icon:`fan:${index+1}`,image:()=>clusterMarkerImage('place',index+1,String(index+1),true),size:32,sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:200,
+          activate:()=>latest.current.onSelect(child.placeId)});
+        if(sdk.Polyline3DElement){
+          const line=new sdk.Polyline3DElement({path:[{lng:child.point[0],lat:child.point[1]},
+            {lng:coordinate[0],lat:coordinate[1]}],altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
+            strokeColor:'#102a43',strokeWidth:2,zIndex:190});
+          instance.append(line);fanLines.current.push(line);
+        }
+      });
+    }
     const desired = new Set(items.map(item => item.id));
     for (const [id, marker] of markers.current) if (!desired.has(id)) { marker.element.remove(); markers.current.delete(id); }
     for (const item of items) {
@@ -414,7 +432,7 @@ export function GooglePlaceMap(props: Props) {
       template.content.append(image);marker.element.replaceChildren(template);
     }
   },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,
-    candidateClusterIndex,candidatesById,placeClusterIndex,placesById,osmViewport,revision,zoom]);
+    candidateClusterIndex,candidatesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"
     onContextMenu={openContextMenu}>

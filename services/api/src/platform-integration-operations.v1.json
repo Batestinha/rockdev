@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "42c240d747527a667af5ceb9e635a56f7f1914c7bd71fc23bcfd960060029c0d",
+  "catalogueSha256": "ed310db9486053f3ccd5e3991872d28a0e2b0fc58ed91d223501ae4bfde0a95b",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -151,6 +151,12 @@
         "revision": "[A-Za-z0-9_.~-]+",
         "sha256": "[A-Za-z0-9_.~-]+"
       }
+    },
+    {
+      "id": "rockdev.get.v1.map-nodes.viewport",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/map-nodes/viewport",
+      "parameterPatterns": {}
     },
     {
       "id": "rockdev.get.v1.mergin-browser-session",
@@ -1493,6 +1499,12 @@
       "id": "rockdev.post.v8.offline.field-batches",
       "method": "POST",
       "routeTemplate": "/v8/rockdev/offline/field-batches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v9.offline.batches",
+      "method": "POST",
+      "routeTemplate": "/v9/rockdev/offline/batches",
       "parameterPatterns": {}
     },
     {

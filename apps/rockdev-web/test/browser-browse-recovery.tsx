@@ -13,7 +13,8 @@ function Fixture(){
   return <div className="rockdev-map-workspace place-inventory-mode">
     <PlaceInventory online offlinePlaces={[]} query="" archive="ALL" mode={mode} sort="path" characteristicFilters={[]}
       refreshVersion={0} onMode={setMode} onSort={()=>{}} onArchive={()=>{}}
-      onOpenPlace={setPlaceId} onOpenCandidate={()=>{}} onShowMedia={setPlaceId}/>
+      onOpenPlace={setPlaceId} onOpenCandidate={()=>{}} onShowMedia={setPlaceId}
+      onShowMap={id=>{(window as unknown as {shownMapPlaceId?:string}).shownMapPlaceId=id;}}/>
     <aside className="rockdev-tool-rail" aria-label="Workspace context">
       <div className="workspace-panel-heading"><Typography.Title level={4}>Selected Boulder</Typography.Title></div>
       {placeId?<RockdevMediaPanel placeId={placeId} compact includeArchived refreshVersion={0}/>:null}

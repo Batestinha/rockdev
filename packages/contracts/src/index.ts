@@ -30,6 +30,7 @@ export * from "./rockdev-map.js";
 export * from "./national-geography.js";
 export * from "./rockdev-offline.js";
 export * from "./rockdev-places.js";
+export * from "./rockdev-map-nodes.js";
 export * from "./rockdev-actor.js";
 export * from "./rockdev-place-workflows.js";
 export * from "./rockdev-detector-review-v3.js";
@@ -41,6 +42,7 @@ export * from "./rockdev-assignment-administration.js";
 export * from "./rockdev-drawpile-administration.js";
 export * from "./rockdev-topo.js";
 export * from "./rockdev-collaboration.js";
+export * from "./rockdev-offline-sync-v9.js";
 
 export * from "./rockdev-place-browse.js";
 export * from "./rockdev-place-inventory.js";
@@ -69,3 +71,4 @@ export * from './rockdev-scanning-plan.js';
 export * from "./lneg-carta-release.js";
 
 export * from "./geology-offline.js";
+export * from "./rockdev-offline-permit.js";

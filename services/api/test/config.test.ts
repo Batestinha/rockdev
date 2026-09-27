@@ -32,6 +32,7 @@ describe("Rockdev API startup configuration", () => {
     const fixture = await createFixture();
     const config = await loadConfig(fixture.environment);
     expect(config.featureFlags.merginPlaceCommands).toBe(false);
+    expect(config.featureFlags.offlineSyncV9).toBe(false);
     expect(config.drawpileExternalAuth?.privateKey).toContain("\n");
     expect(config.platformAuthorization).not.toHaveProperty("tokenEndpoint");
 
@@ -48,6 +49,12 @@ describe("Rockdev API startup configuration", () => {
     await writeFile(fixture.signingKeyPath, fixture.signingKey, { mode: 0o600 });
     await chmod(fixture.signingKeyPath, 0o644);
     await expect(loadConfig(fixture.environment)).rejects.toThrow(/Drawpile signing/u);
+  });
+
+  it("keeps v9 sync opt-in during the disconnected field rollout",async()=>{
+    const fixture=await createFixture();
+    const config=await loadConfig({...fixture.environment,ROCKDEV_OFFLINE_SYNC_V9_ENABLED:"true"});
+    expect(config.featureFlags.offlineSyncV9).toBe(true);
   });
 
   it("keeps every non-signing secret strictly single-line", async () => {

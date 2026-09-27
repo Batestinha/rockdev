@@ -3,6 +3,7 @@ import type {
   RockdevPlaceMediaResponseV4,
   RockdevProblemRecordV2,
   RockdevPhotoReplacementDraft,
+  RockdevPhotoRecord,
 } from "@topomare/rockdev-contracts";
 import {
   Alert, Avatar, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
@@ -63,6 +64,29 @@ function Preview({ photoId, alt, revisionId, updating, lineMissing }: {
     {updating ? <Typography.Text type="secondary">Updating preview…</Typography.Text> : null}
     {lineMissing ? <Typography.Text type="secondary">No route line is visible yet. Open topo editor to draw it.</Typography.Text> : null}
   </div>;
+}
+
+function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:string}){
+  const offline=useRockdevOffline();
+  const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
+  const open=async()=>{
+    setBusy(true);setError(undefined);
+    try{
+      const bytes=await offline.protectedObject(photo.id);
+      if(!bytes)throw new Error("This photo has not finished saving on this device");
+      setUrl(URL.createObjectURL(new Blob([Uint8Array.from(bytes)],{type:photo.mimeType})));
+    }catch(caught){setError(caught instanceof Error?caught.message:"Saved photo is unavailable");}
+    finally{setBusy(false);}
+  };
+  return <Card size="small" aria-label={`Saved photo for ${boulderName}`}>
+    <Space direction="vertical" className="site-detail-stack">
+      <Typography.Text>{new Date(photo.capturedAt).toLocaleDateString()} · {photo.width} × {photo.height} px</Typography.Text>
+      {url?<Image src={url} alt={`Saved photo for ${boulderName}`} className="boulder-photo"/>:
+        <Button loading={busy} onClick={()=>void open()}>Open saved photo</Button>}
+      {error?<Alert type="warning" message={error}/>:null}
+    </Space>
+  </Card>;
 }
 
 function ProblemCard({ problem, number, busy, onEdit, onArchive, onRestore }: {
@@ -339,6 +363,30 @@ export function RockdevMediaPanel({
 
   const archivedCount = useMemo(() => media?.boulders.reduce((sum, boulder) => sum + boulder.archivedTopoCount, 0) ?? 0, [media]);
   if (loading && !media) return <Skeleton active />;
+
+  if(!offline.online){
+    const workspace=offline.snapshot?.workspace;
+    const byId=new Map(workspace?.placeHierarchy.places.map(place=>[place.placeId,place])??[]);
+    const belongs=(id:string)=>{
+      let current=byId.get(id);const visited=new Set<string>();
+      while(current&&!visited.has(current.placeId)){
+        if(current.placeId===placeId)return true;
+        visited.add(current.placeId);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;
+      }
+      return false;
+    };
+    const boulders=[...new Map(Object.entries(offline.snapshot?.mediaByPlace??{})
+      .filter(([id])=>belongs(id)).flatMap(([,saved])=>saved.boulders.map(boulder=>[boulder.id,boulder] as const))).values()];
+    return <Space direction="vertical" size="middle" className="site-detail-stack">
+      {!compact?<Typography.Title level={4}>Saved photos</Typography.Title>:null}
+      {boulders.length===0?<Empty description="No protected photos were saved for this place. Connect and save photos for its map area."/>:
+        boulders.map(boulder=><Card key={boulder.id} size="small" title={`${boulder.name} · ${boulder.photos.length} photos`}>
+          {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name}/>):
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos for this boulder"/>}
+        </Card>)}
+      <Typography.Text type="secondary">Saved originals can be viewed offline. Topo editing and verified previews require a connection.</Typography.Text>
+    </Space>;
+  }
 
   return <Space direction="vertical" size="middle" className="site-detail-stack">
     {!compact ? <Typography.Title level={4}>Photos &amp; Topos</Typography.Title> : null}

@@ -11,6 +11,7 @@ import { lifecyclePresentation, placeKindPresentation } from "./presentation-reg
 import {CharacteristicTags} from "./TopoProblemDetails.js";
 
 const territoryLabel = { MAINLAND: "Mainland Portugal", MADEIRA: "Madeira", AZORES: "Azores" };
+const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
 export function geographicResultContext(entry: GeographicSearchEntry): string {
   return [entry.category.replaceAll("_", " "), entry.locality
     ? (entry.localityRelation === "NEAR" ? "near " : "") + entry.locality : undefined, territoryLabel[entry.territory]].filter(Boolean).join(" · ");
@@ -18,7 +19,7 @@ export function geographicResultContext(entry: GeographicSearchEntry): string {
 
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online, offlinePlaces, refreshVersion,
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
-  characteristicFilters=[],
+  characteristicFilters=EMPTY_CHARACTERISTIC_FILTERS,
   geographicOnly=false,
 }: {
   q: string; kind: RockdevPlaceKind | undefined; lifecycle: RockdevPlaceLifecycle | undefined; includeArchived: boolean;

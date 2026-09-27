@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
-  GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
   type GoogleClusterPointProperties,
 } from "../src/google-map-clusters.js";
@@ -25,12 +24,4 @@ describe('Google 3D marker clustering',()=>{
     expect(googleMarkerClusters(index,bounds,20).map(result=>result.kind)).toEqual(['point','point','point']);
   });
 
-  it('uses the earlier place expansion cutoff independently of candidates',()=>{
-    const places=googleMarkerClusterIndex(points,GOOGLE_PLACE_CLUSTER_RADIUS,GOOGLE_PLACE_CLUSTER_MAX_ZOOM);
-    const candidates=googleMarkerClusterIndex(points,GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM);
-    expect(googleMarkerClusters(places,bounds,16)).toHaveLength(1);
-    expect(googleMarkerClusters(places,bounds,17).every(result=>result.kind==='point')).toBe(true);
-    expect(googleMarkerClusters(candidates,bounds,18).some(result=>result.kind==='cluster')).toBe(true);
-    expect(googleMarkerClusters(candidates,bounds,18).length).toBeLessThan(points.length);
-  });
 });

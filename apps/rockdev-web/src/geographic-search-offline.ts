@@ -1,6 +1,6 @@
 import {
   canonicalJson, geographicTextScore, GeographicOfflineRegionSchema, normalizeSearchQuery,
-  RockdevSearchQuerySchema, type GeographicOfflineRegion, type GeographicSearchEntry,
+  RockdevSearchQuerySchema, RockdevSearchQueryV6Schema, type GeographicOfflineRegion, type GeographicSearchEntry,
   type RockdevSearchQuery, type RockdevSearchResponse,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
@@ -8,6 +8,7 @@ import { IncrementalSha256 } from "./sha256-incremental.js";
 export const GEOGRAPHIC_SEARCH_CACHE = "rockdev-geographic-search-v5";
 export const MAXIMUM_GEOGRAPHIC_PACK_BYTES = 32 * 1024 ** 2;
 const MAXIMUM_ALL_SEARCH_BYTES = 128 * 1024 ** 2;
+const zSearchQuery=RockdevSearchQuerySchema.or(RockdevSearchQueryV6Schema);
 
 export async function storeGeographicSearchRegion(raw: unknown): Promise<void> {
   const region = GeographicOfflineRegionSchema.parse(raw), body = canonicalJson(region);
@@ -59,7 +60,7 @@ function distance(entry: GeographicSearchEntry, query: RockdevSearchQuery): numb
 }
 
 export function searchDownloadedGeography(raw: unknown, regions: GeographicOfflineRegion[]): RockdevSearchResponse["geographic"] {
-  const query = RockdevSearchQuerySchema.parse(raw);
+  const query = zSearchQuery.parse(raw);
   if (regions.length === 0) return { state: "UNAVAILABLE", entries: [], nextCursor: null, snapshot: null,
     coverage: "UNAVAILABLE", message: "Download a map region to search its places and POIs offline." };
   const byId = new Map<string, GeographicSearchEntry>();

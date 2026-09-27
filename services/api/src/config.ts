@@ -85,6 +85,8 @@ const EnvironmentSchema = z
       .transform((value) => value === "true"),
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
+    ROCKDEV_OFFLINE_SYNC_V9_ENABLED: z.enum(["true", "false"]).default("false")
+      .transform((value) => value === "true"),
   })
   .strict();
 
@@ -125,6 +127,7 @@ export interface ApiConfig {
     dgtAcquisition: boolean;
     discovery: boolean;
     merginPlaceCommands: boolean;
+    offlineSyncV9: boolean;
   };
 }
 
@@ -257,6 +260,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_DGT_ACQUISITION_ENABLED: environment.ROCKDEV_DGT_ACQUISITION_ENABLED,
     ROCKDEV_DISCOVERY_ENABLED: environment.ROCKDEV_DISCOVERY_ENABLED,
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
+    ROCKDEV_OFFLINE_SYNC_V9_ENABLED: environment.ROCKDEV_OFFLINE_SYNC_V9_ENABLED,
   });
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
     for (const [label, value] of [
@@ -393,6 +397,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       dgtAcquisition: parsed.ROCKDEV_DGT_ACQUISITION_ENABLED,
       discovery: parsed.ROCKDEV_DISCOVERY_ENABLED,
       merginPlaceCommands: parsed.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
+      offlineSyncV9: parsed.ROCKDEV_OFFLINE_SYNC_V9_ENABLED,
     },
     ...(mediaToken ? {
       mediaGateway: {

@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
-import { DiscoveryCandidateSchema } from "@topomare/rockdev-contracts";
+import { DiscoveryCandidateSchema,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema } from "@topomare/rockdev-contracts";
 import { candidatePage as initialCandidatePage, zeroStatus, bootstrap, catalog, places, coverage, coverageStatus as initialCoverageStatus } from "../../../scripts/tests/workspace-discovery-fixtures.mjs";
 import { emptyMapLayers, emptyScanCoverage } from "../../../scripts/tests/map-layer-fixture.ts";
 let candidatePage = structuredClone(initialCandidatePage);
@@ -22,6 +22,13 @@ const progress = () => ({schemaVersion:5,contract:"topomare.rockdev.discovery-pr
   paused:false,automaticScanning:true,manualCells:[],priority:0,scans:emptyCounts,lidar:emptyCounts,imagery:emptyCounts,
   acquisition:{total:0,awaiting:0,downloading:0,validating:0,preparing:0,registered:0,unavailable:0,retrying:0,needsAttention:0},
   lastProgressAt:null,resultsRevision:"fixture-1",active:[],recent:[],problems:[],plans:[]});
+const searchSnapshot={snapshotId:'workspace-search-fixture-v1',sourceUrl:'https://example.test/osm',
+  sourceSha256:'a'.repeat(64),snapshotAt:'2026-09-20T00:00:00.000Z',license:'ODbL 1.0',
+  attribution:'OpenStreetMap contributors',territories:['MAINLAND']};
+const searchBeach={origin:'GEOGRAPHIC',featureId:'osm:beach:workspace-fixture',name:'Fixture beach',aliases:[],
+  category:'BEACH',locality:'Fixture town',localityRelation:'NEAR',territory:'MAINLAND',
+  location:{type:'Point',coordinates:[-9.08,38.45]},bounds:null,
+  sourceSnapshotId:searchSnapshot.snapshotId,importance:.8};
 function bootstrapLead(candidate = candidatePage.candidates[0]) {
   return DiscoveryCandidateSchema.parse({ ...candidate,reviewedPlaceId:null,modalities:["VISUAL"],
     footprint:{type:"Polygon",coordinates:[[[-9.09068,38.44041],[-9.09064,38.44041],[-9.09064,38.44045],[-9.09068,38.44045],[-9.09068,38.44041]]]},
@@ -135,10 +142,23 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId, raster, 200, "image/png");
     }
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
+    if(path==='/platform-api/v1/auth/session')return await fulfill(requestId,{user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Local browser regression actor'}});
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     assert.equal(request.method, "GET", "This regression never writes field or account data");
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+    if(path==='/api/health/live')return await fulfill(requestId,{status:'ok'});
+    if(path==='/api/v6/rockdev/search'){
+      const query=RockdevSearchQueryV6Schema.parse(Object.fromEntries(url.searchParams));
+      return await fulfill(requestId,RockdevSearchResponseV6Schema.parse({schemaVersion:6,
+        contract:'topomare.rockdev.search.v6',query,
+        rockdev:{state:query.scope==='GEOGRAPHIC'?'NOT_REQUESTED':'READY',entries:[],nextCursor:null,message:null},
+        geographic:{state:query.scope==='ROCKDEV'?'NOT_REQUESTED':'READY',entries:query.scope!=='ROCKDEV'&&query.q.toLowerCase().includes('fixture')?
+          [searchBeach]:[],nextCursor:null,message:null,snapshot:searchSnapshot,coverage:'PORTUGAL'}}));
+    }
+    if(path==='/api/v7/rockdev/browse')return await fulfill(requestId,{schemaVersion:2,
+      contract:'topomare.rockdev.browse-page.v2',mode:url.searchParams.get('mode')??'TREE',
+      nodes:[],nextCursor:null,filterCatalogVersion:1});
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if (path === "/api/v6/rockdev/detector/candidates/map") {
@@ -161,6 +181,8 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, places);
+    if (path === "/api/v1/rockdev/map-nodes/viewport") return await fulfill(requestId,{schemaVersion:1,
+      contract:'topomare.rockdev.map-nodes.v1',nodes:[],places:places.places,truncated:places.truncated});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
     throw new Error(`Unrecognized API fixture: ${path}`);
@@ -374,6 +396,18 @@ try {
   await click(switchSelector);
   await eventually(()=>requests.slice(reviewStart).some(r=>r.path.endsWith('/candidates/map')&&new URLSearchParams(r.query).get('includeExcluded')==='true'));
   await record("review-exclusions-toggle-requests-review-leads",true);
+  await evaluate("[...document.querySelectorAll('nav[aria-label=\"Views\"] [role=\"tab\"]')].find(tab=>tab.textContent.trim()==='Browse')?.click()");
+  await eventually(()=>evaluate("!!document.querySelector('.place-inventory-mode')"));
+  await evaluate(`(() => {const input=document.querySelector('input[aria-label="Search Rockdev places, towns, beaches and points of interest"]');
+    if(!input)throw Error('Global place search is missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fixture');
+    input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await eventually(()=>evaluate("!document.querySelector('.place-inventory-mode')"));
+  await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Fixture beach')"));
+  await click('section[aria-label="Place search results"] button.ant-btn-link');
+  await eventually(()=>evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map,c=m?.getCenter();
+    return c&&Math.abs(c.lng+9.08)<.001&&Math.abs(c.lat-38.45)<.001&&
+      !!document.querySelector('.maplibregl-marker[aria-label="Map place: Fixture beach"]');})()`));
+  await record('global-beach-search-result-moves-the-real-workspace-map',true);
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.equal((await facts()).mapErrors.length, 0, JSON.stringify((await facts()).mapErrors));
   succeeded = true;

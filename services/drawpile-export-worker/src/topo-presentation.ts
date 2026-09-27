@@ -90,7 +90,7 @@ export type RouteLabel={number:number;anchor:[number,number];color:Rgb};
 export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:number):Buffer{
   // The verified composite is also shown as a narrow photo thumbnail. Keep
   // numbers readable there while sizing them from the original photo pixels.
-  const size=Math.max(24,Math.min(64,Math.round(Math.min(width,height)*0.075)));
+  const size=Math.max(28,Math.round(Math.min(width,height)*0.1));
   const placed:Array<[number,number,number,number]>=[];
   const text=labels.map(label=>{
     const value=String(label.number),boxWidth=size*(value.length*0.67+0.45),boxHeight=size*1.2;

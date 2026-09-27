@@ -495,7 +495,7 @@ export class RockdevPlaceService {
     });
   }
 
-  async viewport(actorUserId: string, raw: unknown): Promise<RockdevPlaceFeedResponse> {
+  async viewport(actorUserId: string, raw: unknown, allEligible = false): Promise<RockdevPlaceFeedResponse> {
     const input = RockdevPlaceViewportQuerySchema.parse(raw);
     await this.requirePermission(actorUserId, "rockdev.view");
     const canCurate = (await this.access.check({
@@ -533,6 +533,7 @@ export class RockdevPlaceService {
       const byId = new Map(containers.rows.map((row) => [row.id, row]));
       const revealed = new Set<string>();
       const visibleContainers = containers.rows.filter((row) => {
+        if (allEligible) return true;
         if (row.parent_id === null) {
           revealed.add(row.id);
           return true;
@@ -546,9 +547,9 @@ export class RockdevPlaceService {
       const visibleSectors = visibleContainers
         .filter((row) => row.kind === "SECTOR" && input.zoom >= this.revealZoom(row.footprint))
         .map((row) => row.id);
-      const boulders = visibleSectors.length === 0 && input.zoom < 10
+      const boulders = !allEligible && visibleSectors.length === 0 && input.zoom < 10
         ? { rows: [] as BoulderRow[] }
-        : await this.viewportBoulderRows(client, input, visibleSectors);
+        : await this.viewportBoulderRows(client, allEligible ? {...input, zoom: 22} : input, visibleSectors);
       const matchingContainers = visibleContainers
         .map((row) => this.containerRecord(row, actorUserId, canCurate))
         .filter((place) => matchesCharacteristicFilters(place.characteristics, input.characteristicFilters));

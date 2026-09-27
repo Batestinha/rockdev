@@ -23,6 +23,9 @@ describe('automatic topo presentation',()=>{
     expect(routeBottomAnchor(new Uint8Array(9),3,3)).toBeUndefined();
     expect(routeLabelsSvg([{number:2,anchor:[2,1],color:[0,0,0]}],80,80).toString()).toContain('>2</text>');
     expect(routeLabelsSvg([{number:16,anchor:[160,400],color:[255,230,0]}],640,480).toString())
-      .toContain('font-size="36"');
+      .toContain('font-size="48"');
+    // A 4,000 px source shown at 320 px keeps a 24 px number in the preview.
+    expect(routeLabelsSvg([{number:16,anchor:[1000,2000],color:[255,230,0]}],4000,3000).toString())
+      .toContain('font-size="300"');
   });
 });

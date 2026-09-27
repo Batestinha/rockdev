@@ -44,7 +44,9 @@ const server = createServer(async (request, response) => {
     if (/^\/browser-browse-recovery\.(js|css)$/.test(url.pathname)) return send(await readFile(path.join(run, url.pathname.slice(1))), 200,
       url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css');
     if (url.pathname === '/fixture.png') return send(png, 200, 'image/png');
+    if (url.pathname === '/platform-api/v1/auth/session') return send({user:{id:ids[0],displayName:'Synthetic browser fixture'}});
     if (!url.pathname.startsWith('/api/')) return send('', 404);
+    if (url.pathname === '/api/health/live') return send({status:'ok'});
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/events$/))return send('',204);
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/collaboration$/))return send({
       sequence:0,leases:[],presence:[],activity:[]});
@@ -160,7 +162,11 @@ browser?.stderr.on('data', bytes => { if (log.length < 65536) log += bytes.toStr
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function eventually(fn) {
   const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) { if (await fn()) return; await delay(100); }
+  while (Date.now() < deadline) {
+    try { if (await fn()) return; }
+    catch (error) { if (!String(error).includes('Inspected target navigated or closed')) throw error; }
+    await delay(100);
+  }
   throw new Error('Browser assertion timed out');
 }
 function cdp(method, params = {}) {
@@ -212,6 +218,11 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
   await click('Tree'); await eventually(() => has('Ungrouped'));
   await click('Load more results'); await eventually(() => has('Root 2'));
+  await evaluate(`(() => {const row=[...document.querySelectorAll('.unified-browse-tree-row')]
+    .find(element=>[...element.firstElementChild.querySelectorAll('button')].some(button=>button.textContent.trim()==='Root 2'));
+    const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.textContent.trim()==='Show on map');
+    if(!button)throw Error('Show on map is missing');button.click();})()`);
+  await eventually(()=>evaluate(`window.shownMapPlaceId==='${ids[1]}'`));
   await evaluate('window.scrollTo(0,document.body.scrollHeight)');
   if(!mobile)assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&Math.abs(panel.getBoundingClientRect().top-12)<4&&panel.scrollHeight>=panel.clientHeight;})()`),true,
     'The Browse side panel stays reachable after scrolling a long list');
@@ -275,7 +286,9 @@ try {
   })`));
   await setOffline(false);
   await eventually(()=>evaluate('navigator.onLine===true'));
-  if(playwrightPage)await playwrightPage.reload();else await cdp('Page.reload');
+  if(playwrightPage)await playwrightPage.reload();else await cdp('Page.reload').catch(error=>{
+    if(!String(error).includes('Inspected target navigated or closed'))throw error;
+  });
   await eventually(async()=>!(await has('Synthetic connection loss')));
   await eventually(()=>has('Root 001'));
   await click('Load more results');await eventually(()=>has('Root 2'));
@@ -289,7 +302,7 @@ try {
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, mobile, browserEngine, requests, writes, checks: [
     'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery',
-    'tree and flat parity', 'sticky long-list side panel', 'standalone boulder media recovery',
+    'tree and flat parity', 'Browse Show on map action', 'sticky long-list side panel', 'standalone boulder media recovery',
     'preview recovery', 'problem edit recovery', 'problem characteristic field save',
     'problem archive and restore', 'multi-problem editor chooser',
     'editor launch failure closes reserved tab', 'failed field save survives reload',

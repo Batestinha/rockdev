@@ -1,9 +1,9 @@
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { readFileSync } from "node:fs";
-import { loadOfflineWorkspace, submitOfflineFieldBatch } from "../src/offline-api.js";
+import { loadOfflineWorkspace, submitOfflineFieldBatch,submitOfflineSyncBatchV9 } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV8Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV11Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV8Schema, RockdevOfflineSyncBatchV9Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV11Schema } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -60,6 +60,13 @@ const fieldBatch=()=>RockdevOfflineSyncBatchV8Schema.parse({
   operations:[{mutationId:"00000000-0000-4000-8000-000000000009",recordKind:"PLACE",
     recordId:id,fieldKey:"NAME",expectedFieldRevision:2,value:"My draft",observedAt:timestamp}],
 });
+const geotaggedBatch=()=>RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,
+  contract:"topomare.rockdev.offline-sync.v9",batchId:"00000000-0000-4000-8000-000000000019",
+  deviceId:id,createdAt:timestamp,operations:[{kind:"BOULDER_CREATE",
+    operationId:"00000000-0000-4000-8000-000000000020",
+    localPlaceId:"00000000-0000-4000-8000-000000000021",observedAt:timestamp,
+    name:"Unmapped field boulder",featureKind:"BOULDER",
+    location:{type:"Point",coordinates:[-25.5,37.8]},positionSource:"GPS"}]});
 const stores: RockdevEncryptedOfflineStore[] = [];
 async function createStore() {
   const store = await RockdevEncryptedOfflineStore.create("123456");
@@ -87,6 +94,116 @@ beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
 afterEach(() => { for (const store of stores.splice(0)) store.close(); vi.unstubAllGlobals(); });
 
 describe("encrypted current offline workspace", () => {
+  it("retains an account-scoped geotagged v9 draft outside saved map coverage across restart",async()=>{
+    const store=await createStore(),request={...geotaggedBatch(),accountId:id,
+      submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:1};
+    const draft=request.operations[0]!;
+    if(draft.kind!=="BOULDER_CREATE")throw new Error("Invalid geotagged fixture");
+    await store.enqueue(request);
+    expect(JSON.stringify(await record(`queue:${request.batchId}`))).not.toContain("Unmapped field boulder");
+    store.close();const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect((await reopened.pendingBatches())[0]).toEqual(request);
+    await reopened.markBatchSubmissionAttempted(request.batchId);
+    const pending={schemaVersion:9 as const,contract:"topomare.rockdev.offline-sync.v9" as const,
+      batchId:request.batchId,stage:"RETRY_PENDING" as const,replayed:false,acceptedAt:timestamp,
+      results:[{operationId:draft.operationId,status:"DEFERRED" as const}]};
+    await reopened.recordBatchReceipt(request.batchId,pending);
+    expect((await reopened.pendingBatches()).map(item=>item.batchId)).toEqual([request.batchId]);
+    await reopened.recordBatchReceipt(request.batchId,{...pending,stage:"COMMITTED",
+      results:[{operationId:draft.operationId,status:"APPLIED",
+        localPlaceId:draft.localPlaceId,recordId:id}]});
+    expect(await reopened.pendingBatches()).toEqual([]);
+    expect((await reopened.queueEntries())[0]?.receipt).toMatchObject({stage:"COMMITTED",
+      results:[{localPlaceId:draft.localPlaceId,recordId:id}]});
+    await expect(reopened.recordBatchReceipt(request.batchId,{schemaVersion:8,
+      contract:"topomare.rockdev.offline-sync.v8",batchId:request.batchId,
+      results:[{mutationId:draft.operationId,status:"APPLIED"}]})).rejects.toThrow(/protocol/);
+  });
+  it("retains a stale v8 receipt while journaling its new field recovery separately",async()=>{
+    const store=await createStore(),original=fieldBatch();
+    await store.enqueue({...original,submissionState:"NEVER_ATTEMPTED",objects:[],sequence:1});
+    await store.recordBatchReceipt(original.batchId,{schemaVersion:8,contract:"topomare.rockdev.offline-sync.v8",
+      batchId:original.batchId,results:[{mutationId:original.operations[0]!.mutationId,status:"STALE",
+        fieldRevision:3,currentValue:"Current",draftValue:"My draft"}]});
+    const recovered={...original,batchId:"00000000-0000-4000-8000-000000000010",
+      operations:[{...original.operations[0]!,mutationId:"00000000-0000-4000-8000-000000000011",
+        expectedFieldRevision:3}],submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:2,
+      recoveryOf:{batchId:original.batchId,mutationId:original.operations[0]!.mutationId,fieldRevision:3}};
+    await store.enqueue(recovered);
+    const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    const entries=await reopened.queueEntries();
+    expect(entries).toHaveLength(2);
+    expect(entries[0]?.receipt).toMatchObject({batchId:original.batchId,results:[{status:"STALE"}]});
+    expect(entries[1]?.batch).toMatchObject({batchId:recovered.batchId,recoveryOf:recovered.recoveryOf});
+    expect((await reopened.pendingBatches()).map(item=>item.batchId)).toEqual([recovered.batchId]);
+  });
+  it("merges snapshot changes from two tabs without losing protected media metadata",async()=>{
+    const first=await createStore();
+    await first.saveSnapshot({identity:{id,displayName:"Field tester"},workspace:workspaceV11(),
+      mediaByPlace:{},cachedAt:timestamp});
+    const second=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(second);
+    const media=(placeId:string)=>({schemaVersion:2 as const,contract:"topomare.rockdev.place-media.v2" as const,
+      placeId,scopeKind:"SECTOR" as const,acceptsNewBoulderMedia:false,boulders:[],
+      capabilities:{canAddBoulder:false,canAddPhoto:false,canDrawTopo:false,isAdmin:false}});
+    const otherId="00000000-0000-4000-8000-000000000002";
+    await Promise.all([first.updateSnapshot(current=>({...current,
+      mediaByPlace:{...current.mediaByPlace,[id]:media(id)}})),
+    second.updateSnapshot(current=>({...current,
+      mediaByPlace:{...current.mediaByPlace,[otherId]:media(otherId)}}))]);
+    expect(Object.keys((await first.loadSnapshot())?.mediaByPlace??{}).sort()).toEqual([id,otherId]);
+  });
+  it("keeps protected photo files inside the account directory across restart",async()=>{
+    class Directory{
+      directories=new Map<string,Directory>();files=new Map<string,Uint8Array>();
+      async getDirectoryHandle(name:string,options?:{create?:boolean}){
+        let value=this.directories.get(name);
+        if(!value&&options?.create){value=new Directory();this.directories.set(name,value);}
+        if(!value)throw new DOMException("missing","NotFoundError");return value;
+      }
+      async getFileHandle(name:string,options?:{create?:boolean}){
+        if(!this.files.has(name)&&!options?.create)throw new DOMException("missing","NotFoundError");
+        const owner=this;
+        return {getFile:async()=>new File([Uint8Array.from(owner.files.get(name)??new Uint8Array())],name),
+          createWritable:async()=>{const chunks:Uint8Array[]=[];return{
+            write:async(value:Uint8Array)=>{chunks.push(value.slice());},
+            close:async()=>{owner.files.set(name,Uint8Array.from(chunks.flatMap(chunk=>[...chunk])));},
+          };}};
+      }
+    }
+    const root=new Directory();
+    vi.stubGlobal("navigator",{storage:{getDirectory:async()=>root}});
+    const store=await createStore(),photoId="00000000-0000-4000-8000-000000000009";
+    const bytes=new Uint8Array([1,2,3,4]);
+    await store.putProtectedObject(photoId,id,bytes);
+    expect(await store.getProtectedObject(photoId,id)).toEqual(bytes);
+    expect(await store.getProtectedObject(photoId,"00000000-0000-4000-8000-000000000002")).toBeUndefined();
+    const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect(await reopened.getProtectedObject(photoId,id)).toEqual(bytes);
+  });
+  it("binds enrollment identity atomically and keeps its permit encrypted across restart",async()=>{
+    const deviceId="00000000-0000-4000-8000-000000000042";
+    const permit={schemaVersion:1 as const,contract:"topomare.platform.rockdev-offline-permit.v1" as const,
+      token:"x".repeat(100),keyId:"test-key",publicKey:{kty:"OKP" as const,crv:"Ed25519" as const,
+        x:"A".repeat(43)}};
+    const initial={identity:{id,displayName:"Field tester"},cachedAt:timestamp,
+      mediaByPlace:{},workspace:workspaceV11(),permit};
+    const store=await RockdevEncryptedOfflineStore.create("123456",deviceId,initial);stores.push(store);
+    expect(await store.currentDeviceId()).toBe(deviceId);
+    expect(JSON.stringify(await record("snapshot"))).not.toContain(permit.token);
+    store.close();
+    const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect((await reopened.loadSnapshot())?.permit).toEqual(permit);
+    expect(await reopened.nextBatchIdentity()).toEqual({deviceId,sequence:1});
+  });
+
+  it("does not configure an empty vault when the initial workspace is invalid",async()=>{
+    const invalid={identity:{id,displayName:"Field tester"},cachedAt:"invalid",
+      mediaByPlace:{},workspace:workspaceV11()};
+    await expect(RockdevEncryptedOfflineStore.create("123456",id,
+      invalid as unknown as Parameters<typeof RockdevEncryptedOfflineStore.create>[2])).rejects.toThrow();
+    await expect(RockdevEncryptedOfflineStore.unlock("123456")).rejects.toThrow();
+  });
+
   it("migrates v5 once and retains the original ciphertext, exact request and submission attempts", async () => {
     const store = await createStore();
     await seed(store, "snapshot", workspaceV5());
@@ -123,6 +240,16 @@ describe("encrypted current offline workspace", () => {
     expect(await reopened.loadSnapshot()).toEqual(snapshot);
     expect(await reopened.pendingBatches()).toEqual([batch(), nationalBatch()]);
     expect(await record(`queue:${id}`)).toEqual(oldBytes);
+  });
+
+  it("retains never-submitted legacy drafts during the one-time workspace upgrade", async () => {
+    const store=await createStore();
+    await store.enqueue(batch());
+    const before=await record(`queue:${id}`);
+    expect(await store.retireLocalAssignmentDrafts()).toBe(1);
+    expect(await record(`queue:${id}`)).toEqual(before);
+    expect((await store.pendingBatches()).map(value=>value.batchId)).toEqual([id]);
+    expect(await store.retireLocalAssignmentDrafts()).toBe(0);
   });
 
   it("upgrades retired map metadata once while preserving field requests and original encrypted evidence", async () => {
@@ -225,6 +352,20 @@ describe("encrypted current offline workspace", () => {
 });
 
 describe("current offline HTTP transport", () => {
+  it("posts the immutable v9 payload and validates the commit receipt",async()=>{
+    const request=vi.mocked(apiRequest);request.mockReset();
+    const saved=geotaggedBatch(),draft=saved.operations[0]!;
+    if(draft.kind!=="BOULDER_CREATE")throw new Error("Invalid geotagged fixture");
+    const result={schemaVersion:9,contract:"topomare.rockdev.offline-sync.v9",
+      batchId:saved.batchId,stage:"COMMITTED",replayed:false,acceptedAt:timestamp,
+      results:[{operationId:draft.operationId,status:"APPLIED",
+        localPlaceId:draft.localPlaceId,
+        recordId:id}]};
+    request.mockResolvedValue(new Response(JSON.stringify(result),{status:200}));
+    expect(await submitOfflineSyncBatchV9(saved)).toEqual(result);
+    expect(request).toHaveBeenCalledWith("/v9/rockdev/offline/batches",
+      expect.objectContaining({body:JSON.stringify(saved)}));
+  });
   it("posts only v8 field operations and validates each result", async () => {
     const request = vi.mocked(apiRequest); request.mockReset();
     const saved=fieldBatch();

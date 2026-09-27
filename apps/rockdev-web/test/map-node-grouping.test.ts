@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { buildMapNodesV1,mapNodeSelectionAncestors, type RockdevPlaceV4 } from "@topomare/rockdev-contracts";
+import { mapPointsGeoJson } from "../src/PlaceMap.js";
+
+const parent = {
+  placeId:"parent",kind:"SECTOR",name:"Sector",parentPlaceId:null,
+  lifecycle:'POTENTIAL_UNVISITED',
+  labelPoint:{type:"Point",coordinates:[-9.09,38.44]},
+  footprint:{type:"Polygon",coordinates:[[[-9.094,38.436],[-9.086,38.436],[-9.086,38.444],[-9.094,38.444],[-9.094,38.436]]]},
+  revealChildrenAtZoom:17,
+} as RockdevPlaceV4;
+const child=(id:string,lng:number)=>({
+  placeId:id,kind:"BOULDER",name:id,parentPlaceId:"parent",
+  location:{type:"Point",coordinates:[lng,38.44]},featureKind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",
+} as RockdevPlaceV4);
+
+describe("one map node grouping model",()=>{
+  it("expands a footprint, groups collisions, and merges again on manual zoom out",()=>{
+    const places=[parent,child("a",-9.09),child("b",-9.08999)];
+    const low=buildMapNodesV1(places,11);
+    expect(low.map(node=>node.key)).toEqual(["place:parent"]);
+    expect(low[0]?.nextExpansionZoom).toBeGreaterThan(11);
+    const grouped=buildMapNodesV1(places,17);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0]).toMatchObject({kind:"COUNT_GROUP",immediateMemberCount:2,underlyingPlaceCount:2});
+    expect(grouped[0]?.nextExpansionZoom).toBeGreaterThan(17);
+    const split=buildMapNodesV1(places,22);
+    expect(split.map(node=>node.key)).toEqual(["place:a","place:b"]);
+    expect(buildMapNodesV1(places,17).map(node=>node.key)).toEqual(grouped.map(node=>node.key));
+    expect(mapPointsGeoJson(places,undefined,17).features.map(feature=>feature.id)).toEqual(grouped.map(node=>node.key));
+    const highlighted=mapPointsGeoJson(places,undefined,11,grouped[0]?.key,undefined,['a','b']);
+    expect(highlighted.features[0]?.properties?.selected).toBe(true);
+    expect([...mapNodeSelectionAncestors(['a'],places)]).toContain('parent');
+  });
+
+  it("keeps coincident children in an inspectable count at the last zoom",()=>{
+    const places=[parent,child("a",-9.09),child("b",-9.09)];
+    const nodes=buildMapNodesV1(places,22);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({kind:"COUNT_GROUP",immediateMemberCount:2,nextExpansionZoom:null});
+    expect(nodes[0]?.children.map(child=>child.placeId)).toEqual(["a","b"]);
+  });
+
+  it("groups only eligible places after filters",()=>{
+    const places=[parent,child("a",-9.09),child("b",-9.09)];
+    expect(buildMapNodesV1(places.filter(place=>place.placeId!=="b"),22).map(node=>node.key)).toEqual(["place:a"]);
+  });
+  it("keeps an in-view child tappable when its parent label lies outside the viewport",()=>{
+    const edgeParent={...parent,labelPoint:{type:'Point',coordinates:[-9.16,38.44]}} as RockdevPlaceV4;
+    const nodes=buildMapNodesV1([edgeParent,child('a',-9.09)],11,
+      {west:-9.12,south:38.42,east:-9.07,north:38.46});
+    expect(nodes.map(node=>node.key)).toEqual(['place:a']);
+  });
+  it("joins a collision chain across grid boundaries without swallowing a separate place",()=>{
+    const points=[0,0.001,0.002,0.006].map((longitude,index)=>({
+      ...child(`chain-${index}`,longitude),parentPlaceId:null,
+      location:{type:"Point",coordinates:[longitude,0]},
+    })) as RockdevPlaceV4[];
+    const nodes=buildMapNodesV1(points,14);
+    expect(nodes).toHaveLength(2);
+    expect(nodes.find(node=>node.kind==="COUNT_GROUP")?.children.map(item=>item.placeId))
+      .toEqual(["chain-0","chain-1","chain-2"]);
+    expect(nodes.find(node=>node.kind==="PLACE")?.placeId).toBe("chain-3");
+  });
+});

@@ -35,7 +35,7 @@
     },
     {
       "path": "automatic-route-presentation.patch",
-      "sha256": "f44523a5dcbdb194c9ef4fd66e523064107a4d02fdf3a14fe4f36842ca05c98a"
+      "sha256": "84b116342de8f284a00cc8be454da2059b28d37a7b487ea67eb279c2a5547a57"
     }
   ],
   "ownership": "ROCKDEV",

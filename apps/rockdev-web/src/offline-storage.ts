@@ -11,6 +11,8 @@ import {
   RockdevOfflineWorkspaceManifestV11Schema,
   RockdevOfflineSyncBatchV8Schema,
   RockdevOfflineSyncResponseV8Schema,
+  RockdevOfflineSyncBatchV9Schema,
+  RockdevOfflineSyncReceiptV9Schema,
   RockdevPlaceMediaResponseSchema,
   type RockdevPlaceMediaResponse,
   type RockdevRetainedOfflineSyncBatch,
@@ -20,6 +22,9 @@ import {
   type RockdevOfflineWorkspaceManifestV9,
   type RockdevOfflineWorkspaceManifestV11,
   type RockdevOfflineSyncResponseV8,
+  type RockdevOfflineSyncReceiptV9,
+  RockdevOfflinePermitEnrollmentResponseV1Schema,
+  type RockdevOfflinePermitEnrollmentResponseV1,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
 
@@ -50,7 +55,7 @@ interface QueueIndex {
   submissionState?: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 
-export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string};
+export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined};
 const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
@@ -58,6 +63,7 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
     RockdevOfflineWorkspaceManifestV11Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
+  permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
 }).strict();
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
@@ -65,8 +71,17 @@ export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | Rockde
 const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().extend({
   submissionState:z.literal("NEVER_ATTEMPTED"),objects:z.array(z.never()).length(0),
   sequence:z.number().int().positive().safe(),
+  recoveryOf:z.object({batchId:UuidSchema,mutationId:UuidSchema,
+    fieldRevision:z.number().int().positive().safe()}).strict().optional(),
 }).strict();
-export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch | z.infer<typeof StoredFieldBatchV8Schema>;
+const StoredBatchV9Schema=RockdevOfflineSyncBatchV9Schema.innerType().extend({
+  accountId:UuidSchema,submissionState:z.literal("NEVER_ATTEMPTED"),
+  objects:z.array(z.never()).length(0),sequence:z.number().int().positive().safe(),
+  recoveryOf:z.object({batchId:UuidSchema,operationId:UuidSchema,
+    fieldRevision:z.number().int().positive().safe()}).strict().optional(),
+}).strict();
+export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
+  z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>;
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
   let next = workspace, changed = false;
@@ -128,7 +143,8 @@ const QueueStateSchema = z.object({
   attempts: z.number().int().nonnegative().safe(),
   earlierAttemptsUnknown: z.boolean(),
   lastAttemptAt: IsoDateTimeSchema.optional(),
-  receipt: z.union([RockdevOfflineSyncReceiptV1Schema,RockdevOfflineSyncResponseV8Schema]).optional(),
+  receipt: z.union([RockdevOfflineSyncReceiptV1Schema,RockdevOfflineSyncResponseV8Schema,
+    RockdevOfflineSyncReceiptV9Schema]).optional(),
   error: z.string().max(2_000).optional(),
 }).strict();
 type QueueState = z.infer<typeof QueueStateSchema>;
@@ -136,8 +152,10 @@ export interface RockdevOfflineQueueEntry extends QueueState {
   batch: RockdevQueuedOfflineBatch;
   submissionState: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
-export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8): boolean {
+export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
+  RockdevOfflineSyncReceiptV9): boolean {
   if(!receipt)return false;
+  if("schemaVersion" in receipt&&receipt.schemaVersion===9)return receipt.stage!=="RETRY_PENDING";
   return "results" in receipt?receipt.results.every(result=>result.status!=="DEFERRED"):
     ["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage);
 }
@@ -289,35 +307,42 @@ export class RockdevEncryptedOfflineStore {
     private readonly encryptionKey: CryptoKey,
   ) {}
 
-  static async create(pin: string): Promise<RockdevEncryptedOfflineStore> {
+  static async create(pin: string,deviceId?:string,initialSnapshot?:RockdevOfflineSnapshot): Promise<RockdevEncryptedOfflineStore> {
     const database = await openDatabase();
-    if (await readWrappedKey(database)) {
+    try {
+      if (await readWrappedKey(database)) throw new Error("RockDev offline workspace is already configured");
+      const workspaceKey = await crypto.subtle.generateKey(
+        { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],
+      );
+      const salt = crypto.getRandomValues(new Uint8Array(32));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const pinKey = await derivePinKey(pin, salt.buffer, PBKDF2_ITERATIONS);
+      const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, pinKey, {
+        name: "AES-GCM", iv,
+      });
+      const store = new RockdevEncryptedOfflineStore(database, workspaceKey);
+      const initialRecord = initialSnapshot
+        ? await store.encryptRecord("snapshot", SnapshotSchema.parse(initialSnapshot)) : undefined;
+      const transaction = database.transaction(["keys", "settings", "records"], "readwrite");
+      const done = transactionPromise(transaction);
+      try {
+        transaction.objectStore("keys").add({
+          id: KEY_ID, salt: salt.buffer, iv: iv.buffer, wrappedKey,
+          iterations: PBKDF2_ITERATIONS, createdAt: new Date().toISOString(),
+        } satisfies WrappedWorkspaceKey);
+        if (deviceId) transaction.objectStore("settings").add({ id: "device-sequence", deviceId, sequence: 0 });
+        if (initialRecord) transaction.objectStore("records").add(initialRecord);
+        await done;
+        return store;
+      } catch (error) {
+        try { transaction.abort(); } catch { /* Already aborted or completed. */ }
+        await done.catch(() => undefined);
+        throw error;
+      }
+    } catch (error) {
       database.close();
-      throw new Error("RockDev offline workspace is already configured");
+      throw error;
     }
-    const workspaceKey = await crypto.subtle.generateKey(
-      { name: "AES-GCM", length: 256 },
-      true,
-      ["encrypt", "decrypt"],
-    );
-    const salt = crypto.getRandomValues(new Uint8Array(32));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const pinKey = await derivePinKey(pin, salt.buffer, PBKDF2_ITERATIONS);
-    const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, pinKey, {
-      name: "AES-GCM",
-      iv,
-    });
-    const transaction = database.transaction("keys", "readwrite");
-    transaction.objectStore("keys").add({
-      id: KEY_ID,
-      salt: salt.buffer,
-      iv: iv.buffer,
-      wrappedKey,
-      iterations: PBKDF2_ITERATIONS,
-      createdAt: new Date().toISOString(),
-    } satisfies WrappedWorkspaceKey);
-    await transactionPromise(transaction);
-    return new RockdevEncryptedOfflineStore(database, workspaceKey);
   }
 
   static async unlock(pin: string): Promise<RockdevEncryptedOfflineStore> {
@@ -350,6 +375,28 @@ export class RockdevEncryptedOfflineStore {
     await this.putEncrypted("snapshot", SnapshotSchema.parse(snapshot));
   }
 
+  async updateSnapshot(update:(current:RockdevOfflineSnapshot)=>RockdevOfflineSnapshot):Promise<RockdevOfflineSnapshot>{
+    // Encrypt outside the IndexedDB transaction, then compare the source bytes
+    // before replacing it. Two browser tabs can safely merge their changes.
+    for(let retry=0;retry<5;retry++){
+      const source=await this.getRecord("snapshot");
+      if(!source)throw new Error("The encrypted offline workspace is missing");
+      const upgraded=upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+      if(upgraded.migrated){await this.loadSnapshot();continue;}
+      const current=upgraded.snapshot;
+      const next=SnapshotSchema.parse(update(current));
+      const replacement=await this.encryptRecord("snapshot",next);
+      const transaction=this.database.transaction("records","readwrite");
+      const done=transactionPromise(transaction),records=transaction.objectStore("records");
+      const persisted=await requestPromise(records.get("snapshot")) as EncryptedRecord|undefined;
+      if(!sameRecord(persisted,source)){
+        transaction.abort();await done.catch(()=>undefined);continue;
+      }
+      records.put(replacement);await done;return next;
+    }
+    throw new Error("The saved workspace changed in another window. Retry this action.");
+  }
+
   async loadSnapshot(): Promise<RockdevOfflineSnapshot | undefined> {
     const source = await this.getRecord("snapshot");
     if (!source) return undefined;
@@ -377,7 +424,8 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
+    const batch = batchInput.schemaVersion===9?StoredBatchV9Schema.parse(batchInput):
+      batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
       RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
     const record = await this.encryptRecord(`queue:${batch.batchId}`, batch);
@@ -400,7 +448,8 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(raw);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
     else RockdevRetainedOfflineSyncBatchSchema.parse(raw);
     // Validation must never rewrite the saved request used for idempotent retries.
     const batch = raw as RockdevQueuedOfflineBatch;
@@ -467,9 +516,15 @@ export class RockdevEncryptedOfflineStore {
     });
   }
 
-  async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8): Promise<void> {
-    const receipt = "results" in input?RockdevOfflineSyncResponseV8Schema.parse(input):RockdevOfflineSyncReceiptV1Schema.parse(input);
+  async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
+    RockdevOfflineSyncReceiptV9): Promise<void> {
+    const receipt = "schemaVersion" in input&&input.schemaVersion===9?RockdevOfflineSyncReceiptV9Schema.parse(input):
+      "results" in input?RockdevOfflineSyncResponseV8Schema.parse(input):RockdevOfflineSyncReceiptV1Schema.parse(input);
     if (receipt.batchId !== batchId) throw new Error("Offline receipt identity mismatch");
+    const queued=(await this.readQueue(batchId)).entry.batch;
+    if((queued.schemaVersion===9)!==("schemaVersion" in receipt&&receipt.schemaVersion===9)||
+      (queued.schemaVersion===8)!==("schemaVersion" in receipt&&receipt.schemaVersion===8))
+      throw new Error("Offline receipt protocol does not match its saved batch");
     await this.updateQueueState(batchId, (state) => isTerminalOfflineReceipt(state.receipt)
       ? state : { ...state, receipt });
   }
@@ -501,22 +556,25 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async retireLocalAssignmentDrafts():Promise<number>{
+    // Historical callers used this upgrade marker to discard pending batches.
+    // Keep the marker for compatibility, but preserve every immutable request.
     const settings=this.database.transaction("settings","readonly");
     const done=transactionPromise(settings);
     const prior=await requestPromise(settings.objectStore("settings").get("assignment-drafts-retired-v11")) as
       {count?:number}|undefined;
     await done;
     if(prior)return 0;
-    let removed=0;
+    let retained=0;
     for(const entry of await this.queueEntries()){
-      if(entry.batch.schemaVersion===8||entry.submissionState!=="NEVER_ATTEMPTED")continue;
-      await this.discardBatch(entry.batch.batchId);removed+=1;
+      if(entry.batch.schemaVersion===8||entry.batch.schemaVersion===9||
+        entry.submissionState!=="NEVER_ATTEMPTED")continue;
+      retained+=1;
     }
     const transaction=this.database.transaction("settings","readwrite");
-    transaction.objectStore("settings").put({id:"assignment-drafts-retired-v11",count:removed,
+    transaction.objectStore("settings").put({id:"assignment-drafts-retired-v11",count:retained,
       retiredAt:new Date().toISOString()});
     await transactionPromise(transaction);
-    return removed;
+    return retained;
   }
 
   async setMobileDataAllowed(allowed: boolean): Promise<void> {
@@ -551,7 +609,20 @@ export class RockdevEncryptedOfflineStore {
     return { deviceId, sequence };
   }
 
-  async putProtectedObject(objectId: string, bytes: Uint8Array): Promise<void> {
+  async currentDeviceId():Promise<string>{
+    const transaction=this.database.transaction("settings","readwrite");
+    const done=transactionPromise(transaction);
+    const store=transaction.objectStore("settings");
+    const current=await requestPromise(store.get("device-sequence")) as
+      {id:"device-sequence";deviceId:string;sequence:number}|undefined;
+    const deviceId=current?.deviceId??crypto.randomUUID();
+    if(!current)store.add({id:"device-sequence",deviceId,sequence:0});
+    await done;
+    return deviceId;
+  }
+
+  async putProtectedObject(objectId: string, accountId: string, bytes: Uint8Array): Promise<void> {
+    UuidSchema.parse(objectId);UuidSchema.parse(accountId);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
@@ -559,31 +630,39 @@ export class RockdevEncryptedOfflineStore {
       Uint8Array.from(bytes),
     );
     const root = await navigator.storage.getDirectory();
-    const directory = await root.getDirectoryHandle("rockdev-protected-v1", { create: true });
+    const protectedRoot = await root.getDirectoryHandle("rockdev-protected-v1", { create: true });
+    const directory = await protectedRoot.getDirectoryHandle(accountId, { create: true });
     const handle = await directory.getFileHandle(`${objectId}.enc`, { create: true });
     const writable = await handle.createWritable();
     const header = new Uint8Array(16);
     header.set([0x52, 0x44, 0x4f, 0x31], 0);
     header.set(iv, 4);
-    await writable.write(header);
-    await writable.write(new Uint8Array(ciphertext));
-    await writable.close();
+    try{
+      await writable.write(header);
+      await writable.write(new Uint8Array(ciphertext));
+      await writable.close();
+    }catch(error){await writable.abort().catch(()=>undefined);throw error;}
   }
 
-  async getProtectedObject(objectId: string): Promise<Uint8Array | undefined> {
+  async getProtectedObject(objectId: string, accountId: string): Promise<Uint8Array | undefined> {
+    UuidSchema.parse(objectId);UuidSchema.parse(accountId);
     try {
       const root = await navigator.storage.getDirectory();
-      const directory = await root.getDirectoryHandle("rockdev-protected-v1");
-      const handle = await directory.getFileHandle(`${objectId}.enc`);
+      const protectedRoot = await root.getDirectoryHandle("rockdev-protected-v1");
+      let handle:FileSystemFileHandle,legacy=false;
+      try{handle=await (await protectedRoot.getDirectoryHandle(accountId)).getFileHandle(`${objectId}.enc`);}
+      catch(error){
+        if(!(error instanceof DOMException&&error.name==="NotFoundError"))throw error;
+        handle=await protectedRoot.getFileHandle(`${objectId}.enc`);legacy=true;
+      }
       const bytes = new Uint8Array(await (await handle.getFile()).arrayBuffer());
       if (bytes.length < 17 || bytes[0] !== 0x52 || bytes[1] !== 0x44 || bytes[2] !== 0x4f || bytes[3] !== 0x31) {
         throw new Error("invalid protected-object header");
       }
-      const plaintext = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: bytes.slice(4, 16) },
-        this.encryptionKey,
-        bytes.slice(16),
-      );
+      let plaintext:ArrayBuffer;
+      try{plaintext=await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.slice(4, 16) },
+        this.encryptionKey,bytes.slice(16));}
+      catch(error){if(legacy)return undefined;throw error;}
       return new Uint8Array(plaintext);
     } catch (error) {
       if (error instanceof DOMException && error.name === "NotFoundError") return undefined;

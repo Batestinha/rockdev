@@ -23,6 +23,10 @@ describe("downloaded geographic search", () => {
     expect(result.coverage).toBe("DOWNLOADED");
     expect(geographicResultContext(result.entries.find(e => e.featureId === "osm:way:12")!)).toContain("near Sesimbra");
   });
+  it("accepts the active v6 search query when field filters are present",()=>{
+    const result=searchDownloadedGeography({q:"california",scope:"ALL",characteristicFilters:[]},[region]);
+    expect(result.entries.map(value=>value.name)).toContain("Praia da Califórnia");
+  });
   it("keeps symbol-only searches literal instead of returning every downloaded entry", () => {
     const literalRegion = { ...region, entries: [...region.entries, { ...region.entries[0]!, featureId: "osm:node:literal", name: "100% Boulder" }] };
     expect(searchDownloadedGeography({ q: "%" }, [literalRegion]).entries.map(entry => entry.name)).toEqual(["100% Boulder"]);

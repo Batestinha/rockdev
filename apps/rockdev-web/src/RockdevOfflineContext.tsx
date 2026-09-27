@@ -1,8 +1,15 @@
 import {
   type RockdevPlaceMediaResponse,
   type RockdevOfflineFieldOperationV8,
+  RockdevOfflineFieldOperationV8Schema,
+  RockdevOfflineSyncBatchV8Schema,
+  ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V9_CONTRACT,
+  RockdevOfflineSyncBatchV9Schema,
+  RockdevOfflineOperationV9Schema,
+  type RockdevOfflineOperationV9,
 } from "@topomare/rockdev-contracts";
-import type { BrowserSession } from "@topomare/rockdev-web-ui";
+import { platformRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
 import {
   createContext,
   useCallback,
@@ -16,7 +23,13 @@ import {
 import {
   loadOfflineWorkspace,
   submitOfflineFieldBatch,
+  submitOfflineSyncBatchV9,
 } from "./offline-api.js";
+import {loadPlaceMedia} from "./media-api.js";
+import {loadMapNodeViewport} from "./place-api.js";
+import {insideSavedArea,saveVerifiedProtectedPhoto,type SavedAreaBounds} from "./saved-area-media.js";
+import {checkRockdevOfflineDevice,enrollRockdevOfflineDevice,offlinePermitRenewalDue,
+  verifyRockdevOfflinePermit} from "./offline-permit.js";
 import {
   RockdevEncryptedOfflineStore,
   isTerminalOfflineReceipt,
@@ -49,14 +62,27 @@ interface RockdevOfflineController {
   lock(): void;
   cacheWorkspace(): Promise<void>;
   cachePlaceMedia(placeId: string, media: RockdevPlaceMediaResponse): Promise<void>;
+  cacheAreaPhotos(bounds:SavedAreaBounds,onProgress?:(saved:number,total:number)=>void):Promise<{photos:number;bytes:number}>;
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueFieldOperation(operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>;
+  queueBoulderDraft(operation:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>;
+  retryStaleField(batchId:string,mutationId:string):Promise<void>;
   sync(): Promise<void>;
   setMobileDataAllowed(allowed: boolean): Promise<void>;
 }
 
 const OfflineContext = createContext<RockdevOfflineController | undefined>(undefined);
+const offlineFieldEnabled=import.meta.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true';
+
+async function recoveryId(kind:"batch"|"mutation",batchId:string,mutationId:string,revision:number):Promise<string>{
+  const digest=new Uint8Array(await crypto.subtle.digest("SHA-1",new TextEncoder().encode(
+    `topomare-rockdev-field-recovery-v1:${kind}:${batchId}:${mutationId}:${revision}`)));
+  const bytes=digest.slice(0,16);
+  bytes[6]=(bytes[6]!&0x0f)|0x50;bytes[8]=(bytes[8]!&0x3f)|0x80;
+  const hex=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
 
 export function RockdevOfflineProvider({
   session,
@@ -80,14 +106,16 @@ export function RockdevOfflineProvider({
   const [queue, setQueue] = useState<RockdevOfflineQueueEntry[]>([]);
   const pendingCount = queue.filter((entry) => !isTerminalOfflineReceipt(entry.receipt)).length;
   const syncInProgress = useRef(false);
+  const permitRenewalInProgress=useRef(false);
   const [syncing, setSyncing] = useState(false);
   const [status, setStatus] = useState<string>();
 
   const refreshPending = useCallback(async () => {
     const store = storeRef.current;
     const entries = store ? await store.queueEntries() : [];
-    if (storeRef.current === store) setQueue(entries);
-  }, []);
+    if (storeRef.current === store) setQueue(entries.filter(entry=>
+      entry.batch.schemaVersion!==9||entry.batch.accountId===session.user.id));
+  }, [session.user.id]);
 
   useEffect(() => {
     const becameOnline = () => setOnline(true);
@@ -122,17 +150,15 @@ export function RockdevOfflineProvider({
 
   const saveSnapshot = useCallback(async (
     workspace: RockdevOfflineWorkspace,
-    mediaByPlace: Record<string, RockdevPlaceMediaResponse>,
+    permit?:RockdevOfflineSnapshot["permit"],
   ) => {
-    const next: RockdevOfflineSnapshot = {
-      identity: session.user,
-      workspace,
-      mediaByPlace,
-      cachedAt: new Date().toISOString(),
-    };
     const store = storeRef.current;
     if (!store) return;
-    await store.saveSnapshot(next);
+    const next=await store.updateSnapshot(current=>{
+      if(current.identity.id!==session.user.id)throw new Error("This offline workspace belongs to another Topomare account");
+      return {...current,identity:session.user,workspace,cachedAt:new Date().toISOString(),
+        ...(permit?{permit}:{})};
+    });
     if (storeRef.current === store) setSnapshot(next);
   }, [session.user]);
 
@@ -143,17 +169,20 @@ export function RockdevOfflineProvider({
     // Fetch the current Platform-granted workspace before persisting a device key. A failed
     // Platform/API request must never leave behind a configured-but-empty vault.
     const workspace = await loadOfflineWorkspace();
-    const store = await RockdevEncryptedOfflineStore.create(pin);
+    const deviceId=crypto.randomUUID();
+    const permit=offlineFieldEnabled?await enrollRockdevOfflineDevice(deviceId):undefined;
+    if(permit)await verifyRockdevOfflinePermit(permit,session.user.id,deviceId);
+    const initial:RockdevOfflineSnapshot={identity:session.user,workspace,mediaByPlace:{},
+      cachedAt:new Date().toISOString(),...(permit?{permit}:{})};
+    const store = await RockdevEncryptedOfflineStore.create(pin,deviceId,initial);
     storeRef.current = store;
+    setSnapshot(initial);
     setConfigured(true);
     setUnlocked(true);
-    const retired=await store.retireLocalAssignmentDrafts();
-    await saveSnapshot(workspace, {});
-    setStatus(retired>0?`${retired} old assignment-based local draft${retired===1?" was":"s were"} cleared for workspace v11.`:
-      storagePersistence === "PERSISTENT"
+    setStatus(storagePersistence === "PERSISTENT"
       ? "Offline workspace saved in persistent browser storage"
       : "Offline workspace saved; this browser may evict it under storage pressure");
-  }, [saveSnapshot, supported]);
+  }, [supported,session.user]);
 
   const unlock = useCallback(async (pin: string) => {
     const store = await RockdevEncryptedOfflineStore.unlock(pin);
@@ -163,12 +192,10 @@ export function RockdevOfflineProvider({
         throw new Error("This offline workspace belongs to another Topomare account");
       }
       storeRef.current = store;
-      const retired=await store.retireLocalAssignmentDrafts();
       setSnapshot(cached);
       setConfigured(true);
       setUnlocked(true);
-      if(retired>0)setStatus(`${retired} old assignment-based local draft${retired===1?" was":"s were"} cleared for workspace v11.`);
-      else if (cached.workspace.mapCatalog === null) setStatus("Saved places and queued work are available. Connect to refresh the map.");
+      if (cached.workspace.mapCatalog === null) setStatus("Saved places and queued work are available. Connect to refresh the map.");
     } catch (error) {
       store.close();
       throw error;
@@ -183,32 +210,267 @@ export function RockdevOfflineProvider({
     setQueue([]);
   }, []);
 
+  useEffect(()=>{
+    if(snapshot&&snapshot.identity.id!==session.user.id)lock();
+  },[lock,session.user.id,snapshot]);
+
+  useEffect(() => {
+    let active=true;
+    const check=async()=>{
+      if(!navigator.onLine){if(active)setOnline(false);return;}
+      try{
+        const [sessionResponse,apiResponse]=await Promise.all([
+          platformRequest("/v1/auth/session",{cache:"no-store",signal:AbortSignal.timeout(6_000)}),
+          fetch("/api/health/live",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(6_000)}),
+        ]);
+        if(!active)return;
+        if(sessionResponse.status===401||sessionResponse.status===403){lock();window.location.reload();return;}
+        if(!sessionResponse.ok||!apiResponse.ok){setOnline(false);return;}
+        const identity=await sessionResponse.json() as {user?:{id?:string}};
+        if(identity.user?.id!==session.user.id){lock();window.location.reload();return;}
+        setOnline(true);
+      }catch{if(active)setOnline(false);}
+    };
+    void check();
+    const timer=window.setInterval(()=>void check(),15_000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[lock,session.user.id]);
+
   const cacheWorkspace = useCallback(async () => {
     if (!storeRef.current || !navigator.onLine) return;
-    await saveSnapshot(await loadOfflineWorkspace(), snapshot?.mediaByPlace ?? {});
-  }, [saveSnapshot, snapshot?.mediaByPlace]);
+    const store=storeRef.current;
+    const [workspace,permit]=await Promise.all([loadOfflineWorkspace(),offlineFieldEnabled
+      ?store.currentDeviceId().then(async deviceId=>{
+        const issued=await enrollRockdevOfflineDevice(deviceId);
+        await verifyRockdevOfflinePermit(issued,session.user.id,deviceId);
+        return issued;
+      }):Promise.resolve(undefined)]);
+    if(storeRef.current!==store)return;
+    await saveSnapshot(workspace,permit);
+  }, [saveSnapshot, session.user.id]);
+
+  useEffect(()=>{
+    if(!offlineFieldEnabled||!unlocked||!online||!snapshot||permitRenewalInProgress.current)return;
+    const renew=()=>{
+      if(!offlinePermitRenewalDue(snapshot.permit)||permitRenewalInProgress.current)return;
+      permitRenewalInProgress.current=true;
+      void cacheWorkspace().catch((error:unknown)=>setStatus(error instanceof Error?error.message:
+        "Could not renew this device's offline permit")).finally(()=>{permitRenewalInProgress.current=false;});
+    };
+    renew();
+    const timer=window.setInterval(renew,6*60*60*1000);
+    return()=>window.clearInterval(timer);
+  },[cacheWorkspace,online,snapshot,unlocked]);
 
   const cachePlaceMedia = useCallback(async (
     placeId: string,
     media: RockdevPlaceMediaResponse,
   ) => {
-    if (!snapshot || !storeRef.current) return;
-    await saveSnapshot(snapshot.workspace, {
-      ...snapshot.mediaByPlace,
-      [placeId]: media,
+    const store=storeRef.current;
+    if(!store||!snapshot)return;
+    const next=await store.updateSnapshot(current=>{
+      if(current.identity.id!==session.user.id)throw new Error("This offline workspace belongs to another Topomare account");
+      return {...current,mediaByPlace:{...current.mediaByPlace,[placeId]:media},cachedAt:new Date().toISOString()};
     });
-  }, [saveSnapshot, snapshot]);
+    if(storeRef.current===store)setSnapshot(next);
+  }, [session.user.id,snapshot]);
 
-  const queueFieldOperation=useCallback(async(_operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>=>{
-    throw new Error("Offline editing is unavailable in this release. Reconnect to save this draft.");
-  },[]);
+  const cacheAreaPhotos=useCallback(async(bounds:SavedAreaBounds,onProgress?:(saved:number,total:number)=>void)=>{
+    const store=storeRef.current,current=snapshot;
+    if(!online||!store||!current||current.identity.id!==session.user.id)
+      throw new Error("Unlock this account's saved workspace and reconnect before saving photos");
+    const persistence=await requestRockdevOfflinePersistence();
+    setPersistence(persistence);
+    if(persistence!=="PERSISTENT")throw new Error("Persistent browser storage is required for protected photos");
+    const feed=await loadMapNodeViewport({...bounds,zoom:19,limit:5_000,includeArchived:false,
+      archive:"ACTIVE",q:"",characteristicFilters:[]});
+    if(feed.truncated)throw new Error("This area contains too many places. Zoom in and save smaller areas to include all photos.");
+    const boulders=feed.places.filter(place=>place.kind==="BOULDER"&&place.location&&
+      insideSavedArea(place.location.coordinates as [number,number],bounds));
+    if(boulders.length>2_000)throw new Error("Zoom in before downloading protected photos for this area");
+    const media: {placeId:string;result:RockdevPlaceMediaResponse}[]=[];
+    for(const place of boulders){
+      if(storeRef.current!==store)throw new Error("Offline workspace changed during the photo download");
+      media.push({placeId:place.placeId,result:await loadPlaceMedia(place.placeId,undefined,
+        {boulderCharacteristicFilters:[],problemCharacteristicFilters:[]})});
+    }
+    const total=media.reduce((sum,item)=>sum+item.result.boulders.reduce((count,boulder)=>count+boulder.photos.length,0),0);
+    let saved=0,bytes=0;
+    onProgress?.(saved,total);
+    for(const item of media){
+      if(storeRef.current!==store)throw new Error("Offline workspace changed during the photo download");
+      for(const photo of item.result.boulders.flatMap(boulder=>boulder.photos)){
+        bytes+=await saveVerifiedProtectedPhoto(photo,id=>store.getProtectedObject(id,session.user.id),
+          (id,value)=>{
+            if(storeRef.current!==store)throw new Error("Offline workspace changed during the photo download");
+            return store.putProtectedObject(id,session.user.id,value);
+          });
+        saved++;onProgress?.(saved,total);
+      }
+      const next=await store.updateSnapshot(latest=>{
+        if(storeRef.current!==store||latest.identity.id!==session.user.id)
+          throw new Error("Offline workspace changed during the photo download");
+        return {...latest,mediaByPlace:{...latest.mediaByPlace,[item.placeId]:item.result},
+          cachedAt:new Date().toISOString()};
+      });
+      if(storeRef.current===store)setSnapshot(next);
+    }
+    return {photos:saved,bytes};
+  },[online,session.user.id,snapshot]);
+
+  const queueFieldOperation=useCallback(async(input:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>=>{
+    if(!offlineFieldEnabled)throw new Error("Offline field capture is not yet enabled");
+    const store=storeRef.current;
+    if(!store||!snapshot||snapshot.identity.id!==session.user.id)throw new Error("Unlock this account's saved workspace first");
+    const storagePersistence=await requestRockdevOfflinePersistence();
+    setPersistence(storagePersistence);
+    if(storagePersistence!=="PERSISTENT")throw new Error("Persistent browser storage is required before saving field changes offline");
+    const operation=RockdevOfflineFieldOperationV8Schema.parse(input);
+    const deviceId=await store.currentDeviceId();
+    if(!snapshot.permit)throw new Error("Refresh saved places to enroll this offline device");
+    await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,
+      operation.recordKind==="PLACE"?"rockdev.location.transition":"rockdev.topo.draw");
+    const workspace=snapshot.workspace;
+    if(workspace.schemaVersion!==11)throw new Error("Refresh to workspace v11 before saving field changes");
+    const revision=workspace.fieldRevisions.find(field=>field.recordKind===operation.recordKind&&
+      field.recordId===operation.recordId&&field.fieldKey===operation.fieldKey);
+    if(!revision||revision.revision!==operation.expectedFieldRevision)
+      throw new Error("This field has no matching saved revision. Refresh the area before editing it.");
+    const identity=await store.nextBatchIdentity();
+    if(identity.deviceId!==deviceId)throw new Error("Offline device identity changed during field capture");
+    const {sequence}=identity;
+    const {mutationId,...field}=operation;
+    const batch=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,
+      contract:ROCKDEV_OFFLINE_SYNC_V9_CONTRACT,batchId:crypto.randomUUID(),deviceId,
+      createdAt:new Date().toISOString(),operations:[{...field,kind:"FIELD_PATCH",operationId:mutationId}]});
+    const retained={...batch,accountId:session.user.id,
+      submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence};
+    await store.enqueue(retained);
+    await refreshPending();
+    setStatus("Saved on device. Rockdev will check grants and revisions when connected.");
+    return retained;
+  },[refreshPending,session.user.id,snapshot]);
+
+  const queueBoulderDraft=useCallback(async(input:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>=>{
+    if(!offlineFieldEnabled)throw new Error("Offline field capture is not yet enabled");
+    const store=storeRef.current;
+    if(!store||!snapshot||snapshot.identity.id!==session.user.id)
+      throw new Error("Unlock this account's saved workspace first");
+    const storagePersistence=await requestRockdevOfflinePersistence();setPersistence(storagePersistence);
+    if(storagePersistence!=="PERSISTENT")throw new Error("Persistent browser storage is required before saving field changes offline");
+    const operation=RockdevOfflineOperationV9Schema.parse(input);
+    if(operation.kind!=="BOULDER_CREATE")throw new Error("Expected a geotagged Boulder draft");
+    const deviceId=await store.currentDeviceId();
+    if(!snapshot.permit)throw new Error("Refresh saved places to enroll this offline device");
+    await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,"rockdev.boulder.add");
+    const identity=await store.nextBatchIdentity();
+    if(identity.deviceId!==deviceId)throw new Error("Offline device identity changed during field capture");
+    const batch=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,
+      contract:ROCKDEV_OFFLINE_SYNC_V9_CONTRACT,batchId:crypto.randomUUID(),deviceId,
+      createdAt:new Date().toISOString(),operations:[operation]});
+    const retained={...batch,accountId:session.user.id,
+      submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:identity.sequence};
+    await store.enqueue(retained);await refreshPending();
+    setStatus("Geotagged Boulder saved on this device. It can be outside a saved map area.");
+    return retained;
+  },[refreshPending,session.user.id,snapshot]);
+
+  const retryStaleField=useCallback(async(batchId:string,mutationId:string)=>{
+    if(!offlineFieldEnabled)throw new Error("Offline field capture is not yet enabled");
+    const store=storeRef.current;
+    if(!store||!online||!snapshot||snapshot.identity.id!==session.user.id)
+      throw new Error("Unlock this account's workspace and reconnect before recovering a field draft");
+    const entries=await store.queueEntries();
+    const entry=entries.find(item=>item.batch.batchId===batchId);
+    if(entry?.batch.schemaVersion===9){
+      if(entry.batch.accountId!==session.user.id||!entry.receipt||
+        !("schemaVersion" in entry.receipt)||entry.receipt.schemaVersion!==9)
+        throw new Error("This field draft has no recoverable v9 result");
+      const result=entry.receipt.results.find(item=>item.operationId===mutationId&&item.status==="STALE");
+      const original=entry.batch.operations.find(item=>item.operationId===mutationId);
+      if(!result?.fieldRevision||original?.kind!=="FIELD_PATCH")
+        throw new Error("This field draft has no current revision to compare");
+      if(entries.some(item=>item.batch.schemaVersion===9&&item.batch.recoveryOf?.batchId===batchId&&
+        item.batch.recoveryOf.operationId===mutationId&&item.batch.recoveryOf.fieldRevision===result.fieldRevision))
+        throw new Error("This field draft was already queued for recovery");
+      await cacheWorkspace();
+      if(storeRef.current!==store)throw new Error("Offline workspace changed during recovery");
+      const latest=await store.loadSnapshot();
+      if(!latest||latest.identity.id!==session.user.id||latest.workspace.schemaVersion!==11)
+        throw new Error("Refresh the current field workspace before recovering this draft");
+      const revision=latest.workspace.fieldRevisions.find(field=>field.recordKind===original.recordKind&&
+        field.recordId===original.recordId&&field.fieldKey===original.fieldKey);
+      if(revision?.revision!==result.fieldRevision)
+        throw new Error("This field changed again. Compare it online before retrying the saved draft.");
+      const deviceId=await store.currentDeviceId();
+      if(!latest.permit)throw new Error("This device needs a current offline permit");
+      await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,
+        original.recordKind==="PLACE"?"rockdev.location.transition":"rockdev.topo.draw");
+      if(!await checkRockdevOfflineDevice(deviceId))throw new Error("This offline device has been revoked");
+      const identity=await store.nextBatchIdentity();
+      if(identity.deviceId!==deviceId)throw new Error("Offline device identity changed during recovery");
+      const operation=RockdevOfflineOperationV9Schema.parse({...original,
+        operationId:await recoveryId("mutation",batchId,mutationId,result.fieldRevision),
+        expectedFieldRevision:revision.revision,observedAt:new Date().toISOString()});
+      const batch=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,
+        contract:ROCKDEV_OFFLINE_SYNC_V9_CONTRACT,
+        batchId:await recoveryId("batch",batchId,mutationId,result.fieldRevision),deviceId,
+        createdAt:new Date().toISOString(),operations:[operation]});
+      try{await store.enqueue({...batch,accountId:session.user.id,
+        submissionState:"NEVER_ATTEMPTED",objects:[],sequence:identity.sequence,
+        recoveryOf:{batchId,operationId:mutationId,fieldRevision:result.fieldRevision}});}
+      catch(error){if((await store.queueEntries()).some(item=>item.batch.batchId===batch.batchId))
+        throw new Error("This field draft was already queued for recovery");throw error;}
+      await refreshPending();
+      setStatus("The saved field value was queued against the current revision. Its earlier receipt remains available.");
+      return;
+    }
+    if(!entry||entry.batch.schemaVersion!==8||!entry.receipt||
+      !("schemaVersion" in entry.receipt)||entry.receipt.schemaVersion!==8)
+      throw new Error("This field draft has no recoverable result");
+    const result=entry.receipt.results.find(item=>item.mutationId===mutationId&&item.status==="STALE");
+    const original=entry.batch.operations.find(item=>item.mutationId===mutationId);
+    if(!result?.fieldRevision||!original)throw new Error("This field draft has no current revision to compare");
+    if(entries.some(item=>item.batch.schemaVersion===8&&item.batch.recoveryOf?.batchId===batchId&&
+      item.batch.recoveryOf.mutationId===mutationId&&item.batch.recoveryOf.fieldRevision===result.fieldRevision))
+      throw new Error("This field draft was already queued for recovery");
+    await cacheWorkspace();
+    if(storeRef.current!==store)throw new Error("Offline workspace changed during recovery");
+    const latest=await store.loadSnapshot();
+    if(!latest||latest.identity.id!==session.user.id||latest.workspace.schemaVersion!==11)
+      throw new Error("Refresh the current field workspace before recovering this draft");
+    const revision=latest.workspace.fieldRevisions.find(field=>field.recordKind===original.recordKind&&
+      field.recordId===original.recordId&&field.fieldKey===original.fieldKey);
+    if(revision?.revision!==result.fieldRevision)
+      throw new Error("This field changed again. Compare it online before retrying the saved draft.");
+    const deviceId=await store.currentDeviceId();
+    if(!latest.permit)throw new Error("This device needs a current offline permit");
+    await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,
+      original.recordKind==="PLACE"?"rockdev.location.transition":"rockdev.topo.draw");
+    if(!await checkRockdevOfflineDevice(deviceId))throw new Error("This offline device has been revoked");
+    const identity=await store.nextBatchIdentity();
+    if(identity.deviceId!==deviceId)throw new Error("Offline device identity changed during recovery");
+    const operation=RockdevOfflineFieldOperationV8Schema.parse({...original,
+      mutationId:await recoveryId("mutation",batchId,mutationId,result.fieldRevision),
+      expectedFieldRevision:revision.revision,observedAt:new Date().toISOString()});
+    const batch=RockdevOfflineSyncBatchV8Schema.parse({schemaVersion:8,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
+      batchId:await recoveryId("batch",batchId,mutationId,result.fieldRevision),deviceId,
+      createdAt:new Date().toISOString(),operations:[operation]});
+    try{await store.enqueue({...batch,submissionState:"NEVER_ATTEMPTED",objects:[],sequence:identity.sequence,
+      recoveryOf:{batchId,mutationId,fieldRevision:result.fieldRevision}});}
+    catch(error){if((await store.queueEntries()).some(item=>item.batch.batchId===batch.batchId))
+      throw new Error("This field draft was already queued for recovery");
+      throw error;}
+    await refreshPending();
+    setStatus("The saved field value was queued again against the current revision. Its earlier receipt remains available.");
+  },[cacheWorkspace,online,refreshPending,session.user.id,snapshot]);
 
   const cacheProtectedObject = useCallback(async (objectId: string, bytes: Uint8Array) => {
-    await storeRef.current?.putProtectedObject(objectId, bytes);
-  }, []);
+    await storeRef.current?.putProtectedObject(objectId,session.user.id,bytes);
+  }, [session.user.id]);
 
   const protectedObject = useCallback(async (objectId: string) =>
-    storeRef.current?.getProtectedObject(objectId), []);
+    storeRef.current?.getProtectedObject(objectId,session.user.id), [session.user.id]);
 
   const sync = useCallback(async () => {
     const store = storeRef.current;
@@ -218,8 +480,23 @@ export function RockdevOfflineProvider({
     setStatus("Checking saved drafts against current Rockdev grants and field revisions…");
     let failed = false;
     try {
+      if(snapshot?.identity.id!==session.user.id)
+        throw new Error("Unlock this account's offline workspace before syncing saved work");
+      if(snapshot?.permit && (await store.pendingBatches()).length){
+        const deviceId=await store.currentDeviceId();
+        if(!await checkRockdevOfflineDevice(deviceId))throw new Error("This offline device has been revoked. Saved drafts remain on this device.");
+      }
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
+        if(batch.schemaVersion===9){
+          if(batch.accountId!==session.user.id){failed=true;setStatus("A saved batch belongs to another account; switch back before syncing it.");continue;}
+          try{await store.markBatchSubmissionAttempted(batch.batchId);
+            const response=await submitOfflineSyncBatchV9(batch);
+            await store.recordBatchReceipt(batch.batchId,response);
+          }catch(error){failed=true;const message=error instanceof Error?error.message:"Offline sync failed";
+            await store.recordBatchError(batch.batchId,message);setStatus(message);}
+          continue;
+        }
         if(batch.schemaVersion===8){
           try{await store.markBatchSubmissionAttempted(batch.batchId);
             const response=await submitOfflineFieldBatch(batch);
@@ -245,7 +522,7 @@ export function RockdevOfflineProvider({
       syncInProgress.current = false;
       setSyncing(false);
     }
-  }, [refreshPending]);
+  }, [refreshPending,session.user.id,snapshot?.permit]);
 
   const discardBatch = useCallback(async (batchId: string) => {
     if (!storeRef.current) throw new Error("Offline workspace is locked");
@@ -258,7 +535,7 @@ export function RockdevOfflineProvider({
     void sync();
     const timer = window.setInterval(() => void sync(), 15_000);
     return () => window.clearInterval(timer);
-  }, [online, sync, unlocked]);
+  }, [online, sync, unlocked, pendingCount]);
 
   const setMobileDataAllowed = useCallback(async (allowed: boolean) => {
     if (!storeRef.current) throw new Error("Offline workspace is locked");
@@ -284,13 +561,16 @@ export function RockdevOfflineProvider({
     lock,
     cacheWorkspace,
     cachePlaceMedia,
+    cacheAreaPhotos,
     cacheProtectedObject,
     protectedObject,
     queueFieldOperation,
+    queueBoulderDraft,
+    retryStaleField,
     sync,
     setMobileDataAllowed,
-  }), [cachePlaceMedia, cacheProtectedObject, cacheWorkspace, checkingSupport, configured, discardBatch, lock, online, queue,
-    pendingCount, persistence, protectedObject,queueFieldOperation,
+  }), [cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace, checkingSupport, configured, discardBatch, lock, online, queue,
+    pendingCount, persistence, protectedObject,queueFieldOperation,retryStaleField,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,session.user.id]);
 
   return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;

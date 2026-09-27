@@ -1,22 +1,51 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, InputNumber, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, InputNumber, Space, Tag, Typography } from "antd";
 import { Download, Upload } from "lucide-react";
-import { NationalMapPackRequestSchema, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+import { NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
 import { createNationalMapPack, loadNationalMapPack } from "./national-map-pack-api.js";
-import { verifyAndMountNationalMapPack, type MountedNationalMapPack } from "./offline-pmtiles.js";
+import { type MountedNationalMapPack } from "./offline-pmtiles.js";
+import { downloadAndInstallMapPack, installMapPackFromFile, installedMapPacks, openInstalledMapPack, reopenInstalledMapPacks,
+  removeInstalledMapPack } from "./saved-map-packs.js";
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 
-export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sourceSha256,viewport,online,onMounted}:{
-  catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];viewport?:RockdevMapViewport|undefined;online:boolean;
+export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,viewport,online,actorId,onMounted,onSavePhotos}:{
+  catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
+  actorId:string;
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
   onMounted:(pack:MountedNationalMapPack)=>void;
+  onSavePhotos?:((bounds:{west:number;south:number;east:number;north:number},onProgress:(saved:number,total:number)=>void)=>Promise<{photos:number;bytes:number}>)|undefined;
 }) {
-  const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus>();
+  const statusKey=`rockdev-area-request:${actorId}`;
+  const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus|undefined>(()=>{
+    try {const stored=localStorage.getItem(statusKey);return stored?NationalMapPackStatusSchema.parse(JSON.parse(stored)):undefined;}
+    catch {return undefined;}
+  });
   const [error,setError]=useState<string>();const [busy,setBusy]=useState(false);const [progress,setProgress]=useState<number>();
+  const [includePhotos,setIncludePhotos]=useState(false);
+  const [photoProgress,setPhotoProgress]=useState<{saved:number;total:number}>();
+  const [photoResult,setPhotoResult]=useState<{photos:number;bytes:number}>();
   const [mounted,setMounted]=useState<MountedNationalMapPack>();const input=useRef<HTMLInputElement>(null);
+  const [installed,setInstalled]=useState<Awaited<ReturnType<typeof installedMapPacks>>>([]);
+  const [storage,setStorage]=useState<{available:number;quota:number}>();
   const retainedRequest=useRef<NationalMapPackRequest | undefined>(undefined);
   const maximumZoom=zoom??Math.min(19,Math.max(8,Math.ceil(viewport?.zoom??14)+1));
+  useEffect(()=>{if(!onSavePhotos)setIncludePhotos(false);},[onSavePhotos]);
+  useEffect(()=>{try{if(status)localStorage.setItem(statusKey,JSON.stringify(status));}
+    catch{/* Area requests remain available on the server. */}},[status,statusKey]);
+  useEffect(()=>{
+    let active=true;
+    void installedMapPacks(actorId).then(packs=>{if(active)setInstalled(packs);}).catch(()=>undefined);
+    void navigator.storage.estimate().then(estimate=>{if(active&&estimate.quota!==undefined&&estimate.usage!==undefined)
+      setStorage({available:Math.max(0,estimate.quota-estimate.usage),quota:estimate.quota});}).catch(()=>undefined);
+    return()=>{active=false;};
+  },[actorId,status?.state,mounted?.outerSha256,photoResult?.bytes]);
+  useEffect(()=>{
+    let active=true;
+    void reopenInstalledMapPacks(actorId,catalog,pack=>{if(active){onMounted(pack);setMounted(pack);}})
+      .catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not reopen saved map");});
+    return()=>{active=false;};
+  },[actorId,catalog.catalogVersion]);
   useEffect(()=>{
     if(!online||!status||!["QUEUED","BUILDING"].includes(status.state))return;
     const controller=new AbortController();
@@ -40,25 +69,66 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sou
     }catch(e){setError(e instanceof Error?e.message:"Could not request the selected map");}finally{setBusy(false);}
   };
   const mount=async(file:File)=>{
-    setBusy(true);setError(undefined);setProgress(0);
-    try{const pack=await verifyAndMountNationalMapPack(file,catalog,(n,total)=>setProgress(Math.round(n/total*100)));onMounted(pack);setMounted(pack);}
+    setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
+    try{const pack=await installMapPackFromFile(file,actorId,catalog,(n,total)=>setProgress(Math.round(n/total*100)));onMounted(pack);setMounted(pack);}
     catch(e){setError(e instanceof Error?e.message:"Could not open this map bundle");}
     finally{setBusy(false);setProgress(undefined);if(input.current)input.current.value="";}
   };
-  return <Card size="small" title="Download selected map">
+  const save=async()=>{
+    if(!status)return;setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
+    try{const pack=await downloadAndInstallMapPack(status,actorId,catalog,(done,total)=>setProgress(Math.round(done/total*100)));
+      onMounted(pack);setMounted(pack);setInstalled(await installedMapPacks(actorId));
+      if(includePhotos&&onSavePhotos){
+        setPhotoProgress({saved:0,total:0});
+        setPhotoResult(await onSavePhotos(pack.manifest.plan.request.bounds,
+          (saved,total)=>setPhotoProgress({saved,total})));
+      }}
+    catch(e){setError(e instanceof Error?e.message:"Could not save this area");}
+    finally{setBusy(false);setProgress(undefined);}
+  };
+  const saveMountedPhotos=async()=>{
+    if(!mounted||!onSavePhotos)return;
+    setBusy(true);setError(undefined);setPhotoProgress({saved:0,total:0});
+    try{setPhotoResult(await onSavePhotos(mounted.manifest.plan.request.bounds,
+      (saved,total)=>setPhotoProgress({saved,total})));}
+    catch(e){setError(e instanceof Error?e.message:"Could not save protected photos");}
+    finally{setBusy(false);}
+  };
+  return <Card size="small" title="Save this area">
     <Space direction="vertical" className="site-detail-stack">
       <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. Published terrain rasters include numeric samples and a dated coverage snapshot. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.</Typography.Text>
+      <Space wrap>{catalog.sources.filter(source=>sourceIds.includes(source.sourceId)).map(source=><Tag key={source.sourceId} color="blue">{source.title}</Tag>)}</Space>
+      {layers.map(layer=><Space key={layer.id} wrap><Typography.Text>{layer.title}</Typography.Text>
+        <Tag color={layerIds.includes(layer.id)?"green":"orange"}>{layerIds.includes(layer.id)?"Selected":"Unavailable offline"}</Tag>
+        {layer.footprint?<Typography.Text type="secondary">Coverage is limited to mapped source areas</Typography.Text>:null}
+      </Space>)}
       <Space wrap><Typography.Text>Maximum zoom</Typography.Text><InputNumber min={8} max={19} value={maximumZoom} onChange={v=>{if(v!==null)setZoom(v);}}/>
-        <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>Prepare download</Button></Space>
+        <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>Prepare area</Button></Space>
+      <Checkbox checked={includePhotos} disabled={!onSavePhotos} onChange={event=>setIncludePhotos(event.target.checked)}>
+        Save protected photos separately with this area
+      </Checkbox>
       {status?<Space wrap><Tag color={status.state==="READY"?"green":status.state==="FAILED"?"red":"blue"}>{status.state}</Tag>
         {status.state==="BUILDING"?<Typography.Text>{status.completedFiles} / {status.totalFiles} map files ready</Typography.Text>:null}
-        {status.state==="READY"?<Button icon={<Download size={15}/>} href={`/api/v${status.schemaVersion}/rockdev/map-packs/${status.packId}/file`}>Download map bundle</Button>:null}
+        {status.state==="READY"?<><Typography.Text>{(status.byteSize/1024**2).toFixed(0)} MB estimated</Typography.Text>
+          <Button type="primary" loading={busy} disabled={!online} onClick={()=>void save()}>Save on this device</Button>
+          <Button icon={<Download size={15}/>} href={`/api/v${status.schemaVersion}/rockdev/map-packs/${status.packId}/file`}>Export file</Button></>:null}
         {status.failureCode?<Typography.Text type="secondary">{status.state==="FAILED"?"The download could not be completed. Request it again after checking source availability.":"Processing was interrupted. Progress is retained for retry."}</Typography.Text>:null}
       </Space>:null}
       <input ref={input} type="file" hidden accept=".rockdev-map-pack" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)void mount(file);}}/>
-      <Space wrap><Button icon={<Upload size={15}/>} loading={busy} onClick={()=>input.current?.click()}>Open downloaded map</Button>
-        {progress!==undefined?<Typography.Text>Verifying {progress}%</Typography.Text>:null}{mounted?<Tag color="green">Downloaded map open</Tag>:null}</Space>
-      <Typography.Text type="secondary">Keep the bundle file for offline use and reopen it after restarting the browser. Server downloads expire after seven days.</Typography.Text>
+      <Space wrap><Button icon={<Upload size={15}/>} loading={busy} onClick={()=>input.current?.click()}>Import file</Button>
+        {progress!==undefined?<Typography.Text>Saving and verifying {progress}%</Typography.Text>:null}{mounted?<Tag color="green">Saved on device</Tag>:null}</Space>
+      {mounted&&onSavePhotos?<Button loading={busy} disabled={!online} onClick={()=>void saveMountedPhotos()}>
+        Save or resume protected photos for this area</Button>:null}
+      {photoProgress?<Typography.Text type="secondary">{photoProgress.total===0?"Checking protected photos…":
+        `Protected photos: ${photoProgress.saved} / ${photoProgress.total} saved`}</Typography.Text>:null}
+      {photoResult?<Typography.Text type="secondary">{photoResult.photos} protected photos checked · {(photoResult.bytes/1024**2).toFixed(1)} MB newly saved</Typography.Text>:null}
+      {storage?<Typography.Text type="secondary">Available browser storage: {(storage.available/1024**2).toFixed(0)} MB.</Typography.Text>:null}
+      {installed.map(pack=><Space key={pack.packId} wrap><Tag color="green">Saved on device</Tag><Typography.Text>{(pack.byteSize/1024**2).toFixed(0)} MB · {new Date(pack.installedAt).toLocaleDateString()}</Typography.Text>
+        <Button size="small" loading={busy} onClick={()=>void openInstalledMapPack(pack.packId,actorId,catalog)
+          .then(value=>{onMounted(value);setMounted(value);setPhotoProgress(undefined);setPhotoResult(undefined);})
+          .catch(e=>setError(e instanceof Error?e.message:"Could not open area"))}>Open area</Button>
+        <Button size="small" onClick={()=>void removeInstalledMapPack(pack.packId,actorId).then(()=>installedMapPacks(actorId)).then(setInstalled).catch(e=>setError(e instanceof Error?e.message:"Could not remove area"))}>Remove area</Button></Space>)}
+      <Typography.Text type="secondary">Only selected map sources and layers are saved. A transparent gap means that layer has no saved coverage here. Server downloads expire after seven days.</Typography.Text>
       <Typography.Text type="secondary">Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.</Typography.Text>
       <Button size="small" disabled={busy} onClick={()=>{void removeGeographicSearchRegions().catch(e=>setError(e instanceof Error?e.message:"Could not remove downloaded search"));}}>Remove downloaded place search</Button>
       {mounted?<Typography.Text type="secondary">The open bundle covers {mounted.manifest.plan.request.bounds.south.toFixed(3)}–{mounted.manifest.plan.request.bounds.north.toFixed(3)}° N, {Math.abs(mounted.manifest.plan.request.bounds.east).toFixed(3)}–{Math.abs(mounted.manifest.plan.request.bounds.west).toFixed(3)}° W. Downloaded layers are available within this extent.</Typography.Text>:null}

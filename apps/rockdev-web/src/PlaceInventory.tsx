@@ -9,10 +9,11 @@ import {useBrowsePage} from "./use-browse-page.js";
 import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js";
 
 type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CANDIDATE";
-type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];query:string;kind?:Kind;stage?:string;archive:BrowseArchive;
+type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;onArchive:(archive:BrowseArchive)=>void;
-  onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;};
+  onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;
+  onShowMap:(id:string)=>void;};
 
 function GeologyCell({placeId}:{placeId:string}){
   const [value,setValue]=useState<string>();
@@ -76,8 +77,8 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
   return roots;
 }
 
-function TreeRow({item,onOpen,onMedia,onLoadMore,canLoadMore,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
-  onMedia:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;depth?:number}){
+function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
+  onMedia:(id:string)=>void;onShowMap:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;draftIds?:ReadonlySet<string>|undefined;depth?:number}){
   const [expanded,setExpanded]=useState(depth<2);
   const hasChildren=item.children.length>0||item.record?.hasChildren;
   return <div className="unified-browse-tree-row" style={{paddingLeft:depth*18}}>
@@ -85,10 +86,12 @@ function TreeRow({item,onOpen,onMedia,onLoadMore,canLoadMore,depth=0}:{item:Tree
       onClick={()=>setExpanded(value=>!value)}>{hasChildren?expanded?"▾":"▸":"·"}</Button>
       <Button type="link" size="small" disabled={!item.record} onClick={()=>item.record&&onOpen(item.record)}>{item.name}</Button>
       <Tag>{item.kind.toLowerCase().replaceAll("_"," ")}</Tag>{item.matched?<Tag color="green">Match</Tag>:null}
+      {item.record?.placeId&&draftIds?.has(item.record.placeId)?<Tag color="orange">Device draft</Tag>:null}
       {item.record?.grade?<Tag>{item.record.grade}</Tag>:null}
       {item.record?.archiveState==="ARCHIVED"?<Tag>Archived</Tag>:null}
+      {item.record?.mapPlaceId?<Button size="small" onClick={()=>onShowMap(item.record!.mapPlaceId!)}>Show on map</Button>:null}
       {item.record?.kind==="BOULDER"?<Button size="small" onClick={()=>onMedia(item.record!.placeId!)}>Media and editing</Button>:null}</div>
-    {expanded?item.children.map(child=><TreeRow key={child.nodeId} item={child} depth={depth+1} onOpen={onOpen} onMedia={onMedia}
+    {expanded?item.children.map(child=><TreeRow key={child.nodeId} item={child} depth={depth+1} draftIds={draftIds} onOpen={onOpen} onMedia={onMedia} onShowMap={onShowMap}
       onLoadMore={onLoadMore} canLoadMore={canLoadMore}/>):null}
     {expanded&&item.record?.hasChildren&&item.children.length===0&&canLoadMore?<Button size="small" onClick={onLoadMore}>Load children</Button>:null}
   </div>;
@@ -125,19 +128,22 @@ export function PlaceInventory(props:Props){
     {error?<Alert type="error" message="Browse unavailable" description={error} action={<Button onClick={retry}>Retry</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
     {rows?.length===0&&!loading?<Empty description="No matching records"/>:null}
-    {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} onOpen={open} onMedia={props.onShowMedia}
+    {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
       onLoadMore={loadMore} canLoadMore={!!next}/>):null}
     {mode==="flat"?<Table<RockdevBrowseNodeV2> rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
       dataSource={rows??[]} columns={[
-        {title:"Record",render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{node.kind}</Tag></Space>},
+        {title:"Record",render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{node.kind}</Tag>
+          {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">Device draft</Tag>:null}</Space>},
         {title:"Path",render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.name).join(" › ")||"Root"},
         {title:"Grade",dataIndex:"grade",render:(grade:string|null)=>grade??"—"},
         {title:"Geology",render:(_:unknown,node:RockdevBrowseNodeV2)=>online&&node.mapPlaceId
           ?<GeologyCell placeId={node.mapPlaceId}/>:"—"},
         {title:"Last edit",dataIndex:"lastEditedAt",render:(date:string)=>new Date(date).toLocaleString()},
-        {title:"Actions",render:(_:unknown,node:RockdevBrowseNodeV2)=>node.mapPlaceId?<Button size="small" onClick={()=>{
-          props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);
-        }}>Open</Button>:node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>Review</Button>:null},
+        {title:"Actions",render:(_:unknown,node:RockdevBrowseNodeV2)=>node.mapPlaceId?<Space>
+          <Button size="small" onClick={()=>{
+            props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);
+          }}>Open</Button><Button size="small" onClick={()=>props.onShowMap(node.mapPlaceId!)}>Show on map</Button></Space>
+          :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>Review</Button>:null},
       ]}/>:null}
     {next?<Button loading={loading} onClick={loadMore}>Load more results</Button>:null}
   </main>;

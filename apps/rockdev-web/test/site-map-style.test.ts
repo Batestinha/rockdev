@@ -147,11 +147,11 @@ describe("development location map points", () => {
     const points = mapPointsGeoJson([region], undefined, 14);
 
     expect(points.features.map((feature) => feature.id)).toEqual([
-      "arrabida-region",
+      "place:arrabida-region",
     ]);
   });
 
-  it("replaces a hierarchy parent only when a visible child can take its place", () => {
+  it("uses footprint size for hierarchy expansion instead of the legacy reveal zoom", () => {
     const region = {
       placeId: "region",
       parentPlaceId: null,
@@ -162,6 +162,7 @@ describe("development location map points", () => {
       footprintMode: "CURATED",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9, 38.48] },
+      footprint:{type:'Polygon',coordinates:[[[-9.02,38.46],[-8.98,38.46],[-8.98,38.50],[-9.02,38.50],[-9.02,38.46]]]},
     } as RockdevPlaceV4;
     const area = {
       placeId: "area",
@@ -173,14 +174,15 @@ describe("development location map points", () => {
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 16,
       labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
+      footprint:{type:'Polygon',coordinates:[[[-9.011,38.469],[-9.009,38.469],[-9.009,38.471],[-9.011,38.471],[-9.011,38.469]]]},
     } as RockdevPlaceV4;
 
     expect(mapPointsGeoJson([region, area], undefined, 9).features
-      .map((feature) => feature.id)).toEqual(["region"]);
+      .map((feature) => feature.id)).toEqual(["place:region"]);
     expect(mapPointsGeoJson([region, area], undefined, 14).features
-      .map((feature) => feature.id)).toEqual(["area"]);
+      .map((feature) => feature.id)).toEqual(["place:area"]);
     expect(mapPointsGeoJson([region, area], "region", 9).features
-      .map((feature) => feature.id)).toEqual(["region"]);
+      .map((feature) => feature.id)).toEqual(["place:region"]);
   });
 
   it("keeps an Area visible until a child can replace it", () => {
@@ -196,21 +198,23 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
     } as RockdevPlaceV4;
 
-    expect(mapPointsGeoJson([area], undefined, 14).features.map(feature=>feature.id)).toEqual(["park-area"]);
+    expect(mapPointsGeoJson([area], undefined, 14).features.map(feature=>feature.id)).toEqual(["place:park-area"]);
   });
 
-  it("replaces a small Sector with its Boulder on ordinary zoom", () => {
+  it("keeps a small Sector inspectable until its child can be distinguished", () => {
     const sector = {
       placeId: "sector", parentPlaceId: null, name: "Sector", kind: "SECTOR",
       lifecycle: "DEVELOPMENT_STARTED", revealChildrenAtZoom: 17,
       labelPoint: { type: "Point", coordinates: [-8.5, 40] },
+      footprint:{type:'Polygon',coordinates:[[[-8.5002,39.9998],[-8.4998,39.9998],[-8.4998,40.0002],[-8.5002,40.0002],[-8.5002,39.9998]]]},
     } as RockdevPlaceV4;
     const boulder = {
       placeId: "boulder", parentPlaceId: "sector", name: "Boulder", kind: "BOULDER",
       lifecycle: "DEVELOPMENT_STARTED", location: { type: "Point", coordinates: [-8.5001, 40] },
     } as RockdevPlaceV4;
-    expect(mapPointsGeoJson([sector,boulder],undefined,16).features.map(feature=>feature.id)).toEqual(["sector"]);
-    expect(mapPointsGeoJson([sector,boulder],undefined,17).features.map(feature=>feature.id)).toEqual(["boulder"]);
+    expect(mapPointsGeoJson([sector,boulder],undefined,16).features.map(feature=>feature.id)).toEqual(["place:sector"]);
+    expect(mapPointsGeoJson([sector,boulder],undefined,17).features.map(feature=>feature.id)).toEqual(["place:sector"]);
+    expect(mapPointsGeoJson([sector,boulder],undefined,22).features.map(feature=>feature.id)).toEqual(["place:boulder"]);
   });
 
 });

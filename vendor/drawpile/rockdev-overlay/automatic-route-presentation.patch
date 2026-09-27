@@ -142,7 +142,7 @@ index 82dab73..ef3f5c5 100644
 +				}
 +			}
 +			painter.drawImage(bounds.topLeft(),overlay);
-+			const int size = qBound(16, qRound(qMin(photo.width(),photo.height())*0.045), 42);
++			const int size = qBound(20, qRound(qMax(28.0, 22.0/qMax(0.01,qSqrt(qAbs(canvasToView.determinant()))))), qMax(28,qRound(qMin(photo.width(),photo.height())*0.12)));
 +			QFont font = painter.font(); font.setBold(true); font.setPixelSize(size);
 +			const QPointF anchor(bounds.x()+lastX,bounds.y()+lastY);
 +			const QString value = QString::number(number);

@@ -378,6 +378,13 @@ export class CollaborationService {
       fieldKey:request.fieldKey},request,true);
   }
 
+  offlineMutationDigest(mutationInput:unknown):string{
+    const request=OfflineFieldMutationSchema.parse(mutationInput);
+    const target=this.validate({recordKind:request.recordKind,recordId:request.recordId,
+      fieldKey:request.fieldKey});
+    return this.normalizedMutation(target,request).digest;
+  }
+
   /** Enqueue one current record for the service-author baseline. The caller
    * freezes old publishers and writes before walking the hierarchy. */
   async enqueueBaseline(recordKind:"PLACE"|"PROBLEM",recordId:string,projectId:string,
@@ -475,13 +482,19 @@ export class CollaborationService {
     finally{client.release();}
   }
 
+  private normalizedMutation(target:FieldTarget,
+    request:{expectedFieldRevision:number;value?:unknown}){
+    if (!Object.hasOwn(request,"value")) throw new CollaborationError("field_invalid","A field value is required");
+    const value=this.validateValue(target,request.value);
+    const digest=createHash("sha256").update(canonicalJson({target,
+      expectedFieldRevision:request.expectedFieldRevision,value})).digest("hex");
+    return {value,digest};
+  }
+
   private async commit(actorId: string, targetInput: unknown,
     request: {mutationId:string;leaseId?:string;expectedFieldRevision:number;value?:unknown}, offline:boolean):Promise<CommitResponse> {
     const target = this.validate(targetInput);
-    if (!Object.hasOwn(request,"value")) throw new CollaborationError("field_invalid","A field value is required");
-    const value = this.validateValue(target,request.value);
-    const digest = createHash("sha256").update(canonicalJson({target,
-      expectedFieldRevision:request.expectedFieldRevision,value})).digest("hex");
+    const {value,digest}=this.normalizedMutation(target,request);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
