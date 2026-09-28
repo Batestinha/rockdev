@@ -692,6 +692,10 @@ test("Mergin provisioning can reach only the dedicated audit database network", 
 });
 
 test("pending heavy work preserves app feature gates and uses only read-only native eligibility methods", async () => {
+  const probe=await readFile(new URL('./pending-heavy-work.mjs',import.meta.url),'utf8');
+  assert.match(probe,/new pg\.Pool/u);
+  assert.match(probe,/max: 1, options: "-c default_transaction_read_only=on"/u);
+  assert.doesNotMatch(probe,/new pg\.Client/u);
   const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
   const job = (foreground, background) => ({ foreground: workClass(foreground),
     background: workClass(background), lastCompletedAt: null });

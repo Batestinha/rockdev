@@ -267,7 +267,24 @@ try{
       problemId=body.problemId??body.problem?.id;
       if(!/^[0-9a-f-]{36}$/u.test(problemId??''))throw Error('Saved problem did not include its ID');
     }
-    else await page.getByRole('button',{name:'Open topo editor'}).first().click();
+    else {
+      const target=await page.evaluate(async({placeId,problemId})=>{
+        const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
+          {credentials:'same-origin',cache:'no-store'});
+        if(!response.ok)return null;
+        const data=await response.json(),photos=data.boulders?.flatMap(b=>b.photos??[])??[];
+        for(let index=0;index<photos.length;index++){
+          const problems=photos[index].drawing?.problems??[],problem=problems.find(p=>p.id===problemId);
+          if(problem)return {photoIndex:index,name:problem.presentationName,
+            activeCount:problems.filter(p=>p.archiveState==='ACTIVE').length};
+        }
+        return null;
+      },{placeId:created.placeId,problemId});
+      if(!target)throw Error('Requested native problem is unavailable');
+      await page.locator('.photo-card').nth(target.photoIndex).getByRole('button',{name:'Open topo editor',exact:true}).click();
+      if(target.activeCount>1)await page.getByRole('dialog',{name:'Choose a problem to edit',exact:true})
+        .getByRole('button',{name:target.name,exact:true}).click();
+    }
     fixtures.push({type:'PROBLEM',id:problemId});
     const editor=await popupPromise;
     editor.on('pageerror',error=>browserErrors.push({kind:'editor-pageerror',name:error.name}));
@@ -330,6 +347,14 @@ try{
         previewPixels=await image.evaluate(e=>({width:e.naturalWidth,height:e.naturalHeight}));break;
       }catch(error){if(attempt===2||!String(error.message).includes('not attached'))throw error;}
     }
+    try{
+      const response=await context.request.get(await image.evaluate(e=>e.currentSrc),{timeout:15000});
+      if(!response.ok()||!response.headers()['content-type']?.startsWith('image/png'))throw Error('Invalid preview');
+      const rawPreview=await response.body();
+      if(rawPreview.length>16*1024*1024)throw Error('Oversized preview');
+      await writeFile(join(options.output,'persisted-topo-preview-original.png'),rawPreview,{mode:0o600});
+      await response.dispose();
+    }catch{throw Error('Could not retain the authorized original native PNG');}
     return {...value,previewPixels};
   });
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',message:String(error?.message??error).slice(0,300),url:sanitize(page.url()),

@@ -234,7 +234,7 @@ export class NationalMapPackWorker {
     const name=basename(new URL(source.archiveUrl).pathname);
     if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(pmtiles|pbf)$/u.test(name))throw new Error("Invalid source archive path");
     // Verify every source byte without a read burst that stops the host work lane.
-    const input=join(mapRoot,name),digest=await digestNationalPackFile(input,undefined,16*1024**2);
+    const input=join(mapRoot,name),digest=await digestNationalPackFile(input,undefined,2*1024**2);
     if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw new Error("Source archive digest differs from frozen plan");
     await admit(root,Math.min(8*GIB,digest.byteSize));
     if(file.kind==="ROUTING")await copyFile(input,output,constants.COPYFILE_EXCL);

@@ -103,11 +103,13 @@ async function main() {
   const { DiscoveryService } = await import("../../services/api/dist/rockdev/discovery-service.js");
   const { NationalRawAssetsService } = await import("../../services/api/dist/rockdev/national-raw-assets-service.js");
   const { NationalAcquisitionService } = await import("../../services/api/dist/rockdev/national-acquisition-service.js");
-  const database = new pg.Client({ connectionString: databaseUrl, application_name: "rockdev-pending-heavy-work",
+  // Some read services borrow a client for their own read-only transaction.
+  // Give them a real pool; passing an already connected Client makes connect()
+  // fail and suppresses every job hint, including a pending saved area.
+  const database = new pg.Pool({ connectionString: databaseUrl, application_name: "rockdev-pending-heavy-work",
+    max: 1, options: "-c default_transaction_read_only=on",
     connectionTimeoutMillis: 3000, statement_timeout: 1500, query_timeout: 2000 });
-  await database.connect();
   try {
-    await database.query("BEGIN READ ONLY");
     const discoveryEnabled = process.env.ROCKDEV_DISCOVERY_ENABLED === "true";
     const jobs = await pendingHeavyWork(database, {
       dgt: new RockdevDgtAcquisitionService(database),
@@ -118,7 +120,6 @@ async function main() {
     });
     console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v2", app: "rockdev", jobs }));
   } finally {
-    await database.query("ROLLBACK").catch(() => {});
     await database.end();
   }
 }
