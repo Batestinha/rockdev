@@ -217,6 +217,15 @@ export class DrawingRevisionWorker {
         FROM rockdev.outbox pending
         LEFT JOIN rockdev.drawing_revision_attempts attempt ON attempt.outbox_id=pending.id
         WHERE pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL
+          AND (attempt.outbox_id IS NOT NULL OR (
+            EXISTS(SELECT 1 FROM rockdev.drawing_documents document
+              WHERE document.id=pending.aggregate_id AND document.state IN ('ACTIVE','ARCHIVED')
+                AND document.drawpile_session_ulid IS NOT NULL)
+            AND NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases editor
+              WHERE editor.drawing_document_id=pending.aggregate_id AND editor.released_at IS NULL)
+            AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines line
+              WHERE line.drawing_document_id=pending.aggregate_id AND line.state='ACTIVE'
+                AND line.drawpile_layer_id IS NULL)))
           AND (attempt.outbox_id IS NULL OR (attempt.state='FAILED' AND
               attempt.updated_at<=clock_timestamp()-interval '1 second' *
                 least(300,power(2,least(pending.attempts,8))))

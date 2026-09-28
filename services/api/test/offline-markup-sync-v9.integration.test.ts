@@ -39,6 +39,12 @@ describe.skipIf(!file)("offline markup journal and native receipt boundary",()=>
       const upload=await photos.createUploadIntent(actor,boulder,photoRequest);
       const photo=await photos.completeUpload(actor,upload.uploadId,{});
       const topos=new RockdevTopoWorkflowService(pool,photos,gateway);
+      const unavailableDrawing=randomUUID();
+      const blockedPayload={drawingDocumentId:unavailableDrawing,requestedBy:actor,
+        reason:"OFFLINE_MARKUP_BASE",idempotencyKey:`drawing-revision:${unavailableDrawing}:pending`};
+      const blockedOutbox=(await owner.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+        VALUES('drawing.revision.reconcile',$1,$2::jsonb) RETURNING id::text`,
+      [unavailableDrawing,JSON.stringify(blockedPayload)])).rows[0].id;
       const sync=new RockdevOfflineSyncV9Service(pool,access,new RockdevPlaceService(pool,access),new CollaborationService(pool),
         topos,new RockdevOfflinePhotoSyncV9(photos,gateway),new RockdevOfflineMarkupSyncV9(topos));
       const {mutationId:photoOperationId,...photoDeclaration}=photoRequest,localPhotoId=randomUUID();
@@ -89,13 +95,19 @@ describe.skipIf(!file)("offline markup journal and native receipt boundary",()=>
       })};
       const revisions=new DrawingRevisionWorker(pool,producer);
       expect((await sync.submit(actor,batch)).results[0]).toMatchObject({status:"DEFERRED",reason:"native_provisioning_pending"});
+      expect(await revisions.processNext()).toMatchObject({status:"IDLE"});
+      expect(producer.reconcile).not.toHaveBeenCalled();
       const collision={...batch,batchId:randomUUID(),operations:[{...operation,markup:{...operation.markup,
         strokes:[{...operation.markup.strokes[0],points:[{x:0.1,y:0.1}]}]}}]};
       await expect(sync.submit(actor,collision)).rejects.toMatchObject({code:"idempotency_conflict"});
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.document.provision"});
+      expect(await revisions.processNext()).toMatchObject({status:"IDLE"});
+      expect(producer.reconcile).not.toHaveBeenCalled();
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.route_layer.create"});
       expect((await sync.submit(actor,batch)).results[0]).toMatchObject({status:"DEFERRED",reason:"verified_drawing_base_pending"});
       expect(await revisions.processNext()).toMatchObject({status:"SUCCEEDED"});
+      expect((await owner.query("SELECT payload,delivered_at,attempts FROM rockdev.outbox WHERE id=$1",[blockedOutbox])).rows[0])
+        .toMatchObject({payload:blockedPayload,delivered_at:null,attempts:0});
       expect((await sync.submit(actor,batch)).results[0]).toMatchObject({status:"DEFERRED",reason:"native_replay_pending"});
       const retained=(await owner.query("SELECT * FROM rockdev.offline_markup_recordings_v9 WHERE operation_id=$1",[operation.operationId])).rows[0];
       expect(retained.sha256).toBe(createHash("sha256").update(retained.bytes).digest("hex"));
