@@ -12,7 +12,7 @@ import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const origin='https://rockdev.topomare.de',options={},run=promisify(execFile);
 for(let i=2;i<process.argv.length;i+=2){
  const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- assert.ok(['browser','credentials','output','candidate-ui'].includes(key)&&value&&!options[key]);options[key]=value;
+ assert.ok(['browser','credentials','output','candidate-ui','explore-only'].includes(key)&&value&&!options[key]);options[key]=value;
 }
 assert.ok(['chromium','firefox'].includes(options.browser));
 for(const key of ['credentials','output'])assert.equal(options[key],resolve(options[key]));
@@ -37,9 +37,21 @@ if(proxy&&options.browser==='firefox'){
 const context=await (options.browser==='chromium'?chromium:firefox).launchPersistentContext(profile,{headless:true,
  viewport:{width:1440,height:900},...(proxy?{proxy:{server:proxy.server}}:{}),
  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],ignoreHTTPSErrors:!!proxy}:{})});
-const page=context.pages()[0],events=[];let failed=false;
+const page=context.pages()[0],events=[],mapReads=[];let failed=false;
+page.on('response',response=>{if(new URL(response.url()).pathname==='/api/v1/rockdev/map-nodes/viewport')
+ mapReads.push({zoom:Number(new URL(response.url()).searchParams.get('zoom')),status:response.status()});});
+async function mapReady(zoom){
+ for(let i=0;i<60;i++){
+  if(mapReads.some(r=>Math.abs(r.zoom-zoom)<.01&&r.status===200)&&
+   await page.locator('.rockdev-results').getAttribute('aria-busy')==='false'){
+    await page.waitForTimeout(700);return;
+  }
+  await page.waitForTimeout(500);
+ }
+ throw Error('Visible map data did not settle at zoom '+zoom);
+}
 const report=()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,failed,events,
- ...(proxy?proxy.evidence():{}),apiFixtures:false},null,2)+'\n',{mode:0o600});
+ ...(proxy?proxy.evidence():{}),apiFixtures:false,mapReads},null,2)+'\n',{mode:0o600});
 async function step(name,action){let passed=false,detail;try{detail=await action();passed=true;return detail;}
  finally{events.push({name,passed,detail});await page.screenshot({path:join(options.output,events.length+'-'+name+'.png'),
   mask:[page.locator('#username,#password,#topomare-mfa-code')]}).catch(()=>undefined);await report();}}
@@ -67,11 +79,14 @@ try{
  const byId=new Map(places.map(p=>[p.placeId,p])),boulder=places.find(p=>p.name==='Bloco dos Amores');assert.ok(boulder);
  const chain=[boulder];while(chain[0].parentPlaceId)chain.unshift(byId.get(chain[0].parentPlaceId));
  assert.deepEqual(chain.map(p=>p.kind),['REGION','AREA','SECTOR','BOULDER']);
- const zooms=chain.map(place=>{for(let z=8;z<=22;z++)if(buildMapNodesV1(places,z).some(n=>n.kind==='PLACE'&&n.placeId===place.placeId))return z;throw Error('A hierarchy level was skipped');});
+ const zooms=chain.map((place,index)=>{
+  const visible=[];for(let z=8;z<=22;z++)if(buildMapNodesV1(places,z).some(n=>n.kind==='PLACE'&&n.placeId===place.placeId))visible.push(z);
+  assert.ok(visible.length,'A hierarchy level was skipped');return index===chain.length-1?visible[0]:visible.at(-1);
+ });
  const center=boulder.location.coordinates;
- await page.goto(origin+'/?view=map&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
- await page.locator('.maplibregl-canvas').first().waitFor();await page.waitForTimeout(2000);
- for(const index of [0,1,2,3,2,1,0])await step('manual-'+chain[index].kind.toLowerCase()+'-'+events.length,async()=>{
+ await page.goto(origin+'/?view=map'+(options['explore-only']==='true'?'&place='+chain[0].placeId:'')+'&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
+ await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zooms[0]);await page.waitForTimeout(2500);
+ for(const index of options['explore-only']==='true'?[]:[0,1,2,3,2,1,0])await step('manual-'+chain[index].kind.toLowerCase()+'-'+events.length,async()=>{
   while(Math.abs(camera()[2]-zooms[index])>.01){
    const before=camera(),direction=before[2]<zooms[index]?'in':'out';
    await page.locator('.maplibregl-ctrl-zoom-'+direction).click();
@@ -81,16 +96,16 @@ try{
    },{zoom:before[2],direction});await page.waitForTimeout(700);
    assert.ok(Math.abs(camera()[0]-before[0])<.00001&&Math.abs(camera()[1]-before[1])<.00001,'Manual zoom moved the center');
   }
-  await tap(chain[index]);
+  await mapReady(zooms[index]);await tap(chain[index]);
   return {placeId:chain[index].placeId,kind:chain[index].kind,zoom:zooms[index],visibleAndTappable:true,inspectionPreservedCamera:true};
  });
  await step('explore-one-level',async()=>{
-  await page.goto(origin+'/?view=map&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
-  await page.waitForTimeout(2000);const panel=await tap(chain[0]);
+  const panel=page.locator('.workspace-detail-panel').filter({has:page.getByRole('heading',{name:chain[0].name,exact:true})});
+  await panel.waitFor({state:'visible'});
   await panel.getByRole('button',{name:'Explore children',exact:true}).click();
   await page.waitForFunction(z=>Number(new URL(location.href).searchParams.get('map')?.split(',')[2])>z,zooms[0]);
-  await page.waitForTimeout(1200);await tap(chain[1]);return {revealed:'AREA',zoom:camera()[2],visibleAndTappable:true};
+  await mapReady(camera()[2]);await tap(chain[1]);return {revealed:'AREA',zoom:camera()[2],visibleAndTappable:true};
  });
-}catch(error){failed=true;events.push({name:'fatal',passed:false,kind:error.name,message:String(error.message).split('\n')[0].slice(0,200)});}
+}catch(error){failed=true;events.push({name:'fatal',passed:false,kind:error.name,message:String(error.message).slice(0,1200),camera:camera(),controls:await page.locator('.maplibregl-ctrl-zoom-in').count().catch(()=>null)});}
 finally{await report();await context.close();if(proxy)await proxy.close();}
 console.log(JSON.stringify({failed,events:events.map(({name,passed})=>({name,passed}))}));if(failed)process.exitCode=1;

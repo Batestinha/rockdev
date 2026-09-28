@@ -109,6 +109,13 @@ try{
     return {placeId,name,responseStatus:response.status(),responseKeys:Object.keys(body??{})};
   });
   await step('photo-upload-and-preview',async()=>{
+    if(options['resume-place']&&!options['resume-problem']){
+      const saved=await page.evaluate(async id=>{
+        const response=await fetch(`/api/v6/rockdev/places/${id}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
+        if(!response.ok)return null;const body=await response.json();return body.boulders?.flatMap(b=>b.photos??[]).length;
+      },created.placeId);
+      if(saved===0)await page.getByLabel('Choose boulder photos',{exact:true}).setInputFiles(options.photo);
+    }
     await page.locator('.photo-card img.boulder-photo').first().waitFor({timeout:60000});
     const image=page.locator('.photo-card img.boulder-photo').first();
     await image.evaluate(async element=>{if(!element.complete)await new Promise((resolve,reject)=>{element.addEventListener('load',resolve,{once:true});element.addEventListener('error',reject,{once:true});});
