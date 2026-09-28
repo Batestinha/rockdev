@@ -16,9 +16,12 @@ const coverageFailure=fixtureOptions.has('coverage-failure');
 const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
 class FakeMap extends HTMLElement {
-  center: any; range = 1000; tilt = 55; heading = 0; mode = "HYBRID";
+  center: any; private distance = 1000; tilt = 55; heading = 0; mode = "HYBRID";
+  get range() { return this.distance; }
+  set range(value: number) { this.distance = value; if (this.isConnected) this.changed(); }
   constructor(options: any) { super(); Object.assign(this, options); fixture.creations++; fixture.maps.push(this); }
   flyCameraTo({ endCamera }: any) {
+    fixture.flights = (fixture.flights ?? 0) + 1;
     if (endCamera.altitudeMode === "CLAMP_TO_GROUND") throw new Error("Google camera animations do not support marker clamping");
     Object.assign(this, endCamera); this.changed();
   }

@@ -87,7 +87,14 @@ export function GooglePlaceMap(props: Props) {
   }
 
   function changeZoom(delta: number) {
-    moveCamera({ ...camera.current, zoom: Math.max(0, Math.min(22, camera.current.zoom + delta)) });
+    const instance = map.current;
+    if (!instance) return;
+    const next = { ...camera.current, zoom: Math.max(0, Math.min(22, camera.current.zoom + delta)) };
+    camera.current = next;
+    // Preserve the SDK's terrain-resolved target, including its altitude.
+    // Flying to relative altitude zero solves that target again and can move
+    // the latitude even when only a different viewing distance was requested.
+    instance.range = googleRange(next, container.current?.clientHeight || 700);
   }
 
   function openContextMenu(event: ReactMouseEvent<HTMLDivElement>) {

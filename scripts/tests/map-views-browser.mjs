@@ -97,8 +97,13 @@ try {
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.altitude,viewFixture.maps[0].altitudeMode]"), [0, "RELATIVE_TO_GROUND"]);
   assert.deepEqual(await evaluate("[viewFixture.maps[0].defaultUIHidden,viewFixture.maps[0].gestureHandling]"), [true, "GREEDY"]);
   const rangeBeforeZoom=await evaluate("viewFixture.maps[0].range");
+  await evaluate("viewFixture.maps[0].center.altitude=123;viewFixture.beforeZoomFlights=viewFixture.flights");
   await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
   assert.equal(await evaluate("viewFixture.maps[0].range < "+rangeBeforeZoom),true,"Shared zoom-in control must move the Google camera closer");
+  assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].center.altitude]"),
+    [-9.0905,38.4405,123],"Manual zoom must retain the terrain-resolved target");
+  assert.equal(await evaluate("viewFixture.flights===viewFixture.beforeZoomFlights"),true,
+    "Manual zoom must not resolve a new ground target through a camera flight");
   await evaluate("viewFixture.maps[0].heading=30;document.querySelector('.google-map-navigation [aria-label=\"Reset bearing to north\"]').click()");
   assert.equal(await evaluate("viewFixture.maps[0].heading"),0);
   await evaluate("document.querySelector('.google-place-map').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:400,button:2}));undefined");
