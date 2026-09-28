@@ -13,6 +13,18 @@ const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
   afterEach(()=>vi.restoreAllMocks());
+  it('omits subpixel saved-area imagery without concealing failures at useful scales',async()=>{
+    const catalog=nationalMapCatalog(old),extent={west:-9.0898485,east:-9.0841515,south:38.4415757,north:38.4444243};
+    catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle([-10,37,-7,42]),hosted:[]}];
+    const fetcher=vi.fn(async()=>{throw new TypeError('provider unavailable');});
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch,extent});
+    const pixels=await sharp(await service.tile('ortofotos',catalog.catalogVersion,3,3,3)).ensureAlpha().raw().toBuffer();
+    expect(pixels.some(value=>value!==0)).toBe(false);expect(fetcher).not.toHaveBeenCalled();
+    const legacy=await sharp(await clipTileToExtent(await png(190),extent,3,3,3)).ensureAlpha().raw().toBuffer();
+    expect(legacy.some(value=>value!==0)).toBe(false);
+    await expect(service.tile('ortofotos',catalog.catalogVersion,17,62227,50352)).rejects.toMatchObject({code:'provider_transport_failed'});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it('limits saved-area provider dependencies and pixels to the requested extent',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
     const split=(bounds[0]+bounds[2])/2;

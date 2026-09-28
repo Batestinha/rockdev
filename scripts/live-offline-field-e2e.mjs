@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Product UI with native browser storage and public live services. Candidate assets are explicit.
+// Public product UI with native browser storage; optional candidate assets are explicit.
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {execFile} from 'node:child_process';
@@ -15,7 +15,9 @@ for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--
  if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
-for(const name of ['credentials','output','candidate-ui'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
+for(const name of ['credentials','output'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
+if(options['candidate-ui'])assert.ok(options['candidate-ui'].startsWith('/')&&options['candidate-ui']===resolve(options['candidate-ui']));
+if(options['lose-commit-ack'])assert.ok(options['candidate-ui'],'Lost acknowledgement injection requires the explicit candidate proxy');
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');assert.ok(!options['resume-area']||options['resume-area']==='true');if(options['resume-area'])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);process.umask(0o077);
 for(const name of ['lose-commit-ack','duplicate-tabs','resume-draft'])assert.ok(!options[name]||options[name]==='true');
@@ -29,26 +31,26 @@ function totp(seed){const abc='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bi
  for(const c of seed.replace(/=+$/u,'').toUpperCase()){const n=abc.indexOf(c);if(n<0)throw Error('Invalid machine credential');acc=(acc<<5)|n;bits+=5;if(bits>=8){bytes.push((acc>>>(bits-=8))&255);acc&=(1<<bits)-1;}}
  const count=Buffer.alloc(8);count.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const digest=createHmac('sha1',Buffer.from(bytes)).update(count).digest(),offset=digest.at(-1)&15;return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');}
 if(resumed)await copyFile(join(options.output,'report.json'),join(options.output,'report-before-resume-'+Date.now()+'.json'));
-const proxy=await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output,
+const proxy=options['candidate-ui']?await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output,
  loseOfflineCommitAcknowledgement:!!options['lose-commit-ack'],
  onOfflineBatchResponse:({status,body,dropped,...metadata})=>{
   networkFaultEvidence.push({status,jsonReceipt:body?.schemaVersion===9,dropped,...metadata});
   if(dropped)lostCommitAck={batchId:body.batchId,operationIds:body.results.map(result=>result.operationId)};
   else rememberReceipt(body);
- }});
+ }}):undefined;
 const profile=join(options.output,'.profile');await mkdir(profile,{mode:0o700,...(resumed?{recursive:true}:{})});
-if(options.browser==='firefox'){
+if(options.browser==='firefox'&&proxy){
  if(!resumed)await run('certutil',['-N','--empty-password','-d','sql:'+profile]);if(resumed)await run('certutil',['-D','-d','sql:'+profile,'-n','Rockdev candidate static CA']);await run('certutil',['-A','-d','sql:'+profile,'-n','Rockdev candidate static CA','-t','C,,','-i',proxy.certificate]);
 }
 const type=options.browser==='chromium'?chromium:firefox;
 const launch=async(offline=false)=>{
- const c=await type.launchPersistentContext(profile,{headless:true,offline,acceptDownloads:false,proxy:{server:proxy.server},
+ const c=await type.launchPersistentContext(profile,{headless:true,offline,acceptDownloads:false,...(proxy?{proxy:{server:proxy.server}}:{}),
   viewport:options.mobile?{width:390,height:844}:{width:1440,height:900},
   ...(options.mobile?{hasTouch:true,isMobile:options.browser==='chromium'}:{}),
   // This Firefox build omits storage from Juggler's permission manager.
   // Approve its native permission prompt in this isolated test profile.
   ...(options.browser==='firefox'?{firefoxUserPrefs:{'permissions.default.persistent-storage':1}}:{}),
-  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage','--ignore-certificate-errors'],ignoreHTTPSErrors:true}:{}),});
+  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],...(proxy?{ignoreHTTPSErrors:true}:{})}:{}),});
  if(options.browser==='chromium'){const session=await c.newCDPSession(c.pages()[0]);await session.send('Browser.grantPermissions',{origin,permissions:['durableStorage']});}
  return c;
 };
@@ -68,7 +70,7 @@ const recordPage=(target=page)=>{
    const body=await response.json().catch(()=>null);rememberReceipt(body);
   }});
 };recordPage();
-const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,lostCommitAck,networkFaultEvidence,...proxy.evidence(),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
+const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,lostCommitAck,networkFaultEvidence,...(proxy?proxy.evidence():{candidateStaticProxy:false,publicGatewayApis:true}),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
 async function step(name,action){stage=name;const start=performance.now();try{const detail=await action();events.push({name,passed:true,durationMs:Math.round(performance.now()-start),detail});console.log(JSON.stringify({step:name,passed:true}));return detail;}
  catch(error){events.push({name,passed:false,durationMs:Math.round(performance.now()-start)});throw error;}
  finally{await page.screenshot({path:join(options.output,String(events.length).padStart(3,'0')+'-'+name+'.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);await report();}}
@@ -250,5 +252,5 @@ try{
  }
  assert.deepEqual(errors,[]);
 }catch(error){failure={stage,name:error.name,message:error.message.slice(0,300)};process.exitCode=1;await report();}
-finally{await context.close().catch(()=>undefined);await report();await proxy.close();}
+finally{await context.close().catch(()=>undefined);await report();await proxy?.close();}
 console.log(JSON.stringify({browser:options.browser,mobile:!!options.mobile,passed:!failure,events:events.length,...(failure?{failure}:{})}));

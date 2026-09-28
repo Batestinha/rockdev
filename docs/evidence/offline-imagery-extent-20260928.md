@@ -52,3 +52,34 @@ Private evidence under `/home/sidecar/rockdev-release-artifacts-20260927/`:
 | `fresh-imagery-detail-scoped-fixed-probe-20260928.json` | `1d0efbf13fd09948332c3b2de1fb6aa4c11e06c31db0009e9177e454e8675be8` |
 | `offline-imagery-extent.unit-r3.log` | `de6ed4643dadd8ef7e41989f954d228af9aa9fdc3b22c303b6e100cc75889f8b` |
 | `offline-imagery-extent.worker-typecheck-r3.log` | `084cc76ae2c40bd3ed8d400fde953c5221b69b294952361019ac4c6d33fd456d` |
+
+## Complete zoom-range check before release
+
+The first complete zoom-range probe found a further failure at z=3: the
+selected area was smaller than a pixel, but mask antialiasing still triggered
+a continent-scale DGT 2018 request. That request returned an empty image and
+correctly failed the strict reader. The built 2332d23 images were not deployed.
+
+Scoped masks now have no imagery footprint until either projected dimension
+reaches one pixel. The same rule clears old unpublished staging at those
+scales. Useful scales still enforce provider failure; an additional regression
+test proves that a detail outage fails rather than producing a successful
+empty tile. Scoped cache identities and staging markers include this revision.
+
+All 25 tiles in the exact frozen selection passed a live probe of the shared
+service. Zooms 0–7 made no supplier request; zooms 8–13 used DGT 2018, and
+zooms 14–17 used DGT 2025. All provider calls returned HTTP 200. The 23 imagery
+tests, map delivery build, and worker type checking passed. This does not yet
+qualify a published saved-area bundle or its cold offline browser journey.
+
+The field browser helper also accepts the public UI without a candidate
+proxy, retaining explicit candidate and lost-acknowledgement runs. Public
+runs use normal certificate verification and record the absence of a static
+proxy. Syntax checking passed; public execution awaits feature qualification.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| `fresh-imagery-all-zooms-scoped-20260928.json` | `c5d06fe0bd8ddd2d05755451883bb5c882511fd056837dd7ecd9afc62bb2d3ff` |
+| `fresh-imagery-all-tiles-subpixel-fixed-20260928.json` | `07be7d6e0ab59f2182c5ba034b98ecce0910dff329a1ba36a5be634b362fa239` |
+| `offline-imagery-subpixel.unit.log` | `2bfb441aa5c801e5648744aa8abad3fb982cfa48faa375a01e33a7f508806220` |
+| `offline-imagery-subpixel.worker-typecheck.log` | `084cc76ae2c40bd3ed8d400fde953c5221b69b294952361019ac4c6d33fd456d` |

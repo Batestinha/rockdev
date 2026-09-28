@@ -194,7 +194,7 @@ export class NationalMapPackWorker {
         if(existing.length>20_000||existing.some(t=>!keys.has(`${t.z}/${t.x}/${t.y}`)))throw new Error("Retained tile coordinates differ from selected extent");
         if(file.kind==='ORTHOPHOTO_MOSAIC'){
           database.exec('CREATE TABLE IF NOT EXISTS imagery_extent(id INTEGER PRIMARY KEY CHECK(id=1),sha256 TEXT NOT NULL)');
-          const expected=mapDigest({version:1,extent:b});
+          const expected=mapDigest({version:2,extent:b});
           const retained=database.prepare('SELECT sha256 FROM imagery_extent WHERE id=1').get() as {sha256:string}|undefined;
           if(retained&&retained.sha256!==expected)throw Error('Retained imagery extent differs from the request');
           if(!retained){

@@ -151,7 +151,15 @@ function extentArea(bounds:TileExtent):Extract<RockdevGeoJsonArea,{type:'Polygon
   const {west,south,east,north}=bounds;
   return {type:'Polygon',coordinates:[[[west,south],[east,south],[east,north],[west,north],[west,south]]]};
 }
+function extentHasPixelFootprint(bounds:TileExtent,z:number):boolean {
+  const scale=2**z*SIZE;
+  return Math.max((bounds.east-bounds.west)/360*scale,
+    (mercatorY(bounds.north)-mercatorY(bounds.south))/(2*Math.PI)*scale)>=1;
+}
 async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number,extent?:TileExtent):Promise<Buffer> {
+  // An area smaller than a display pixel has no useful imagery footprint at
+  // this scale. Avoid antialiasing noise triggering continent-scale requests.
+  if(extent&&!extentHasPixelFootprint(extent,z))return Buffer.alloc(SIZE*SIZE*4);
   const polygons=area.type==="Polygon"?[area.coordinates]:area.coordinates;
   const paths=polygons.map(polygon=>polygon.map(ring=>ring.map(([lon,lat],i)=>
     `${i===0?"M":"L"}${(((lon+180)/360*2**z-x)*SIZE).toFixed(3)},${(((1-mercatorY(lat)/Math.PI)/2*2**z-y)*SIZE).toFixed(3)}`).join(" ")+"Z").join(" "));
@@ -164,7 +172,8 @@ async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number,extent?:T
 // Upgrade unpublished tile staging from earlier workers without changing a
 // published pack or retaining pixels outside its declared selected area.
 export async function clipTileToExtent(data:Buffer,extent:TileExtent,z:number,x:number,y:number):Promise<Buffer> {
-  const pixels=await reprojectWms(data,'EPSG:3857',z,x,y),selected=await mask(extentArea(extent),z,x,y);
+  const pixels=await reprojectWms(data,'EPSG:3857',z,x,y),selected=extentHasPixelFootprint(extent,z)
+    ?await mask(extentArea(extent),z,x,y):Buffer.alloc(SIZE*SIZE*4);
   for(let i=3;i<pixels.length;i+=4){
     pixels[i]=Math.round(pixels[i]!*selected[i]!/255);
     if(pixels[i]===0)pixels.fill(0,i-3,i+1);
@@ -221,7 +230,7 @@ export class NationalTileService {
     const extent=this.options.extent;
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north])));
-    const key=createHash("sha256").update(canonicalJson({deliveryVersion:2,revision,sourceId,z,x,y,sources:candidates,
+    const key=createHash("sha256").update(canonicalJson({deliveryVersion:extent?3:2,revision,sourceId,z,x,y,sources:candidates,
       ...(extent?{extent}:{} )})).digest("hex");
     const recent=this.recent.get(key);if(recent)return {bytes:recent,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
