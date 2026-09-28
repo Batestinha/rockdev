@@ -47,12 +47,12 @@ export async function submitOfflineFieldBatch(batch:RockdevOfflineSyncBatchV8){
   return parseServerContract(RockdevOfflineSyncResponseV8Schema,await response.json(),"offline field sync");
 }
 
-export async function submitOfflineSyncBatchV9(batch:RockdevOfflineSyncBatchV9){
+export async function submitOfflineSyncBatchV9(batch:RockdevOfflineSyncBatchV9,signal?:AbortSignal){
   const input=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:batch.schemaVersion,
     contract:batch.contract,batchId:batch.batchId,deviceId:batch.deviceId,
     createdAt:batch.createdAt,operations:batch.operations});
   const response=await apiRequest("/v9/rockdev/offline/batches",{method:"POST",
-    headers:{"content-type":"application/json"},body:JSON.stringify(input)});
+    headers:{"content-type":"application/json"},body:JSON.stringify(input),...(signal?{signal}:{})});
   if(!response.ok)throw await responseError(response);
   return parseServerContract(RockdevOfflineSyncReceiptV9Schema,await response.json(),"offline sync v9");
 }

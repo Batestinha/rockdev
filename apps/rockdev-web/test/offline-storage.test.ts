@@ -199,9 +199,36 @@ describe("encrypted current offline workspace", () => {
     const bytes=new Uint8Array([1,2,3,4]);
     await store.putProtectedObject(photoId,id,bytes);
     expect(await store.getProtectedObject(photoId,id)).toEqual(bytes);
+    await store.putProtectedObject(photoId,id,bytes);
+    await expect(store.putProtectedObject(photoId,id,new Uint8Array([4,3,2,1]))).rejects.toThrow("different bytes");
     expect(await store.getProtectedObject(photoId,"00000000-0000-4000-8000-000000000002")).toBeUndefined();
     const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
     expect(await reopened.getProtectedObject(photoId,id)).toEqual(bytes);
+  });
+  it("requires each photo file manifest to match its durable journal declaration",async()=>{
+    const store=await createStore(),creation=geotaggedBatch(),create=creation.operations[0]!;
+    if(create.kind!=="BOULDER_CREATE")throw new Error("Wrong fixture");
+    const operation={kind:"PHOTO_ADD" as const,operationId:crypto.randomUUID(),localPhotoId:crypto.randomUUID(),
+      observedAt:timestamp,boulder:{referenceKind:"LOCAL_PLACE" as const,localPlaceId:create.localPlaceId},dependsOn:[create.operationId],
+      photo:{fileName:"field.png",sha256:"a".repeat(64),byteSize:10,mimeType:"image/png" as const,width:2,height:2,capturedAt:timestamp}};
+    const request={...creation,operations:[create,operation],accountId:id,sequence:1,submissionState:"NEVER_ATTEMPTED" as const,
+      objects:[{objectId:operation.localPhotoId,kind:"PHOTO" as const,relativePath:`photos/${operation.localPhotoId}.png`,
+        sha256:operation.photo.sha256,byteSize:10,mimeType:operation.photo.mimeType}]};
+    await expect(store.enqueue({...request,objects:[]})).rejects.toThrow("retained protected object");
+    await expect(store.enqueue({...request,objects:[{...request.objects[0]!,sha256:"b".repeat(64)}]})).rejects.toThrow("saved photo declarations");
+    await store.enqueue(request);
+    const receipt={schemaVersion:9 as const,contract:"topomare.rockdev.offline-sync.v9" as const,batchId:request.batchId,
+      stage:"COMMITTED" as const,replayed:false,acceptedAt:timestamp,results:[
+        {operationId:create.operationId,status:"APPLIED" as const,recordId:id,localPlaceId:create.localPlaceId},
+        {operationId:operation.operationId,status:"APPLIED" as const,recordId:crypto.randomUUID(),
+          localPhotoId:operation.localPhotoId,blobSha256:operation.photo.sha256}]};
+    await expect(store.recordBatchReceipt(request.batchId,{...receipt,results:receipt.results.slice(0,1)})).rejects.toThrow("operations do not match");
+    await expect(store.recordBatchReceipt(request.batchId,{...receipt,results:[receipt.results[0]!,
+      {...receipt.results[1]!,blobSha256:"b".repeat(64)}]})).rejects.toThrow("saved file");
+    await store.recordBatchReceipt(request.batchId,receipt);
+    const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect((await reopened.queueEntries())[0]?.batch).toEqual(request);
+    expect((await reopened.queueEntries())[0]?.receipt).toEqual(receipt);
   });
   it("binds enrollment identity atomically and keeps its permit encrypted across restart",async()=>{
     const deviceId="00000000-0000-4000-8000-000000000042";

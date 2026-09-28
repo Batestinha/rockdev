@@ -125,6 +125,7 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         .toMatchObject({uploadId:resumedUploadId,staged:true});
 
       const finalized = await client.finalizeUpload({ uploadId, stagedObjectKey });
+      expect(await client.uploadStatus({uploadId})).toMatchObject({uploadId,staged:true,totalByteSize:bytes.length,received:[]});
       expect(finalized).toMatchObject({
         objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`,
         sha256,

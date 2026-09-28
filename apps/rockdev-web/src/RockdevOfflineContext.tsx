@@ -1,5 +1,5 @@
 import {
-  type RockdevPlaceMediaResponse,
+  type RockdevPlaceMediaResponse,type RockdevOfflineObjectManifestV1,
   type RockdevOfflineFieldOperationV8,
   RockdevOfflineFieldOperationV8Schema,
   RockdevOfflineSyncBatchV8Schema,
@@ -26,6 +26,8 @@ import {
   submitOfflineSyncBatchV9,
 } from "./offline-api.js";
 import {offlineOperationPermission,validateOfflineCapture} from "./offline-field-journal.js";
+import {uploadProtectedPhotoParts} from "./protected-upload.js";
+import {IncrementalSha256} from "./sha256-incremental.js";
 import {loadPlaceMedia} from "./media-api.js";
 import {loadMapNodeViewport} from "./place-api.js";
 import {insideSavedArea,saveVerifiedProtectedPhoto,type SavedAreaBounds} from "./saved-area-media.js";
@@ -67,7 +69,7 @@ interface RockdevOfflineController {
   cacheAreaPhotos(bounds:SavedAreaBounds,onProgress?:(saved:number,total:number)=>void):Promise<{photos:number;bytes:number}>;
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
-  queueOperations(operations:RockdevOfflineOperationV9[]):Promise<RockdevQueuedOfflineBatch>;
+  queueOperations(operations:RockdevOfflineOperationV9[],objects?:Array<{manifest:RockdevOfflineObjectManifestV1;bytes:Uint8Array}>):Promise<RockdevQueuedOfflineBatch>;
   queueFieldOperation(operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>;
   queueBoulderDraft(operation:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>;
   retryStaleField(batchId:string,mutationId:string):Promise<void>;
@@ -109,6 +111,8 @@ export function RockdevOfflineProvider({
   const [queue, setQueue] = useState<RockdevOfflineQueueEntry[]>([]);
   const pendingCount = queue.filter((entry) => !isTerminalOfflineReceipt(entry.receipt)).length;
   const syncInProgress = useRef(false);
+  const syncAbort=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>()=>{syncAbort.current?.abort();storeRef.current?.close();storeRef.current=undefined;},[session.user.id]);
   const permitRenewalInProgress=useRef(false);
   const [syncing, setSyncing] = useState(false);
   const [status, setStatus] = useState<string>();
@@ -227,6 +231,7 @@ export function RockdevOfflineProvider({
   }, [session.user.id]);
 
   const lock = useCallback(() => {
+    syncAbort.current?.abort();
     storeRef.current?.close();
     storeRef.current = undefined;
     setUnlocked(false);
@@ -342,7 +347,7 @@ export function RockdevOfflineProvider({
     return {photos:saved,bytes};
   },[online,session.user.id,snapshot]);
 
-  const queueOperations=useCallback(async(inputs:RockdevOfflineOperationV9[]):Promise<RockdevQueuedOfflineBatch>=>{
+  const queueOperations=useCallback(async(inputs:RockdevOfflineOperationV9[],objects:Array<{manifest:RockdevOfflineObjectManifestV1;bytes:Uint8Array}>=[]):Promise<RockdevQueuedOfflineBatch>=>{
     if(!offlineFieldEnabled)throw new Error("Offline field capture is not yet enabled");
     const store=storeRef.current;
     if(!store||!snapshot||snapshot.identity.id!==session.user.id)
@@ -364,9 +369,28 @@ export function RockdevOfflineProvider({
         place.placeId===operation.placeId&&place.kind==="BOULDER"&&place.location!==null))
         await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,"rockdev.curate");
     }
+    const photos=batch.operations.filter(operation=>operation.kind==="PHOTO_ADD");
+    const ids=new Set<string>();
+    for(const object of objects){
+      const photo=photos.find(operation=>operation.localPhotoId===object.manifest.objectId);
+      if(ids.has(object.manifest.objectId)||object.manifest.kind!=="PHOTO"||!photo||
+        photo.photo.sha256!==object.manifest.sha256||photo.photo.byteSize!==object.bytes.length||
+        object.manifest.byteSize!==object.bytes.length||photo.photo.mimeType!==object.manifest.mimeType||
+        new IncrementalSha256().update(object.bytes).digestHex()!==photo.photo.sha256)
+        throw new Error("The saved photo does not match its declared bytes");
+      ids.add(object.manifest.objectId);
+    }
+    if(photos.some(photo=>!ids.has(photo.localPhotoId)))throw new Error("Every photo needs its protected file before the journal can be saved");
+    for(const object of objects){
+      if(storeRef.current!==store)throw new Error("Offline workspace changed during field capture");
+      await store.putProtectedObject(object.manifest.objectId,session.user.id,object.bytes);
+    }
     if(storeRef.current!==store)throw new Error("Offline workspace changed during field capture");
     const retained={...batch,accountId:session.user.id,
-      submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:identity.sequence};
+      submissionState:"NEVER_ATTEMPTED" as const,objects:objects.map(object=>object.manifest),sequence:identity.sequence};
+    for(const operation of batch.operations)
+      await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,offlineOperationPermission(operation));
+    if(storeRef.current!==store)throw new Error("Offline workspace changed during field capture");
     await store.enqueue(retained);await refreshPending();
     setStatus("Saved on this device. Rockdev will check grants and revisions when connected.");
     return retained;
@@ -480,6 +504,7 @@ export function RockdevOfflineProvider({
     const store = storeRef.current;
     if (!store || !navigator.onLine || syncInProgress.current) return;
     syncInProgress.current = true;
+    const abort=new AbortController();syncAbort.current=abort;
     setSyncing(true);
     setStatus("Checking saved drafts against current Rockdev grants and field revisions…");
     let failed = false;
@@ -500,9 +525,28 @@ export function RockdevOfflineProvider({
         if(batch.schemaVersion===9){
           if(batch.accountId!==session.user.id){failed=true;setStatus("A saved batch belongs to another account; switch back before syncing it.");continue;}
           try{await store.markBatchSubmissionAttempted(batch.batchId);
-            const response=await submitOfflineSyncBatchV9(batch);
+            let response=await submitOfflineSyncBatchV9(batch,abort.signal);
             await store.recordBatchReceipt(batch.batchId,response);
             applied ||= response.results.some(result=>result.status==="APPLIED");
+            let transferred=false;
+            for(const result of response.results){
+              if(!result.uploadIntent)continue;
+              if(storeRef.current!==store)throw new Error("Offline workspace was locked during synchronization");
+              const photo=batch.operations.find(operation=>operation.operationId===result.operationId);
+              if(photo?.kind!=="PHOTO_ADD"||result.localPhotoId!==photo.localPhotoId)
+                throw new Error("The upload response belongs to another saved photo");
+              const bytes=await store.getProtectedObject(photo.localPhotoId,session.user.id);
+              if(!bytes||bytes.length!==photo.photo.byteSize)throw new Error("The saved photo file is unavailable; its draft has been retained");
+              await uploadProtectedPhotoParts(result.uploadIntent,bytes,{signal:abort.signal,onProgress:(received,total)=>
+                setStatus(`Uploading ${photo.photo.fileName}: ${Math.round(received/total*100)}%`)});
+              transferred=true;
+            }
+            if(transferred){
+              if(storeRef.current!==store)throw new Error("Offline workspace was locked during synchronization");
+              response=await submitOfflineSyncBatchV9(batch,abort.signal);
+              await store.recordBatchReceipt(batch.batchId,response);
+              applied ||= response.results.some(result=>result.status==="APPLIED");
+            }
           }catch(error){failed=true;const message=error instanceof Error?error.message:"Offline sync failed";
             await store.recordBatchError(batch.batchId,message);setStatus(message);}
           continue;
@@ -531,6 +575,7 @@ export function RockdevOfflineProvider({
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Offline synchronization failed");
     } finally {
+      if(syncAbort.current===abort)syncAbort.current=undefined;
       syncInProgress.current = false;
       setSyncing(false);
     }

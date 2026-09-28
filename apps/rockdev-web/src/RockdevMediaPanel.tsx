@@ -378,12 +378,15 @@ export function RockdevMediaPanel({
       }
       return false;
     };
-    const boulders=[...new Map(Object.entries(offline.snapshot?.mediaByPlace??{})
-      .filter(([id])=>belongs(id)).flatMap(([,saved])=>saved.boulders.map(boulder=>[boulder.id,boulder] as const))).values()];
+    const savedBoulders=new Map(Object.values(offline.snapshot?.mediaByPlace??{})
+      .flatMap(saved=>saved.boulders).filter(boulder=>belongs(boulder.id)).map(boulder=>[boulder.id,boulder] as const));
+    const boulders=(workspace?.placeHierarchy.places??[]).filter(place=>place.kind==="BOULDER"&&belongs(place.placeId))
+      .map(place=>({id:place.placeId,name:place.name,photos:savedBoulders.get(place.placeId)?.photos??[]}));
     return <Space direction="vertical" size="middle" className="site-detail-stack">
       {!compact?<Typography.Title level={4}>Saved photos</Typography.Title>:null}
       {boulders.length===0?<Empty description="No protected photos were saved for this place. Connect and save photos for its map area."/>:
         boulders.map(boulder=><Card key={boulder.id} size="small" title={`${boulder.name} · ${boulder.photos.length} photos`}>
+          <BoulderPhotoUploads boulderId={boulder.id} canAdd={false} available={true} photos={boulder.photos}/>
           {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name}/>):
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos for this boulder"/>}
         </Card>)}

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  IsoDateTimeSchema, UuidSchema, canonicalJson,
+  IsoDateTimeSchema, UuidSchema, canonicalJson, RockdevOfflineObjectManifestV1Schema,
   ROCKDEV_OFFLINE_V6_CONTRACT,
   RockdevRetainedOfflineSyncBatchSchema,
   RockdevOfflineSyncReceiptV1Schema,
@@ -81,13 +81,22 @@ const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().exten
 }).strict();
 const StoredBatchV9Schema=RockdevOfflineSyncBatchV9Schema.innerType().extend({
   accountId:UuidSchema,submissionState:z.literal("NEVER_ATTEMPTED"),
-  objects:z.array(z.never()).length(0),sequence:z.number().int().positive().safe(),
+  objects:z.array(RockdevOfflineObjectManifestV1Schema.refine(object=>object.kind==="PHOTO","Only declared photos belong in the v9 journal")).max(100),
+  sequence:z.number().int().positive().safe(),
   recoveryOf:z.object({batchId:UuidSchema,operationId:UuidSchema,
     fieldRevision:z.number().int().positive().safe()}).strict().optional(),
 }).strict().superRefine((stored,context)=>{
   const {accountId:_account,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
   const checked=RockdevOfflineSyncBatchV9Schema.safeParse(batch);
   if(!checked.success)for(const issue of checked.error.issues)context.addIssue(issue);
+  const photos=stored.operations.filter(operation=>operation.kind==="PHOTO_ADD"),ids=new Set<string>();
+  for(const object of stored.objects){
+    const photo=photos.find(operation=>operation.localPhotoId===object.objectId);
+    if(ids.has(object.objectId)||!photo||photo.photo.sha256!==object.sha256||photo.photo.byteSize!==object.byteSize||
+      photo.photo.mimeType!==object.mimeType)context.addIssue({code:"custom",path:["objects"],message:"Protected objects must match their saved photo declarations"});
+    ids.add(object.objectId);
+  }
+  if(photos.some(photo=>!ids.has(photo.localPhotoId)))context.addIssue({code:"custom",path:["objects"],message:"Every photo needs its retained protected object"});
 });
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
   z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>;
@@ -534,6 +543,17 @@ export class RockdevEncryptedOfflineStore {
     if((queued.schemaVersion===9)!==("schemaVersion" in receipt&&receipt.schemaVersion===9)||
       (queued.schemaVersion===8)!==("schemaVersion" in receipt&&receipt.schemaVersion===8))
       throw new Error("Offline receipt protocol does not match its saved batch");
+    if(queued.schemaVersion===9&&"schemaVersion" in receipt&&receipt.schemaVersion===9){
+      const ids=new Set(receipt.results.map(result=>result.operationId));
+      if(ids.size!==queued.operations.length||receipt.results.length!==queued.operations.length||
+        queued.operations.some(operation=>!ids.has(operation.operationId)))throw new Error("Offline receipt operations do not match the saved batch");
+      for(const operation of queued.operations){
+        const result=receipt.results.find(value=>value.operationId===operation.operationId)!;
+        if(operation.kind==="PHOTO_ADD"&&result.status==="APPLIED"&&
+          (!result.recordId||result.localPhotoId!==operation.localPhotoId||result.blobSha256!==operation.photo.sha256))
+          throw new Error("The photo receipt does not match the saved file");
+      }
+    }
     await this.updateQueueState(batchId, (state) => isTerminalOfflineReceipt(state.receipt)
       ? state : { ...state, receipt });
   }
@@ -632,6 +652,13 @@ export class RockdevEncryptedOfflineStore {
 
   async putProtectedObject(objectId: string, accountId: string, bytes: Uint8Array): Promise<void> {
     UuidSchema.parse(objectId);UuidSchema.parse(accountId);
+    const write=async()=>{
+    const existing=await this.getProtectedObject(objectId,accountId);
+    if(existing){
+      if(existing.length!==bytes.length||existing.some((value,index)=>value!==bytes[index]))
+        throw new Error("This protected object identity already contains different bytes");
+      return;
+    }
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv },
@@ -651,6 +678,9 @@ export class RockdevEncryptedOfflineStore {
       await writable.write(new Uint8Array(ciphertext));
       await writable.close();
     }catch(error){await writable.abort().catch(()=>undefined);throw error;}
+    };
+    if(navigator.locks)await navigator.locks.request(`rockdev:protected:${accountId}:${objectId}`,write);
+    else await write();
   }
 
   async getProtectedObject(objectId: string, accountId: string): Promise<Uint8Array | undefined> {

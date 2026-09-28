@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV5Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV5Schema,RockdevOfflineSyncBatchV9Schema } from "@topomare/rockdev-contracts";
 import { PhotoUploadQueue, boulderPhotoKey, pendingPhotos } from "../src/photo-upload-queue.js";
 
 const placeId = "10000000-0000-4000-8000-000000000001";
@@ -84,6 +84,21 @@ describe("place-owned photo uploads", () => {
     queue.bind("manual", placeId); queue.acknowledge(boulderPhotoKey(placeId), [{ blobSha256: "a".repeat(64) }]);
     expect(queue.get("manual").photos.every(photo => photo.state === "UPLOADED" && !photo.file)).toBe(true);
     expect(io.revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepares the current journal with original photo identities and a local Boulder dependency",async()=>{
+    const {io,queue}=fixture();queue.add("manual",[file()]);
+    const creation={kind:"BOULDER_CREATE",operationId:placeId,localPlaceId:crypto.randomUUID(),observedAt:time,
+      name:"Outside saved areas",featureKind:"BOULDER",location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS"};
+    const selected=await queue.offlinePhotosV9("manual",{referenceKind:"LOCAL_PLACE",localPlaceId:creation.localPlaceId},[placeId]);
+    const batch=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,contract:"topomare.rockdev.offline-sync.v9",
+      batchId:crypto.randomUUID(),deviceId:placeId,createdAt:time,operations:[creation,...selected.operations]});
+    expect(selected.operations[0]?.operationId).toBe(queue.get("manual").photos[0]?.id);
+    expect(selected.operations[0]?.localPhotoId).toBe(selected.objects[0]?.manifest.objectId);
+    expect(selected.operations[0]?.photo).not.toHaveProperty("mutationId");
+    expect(new TextDecoder().decode(selected.objects[0]!.bytes)).toBe("fixture");
+    expect(batch.operations).toHaveLength(2);expect(io.create).not.toHaveBeenCalled();
+    queue.queued("manual",batch.batchId);expect(queue.hasPending()).toBe(false);
   });
 
   it("refuses an offline batch containing a file that could not be prepared", async () => {

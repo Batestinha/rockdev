@@ -10,7 +10,7 @@ export function photoBrowserFixture(){
   const keyId="browser-test-only",header=Buffer.from(JSON.stringify({alg:"EdDSA",typ:"rockdev-offline-permit+jwt",kid:keyId})).toString("base64url");
   const payload=Buffer.from(JSON.stringify({schemaVersion:1,contract:"topomare.platform.rockdev-offline-permit.v1",
     iss:"topomare-platform",aud:"rockdev-offline-field",sub:userId,deviceId,permitId:crypto.randomUUID(),
-    applicationKey:"rockdev",permissions:["rockdev.view","rockdev.topo.draw"],iat:now,exp:now+30*24*60*60})).toString("base64url");
+    applicationKey:"rockdev",permissions:["rockdev.view","rockdev.topo.draw","rockdev.photo.add","rockdev.boulder.add"],iat:now,exp:now+30*24*60*60})).toString("base64url");
   const token=`${header}.${payload}.${sign(null,Buffer.from(`${header}.${payload}`),privateKey).toString("base64url")}`;
   const state={schemaVersion:12,contract:"topomare.rockdev.offline.v12",fieldSchemaVersion:"rockdev-field-v7",
     projectId:null,projectVersion:null,generatedAt:timestamp,mapCatalog:null,projectedPlaces:[],problems:[],

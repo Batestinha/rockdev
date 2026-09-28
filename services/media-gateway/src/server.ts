@@ -3,6 +3,7 @@ import {
   MediaCleanupPurgeRequestSchema,
   RockdevProtectedPhotoMimeTypeSchema,
   ROCKDEV_UPLOAD_CHUNK_BYTES,
+  ROCKDEV_PROTECTED_UPLOAD_CONTRACT,
 } from "@topomare/rockdev-contracts";
 import Fastify, {
   type FastifyInstance,
@@ -494,8 +495,12 @@ export async function createMediaGatewayServer(
   server.post("/v1/uploads/:uploadId/status",serviceRouteOptions,async(request)=>{
     const {uploadId}=UploadParametersSchema.parse(request.params);
     z.object({schemaVersion:z.literal(1)}).strict().parse(request.body);
-    return readCapacity.run(()=>store.withUploadLock(uploadId,async()=>
-      store.uploadChunkStatus(await store.readAuthorization(uploadId))));
+    return readCapacity.run(()=>store.withUploadLock(uploadId,async()=>{
+      const finalized=await store.readVerifiedFinalizedWhileUploadLocked(uploadId);
+      if(finalized)return {schemaVersion:1,contract:ROCKDEV_PROTECTED_UPLOAD_CONTRACT,uploadId,
+        chunkByteSize:ROCKDEV_UPLOAD_CHUNK_BYTES,totalByteSize:finalized.object.byteSize,staged:true,received:[]};
+      return store.uploadChunkStatus(await store.readAuthorization(uploadId));
+    }));
   });
   server.post("/v1/uploads/:uploadId/resume",serviceRouteOptions,async(request)=>{
     const {uploadId}=UploadParametersSchema.parse(request.params);

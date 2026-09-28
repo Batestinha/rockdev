@@ -4,6 +4,7 @@ import {
   type RockdevPhotoUploadIntentResponse,
   type RockdevPhotoUploadCompletionResponse,
   type RockdevOfflineOperationV5,
+  type RockdevOfflineOperationV9,
   type RockdevOfflinePlaceReferenceV3,
   type RockdevOfflineObjectManifestV1,
 } from "@topomare/rockdev-contracts";
@@ -176,6 +177,29 @@ export class PhotoUploadQueue {
       }
       return { operations, objects };
     } finally { this.update(key, { running: false }); }
+  }
+  async offlinePhotosV9(key:string,boulder:Extract<RockdevOfflineOperationV9,{kind:"PHOTO_ADD"}>["boulder"],dependsOn?:string[]){
+    if(this.get(key).running)throw new Error("Photo preparation is already running");
+    const operations:Extract<RockdevOfflineOperationV9,{kind:"PHOTO_ADD"}>[]=[];
+    const objects:Array<{manifest:RockdevOfflineObjectManifestV1;bytes:Uint8Array}>=[];
+    this.update(key,{running:true});
+    try{
+      for(const photo of pendingPhotos(this.get(key))){
+        try{
+          const {mutationId,...declaration}=await this.prepare(key,photo,true);
+          const extension=declaration.mimeType==="image/png"?"png":declaration.mimeType==="image/webp"?"webp":"jpg";
+          const bytes=new Uint8Array(await photo.file!.arrayBuffer());
+          objects.push({manifest:{objectId:photo.id,kind:"PHOTO",relativePath:`photos/${photo.id}.${extension}`,
+            sha256:declaration.sha256,byteSize:declaration.byteSize,mimeType:declaration.mimeType},bytes});
+          operations.push({kind:"PHOTO_ADD",operationId:mutationId,localPhotoId:photo.id,
+            observedAt:new Date().toISOString(),boulder,photo:declaration,...(dependsOn?{dependsOn}:{})});
+          this.change(key,photo.id,{state:"SELECTED"});
+        }catch(error){
+          this.change(key,photo.id,{state:"FAILED",error:error instanceof Error?error.message:"Photo could not be saved"});throw error;
+        }
+      }
+      return {operations,objects};
+    }finally{this.update(key,{running:false});}
   }
   queued(key: string, batchId: string) {
     this.update(key, { queuedBatchId: this.get(key).placeId ? undefined : batchId,

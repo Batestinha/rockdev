@@ -3,6 +3,7 @@ import { Alert, Button, Collapse, Descriptions, Empty, Popconfirm, Space, Tag, T
 import { ListChecks, RefreshCw, Trash2 } from "lucide-react";
 import { isTerminalOfflineReceipt } from "./offline-storage.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import {SavedPhotoDrafts} from "./SavedPhotoDrafts.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
 
 function valueText(value:unknown):string{
@@ -82,6 +83,7 @@ export function RockdevOfflineQueue() {
                 "location" in operation?`${operation.location.coordinates[1].toFixed(6)}, ${operation.location.coordinates[0].toFixed(6)}`:"Saved on device"},
               {key:"result",label:"Rockdev",children:results[index]?.status?.replaceAll("_"," ")??"Waiting to send"},
             ]}/>) }
+            <SavedPhotoDrafts batchId={entry.batch.batchId}/>
             {entry.batch.objects.length?<Typography.Text type="secondary">{entry.batch.objects.length} protected media objects retained on this device</Typography.Text>:null}
             {canDiscard ? <Popconfirm title="Discard this unsubmitted local batch?" onConfirm={async () => {
               try { await offline.discardBatch(entry.batch.batchId); setError(undefined); }

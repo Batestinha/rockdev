@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {createHash,randomUUID} from "node:crypto";
 import {createServer} from "node:http";
 import {once} from "node:events";
 import {mkdtemp,readFile,rm} from "node:fs/promises";
@@ -8,6 +9,18 @@ import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
 import {chromium,firefox} from "playwright-core";
 
+async function waitForJournal(page,predicate){
+  for(let attempt=0;attempt<300;attempt++){
+    const entries=await page.evaluate(()=>window.offlinePhotoJournal());
+    if(predicate(entries))return;
+    await page.evaluate(()=>window.offlinePhotoSync());
+    await page.waitForTimeout(100);
+  }
+  const entries=await page.evaluate(()=>window.offlinePhotoJournal());
+  throw new Error(JSON.stringify({message:"The journal did not reach the expected recovery state",entries,
+    state:await page.evaluate(()=>({online:navigator.onLine,providerOnline:window.offlinePhotoOnline,
+      status:window.offlinePhotoStatus,syncing:window.offlinePhotoIsSyncing})),body:(await page.locator("body").innerText()).slice(-3000)}));
+}
 const repository=path.resolve(import.meta.dirname,"../../..");
 const directory=await mkdtemp(path.join(tmpdir(),"rockdev-offline-photo-browser-"));
 await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/offline-photo-browser-fixture.ts"],
@@ -59,19 +72,78 @@ try{
       await page.getByLabel("Reason",{exact:true}).fill("Field evidence");
       await page.getByRole("button",{name:"Save on device",exact:true}).click();
       await page.getByText("Archive change saved on this device",{exact:true}).waitFor();
+      await page.getByLabel("Choose boulder photos",{exact:true}).setInputFiles({name:"field-capture.png",mimeType:"image/png",
+        buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
+      await page.getByRole("button",{name:"Save photos on device",exact:true}).click();
+      await page.getByText("Saved on device",{exact:true}).waitFor();
       const recovered=await page.evaluate(async()=>{
         const value=await window.offlinePhotoRestart();
-        return {entries:value.entries,photoBytes:value.photo?.length};
+        return {entries:value.entries,photoBytes:value.photo?.length,draftFiles:value.draftFiles};
       });
-      assert.equal(recovered.entries.length,2);assert.ok(recovered.photoBytes>0);
+      assert.equal(recovered.entries.length,3);assert.ok(recovered.photoBytes>0);
       assert.deepEqual(recovered.entries[0].batch.operations.map(operation=>operation.fieldKey),
         ["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","CHARACTERISTIC_HIGHBALL"]);
       assert.equal(recovered.entries[1].batch.operations[0].archiveState,"ARCHIVED");
+      assert.equal(recovered.entries[2].batch.operations[0].kind,"PHOTO_ADD");
+      assert.equal(recovered.draftFiles.length,1);assert.equal(recovered.draftFiles[0].foreign,false);
+      assert.equal(recovered.draftFiles[0].bytes.length,recovered.entries[2].batch.operations[0].photo.byteSize);
+      await page.evaluate(()=>window.offlinePhotoRemount());
+      await page.getByRole("button",{name:"Open device photo",exact:true}).click();
+      await page.waitForFunction(()=>[...document.querySelectorAll('img[alt="Device photo field-capture.png"]')]
+        .some(image=>image.complete&&image.naturalWidth===1&&image.src.startsWith("blob:")));
       assert.ok(recovered.entries.every(entry=>entry.batch.accountId===fixture.snapshot.identity.id));
       await page.getByText("Field Problem",{exact:true}).waitFor();
       await page.getByText("Archived",{exact:true}).waitFor();
+      // Reconnect through the same provider and encrypted journal. These HTTP
+      // fixtures inject lost transport and commit acknowledgements; PostgreSQL
+      // and decoder journeys separately exercise the owning server domains.
+      await page.unroute("**/*");await page.context().setOffline(false);
+      const submissions=[],uploadId=randomUUID(),syncedPhotoId=randomUUID();let staged=false,partCount=0,commitAckLost=false;
+      const photoOperation=recovered.entries[2].batch.operations[0];
+      const status=()=>({schemaVersion:1,contract:"topomare.rockdev.protected-upload.v1",uploadId,
+        chunkByteSize:1048576,totalByteSize:photoOperation.photo.byteSize,staged,received:[]});
+      await page.route("**/platform-api/v1/rockdev/offline/devices/*/status",route=>route.fulfill({json:{revoked:false}}));
+      await page.route("**/api/v12/rockdev/offline/workspace",route=>route.fulfill({json:fixture.snapshot.workspace}));
+      await page.route("https://media.example/v1/uploads/**",async route=>{
+        const request=route.request();assert.equal(request.headers().cookie,undefined);assert.equal(request.headers().referer,undefined);
+        if(request.method()==="PUT"){
+          partCount++;const body=request.postDataBuffer();
+          assert.equal(createHash("sha256").update(body).digest("hex"),photoOperation.photo.sha256);
+          assert.equal(request.headers()["content-range"],`bytes 0-${body.length-1}/${body.length}`);
+          staged=true;await route.abort("failed");return;
+        }
+        await route.fulfill({json:status()});
+      });
+      await page.route("**/api/v9/rockdev/offline/batches",async route=>{
+        const batch=route.request().postDataJSON();submissions.push(batch);
+        const results=batch.operations.map(operation=>operation.kind==="PHOTO_ADD"?
+          staged?{operationId:operation.operationId,status:"APPLIED",recordId:syncedPhotoId,
+            localPhotoId:operation.localPhotoId,blobSha256:operation.photo.sha256}:
+            {operationId:operation.operationId,status:"DEFERRED",reason:"photo_upload_pending",localPhotoId:operation.localPhotoId,
+              uploadIntent:{uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,
+                uploadUrl:`https://media.example/v1/uploads/${uploadId}/content?cap=fixture`,uploadMethod:"PUT",
+                requiredHeaders:{"content-type":"image/png","x-topomare-content-sha256":operation.photo.sha256,
+                  "x-topomare-upload-id":uploadId},expiresAt:new Date(Date.now()+900000).toISOString()}}:
+          {operationId:operation.operationId,status:"APPLIED",recordId:fixture.snapshot.workspace.fieldProblems[0].problemId});
+        if(staged&&batch.operations.some(operation=>operation.kind==="PHOTO_ADD")&&!commitAckLost){
+          commitAckLost=true;await route.abort("failed");return;
+        }
+        await route.fulfill({json:{schemaVersion:9,contract:batch.contract,batchId:batch.batchId,
+          stage:results.some(result=>result.status==="DEFERRED")?"RETRY_PENDING":"COMMITTED",
+          replayed:true,acceptedAt:batch.createdAt,results}});
+      });
+      await page.evaluate(()=>window.offlinePhotoConnection(true));
+      await page.waitForFunction(()=>window.offlinePhotoOnline===true);
+      await page.evaluate(()=>window.offlinePhotoSync());
+      await waitForJournal(page,entries=>entries.length===3&&entries.every(entry=>entry.receipt?.stage==="COMMITTED"));
+      assert.equal(partCount,1);assert.equal(commitAckLost,true);
+      const photoSubmissions=submissions.filter(batch=>batch.operations.some(operation=>operation.kind==="PHOTO_ADD"));
+      assert.ok(photoSubmissions.length>=3);assert.ok(photoSubmissions.every(batch=>batch.batchId===recovered.entries[2].batch.batchId));
+      assert.ok(photoSubmissions.every(batch=>JSON.stringify(batch.operations)===JSON.stringify(recovered.entries[2].batch.operations)));
+      await page.evaluate(()=>window.offlinePhotoConnection(false));await page.context().setOffline(true);
+      await page.getByText("Saved in Rockdev",{exact:true}).waitFor();
       assert.deepEqual(errors,[]);
-      report.push({browser:name,photo:"decrypted and rendered",fieldJournal:"details and archive durable after unlock",
+      report.push({browser:name,photo:"decrypted and rendered",fieldJournal:"details, archive and captured photo durable after unlock",photoCapture:"reopened after UI restart",reconnect:"lost upload and commit acknowledgements recovered with original batch",
         network:"disabled before opening or editing",persistence:"qualified device fixture"});
     }finally{await browser.close();}
   }

@@ -2,6 +2,7 @@ import {offlinePlaceDrafts} from "./offline-field-journal.js";
 import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './offline-geology.js';
 import { loadOfflineWorkspace } from "./offline-api.js";
 import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
+import {SavedPhotoDrafts} from "./SavedPhotoDrafts.js";
 import {manualPhotoKey,pendingPhotos} from './photo-upload-queue.js';
 import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
@@ -1086,12 +1087,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(!offline.online){
         if(values.kind!=="BOULDER")throw new Error("Only geotagged Boulder drafts can be saved offline");
         if(values.parentPlaceId)throw new Error("Clear the group selection before saving this offline Boulder");
-        if(pendingPhotos(manualPhotos).length)throw new Error("Save this Boulder first; offline photo upload is not yet available");
-        const batch=await offline.queueBoulderDraft({kind:"BOULDER_CREATE",
-          operationId:createMutationId,localPlaceId:crypto.randomUUID(),
+        const localPlaceId=crypto.randomUUID();
+        const selected=await photoUploads.offlinePhotosV9(manualPhotosKey,{referenceKind:"LOCAL_PLACE",localPlaceId},[createMutationId]);
+        const batch=await offline.queueOperations([{kind:"BOULDER_CREATE",
+          operationId:createMutationId,localPlaceId,
           observedAt:new Date().toISOString(),name:values.name,
           ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),
-          featureKind:values.featureKind??"BOULDER",location,positionSource:"MANUAL"});
+          featureKind:values.featureKind??"BOULDER",location,positionSource:"MANUAL"},...selected.operations],selected.objects);
+        photoUploads.queued(manualPhotosKey,batch.batchId);
         setQueuedInline({batchId:batch.batchId,name:values.name,
           featureId:batch.schemaVersion===9&&batch.operations[0]?.kind==="BOULDER_CREATE"?
             batch.operations[0].localPlaceId:""});
@@ -1704,6 +1707,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Alert type="success" message="Geotagged Boulder queued for sync" description="Your coordinates and notes are saved in the encrypted queue. Open Offline & Sync to review its receipt."/>
               {queuedReceiptStage === "FAILED" || queuedReceiptStage === "QUARANTINED" ? <Alert type="warning" message="This sync needs attention. Open Offline & Sync to inspect its receipt."/> : null}
               {syncedPlaceError ? <Alert type="warning" message={syncedPlaceError} action={<Button onClick={() => setSyncedPlaceRetry(value => value + 1)}>Try again</Button>}/> : null}
+              <SavedPhotoDrafts batchId={queuedInline.batchId}/>
               <Button onClick={()=>setCreateOpen(false)}>Close</Button>
             </>:<>
             <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title">

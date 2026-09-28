@@ -15,6 +15,8 @@ import {CollaborationError,CollaborationService} from "./collaboration-service.j
 import {RockdevPlaceError,RockdevPlaceService} from "./place-service.js";
 import {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import {RockdevPhotoPolicyError} from "./photo-service.js";
+import {RockdevOfflinePhotoSyncV9} from "./offline-photo-sync-v9.js";
+import {RockdevMediaGatewayError} from "./media-gateway.js";
 
 export class RockdevOfflineSyncV9Error extends Error{
   constructor(readonly code:"idempotency_conflict"|"batch_not_found",message:string){super(message);}
@@ -31,7 +33,7 @@ export class RockdevOfflineSyncV9Service{
   private readonly waiting:Array<()=>void>=[];
   constructor(private readonly pool:DatabasePool,private readonly access:AccessService,
     private readonly places:RockdevPlaceService,private readonly collaboration:CollaborationService,
-    private readonly topos?:RockdevTopoWorkflowService){}
+    private readonly topos?:RockdevTopoWorkflowService,private readonly photoSync?:RockdevOfflinePhotoSyncV9){}
 
   private async operationSlot():Promise<()=>void>{
     if(this.active<2)this.active++;
@@ -100,7 +102,7 @@ export class RockdevOfflineSyncV9Service{
       JOIN rockdev.offline_sync_batches_v9 batch ON batch.batch_id=commit.batch_id
       WHERE commit.batch_id=$1`,[batchId])).rows[0];
     if(!row)return undefined;
-    if(row.actor_user_id!==actorUserId)throw new RockdevOfflineSyncV9Error("batch_not_found","Batch is unavailable");
+    if(row.actor_user_id!==actorUserId)return undefined;
     return RockdevOfflineSyncReceiptV9Schema.parse(row.receipt);
   }
 
@@ -113,14 +115,14 @@ export class RockdevOfflineSyncV9Service{
     try{
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-        [`rockdev:offline-v9:${batchId}:${operation.operationId}`]);
+        [`rockdev:offline-v9:${actorUserId}:${operation.operationId}`]);
       const prior=(await client.query<ReceiptRow>(`
         SELECT receipt FROM rockdev.offline_sync_operation_receipts_v9
         WHERE batch_id=$1 AND operation_id=$2`,[batchId,operation.operationId])).rows[0];
       if(prior){await client.query("COMMIT");return RockdevOfflineOperationReceiptV9Schema.parse(prior.receipt);}
       const receipt=blocked?{operationId:operation.operationId,status:blocked,
         reason:blocked==="DEFERRED"?"dependency_pending":"dependency_failed"}:
-        await this.recoverApplied(client,actorUserId,operation)??await this.apply(actorUserId,operation);
+        await this.recoverApplied(client,actorUserId,operation)??await this.apply(actorUserId,operation,client,batchId);
       // A held field lease is temporary. Keep the original operation identity
       // and retry it after the lease expires instead of finalizing its receipt.
       if(receipt.status!=="DEFERRED")await client.query(`
@@ -157,6 +159,7 @@ export class RockdevOfflineSyncV9Service{
    * Recover that exact write before rechecking a grant, which may since be revoked. */
   private async recoverApplied(client:PoolClient,actorUserId:string,operation:RockdevOfflineOperationV9):
     Promise<RockdevOfflineOperationReceiptV9|undefined>{
+    if(operation.kind==="PHOTO_ADD")return this.photoSync?.recover(client,actorUserId,operation);
     if(operation.kind==="ARCHIVE_STATE"){
       const row=(await client.query<{request_sha256:string;response_snapshot:unknown}>(`
         SELECT request_sha256,response_snapshot FROM rockdev.topo_lifecycle_mutations
@@ -201,14 +204,19 @@ export class RockdevOfflineSyncV9Service{
       ...(operation.kind==="BOULDER_CREATE"?{localPlaceId:operation.localPlaceId}:{})};
   }
 
-  private async apply(actorUserId:string,operation:RockdevOfflineOperationV9):Promise<RockdevOfflineOperationReceiptV9>{
-    const permission=operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION"?"rockdev.boulder.add":
+  private async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string):Promise<RockdevOfflineOperationReceiptV9>{
+    const permission=operation.kind==="PHOTO_ADD"?"rockdev.photo.add":
+      operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION"?"rockdev.boulder.add":
       operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM"?
         "rockdev.topo.draw":"rockdev.location.transition";
     const decision=await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:permission},{fresh:true});
     if(!decision.allowed)return {operationId:operation.operationId,status:"REVOKED",reason:"grant_revoked",
       ...(operation.kind==="FIELD_PATCH"?{draftValue:operation.value}:{})};
     try{
+      if(operation.kind==="PHOTO_ADD"){
+        if(!this.photoSync)throw new RockdevPhotoPolicyError("media_gateway_unavailable","Photo synchronization is unavailable");
+        return await this.photoSync.apply(client,actorUserId,batchId,operation);
+      }
       if(operation.kind==="ARCHIVE_STATE"){
         if(!this.topos)throw new Error("Offline topo workflows are unavailable");
         const request=this.archiveRequest(operation);
@@ -238,10 +246,11 @@ export class RockdevOfflineSyncV9Service{
         ...(result.place.geometryRevision?{geometryRevision:result.place.geometryRevision}:{}),
         ...(operation.kind==="BOULDER_CREATE"?{localPlaceId:operation.localPlaceId}:{})};
     }catch(error){
+      if(error instanceof RockdevMediaGatewayError)return {operationId:operation.operationId,status:"DEFERRED",reason:error.code};
       if(error instanceof ZodError)return {operationId:operation.operationId,status:"REJECTED",reason:"invalid_field_value"};
       if(error instanceof RockdevPhotoPolicyError)return {operationId:operation.operationId,
         status:error.code==="permission_denied"?"REVOKED":error.code==="metadata_revision_conflict"?"STALE":
-          ["field_locked","archive_conflict","editor_conflict"].includes(error.code)?"DEFERRED":"REJECTED",
+          ["field_locked","archive_conflict","editor_conflict","media_gateway_unavailable"].includes(error.code)?"DEFERRED":"REJECTED",
         reason:error.code,draftValue:operation};
       if(error instanceof CollaborationError){
         const current=error.current as {fieldRevision?:number;value?:unknown}|undefined;
