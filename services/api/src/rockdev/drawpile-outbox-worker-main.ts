@@ -11,9 +11,11 @@ import { DrawpileOutboxWorker } from "./drawpile-outbox-worker.js";
 import { assertDrawpileWorkerDatabaseContract } from "./drawpile-worker-database-contract.js";
 
 const READINESS_PATH = "/tmp/rockdev-drawpile-worker-ready";
+let startupPhase: "CONFIGURATION" | "DEPENDENCIES" | "DATABASE_CONTRACT" | "AGENT_CONTRACT" | "READINESS" = "CONFIGURATION";
 
 async function main(): Promise<void> {
   const config = await loadDrawpileOutboxWorkerConfig();
+  startupPhase = "DEPENDENCIES";
   const pool = createDatabasePool(config.databaseUrl);
   try {
     const agent = new HttpDrawpileCommandAgent(
@@ -42,8 +44,11 @@ async function main(): Promise<void> {
       minimumReadAuthorizationLifetimeMs: config.minimumReadAuthorizationLifetimeMs,
     });
 
+    startupPhase = "DATABASE_CONTRACT";
     await assertDrawpileWorkerDatabaseContract(pool);
+    startupPhase = "AGENT_CONTRACT";
     await agent.assertContract();
+    startupPhase = "READINESS";
     await markReady();
     process.stdout.write(
       `${JSON.stringify({
@@ -121,6 +126,9 @@ await main().catch((error: unknown) => {
     `${JSON.stringify({
       event: "topomare.drawpile.worker.startup_failed",
       errorKind: errorKind(error),
+      startupPhase,
+      ...(error instanceof Error && "code" in error && typeof error.code === "string" &&
+        /^(?:[A-Z][A-Z0-9_]{1,63}|[0-9]{5})$/u.test(error.code) ? { errorCode: error.code } : {}),
     })}\n`,
   );
   process.exitCode = 1;
