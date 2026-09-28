@@ -72,8 +72,11 @@ Platform's signed 30-day device permit; server writes still require current gran
 exports place state, authoritative problem details, drawing bases and revisions from one database
 snapshot, verifies its digest, and atomically refreshes the encrypted account workspace. The v9
 journal currently supports names, characteristics, geotagged Boulder drafts, positions, stages,
-problem details and archive/restore. Protected upload resumption and attributed native drawing
-replay remain required before enablement. Workspace v11 and queued v8 identities remain supported;
+problem details and archive/restore. Protected uploads have a 1 MiB chunk transport with immutable
+part checksums, restart checkpoints and full-file verification. Only the private API can carry
+matching parts from an expired authorization into a fresh one; old capabilities stay expired.
+Binding this transport to photo journal operations and attributed native drawing replay remain
+required before enablement. Workspace v11 and queued v8 identities remain supported;
 retired field evidence is preserved. Migration 221 follows the append-only v9 tables in 220 and
 widens conflict receipt bounds without changing retained receipts.
 

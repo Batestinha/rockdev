@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   MediaCleanupPurgeRequestSchema,
   RockdevProtectedPhotoMimeTypeSchema,
+  ROCKDEV_UPLOAD_CHUNK_BYTES,
 } from "@topomare/rockdev-contracts";
 import Fastify, {
   type FastifyInstance,
@@ -104,6 +105,7 @@ const AuthorizeCompositeReadRequestSchema = z
   });
 
 const UploadParametersSchema = z.object({ uploadId: UuidSchema }).strict();
+const ChunkParametersSchema=z.object({uploadId:UuidSchema,index:z.coerce.number().int().min(0).max(1023)}).strict();
 const ObjectParametersSchema = z.object({ sha256: Sha256Schema }).strict();
 const UploadCapabilityQuerySchema = z.object({ cap: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict();
 const ReadCapabilityQuerySchema = z
@@ -132,6 +134,7 @@ const uploadHeaderNames = [
   "x-topomare-upload-id",
 ];
 const JSON_BODY_LIMIT = 16_384;
+const chunkHeaderNames=[...uploadHeaderNames,"content-range","x-topomare-chunk-sha256"];
 
 function terminalRejectionError(receipt: RejectedUploadRecord): GatewayHttpError {
   return new GatewayHttpError(422, receipt.reason, {
@@ -427,6 +430,84 @@ export async function createMediaGatewayServer(
     });
     applyUploadCors(reply, config.rockdevOrigin);
     return reply.code(204).send();
+  });
+
+  const chunkAuthorization=async(request:FastifyRequest,uploadId:string)=>{
+    const {cap}=UploadCapabilityQuerySchema.parse(request.query);
+    requireRockdevOrigin(request,config.rockdevOrigin);
+    const record=await store.readAuthorization(uploadId);
+    if(!constantTimeTextEqual(cap,capabilityMac(config.capabilityHmacKey,UPLOAD_CAPABILITY_DOMAIN,record)))
+      throw new GatewayHttpError(403,"upload_capability_rejected");
+    if(new Date(record.expiresAt).getTime()<=now().getTime())throw new GatewayHttpError(410,"upload_capability_expired");
+    return record;
+  };
+  const chunkCors=(reply:FastifyReply)=>{
+    applyUploadCors(reply,config.rockdevOrigin);
+    reply.header("access-control-allow-methods","GET, PUT, OPTIONS");
+    reply.header("access-control-allow-headers",chunkHeaderNames.join(", "));
+  };
+  for(const path of ["/v1/uploads/:uploadId/chunks","/v1/uploads/:uploadId/chunks/:index"]){
+    server.options(path,async(request,reply)=>{
+      requireRockdevOrigin(request,config.rockdevOrigin);
+      const method=request.headers["access-control-request-method"];
+      const allowed=path.endsWith(":index")?"PUT":"GET";
+      const headers=String(request.headers["access-control-request-headers"]??"").split(",").map(value=>value.trim().toLowerCase()).filter(Boolean);
+      if(method!==allowed||headers.some(header=>!chunkHeaderNames.includes(header))||new Set(headers).size!==headers.length)
+        throw new GatewayHttpError(403,"cors_request_rejected");
+      chunkCors(reply);return reply.code(204).send();
+    });
+  }
+  server.get("/v1/uploads/:uploadId/chunks",async(request,reply)=>{
+    const {uploadId}=UploadParametersSchema.parse(request.params);
+    await chunkAuthorization(request,uploadId);
+    const status=await readCapacity.run(()=>store.withUploadLock(uploadId,async()=>
+      store.uploadChunkStatus(await chunkAuthorization(request,uploadId))));
+    chunkCors(reply);return status;
+  });
+  server.put("/v1/uploads/:uploadId/chunks/:index",{
+    bodyLimit:ROCKDEV_UPLOAD_CHUNK_BYTES,
+    onRequest:async(request)=>{
+      const {uploadId,index}=ChunkParametersSchema.parse(request.params);
+      const record=await chunkAuthorization(request,uploadId);
+      const start=index*ROCKDEV_UPLOAD_CHUNK_BYTES,length=Math.min(ROCKDEV_UPLOAD_CHUNK_BYTES,record.expectedByteSize-start);
+      if(length<=0||request.headers["content-range"]!==`bytes ${start}-${start+length-1}/${record.expectedByteSize}`||
+        request.headers["content-type"]!==record.expectedMimeType||request.headers["x-topomare-upload-id"]!==uploadId||
+        request.headers["x-topomare-content-sha256"]!==record.expectedSha256||
+        !Sha256Schema.safeParse(request.headers["x-topomare-chunk-sha256"]).success||
+        request.headers["content-length"]!==undefined&&Number(request.headers["content-length"])!==length)
+        throw new GatewayHttpError(422,"upload_headers_rejected");
+      uploadPermitReleases.set(request,uploadCapacity.acquire());
+    },
+  },async(request,reply)=>{
+    const {uploadId,index}=ChunkParametersSchema.parse(request.params);
+    if(!Buffer.isBuffer(request.body)||createHash("sha256").update(request.body).digest("hex")!==request.headers["x-topomare-chunk-sha256"])
+      throw new GatewayHttpError(422,"upload_bytes_rejected");
+    const body=request.body;
+    const status=await store.withUploadLock(uploadId,async()=>{
+      const record=await chunkAuthorization(request,uploadId);
+      if(await store.readFinalized(uploadId)||await store.readRejected(uploadId))throw new GatewayHttpError(409,"upload_terminal");
+      return store.putUploadChunkWhileLocked(record,index,body);
+    });
+    chunkCors(reply);return status;
+  });
+
+  server.post("/v1/uploads/:uploadId/status",serviceRouteOptions,async(request)=>{
+    const {uploadId}=UploadParametersSchema.parse(request.params);
+    z.object({schemaVersion:z.literal(1)}).strict().parse(request.body);
+    return readCapacity.run(()=>store.withUploadLock(uploadId,async()=>
+      store.uploadChunkStatus(await store.readAuthorization(uploadId))));
+  });
+  server.post("/v1/uploads/:uploadId/resume",serviceRouteOptions,async(request)=>{
+    const {uploadId}=UploadParametersSchema.parse(request.params);
+    const {sourceUploadId}=z.object({schemaVersion:z.literal(1),sourceUploadId:UuidSchema}).strict().parse(request.body);
+    if(sourceUploadId===uploadId)throw new GatewayHttpError(409,"upload_echo_mismatch");
+    const ids=[uploadId,sourceUploadId].sort();
+    return finalizeCapacity.run(()=>store.withUploadLock(ids[0]!,()=>store.withUploadLock(ids[1]!,async()=>{
+      const target=await store.readAuthorization(uploadId);
+      if(new Date(target.expiresAt).getTime()<=now().getTime())throw new GatewayHttpError(410,"upload_capability_expired");
+      if(await store.readFinalized(uploadId)||await store.readRejected(uploadId))throw new GatewayHttpError(409,"upload_terminal");
+      return store.copyUploadPartsWhileLocked(await store.readAuthorization(sourceUploadId),target);
+    })));
   });
 
   server.post("/v1/uploads/:uploadId/finalize", serviceRouteOptions, async (request, reply) => {

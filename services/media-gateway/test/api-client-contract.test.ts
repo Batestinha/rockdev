@@ -102,6 +102,7 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         expiresAt: "2026-08-17T18:10:00.000Z",
       });
       expect(new URL(authorization.uploadUrl).origin).toBe(publicOrigin);
+      expect(await client.uploadStatus({uploadId})).toMatchObject({uploadId,staged:false,received:[]});
       const uploadUrl = new URL(authorization.uploadUrl);
       const uploaded = await fetch(
         `${actualControlOrigin}${uploadUrl.pathname}${uploadUrl.search}`,
@@ -115,6 +116,13 @@ describe("Rockdev API client to protected-media gateway contract", () => {
         },
       );
       expect(uploaded.status).toBe(204);
+
+      const resumedUploadId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
+      await client.authorizeUpload({uploadId:resumedUploadId,stagedObjectKey:`staged/rockdev/${resumedUploadId}`,
+        expectedSha256:sha256,expectedByteSize:bytes.length,expectedMimeType:"image/png",expectedWidth:2,
+        expectedHeight:2,expiresAt:"2026-08-17T18:10:00.000Z"});
+      expect(await client.resumeUpload({uploadId:resumedUploadId,sourceUploadId:uploadId}))
+        .toMatchObject({uploadId:resumedUploadId,staged:true});
 
       const finalized = await client.finalizeUpload({ uploadId, stagedObjectKey });
       expect(finalized).toMatchObject({

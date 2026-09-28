@@ -6,6 +6,7 @@ import {
   Sha256Schema,
   UploadGatewayRejectionReceiptSchema,
   UuidSchema,
+  RockdevProtectedUploadStatusV1Schema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import {
@@ -210,6 +211,22 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
     };
   }
 
+  async uploadStatus(input:{uploadId:string}){
+    const uploadId=UuidSchema.parse(input.uploadId);
+    const status=RockdevProtectedUploadStatusV1Schema.parse(await this.request(
+      `/v1/uploads/${uploadId}/status`,{schemaVersion:1},262_144));
+    if(status.uploadId!==uploadId)throw new RockdevMediaGatewayError("media gateway upload status echo mismatch");
+    return status;
+  }
+
+  async resumeUpload(input:{uploadId:string;sourceUploadId:string}){
+    const uploadId=UuidSchema.parse(input.uploadId),sourceUploadId=UuidSchema.parse(input.sourceUploadId);
+    const status=RockdevProtectedUploadStatusV1Schema.parse(await this.request(
+      `/v1/uploads/${uploadId}/resume`,{schemaVersion:1,sourceUploadId},262_144));
+    if(status.uploadId!==uploadId)throw new RockdevMediaGatewayError("media gateway resumed-upload echo mismatch");
+    return status;
+  }
+
   async authorizeRead(input: Parameters<RockdevMediaGateway["authorizeRead"]>[0]) {
     const response = ReadAuthorizationResponseSchema.parse(
       await this.request(`/v1/photos/${encodeURIComponent(input.photoId)}/read-authorizations`, {
@@ -249,7 +266,17 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
     }
   }
 
-  private async request(path: string, body: unknown): Promise<unknown> {
+  private async boundedText(response:Response,maximumBytes:number){
+    const reader=response.body?.getReader();
+    if(!reader)throw new RockdevMediaGatewayError("media gateway response is empty");
+    const decoder=new TextDecoder();let text="",length=0;
+    try{for(;;){const chunk=await reader.read();if(chunk.done)break;
+      length+=chunk.value.length;if(length>maximumBytes){await reader.cancel();throw new RockdevMediaGatewayError("media gateway response size is invalid");}
+      text+=decoder.decode(chunk.value,{stream:true});
+    }return text+decoder.decode();}finally{reader.releaseLock();}
+  }
+
+  private async request(path: string, body: unknown,maximumResponseBytes=65_536): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetchImplementation(`${this.#origin}${path}`, {
@@ -272,7 +299,7 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
       const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
       if (contentType === "application/json" && response.status >= 400 && response.status < 500) {
         try {
-          const text = await response.text();
+          const text = await this.boundedText(response,65_536);
           if (text.length > 0 && text.length <= 65_536) {
             const rejection = DeterministicGatewayRejectionSchema.safeParse(JSON.parse(text));
             if (rejection.success) {
@@ -298,8 +325,8 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
     if (contentType !== "application/json") {
       throw new RockdevMediaGatewayError("media gateway returned a non-JSON response");
     }
-    const text = await response.text();
-    if (text.length === 0 || text.length > 65_536) {
+    const text = await this.boundedText(response,maximumResponseBytes);
+    if (text.length === 0) {
       throw new RockdevMediaGatewayError("media gateway response size is invalid");
     }
     try {

@@ -20,6 +20,7 @@ import {
   RockdevTopoStartRequestSchema,
   RockdevTopoStartResponseSchema,
   type UploadGatewayRejectionReceipt,
+  type RockdevProtectedUploadStatusV1,
   UuidSchema,
   type RockdevLineCreateRequest,
   type RockdevLineCreateResponse,
@@ -37,6 +38,8 @@ import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
 
 export interface RockdevMediaGateway {
+  uploadStatus?(input:{uploadId:string}):Promise<RockdevProtectedUploadStatusV1>;
+  resumeUpload?(input:{uploadId:string;sourceUploadId:string}):Promise<RockdevProtectedUploadStatusV1>;
   authorizeUpload(input: {
     uploadId: string;
     stagedObjectKey: string;

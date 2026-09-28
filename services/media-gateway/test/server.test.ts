@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { canonicalJson } from "@topomare/rockdev-contracts";
-import { access, mkdtemp, rm, unlink } from "node:fs/promises";
+import { access, mkdtemp, readdir,rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it,vi } from "vitest";
 import sharp from "sharp";
 import type { MediaGatewayConfig } from "../src/config.js";
 import { pixelDecoderSha256 } from "../src/decoder.js";
 import { CapacityGate, createMediaGatewayServer } from "../src/server.js";
+import {uploadProtectedPhotoParts} from "../../../apps/rockdev-web/src/protected-upload.js";
 
 it("queues protected reads while preserving a one-read capacity", async () => {
   const gate = new CapacityGate(1, "read_capacity_exhausted", 3);
@@ -38,7 +39,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true })));
 });
 
-async function fixture() {
+async function fixture(overrides:Partial<MediaGatewayConfig>={}) {
   const dataRoot = await mkdtemp(join(tmpdir(), "topomare-media-store-"));
   temporaryDirectories.push(dataRoot);
   const bytes = await sharp({
@@ -69,6 +70,7 @@ async function fixture() {
     maxConcurrentUploads: 4,
     maxConcurrentReads: 8,
     maxConcurrentSourceWrites: 2,
+    ...overrides,
   };
   const server = await createMediaGatewayServer({ config, now: () => now });
   return { server, config, bytes, sha256, dataRoot };
@@ -79,6 +81,104 @@ function bearerHeaders() {
 }
 
 describe("protected media gateway", () => {
+  it("carries retained parts from an expired authorization only through the private exact-file boundary",async()=>{
+    const {server:first,config,dataRoot}=await fixture({maxUploadBytes:2_000_000,maxPixels:600_000});
+    const bytes=Buffer.alloc(1_048_576+100,7),sha256=createHash("sha256").update(bytes).digest("hex");
+    const declaration={schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,expectedSha256:sha256,
+      expectedByteSize:bytes.length,expectedMimeType:"image/png",expectedWidth:2,expectedHeight:2,
+      expiresAt:"2026-08-17T18:10:00.000Z"};
+    const authorization=await first.inject({method:"POST",url:"/v1/upload-authorizations",headers:bearerHeaders(),payload:declaration});
+    const intent=authorization.json(),url=new URL(intent.uploadUrl),part=bytes.subarray(0,1_048_576);
+    expect((await first.inject({method:"PUT",url:`${url.pathname.replace(/content$/u,"chunks/0")}${url.search}`,
+      headers:{origin:config.rockdevOrigin,...intent.requiredHeaders,"content-range":`bytes 0-${part.length-1}/${bytes.length}`,
+        "x-topomare-chunk-sha256":createHash("sha256").update(part).digest("hex")},payload:part})).statusCode).toBe(200);
+    await first.close();
+    const restarted=await createMediaGatewayServer({config,now:()=>new Date("2026-08-17T18:11:00.000Z")});
+    try{
+      expect((await restarted.inject({method:"GET",url:`${url.pathname.replace(/content$/u,"chunks")}${url.search}`,
+        headers:{origin:config.rockdevOrigin}})).statusCode).toBe(410);
+      const nextId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d3a",otherId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d3b";
+      for(const [id,width] of [[nextId,2],[otherId,3]] as const)expect((await restarted.inject({method:"POST",
+        url:"/v1/upload-authorizations",headers:bearerHeaders(),payload:{...declaration,uploadId:id,
+          stagedObjectKey:`staged/rockdev/${id}`,expectedWidth:width,expiresAt:"2026-08-17T18:20:00.000Z"}})).statusCode).toBe(200);
+      const resume=(id:string)=>({method:"POST" as const,url:`/v1/uploads/${id}/resume`,headers:bearerHeaders(),
+        payload:{schemaVersion:1,sourceUploadId:uploadId}});
+      expect((await restarted.inject({...resume(nextId),headers:{origin:config.rockdevOrigin}})).statusCode).toBe(401);
+      expect((await restarted.inject(resume(otherId))).statusCode).toBe(409);
+      const resumed=await restarted.inject(resume(nextId));expect(resumed.statusCode).toBe(200);
+      expect(resumed.json()).toMatchObject({uploadId:nextId,staged:false,received:[{index:0,sha256:createHash("sha256").update(part).digest("hex")}]});
+      expect((await readdir(join(dataRoot,"upload-chunks"))).sort()).toEqual(
+        [uploadId,nextId].flatMap(id=>[`${id}.0.bin`,`${id}.0.json`]).sort());
+    }finally{await restarted.close();}
+  });
+  it("lets the browser transfer resume after a received part loses its acknowledgement",async()=>{
+    const {server,config}=await fixture({maxUploadBytes:2_000_000,maxPixels:600_000});
+    const bytes=await sharp({create:{width:1024,height:512,channels:3,background:{r:150,g:20,b:60}}})
+      .png({compressionLevel:0}).toBuffer(),sha256=createHash("sha256").update(bytes).digest("hex");
+    const authorized=await server.inject({method:"POST",url:"/v1/upload-authorizations",headers:bearerHeaders(),
+      payload:{schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,expectedSha256:sha256,
+        expectedByteSize:bytes.length,expectedMimeType:"image/png",expectedWidth:1024,expectedHeight:512,
+        expiresAt:"2026-08-17T18:10:00.000Z"}});
+    const {schemaVersion:_version,...intent}=authorized.json();
+    const indices:number[]=[];let acknowledgementLost=false;
+    const fetchSpy=vi.spyOn(globalThis,"fetch").mockImplementation(async(input,init)=>{
+      const url=new URL(input.toString());expect(url.origin).toBe(config.publicOrigin);
+      expect(init?.credentials).toBe("omit");expect(init?.referrerPolicy).toBe("no-referrer");
+      const response=await server.inject({method:(init?.method??"GET") as "GET"|"PUT",url:url.pathname+url.search,
+        headers:{origin:config.rockdevOrigin,...init?.headers},
+        ...(init?.body?{payload:Buffer.from(init.body as Uint8Array)}:{})});
+      if(init?.method==="PUT"){
+        indices.push(Number(url.pathname.split("/").at(-1)));
+        if(!acknowledgementLost){acknowledgementLost=true;throw new Error("Acknowledgement lost after the durable write");}
+      }
+      return new Response(response.body,{status:response.statusCode});
+    });
+    try{
+      await expect(uploadProtectedPhotoParts(intent,bytes)).rejects.toThrow("Acknowledgement lost");
+      const progress:Array<[number,number]>=[];
+      await uploadProtectedPhotoParts(intent,bytes,{onProgress:(received,total)=>progress.push([received,total])});
+      expect(indices).toEqual([0,1]);expect(progress[0]).toEqual([1_048_576,bytes.length]);
+      expect(progress.at(-1)).toEqual([bytes.length,bytes.length]);
+    }finally{fetchSpy.mockRestore();await server.close();}
+  });
+  it("resumes exact chunks after restart and lost acknowledgements before verifying the image",async()=>{
+    const {server:first,config,dataRoot}=await fixture({maxUploadBytes:2_000_000,maxPixels:600_000});
+    const bytes=await sharp({create:{width:1024,height:512,channels:3,background:{r:150,g:20,b:60}}})
+      .png({compressionLevel:0}).toBuffer();
+    const sha256=createHash("sha256").update(bytes).digest("hex"),chunkSize=1_048_576;
+    expect(bytes.length).toBeGreaterThan(chunkSize);
+    const authorization=await first.inject({method:"POST",url:"/v1/upload-authorizations",headers:bearerHeaders(),
+      payload:{schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,expectedSha256:sha256,
+        expectedByteSize:bytes.length,expectedMimeType:"image/png",expectedWidth:1024,expectedHeight:512,
+        expiresAt:"2026-08-17T18:10:00.000Z"}});
+    expect(authorization.statusCode).toBe(200);
+    const authorized=authorization.json<{uploadUrl:string;requiredHeaders:Record<string,string>}>();
+    const url=new URL(authorized.uploadUrl),statusUrl=`${url.pathname.replace(/content$/u,"chunks")}${url.search}`;
+    const request=(index:number,body=bytes.subarray(index*chunkSize,Math.min((index+1)*chunkSize,bytes.length)))=>({
+      method:"PUT" as const,url:`${url.pathname.replace(/content$/u,`chunks/${index}`)}${url.search}`,
+      headers:{origin:config.rockdevOrigin,...authorized.requiredHeaders,
+        "content-range":`bytes ${index*chunkSize}-${index*chunkSize+body.length-1}/${bytes.length}`,
+        "x-topomare-chunk-sha256":createHash("sha256").update(body).digest("hex")},payload:body});
+    expect((await first.inject(request(1))).json()).toMatchObject({staged:false,received:[{index:1}]});
+    await first.close();
+    const resumed=await createMediaGatewayServer({config,now:()=>now});
+    try{
+      const before=await resumed.inject({method:"GET",url:statusUrl,headers:{origin:config.rockdevOrigin}});
+      expect(before.statusCode).toBe(200);expect(before.json()).toMatchObject({staged:false,received:[{index:1}]});
+      expect((await resumed.inject({...request(0),headers:{...request(0).headers,"content-range":"bytes 1-2/3"}})).statusCode).toBe(422);
+      expect((await resumed.inject({...request(0),headers:{...request(0).headers,"x-topomare-chunk-sha256":"a".repeat(64)}})).statusCode).toBe(422);
+      const duplicate=await Promise.all([resumed.inject(request(0)),resumed.inject(request(0))]);
+      expect(duplicate.map(result=>result.statusCode)).toEqual([200,200]);
+      expect(duplicate[1]!.json()).toMatchObject({staged:true,received:[{index:0},{index:1}]});
+      expect((await resumed.inject(request(0,Buffer.alloc(chunkSize)))).statusCode).toBe(409);
+      const rejectedCap=await resumed.inject({method:"GET",url:statusUrl.replace(/cap=[^&]+/u,`cap=${"a".repeat(43)}`),headers:{origin:config.rockdevOrigin}});
+      expect(rejectedCap.statusCode).toBe(403);
+      const finalized=await resumed.inject({method:"POST",url:`/v1/uploads/${uploadId}/finalize`,headers:bearerHeaders(),
+        payload:{schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`}});
+      expect(finalized.statusCode).toBe(200);expect(finalized.json()).toMatchObject({sha256,width:1024,height:512});
+      expect(await readdir(join(dataRoot,"upload-chunks"))).toEqual([]);
+    }finally{await resumed.close();}
+  });
   it("authorizes, stores, verifies, promotes, replays, and reads exact image bytes", async () => {
     const { server, bytes, sha256 } = await fixture();
     const expiresAt = "2026-08-17T18:10:00.000Z";

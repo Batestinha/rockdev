@@ -12,6 +12,8 @@ import {
 import { dirname, join } from "node:path";
 import {
   canonicalJson,
+  ROCKDEV_UPLOAD_CHUNK_BYTES,ROCKDEV_PROTECTED_UPLOAD_CONTRACT,
+  RockdevProtectedUploadStatusV1Schema,type RockdevProtectedUploadStatusV1,
   MediaCleanupGatewayReceiptSchema,
   MediaCleanupPurgeRequestSchema,
   MerginProtectedPromotionOutcomeV1Schema,
@@ -29,6 +31,8 @@ const UuidSchema = z.string().uuid();
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const IsoDateTimeSchema = z.string().datetime({ offset: true });
 const ObjectKeySchema = z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u);
+const ChunkRecordSchema=z.object({schemaVersion:z.literal(1),index:z.number().int().min(0).max(1023),
+  byteSize:z.number().int().positive().max(ROCKDEV_UPLOAD_CHUNK_BYTES),sha256:Sha256Schema}).strict();
 
 export const UploadAuthorizationRecordSchema = z
   .object({
@@ -181,6 +185,7 @@ export class MediaStoreError extends Error {
 export class MediaStore {
   readonly #authorizations: string;
   readonly #staged: string;
+  readonly #chunks: string;
   readonly #objectsRoot: string;
   readonly #objects: string;
   readonly #objectMetadataRoot: string;
@@ -202,6 +207,7 @@ export class MediaStore {
   ) {
     this.#authorizations = join(root, "authorizations");
     this.#staged = join(root, "staged");
+    this.#chunks = join(root,"upload-chunks");
     this.#objectsRoot = join(root, "objects");
     this.#objects = join(this.#objectsRoot, "sha256");
     this.#objectMetadataRoot = join(root, "object-metadata");
@@ -220,6 +226,7 @@ export class MediaStore {
     for (const path of [
       this.#authorizations,
       this.#staged,
+      this.#chunks,
       this.#objectsRoot,
       this.#objects,
       this.#objectMetadataRoot,
@@ -243,6 +250,7 @@ export class MediaStore {
     for (const path of [
       this.#authorizations,
       this.#staged,
+      this.#chunks,
       this.#objectsRoot,
       this.#objects,
       this.#objectMetadataRoot,
@@ -422,6 +430,101 @@ export class MediaStore {
 
   async readStaged(uploadIdInput: string): Promise<Buffer> {
     return this.readFile(this.stagedPath(UuidSchema.parse(uploadIdInput)), this.maximumObjectBytes);
+  }
+
+  private chunkPath(uploadId:string,index:number){return join(this.#chunks,`${uploadId}.${index}.bin`);}
+  private chunkRecordPath(uploadId:string,index:number){return join(this.#chunks,`${uploadId}.${index}.json`);}
+
+  private async putChunkFile(uploadId:string,index:number,bytes:Buffer){
+    const record=ChunkRecordSchema.parse({schemaVersion:1,index,byteSize:bytes.length,
+      sha256:createHash("sha256").update(bytes).digest("hex")});
+    const metadata=this.jsonBytes(record),recordPath=this.chunkRecordPath(uploadId,index);
+    // Persist the claimed digest first. A crash before the byte file leaves a
+    // missing part that can be retried, never a part with an invented checksum.
+    if(!await this.writeAtomicExclusive(recordPath,metadata))await this.assertExactFile(recordPath,metadata,1024);
+    const path=this.chunkPath(uploadId,index);
+    if(!await this.writeAtomicExclusive(path,bytes))await this.assertExactFile(path,bytes,ROCKDEV_UPLOAD_CHUNK_BYTES);
+  }
+
+  private async uploadChunks(uploadIdInput:string,totalBytes:number,includeBytes=false){
+    const uploadId=UuidSchema.parse(uploadIdInput);
+    if(!Number.isSafeInteger(totalBytes)||totalBytes<=0||totalBytes>this.maximumObjectBytes||totalBytes>1_073_741_824)
+      throw new MediaStoreError("conflict");
+    const chunks:Array<{index:number;byteSize:number;sha256:string;bytes?:Buffer}>=[];
+    for(let index=0;index<Math.ceil(totalBytes/ROCKDEV_UPLOAD_CHUNK_BYTES);index++){
+      const bytes=await this.readOptionalFile(this.chunkPath(uploadId,index),ROCKDEV_UPLOAD_CHUNK_BYTES);
+      if(!bytes)continue;
+      const record=ChunkRecordSchema.parse(await this.readJson(this.chunkRecordPath(uploadId,index),1024));
+      if(bytes.length!==Math.min(ROCKDEV_UPLOAD_CHUNK_BYTES,totalBytes-index*ROCKDEV_UPLOAD_CHUNK_BYTES))
+        throw new MediaStoreError("corrupt");
+      const sha256=createHash("sha256").update(bytes).digest("hex");
+      if(record.index!==index||record.byteSize!==bytes.length||record.sha256!==sha256)throw new MediaStoreError("corrupt");
+      chunks.push({index,byteSize:bytes.length,sha256,
+        ...(includeBytes?{bytes}:{})});
+    }
+    return chunks;
+  }
+
+  async uploadChunkStatus(record:UploadAuthorizationRecord):Promise<RockdevProtectedUploadStatusV1>{
+    const chunks=await this.uploadChunks(record.uploadId,record.expectedByteSize);
+    const staged=await this.readOptionalStaged(record.uploadId);
+    if(staged&&(staged.length!==record.expectedByteSize||
+      createHash("sha256").update(staged).digest("hex")!==record.expectedSha256))throw new MediaStoreError("corrupt");
+    return RockdevProtectedUploadStatusV1Schema.parse({schemaVersion:1,contract:ROCKDEV_PROTECTED_UPLOAD_CONTRACT,
+      uploadId:record.uploadId,chunkByteSize:ROCKDEV_UPLOAD_CHUNK_BYTES,totalByteSize:record.expectedByteSize,
+      staged:Boolean(staged),received:chunks.map(({bytes:_bytes,...chunk})=>chunk)});
+  }
+
+  /** Called under the existing upload lock. Files are exclusive, fsynced and
+   * immutable, so duplicate tabs and a lost acknowledgement can replay a part. */
+  async putUploadChunkWhileLocked(record:UploadAuthorizationRecord,index:number,bytes:Buffer){
+    if(!Number.isSafeInteger(index)||index<0||index>=Math.ceil(record.expectedByteSize/ROCKDEV_UPLOAD_CHUNK_BYTES)||
+      bytes.length!==Math.min(ROCKDEV_UPLOAD_CHUNK_BYTES,record.expectedByteSize-index*ROCKDEV_UPLOAD_CHUNK_BYTES)||
+      record.expectedByteSize>this.maximumObjectBytes)throw new MediaStoreError("conflict");
+    await this.putChunkFile(UuidSchema.parse(record.uploadId),index,bytes);
+    const chunks=await this.uploadChunks(record.uploadId,record.expectedByteSize,true);
+    if(chunks.length===Math.ceil(record.expectedByteSize/ROCKDEV_UPLOAD_CHUNK_BYTES)){
+      const assembled=Buffer.concat(chunks.map(chunk=>chunk.bytes!));
+      if(createHash("sha256").update(assembled).digest("hex")!==record.expectedSha256)
+        throw new MediaStoreError("conflict");
+      await this.putStaged(record.uploadId,assembled);
+    }
+    return this.uploadChunkStatus(record);
+  }
+
+  async copyUploadPartsWhileLocked(source:UploadAuthorizationRecord,target:UploadAuthorizationRecord){
+    if(source.uploadId===target.uploadId||source.expectedSha256!==target.expectedSha256||
+      source.expectedByteSize!==target.expectedByteSize||source.expectedMimeType!==target.expectedMimeType||
+      source.expectedWidth!==target.expectedWidth||source.expectedHeight!==target.expectedHeight)
+      throw new MediaStoreError("conflict");
+    const staged=await this.readOptionalStaged(source.uploadId);
+    if(staged){
+      if(staged.length!==source.expectedByteSize||createHash("sha256").update(staged).digest("hex")!==source.expectedSha256)
+        throw new MediaStoreError("corrupt");
+      await this.putStaged(target.uploadId,staged);
+    }
+    const chunks=await this.uploadChunks(source.uploadId,source.expectedByteSize,true);
+    for(const chunk of chunks){
+      await this.putChunkFile(UuidSchema.parse(target.uploadId),chunk.index,chunk.bytes!);
+    }
+    // A process may have stopped after its final part reached disk and before
+    // staging the file. Complete the same checkpoint under the new authorization.
+    if(chunks.length===Math.ceil(target.expectedByteSize/ROCKDEV_UPLOAD_CHUNK_BYTES)){
+      const last=chunks.at(-1)!;return this.putUploadChunkWhileLocked(target,last.index,last.bytes!);
+    }
+    return this.uploadChunkStatus(target);
+  }
+
+  private async removeUploadChunks(uploadId:string,totalBytes:number){
+    await this.uploadChunks(uploadId,totalBytes);
+    for(let index=0;index<Math.ceil(totalBytes/ROCKDEV_UPLOAD_CHUNK_BYTES);index++){
+      const metadata=await this.readOptionalFile(this.chunkRecordPath(uploadId,index),1024);
+      if(metadata){const record=ChunkRecordSchema.parse(JSON.parse(metadata.toString("utf8")));
+        if(record.index!==index||record.byteSize!==Math.min(ROCKDEV_UPLOAD_CHUNK_BYTES,totalBytes-index*ROCKDEV_UPLOAD_CHUNK_BYTES))
+          throw new MediaStoreError("corrupt");}
+      await this.removeFileAndSync(this.chunkPath(uploadId,index));
+      await this.removeFileAndSync(this.chunkRecordPath(uploadId,index));
+    }
   }
 
   async promote(
@@ -764,7 +867,7 @@ export class MediaStore {
         }
         disposition = "PRESENT";
       } else if (request.target.terminalState === "EXPIRED") {
-        disposition = "ABSENT";
+        disposition = (await this.uploadChunks(request.target.uploadId,request.target.byteSize)).length?"PRESENT":"ABSENT";
       } else {
         throw new MediaStoreError("corrupt");
       }
@@ -845,6 +948,7 @@ export class MediaStore {
       this.assertStagedTargetMatchesAuthorization(request.target, authorization);
       await this.removeFileAndSync(this.authorizationPath(request.target.uploadId));
     }
+    await this.removeUploadChunks(request.target.uploadId,request.target.byteSize);
   }
 
   private assertObjectTargetMatchesMetadata(
@@ -1061,6 +1165,8 @@ export class MediaStore {
   }
 
   private async cleanupTerminalUpload(uploadId: string): Promise<void> {
+    const finalized=await this.readFinalized(uploadId);
+    if(finalized)await this.removeUploadChunks(uploadId,finalized.object.byteSize);
     let stagedRemoved = false;
     try {
       await unlink(this.stagedPath(uploadId));
@@ -1245,6 +1351,7 @@ export class MediaStore {
     for (const path of [
       this.#authorizations,
       this.#staged,
+      this.#chunks,
       this.#finalized,
       this.#rejected,
       this.#cleanupPreparations,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir,rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -208,6 +208,38 @@ afterEach(async () => {
 });
 
 describe("protected media store", () => {
+  it("retains partial chunks across restart and removes them only through expired-upload retention",async()=>{
+    const root=await mkdtemp(join(tmpdir(),"rockdev-partial-chunk-retention-"));temporaryDirectories.push(root);
+    const bytes=Buffer.alloc(1_048_576+100,7),uploadId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
+    const authorization:UploadAuthorizationRecord={schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,
+      expectedSha256:createHash("sha256").update(bytes).digest("hex"),expectedByteSize:bytes.length,
+      expectedMimeType:"image/png",expectedWidth:2,expectedHeight:2,expiresAt:"2026-08-17T19:00:00.000Z"};
+    const store=new MediaStore(root,2_000_000);await store.initialize();await store.saveAuthorization(authorization);
+    await store.withUploadLock(uploadId,()=>store.putUploadChunkWhileLocked(authorization,0,bytes.subarray(0,1_048_576)));
+    const restarted=new MediaStore(root,2_000_000);await restarted.initialize();
+    expect(await restarted.uploadChunkStatus(authorization)).toMatchObject({staged:false,received:[{index:0}]});
+    const request=expiredStagedCleanupRequest(authorization,"018fd3dd-7f55-7c33-b2c7-66c6f7f14d30");
+    const receipt=await restarted.purgeCleanupTarget(request,()=>new Date("2026-08-17T20:00:00.000Z"));
+    expect(receipt.outcome).toBe("DELETED");expect(await readdir(join(root,"upload-chunks"))).toEqual([]);
+    expect(await restarted.purgeCleanupTarget(request,()=>new Date("2026-08-17T20:00:01.000Z"))).toEqual(receipt);
+  });
+  it("detects changed part bytes after restart before reporting or reusing them",async()=>{
+    const root=await mkdtemp(join(tmpdir(),"rockdev-chunk-corruption-"));temporaryDirectories.push(root);
+    const bytes=Buffer.alloc(1_048_576+100,7),uploadId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
+    const source:UploadAuthorizationRecord={schemaVersion:1,uploadId,stagedObjectKey:`staged/rockdev/${uploadId}`,
+      expectedSha256:createHash("sha256").update(bytes).digest("hex"),expectedByteSize:bytes.length,
+      expectedMimeType:"image/png",expectedWidth:2,expectedHeight:2,expiresAt:"2026-08-17T19:00:00.000Z"};
+    const store=new MediaStore(root,2_000_000);await store.initialize();await store.saveAuthorization(source);
+    await store.withUploadLock(uploadId,()=>store.putUploadChunkWhileLocked(source,0,bytes.subarray(0,1_048_576)));
+    await writeFile(join(root,"upload-chunks",`${uploadId}.0.bin`),Buffer.alloc(1_048_576,8),{mode:0o600});
+    const restarted=new MediaStore(root,2_000_000);await restarted.initialize();
+    await expect(restarted.uploadChunkStatus(source)).rejects.toMatchObject({code:"corrupt"});
+    const target={...source,uploadId:"018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b",
+      stagedObjectKey:"staged/rockdev/018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b"};
+    await restarted.saveAuthorization(target);
+    await expect(restarted.copyUploadPartsWhileLocked(source,target)).rejects.toMatchObject({code:"corrupt"});
+    expect(await restarted.uploadChunkStatus(target)).toMatchObject({staged:false,received:[]});
+  });
   it("checks metadata for authorization and verifies bytes when served", async () => {
     const root = await mkdtemp(join(tmpdir(), "topomare-media-root-"));
     temporaryDirectories.push(root);
