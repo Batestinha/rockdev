@@ -8,7 +8,7 @@ import { canonicalJson, offlineGeologyAssets, OfflineGeologyRegionSchema, Offlin
 import sharp from 'sharp';
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import { buildPortableV5, verifyPortableV5 } from "./portable-v5.js";
+import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "./portable-v5.js";
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
   snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated test",territories:["MAINLAND","MADEIRA","AZORES"]});
@@ -154,4 +154,20 @@ describe("selected national portable maps",()=>{
     }finally{await rm(root,{recursive:true,force:true});}
   });
 
+});
+
+
+describe("paced immutable archive verification",()=>{
+  it("checks the same complete SHA while pacing reads and detects changed bytes",async()=>{
+    const root=await mkdtemp(join(tmpdir(),"rockdev-paced-archive-")),path=join(root,"source.pmtiles");
+    try{
+      const bytes=Buffer.alloc(128*1024,91);await writeFile(path,bytes);
+      const expected=createHash("sha256").update(bytes).digest("hex"),start=performance.now();
+      expect(await digestNationalPackFile(path,undefined,256*1024)).toEqual({sha256:expected,byteSize:bytes.length});
+      expect(performance.now()-start).toBeGreaterThanOrEqual(400);
+      bytes[bytes.length-1]=92;await writeFile(path,bytes);
+      expect((await digestNationalPackFile(path)).sha256).not.toBe(expected);
+      await expect(digestNationalPackFile(path,undefined,0)).rejects.toThrow("rate must be positive");
+    }finally{await rm(root,{recursive:true,force:true});}
+  });
 });

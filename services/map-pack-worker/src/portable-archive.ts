@@ -1,5 +1,6 @@
 import { type Hash } from "node:crypto";
 import { constants } from "node:fs";
+import {setTimeout as pause} from "node:timers/promises";
 import { open, type FileHandle } from "node:fs/promises";
 
 const BLOCK_BYTES = 512;
@@ -143,7 +144,11 @@ export async function hashRange(
   size: number,
   digest: Hash,
   secondDigest?: Hash,
+  maximumReadBytesPerSecond?: number,
 ): Promise<void> {
+  if(maximumReadBytesPerSecond!==undefined&&(!Number.isFinite(maximumReadBytesPerSecond)||maximumReadBytesPerSecond<=0))
+    throw new Error("Archive read rate must be positive");
+  const started=performance.now();
   const buffer = Buffer.alloc(Math.min(COPY_BYTES, Math.max(1, size)));
   let offset = 0;
   while (offset < size) {
@@ -154,6 +159,10 @@ export async function hashRange(
     digest.update(chunk);
     secondDigest?.update(chunk);
     offset += result.bytesRead;
+    if(maximumReadBytesPerSecond!==undefined){
+      const wait=offset/maximumReadBytesPerSecond*1000-(performance.now()-started);
+      if(wait>0)await pause(wait);
+    }
   }
 }
 

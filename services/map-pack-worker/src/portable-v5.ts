@@ -6,11 +6,14 @@ import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
 const MAX_BYTES=17_179_869_184, MAX_MANIFEST=8*1024**2;
-export async function digestNationalPackFile(path:string,maximum=8_589_934_592):Promise<{sha256:string;byteSize:number}> {
+export async function digestNationalPackFile(path:string,maximum=8_589_934_592,maximumReadBytesPerSecond?:number):Promise<{sha256:string;byteSize:number}> {
   const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
   try {
     const stat=await h.stat();if(!stat.isFile()||stat.size<1||stat.size>maximum)throw new Error("Map file is outside its size bound");
-    const digest=createHash("sha256");await hashRange(h,0,stat.size,digest);
+    const digest=createHash("sha256");await hashRange(h,0,stat.size,digest,undefined,maximumReadBytesPerSecond);
+    const after=await h.stat();
+    if(after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ctimeMs!==stat.ctimeMs)
+      throw new Error("Map file changed while its digest was verified");
     return {sha256:digest.digest("hex"),byteSize:stat.size};
   } finally {await h.close();}
 }
