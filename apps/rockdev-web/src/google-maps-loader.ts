@@ -3,6 +3,7 @@
 // https://developers.google.com/maps/documentation/javascript/reference/3d-map
 export interface GoogleMapElement extends HTMLElement {
   center: { lat: number; lng: number; altitude?: number };
+  cameraPosition?: { lat: number; lng: number; altitude: number };
   range: number;
   heading: number;
   tilt: number;

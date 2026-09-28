@@ -30,7 +30,12 @@ type Props = ComponentProps<typeof PlaceMap> & {
   onLoading: (loading: boolean) => void;
   onFailure: (message: string) => void;
 };
-const cameraEvents = ["gmp-centerchange", "gmp-rangechange", "gmp-headingchange", "gmp-tiltchange", "gmp-steadychange"];
+const cameraEvents = ["gmp-camerapositionchange", "gmp-centerchange", "gmp-rangechange", "gmp-headingchange", "gmp-tiltchange", "gmp-steadychange"];
+type GoogleViewState={lat:number;lng:number;altitude:number;heading:number;tilt:number;width:number;height:number};
+const sameGoogleView=(a:GoogleViewState,b:GoogleViewState)=>
+  Math.abs(a.lat-b.lat)<1e-8&&Math.abs(a.lng-b.lng)<1e-8&&Math.abs(a.altitude-b.altitude)<.001&&
+  Math.abs(((a.heading-b.heading+540)%360)-180)<.001&&Math.abs(a.tilt-b.tilt)<.001&&
+  a.width===b.width&&a.height===b.height;
 type GoogleMarkerItem = {
   id:string;coordinate:[number,number];selected:boolean;title:string;icon:string;image:()=>ImageData;size:number;
   collisionBehavior:"REQUIRED_AND_HIDES_OPTIONAL"|"OPTIONAL_AND_HIDES_LOWER_PRIORITY";
@@ -46,6 +51,7 @@ export function GooglePlaceMap(props: Props) {
   const session = useRef<GoogleMapSession | undefined>(undefined);
   const camera = useRef<MapCamera>(DEFAULT_MAP_CAMERA);
   const [revision, setRevision] = useState(0);
+  const [sceneReady,setSceneReady]=useState(false);
   const [zoom, setZoom] = useState(11);
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
   const [osmMessage,setOsmMessage]=useState<string>();
@@ -61,6 +67,9 @@ export function GooglePlaceMap(props: Props) {
   const handedOff = useRef<number | undefined>(undefined);
   const lastMapReveal = useRef(0);
   const lastLocate = useRef<number | undefined>(undefined);
+  const sceneIsSteady=useRef(false);
+  const pendingGroundTarget=useRef<MapCamera|undefined>(undefined);
+  const cameraFrame=useRef<number|undefined>(undefined);
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
@@ -78,7 +87,31 @@ export function GooglePlaceMap(props: Props) {
   function moveCamera(next: MapCamera) {
     const instance = map.current;
     if (!instance) return;
+    cancelGroundTarget();
     camera.current = next;
+    pendingGroundTarget.current=next;
+    // The quarterly SDK can ignore a relative-ground flight to terrain that
+    // has not rendered yet. Move to the requested view first, then resolve its
+    // ground altitude when that scene is ready.
+    instance.center={lng:next.center[0],lat:next.center[1]};
+    instance.heading=next.bearing;
+    instance.range=googleRange(next,container.current?.clientHeight||700);
+    cameraFrame.current=requestAnimationFrame(()=>{
+      cameraFrame.current=undefined;
+      finishGroundTarget();
+    });
+  }
+
+  function cancelGroundTarget(){
+    if(cameraFrame.current!==undefined)cancelAnimationFrame(cameraFrame.current);
+    cameraFrame.current=undefined;
+    pendingGroundTarget.current=undefined;
+  }
+
+  function finishGroundTarget(){
+    const instance=map.current,next=pendingGroundTarget.current;
+    if(!instance||!next||!sceneIsSteady.current||!latest.current.active)return;
+    pendingGroundTarget.current=undefined;
     // Camera animations support RELATIVE_TO_GROUND, unlike marker clamping.
     // Zero relative altitude keeps the target on the terrain in mountain areas.
     instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1], altitude: 0 },
@@ -89,6 +122,7 @@ export function GooglePlaceMap(props: Props) {
   function changeZoom(delta: number) {
     const instance = map.current;
     if (!instance) return;
+    cancelGroundTarget();
     const next = { ...camera.current, zoom: Math.max(0, Math.min(22, camera.current.zoom + delta)) };
     camera.current = next;
     // Preserve the SDK's terrain-resolved target, including its altitude.
@@ -111,6 +145,10 @@ export function GooglePlaceMap(props: Props) {
 
   useEffect(() => {
     if (!props.apiKey) return;
+    setSceneReady(false);
+    sceneIsSteady.current=false;
+    let lastView:GoogleViewState|undefined;
+    let lastSdkTarget:[number,number]|undefined;
     let reportTimer: ReturnType<typeof setTimeout> | undefined;
     let observer: ResizeObserver | undefined;
     const report = () => {
@@ -118,7 +156,23 @@ export function GooglePlaceMap(props: Props) {
       if (!instance || !element || !latest.current.active || !element.clientHeight) return;
       const { lat, lng } = instance.center;
       if (![lat, lng, instance.range, instance.heading, instance.tilt].every(Number.isFinite)) return;
-      camera.current = { center: [lng, lat], zoom: googleZoom(lat, instance.range, element.clientHeight), bearing: instance.heading };
+      const targetUnchanged=lastSdkTarget&&Math.abs(lastSdkTarget[0]-lng)<1e-8&&Math.abs(lastSdkTarget[1]-lat)<1e-8;
+      lastSdkTarget=[lng,lat];
+      const eye=instance.cameraPosition;
+      if(eye&&[eye.lat,eye.lng,eye.altitude].every(Number.isFinite)){
+        const view={lat:eye.lat,lng:eye.lng,altitude:eye.altitude,heading:instance.heading,tilt:instance.tilt,
+          width:element.clientWidth,height:element.clientHeight};
+        // Google can resolve a different ground target on a pointer action
+        // while the actual camera stays fixed. Keep the logical map location
+        // and grouping zoom for that unchanged view. Tolerances cover only
+        // millimetres and subpixel SDK rounding.
+        if(lastView&&sameGoogleView(lastView,view))return;
+        lastView=view;
+      }
+      // Zooming around an unchanged SDK target retains the logical location,
+      // including after an internal terrain adjustment during inspection.
+      const center: [number,number]=targetUnchanged?camera.current.center:[lng,lat];
+      camera.current = { center, zoom: googleZoom(center[1], instance.range, element.clientHeight), bearing: instance.heading };
       latest.current.onCameraChange(camera.current);
       const viewport=googleViewport(camera.current, instance.range, instance.tilt, element.clientWidth, element.clientHeight);
       latest.current.onViewportChange?.(viewport);setOsmViewport(viewport);
@@ -128,11 +182,18 @@ export function GooglePlaceMap(props: Props) {
       latest.current.onMapContextMenu?.(undefined);
       clearTimeout(reportTimer); reportTimer = setTimeout(report, 180);
     };
+    const initialSceneReady=(event:Event)=>{
+      sceneIsSteady.current=(event as Event & {isSteady?:boolean}).isSteady===true;
+      if(sceneIsSteady.current){setSceneReady(true);finishGroundTarget();}
+    };
     const retained = new GoogleMapSession({
       load: () => loadGoogleMaps3D(props.apiKey!),
       authorize: reserveGoogle3DLoad,
       create: sdk => {
         const next = latest.current.cameraRequest;
+        camera.current=next;
+        handedOff.current=next.revision;
+        setZoom(next.zoom);
         return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },
           range: googleRange(next, container.current?.clientHeight || 700), heading: next.bearing,
           tilt: GOOGLE_INITIAL_TILT, maxTilt: 65, fov: GOOGLE_FOV,
@@ -144,6 +205,8 @@ export function GooglePlaceMap(props: Props) {
         map.current = instance; library.current = sdk;
         instance.style.width = "100%"; instance.style.height = "100%";
         for (const event of cameraEvents) instance.addEventListener(event, scheduleReport);
+        instance.addEventListener('gmp-steadychange',initialSceneReady);
+        instance.addEventListener('pointerdown',cancelGroundTarget);
         // Google POI labels are for orientation. No Places requests are needed.
         instance.addEventListener("gmp-click", event => {
           event.preventDefault(); latest.current.onMapContextMenu?.(undefined);
@@ -161,8 +224,11 @@ export function GooglePlaceMap(props: Props) {
     retained.setActive(latest.current.active);
     return () => {
       clearTimeout(reportTimer); observer?.disconnect();
+      cancelGroundTarget();
       window.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
+      map.current?.removeEventListener('gmp-steadychange',initialSceneReady);
+      map.current?.removeEventListener('pointerdown',cancelGroundTarget);
       markers.current.clear(); icons.current.clear();
       for (const value of osmElements.current.values()) value.element.remove();
       osmElements.current.clear();
@@ -174,7 +240,10 @@ export function GooglePlaceMap(props: Props) {
     };
   }, [props.apiKey]);
 
-  useEffect(() => { session.current?.setActive(props.active); }, [props.active]);
+  useEffect(() => {
+    if(!props.active)cancelGroundTarget();
+    session.current?.setActive(props.active);
+  }, [props.active]);
   useEffect(()=>{setCandidateChoices(undefined);},[props.detectorCandidates,props.showDetectorCandidates,props.active]);
   const osmIds=(props.overlaySourceIds??[]).join(',');
   useEffect(()=>{
@@ -182,7 +251,7 @@ export function GooglePlaceMap(props: Props) {
     const clear=()=>{for(const value of osmElements.current.values())value.element.remove();osmElements.current.clear();};
     setOsmMessage(undefined);
     if(!props.active){clear();return ()=>c.abort();}
-    if(!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
+    if(!sceneReady||!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
     void loadOsmFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],props.poisEnabled!==false,c.signal).then(result=>{
       if(c.signal.aborted)return;
       let poiCount=0;const keep=new Set<string>();
@@ -212,7 +281,7 @@ export function GooglePlaceMap(props: Props) {
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
     }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
     return ()=>c.abort();
-  },[props.active,props.mapCatalog,osmIds,props.poisEnabled,osmViewport,revision]);
+  },[props.active,props.mapCatalog,osmIds,props.poisEnabled,osmViewport,revision,sceneReady]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;

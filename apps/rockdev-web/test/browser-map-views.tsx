@@ -18,15 +18,17 @@ const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
 class FakeMap extends HTMLElement {
   center: any; private distance = 1000; tilt = 55; heading = 0; mode = "HYBRID";
+  cameraPosition?: {lat:number;lng:number;altitude:number};
   get range() { return this.distance; }
   set range(value: number) { this.distance = value; if (this.isConnected) this.changed(); }
   constructor(options: any) { super(); Object.assign(this, options); fixture.creations++; fixture.maps.push(this); }
+  connectedCallback() { this.changed(); }
   flyCameraTo({ endCamera }: any) {
     fixture.flights = (fixture.flights ?? 0) + 1;
     if (endCamera.altitudeMode === "CLAMP_TO_GROUND") throw new Error("Google camera animations do not support marker clamping");
     Object.assign(this, endCamera); this.changed();
   }
-  changed() { this.dispatchEvent(new Event("gmp-centerchange"));
+  changed() { this.cameraPosition={lat:this.center.lat+this.range*1e-7,lng:this.center.lng,altitude:(this.center.altitude??0)+this.range};this.dispatchEvent(new Event("gmp-centerchange"));
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
 class FakeMarker extends HTMLElement {

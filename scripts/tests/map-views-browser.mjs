@@ -94,16 +94,26 @@ try {
   await evaluate("viewFixture.setMode('GOOGLE_3D')");
   await eventually(() => evaluate("viewFixture.creations === 1 && !viewFixture.loading"));
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].tilt]"), [-9.0905, 38.4405, 55]);
-  assert.deepEqual(await evaluate("[viewFixture.maps[0].center.altitude,viewFixture.maps[0].altitudeMode]"), [0, "RELATIVE_TO_GROUND"]);
+  assert.equal(await evaluate("viewFixture.flights ?? 0"),0,"The initial view must use the requested camera without an extra flight");
   assert.deepEqual(await evaluate("[viewFixture.maps[0].defaultUIHidden,viewFixture.maps[0].gestureHandling]"), [true, "GREEDY"]);
+  await delay(250);
+  await evaluate("viewFixture.beforeGroundRetargetReports=viewFixture.reports.length;viewFixture.maps[0].center={...viewFixture.maps[0].center,lat:viewFixture.maps[0].center.lat+.0002,altitude:20};viewFixture.maps[0].dispatchEvent(new Event('gmp-centerchange'))");
+  await delay(250);
+  assert.equal(await evaluate("viewFixture.reports.length===viewFixture.beforeGroundRetargetReports"),true,
+    "A new terrain target with the same camera must not change the logical map location or grouping zoom");
   const rangeBeforeZoom=await evaluate("viewFixture.maps[0].range");
   await evaluate("viewFixture.maps[0].center.altitude=123;viewFixture.beforeZoomFlights=viewFixture.flights");
   await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
   assert.equal(await evaluate("viewFixture.maps[0].range < "+rangeBeforeZoom),true,"Shared zoom-in control must move the Google camera closer");
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].center.altitude]"),
-    [-9.0905,38.4405,123],"Manual zoom must retain the terrain-resolved target");
+    [-9.0905,38.4407,123],"Manual zoom must retain the terrain-resolved target");
+  await eventually(()=>evaluate("Number(new URL(location.href).searchParams.get('map').split(',')[2])>17.9"));
+  assert.deepEqual(await evaluate("new URL(location.href).searchParams.get('map').split(',').slice(0,2).map(Number)"),[-9.0905,38.4405],
+    "Manual zoom after terrain retargeting must preserve the logical map center");
   assert.equal(await evaluate("viewFixture.flights===viewFixture.beforeZoomFlights"),true,
     "Manual zoom must not resolve a new ground target through a camera flight");
+  await evaluate("viewFixture.maps[0].center={lng:-9.0905,lat:38.4405,altitude:123};viewFixture.maps[0].changed()");
+  await delay(250);
   await evaluate("viewFixture.maps[0].heading=30;document.querySelector('.google-map-navigation [aria-label=\"Reset bearing to north\"]').click()");
   assert.equal(await evaluate("viewFixture.maps[0].heading"),0);
   await evaluate("document.querySelector('.google-place-map').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:400,button:2}));undefined");

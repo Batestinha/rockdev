@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {constants} from 'node:fs';
-import {mkdir,open,writeFile} from 'node:fs/promises';
+import {mkdir,open,writeFile,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -13,9 +13,9 @@ import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const origin='https://rockdev.topomare.de',options={},run=promisify(execFile);
 for(let i=2;i<process.argv.length;i+=2){
  const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- assert.ok(['browser','credentials','output','candidate-ui','headed'].includes(key)&&value&&!options[key]);options[key]=value;
+ assert.ok(['browser','credentials','output','candidate-ui','headed','journey'].includes(key)&&value&&!options[key]);options[key]=value;
 }
-assert.ok(['chromium','firefox'].includes(options.browser));
+assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['full','explore'].includes(options.journey??'full'));
 for(const key of ['credentials','output'])assert.equal(options[key],resolve(options[key]));
 process.umask(0o077);await mkdir(options.output,{mode:0o700});
 const handle=await open(join(options.credentials,'viewer.json'),constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -37,10 +37,12 @@ if(proxy&&options.browser==='firefox'){
 }
 const context=await (options.browser==='chromium'?chromium:firefox).launchPersistentContext(profile,{headless:options.headed!=='true',
  viewport:{width:1440,height:900},...(proxy?{proxy:{server:proxy.server}}:{}),
- ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader',...(proxy?['--ignore-certificate-errors']:[])],ignoreHTTPSErrors:!!proxy}:{})});
-const page=context.pages()[0],events=[],mapReads=[],admissions=[],providerRequests=[],consoleCodes=[],providerStatuses=[],zoomMoves=[],pointerTargets=[];let failed=false,googleDiagnostics;
+ ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(options.headed==='true'?['--enable-gpu','--ignore-gpu-blocklist']:['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']),...(proxy?['--ignore-certificate-errors']:[])],ignoreHTTPSErrors:!!proxy}:{})});
+const page=context.pages()[0],events=[],mapReads=[],admissions=[],providerRequests=[],consoleCodes=[],providerStatuses=[],zoomMoves=[],pointerTargets=[],inspectionCameras=[];let failed=false,googleDiagnostics,exploreDiagnostic;const childReads=[],providerResponseCounts=new Map(),providerFailureCounts=new Map();
+page.on('response',r=>{if(new URL(r.url()).pathname==='/api/v4/rockdev/places/children')void r.json().then(b=>childReads.push({status:r.status(),places:b.places?.map(p=>({placeId:p.placeId,kind:p.kind,labelPoint:p.labelPoint,location:p.location}))})).catch(()=>undefined);});
 const providerPath=u=>u.pathname.split('=')[0].slice(0,100);
-page.on('response',response=>{const u=new URL(response.url());if(u.hostname.endsWith('.googleapis.com')&&providerStatuses.length<512)providerStatuses.push({host:u.hostname,path:providerPath(u),status:response.status()});if(u.pathname==='/api/v1/rockdev/maps/google-3d/loads')admissions.push({status:response.status()});});
+page.on('response',response=>{const u=new URL(response.url());if(u.hostname.endsWith('.googleapis.com')){const detail={host:u.hostname,path:providerPath(u),status:response.status()},key=JSON.stringify(detail);if(providerStatuses.length<512)providerStatuses.push(detail);if(providerResponseCounts.has(key)||providerResponseCounts.size<128)providerResponseCounts.set(key,(providerResponseCounts.get(key)??0)+1);}if(u.pathname==='/api/v1/rockdev/maps/google-3d/loads')admissions.push({status:response.status()});});
+page.on('requestfailed',request=>{const u=new URL(request.url());if(!u.hostname.endsWith('.googleapis.com'))return;const key=JSON.stringify({host:u.hostname,path:providerPath(u),error:request.failure()?.errorText.slice(0,100)});if(providerFailureCounts.has(key)||providerFailureCounts.size<128)providerFailureCounts.set(key,(providerFailureCounts.get(key)??0)+1);});
 page.on('request',request=>{const u=new URL(request.url());if((u.hostname.endsWith('.googleapis.com')||u.hostname.endsWith('.gstatic.com'))&&providerRequests.length<512)providerRequests.push({host:u.hostname,path:providerPath(u)});});
 page.on('console',message=>{const code=message.text().match(/(?:InvalidKey|ApiNotActivated|RefererNotAllowed|BillingNotEnabled|OverQuota)MapError/u)?.[0];if(code)consoleCodes.push(code);});
 page.on('response',response=>{if(new URL(response.url()).pathname==='/api/v1/rockdev/map-nodes/viewport')
@@ -55,12 +57,29 @@ async function mapReady(zoom){
  }
  throw Error('Visible map data did not settle at zoom '+zoom);
 }
-const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,failed,events,
- ...(proxy?proxy.evidence():{}),apiFixtures:false,mapReads,admissions,providerRequests,providerStatuses,consoleCodes,zoomMoves,pointerTargets,googleDiagnostics,nativeEvents:await page.evaluate(()=>window.rockdevNativeGoogleEvidence??[]).catch(()=>[]),googleMessages:await page.locator('.google-map-error').allTextContents().catch(()=>[])},null,2)+'\n',{mode:0o600});
+const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,headed:options.headed==='true',failed,events,
+ ...(proxy?proxy.evidence():{}),apiFixtures:false,journey:options.journey??'full',childReads,exploreDiagnostic,finalCamera:camera(),finalSdkCamera:await page.locator('gmp-map-3d').evaluate(e=>({center:{lat:e.center.lat,lng:e.center.lng,altitude:e.center.altitude},cameraPosition:e.cameraPosition?{lat:e.cameraPosition.lat,lng:e.cameraPosition.lng,altitude:e.cameraPosition.altitude}:undefined,range:e.range,heading:e.heading,tilt:e.tilt,steady:window.rockdevNativeGoogleSteady})).catch(()=>null),mapReads,admissions,providerRequests,providerStatuses,providerResponseCounts:[...providerResponseCounts].map(([key,count])=>({...JSON.parse(key),count})),providerFailureCounts:[...providerFailureCounts].map(([key,count])=>({...JSON.parse(key),count})),consoleCodes,zoomMoves,pointerTargets,inspectionCameras,googleDiagnostics,nativeEvents:await page.evaluate(()=>window.rockdevNativeGoogleEvidence??[]).catch(()=>[]),googleMessages:await page.locator('.google-map-error').allTextContents().catch(()=>[])},null,2)+'\n',{mode:0o600});
 async function step(name,action){let passed=false,detail;try{detail=await action();passed=true;return detail;}
  finally{events.push({name,passed,detail});await page.screenshot({path:join(options.output,events.length+'-'+name+'.png'),
   mask:[page.locator('#username,#password,#topomare-mfa-code')]}).catch(()=>undefined);await report();}}
-const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
+const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(value=>Number(Number(value).toFixed(5))||0);
+const nativeCamera=map=>map.locator('gmp-map-3d').evaluate(e=>({center:{lat:e.center.lat,lng:e.center.lng,altitude:e.center.altitude},cameraPosition:e.cameraPosition?{lat:e.cameraPosition.lat,lng:e.cameraPosition.lng,altitude:e.cameraPosition.altitude}:undefined,range:e.range,heading:e.heading||0,tilt:e.tilt,box:{width:e.clientWidth,height:e.clientHeight},scrollY:window.scrollY,mapTop:getComputedStyle(document.querySelector('.rockdev-map-workspace')).getPropertyValue('--workspace-map-top')}));
+// Terrain tiles can continue streaming after a manual zoom has finished. Gate
+// inspection on a stable physical camera, then require actual marker pixels
+// and a trusted pointer click below; the SDK's whole-scene steady flag is
+// recorded independently and is not a substitute for those checks.
+async function stableNativeCamera(map){
+ let previous=await nativeCamera(map),unchanged=0;
+ for(let attempt=0;attempt<60;attempt++){
+  await page.waitForTimeout(500);const current=await nativeCamera(map);
+  assert.ok(current.cameraPosition,'SDK did not expose the actual camera position');
+  const stable=previous.cameraPosition&&['lat','lng','altitude'].every(key=>Math.abs(current.cameraPosition[key]-previous.cameraPosition[key])<(key==='altitude'?.001:1e-8))&&
+   ['range','heading','tilt'].every(key=>Math.abs(current[key]-previous[key])<.001);
+  unchanged=stable?unchanged+1:0;if(unchanged>=3)return;
+  previous=current;
+ }
+ throw Error('Physical Google camera did not settle');
+}
 // Google renders interactive markers in its scene, with zero-sized DOM boxes.
 // Locate their actual raster artwork in a screenshot, then send a real pointer
 // click. The selected public detail panel proves the visible hit target worked.
@@ -77,15 +96,19 @@ async function visibleMarker(place,map){
   const k=(y*template.info.width+x)*4;
   if(template.data[k+3]>245)samples.push({x,y,r:template.data[k],g:template.data[k+1],b:template.data[k+2]});
  }
- assert.ok(samples.length>40);const anchor=samples[Math.floor(samples.length/2)];
+ assert.ok(samples.length>40);
+ // Use the icon's dominant solid colour for coarse matching. A single letter
+ // edge can be antialiased differently by Google even when the icon is visible.
+ const colours=new Map();for(const s of samples){const key=[s.r,s.g,s.b].join(',');const bucket=colours.get(key)??[];bucket.push(s);colours.set(key,bucket);}
+ const solid=[...colours.values()].sort((a,b)=>b.length-a.length)[0];
+ const anchors=[.25,.5,.75].map(f=>solid[Math.floor((solid.length-1)*f)]);
  let closest;
  for(let attempt=0;attempt<20;attempt++){
   const box=await map.boundingBox();assert.ok(box);
   const screen=await sharp(await map.screenshot()).removeAlpha().raw().toBuffer({resolveWithObject:true});
   const {width,height}=screen.info;let best={score:Infinity};
   for(let y=0;y<height-template.info.height;y++)for(let x=0;x<width-template.info.width;x++){
-   const a=((y+anchor.y)*width+x+anchor.x)*3;
-   if(Math.abs(screen.data[a]-anchor.r)+Math.abs(screen.data[a+1]-anchor.g)+Math.abs(screen.data[a+2]-anchor.b)>75)continue;
+   if(anchors.every(anchor=>{const a=((y+anchor.y)*width+x+anchor.x)*3;return Math.abs(screen.data[a]-anchor.r)+Math.abs(screen.data[a+1]-anchor.g)+Math.abs(screen.data[a+2]-anchor.b)>75;}))continue;
    let sum=0;
    for(const sample of samples){const k=((y+sample.y)*width+x+sample.x)*3;
     sum+=Math.abs(screen.data[k]-sample.r)+Math.abs(screen.data[k+1]-sample.g)+Math.abs(screen.data[k+2]-sample.b);
@@ -99,15 +122,26 @@ async function visibleMarker(place,map){
  }
  throw Error('No visible Google marker pixels for '+place.kind+'; best match '+JSON.stringify(closest));
 }
-async function tap(place,map){const before=camera(),target=await visibleMarker(place,map);
+async function tap(place,map){
+ assert.equal(await map.isVisible(),true,'Google map fell back to 2D');
+ const target=await visibleMarker(place,map);
  const top=await page.evaluate(({x,y})=>{const e=document.elementFromPoint(x,y);return {tag:e?.tagName,class:e?.className};},target);
  pointerTargets.push({kind:place.kind,target,top});
  await map.locator('gmp-marker-3d-interactive').evaluateAll(elements=>{for(const m of elements)if(!m.rockdevObserved){m.rockdevObserved=true;m.addEventListener('gmp-click',()=>window.rockdevNativeGoogleEvidence.push({type:'marker-gmp-click',title:m.title}));}});
  await map.evaluate(e=>{if(!e.rockdevPointerObserved){e.rockdevPointerObserved=true;e.addEventListener('pointerdown',event=>window.rockdevNativeGoogleEvidence.push({type:'native-pointerdown',isTrusted:event.isTrusted,x:event.clientX,y:event.clientY}));}});
  await page.mouse.move(target.x,target.y);await page.waitForTimeout(250);
+ // Pixel discovery can take several terrain frames. Compare the actual
+ // pointer action with its immediate camera state, after locating the marker.
+ const before=camera(),nativeBefore=await nativeCamera(map);
  await page.mouse.click(target.x,target.y,{delay:120});
  const panel=page.locator('.workspace-detail-panel').filter({has:page.getByRole('heading',{name:place.name,exact:true})});
- await panel.waitFor({state:'visible',timeout:20000});await page.waitForTimeout(700);assert.deepEqual(camera(),before,'Inspection moved the camera');
+ await panel.waitFor({state:'visible',timeout:20000});await page.waitForTimeout(700);
+ assert.equal(await map.isVisible(),true,'Google map fell back to 2D');
+ const nativeAfter=await nativeCamera(map);inspectionCameras.push({kind:place.kind,before,nativeBefore,after:camera(),nativeAfter});
+ assert.deepEqual(camera(),before,'Inspection moved the camera');
+ assert.ok(nativeBefore.cameraPosition&&nativeAfter.cameraPosition,'SDK did not expose the actual camera position');
+ for(const key of ['lat','lng','altitude'])assert.ok(Math.abs(nativeAfter.cameraPosition[key]-nativeBefore.cameraPosition[key])<(key==='altitude'?.001:1e-8),'Inspection moved the actual camera '+key);
+ for(const key of ['heading','tilt'])assert.ok(Math.abs(nativeAfter[key]-nativeBefore[key])<.001,'Inspection rotated the actual camera '+key);
  return {panel,target};}
 try{
  await page.goto(origin,{waitUntil:'domcontentloaded'});
@@ -133,12 +167,13 @@ try{
   await page.locator('summary').filter({hasText:'Map & layers'}).first().click();
   const enable=page.getByRole('switch',{name:'Enable Google 3D view',exact:true});assert.equal(await enable.isEnabled(),true);await enable.click();
   await map.locator('gmp-map-3d').waitFor({state:'visible',timeout:30000});
-  await map.locator('gmp-map-3d').evaluate(e=>{window.rockdevNativeGoogleEvidence=[];for(const type of ['gmp-error','gmp-steadychange','gmp-click'])e.addEventListener(type,event=>{if(type==='gmp-steadychange')window.rockdevNativeGoogleSteady=event.isSteady;if(window.rockdevNativeGoogleEvidence.length<128)window.rockdevNativeGoogleEvidence.push({type,isSteady:event.isSteady,defaultPrevented:event.defaultPrevented,errorType:event.error?.name});});});
+  await map.locator('gmp-map-3d').evaluate(e=>{window.rockdevNativeGoogleEvidence=[];const fly=e.flyCameraTo.bind(e);e.flyCameraTo=options=>{window.rockdevNativeGoogleEvidence.push({type:'fly-camera',options});return fly(options);};for(const type of ['gmp-error','gmp-steadychange','gmp-click'])e.addEventListener(type,event=>{if(type==='gmp-steadychange')window.rockdevNativeGoogleSteady=event.isSteady;if(window.rockdevNativeGoogleEvidence.length<128)window.rockdevNativeGoogleEvidence.push({type,isSteady:event.isSteady,defaultPrevented:event.defaultPrevented,errorType:event.error?.name});});});
   await page.getByText('Loading Google 3D…',{exact:true}).waitFor({state:'hidden',timeout:30000});
   await page.waitForTimeout(5000);assert.equal(admissions.length,1);assert.equal(admissions[0].status,201);assert.deepEqual(consoleCodes,[]);
   googleDiagnostics=await map.locator('gmp-map-3d').evaluate(async e=>{
     const lib=await window.google.maps.importLibrary('maps3d');
-    return {gestureHandling:e.gestureHandling,gestureEnum:lib.GestureHandling,mode:e.mode,
+    const probe=document.createElement('canvas').getContext('webgl2'),info=probe?.getExtension('WEBGL_debug_renderer_info');
+    return {renderer:probe&&info?probe.getParameter(info.UNMASKED_RENDERER_WEBGL):null,gestureHandling:e.gestureHandling,gestureEnum:lib.GestureHandling,mode:e.mode,
       children:[...(e.shadowRoot?.querySelectorAll('*')??[])].slice(0,80).map(n=>{
         const r=n.getBoundingClientRect();return {tag:n.tagName,role:n.getAttribute('role'),pointerEvents:getComputedStyle(n).pointerEvents,
           box:{x:r.x,y:r.y,width:r.width,height:r.height}};
@@ -146,13 +181,12 @@ try{
   });
   assert.ok(providerRequests.length);assert.equal(await enable.isChecked(),true);return {realGoogleSdk:true,admissionCount:admissions.length,providerRequestCount:providerRequests.length};
  });
- for(const index of [0,1,2,3,2,1,0])await step('manual-3d-'+chain[index].kind.toLowerCase()+'-'+events.length,async()=>{
+ for(const index of (options.journey==='explore'?[]:[0,1,2,3,2,1,0]))await step('manual-3d-'+chain[index].kind.toLowerCase()+'-'+events.length,async()=>{
   while(Math.abs(camera()[2]-zooms[index])>.05){const before=camera(),direction=before[2]<zooms[index]?'in':'out';
-   await page.evaluate(()=>{window.rockdevNativeGoogleSteady=false;});
    await map.getByRole('button',{name:'Zoom '+direction,exact:true}).click();
    await page.waitForFunction(({zoom,direction})=>{const current=Number(new URL(location.href).searchParams.get('map')?.split(',')[2]);
     return direction==='in'?current>=zoom+.9:current<=zoom-.9;},{zoom:before[2],direction});
-   await page.waitForFunction(()=>window.rockdevNativeGoogleSteady===true,undefined,{timeout:30000});await page.waitForTimeout(700);
+   await stableNativeCamera(map);
    const after=camera();zoomMoves.push({before,after});assert.ok(Math.abs(after[0]-before[0])<.000001&&Math.abs(after[1]-before[1])<.000001,'Settled manual zoom moved the center');
   }
   const place=chain[index];
@@ -163,8 +197,10 @@ try{
  });
  await step('explore-one-level-in-google-3d',async()=>{
   const {panel}=await tap(chain[0],map),before=camera();
-  await panel.getByRole('button',{name:'Explore children',exact:true}).click();
+  await panel.getByRole('button',{name:'Explore children',exact:true}).click();await page.waitForTimeout(500);
+  exploreDiagnostic={before,after:camera(),native:await nativeCamera(map),props:await page.locator('.google-place-map').evaluate(e=>{let f=e[Object.keys(e).find(k=>k.startsWith('__reactFiber'))];for(let i=0;f&&i<16;i++,f=f.return){const p=f.memoizedProps;if(p?.exploreNode)return {active:p.active,revision:p.exploreNode.revision,node:p.exploreNode.node};}return null;})};
   await page.waitForFunction(z=>Number(new URL(location.href).searchParams.get('map')?.split(',')[2])>z,before[2]);
+  await page.waitForFunction(()=>window.rockdevNativeGoogleSteady===true,undefined,{timeout:30000});
   await page.waitForFunction(name=>[...document.querySelectorAll('gmp-marker-3d-interactive')].some(m=>m.title?.startsWith(name+' · ')),chain[1].name);
   const {target}=await tap(chain[1],map);return {revealed:'AREA',zoom:camera()[2],visibleAndTappable:true,pixelMatch:target};
  });
@@ -174,5 +210,5 @@ try{
   await map.waitFor({state:'visible'});assert.equal(admissions.length,1);return {admissionCount:admissions.length};
  });
 }catch(error){failed=true;events.push({name:'fatal',passed:false,kind:error.name,message:String(error.message).slice(0,600),consoleCodes});}
-finally{await report();await context.close();if(proxy)await proxy.close();}
+finally{await report();await context.close();if(proxy)await proxy.close();await rm(profile,{recursive:true,force:true});}
 console.log(JSON.stringify({failed,events:events.map(({name,passed})=>({name,passed})),consoleCodes}));if(failed)process.exitCode=1;
