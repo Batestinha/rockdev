@@ -1,17 +1,18 @@
 // Candidate static assets at the public origin; APIs use the real, TLS-verified public gateway.
-// No API interception, storage shims, authentication fixtures or manually populated caches.
+// No API fixtures, storage shims, authentication fixtures or manually populated caches.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {createServer as createHttpServer} from 'node:http';
 import {createServer as createHttpsServer,request as upstreamRequest} from 'node:https';
 import {connect} from 'node:net';
+import * as zlib from 'node:zlib';
 import {readFile,stat,writeFile} from 'node:fs/promises';
 import {join,resolve,sep} from 'node:path';
 import {promisify} from 'node:util';
 const run=promisify(execFile);
 const host='rockdev.topomare.de';
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png','.pbf':'application/x-protobuf','.woff2':'font/woff2','.wasm':'application/wasm'};
-export async function createCandidateUiProxy({root,privateDir}){
+export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitAcknowledgement=false,onOfflineBatchResponse}){
   assert.equal(root,resolve(root));assert.equal(privateDir,resolve(privateDir));
   const index=await readFile(join(root,'index.html'));
   assert.ok(index.includes(Buffer.from('/assets/')));
@@ -23,13 +24,39 @@ export async function createCandidateUiProxy({root,privateDir}){
   await writeFile(extensions,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:'+host+'\n',{mode:0o600});
   await run('openssl',['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN='+host,'-keyout',leafKey,'-out',csr],{maxBuffer:16384});
   await run('openssl',['x509','-req','-in',csr,'-CA',certificate,'-CAkey',key,'-CAcreateserial','-days','2','-extfile',extensions,'-out',leaf],{maxBuffer:16384});
-  const sockets=new Set(),requests=new Set();let apiRequests=0,staticRequests=0;
+  const sockets=new Set(),requests=new Set();let apiRequests=0,staticRequests=0,lostOfflineCommit;
   const https=createHttpsServer({key:await readFile(leafKey),cert:Buffer.concat([await readFile(leaf),await readFile(certificate)])},async(req,res)=>{
     if(req.headers.host!==host){res.writeHead(421);res.end();return;}
     const path=new URL(req.url,'https://'+host).pathname;
     if(path.startsWith('/api/')||path.startsWith('/platform-api/')){
       apiRequests++;
       const upstream=upstreamRequest('https://'+host+req.url,{method:req.method,headers:req.headers,timeout:55000},reply=>{
+        if(path==='/api/v9/rockdev/offline/batches'&&req.method==='POST'&&onOfflineBatchResponse){
+          // Fault the actual network response, including service-worker fetches.
+          // Retain and forward the original bytes and compression headers.
+          const chunks=[];let size=0;
+          reply.on('data',chunk=>{size+=chunk.length;if(size>2_097_152){reply.destroy();res.destroy();}else chunks.push(chunk);});
+          reply.on('error',()=>res.destroy());
+          reply.on('end',()=>{
+            if(size>2_097_152)return;
+            const bytes=Buffer.concat(chunks);let body;
+            try{
+              const encoding=reply.headers['content-encoding'];
+              const decoded=encoding==='gzip'?zlib.gunzipSync(bytes,{maxOutputLength:2_097_152}):
+                encoding==='br'?zlib.brotliDecompressSync(bytes,{maxOutputLength:2_097_152}):
+                encoding==='deflate'?zlib.inflateSync(bytes,{maxOutputLength:2_097_152}):
+                encoding==='zstd'?zlib.zstdDecompressSync(bytes,{maxOutputLength:2_097_152}):bytes;
+              body=JSON.parse(decoded.toString('utf8'));
+            }catch{}
+            const dropped=loseOfflineCommitAcknowledgement&&!lostOfflineCommit&&body?.schemaVersion===9&&
+              body.stage==='COMMITTED'&&body.results?.some(result=>result.status==='APPLIED'&&result.drawingRevisionId);
+            if(dropped)lostOfflineCommit={batchId:body.batchId,operationIds:body.results.map(result=>result.operationId)};
+            onOfflineBatchResponse({status:reply.statusCode,body,dropped,
+              contentType:reply.headers['content-type'],contentEncoding:reply.headers['content-encoding'],byteLength:bytes.length});
+            if(dropped){res.destroy();return;}
+            res.writeHead(reply.statusCode,reply.headers);res.end(bytes);
+          });return;
+        }
         res.writeHead(reply.statusCode,reply.headers);reply.pipe(res);reply.on('error',()=>res.destroy());
       });
       requests.add(upstream);upstream.on('close',()=>requests.delete(upstream));

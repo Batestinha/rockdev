@@ -5,6 +5,7 @@ import {constants} from 'node:fs';
 import {mkdir,open,rm,stat,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
+import sharp from 'sharp';
 
 const origin='https://rockdev.topomare.de';
 const args=process.argv.slice(2),options={};
@@ -294,6 +295,15 @@ try{
     }
     fixtures.push({type:'PROBLEM',id:problemId});
     const editor=await popupPromise;
+    const nativeInput={socketCount:0,sentFrames:0,receivedFrames:0,routeGestureFrames:0};
+    editor.on('websocket',socket=>{
+      nativeInput.socketCount++;
+      socket.on('framereceived',()=>nativeInput.receivedFrames++);
+      socket.on('framesent',({payload})=>{
+        nativeInput.sentFrames++;
+        if(Buffer.from(payload).includes(Buffer.from('topomare-route-gesture-v1')))nativeInput.routeGestureFrames++;
+      });
+    });
     editor.on('pageerror',error=>browserErrors.push({kind:'editor-pageerror',name:error.name}));
     editor.on('console',message=>{if(message.type()==='error')consoleDiagnostics.push({kind:'editor-console',
       message:message.text().replace(/https?:\/\/\S+/gu,value=>sanitize(value)).slice(0,180)});});
@@ -309,14 +319,34 @@ try{
     const connected={editorOrigin:new URL(editor.url()).origin,editorPath:new URL(editor.url()).pathname,
       editorTitle:await editor.title(),editorText:(await editor.locator('body').innerText()).slice(0,500),
       canvases:await editor.locator('canvas').count()};
+    connected.nativeInput=nativeInput;
     if(!connected.editorText.includes('Problem layers')||connected.editorText.includes('unavailable'))
       throw Error('Drawpile did not connect to the scoped problem layer');
     if(!options['reopen-only']){
       await editor.getByRole('button',{name:'Draw',exact:true}).click();
+      // Verify a visible Native canvas change before Done can close the editor.
+      // Exclude the toolbar, sidebar and cursor's final position.
+      const region={x:250,y:500,width:390,height:280};
+      const before=await sharp(await editor.screenshot({clip:region})).removeAlpha().raw().toBuffer();
       await editor.mouse.move(340,720);await editor.mouse.down();
       await editor.mouse.move(540,610,{steps:20});
       await editor.mouse.move(790,360,{steps:25});await editor.mouse.up();
+      let changedPixels=0;
+      for(let attempt=0;attempt<30;attempt++){
+        const after=await sharp(await editor.screenshot({clip:region})).removeAlpha().raw().toBuffer();
+        if(after.length!==before.length)throw Error('Native drawing surface changed size');
+        changedPixels=0;
+        for(let offset=0;offset<after.length;offset+=3){
+          if(Math.abs(after[offset]-before[offset])+Math.abs(after[offset+1]-before[offset+1])+
+            Math.abs(after[offset+2]-before[offset+2])>80)changedPixels++;
+        }
+        if(changedPixels>=250)break;
+        await editor.waitForTimeout(500);
+      }
       await editor.screenshot({path:join(options.output,'editor-drawn.png')});
+      await writeFile(join(options.output,'native-input-evidence.json'),JSON.stringify(nativeInput)+'\n',{mode:0o600});
+      if(changedPixels<250)throw Error('Native Draw did not produce visible route pixels');
+      connected.drawnPixelChange=changedPixels;
     }
     const closed=editor.waitForEvent('close',{timeout:30000});
     await editor.getByRole('button',{name:'Done',exact:true}).click();
