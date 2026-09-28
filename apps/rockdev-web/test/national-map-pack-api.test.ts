@@ -29,6 +29,16 @@ describe("national download transport and mounted routing",()=>{
     await expect(loadNationalMapPack(status)).rejects.toThrow(/size limit/);
   });
 
+  it("reports gateway errors without exposing HTML and rejects malformed success",async()=>{
+    const api=vi.mocked(apiRequest);
+    api.mockResolvedValueOnce(new Response("<!DOCTYPE html><h1>Bad gateway</h1>",{status:502}));
+    await expect(createNationalMapPack({...input,schemaVersion:7,layerIds:["lneg-geological-sheets"]})).rejects.toThrow("HTTP 502");
+    api.mockResolvedValueOnce(new Response("invalid success"));
+    await expect(createNationalMapPack({...input,schemaVersion:7,layerIds:["lneg-geological-sheets"]})).rejects.toThrow("response is invalid");
+    api.mockResolvedValueOnce(new Response(JSON.stringify({message:"The source is unavailable"}),{status:503}));
+    await expect(createNationalMapPack({...input,schemaVersion:7,layerIds:["lneg-geological-sheets"]})).rejects.toThrow("The source is unavailable");
+  });
+
   it("keeps the mounted routing set through an interrupted replacement and clears it when a pack has no routing",async()=>{
     const stores=new Map<string,Map<string,Response>>(); let fail=false;
     const storage={

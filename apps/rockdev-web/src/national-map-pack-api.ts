@@ -15,7 +15,9 @@ async function readStatus(response: Response): Promise<NationalMapPackStatus> {
     }
     text+=decoder.decode();
   } finally { await reader.cancel().catch(()=>undefined); reader.releaseLock(); }
-  const body:unknown=JSON.parse(text);
+  let body:unknown;
+  try { body=JSON.parse(text); }
+  catch { throw new Error(response.ok?"Map download response is invalid":`Map download request failed (HTTP ${response.status}). Try again when the connection is available.`); }
   if (!response.ok) throw new Error(body && typeof body==="object" && "message" in body && typeof body.message==="string"
     ? body.message : "Map download request failed");
   return NationalMapPackStatusSchema.parse(body);

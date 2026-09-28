@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "ed310db9486053f3ccd5e3991872d28a0e2b0fc58ed91d223501ae4bfde0a95b",
+  "catalogueSha256": "e6e2fdc3e91f0f91ba12a8ed5ebfec777dd430ed8b9ed7c165741858c1050e15",
   "operations": [
     {
       "id": "rockdev.get.v9.offline.batches.by-batchId",
@@ -1555,6 +1555,28 @@
         "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
         "objectId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.get.v7.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v7/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v7.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v7/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v7.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v7/rockdev/map-packs",
+      "parameterPatterns": {}
     }
   ]
 }
