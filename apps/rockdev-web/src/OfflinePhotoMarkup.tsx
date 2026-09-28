@@ -145,7 +145,8 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
       </MarkupImage>
       <Space><Button disabled={saving||!strokes.length} onClick={()=>{setStrokes(current=>current.slice(0,-1));drawing.current=undefined;keyboardStroke.current=false;}}>Undo stroke</Button>
         <Button disabled={saving||!strokes.length} onClick={()=>{setStrokes([]);drawing.current=undefined;keyboardStroke.current=false;}}>Clear drawing</Button></Space>
-      {carriedProblem?<Typography.Text>Carried details: {carriedProblem.name??carriedProblem.stableCode} · {carriedProblem.gradeValue??"No grade"} · {carriedProblem.description}</Typography.Text>:<Form form={form} layout="vertical">
+      {carriedProblem?<Typography.Text>Carried details: {carriedProblem.name??carriedProblem.stableCode} · {carriedProblem.gradeValue??"No grade"} · {carriedProblem.description}</Typography.Text>:<Form form={form} layout="vertical"
+        name={`offline-markup-${reference.referenceKind==="PHOTO"?reference.photoId:reference.localPhotoId}`}>
         <Form.Item name="name" label="Problem name"><Input maxLength={240}/></Form.Item>
         <Form.Item name="grade" label="Font grade"><Input maxLength={50}/></Form.Item>
         <Form.Item name="description" label="Problem description" rules={[{required:true,whitespace:true,message:"Describe the start and finish"}]}>

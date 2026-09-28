@@ -9,7 +9,7 @@ import type { PoolClient } from "pg";
 import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
-import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "./portable-v5.js";
+import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
 export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[567]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
@@ -93,8 +93,7 @@ export class NationalMapPackWorker {
       const publication=await client.query<{sha256:string;file_name:string;byte_size:string}>("SELECT sha256,file_name,byte_size FROM rockdev.national_map_pack_publications WHERE pack_id=$1",[row.id]);
       if(publication.rows[0]) {
         const p=publication.rows[0],final=join(this.config.dataRoot,p.file_name),staged=this.path(row.id,"bundle");
-        const verified=await verifyPortableV5(await exists(final)?final:staged);
-        if(verified.sha256!==p.sha256||verified.byteSize!==Number(p.byte_size))throw new Error("Retained publication differs from bytes");
+        await prepareVerifiedMapPackDelivery(await exists(final)?final:staged,{sha256:p.sha256,byteSize:Number(p.byte_size)});
         if(!await exists(final))await rename(staged,final);
         await this.cleanup(client,row.id);
         await client.query("UPDATE rockdev.national_map_pack_work SET state='READY' WHERE pack_id=$1",[row.id]);
@@ -121,6 +120,7 @@ export class NationalMapPackWorker {
       const output=this.path(row.id,"bundle");if(await exists(output))await this.remove(client,row.id,output);
       const reserve=await admit(this.config.dataRoot,16*1024**2);
       await buildPortableV5(plan,paths,output,reserve);const verified=await verifyPortableV5(output);
+      await prepareVerifiedMapPackDelivery(output,verified);
       const fileName=`rockdev-portugal-${verified.sha256}.rockdev-map-pack`;
       await client.query(`INSERT INTO rockdev.national_map_pack_publications(pack_id,manifest,manifest_sha256,sha256,byte_size,file_name)
         VALUES($1,$2::jsonb,$3,$4,$5,$6)`,[row.id,JSON.stringify(verified.manifest),verified.manifest.manifestSha256,verified.sha256,verified.byteSize,fileName]);

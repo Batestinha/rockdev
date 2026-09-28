@@ -1,6 +1,6 @@
 import {emptyMapLayers,emptyScanCoverage,rasterMapLayers} from "../../../scripts/tests/map-layer-fixture.js";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it, expect } from "vitest";
@@ -8,7 +8,7 @@ import { canonicalJson, offlineGeologyAssets, OfflineGeologyRegionSchema, Offlin
 import sharp from 'sharp';
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "./portable-v5.js";
+import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
   snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated test",territories:["MAINLAND","MADEIRA","AZORES"]});
@@ -54,6 +54,14 @@ describe("selected national portable maps",()=>{
       await buildPortableV5(plan,paths,first,16*1024**2);await buildPortableV5(plan,paths,second,16*1024**2);
       expect(await readFile(first)).toEqual(await readFile(second));
       const verified=await verifyPortableV5(first);expect(verified.manifest.plan).toEqual(plan);
+      expect((await stat(first)).mode&0o777).toBe(0o600);
+      await expect(prepareVerifiedMapPackDelivery(second,{...verified,sha256:"0".repeat(64)})).rejects.toThrow("differs from bytes");
+      expect((await stat(second)).mode&0o777).toBe(0o600);
+      expect(await prepareVerifiedMapPackDelivery(first,verified)).toEqual(verified);
+      expect((await stat(first)).mode&0o777).toBe(0o640);
+      expect((await stat(second)).mode&0o777).toBe(0o600);
+      const linked=join(root,"linked");await symlink(first,linked);
+      await expect(prepareVerifiedMapPackDelivery(linked,verified)).rejects.toThrow();
       const bytes=await readFile(first),offset=bytes.lastIndexOf(Buffer.from("maps/1.pmtiles"))+512;
       bytes[offset+200]^=0xff;await writeFile(second,bytes);
       await expect(verifyPortableV5(second)).rejects.toThrow(/digest/);

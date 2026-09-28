@@ -6,6 +6,19 @@ import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
 const MAX_BYTES=17_179_869_184, MAX_MANIFEST=8*1024**2;
+/** Grant the read-only web tier access only after the retained publication is verified. */
+export async function prepareVerifiedMapPackDelivery(path:string,expected:{sha256:string;byteSize:number}) {
+  const verified=await verifyPortableV5(path);
+  if(verified.sha256!==expected.sha256||verified.byteSize!==expected.byteSize)
+    throw new Error("Retained publication differs from bytes");
+  const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{
+    const stat=await handle.stat();
+    if(!stat.isFile()||stat.size!==verified.byteSize)throw new Error("Verified map publication changed before delivery");
+    await handle.chmod(0o640);await handle.sync();
+  }finally{await handle.close();}
+  return verified;
+}
 export async function digestNationalPackFile(path:string,maximum=8_589_934_592,maximumReadBytesPerSecond?:number):Promise<{sha256:string;byteSize:number}> {
   const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
   try {

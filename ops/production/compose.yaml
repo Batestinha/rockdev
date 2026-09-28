@@ -199,6 +199,7 @@ services:
   web:
     <<: *runtime
     user: "101:101"
+    group_add: ["62004"]
     image: ${ROCKDEV_WEB_IMAGE:?set a digest-pinned Rockdev web image}
     mem_limit: 128m
     tmpfs:
@@ -312,7 +313,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs"]
+    command: ["chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0750 /var/lib/rockdev-map-packs"]
     volumes:
       - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
     network_mode: none

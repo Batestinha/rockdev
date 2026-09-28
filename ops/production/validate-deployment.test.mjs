@@ -611,6 +611,17 @@ test("Drawpile production requires TLS, an isolated bootstrap, and separate sign
     /drawpile_signing_key_ids_not_distinct/u);
 });
 
+test("portable downloads give the read-only web tier access to verified publications",()=>{
+  const model=renderCompose(environmentPath.pathname);
+  validateRenderedCompose(model,environment,{allowExample:true});
+  const denied=structuredClone(model);denied.services.web.group_add=[];
+  assert.throws(()=>validateRenderedCompose(denied,environment,{allowExample:true}),/portable_map_web_reader_group_missing/u);
+  const privateDirectory=structuredClone(model);
+  privateDirectory.services["map-pack-data-init"].command[0]=
+    "chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs";
+  assert.throws(()=>validateRenderedCompose(privateDirectory,environment,{allowExample:true}),/portable_map_directory_permissions_invalid/u);
+});
+
 test("media initialization is isolated and capability-bounded", () => {
   const model = renderCompose(environmentPath.pathname);
   const initializer = model.services["media-data-init"];

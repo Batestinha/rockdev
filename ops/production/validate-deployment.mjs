@@ -47,6 +47,7 @@ const productionMigrationTargets = new Set([
   "218_photo_replacement_line_lock_privilege.sql",
   "219_live_e2e_fixture_archive_receipts.sql",
   "226_offline_replacement_journal_v9.sql",
+  "227_verified_map_pack_delivery.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -219,7 +220,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
   const offlineSyncEnabled = environment.get("ROCKDEV_OFFLINE_SYNC_V9_ENABLED") ?? "false";
   invariant(["true", "false"].includes(offlineSyncEnabled), "feature_flag_invalid:ROCKDEV_OFFLINE_SYNC_V9_ENABLED");
-  invariant(offlineSyncEnabled !== "true" || migrationTarget === "226_offline_replacement_journal_v9.sql",
+  invariant(offlineSyncEnabled !== "true" || ["226_offline_replacement_journal_v9.sql","227_verified_map_pack_delivery.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
@@ -597,6 +598,10 @@ export function validateRenderedCompose(
   invariant((model.services.web.volumes ?? []).some((mount) =>
     mount.source === "map-pack-data" && mount.target === "/var/lib/rockdev-map-packs" &&
     mount.read_only === true), "portable_map_web_mount_invalid");
+  invariant(model.services.web.group_add?.includes("62004"), "portable_map_web_reader_group_missing");
+  invariant(model.services["map-pack-data-init"].command?.[0] ===
+    "chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0750 /var/lib/rockdev-map-packs",
+    "portable_map_directory_permissions_invalid");
   invariant(model.services["mergin-web"].depends_on?.api === undefined,
     "retired_mergin_browser_handoff_proxy_dependency_present");
   const drawpileCommand = model.services["drawpile-server"].command ?? [];
