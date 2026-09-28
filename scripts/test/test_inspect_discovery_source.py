@@ -41,11 +41,11 @@ class DiscoverySourceInspectionTests(unittest.TestCase):
         return {"cellId":str(uuid.uuid4()),"geography":{"type":"Polygon","coordinates":[[[-9.1,38.4],[-9,38.4],[-9,38.5],[-9.1,38.4]]]},
                 "receipt":{"jobId":str(uuid.uuid4()),"receiptSha256":"a"*64,"completedAt":"2026-09-14T18:26:00.000Z","objects":objects}}
 
-    def test_each_product_registers_an_independent_modality(self):
+    def test_mixed_historical_receipts_register_only_lidar(self):
         result=INSPECT.inspect(self.work([self.product("LIDAR"),self.product("VISUAL")]),self.root,"sha256:"+"f"*64)
         self.assertEqual(result["status"],"COMPLETED")
-        self.assertEqual([source["modality"] for source in result["sources"]],["LIDAR","VISUAL"])
-        self.assertEqual([source["source"]["resolutionMetres"] for source in result["sources"]],[.5,.25])
+        self.assertEqual([source["modality"] for source in result["sources"]],["LIDAR"])
+        self.assertEqual([source["source"]["resolutionMetres"] for source in result["sources"]],[.5])
         self.assertTrue(all(source["source"]["analysisAllowed"] for source in result["sources"]))
         self.assertTrue(all(source["source"]["acquiredAt"] is None for source in result["sources"]))
 
@@ -76,16 +76,9 @@ class DiscoverySourceInspectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"native metric profile"):
                     INSPECT.inspect(self.work([item]),self.root,"sha256:"+"f"*64)
 
-    def test_undefined_reordered_and_nonbyte_five_band_products_are_rejected(self):
-        for colors,dtype in [
-            ((ColorInterp.red,ColorInterp.green,ColorInterp.blue,ColorInterp.undefined,ColorInterp.alpha),"uint8"),
-            ((ColorInterp.blue,ColorInterp.green,ColorInterp.red,ColorInterp.nir,ColorInterp.alpha),"uint8"),
-            ((ColorInterp.red,ColorInterp.green,ColorInterp.blue,ColorInterp.nir,ColorInterp.alpha),"uint16"),
-        ]:
-            with self.subTest(colors=colors,dtype=dtype):
-                item=self.product("VISUAL",colors,dtype)
-                with self.assertRaisesRegex(ValueError,"orthophoto bands"):
-                    INSPECT.inspect(self.work([item]),self.root,"sha256:"+"f"*64)
+    def test_image_only_receipts_cannot_register_scan_sources(self):
+        with self.assertRaisesRegex(ValueError,"no independently usable"):
+            INSPECT.inspect(self.work([self.product("VISUAL")]),self.root,"sha256:"+"f"*64)
 
 
 if __name__=="__main__":unittest.main()

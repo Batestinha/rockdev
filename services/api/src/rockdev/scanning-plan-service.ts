@@ -20,6 +20,12 @@ const InputSchema=z.object({
   requiredModalities:z.array(z.enum(['LIDAR','VISUAL'])),frozenAt:z.string(),
 }).strict();
 export type ScanningInputs=z.infer<typeof InputSchema>;
+function readScanningInputs(raw:unknown):ScanningInputs {
+  const inputs=InputSchema.parse(raw);
+  const configuration={...inputs.configuration};
+  for(const key of ["visualWindowPixels","visualWindowOverlapPixels","visualScoreThreshold","bootstrapPolicy","objectExtentPolicy"])delete configuration[key];
+  return {...inputs,configuration,requiredModalities:["LIDAR"]};
+}
 export async function scanningLock(db:DiscoveryDatabase){
   await db.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
 }
@@ -45,23 +51,22 @@ async function continueLegacyManualRequests(db:DiscoveryDatabase,inputs:Scanning
 export async function scanningInputs(db:DiscoveryDatabase):Promise<ScanningInputs|null>{
   const row=(await db.query<{inputs:unknown}>(`SELECT r.inputs FROM rockdev.scanning_control c
     JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision WHERE c.execution_id IS NOT NULL`)).rows[0];
-  return row?InputSchema.parse(row.inputs):null;
+  return row?readScanningInputs(row.inputs):null;
 }
 export async function captureScanningInputs(db:DiscoveryDatabase,modalities:ScanningInputs['requiredModalities']):Promise<ScanningInputs>{
+  if(modalities.length!==1||modalities[0]!=="LIDAR")discoveryFail('scanner_retired','Only LiDAR scanning is available');
   const row=(await db.query<{inputs:unknown}>(`SELECT jsonb_build_object(
     'geologySnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'exclusionAllowed' IS DISTINCT FROM 'false'),'[]'),
     'geologyRankingSnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'rankingAllowed' IS DISTINCT FROM 'false'),'[]'),
     'boundarySnapshotIds',coalesce((SELECT jsonb_agg(id ORDER BY id) FROM rockdev.discovery_boundary_snapshots),'[]'),
     'settlementSnapshotId',(SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1),
     'mainlandBoundaryId',(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
-    'sourceManifestSha256s',coalesce((SELECT jsonb_agg(manifest_sha256 ORDER BY manifest_sha256) FROM rockdev.discovery_sources WHERE territory='MAINLAND'),'[]'),
+    'sourceManifestSha256s',coalesce((SELECT jsonb_agg(manifest_sha256 ORDER BY manifest_sha256) FROM rockdev.discovery_sources WHERE territory='MAINLAND' AND modality='LIDAR'),'[]'),
     'acquisitionPlanId',(SELECT id FROM rockdev.national_acquisition_plans ORDER BY created_at DESC,id LIMIT 1),
     'models',jsonb_build_object('LIDAR',coalesce((SELECT jsonb_build_object('lidar',m.artifact) FROM (SELECT * FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY created_at DESC,id DESC LIMIT 1) a
       JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256),'{}'),
-      'VISUAL',coalesce((SELECT jsonb_build_object('visual',m.artifact) FROM (SELECT * FROM rockdev.discovery_model_activations WHERE modality='VISUAL' ORDER BY created_at DESC,id DESC LIMIT 1) a
-      JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256),'{}')),
-    'modelRevisions',jsonb_build_object('LIDAR',coalesce((SELECT id::text FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY created_at DESC,id DESC LIMIT 1),'bootstrap'),
-      'VISUAL',coalesce((SELECT id::text FROM rockdev.discovery_model_activations WHERE modality='VISUAL' ORDER BY created_at DESC,id DESC LIMIT 1),'bootstrap')),
+      'VISUAL','{}'::jsonb),
+    'modelRevisions',jsonb_build_object('LIDAR',coalesce((SELECT id::text FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY created_at DESC,id DESC LIMIT 1),'bootstrap'),'VISUAL','retired'),
     'frozenAt',clock_timestamp()) inputs`)).rows[0]!;
   return InputSchema.parse({...row.inputs as object,configuration:discoveryScanConfiguration,requiredModalities:modalities});
 }
@@ -89,9 +94,9 @@ export async function scanningCellPreparations(db:DiscoveryDatabase,x:number,y:n
       JOIN rockdev.scanning_stage_progress s ON s.execution_id=c.execution_id AND s.stage_id=p.stage_id
       WHERE p.cell_x=$1 AND p.cell_y=$2 AND cp.state IN ('PENDING','BLOCKED') AND s.state='ACTIVE'
         AND NOT c.paused AND rockdev.discovery_automatic_scanning() AND NOT (p.mask->>'fullyExcluded')::boolean
-    ) options WHERE inputs->'requiredModalities' ? $3 AND rockdev.scanning_source_selected($4,inputs)
+    ) options WHERE $3='LIDAR' AND rockdev.scanning_source_selected($4,inputs)
       AND rockdev.scanning_cell_allowed($1,$2) ORDER BY precedence,created_at LIMIT 101`,[x,y,modality,sourceSha256])).rows;
-  return rows.map(row=>({mask:ScanPolicyMaskSchema.parse(row.mask),inputs:InputSchema.parse(row.inputs)}));
+  return rows.map(row=>({mask:ScanPolicyMaskSchema.parse(row.mask),inputs:readScanningInputs(row.inputs)}));
 }
 
 type CompiledStage=ScanningStage&{ordinal:number;ancestors:string[];effectiveEnabled:boolean;effectiveOutward:boolean};
@@ -120,7 +125,7 @@ export async function seedScanningPlan(db:DiscoveryDatabase):Promise<ScanningPla
   if(required.some(dataset=>!find(dataset)))discoveryFail('boundary_imports_pending','Create diagnostics for SNAC, REN and both REFLOA imports before seeding');
   const protectedConditions=required.filter(dataset=>!boundaries.some(s=>s.dataset===dataset&&s.status==='UNAVAILABLE'&&!s.required))
     .map(dataset=>({kind:'BOUNDARY' as const,snapshotId:find(dataset)!,name:dataset}));
-  return ScanningPlanSchema.parse({schemaVersion:1,name:'Mainland scanning',manual:{pauseAfterCompletion:true},origin,bandMetres:8000,requiredModalities:['LIDAR','VISUAL'],
+  return ScanningPlanSchema.parse({schemaVersion:1,name:'Mainland scanning',manual:{pauseAfterCompletion:true},origin,bandMetres:8000,requiredModalities:['LIDAR'],
     stages:[
       {id:randomUUID(),parentId:null,name:'Parque Natural da Arrábida, including Sesimbra',kind:'STAGE',enabled:true,pauseAfterCompletion:true,outward:false,rules:[],
         selector:{kind:'CONDITIONS',match:'ALL',conditions:[{kind:'BOUNDARY',snapshotId:park,name:'Parque Natural da Arrábida'}]}},
@@ -133,6 +138,7 @@ export async function seedScanningPlan(db:DiscoveryDatabase):Promise<ScanningPla
 
 export async function previewScanningPlan(pool:DatabasePool,actor:string|null,raw:unknown){
   const request=ScanningPlanPreviewRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
+  if(request.plan.requiredModalities.length!==1||request.plan.requiredModalities[0]!=="LIDAR")discoveryFail('scanner_retired','Scanning plans require only LiDAR');
   return discoveryTransaction(pool,async db=>{
     await scanningLock(db);
     const prior=(await db.query<{revision:string;request_sha256:string}>('SELECT revision,request_sha256 FROM rockdev.scanning_plan_revisions WHERE request_id=$1',[request.requestId])).rows[0];
@@ -158,7 +164,7 @@ export async function previewScanningPlan(pool:DatabasePool,actor:string|null,ra
     const coverage=conditions.some(c=>c.kind==='COVERAGE'),terrain=conditions.some(c=>c.kind==='TERRAIN');
     const grid=await db.query(`WITH published AS MATERIALIZED (
       SELECT cell_x,cell_y,bool_or(valid_core_pixels>0) usable FROM rockdev.discovery_map_publications
-      WHERE $2 AND native_crs=3763 GROUP BY cell_x,cell_y)
+      WHERE $2 AND native_crs=3763 AND modality='LIDAR' GROUP BY cell_x,cell_y)
       INSERT INTO rockdev.scanning_plan_grid(revision,cell_x,cell_y,facts)
       SELECT $1,g.cell_x,g.cell_y,jsonb_strip_nulls(jsonb_build_object(
         'published',CASE WHEN $2 THEN coalesce(p.usable,false) END,
@@ -193,7 +199,7 @@ export async function advanceScanningPreview(db:DiscoveryDatabase,limit=64){
     FROM rockdev.scanning_plan_builds b JOIN rockdev.scanning_plan_revisions r USING(revision)
     WHERE b.state='BUILDING' ORDER BY b.revision FOR UPDATE OF b SKIP LOCKED LIMIT 1`)).rows[0];
   if(!build)return false;
-  const revision=Number(build.revision),plan=ScanningPlanSchema.parse(build.plan),inputs=InputSchema.parse(build.inputs),leaves=scanningLeaves(plan);
+  const revision=Number(build.revision),plan=ScanningPlanSchema.parse(build.plan),inputs=readScanningInputs(build.inputs),leaves=scanningLeaves(plan);
   const rows=(await db.query<{cell_x:number;cell_y:number;distance:number}>(`SELECT cell_x,cell_y,
     ST_Distance(ST_SetSRID(ST_Point(cell_x*512+256,cell_y*512+256),3763),
       ST_Transform(ST_SetSRID(ST_Point($4,$5),4326),3763)) distance
@@ -283,7 +289,7 @@ export async function scanningPlanStatus(db:DiscoveryDatabase,previewRevision?:n
     FROM batches b JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id
     GROUP BY b.id,b.created_at,b.completed_at,b.pause_after_completion ORDER BY b.created_at DESC,b.id`)).rows;
   return ScanningPlanStatusSchema.parse({schemaVersion:1,...control,preview:row?{
-    revision:Number(row.revision),plan:row.plan,state:row.state,total:row.total,evaluated:row.evaluated,assigned:row.assigned,
+    revision:Number(row.revision),plan:{...row.plan as object,requiredModalities:['LIDAR']},state:row.state,total:row.total,evaluated:row.evaluated,assigned:row.assigned,
     overlaps:row.overlap_count,unresolved:row.unresolved,partial:row.partial,fullyExcluded:row.fully_excluded,
     excludedSquareMetres:row.excluded_square_metres,sha256:row.sha256,failure:row.failure,
   }:null,stages:stages.map(s=>({...s,completedAt:s.completedAt?.toISOString()??null})),diagnostics,

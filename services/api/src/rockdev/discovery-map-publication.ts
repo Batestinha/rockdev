@@ -14,13 +14,13 @@ const eligible = `SELECT DISTINCT ON (j.id) j.id,j.payload,j.territory,j.priorit
   CROSS JOIN LATERAL (SELECT min(value::text)::jsonb raster,count(*) n
     FROM jsonb_array_elements(coalesce(r.receipt->'artifacts','[]')) a(value)
     WHERE value->>'mediaType'='image/tiff') a
-  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery') AND a.n=1
+  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND (j.payload ? 'terrain')<>(j.payload ? 'imagery') AND a.n=1
     AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs m WHERE m.kind='PUBLISH_MAP_LAYERS'
       AND m.payload->>'scanJobId'=j.id::text AND m.payload->'raster'->>'sha256'=a.raster->>'sha256')
   ORDER BY j.id,r.created_at DESC`;
 const emptyCells=`SELECT j.id,j.payload,r.receipt FROM rockdev.discovery_jobs j
   JOIN rockdev.discovery_receipts r ON r.job_id=j.id AND r.receipt->>'status'='NO_DATA'
-  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND j.state='NO_DATA' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery')
+  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND j.state='NO_DATA' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery')
     AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_map_publications p WHERE p.scan_job_id=j.id)
   ORDER BY j.id,r.created_at DESC`;
 
@@ -33,7 +33,7 @@ export async function queueMapPublications(client: PoolClient) {
   // A verified empty raster is a known zero, independent of map-rendering work.
   // Reuse the immutable native empty-cell evidence; do not invent missing tiles.
   for(const row of (await client.query(`${emptyCells} LIMIT 16`)).rows){
-    const preparation=row.payload.terrain??row.payload.imagery,modality=row.payload.terrain?'LIDAR':'VISUAL';
+    const preparation=row.payload.terrain,modality='LIDAR';
     const empty=row.receipt.noData?.find((n:{evidence:{modality:string}})=>n.evidence.modality===modality);
     if(!empty)continue;
     const [w,s,e,n]=preparation.cell.bounds,resolution=preparation.source.resolutionMetres,crs=Number(preparation.source.nativeCrs.slice(5));
@@ -50,8 +50,8 @@ export async function queueMapPublications(client: PoolClient) {
   const rows=(await client.query(`SELECT * FROM (${eligible}) available ORDER BY requested_at NULLS LAST,CASE WHEN requested_at IS NULL THEN (geographic->>'phase')::int ELSE 0 END,CASE WHEN requested_at IS NULL THEN (geographic->>'band')::int ELSE 0 END,effective_priority DESC,id LIMIT 16`)).rows;
   for (const row of rows) {
     const payload=MapPublicationPayloadSchema.parse({scanJobId:row.id,
-      modality:row.payload.terrain ? "LIDAR" : "VISUAL",
-      preparation:row.payload.terrain??row.payload.imagery,raster:row.raster,derivation:MAP_PRODUCT_DERIVATION});
+      modality:"LIDAR",
+      preparation:row.payload.terrain,raster:row.raster,derivation:MAP_PRODUCT_DERIVATION});
     const sha=discoveryDigest({kind:"PUBLISH_MAP_LAYERS",payload});
     await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
       VALUES($1,$2,'PUBLISH_MAP_LAYERS',$3,$2,$4,$5) ON CONFLICT DO NOTHING`,
@@ -60,6 +60,7 @@ export async function queueMapPublications(client: PoolClient) {
 }
 
 export async function publishMapProducts(client:PoolClient,jobId:string,payload:MapPublicationPayload,raw:unknown) {
+  if(payload.modality!=="LIDAR")discoveryFail("scanner_retired","Image scan publication has been retired");
   const receipt=MapPublicationReceiptSchema.parse(raw),preparation=payload.preparation;
   if (receipt.scanJobId!==payload.scanJobId || receipt.sourceSha256!==preparation.sourceManifestSha256 ||
       receipt.rasterSha256!==payload.raster.sha256 || receipt.modality!==payload.modality ||
@@ -80,7 +81,7 @@ export async function publishMapProducts(client:PoolClient,jobId:string,payload:
   for(const product of receipt.products) {
     if(product.minimumZoom!==13 || product.maximumZoom!==19 || product.resolutionMetres!==resolution ||
       product.display.mediaType!=="application/vnd.pmtiles" || (product.values&&product.values.mediaType!=="application/vnd.pmtiles") ||
-      (payload.modality==="VISUAL"?!["IMAGERY","COVERAGE"].includes(product.kind):product.kind==="IMAGERY") ||
+      product.kind==="IMAGERY" ||
       (product.kind==="ELEVATION"&&product.encoding!=="TERRARIUM") ||
       (product.kind==="SLOPE"&&product.encoding!=="SLOPE_MILLIDEGREES"))
       discoveryFail("map_product_type","Map product type or resolution differs from its derivation");

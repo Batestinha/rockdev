@@ -61,7 +61,7 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
         'Both sources are delivered on demand. The overview uses older photography; zoom in for 2025 detail where available.'}</Typography.Text>
     </div>:null}
     <Collapse size="small" items={[{key:"coverage",label:"Map sources & provider health",children:<Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Mainland discovery expands in stages as DGT elevation data and imagery are acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>
+    <Typography.Text type="secondary">Mainland discovery expands in stages as DGT LiDAR elevation data is acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>
     {discoveryStatus?<Typography.Text>{discoveryStatus.sources.length} registered discovery sources · {discoveryStatus.queued} discovery jobs queued.</Typography.Text>:null}
     {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}
     {error?<Alert type="warning" message={error}/>:null}

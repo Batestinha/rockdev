@@ -12,7 +12,8 @@ import {DiscoveryError,discoveryDigest,discoveryUuid} from "./discovery-support.
 import {refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 
 const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
-  AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id)
+  AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id
+    AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.receipt->'objects') o WHERE o->>'gdalProfile'='DGT_MDT_50CM_GEOTIFF_V1'))
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=cell.id)
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE'
     AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
@@ -206,7 +207,7 @@ export class NationalAcquisitionService {
         await freezeAcquisitionPriority(c,row.id);
         const geometry=(await c.query<{geometry:RockdevDgtPreview["geometry"]}>(`SELECT ST_AsGeoJSON(ST_Envelope(ST_Transform(ST_Segmentize(
           ST_MakeEnvelope($1*8000-512,$2*8000-512,($1+1)*8000+512,($2+1)*8000+512,3763),1000),4326)))::jsonb geometry`,[row.cell_x,row.cell_y])).rows[0]!.geometry;
-        const preview=await this.dgt.requestPreview(row.actor_user_id,{mutationId:discoveryUuid(`national-preview:${row.id}:${row.attempts}`),geometry,collections:['MDT_50CM','ORTOS_2025']},{x:row.cell_x,y:row.cell_y});
+        const preview=await this.dgt.requestPreview(row.actor_user_id,{mutationId:discoveryUuid(`national-lidar-preview:${row.id}:${row.attempts}`),geometry,collections:['MDT_50CM']},{x:row.cell_x,y:row.cell_y});
         await c.query("UPDATE rockdev.national_acquisition_cells SET state='PREVIEW',preview_id=$2,attempts=attempts+1,updated_at=clock_timestamp(),failure_code=NULL WHERE id=$1",[row.id,preview.previewId]);
         await this.event(row.id,'PREVIEW_REQUESTED',{previewId:preview.previewId});
       } catch(e) {

@@ -654,7 +654,7 @@ export function PlaceMap({
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
-  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
+  coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: {
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
   onRasterError?:(message:string|undefined)=>void;

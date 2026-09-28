@@ -14,7 +14,7 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
   const manual=(await db.query<{id:string;manifest_sha256:string;manifest:Registration['source'];modality:Registration['modality'];geography:Registration['geography']}>(`
     SELECT b.id,s.manifest_sha256,s.manifest,s.modality,ST_AsGeoJSON(s.geography)::jsonb geography
     FROM rockdev.scanning_manual_batches b JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id
-    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND' WHERE p.completed_at IS NULL
+    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND' AND s.modality='LIDAR' WHERE p.completed_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
       AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_manual_registration_passes done WHERE done.request_id=b.id AND done.source_sha256=s.manifest_sha256)
       AND (s.manifest_sha256 IN (SELECT jsonb_array_elements_text(b.inputs->'sourceManifestSha256s'))
@@ -34,7 +34,7 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
     SELECT c.execution_id,p.stage_id,s.manifest_sha256,s.manifest,s.modality,ST_AsGeoJSON(s.geography)::jsonb geography
     FROM rockdev.scanning_control c JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision
     JOIN rockdev.scanning_stage_progress p ON p.execution_id=c.execution_id AND p.state='ACTIVE'
-    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND'
+    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND' AND s.modality='LIDAR'
     WHERE NOT c.paused AND rockdev.discovery_automatic_scanning()
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
       AND (s.manifest_sha256 IN (SELECT jsonb_array_elements_text(r.inputs->'sourceManifestSha256s'))

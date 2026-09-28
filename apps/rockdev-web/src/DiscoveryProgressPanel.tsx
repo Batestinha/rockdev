@@ -23,9 +23,9 @@ function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
   </div>;
 }
 function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
-  return <div className="scan-area-facts">{(['lidar','imagery'] as const).map(key=>{
+  return <div className="scan-area-facts">{(['lidar'] as const).map(key=>{
     const facts=area.sourceCoverage[key],km=(value:number)=>`${(value/1e6).toFixed(3)} km²`;
-    return <div key={key}><strong>{key==='lidar'?'LiDAR':'Imagery'}</strong>
+    return <div key={key}><strong>{'LiDAR'}</strong>
       <div>Source checked: {km(facts.measuredAreaSquareMetres)} of {km(area.cellAreaSquareMetres)}</div>
       <div>Usable pixels: {facts.validAreaSquareMetres===null?'Unknown':km(facts.validAreaSquareMetres)}</div>
       <div>Processed: {facts.processedAreaSquareMetres===null?'Unknown':km(facts.processedAreaSquareMetres)}</div>
@@ -75,13 +75,13 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
           {coverageStale?<Alert type="warning" message="Coverage could not be refreshed. These are the last received cells."/>:null}
           <AreaCoverage area={area}/>
           <Typography.Paragraph>{scanAreaMessage(area)}</Typography.Paragraph>
-          <Counts title="LiDAR jobs in this area" value={area.lidar}/><Counts title="Imagery jobs in this area" value={area.imagery}/>
+          <Counts title="LiDAR jobs in this area" value={area.lidar}/>
           <Typography.Text type="secondary">Processed source areas may contain gaps. Scan completion does not establish boulder presence or climbing suitability.</Typography.Text>
           <Typography.Text>Latest completed scan: {date(area.lastCompletedAt)}</Typography.Text>
           {area.retryAt?<Typography.Text>Retry after {date(area.retryAt)}</Typography.Text>:null}
           {area.failureCode?<Alert type="warning" message={scanFailure(area.failureCode)} description={area.failureCode}/>:null}
           {selected?<Button onClick={()=>onLocate(area.center)}>Show area on map</Button>:null}</>:null}
-        {progress?<><Counts title="Mainland · LiDAR" value={progress.lidar}/><Counts title="Mainland · Imagery" value={progress.imagery}/>
+        {progress?<><Counts title="Mainland · LiDAR" value={progress.lidar}/>
           <div><Typography.Text strong>Source acquisition</Typography.Text>
             <div>{progress.acquisition.registered} / {progress.acquisition.total} areas registered for discovery</div>
             <div>{progress.acquisition.awaiting} waiting for source data · {progress.acquisition.downloading} downloading · {progress.acquisition.validating} verifying · {progress.acquisition.preparing} downloaded, awaiting scan setup</div>
@@ -94,7 +94,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
             <div>{location(p.center)} · attempt {p.attempts}</div><div>{scanFailure(p.failureCode)}</div>
             <Typography.Text type="secondary">{p.retryAt?`Retry after ${date(p.retryAt)}`:'An acquisition retry is needed.'}</Typography.Text>
             {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>Locate</Button>:null}</div>)}</div>:null}
-          <div><Typography.Title level={5}>Recent scan outcomes</Typography.Title>{progress.recent.length===0?<Typography.Text>No scan outcomes yet.</Typography.Text>:progress.recent.map(p=><div className="discovery-work-row" key={p.id}>
+          <div><Typography.Title level={5}>Recent scan outcomes</Typography.Title>{progress.recent.length===0?<Typography.Text>No scan outcomes yet.</Typography.Text>:progress.recent.filter(p=>p.modality!=='VISUAL').map(p=><div className="discovery-work-row" key={p.id}>
             <div>{p.modality==='LIDAR'?'LiDAR':'Imagery'} · {location(p.center)} · {scanStages[p.stage].label}</div>{p.failureCode?<div>{scanFailure(p.failureCode)}</div>:null}<Typography.Text type="secondary">{date(p.completedAt)}</Typography.Text>
             {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>Locate</Button>:null}</div>)}</div>
         </>:null}

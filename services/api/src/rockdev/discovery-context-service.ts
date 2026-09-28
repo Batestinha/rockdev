@@ -4,7 +4,6 @@ import type { PoolClient } from "pg";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
 import { verifiedObservationGeology } from "./discovery-observation-geology.js";
 import { discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
-import { discoveryVisualSurfaceExclusions } from "./discovery-visual-surface-context.js";
 
 const missing=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_context_assessments assessed
   WHERE assessed.candidate_id=target.candidate_id AND assessed.observation_id IS NOT DISTINCT FROM target.observation_id
@@ -44,8 +43,7 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
     const location=observation?.location??row.location;
     const geology=await discoveryGeology(client,row.kind==="BOULDER"?footprint:sourceFace??footprint,row.kind,observedGeology);
     const exclusions=await discoveryArtificialExclusions(client,footprint,row.kind,sourceFace,base,location,{allowInferred:observation?.presence!=="PRESENT"});
-    exclusions.push(...await discoveryVisualSurfaceExclusions(client,footprint,
-      {allowInferred:observation?.presence!=="PRESENT",reviewFlags:row.payload.reviewFlags??[]}));
+
     // Source/context refresh cannot clear unresolved geometry or other physical
     // exclusions already established by native inference.
     const retained=(row.payload.exclusionReasons??[]).filter(reason=>!reason.startsWith("ARTIFICIAL_")&&!reason.startsWith("ROAD_CORRIDOR_")&&!reason.startsWith("VISUAL_SURFACE_REVIEW_")&&!reason.startsWith("EXPLICIT_AREA_EXCLUSION:"));

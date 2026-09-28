@@ -13,11 +13,12 @@ def acquire(manifest_path:Path,output:Path):
     if manifest_path.stat().st_size>1024**2:
         raise ValueError("model manifest exceeds bound")
     manifest=json.loads(manifest_path.read_bytes())
+    output.mkdir(parents=True,exist_ok=True)
     for item in manifest["files"]:
         name=item["name"]
         if name.startswith("/") or any(part in ("", ".", "..") for part in name.split("/")):
             raise ValueError("invalid model asset name")
-        url=item.get("url") or f"https://huggingface.co/google/owlvit-base-patch32/resolve/{manifest['owlvitRevision']}/{name.split('/')[-1]}"
+        url=item["url"]
         parsed=urlparse(url)
         if parsed.scheme!="https" or parsed.hostname not in ("huggingface.co","download.pytorch.org"):
             raise ValueError("model source is not a reviewed official host")

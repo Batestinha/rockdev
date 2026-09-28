@@ -56,6 +56,13 @@ async function native(script:string,args:string[]) {
 }
 
 describe("current discovery worker",()=>{
+  it.each([false,true])('refuses imagery scan work before native processing (mixed=%s)',async mixed=>{
+    const {config}=await setup(),runner=vi.fn();
+    const retired=work('SCAN',{imagery:terrain,...(mixed?{terrain}:{}),configuration:{}});
+    await expect(new DiscoveryWorker(config,{fetch:api([retired],[],[]),runNative:runner}).runOnce()).rejects.toThrow('Image scanner is retired');
+    expect(runner).not.toHaveBeenCalled();
+  });
+
   it('reports source preparation and detection stages bound to its current lease',async()=>{
     const {root,config}=await setup();await installInput(root);const claim=work('SCAN',{terrain,configuration:{}});
     const fetcher=api([claim],[],[]),worker=new DiscoveryWorker(config,{fetch:fetcher,runNative:native});

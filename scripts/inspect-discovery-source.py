@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register native DGT terrain and imagery from a verified acquisition receipt."""
+"""Register native DGT terrain from a verified acquisition receipt."""
 import argparse
 import hashlib
 import json
@@ -12,7 +12,6 @@ import time
 os.environ["GDAL_NUM_THREADS"]="1"
 os.environ["OPENBLAS_NUM_THREADS"]="1"
 import rasterio
-from discovery_rgb import rgb_profile
 from discovery_crs import matches_horizontal_crs
 
 
@@ -38,7 +37,7 @@ def verify(root:Path,item:dict):
 
 def inspect(work:dict,acquisition_root:Path,image_digest:str):
     started=time.monotonic()
-    groups={"LIDAR":[],"VISUAL":[]}
+    groups={"LIDAR":[]}
     seen=set()
     objects=work["receipt"]["objects"]
     if not 1<=len(objects)<=200:raise ValueError("acquisition inventory exceeds its bound")
@@ -48,24 +47,26 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
         profile=item["gdalProfile"]
         if profile not in ("DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1"):
             raise ValueError("acquisition contains an unsupported native profile")
-        modality="LIDAR" if profile=="DGT_MDT_50CM_GEOTIFF_V1" else "VISUAL"
+        if profile=="DGT_ORTOS_2025_GEOTIFF_V1":
+            # Old mixed acquisitions retain these objects in their original receipt.
+            continue
+        modality="LIDAR"
         path=verify(acquisition_root,item)
         with rasterio.Env(GDAL_CACHEMAX=32*1024**2),rasterio.open(path) as source:
-            resolution=.5 if modality=="LIDAR" else .25
+            resolution=.5
             if not matches_horizontal_crs(source.crs,"EPSG:3763") or source.res!=(resolution,resolution) or source.transform.b!=0 or source.transform.d!=0:
                 raise ValueError("acquired raster differs from its native metric profile")
             if source.width*source.height>1_000_000_000:
                 raise ValueError("acquired raster dimensions exceed inspected product bounds")
             if modality=="LIDAR" and (source.count!=1 or source.nodata is None):
                 raise ValueError("terrain profile needs one elevation band and nodata")
-            if modality=="VISUAL":rgb_profile(source)
             groups[modality].append({"fileName":item["sha256"]+".tif","sha256":item["sha256"],"byteSize":item["byteSize"],
                 "metricBounds":list(source.bounds),"acquisitionObjectKey":item["objectKey"]})
     sources=[]
     for modality,assets in groups.items():
         if not assets:continue
         source={"sourceId":f"dgt-mainland-{work['cellId']}-{modality.lower()}","sourceVersion":"receipt-"+work["receipt"]["receiptSha256"][:32],
-            "nativeCrs":"EPSG:3763","resolutionMetres":.5 if modality=="LIDAR" else .25,"acquiredAt":None,
+            "nativeCrs":"EPSG:3763","resolutionMetres":.5,"acquiredAt":None,
             "license":"CC BY 4.0","attribution":"© Direção-Geral do Território","analysisAllowed":True,
             "assets":sorted(assets,key=lambda asset:asset["fileName"])}
         if modality=="LIDAR":source["verticalDatum"]="Cascais height datum"

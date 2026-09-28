@@ -20,7 +20,7 @@ type ScanPayload=Extract<DiscoveryWork,{kind:"SCAN"}>["payload"];
 type Preparation=NonNullable<ScanPayload["terrain"]>;
 type ArtifactMetadata=Record<string,unknown>&{analysisPath:string;sourceId:string;sourceSha256:string;crs:string;coreBounds:number[]};
 type Prepared={artifact:DiscoveryArtifact;metadata:ArtifactMetadata;noData?:ReturnType<typeof DiscoveryEmptyCellSchema.parse>};
-interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain"|"imagery",Prepared>>;runs:Partial<Record<"geometry"|"lidar"|"visual",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;nativeCheckpoints:Partial<Record<"lidar"|"visual",DiscoveryArtifact>>}
+interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain",Prepared>>;runs:Partial<Record<"geometry"|"lidar",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;nativeCheckpoints:Partial<Record<"lidar",DiscoveryArtifact>>}
 
 export async function readBounded(path:string,maximum:number):Promise<Buffer> {
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -162,14 +162,14 @@ export class DiscoveryWorker {
     }
     return sourceRoot;
   }
-  private async prepare(kind:"terrain"|"imagery",preparation:Preparation,directory:string,signal:AbortSignal):Promise<Prepared> {
+  private async prepare(kind:"terrain",preparation:Preparation,directory:string,signal:AbortSignal):Promise<Prepared> {
     const sourceRoot=await this.ensureInputs(preparation,signal),workPath=join(directory,"preparation-work.json");await atomicJson(workPath,preparation);
-    await this.native(kind==="terrain"?"prepare-national-detector-cell.py":"prepare-discovery-imagery.py",["--work",workPath,"--source-root",sourceRoot,"--output-root",directory,"--acquisition-root",this.config.acquisitionRoot],signal);
+    await this.native("prepare-national-detector-cell.py",["--work",workPath,"--source-root",sourceRoot,"--output-root",directory,"--acquisition-root",this.config.acquisitionRoot],signal);
     const metadata=await maybeJson(join(directory,"preparation.json")) as ArtifactMetadata;
     if(metadata?.sourceSha256!==preparation.sourceManifestSha256||metadata?.sourceId!==preparation.source.sourceId)throw new Error("prepared raster lost its source binding");
     if(metadata.contract==="topomare.rockdev.discovery-empty-cell.v1")return {
       artifact:await this.retain(join(directory,"preparation.json")),metadata,noData:DiscoveryEmptyCellSchema.parse(metadata)};
-    const path=join(directory,kind==="terrain"?"analysis.tif":"imagery.tif");
+    const path=join(directory,"analysis.tif");
     return {artifact:await this.retain(path,"image/tiff"),metadata};
   }
   private async scan(work:Extract<DiscoveryWork,{kind:"SCAN"}>,directory:string,signal:AbortSignal,started:number) {
@@ -177,16 +177,15 @@ export class DiscoveryWorker {
     if(!(await maybeJson(statePath))&&work.checkpoint)await copyFile(await this.artifactPath(work.checkpoint),statePath,constants.COPYFILE_EXCL);
     const state:ScanState=(await maybeJson(statePath) as ScanState|undefined)??{workSha256:work.workSha256,imageDigest:this.config.imageDigest,prepared:{},runs:{},artifacts:[],nativeCheckpoints:{}};
     if(state.workSha256!==work.workSha256||state.imageDigest!==this.config.imageDigest)throw new Error("retained scan checkpoint belongs to different work or worker image");
-    const totalSteps=2+(work.payload.terrain?2:0)+(work.payload.imagery?2:0)+(work.payload.terrain&&work.payload.models?.lidar?1:0);
+    const totalSteps=2+(work.payload.terrain?2:0)+(work.payload.terrain&&work.payload.models?.lidar?1:0);
     const completedSteps=()=>Number(Boolean(state.scenesComplete))+
       (work.payload.terrain?Number(Boolean(state.prepared.terrain))+Number(Boolean(state.prepared.terrain?.noData||state.runs.geometry)):0)+
-      (work.payload.imagery?Number(Boolean(state.prepared.imagery))+Number(Boolean(state.prepared.imagery?.noData||state.runs.visual)):0)+
       (work.payload.terrain&&work.payload.models?.lidar?Number(Boolean(state.prepared.terrain?.noData||state.runs.lidar)):0);
     const stage=(name:DiscoveryWorkerProgress['stage'])=>this.stage(name,completedSteps(),totalSteps);
     const save=()=>atomicJson(statePath,state);
-    for(const kind of ["terrain","imagery"] as const) {
+    for(const kind of ["terrain"] as const) {
       const preparation=work.payload[kind];if(!preparation||state.prepared[kind])continue;
-      await stage(kind==='terrain'?'PREPARING_LIDAR':'PREPARING_IMAGERY');
+      await stage('PREPARING_LIDAR');
       const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
       state.prepared[kind]=await this.prepare(kind,preparation,path,signal);state.artifacts.push(state.prepared[kind]!.artifact);await save();
       if((performance.now()-started)/1000>900)break;
@@ -201,16 +200,16 @@ export class DiscoveryWorker {
       await this.native("discover-terrain.py",["--input",input,"--output",output],signal);
       DiscoveryNativeRunSchema.parse(await maybeJson(output));state.runs.geometry=await this.retain(output);await save();
     }
-    for(const kind of ["lidar","visual"] as const) {
-      const prepared=state.prepared[kind==="lidar"?"terrain":"imagery"],model=work.payload.models?.[kind];
+    for(const kind of ["lidar"] as const) {
+      const prepared=state.prepared.terrain,model=work.payload.models?.[kind];
       if(!prepared||prepared.noData||state.runs[kind]||(kind==="lidar"&&!model))continue;
       const remaining=1100-(performance.now()-started)/1000;if(remaining<30)break;
-      await stage(kind==='lidar'?'LIDAR_MODEL':'VISUAL_MODEL');
+      await stage('LIDAR_MODEL');
       const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
       if(state.nativeCheckpoints[kind]&&!(await maybeJson(join(path,"scan.json"))))await copyFile(await this.artifactPath(state.nativeCheckpoints[kind]!),join(path,"scan.json"),constants.COPYFILE_EXCL);
       const input=join(path,"request.json"),output=join(path,"result.json");
       // The native checkpoint identity excludes the remaining per-lease time budget.
-      await atomicJson(input,{modality:kind==="lidar"?"LIDAR":"VISUAL",analysisPath:await this.artifactPath(prepared.artifact),sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,coreBounds:prepared.metadata.coreBounds,configuration:work.payload.configuration,...(model?{model}:{}),maxSeconds:Math.floor(Math.min(840,remaining))});
+      await atomicJson(input,{modality:"LIDAR",analysisPath:await this.artifactPath(prepared.artifact),sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,coreBounds:prepared.metadata.coreBounds,configuration:work.payload.configuration,...(model?{model}:{}),maxSeconds:Math.floor(Math.min(840,remaining))});
       await this.native("discovery-ml.py",["scan","--input",input,"--output",output,"--root",this.config.dataRoot,"--models-root",this.config.modelsRoot,"--image-digest",this.config.imageDigest],signal);
       const result=await maybeJson(output) as {status:string;checkpoint:DiscoveryArtifact;run:DiscoveryNativeRun;resources:{peakRssMiB:number}};
       this.peakNativeRssMiB=Math.max(this.peakNativeRssMiB,result.resources.peakRssMiB);
@@ -218,7 +217,7 @@ export class DiscoveryWorker {
       if(result.status==="COMPLETED") {const runPath=join(path,"run.json");await atomicJson(runPath,DiscoveryNativeRunSchema.parse(result.run));state.runs[kind]=await this.retain(runPath);}
       await save();if(result.status!=="COMPLETED")break;
     }
-    let complete=(!work.payload.terrain||Boolean(terrain?.noData)||Boolean(state.runs.geometry))&&(!work.payload.terrain||Boolean(terrain?.noData)||!work.payload.models?.lidar||Boolean(state.runs.lidar))&&(!work.payload.imagery||Boolean(state.prepared.imagery?.noData)||Boolean(state.runs.visual));
+    let complete=(!work.payload.terrain||Boolean(terrain?.noData)||Boolean(state.runs.geometry))&&(!work.payload.terrain||Boolean(terrain?.noData)||!work.payload.models?.lidar||Boolean(state.runs.lidar));
     if(!state.scenesComplete&&complete) {
       await stage('REVIEW_SCENES');
       state.scenes=[];
@@ -232,7 +231,7 @@ export class DiscoveryWorker {
         }
         if(!regularGrid&&!candidates.length)continue;
         const input=join(directory,`${kind}-scenes-request.json`),output=join(directory,`${kind}-scenes.json`);
-        await atomicJson(input,{sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,analysisPath:await this.artifactPath(prepared.artifact),raster:prepared.artifact,modality:kind==="terrain"?"LIDAR":"VISUAL",coreBounds:prepared.metadata.coreBounds,
+        await atomicJson(input,{sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,analysisPath:await this.artifactPath(prepared.artifact),raster:prepared.artifact,modality:"LIDAR",coreBounds:prepared.metadata.coreBounds,
           regularGrid,maximumScenes:regularGrid?64:16,candidateLocations:candidates.sort((a,b)=>b.score-a.score).slice(0,2000).map(candidate=>candidate.location.coordinates)});
         await this.native("prepare-discovery-scenes.py",["--input",input,"--output",output,"--root",this.config.dataRoot],signal);
         const result=await maybeJson(output) as {scenes:unknown[];artifacts:DiscoveryArtifact[]};state.scenes.push(...result.scenes);state.artifacts.push(...result.artifacts);
@@ -251,6 +250,10 @@ export class DiscoveryWorker {
     const claimed=await this.api("claim",{serviceClass:this.config.workClass});
     if(!claimed)return this.config.workClass==="foreground"?false:(await this.cleanupScratch()).jobs>0;
     const work=DiscoveryWorkSchema.parse(claimed);
+    if((work.kind==="SCAN"&&(!work.payload.terrain||work.payload.imagery||work.payload.models?.visual))||
+      ((work.kind==="TRAIN"||work.kind==="EVALUATE")&&work.payload.snapshot.modality!=="LIDAR")||
+      (work.kind==="PUBLISH_MAP_LAYERS"&&work.payload.modality!=="LIDAR"))
+      throw new Error("Image scanner is retired; only LiDAR work is supported");
     if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
     const started=performance.now(),directory=await managedPath(this.config.dataRoot,`discovery/jobs/${work.jobKey}/${this.config.imageDigest.slice(7)}`);await mkdir(directory,{recursive:true,mode:0o700});
     const controller=new AbortController();this.activeController=controller;if(this.stopping)controller.abort();let renewing=false;this.peakNodeRssMiB=process.memoryUsage().rss/MiB;this.peakNativeRssMiB=0;

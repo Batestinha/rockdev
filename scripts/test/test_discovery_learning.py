@@ -51,6 +51,13 @@ class DiscoveryLearningTests(unittest.TestCase):
         return {"schemaVersion":1,"contract":"topomare.rockdev.discovery-training-snapshot.v1","snapshotId":str(uuid.uuid4()),
             "cutoffAt":"2026-09-14T18:26:00.000Z","modality":"LIDAR","candidateKinds":["BOULDER"],"scenes":scenes}
 
+    def test_image_scanning_and_training_are_retired(self):
+        with self.assertRaisesRegex(ValueError,"retired"):
+            ml.scan({"modality":"VISUAL"},self.root,self.root,self.root,"sha256:"+"f"*64)
+        snapshot=self.snapshot([self.scene()]);snapshot["modality"]="VISUAL"
+        with self.assertRaisesRegex(ValueError,"retired"):
+            ml.validate_snapshot(snapshot,ml.digest(snapshot))
+
     def test_unknown_terrain_pixels_are_not_negatives(self):
         scene=self.scene(fully_reviewed=False)
         target,known,_extents,_mask=ml.terrain_targets(scene,np.ones((64,64),dtype=bool),64,64)
@@ -62,11 +69,6 @@ class DiscoveryLearningTests(unittest.TestCase):
         _target,known,_extents,mask=ml.terrain_targets(scene,invalid,64,64)
         self.assertFalse(bool(mask.any()))
 
-    def test_visual_scene_requires_complete_review(self):
-        with self.assertRaisesRegex(ValueError,"every visible target"):
-            ml.visual_target(self.scene(fully_reviewed=False))
-        scene=self.scene();scene["annotations"]=[]
-        self.assertEqual(tuple(ml.visual_target(scene)["boxes"].shape),(0,4))
 
     def test_point_feedback_has_no_invented_extent_or_background(self):
         scene=self.scene(fully_reviewed=False)
@@ -81,33 +83,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertEqual(float(target.sum()),0)
         self.assertFalse(bool(mask.any()))
 
-    def test_partial_visual_absence_rejects_only_the_named_class(self):
-        logits=torch.tensor([[0.,1.,2.]],requires_grad=True)
-        loss=ml.partial_visual_classification(logits,torch.tensor([1]),torch.tensor([False]))
-        expected=-torch.log(1-logits.softmax(-1)[0,1])
-        self.assertAlmostEqual(float(loss.detach()),float(expected.detach()),places=6)
-        loss.backward()
-        self.assertGreater(float(logits.grad[0,1]),0)
-        self.assertLess(float(logits.grad[0,2]),0)  # does not declare another class absent
 
-    def test_partial_visual_points_update_classifier_and_proposals_without_box_regression(self):
-        torch.manual_seed(3)
-        model=ml.make_mobile(self.root,False,['BOULDER']);model.train()
-        scene=self.scene(fully_reviewed=False);scene['modality']='VISUAL'
-        scene['annotations'][0].update(geometry='POINT',origin='PLACE_FEEDBACK',box=[39.5,39.5,40.5,40.5])
-        self.assertTrue(ml.is_training_scene(scene,['BOULDER']))
-        held_out={**scene,'partition':'TEST'}
-        self.assertFalse(ml.is_training_scene(held_out,['BOULDER']))
-        values=torch.rand(3,64,64)
-        loss=ml.partial_visual_loss(model,values,np.ones((64,64),dtype=bool),scene)
-        self.assertTrue(bool(torch.isfinite(loss)))
-        loss.backward()
-        self.assertGreater(float(model.roi_heads.box_predictor.cls_score.weight.grad.abs().sum()),0)
-        self.assertGreater(float(model.rpn.head.cls_logits.weight.grad.abs().sum()),0)
-        self.assertIsNone(model.rpn.head.bbox_pred.weight.grad)
-        self.assertIsNone(model.roi_heads.box_predictor.bbox_pred.weight.grad)
-        self.assertTrue(all(p.grad is None for p in model.backbone.parameters()))
-        self.assertIsNone(ml.partial_visual_loss(model,values,np.zeros((64,64),dtype=bool),scene))
 
     def test_corrected_annotation_checksum_cannot_be_reused(self):
         snapshot=self.snapshot([self.scene()]);snapshot["scenes"][0]["annotations"][0]["presence"]=False
@@ -231,7 +207,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertEqual(len(ml.suppress(predictions)),3)
 
     def test_no_inference_when_only_halo_pixels_remain_valid(self):
-        for modality in ['LIDAR','VISUAL']:
+        for modality in ['LIDAR']:
             with self.subTest(modality=modality):
                 path=self.root/(modality+'-masked.tif')
                 values=np.ones((1 if modality=='LIDAR' else 3,128,128),dtype=np.float32)
@@ -240,47 +216,21 @@ class DiscoveryLearningTests(unittest.TestCase):
                     raster.write(values);raster.update_tags(policy_mask_sha256='b'*64,source_valid_core_pixels='4096',policy_excluded_core_pixels='4096',eligible_valid_core_pixels='0')
                 model={'architecture':'TERRAIN_FCN_V1','sha256':'c'*64,'snapshotSha256':'d'*64,'modelVersion':'fixture'} if modality=='LIDAR' else None
                 request={'modality':modality,'analysisPath':str(path),'sourceId':'fixture','sourceSha256':self.source_sha,
-                    'coreBounds':[-89984,-140048,-89952,-140016],'configuration':{'terrainWindowPixels':128,'visualWindowPixels':128},'maxSeconds':60}
+                    'coreBounds':[-89984,-140048,-89952,-140016],'configuration':{'terrainWindowPixels':128},'maxSeconds':60}
                 if model:request['model']=model
                 fake=Mock();fake.eval.return_value=fake
-                with patch.object(ml,'load_model',return_value=fake),patch.object(ml,'OwlBootstrap',return_value=fake),patch.object(ml,'predict_terrain',side_effect=AssertionError('No owned valid core pixels')) as predict:
-                    fake.predict_with_surfaces.side_effect=AssertionError('No owned valid core pixels')
+                with patch.object(ml,'load_model',return_value=fake),patch.object(ml,'predict_terrain',side_effect=AssertionError('No owned valid core pixels')) as predict:
                     result=ml.scan(request,self.root,self.root,self.root/('scan-empty-'+modality),'sha256:'+'f'*64)
-                    predict.assert_not_called();fake.predict_with_surfaces.assert_not_called()
+                    predict.assert_not_called()
                 self.assertEqual(result['status'],'COMPLETED');self.assertEqual(result['run']['candidates'],[])
                 self.assertEqual(result['run']['statistics']['eligibleValidCorePixels'],0)
 
-    def test_visual_rock_must_beat_furniture_for_the_same_object(self):
-        logits=torch.full((4,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
-        # A high raw rock score is still rejected when an umbrella explains the
-        # same box better. The nearby distinct rock remains independently valid.
-        logits[:,0]=2
-        logits[0,len(ml.OWL_ROCK_PROMPTS)]=3
-        logits[2,len(ml.OWL_ROCK_PROMPTS)+1]=2  # tie is unresolved
-        logits[3,0]=float("nan")
-        boxes=torch.tensor([[.2,.5,.1,.1],[.4,.5,.1,.1],[.6,.5,.1,.1],[.8,.5,.1,.1]])
-        result=ml.owl_rock_predictions(logits,boxes,256,256)
-        self.assertEqual(len(result),1)
-        self.assertEqual(result[0]["kind"],"BOULDER")
-        self.assertAlmostEqual(result[0]["box"][0],89.6,places=4)
 
-    def test_visual_competition_keeps_short_face_hypotheses_unmeasured(self):
-        logits=torch.full((1,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
-        logits[0,3]=2
-        result=ml.owl_rock_predictions(logits,torch.tensor([[.5,.5,.2,.2]]),256,256)
-        self.assertEqual(result[0]["kind"],"LOW_CLIFF")
-        with rasterio.open(self.root/"terrain.tif") as source:
-            candidate=ml.pixel_candidate(result[0],source,"fixture",self.source_sha,"OWL_VIT",0,0,None)
-        self.assertIsNone(candidate["metrics"]["heightMetres"])
-        self.assertIn("BASE_GEOMETRY_UNVERIFIED",candidate["reviewFlags"])
-        self.assertIn("HEIGHT_RANGE_REVIEW_REQUIRED",candidate["reviewFlags"])
-        with self.assertRaisesRegex(ValueError,"prompt policy"):
-            ml.owl_rock_predictions(logits[:,:4],torch.tensor([[.5,.5,.2,.2]]),256,256)
 
     def test_all_independent_box_heads_require_height_review_without_inventing_measurements(self):
         prediction={"kind":"BOULDER","box":[10.,10.,80.,80.],"score":.8}
         with rasterio.open(self.root/"terrain.tif") as source:
-            for engine in ("OWL_VIT","VISUAL_DETECTOR","TERRAIN_FCN"):
+            for engine in ("TERRAIN_FCN",):
                 with self.subTest(engine=engine):
                     candidate=ml.pixel_candidate(prediction,source,"fixture",self.source_sha,engine,0,0,None)
                     # A35m horizontal box does not supply any vertical height.
@@ -297,36 +247,7 @@ class DiscoveryLearningTests(unittest.TestCase):
             with self.subTest(maximum=maximum),self.assertRaisesRegex(ValueError,"height range"):
                 ml.boulder_height_range({"maximumBoulderHeightMetres":maximum})
 
-    def test_visual_surfaces_are_separate_bounded_competing_evidence(self):
-        logits=torch.full((3,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
-        logits[:,0]=-3
-        logits[0,len(ml.OWL_ROCK_PROMPTS)+6]=0  # roof substantially beats rock
-        logits[1,len(ml.OWL_ROCK_PROMPTS)+6]=-2.8  # insufficient margin
-        logits[2,len(ml.OWL_ROCK_PROMPTS)+8]=0  # broad road/background unresolved
-        boxes=torch.tensor([[.2,.5,.1,.1],[.4,.5,.1,.1],[.5,.5,1.,1.]])
-        result=ml.owl_surface_predictions(logits,boxes,256,256)
-        self.assertEqual({p["kind"] for p in result},{"BUILDING","ROAD_SURFACE"})
-        building=next(p for p in result if p["kind"]=="BUILDING")
-        self.assertGreaterEqual(building["score"],2*building["rockScore"])
-        self.assertIn("OBJECT_EXTENT_UNRESOLVED",next(p for p in result if p["kind"]=="ROAD_SURFACE")["reviewFlags"])
-        with rasterio.open(self.root/"terrain.tif") as source:
-            evidence=ml.pixel_surface_hypothesis(building,source,self.source_sha,None)
-        self.assertEqual(evidence["kind"],"BUILDING")
-        self.assertNotIn("presence",evidence)
-        self.assertNotIn("metrics",evidence)
 
-    def test_whole_window_visual_boxes_remain_audit_evidence(self):
-        def item(box,score=.8):return {"kind":"BOULDER","box":box,"score":score}
-        self.assertNotIn("reviewFlags",ml.visual_extent(item([80,80,160,160]),256,256))
-        for box in ([0,0,255,255],[0,0,256,70]):
-            self.assertIn("OBJECT_EXTENT_UNRESOLVED",ml.visual_extent(item(box),256,256)["reviewFlags"])
-        self.assertNotIn("reviewFlags",ml.visual_extent(item([0,50,60,120]),256,256))
-        resolved=item([30,30,220,220],.7)
-        broad=ml.visual_extent(item([0,0,250,250],.95),256,256)
-        self.assertEqual(ml.suppress([broad,resolved]),[resolved])
-        with rasterio.open(self.root/"terrain.tif") as source:
-            candidate=ml.pixel_candidate(broad,source,"fixture",self.source_sha,"OWL_VIT",0,0,None)
-        self.assertIn("OBJECT_EXTENT_UNRESOLVED",candidate["reviewFlags"])
 
     def test_scan_grid_covers_core_edges_without_scanning_distant_halo(self):
         starts=ml.window_starts(4096,256,128,1024,3072)
@@ -364,44 +285,6 @@ class DiscoveryLearningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"source differs"):
             module.prepare({**request,"sourceSha256":"b"*64},self.root,self.root/"scenes-wrong-source")
 
-    def test_inactive_kind_has_no_classification_gradient(self):
-        model=ml.make_mobile(self.root,False,("BOULDER",));model.candidate_kinds=("BOULDER",);model.train();model.backbone.eval()
-        target={"boxes":torch.tensor([[50.,50.,100.,100.],[140.,140.,220.,220.]]),"labels":torch.tensor([1,2])}
-        loss=sum(model([torch.zeros(3,256,256)],[target]).values());loss.backward()
-        self.assertTrue(bool(torch.isfinite(loss)))
-        gradient=model.roi_heads.box_predictor.cls_score.bias.grad
-        self.assertEqual(float(gradient[2]),0)
-        self.assertNotEqual(float(gradient[1]),0)
-
-    @unittest.skipUnless(os.environ.get("ROCKDEV_DISCOVERY_TEST_MODELS_ROOT"),"set the local pinned model bundle for pretrained visual integration")
-    def test_pretrained_visual_training_checkpoint_and_independent_evaluation(self):
-        models_root=Path(os.environ["ROCKDEV_DISCOVERY_TEST_MODELS_ROOT"])
-        image=self.root/"visual.tif"
-        rgb=np.full((3,128,128),90,dtype=np.uint8);rgb[:,34:46,34:46]=210
-        with rasterio.open(image,"w",driver="GTiff",width=128,height=128,count=3,dtype="uint8",crs="EPSG:3763",transform=self.transform) as source:source.write(rgb)
-        raster=ml.retain_artifact(self.root,image,"image/tiff")
-        scenes=[self.scene("visual-a"),self.scene("visual-b",presence=False)]
-        for scene in scenes:scene["modality"]="VISUAL";scene["raster"]=raster
-        snapshot=self.snapshot(scenes);snapshot["modality"]="VISUAL"
-        payload={"snapshot":snapshot,"snapshotSha256":ml.digest(snapshot),"configuration":{"seed":19,"epochs":1,"learningRate":.0001,"maxSeconds":60,"maxStepsPerRun":1}}
-        first=ml.train(payload,self.root,models_root,self.root/"visual-training","sha256:"+"f"*64)
-        self.assertEqual(first["status"],"CHECKPOINT")
-        self.assertNotEqual(first["initialParameterSha256"],first["parameterSha256"])
-        resumed=ml.train(payload,self.root,models_root,self.root/"visual-training","sha256:"+"f"*64)
-        self.assertEqual(resumed["status"],"COMPLETED")
-        self.assertEqual(resumed["optimizerSteps"],2)
-        self.assertNotEqual(first["parameterSha256"],resumed["parameterSha256"])
-        heldout=self.scene("heldout","TEST");heldout["modality"]="VISUAL";heldout["raster"]=raster;heldout["window"]["column"]=64
-        evaluation_snapshot=self.snapshot([*scenes,heldout]);evaluation_snapshot["modality"]="VISUAL"
-        evaluation={"snapshot":evaluation_snapshot,"snapshotSha256":ml.digest(evaluation_snapshot),"model":resumed["model"],
-                    "baselineEngine":"OWL_VIT","partition":"TEST","scoreThreshold":.35,"baselineScoreThreshold":.15,"maxSeconds":60}
-        result=ml.evaluate(evaluation,self.root,models_root,self.root/"visual-evaluation","sha256:"+"f"*64)
-        self.assertEqual(result["status"],"COMPLETED")
-        self.assertEqual(len(result["scenes"]),1)
-        self.assertIn("baselinePredictions",result["scenes"][0])
-        self.assertEqual(result["baselineEngine"],"OWL_VIT")
-        with self.assertRaisesRegex(ValueError,"worker image"):
-            ml.evaluate(evaluation,self.root,models_root,self.root/"visual-evaluation","sha256:"+"e"*64)
 
 
 if __name__=="__main__":unittest.main()

@@ -426,7 +426,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(scanCoveragePreference===undefined)return;
     try{localStorage.setItem(scanCoverageStorageKey,String(scanCoveragePreference));}catch{/* Keep the in-memory choice if storage is unavailable. */}
   },[scanCoveragePreference]);
-  const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('COMBINED');
+  const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('LIDAR');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
   const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery',viewport,scanCoverageVisible,active&&mainView==='map');
   const [rasterSource,setRasterSource]=useState<string>();

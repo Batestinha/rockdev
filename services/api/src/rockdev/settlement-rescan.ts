@@ -10,7 +10,7 @@ export async function pendingSettlementRescan(client:Pick<PoolClient,'query'>) {
   if((await client.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
   const result=await client.query(`SELECT 1 FROM rockdev.discovery_sources source
     JOIN rockdev.geographic_search_snapshots snapshot ON snapshot.active
-    WHERE (EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f WHERE f.snapshot_id=snapshot.snapshot_id
+    WHERE source.modality='LIDAR' AND (EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f WHERE f.snapshot_id=snapshot.snapshot_id
       AND f.kind='SETTLEMENT' AND f.properties->>'verifiedFootprint'='true' AND ST_Intersects(f.geometry,source.geography))
       OR EXISTS(SELECT 1 FROM rockdev.discovery_settlement_rescans previous
         WHERE previous.source_sha256=source.manifest_sha256 AND previous.snapshot_id<>snapshot.snapshot_id))
@@ -29,7 +29,7 @@ export async function queueSettlementRescan(client:Pick<PoolClient,'query'>,regi
         AND coalesce(job.payload->'terrain'->>'sourceManifestSha256',job.payload->'imagery'->>'sourceManifestSha256')=source.manifest_sha256),0) priority,
       snapshot.snapshot_id FROM rockdev.discovery_sources source
     JOIN rockdev.geographic_search_snapshots snapshot ON snapshot.active
-    WHERE (EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f WHERE f.snapshot_id=snapshot.snapshot_id
+    WHERE source.modality='LIDAR' AND (EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f WHERE f.snapshot_id=snapshot.snapshot_id
       AND f.kind='SETTLEMENT' AND f.properties->>'verifiedFootprint'='true' AND ST_Intersects(f.geometry,source.geography))
       OR EXISTS(SELECT 1 FROM rockdev.discovery_settlement_rescans previous
         WHERE previous.source_sha256=source.manifest_sha256 AND previous.snapshot_id<>snapshot.snapshot_id))

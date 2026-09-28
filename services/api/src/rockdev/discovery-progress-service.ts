@@ -15,7 +15,7 @@ const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_times
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
-  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED'`;
+  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j)`;
 const work=`SELECT j.id,j.kind,j.modality,(SELECT rockdev.discovery_job_priority(original)||jsonb_build_object('reasons',(rockdev.discovery_job_priority(original)->'reasons')||CASE WHEN rockdev.discovery_manual_job(original) OR NOT (rockdev.discovery_geographic_job_order(original) ? 'planId') THEN '[]'::jsonb ELSE jsonb_build_array(CASE (rockdev.discovery_geographic_job_order(original)->>'phase')::int WHEN 0 THEN 'Arrábida park first (including Sesimbra)' WHEN 1 THEN 'SNAC, REN and REFLOA' ELSE concat('Outward from Arrábida · band ',rockdev.discovery_geographic_job_order(original)->>'band') END) END) FROM rockdev.discovery_jobs original WHERE original.id=j.id) priority,CASE WHEN j.kind='PUBLISH_MAP_LAYERS' THEN CASE WHEN j.running THEN 'PUBLISHING' ELSE 'WAITING_PUBLICATION' END WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
   WHEN j.state='SKIPPED' THEN 'SKIPPED' WHEN j.state='NO_DATA' THEN 'NO_COVERAGE' WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
@@ -98,7 +98,7 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
   scans AS (
     SELECT s.*,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
     FROM rockdev.discovery_scan_lifecycle s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
-    WHERE j.territory='MAINLAND' AND ST_Intersects(s.geometry,b.g)
+    WHERE j.territory='MAINLAND' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND ST_Intersects(s.geometry,b.g)
   ), inputs AS (
     SELECT g.i,g.j,'a:'||a.id id,NULL::text modality,a.state,
       false running,(a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,a.paused,false updating,
@@ -186,7 +186,7 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
       SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,j.state scan_state
       FROM rockdev.discovery_map_publications p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
       JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_sha256
-      WHERE p.native_crs=3763 AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
+      WHERE p.native_crs=3763 AND p.modality='LIDAR' AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
       ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
         (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.revision DESC)
       SELECT floor(cell_x*512.0/$5)::int i,floor(cell_y*512.0/$5)::int j,modality,
@@ -200,7 +200,7 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
         j.*,floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float/$5)::int i,
         floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float/$5)::int k
       FROM rockdev.discovery_jobs j JOIN rockdev.discovery_scan_footprints f ON f.job_id=j.id
-      WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND f.geometry && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
+      WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j) AND f.geometry && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
       ORDER BY (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float,
         (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float,j.payload ? 'terrain',j.queued_at DESC,j.id DESC)
       SELECT i,k,CASE WHEN s.payload ? 'terrain' THEN 'LIDAR' ELSE 'VISUAL' END modality,

@@ -11,7 +11,7 @@ export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
   return <Space direction="vertical" size="small" style={{width:"100%"}}>
     <Typography.Text>{status.candidateCount.toLocaleString()} discovery candidates · {status.completed.toLocaleString()} completed jobs · {status.queued.toLocaleString()} queued</Typography.Text>
     {status.failed?<Alert type="warning" message={`${status.failed} jobs awaiting retry`}/>:null}
-    {status.learning.map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR"?"LiDAR learning":"Visual learning"}</Typography.Text>{" "}
+    {status.learning.filter(item=>item.modality==='LIDAR').map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR"?"LiDAR learning":"Visual learning"}</Typography.Text>{" "}
       <Tag color={l.activeModel?"green":"default"}>{l.paused?"Paused":l.activeModel?"Trained model active":"Initial detector"}</Tag>
       <Typography.Paragraph type="secondary">{l.positives} positives · {l.negatives} negatives · {l.trainingAreas} training areas. {l.message}</Typography.Paragraph></div>)}
     <Typography.Text type="secondary">Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.</Typography.Text>

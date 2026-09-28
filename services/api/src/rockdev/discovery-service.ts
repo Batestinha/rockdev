@@ -28,7 +28,6 @@ import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import { pendingDiscoveryContextRefresh, refreshDiscoveryContexts } from "./discovery-context-service.js";
 import { validateDiscoveryScanReceipt } from "./discovery-scan-validation.js";
 import { discoveryScanConfiguration as scanConfiguration } from "./discovery-scan-policy.js";
-import { publishDiscoverySurfaceHypotheses } from "./discovery-visual-surface-context.js";
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {budgetMapRead} from './map-read-budget.js';
@@ -48,6 +47,7 @@ export class DiscoveryService {
 
   async register(raw:unknown,actor:string|null,client?:PoolClient,humanFind?:HumanFindScanCause) {
     const registration=DiscoverySourceRegistrationSchema.parse(raw),source=registration.source;
+    if(registration.modality!=="LIDAR")discoveryFail("scanner_retired","Image scanning has been retired; only LiDAR sources can be scanned");
     const sha=discoveryDigest(source);
     const run=async(c:PoolClient)=>{
       await scanningLock(c);
@@ -60,7 +60,7 @@ export class DiscoveryService {
       const retained=(await c.query<{manifest_sha256:string}>("SELECT manifest_sha256 FROM rockdev.discovery_sources WHERE source_id=$1 AND source_version=$2 AND modality=$3",[source.sourceId,source.sourceVersion,registration.modality])).rows[0];
       if(retained?.manifest_sha256!==sha)discoveryFail("source_conflict","this source version already identifies different immutable bytes");
       const frozenInputs=registration.territory==='MAINLAND'?await scanningInputs(c):null;
-      const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,registration.modality),cells=new Set<string>();
+      const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,"LIDAR"),cells=new Set<string>();
       const settlementSnapshotId=(await c.query<{snapshot_id:string}>(
         'SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1')).rows[0]?.snapshot_id;
       for(const a of source.assets) {
@@ -88,11 +88,11 @@ export class DiscoveryService {
           ...(!planned&&settlementSnapshotId?{settlementSnapshotId}:{}),
           ...(planned?{scanPolicyMask:planned.mask}:{}),
           ...(settlementMask?{settlementMask}:{})};
-        const payload={...(registration.modality==="LIDAR"?{terrain:preparation}:{imagery:preparation}),
+        const payload={terrain:preparation,
           configuration:{...(planned?.inputs.configuration??scanConfiguration),preserveScenes:registration.priority>=50,
             modelRevision:planned?(planned.inputs.modelRevisions?.[registration.modality]??discoveryDigest(planned.inputs.models[registration.modality])):modelRevision,
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
-          models:planned?planned.inputs.models[registration.modality]:registration.modality==="LIDAR"?(models.lidar?{lidar:models.lidar}:{}):(models.visual?{visual:models.visual}:{})};
+          models:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
         const workSha=discoveryDigest({kind:"SCAN",payload}),id=discoveryUuid(workSha);
         const inserted=await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
           SELECT $1,$2,'SCAN',$3,$2,$4,$5 WHERE ST_Intersects(ST_Transform(ST_MakeEnvelope($6,$7,$8,$9,$10),4326),ST_GeomFromGeoJSON($11))
@@ -236,6 +236,8 @@ export class DiscoveryService {
       const job=(await c.query<JobRow>("SELECT * FROM rockdev.discovery_jobs WHERE id=$1 FOR UPDATE",[request.jobId])).rows[0];
       if(!job||job.work_sha256!==request.workSha256)discoveryFail("work_binding","receipt does not bind an issued immutable work item");
       if((await c.query("SELECT 1 FROM rockdev.discovery_receipts WHERE job_id=$1 AND receipt_sha256=$2",[job.id,receiptSha])).rowCount)return {recorded:true,replayed:true};
+      if(!(await c.query("SELECT rockdev.discovery_scanner_job_active(j) active FROM rockdev.discovery_jobs j WHERE id=$1",[job.id])).rows[0]?.active)
+        discoveryFail("scanner_retired","Image scanning has been retired");
       if(job.state!=="RUNNING"||job.lease_id!==request.leaseId||!job.lease_until||job.lease_until.getTime()<=Date.now())discoveryFail("lease_lost","work lease is no longer active");
       if(job.kind==="SCAN") {
         const configuration=(job.payload as DiscoveryScanPayload).configuration;
@@ -269,12 +271,11 @@ export class DiscoveryService {
         if(completed) {
           const payload=DiscoveryWorkSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-work.v6",jobId:job.id,leaseId:request.leaseId,jobKey:job.job_key,workSha256:job.work_sha256,kind:job.kind,payload:job.payload}).payload;
           if(!("configuration" in payload))discoveryFail("scan_payload","scan payload is unavailable");
-          for(const [runIndex,run] of receipt.runs.entries()) {
+          for(const run of receipt.runs) {
             const source=run.modality==="LIDAR"?(payload as DiscoveryScanPayload).terrain:(payload as DiscoveryScanPayload).imagery;
             if(!source||source.source.sourceId!==run.sourceEvidence.sourceId||source.sourceManifestSha256!==run.sourceEvidence.sourceSha256||
               source.source.nativeCrs!==run.sourceEvidence.crs)discoveryFail("scan_source_binding","scan evidence differs from its issued source manifest");
             await this.publishRun(c,job.id,run,source.cell.bounds);
-            await publishDiscoverySurfaceHypotheses(c,job.id,receiptId,runIndex,payload as DiscoveryScanPayload,run);
           }
           for(const scene of receipt.scenes??[])await this.learning.registerScene(scene,c,true);
         }
@@ -285,18 +286,18 @@ export class DiscoveryService {
         const cell=(await c.query<{valid:boolean}>(`SELECT acquisition_job_id=$2 AND state IN ('REGISTER','COMPLETED')
           AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=$1) valid FROM rockdev.national_acquisition_cells WHERE id=$1 FOR UPDATE`,[payload.cellId,payload.receipt.jobId])).rows[0];
         if(!cell?.valid)discoveryFail("registration_cell","acquisition cell no longer has this pending receipt");
-        const expectedAssets=payload.receipt.objects.map(a=>`${a.sha256}:${a.byteSize}`).sort();
+        const expectedAssets=payload.receipt.objects.filter(a=>a.gdalProfile==="DGT_MDT_50CM_GEOTIFF_V1").map(a=>`${a.sha256}:${a.byteSize}`).sort();
         const actualAssets=receipt.sources.flatMap(s=>s.source.assets.map(a=>`${a.sha256}:${a.byteSize}`)).sort();
         if(discoveryDigest([...new Set(expectedAssets)])!==discoveryDigest([...new Set(actualAssets)]))
-          discoveryFail("registration_assets","registered sources must account for every verified acquisition object");
+          discoveryFail("registration_assets","registered LiDAR sources must account for every verified terrain acquisition object");
         const hashes=[];
         for(const source of receipt.sources) {
-          if(source.territory!=="MAINLAND"||source.source.nativeCrs!=="EPSG:3763"||source.source.license!=="CC BY 4.0"||
+          if(source.modality!=="LIDAR"||source.territory!=="MAINLAND"||source.source.nativeCrs!=="EPSG:3763"||source.source.license!=="CC BY 4.0"||
             source.source.resolutionMetres!==(source.modality==="LIDAR"?.5:.25)||
             discoveryDigest(source.geography)!==discoveryDigest(payload.geography)||
             source.source.assets.some(a=>a.acquisitionObjectKey!==`sha256/${a.sha256.slice(0,2)}/${a.sha256}`||a.downloadUrl))
             discoveryFail("registration_metadata","native source metadata differs from the reviewed DGT acquisition policy");
-          const allowed=new Set(payload.receipt.objects.filter(a=>a.gdalProfile===(source.modality==="LIDAR"?"DGT_MDT_50CM_GEOTIFF_V1":"DGT_ORTOS_2025_GEOTIFF_V1")).map(a=>a.sha256));
+          const allowed=new Set(payload.receipt.objects.filter(a=>a.gdalProfile==="DGT_MDT_50CM_GEOTIFF_V1").map(a=>a.sha256));
           if(source.source.assets.some(a=>!allowed.has(a.sha256)))discoveryFail("registration_modality","source objects have the wrong verified GDAL profile");
           const registered=await this.register(source,null,c);hashes.push(registered.sourceManifestSha256);
           await c.query(`INSERT INTO rockdev.discovery_source_acquisitions(manifest_sha256,acquisition_job_id,cell_id,receipt_sha256)
@@ -397,7 +398,8 @@ export class DiscoveryService {
     // A page can be empty after filtering; its cursor still advances over the
     // examined identities. Fusion always sees all evidence for each object.
     const batch=(await client.query<{id:string;object_id:string}>(`SELECT id,object_id FROM rockdev.discovery_candidates
-      WHERE location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+      WHERE modality='LIDAR' AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
@@ -448,9 +450,9 @@ export class DiscoveryService {
       this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_candidate_base_read(NULL) candidate WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=candidate.object_id)) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
         count(*) FILTER(WHERE failure_code IS NOT NULL AND state IN ('QUEUED','RUNNING'))::int failed,
         (SELECT count(*)::int FROM candidates WHERE NOT excluded) "candidateCount",
-        (SELECT count(*)::int FROM candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs`),
+        (SELECT count(*)::int FROM candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs j WHERE rockdev.discovery_scanner_job_active(j)`),
       this.pool.query(`SELECT source_id "sourceId",modality,territory,(manifest->>'resolutionMetres')::float "resolutionMetres",created_at "createdAt"
-        FROM rockdev.discovery_sources ORDER BY created_at DESC LIMIT 1000`),
+        FROM rockdev.discovery_sources WHERE modality='LIDAR' ORDER BY created_at DESC LIMIT 1000`),
       this.pool.query(`SELECT count(DISTINCT s.snapshot_id)::int sources,count(u.unit_id)::int units FROM rockdev.geology_snapshots s
         LEFT JOIN rockdev.geology_units u USING(snapshot_id) WHERE s.active`),this.learning.status(),
     ]);

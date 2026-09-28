@@ -1,18 +1,5 @@
 {
   "schemaVersion": 1,
-  "owlvitRevision": "cbc355fb364588351c5d51c7f74465e8e7ec6f72",
-  "sources": [
-    {"title":"OWL-ViT base patch32","url":"https://huggingface.co/google/owlvit-base-patch32","license":"Apache-2.0"},
-    {"title":"Torchvision Faster R-CNN MobileNetV3 320 COCO weights","url":"https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.detection.fasterrcnn_mobilenet_v3_large_320_fpn.html","license":"See upstream Torchvision model and training-data terms"}
-  ],
-  "files": [
-    {"name":"fasterrcnn_mobilenet_v3_large_320_fpn-907ea3f9.pth","url":"https://download.pytorch.org/models/fasterrcnn_mobilenet_v3_large_320_fpn-907ea3f9.pth","sha256":"907ea3f91ff92242bc1baea8049276a3e76bca48ce7560bd268cc029f37977b5","byteSize":77844807},
-    {"name":"owlvit-base-patch32/config.json","sha256":"b5934e0d2933194b8a85f93674e577feaa1a1ba2dc1d143b2d5e5305ff7a9d7c","byteSize":4418},
-    {"name":"owlvit-base-patch32/merges.txt","sha256":"9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a","byteSize":524619},
-    {"name":"owlvit-base-patch32/model.safetensors","sha256":"4dbe0399f0b7d7c8dddf1535a98769cc30743bebc877aea681998c8d984ce52b","byteSize":612983940},
-    {"name":"owlvit-base-patch32/preprocessor_config.json","sha256":"2010d320cd2c68a8bb1de69aaa8f89daf173ef17cc22a30e4baf44b2f0e9bb6e","byteSize":392},
-    {"name":"owlvit-base-patch32/special_tokens_map.json","sha256":"f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6","byteSize":460},
-    {"name":"owlvit-base-patch32/tokenizer_config.json","sha256":"da35aceebeda2adf44094a5867940b09379323b9390fa9197b57044e106bfb6e","byteSize":775},
-    {"name":"owlvit-base-patch32/vocab.json","sha256":"e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349","byteSize":1059962}
-  ]
+  "sources": [],
+  "files": []
 }

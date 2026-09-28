@@ -44,6 +44,7 @@ export class DiscoveryLearningService {
   constructor(private readonly pool:DatabasePool) {}
   async registerScene(raw:unknown,client?:PoolClient,skipUnavailableWindows=false) {
     const parsed=DiscoverySceneRegistrationSchema.parse(raw);
+    if(parsed.scene.modality!=="LIDAR")discoveryFail("scanner_retired","Only LiDAR learning scenes can be registered");
     await this.artifacts.verify(parsed.scene.raster);
     if(parsed.preview)await this.artifacts.verify(parsed.preview);
     if(parsed.scene.annotations.length||parsed.scene.fullyReviewed||parsed.scene.reviewedRegions.length)
@@ -166,7 +167,7 @@ export class DiscoveryLearningService {
         row_number() OVER(PARTITION BY s.partition,s.spatial_group ORDER BY a.created_at DESC,s.id) area_position
       FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations,revision,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
-      WHERE modality=$1 AND ((a.annotations->>'fullyReviewed')::boolean OR jsonb_array_length(a.annotations->'annotations')>0)
+      WHERE modality=$1 AND s.modality='LIDAR' AND ((a.annotations->>'fullyReviewed')::boolean OR jsonb_array_length(a.annotations->'annotations')>0)
       AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.annotations->'annotations') item
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_effective_observations current
           WHERE current.object_id=(item->>'objectId')::uuid AND current.id=(item->>'observationId')::uuid AND current.revision=(item->>'revision')::int))
@@ -200,12 +201,12 @@ export class DiscoveryLearningService {
     for(const row of current.rows)if(await this.isStale(row.snapshot,c))await c.query(`INSERT INTO rockdev.discovery_model_activations(id,modality,reason)
       VALUES($1,$2,$3)`,[randomUUID(),row.modality,`STALE_EVIDENCE: ${reason}`]);
   }
-  async activeArtifacts(db:DiscoveryDatabase=this.pool):Promise<{lidar?:DiscoveryModelArtifact;visual?:DiscoveryModelArtifact}> {
+  async activeArtifacts(db:DiscoveryDatabase=this.pool):Promise<{lidar?:DiscoveryModelArtifact}> {
     const rows=await db.query<{modality:Modality;artifact:unknown}>(`SELECT a.modality,m.artifact FROM
-      (SELECT DISTINCT ON(modality) * FROM rockdev.discovery_model_activations ORDER BY modality,created_at DESC,id DESC) a
+      (SELECT DISTINCT ON(modality) * FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY modality,created_at DESC,id DESC) a
       JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256`);
-    const result:{lidar?:DiscoveryModelArtifact;visual?:DiscoveryModelArtifact}={};
-    for(const row of rows.rows)result[row.modality==="LIDAR"?"lidar":"visual"]=DiscoveryModelArtifactSchema.parse(row.artifact);
+    const result:{lidar?:DiscoveryModelArtifact}={};
+    for(const row of rows.rows)result.lidar=DiscoveryModelArtifactSchema.parse(row.artifact);
     return result;
   }
   async history() {
@@ -221,7 +222,7 @@ export class DiscoveryLearningService {
   }
   async status() {
     const result=[];
-    for(const modality of ["LIDAR","VISUAL"] as const) {
+    for(const modality of ["LIDAR"] as const) {
       const scenes=await this.eligibleScenes(this.pool,modality),counts=learningSceneCounts(scenes);
       const row=(await this.pool.query<{paused:boolean;last_training_at:Date|null;changed_examples:number;pending_jobs:number;active_model:string|null}>(`SELECT l.paused,
         (SELECT max(created_at) FROM rockdev.discovery_training_snapshots WHERE modality=$1) last_training_at,
@@ -245,7 +246,7 @@ export class DiscoveryLearningService {
     const result=await this.pool.query<{pending:boolean}>(`WITH latest AS (
       SELECT s.modality,s.spatial_group,s.id,a.annotations,a.created_at FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
-      WHERE s.partition='TRAIN'
+      WHERE s.partition='TRAIN' AND s.modality='LIDAR'
     ), readiness AS (
       SELECT modality,target.kind,count(DISTINCT spatial_group) areas,
         sum((SELECT count(*) FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND (item->>'presence')::boolean)) positives,
@@ -264,11 +265,12 @@ export class DiscoveryLearningService {
   async schedule() {
     if(Date.now()<this.nextScheduleAt)return;this.nextScheduleAt=Date.now()+60_000;
     const status=await this.status(),policy=await discoveryFeedbackPolicy(this.pool);
-    await this.pool.query("UPDATE rockdev.discovery_learning_control SET scheduler_retry_after=clock_timestamp()+interval '1 minute'");
+    await this.pool.query("UPDATE rockdev.discovery_learning_control SET scheduler_retry_after=clock_timestamp()+interval '1 minute' WHERE modality='LIDAR'");
     for(const row of status)if(!row.paused&&row.ready&&!row.pendingJobs&&(!row.lastTrainingAt||
       (Date.now()-Date.parse(row.lastTrainingAt)>=policy.trainingCooldownMinutes*60_000&&row.changedExamples>=1)))await this.freeze(row.modality,null);
   }
   async freeze(modality:Modality,actor:string|null) {
+    if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     return discoveryTransaction(this.pool,async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-freeze:${modality}`]);
       if((await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE kind IN ('TRAIN','EVALUATE') AND state IN ('QUEUED','RUNNING') AND payload->'snapshot'->>'modality'=$1 LIMIT 1",[modality])).rowCount)
@@ -282,7 +284,7 @@ export class DiscoveryLearningService {
       const contextsByObject=await freezeDiscoveryObjectContexts(c,objectIds);
       const snapshot:DiscoveryTrainingSnapshot=DiscoveryTrainingSnapshotSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-training-snapshot.v1",
         snapshotId:randomUUID(),cutoffAt:new Date().toISOString(),modality,candidateKinds,scenes,contextsByObject});
-      const snapshotSha=discoveryDigest(snapshot),base=await this.activeArtifacts(c),model=modality==="LIDAR"?base.lidar:base.visual;
+      const snapshotSha=discoveryDigest(snapshot),base=await this.activeArtifacts(c),model=base.lidar;
       const payload=DiscoveryTrainingPayloadSchema.parse({snapshot,snapshotSha256:snapshotSha,...(model?{baseModel:model}:{}),
         configuration:{epochs:20,learningRate:.001,seed:parseInt(snapshotSha.slice(0,8),16),maxSeconds:840,maxStepsPerRun:500}});
       await c.query("INSERT INTO rockdev.discovery_training_snapshots(id,modality,snapshot_sha256,snapshot) VALUES($1,$2,$3,$4)",[snapshot.snapshotId,modality,snapshotSha,JSON.stringify(snapshot)]);
@@ -296,6 +298,7 @@ export class DiscoveryLearningService {
       VALUES($1,$2,$3,$4,$2,'MAINLAND',$5) ON CONFLICT(job_key) DO NOTHING`,[discoveryUuid(sha),sha,kind,JSON.stringify(payload),priority]);
   }
   async publish(c:PoolClient,kind:"TRAIN"|"EVALUATE",payloadInput:unknown,receiptInput:unknown,receiptId:string) {
+    if((payloadInput as {snapshot:{modality:string}}).snapshot.modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     if(kind==="TRAIN") {
       const payload=DiscoveryTrainingPayloadSchema.parse(payloadInput),receipt=DiscoveryTrainingReceiptSchema.parse(receiptInput);
       const expected=payload.snapshot.scenes.filter(scene=>isDiscoveryTrainingScene(scene,payload.snapshot.candidateKinds)).map(scene=>scene.sceneId).sort();
@@ -309,15 +312,15 @@ export class DiscoveryLearningService {
         discoveryFail("training_not_performed","completed training must demonstrate parameter updates and completed epochs");
       const model=receipt.model!;
       if(model.snapshotSha256!==payload.snapshotSha256||discoveryDigest(model.candidateKinds)!==discoveryDigest(payload.snapshot.candidateKinds)||
-        model.architecture!==(payload.snapshot.modality==="LIDAR"?"TERRAIN_FCN_V1":"MOBILENET_FRCNN_V1"))discoveryFail("model_binding","model metadata differs from its training snapshot");
+        model.architecture!==("TERRAIN_FCN_V1"))discoveryFail("model_binding","model metadata differs from its training snapshot");
       await this.artifacts.verify(model);
       await c.query(`INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,$3,$4,$5)`,
         [model.sha256,payload.snapshot.snapshotId,payload.snapshot.modality,JSON.stringify(model),receiptId]);
       if(payload.snapshot.scenes.some(s=>s.partition==="TEST"&&s.annotations.length>0)) {
-        const active=await this.activeArtifacts(c),baseline=payload.snapshot.modality==="LIDAR"?active.lidar:active.visual;
+        const active=await this.activeArtifacts(c),baseline=active.lidar;
         const evaluation=DiscoveryEvaluationPayloadSchema.parse({snapshot:payload.snapshot,snapshotSha256:payload.snapshotSha256,model,
-          ...(baseline?{baselineModel:baseline}:{baselineEngine:payload.snapshot.modality==="LIDAR"?"GEOMETRY":"OWL_VIT"}),
-          partition:"TEST",scoreThreshold:.35,baselineScoreThreshold:!baseline&&payload.snapshot.modality==="VISUAL"?.03:.35,iouThreshold:.5,maxSeconds:840});
+          ...(baseline?{baselineModel:baseline}:{baselineEngine:"GEOMETRY"}),
+          partition:"TEST",scoreThreshold:.35,baselineScoreThreshold:.35,iouThreshold:.5,maxSeconds:840});
         await this.queue(c,"EVALUATE",evaluation,85);
       }
       return;
@@ -331,17 +334,19 @@ export class DiscoveryLearningService {
     await c.query(`INSERT INTO rockdev.discovery_evaluations(id,model_sha256,snapshot_id,receipt_id,metrics,gate_passed,reason_codes)
       VALUES($1,$2,$3,$4,$5,$6,$7)`,[evaluationId,payload.model.sha256,payload.snapshot.snapshotId,receiptId,JSON.stringify(evaluated.metrics),evaluated.gatePassed,evaluated.reasonCodes]);
     if(evaluated.gatePassed) {
-      const current=await this.activeArtifacts(c),baseline=payload.snapshot.modality==="LIDAR"?current.lidar:current.visual;
+      const current=await this.activeArtifacts(c),baseline=current.lidar;
       if(baseline?.sha256!==payload.baselineModel?.sha256)discoveryFail("baseline_changed","active model changed during evaluation; compare against the current incumbent");
       await c.query(`INSERT INTO rockdev.discovery_model_activations(id,modality,model_sha256,evaluation_id,reason)
         VALUES($1,$2,$3,$4,'AUTOMATIC_QUALITY_GATE_PASSED')`,[randomUUID(),payload.snapshot.modality,payload.model.sha256,evaluationId]);
     }
   }
   async control(actor:string,modality:Modality,paused:boolean) {
+    if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     await this.pool.query("UPDATE rockdev.discovery_learning_control SET paused=$2,updated_by=$3,updated_at=clock_timestamp() WHERE modality=$1",[modality,paused,actor]);
     return {modality,paused};
   }
   async rollback(actor:string,modality:Modality) {
+    if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     return discoveryTransaction(this.pool,async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-activation:${modality}`]);
       const current=(await c.query<{model_sha256:string|null}>("SELECT model_sha256 FROM rockdev.discovery_model_activations WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0];

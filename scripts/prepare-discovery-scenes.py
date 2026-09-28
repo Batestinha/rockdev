@@ -15,6 +15,7 @@ from discovery_ml import read_json, atomic_json, digest, retain_artifact, resolv
 
 
 def prepare(request:dict,root:Path,directory:Path):
+    if request.get("modality")!="LIDAR":raise ValueError("Only LiDAR learning scenes can be prepared")
     source_path=resolve_artifact(root,request["raster"])
     maximum=int(request.get("maximumScenes",64))
     if not 1<=maximum<=128:
@@ -53,23 +54,15 @@ def prepare(request:dict,root:Path,directory:Path):
         if len(windows)>maximum:
             windows=[windows[index] for index in np.linspace(0,len(windows)-1,maximum,dtype=int)]
         for window in windows:
-            if request["modality"]=="VISUAL":
-                data=source.read([1,2,3],window=window,masked=True)
-                valid=~np.any(np.ma.getmaskarray(data),axis=0)
-                # A reviewed visual scene supervises background throughout the
-                # window. Source voids must never become background examples.
-                if not bool(valid.all()):continue
-                rgb=data.filled(0).transpose(1,2,0).astype(np.uint8)
-            else:
-                data=source.read(1,window=window,masked=True)
-                valid=~np.ma.getmaskarray(data)&np.isfinite(data.filled(np.nan))
-                if not valid.any():continue
-                elevation=np.where(valid,data.filled(np.nan),float(np.nanmedian(data.filled(np.nan)[valid])))
-                dy,dx=np.gradient(elevation,*source.res)
-                norm=np.sqrt(1+dx*dx+dy*dy)
-                intensity=np.clip((.6*dx-.5*dy+.65)/norm,0,1)
-                gray=np.clip(50+205*intensity,0,255).astype(np.uint8)
-                rgb=np.repeat(gray[:,:,None],3,axis=2)
+            data=source.read(1,window=window,masked=True)
+            valid=~np.ma.getmaskarray(data)&np.isfinite(data.filled(np.nan))
+            if not valid.any():continue
+            elevation=np.where(valid,data.filled(np.nan),float(np.nanmedian(data.filled(np.nan)[valid])))
+            dy,dx=np.gradient(elevation,*source.res)
+            norm=np.sqrt(1+dx*dx+dy*dy)
+            intensity=np.clip((.6*dx-.5*dy+.65)/norm,0,1)
+            gray=np.clip(50+205*intensity,0,255).astype(np.uint8)
+            rgb=np.repeat(gray[:,:,None],3,axis=2)
             if valid.mean()<.5:continue
             column,row,width,height=map(int,(window.col_off,window.row_off,window.width,window.height))
             identity={"sourceId":request["sourceId"],"sourceSha256":request["sourceSha256"],"modality":request["modality"],"rasterSha256":request["raster"]["sha256"],

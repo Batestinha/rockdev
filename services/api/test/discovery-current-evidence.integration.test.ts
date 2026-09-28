@@ -76,7 +76,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
         if(!page.nextCursor)break;
         expect(page.nextCursor).not.toBe(cursor);cursor=page.nextCursor;
       }
-      expect(seen).toEqual(before.filter(c=>!c.excluded).map(c=>c.id));
+      expect(seen).toEqual(before.filter(c=>!c.excluded&&c.modality==='LIDAR').map(c=>c.id));
       expect(new Set(seen).size).toBe(seen.length);
       expect((await service.candidate(fused.id))?.modalities.sort()).toEqual(['LIDAR','VISUAL']);
     });
@@ -99,24 +99,24 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       expect(before.some(v=>v.excluded)).toBe(true);expect(before.some(v=>!v.excluded)).toBe(true);
     });
   },30000);
-  it("retires vanished unreviewed proposals only after a replacement completes, keeping other cells and modalities",async()=>{
+  it("retires vanished unreviewed proposals only after a replacement completes, keeping other LiDAR cells and historical imagery evidence",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const source=randomUUID(),old=await scan(c,source),a=await proposal(c,old),b=await proposal(c,old,{x:30805});
       const otherCell=await proposal(c,await scan(c,source,{cell:31232}),{x:31300});
       const visual=await proposal(c,await scan(c,source,{modality:"VISUAL"}),{x:30810});
       const replacement=await scan(c,source,{complete:false}),partial=await proposal(c,replacement,{x:30820});
-      expect(await current(c,source)).toEqual([a.id,b.id,otherCell.id,visual.id].sort());
+      expect(await current(c,source)).toEqual([a.id,b.id,otherCell.id].sort());
       await c.query("UPDATE rockdev.discovery_jobs SET state='CANCELLED' WHERE id=$1",[replacement.id]);
       expect(await current(c,source)).not.toContain(partial.id);
       await scan(c,source); // A completed, empty replacement is a real result.
-      expect(await current(c,source)).toEqual([otherCell.id,visual.id].sort());
+      expect(await current(c,source)).toEqual([otherCell.id].sort());
       expect((await c.query("SELECT id FROM rockdev.discovery_candidates WHERE id=ANY($1::uuid[])",[[a.id,b.id,partial.id]])).rowCount).toBe(3);
       expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=ANY($1::uuid[])",[[a.objectId,b.objectId]])).rowCount).toBe(0);
       // A delayed older request cannot restore obsolete output after a newer scan.
       const delayed=await proposal(c,await scan(c,source,{older:true}),{x:30830});
       expect(await current(c,source)).not.toContain(delayed.id);
       await c.query("SET LOCAL ROLE rockdev_api");
-      expect(await current(c,source)).toEqual([otherCell.id,visual.id].sort());
+      expect(await current(c,source)).toEqual([otherCell.id].sort());
     });
   },30_000);
 
@@ -169,34 +169,17 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
     });
   },30_000);
 
-  it("holds unqualified visual leads for review but keeps geometry, accepted human presence and current trained visual predictions",async()=>{
+  it("keeps retired image evidence out of active reads while retaining paired LiDAR and human history",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
-      await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,'VISUAL','Isolated bootstrap test')",[randomUUID()]);
-      const alone=await proposal(c,await scan(c,randomUUID(),{modality:"VISUAL"}));
-      const paired=await proposal(c,await scan(c,randomUUID(),{modality:"VISUAL"}),{x:30805});
-      const geometric=await proposal(c,await scan(c,randomUUID()),{objectId:paired.objectId});
-      const human=await proposal(c,await scan(c,randomUUID(),{modality:"VISUAL"}),{x:30810});
-      await observe(c,human.objectId,"PRESENT");
-      const effective=async(objectId:string)=>(await c.query("SELECT excluded,exclusion_reasons,geological_gate,presence FROM rockdev.discovery_effective_candidates WHERE object_id=$1",[objectId])).rows[0];
-      expect(await effective(alone.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOOTSTRAP_VISUAL_REVIEW_REQUIRED"],geological_gate:{decision:"NO_VETO"},presence:null});
-      expect(await effective(paired.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
-      expect(await effective(human.objectId)).toMatchObject({excluded:false,exclusion_reasons:[],presence:"PRESENT"});
-      expect((await c.query("SELECT id FROM rockdev.discovery_current_evidence WHERE id=ANY($1::uuid[])",[[alone.id,paired.id,geometric.id,human.id]])).rowCount).toBe(4);
-
-      // Immutable model/activation fixtures exercise the real current-model SQL;
-      // training qualification itself is covered by the model promotion tests.
-      const model="e".repeat(64),snapshot=randomUUID(),receipt=randomUUID();
-      const trainedJob=await scan(c,randomUUID(),{modality:"VISUAL",model});
-      await c.query("INSERT INTO rockdev.discovery_training_snapshots(id,modality,snapshot_sha256,snapshot) VALUES($1,'VISUAL',$2,'{}')",[snapshot,discoveryDigest(snapshot)]);
-      await c.query("INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,'{}',false)",[receipt,trainedJob.id,discoveryDigest(receipt)]);
-      await c.query("INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,'VISUAL','{}',$3)",[model,snapshot,receipt]);
-      await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,model_sha256,reason) VALUES($1,'VISUAL',$2,'Isolated qualified model selection fixture')",[randomUUID(),model]);
-      const trained=await proposal(c,trainedJob,{engine:"VISUAL_DETECTOR",x:30820});
-      expect(await effective(trained.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
-      expect(await effective(human.objectId)).toMatchObject({excluded:false,presence:"PRESENT"});
-      const stale=await proposal(c,await scan(c,randomUUID(),{modality:"VISUAL",model:"f".repeat(64)}),{engine:"VISUAL_DETECTOR",x:30825});
-      expect(await effective(stale.objectId)).toBeUndefined();
-      expect((await c.query("SELECT id FROM rockdev.discovery_candidates WHERE id=$1",[alone.id])).rowCount).toBe(1);
+      const visual=await scan(c,randomUUID(),{modality:"VISUAL"}),alone=await proposal(c,visual);
+      const paired=await proposal(c,visual,{x:30805}),geometry=await proposal(c,await scan(c,randomUUID()),{objectId:paired.objectId});
+      const human=await proposal(c,visual,{x:30810});await observe(c,human.objectId,"PRESENT");
+      const effective=async(objectId:string)=>(await c.query("SELECT excluded,modalities,presence FROM rockdev.discovery_effective_candidates WHERE object_id=$1",[objectId])).rows[0];
+      expect(await effective(alone.objectId)).toBeUndefined();expect(await effective(human.objectId)).toBeUndefined();
+      expect(await effective(paired.objectId)).toMatchObject({excluded:false,modalities:['LIDAR']});
+      expect((await c.query('SELECT id FROM rockdev.discovery_current_evidence_read($1)',[[alone.objectId,paired.objectId,human.objectId]])).rows.map(r=>r.id)).toEqual([geometry.id]);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates WHERE job_id=$1',[visual.id])).rows[0]!.n).toBe(3);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1',[human.objectId])).rows[0]!.n).toBe(1);
     });
   },30_000);
 
@@ -259,20 +242,20 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
     });
   },30_000);
 
-  it("checks the final selected height across bootstrap, learned and fused evidence without converting a cliff measurement to boulder height",async()=>{
+  it("checks the final selected LiDAR height across learned and fused evidence without converting a cliff measurement to boulder height",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const effective=async(objectId:string)=>(await c.query("SELECT excluded,exclusion_reasons,engine,presence FROM rockdev.discovery_effective_candidates WHERE object_id=$1",[objectId])).rows[0];
       const bootstrap=await proposal(c,await scan(c,randomUUID(),{modality:"VISUAL"}),{height:null});
       await observe(c,bootstrap.objectId,"PRESENT");
-      expect(await effective(bootstrap.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});
-      for(const modality of ["LIDAR","VISUAL"] as const) {
+      expect(await effective(bootstrap.objectId)).toBeUndefined();
+      for(const modality of ["LIDAR"] as const) {
         const model=discoveryDigest(randomUUID()),snapshot=randomUUID(),receipt=randomUUID();
         const job=await scan(c,randomUUID(),{modality,model});
         await c.query("INSERT INTO rockdev.discovery_training_snapshots(id,modality,snapshot_sha256,snapshot) VALUES($1,$2,$3,'{}')",[snapshot,modality,discoveryDigest(snapshot)]);
         await c.query("INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,'{}',false)",[receipt,job.id,discoveryDigest(receipt)]);
         await c.query("INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,$3,'{}',$4)",[model,snapshot,modality,receipt]);
         await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,model_sha256,reason) VALUES($1,$2,$3,'Isolated height policy model fixture')",[randomUUID(),modality,model]);
-        const engine=modality==="LIDAR"?"TERRAIN_FCN":"VISUAL_DETECTOR";
+        const engine="TERRAIN_FCN";
         const known=await proposal(c,job,{engine,height:10}),unknown=await proposal(c,job,{engine,height:null}),large=await proposal(c,job,{engine,height:10.01});
         expect(await effective(known.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
         expect(await effective(unknown.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});

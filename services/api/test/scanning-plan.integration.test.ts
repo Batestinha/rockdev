@@ -37,6 +37,15 @@ async function compile(pool:Parameters<typeof previewScanningPlan>[0],c:PoolClie
   return {revision:preview.revision,sha256:status.preview!.sha256 as string,status};
 }
 describe.skipIf(!file)('frozen scanning plans and partial policy masks',()=>{
+  it('rejects new imagery plans and preserves the historical plan read contract',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,1);
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Retired imagery',origin,manual:{},requiredModalities:['LIDAR','VISUAL'],stages:[
+        {id:randomUUID(),parentId:null,name:'Current',kind:'STAGE',enabled:true,selector:{kind:'REMAINING'}}]});
+      await expect(previewScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,plan})).rejects.toMatchObject({code:'scanner_retired'});
+    });
+  });
+
   it('freezes coverage before compilation and uses publication facts when a later revision is previewed',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const {actor,origin,acquisition}=await fixture(c,2),service=new DiscoveryService(pool);
@@ -135,7 +144,7 @@ describe.skipIf(!file)('frozen scanning plans and partial policy masks',()=>{
   it('assigns overlaps to the first leaf, orders from the center, blocks failures and atomically pauses child and parent completion',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const {actor,origin}=await fixture(c),group=randomUUID(),first=randomUUID(),second=randomUUID();
-      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture',manual:{pauseAfterCompletion:true},origin,bandMetres:512,requiredModalities:['LIDAR','VISUAL'],stages:[
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture',manual:{pauseAfterCompletion:true},origin,bandMetres:512,requiredModalities:['LIDAR'],stages:[
         {id:group,parentId:null,name:'Protected group',kind:'GROUP',enabled:true,outward:true},
         {id:first,parentId:group,name:'First area',kind:'STAGE',enabled:true,selector:{kind:'CONDITIONS',match:'ALL',conditions:[{kind:'AREA',name:'First',geometry:await area(c,-512,1000)}]}},
         {id:second,parentId:null,name:'Rest',kind:'STAGE',enabled:true,outward:true,selector:{kind:'REMAINING'}},

@@ -31,7 +31,7 @@ import {discoveryFeedbackSettings,updateDiscoveryFeedbackSettings} from './disco
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
   operation:(actor:RockdevActor,credential:PlatformCredential)=>Promise<T>)=>Promise<T|FastifyReply>;
 const Id=z.object({id:UuidSchema}).strict();
-const Modality=z.enum(["LIDAR","VISUAL"]);
+const Modality=z.literal("LIDAR");
 
 export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;places:RockdevPlaceService;
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;

@@ -14,7 +14,7 @@ export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,pau
     borderWidth:needsAttention||retrying?3.5:active?4:emphasized?2.5:1.5};
 }
 
-export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="COMBINED",opacity=1):GeoJSON.FeatureCollection {
+export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="LIDAR",opacity=1):GeoJSON.FeatureCollection {
   return {type:'FeatureCollection',features:visible?(coverage?.features??[]).map(f=>{
     const stage=discoveryCoverageStage(f.properties,mode),style=scanCoverageStyle(stage,{...f.properties,stale});
     return {...f,properties:{id:f.id,stage,selected:selected.includes(f.id),
@@ -35,7 +35,7 @@ export function discoveryGridLines(data:GeoJSON.FeatureCollection):GeoJSON.Featu
   }
   return {type:'FeatureCollection',features:[...edges.values()]};
 }
-export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="COMBINED",opacity=1) {
+export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="LIDAR",opacity=1) {
   const data=discoveryCoverageGeoJson(coverage,visible,stale,selected,mode,opacity),source='rockdev-scan-coverage',lines=source+'-edges';
   for(const [id,value] of [[source,data],[lines,discoveryGridLines(data)]] as const) {
     if(!map.getSource(id))map.addSource(id,{type:'geojson',data:value});

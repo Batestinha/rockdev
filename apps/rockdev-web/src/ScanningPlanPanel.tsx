@@ -148,9 +148,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
         <Button onClick={()=>onLocate(draft.origin)}>Locate center</Button>
       </Space>:null}
       <small>The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.</small>
-      {canAdmin?<label>Required scans <Select mode="multiple" aria-label="Required scan modalities" value={draft.requiredModalities}
-        options={[{value:'LIDAR',label:'LiDAR terrain'},{value:'VISUAL',label:'Aerial imagery'}]}
-        onChange={requiredModalities=>requiredModalities.length&&change({...draft,requiredModalities})}/></label>:null}
+      <Typography.Text>Scanner: LiDAR terrain</Typography.Text>
       {render(null)}
       {canAdmin?<Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>Add stage</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>Add group</Button>
         <Button onClick={()=>file.current?.click()}>Import GeoJSON area</Button><input ref={file} type="file" accept=".geojson,.json" hidden onChange={e=>{const selected=e.target.files?.[0];if(selected)void importArea(selected);e.target.value='';}}/>

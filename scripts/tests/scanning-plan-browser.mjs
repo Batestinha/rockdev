@@ -28,6 +28,8 @@ const readIds=new Set(),requests=[],checks=[],errors=[];
 const notification=n=>({sequence:n,id:id(20+n),executionId:id(10),stageId:id(2),manualRequestId:null,name:n===4?'New arrival':n===1?'Oldest stage':`Stage ${n}`,
   completedAt:'2026-09-20T12:00:00Z',counts,paused:true,pauseGeneration:1,read:n<=readThrough||readIds.has(id(20+n)),href:'/?view=map&scanningStage='+id(2)});
 function response(path,body){
+  if(path.pathname==='/api/health/live')return {status:'ok'};
+  if(path.pathname==='/platform-api/v1/auth/session')return {authenticated:true,user:{id:id(99),displayName:'Isolated browser fixture'}};
   if(path.pathname==='/api/v1/rockdev/scanning-plan')return {schemaVersion:1,revision,executionId:id(10),paused,pauseGeneration:1,
     preview:{revision:preview?2:1,plan:preview??plan,state:'READY',total:10,evaluated:10,assigned:10,overlaps:2,unresolved:0,partial:1,fullyExcluded:0,excludedSquareMetres:256,sha256:'a'.repeat(64),failure:null},
     stages:plan.stages.map((s,i)=>({...counts,...s,ordinal:i,state:i===1?'ACTIVE':'WAITING',completedAt:null})).map(({selector,rules,outward,...s})=>s),diagnostics:[],manualBatches:[]};
@@ -49,15 +51,15 @@ const server=createServer(async(req,res)=>{
   try{
     const path=new URL(req.url,'http://127.0.0.1');
     if(path.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
-    if(path.pathname.startsWith('/api/')){
+    if(path.pathname.startsWith('/api/')||path.pathname.startsWith('/platform-api/')){
       let body='';for await(const chunk of req){body+=chunk;if(body.length>1024**2)throw Error('Fixture request budget exceeded');}
       const payload=body?JSON.parse(body):undefined;requests.push({path:path.pathname,query:path.search,body:payload});assert(requests.length<200);
-      res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(response(path,payload)));return;
+      const result=JSON.stringify(response(path,payload));res.writeHead(200,{'content-type':'application/json'});res.end(result);return;
     }
     if(path.pathname==='/'){res.writeHead(200,{'content-type':'text/html'});res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');return;}
-    assert(['/fixture.js','/fixture.css'].includes(path.pathname));const bytes=await readFile(join(staticRoot,path.pathname.slice(1)));
+    assert(['/fixture.js','/fixture.css'].includes(path.pathname),'Unexpected static fixture request '+path.pathname);const bytes=await readFile(join(staticRoot,path.pathname.slice(1)));
     res.writeHead(200,{'content-type':path.pathname.endsWith('.js')?'text/javascript':'text/css'});res.end(bytes);
-  }catch(e){errors.push(String(e));res.writeHead(500);res.end('Fixture error');}
+  }catch(e){errors.push(String(e));console.error(String(e));if(!res.headersSent)res.writeHead(500);res.end('Fixture error');}
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}`;
 const profile=await mkdtemp(join(output,'chromium-'));
@@ -78,6 +80,8 @@ try{
   await cdp('Runtime.enable');await cdp('Network.enable');await cdp('Network.setBlockedURLs',{urls:['https://*']});await cdp('Page.enable');
   await cdp('Page.navigate',{url:base});
   await until(()=>evaluate(`document.querySelectorAll('input[aria-label="Stage name"]').length===3`));
+  assert(await evaluate(`document.body.textContent.includes('LiDAR terrain')&&!document.querySelector('[aria-label="Required scans"]')`));
+  checks.push('scanning plan offers LiDAR only with no image scanner choice');
   assert(await evaluate(`document.body.textContent.includes('Explicit manual selections')`));
   await evaluate(`document.querySelector('[aria-label="Move Remaining up"]').click()`);await button('Add group');
   await until(()=>evaluate(`document.querySelectorAll('input[aria-label="Stage name"]').length===4`));

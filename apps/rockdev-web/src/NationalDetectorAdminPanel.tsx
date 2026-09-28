@@ -21,10 +21,10 @@ export function NationalDetectorAdminPanel() {
     catch(e){setError(e instanceof Error?e.message:"Discovery action failed");}finally{setBusy(false);}};
   return <Card title="Boulder discovery" extra={<Button onClick={()=>setRevision(n=>n+1)}>Refresh</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
-      <Typography.Paragraph>Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR and imagery provide evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.</Typography.Paragraph>
+      <Typography.Paragraph>Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.</Typography.Paragraph>
       {error?<Alert type="warning" message={error}/>:null}
       {status?<DiscoveryStatusSummary status={status}/>:null}
-      {status?.learning.map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR"?"LiDAR learning":"Visual learning"}>
+      {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR"?"LiDAR learning":"Visual learning"}>
         <Space direction="vertical" style={{width:"100%"}}>
           {item.classes.map(c=><Typography.Text key={c.kind}>{human(c.kind)}: {c.positives} positives · {c.negatives} negatives · {c.trainingAreas} training areas · {c.ready?"ready for training":"collecting evidence"}</Typography.Text>)}
           <Typography.Text type="secondary">{item.changedExamples} changed examples since {item.lastTrainingAt?new Date(item.lastTrainingAt).toLocaleString():"the first snapshot"}. {item.pendingJobs} training/evaluation jobs pending.</Typography.Text>
@@ -39,11 +39,11 @@ export function NationalDetectorAdminPanel() {
       <DiscoveryLearningHistoryPanel revision={revision}/>
       {acquisitions?.plans.map(p=><Card key={p.planId} size="small" title="Native source acquisition">
         <Typography.Paragraph>{p.completed} of {p.cells} areas acquired · {p.active} active · {p.unavailable} without source coverage · {p.failed} awaiting retry</Typography.Paragraph>
-        <Typography.Text type="secondary">Use National coverage in Work to pause or prioritize a territory. Source acquisition includes native terrain and orthophotos where available.</Typography.Text>
+        <Typography.Text type="secondary">Use National coverage in Work to pause or prioritize a territory. Scanning acquires native LiDAR terrain data.</Typography.Text>
         {p.failed>0?<Button disabled={busy} onClick={()=>void action("acquisition/retry",{planId:p.planId})}>Retry failed areas</Button>:null}
       </Card>)}
       <Collapse style={{width:"100%"}} items={[{key:"sources",label:`Analysis sources (${status?.sources.length??0})`,children:<Space direction="vertical">
-        {status?.sources.map((source,i)=><Typography.Text key={`${source.sourceId}:${i}`}>{source.sourceId} · {source.modality} · {source.territory} · {source.resolutionMetres} m</Typography.Text>)}
+        {status?.sources.filter(source=>source.modality==='LIDAR').map((source,i)=><Typography.Text key={`${source.sourceId}:${i}`}>{source.sourceId} · {source.modality} · {source.territory} · {source.resolutionMetres} m</Typography.Text>)}
       </Space>},{key:"geology",label:"Geological reference and filtering rules",children:<Space direction="vertical" style={{width:"100%"}}>
         <Alert type="info" message="Only a strongly evidenced unsuitable geological context vetoes a prediction." description="Unknown, mixed or coarse geology does not veto and contributes no confidence. Transported blocks may occur on beaches, alluvium and other deposits. Artificial structures are separate detector exclusions."/>
         <Typography.Text>{status?.geology.sources??0} active geological sources · {status?.geology.units??0} mapped units.</Typography.Text>

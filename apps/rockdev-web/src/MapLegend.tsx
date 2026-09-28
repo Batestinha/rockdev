@@ -119,14 +119,14 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         <div className="map-tool-toggle"><Typography.Text strong>Scan coverage</Typography.Text>{controls?<Switch size="small" aria-label="Show scan coverage" checked={scanCoverage} onChange={controls.onCoverageVisible}/>:null}</div>
         {scanCoverage?<>
           {controls?<div className="legend-coverage-controls"><Segmented aria-label="Coverage source" value={controls.coverageMode} onChange={controls.onCoverageMode}
-            options={[{value:"COMBINED",label:"Combined"},{value:"LIDAR",label:"LiDAR"},{value:"VISUAL",label:"Imagery"}]}/>
+            options={[{value:"LIDAR",label:"LiDAR"}]}/>
             <label>Opacity <Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle="Scan coverage opacity" onChange={value=>controls.onCoverageOpacity(value/100)}/></label>
           </div>:null}
           <div className="legend-scan-stages">{(["READY","PUBLISHING","WAITING_PUBLICATION","SCANNING","DOWNLOADING","QUEUED","PARTIAL","AWAITING_DATA"] as const).map(stage=><span className="legend-row" key={stage}>
             <ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>)}</div>
           <details><summary>Other states &amp; grid</summary>
             {(["VALIDATING","PREPARING","SKIPPED","NO_COVERAGE"] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>)}
-            <p>{scanCellSize&&scanCellSize!==512?`${scanCellSize.toLocaleString()} m summaries. Zoom in for 512 × 512 m cells.`:"512 × 512 m scan cells."} LiDAR and imagery scan separately.</p>
+            <p>{scanCellSize&&scanCellSize!==512?`${scanCellSize.toLocaleString()} m summaries. Zoom in for 512 × 512 m cells.`:"512 × 512 m scan cells."} LiDAR scan coverage.</p>
             <p>Red: attention. Amber: retrying. Yellow: selected. Paused or stale cells use lower opacity.</p>
           </details>
         </>:null}

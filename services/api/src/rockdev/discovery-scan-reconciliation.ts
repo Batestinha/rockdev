@@ -9,18 +9,16 @@ const currentHumanFind=`(NOT (j.payload->'configuration' ? 'humanFindBoulderId')
 
 const desiredSql=`WITH active AS (
   SELECT DISTINCT ON(a.modality) a.id,a.modality,m.artifact FROM rockdev.discovery_model_activations a
-  LEFT JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256 ORDER BY a.modality,a.created_at DESC,a.id DESC
+  LEFT JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256 WHERE a.modality='LIDAR' ORDER BY a.modality,a.created_at DESC,a.id DESC
 ), desired AS (
-  SELECT j.*,CASE WHEN j.payload ? 'terrain' THEN
-    coalesce((SELECT jsonb_build_object('lidar',artifact) FROM active WHERE modality='LIDAR' AND artifact IS NOT NULL),'{}'::jsonb)
-    ELSE coalesce((SELECT jsonb_build_object('visual',artifact) FROM active WHERE modality='VISUAL' AND artifact IS NOT NULL),'{}'::jsonb) END desired_models,
-    coalesce((SELECT id::text FROM active WHERE modality=CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' ELSE 'VISUAL' END),'bootstrap') model_revision
-  FROM rockdev.discovery_jobs j WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.state<>'NO_DATA' AND ${currentHumanFind}
+  SELECT j.*,coalesce((SELECT jsonb_build_object('lidar',artifact) FROM active WHERE artifact IS NOT NULL),'{}'::jsonb) desired_models,
+    coalesce((SELECT id::text FROM active),'bootstrap') model_revision
+  FROM rockdev.discovery_jobs j WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND j.state<>'NO_DATA' AND ${currentHumanFind}
 ), scans AS (
   SELECT j.*,j.payload||jsonb_build_object('models',j.desired_models,'configuration',
     coalesce(j.payload->'configuration','{}'::jsonb)||$1::jsonb||jsonb_build_object('modelRevision',model_revision)) desired_payload FROM desired j
 )`;
-export async function discoveryModelRevision(db:DiscoveryDatabase,modality:"LIDAR"|"VISUAL") {
+export async function discoveryModelRevision(db:DiscoveryDatabase,modality:"LIDAR") {
   return (await db.query<{id:string}>("SELECT id FROM rockdev.discovery_model_activations WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0]?.id??"bootstrap";
 }
 export async function pendingDiscoveryReconciliation(db:DiscoveryDatabase) {
@@ -44,7 +42,7 @@ export async function reconcileDiscoveryScans(db:DiscoveryDatabase) {
     await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
       VALUES($1,$2,'SCAN',$3,$2,$4,$5) ON CONFLICT DO NOTHING`,[discoveryUuid(sha),sha,JSON.stringify(payload),row.territory,row.priority]);
     if(refreshPriority&&row.territory==='MAINLAND'){
-      const core=(payload.terrain??payload.imagery)?.cell.bounds;
+      const core=payload.terrain?.cell.bounds;
       if(core)await refreshCellPriority(db,Math.floor(core[0]/512),Math.floor(core[1]/512));
     }
   }
