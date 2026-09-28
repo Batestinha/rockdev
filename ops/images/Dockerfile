@@ -238,12 +238,20 @@ COPY --from=production-files /src/services services
 USER 62004:62004
 
 FROM drawpile-node-runtime AS drawpile-command-agent
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER root
 COPY --from=drawpile-native-build /out/topomare-drawpile-native /usr/local/bin/topomare-drawpile-native
 USER 62004:62004
 ENTRYPOINT ["node", "services/drawpile-command-agent/dist/main.js"]
 
 FROM drawpile-node-runtime AS drawpile-export-worker
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER root
 COPY --from=drawpile-native-build /out/dprectool /usr/local/bin/dprectool
 COPY --from=drawpile-native-build /out/drawpile-cmd /usr/local/bin/drawpile-cmd
@@ -287,6 +295,10 @@ COPY ops/images/mergin-nginx.conf /etc/nginx/conf.d/default.conf
 USER 101:101
 
 FROM build AS operator
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 WORKDIR /src
 ENV NODE_ENV=production
 COPY ops/mergin-project-v3 ops/mergin-project-v3

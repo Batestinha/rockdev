@@ -14,6 +14,7 @@ import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {SavedProblemDetails} from "./SavedProblemDetails.js";
+import {OfflinePhotoReplacementCapture} from "./OfflinePhotoReplacement.js";
 import {OfflinePhotoMarkup} from "./OfflinePhotoMarkup.js";
 import {IncrementalSha256} from "./sha256-incremental.js";
 import {
@@ -69,7 +70,7 @@ function Preview({ photoId, alt, revisionId, updating, lineMissing }: {
   </div>;
 }
 
-function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:string}){
+function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boulderName:string;boulderId:string}){
   const offline=useRockdevOffline();
   const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
@@ -92,6 +93,7 @@ function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:st
       {error?<Alert type="warning" message={error}/>:null}
       {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
         reference={{referenceKind:"PHOTO",photoId:photo.id}} url={url}/>:null}
+      <OfflinePhotoReplacementCapture photoId={photo.id} boulderId={boulderId}/>
       {offline.snapshot?.workspace.schemaVersion===12?offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===photo.id)
         .map(problem=><SavedProblemDetails key={problem.problemId} problem={problem}/>):null}
     </Space>
@@ -393,7 +395,7 @@ export function RockdevMediaPanel({
       {boulders.length===0?<Empty description="No protected photos were saved for this place. Connect and save photos for its map area."/>:
         boulders.map(boulder=><Card key={boulder.id} size="small" title={`${boulder.name} · ${boulder.photos.length} photos`}>
           <BoulderPhotoUploads boulderId={boulder.id} canAdd={false} available={true} photos={boulder.photos}/>
-          {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name}/>):
+          {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name} boulderId={boulder.id}/>):
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos for this boulder"/>}
         </Card>)}
       <Typography.Text type="secondary">Saved originals and problem details are available offline.</Typography.Text>

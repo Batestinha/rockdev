@@ -91,7 +91,7 @@ const StoredBatchV9Schema=RockdevOfflineSyncBatchV9Schema.innerType().extend({
   const {accountId:_account,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
   const checked=RockdevOfflineSyncBatchV9Schema.safeParse(batch);
   if(!checked.success)for(const issue of checked.error.issues)context.addIssue(issue);
-  const photos=stored.operations.filter(operation=>operation.kind==="PHOTO_ADD"),ids=new Set<string>();
+  const photos=stored.operations.filter(operation=>(operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT")),ids=new Set<string>();
   for(const object of stored.objects){
     const photo=photos.find(operation=>operation.localPhotoId===object.objectId);
     if(ids.has(object.objectId)||!photo||photo.photo.sha256!==object.sha256||photo.photo.byteSize!==object.byteSize||
@@ -450,12 +450,22 @@ export class RockdevEncryptedOfflineStore {
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
     const sourceRecords:EncryptedRecord[]=[];
     if(batch.schemaVersion===9)for(const operation of batch.operations){
+      if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM"){
+        if(operation.replacement.batchId===batch.batchId)continue;
+        const reference=operation.replacement,source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
+        const replacement=sourceBatch.schemaVersion===9?sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
+        if(sourceBatch.schemaVersion!==9||sourceBatch.accountId!==batch.accountId||replacement?.kind!=="PHOTO_REPLACEMENT"||
+          replacement.localReplacementId!==reference.localReplacementId)throw new Error("Confirmation requires the original account replacement journal");
+        sourceRecords.push(source.batchRecord);continue;
+      }
       if(operation.kind!=="TOPO_MARKUP"||operation.photo.referenceKind!=="JOURNAL_PHOTO"||operation.photo.batchId===batch.batchId)continue;
       const reference=operation.photo,source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
       const photo=sourceBatch.schemaVersion===9?sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
-      if(sourceBatch.schemaVersion!==9||sourceBatch.accountId!==batch.accountId||photo?.kind!=="PHOTO_ADD"||
+      if(sourceBatch.schemaVersion!==9||sourceBatch.accountId!==batch.accountId||(photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||
         photo.localPhotoId!==operation.photo.localPhotoId||photo.photo.sha256!==operation.markup.image.sha256||
-        photo.photo.width!==operation.markup.image.width||photo.photo.height!==operation.markup.image.height)
+        photo.photo.width!==operation.markup.image.width||photo.photo.height!==operation.markup.image.height||
+          photo.kind==="PHOTO_REPLACEMENT"&&(!operation.problemTarget||!photo.sourceProblems.some(problem=>problem.problemId===operation.problemTarget?.sourceProblemId))||
+          photo.kind==="PHOTO_ADD"&&operation.problemTarget)
         throw new Error("A saved drawing requires its original account's matching photo journal");
       sourceRecords.push(source.batchRecord);
     }
@@ -569,9 +579,12 @@ export class RockdevEncryptedOfflineStore {
         queued.operations.some(operation=>!ids.has(operation.operationId)))throw new Error("Offline receipt operations do not match the saved batch");
       for(const operation of queued.operations){
         const result=receipt.results.find(value=>value.operationId===operation.operationId)!;
-        if(operation.kind==="PHOTO_ADD"&&result.status==="APPLIED"&&
+        if((operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT")&&result.status==="APPLIED"&&
           (!result.recordId||result.localPhotoId!==operation.localPhotoId||result.blobSha256!==operation.photo.sha256))
           throw new Error("The photo receipt does not match the saved file");
+        if((operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM")&&result.status==="APPLIED"&&
+          (!result.replacementId||result.localReplacementId!==(operation.kind==="PHOTO_REPLACEMENT"?operation.localReplacementId:operation.replacement.localReplacementId)))
+          throw new Error("The replacement receipt differs from its original journal");
         if(operation.kind==="TOPO_MARKUP"&&result.status==="APPLIED"&&
           (!result.recordId||result.localProblemId!==operation.localProblemId||!result.stableCode||
             !result.assignedNumber||!result.drawingRevisionId||!result.renderedPngSha256))
@@ -592,7 +605,8 @@ export class RockdevEncryptedOfflineStore {
     const entries=await this.queueEntries();
     if(entries.some(entry=>entry.batch.schemaVersion===9&&entry.batch.batchId!==batchId&&
       entry.batch.operations.some(operation=>operation.kind==="TOPO_MARKUP"&&
-        operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batchId)))
+        operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batchId||
+        operation.kind==="PHOTO_REPLACEMENT_CONFIRM"&&operation.replacement.batchId===batchId)))
       throw new Error("This photo journal is required by a saved drawing. Discard the drawing first.");
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
     const done = transactionPromise(transaction);

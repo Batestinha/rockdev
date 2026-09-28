@@ -5,7 +5,7 @@ import type {PoolClient} from "pg";
 import {RockdevPhotoService,RockdevPhotoPolicyError,RockdevMediaGatewayRejection,
   type RockdevMediaGateway} from "./photo-service.js";
 
-type PhotoOperation=Extract<RockdevOfflineOperationV9,{kind:"PHOTO_ADD"}>;
+type PhotoOperation=Extract<RockdevOfflineOperationV9,{kind:"PHOTO_ADD"|"PHOTO_REPLACEMENT"}>;
 type Attempt={request_sha256:string;attempt_number:number;upload_id:string;mutation_id:string;
   state:string;expires_at:Date};
 const operationDigest=(operation:PhotoOperation)=>createHash("sha256").update(canonicalJson(operation)).digest("hex");
@@ -80,7 +80,7 @@ export class RockdevOfflinePhotoSyncV9{
     return undefined;
   }
 
-  async apply(client:PoolClient,actor:string,batchId:string,operation:PhotoOperation):Promise<RockdevOfflineOperationReceiptV9>{
+  async apply(client:PoolClient,actor:string,batchId:string,operation:PhotoOperation,replacementId?:string):Promise<RockdevOfflineOperationReceiptV9>{
     if(!this.gateway?.uploadStatus||!this.gateway.resumeUpload)
       throw new RockdevPhotoPolicyError("media_gateway_unavailable","Protected upload resumption is unavailable");
     const boulderId=await this.boulder(client,batchId,operation),prior=await this.latest(client,actor,operation);
@@ -96,7 +96,7 @@ export class RockdevOfflinePhotoSyncV9{
       }else {
         const completed=await this.completeStaged(actor,operation,prior.upload_id);
         if(completed)return completed;
-        intent=await this.photos.createUploadIntent(actor,boulderId,request(prior.attempt_number));
+        intent=await this.photos.createUploadIntent(actor,boulderId,request(prior.attempt_number),replacementId);
       }
     }else if(prior&&prior.state!=="EXPIRED")
       throw new RockdevPhotoPolicyError("upload_terminal","The retained photo transfer was rejected");
@@ -111,7 +111,7 @@ export class RockdevOfflinePhotoSyncV9{
           WHERE uploader_user_id=$1 AND mutation_id=$2`,[actor,declaration.mutationId])).rows[0];
         if(existing){
           const expected=createHash("sha256").update(canonicalJson({schemaVersion:1,kind:"PHOTO_UPLOAD_INTENT_CREATED",
-            body:{boulderId,...declaration}})).digest("hex");
+            body:{boulderId,...(replacementId?{replacementId}:{}),...declaration}})).digest("hex");
           if(existing.request_sha256!==expected)throw new RockdevPhotoPolicyError("idempotency_conflict","Upload intent belongs to different photo work");
           await this.link(client,actor,batchId,operation,attempt,declaration.mutationId,existing.id);
           const recovered=await this.recover(client,actor,operation);if(recovered)return recovered;
@@ -120,7 +120,7 @@ export class RockdevOfflinePhotoSyncV9{
           const completed=await this.completeStaged(actor,operation,existing.id);
           if(completed)return completed;
         }
-        try{intent=await this.photos.createUploadIntent(actor,boulderId,declaration);}
+        try{intent=await this.photos.createUploadIntent(actor,boulderId,declaration,replacementId);}
         catch(error){if(error instanceof RockdevPhotoPolicyError&&error.code==="upload_expired"){
           const expired=(await client.query<{id:string}>(`SELECT id FROM rockdev.photo_upload_intents WHERE uploader_user_id=$1 AND mutation_id=$2`,
             [actor,declaration.mutationId])).rows[0];

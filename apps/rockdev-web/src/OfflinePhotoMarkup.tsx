@@ -1,7 +1,8 @@
 import {useLayoutEffect,useRef,useState,type PointerEvent,type ReactNode} from "react";
 import {Alert,Button,Form,Input,Select,Space,Tag,Typography} from "antd";
-import {ROCKDEV_MARKUP_COLOURS,ROCKDEV_OFFLINE_MARKUP_CONTRACT,ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,
+import {CharacteristicMutationValueSchema,ROCKDEV_MARKUP_COLOURS,ROCKDEV_OFFLINE_MARKUP_CONTRACT,ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,
   type RockdevOfflineMarkupV1,type RockdevOfflineMarkupStrokeV1,type RockdevOfflineOperationV9,
+  type RockdevOfflineFieldProblemV12,
   type RockdevOfflineMarkupPhotoV9Schema} from "@topomare/rockdev-contracts";
 import type {z} from "zod";
 import {ZodError} from "zod";
@@ -48,7 +49,8 @@ function MarkupImage({url,markup,number,label,children}:{url:string;markup:Rockd
 
 /** A photo's saved markup remains available through its original account
  * journal even after the map area is removed or the application restarts. */
-export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;width:number;height:number};reference:PhotoReference;url:string}){
+export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNumber}:{image:{sha256:string;width:number;height:number};reference:PhotoReference;url:string;
+  carriedProblem?:RockdevOfflineFieldProblemV12;carriedNumber?:number}){
   const offline=useRockdevOffline(),[editing,setEditing]=useState(false),[strokes,setStrokes]=useState<RockdevOfflineMarkupStrokeV1[]>([]);
   const [colour,setColour]=useState<RockdevOfflineMarkupStrokeV1["colour"]>("RED"),[cursor,setCursor]=useState<Point>({x:0.5,y:0.5});
   const [error,setError]=useState<string>(),[saving,setSaving]=useState(false),[form]=Form.useForm();
@@ -57,7 +59,7 @@ export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;w
     if(entry.batch.schemaVersion!==9||entry.batch.accountId!==offline.actorId)return [];
     const receipt=entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?entry.receipt:undefined;
     return entry.batch.operations.filter((operation):operation is Extract<RockdevOfflineOperationV9,{kind:"TOPO_MARKUP"}>=>
-      operation.kind==="TOPO_MARKUP"&&(reference.referenceKind==="PHOTO"?
+      operation.kind==="TOPO_MARKUP"&&operation.problemTarget?.sourceProblemId===carriedProblem?.problemId&&(reference.referenceKind==="PHOTO"?
         operation.photo.referenceKind==="PHOTO"&&operation.photo.photoId===reference.photoId:
         operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===reference.batchId&&
           operation.photo.operationId===reference.operationId&&operation.photo.localPhotoId===reference.localPhotoId))
@@ -65,7 +67,7 @@ export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;w
   });
   const existingCount=reference.referenceKind==="PHOTO"&&offline.snapshot?.workspace.schemaVersion===12?
     offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===reference.photoId&&problem.archiveState==="ACTIVE").length:0;
-  const provisionalNumber=Math.max(existingCount,...entries.map(entry=>entry.operation.provisionalNumber))+1;
+  const provisionalNumber=carriedNumber??Math.max(existingCount,...entries.map(entry=>entry.operation.provisionalNumber))+1;
   const supportedImage=image.width<=20_000&&image.height<=20_000&&image.width*image.height<=ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS;
   const markup:RockdevOfflineMarkupV1={schemaVersion:1,contract:ROCKDEV_OFFLINE_MARKUP_CONTRACT,
     image,strokes};
@@ -90,11 +92,15 @@ export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;w
   const save=async()=>{
     setSaving(true);setError(undefined);
     try{
-      const values=await form.validateFields();
+      const values=carriedProblem?{}:await form.validateFields();
       await offline.queueOperations([{kind:"TOPO_MARKUP",operationId:crypto.randomUUID(),localProblemId:crypto.randomUUID(),
         observedAt:new Date().toISOString(),provisionalNumber,
-        photo:reference,markup,
-        problem:{problemName:values.name?.trim()||null,description:values.description,
+        photo:reference,markup,...(carriedProblem?{problemTarget:{referenceKind:"REPLACEMENT_PROBLEM" as const,sourceProblemId:carriedProblem.problemId}}:{}),
+        problem:carriedProblem?{problemName:carriedProblem.name,description:carriedProblem.description,
+          ...(carriedProblem.gradeValue?{gradeSystem:"Font" as const,gradeValue:carriedProblem.gradeValue}:{}),
+          characteristics:carriedProblem.characteristics.filter(value=>value.resolution==="DIRECT"&&
+            ["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(value.key)).map(({key,valueSchemaVersion,value})=>CharacteristicMutationValueSchema.parse({key,valueSchemaVersion,value}))}:
+          {problemName:values.name?.trim()||null,description:values.description,
           ...(values.grade?.trim()?{gradeSystem:"Font",gradeValue:values.grade.trim()}:{}),characteristics:[]}}]);
       setEditing(false);setStrokes([]);form.resetFields();drawing.current=undefined;keyboardStroke.current=false;
     }catch(caught){setError(caught instanceof ZodError?caught.issues[0]?.message:
@@ -110,8 +116,8 @@ export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;w
         label={receipt?.status==="APPLIED"?"Assigned problem drawing":"Provisional problem drawing"}/>
     </div>)}
     {!supportedImage?<Alert type="info" message="Drawings require a photo of at most 20 megapixels. The original photo remains saved."/>:null}
-    {!editing?<Button disabled={!supportedImage||!offline.canCapture("rockdev.topo.draw")||provisionalNumber>9999}
-      onClick={()=>{setEditing(true);setError(undefined);}}>Draw a problem on device</Button>:<>
+    {!editing?<Button disabled={!supportedImage||!offline.canCapture("rockdev.topo.draw")||provisionalNumber>9999||Boolean(carriedProblem&&entries.length)}
+      onClick={()=>{setEditing(true);setError(undefined);}}>{carriedProblem?"Redraw carried problem on device":"Draw a problem on device"}</Button>:<>
       <Typography.Text>Problem ~{provisionalNumber}. Draw with a finger or mouse. With the drawing focused, use arrow keys to move and Enter to add points; Escape ends a stroke.</Typography.Text>
       <Select aria-label="Drawing colour" value={colour} onChange={setColour} options={Object.keys(ROCKDEV_MARKUP_COLOURS)
         .map(value=>({value,label:value.charAt(0)+value.slice(1).toLowerCase()}))}/>
@@ -139,12 +145,12 @@ export function OfflinePhotoMarkup({image,reference,url}:{image:{sha256:string;w
       </MarkupImage>
       <Space><Button disabled={saving||!strokes.length} onClick={()=>{setStrokes(current=>current.slice(0,-1));drawing.current=undefined;keyboardStroke.current=false;}}>Undo stroke</Button>
         <Button disabled={saving||!strokes.length} onClick={()=>{setStrokes([]);drawing.current=undefined;keyboardStroke.current=false;}}>Clear drawing</Button></Space>
-      <Form form={form} layout="vertical">
+      {carriedProblem?<Typography.Text>Carried details: {carriedProblem.name??carriedProblem.stableCode} · {carriedProblem.gradeValue??"No grade"} · {carriedProblem.description}</Typography.Text>:<Form form={form} layout="vertical">
         <Form.Item name="name" label="Problem name"><Input maxLength={240}/></Form.Item>
         <Form.Item name="grade" label="Font grade"><Input maxLength={50}/></Form.Item>
         <Form.Item name="description" label="Problem description" rules={[{required:true,whitespace:true,message:"Describe the start and finish"}]}>
           <Input.TextArea maxLength={10000} rows={3}/></Form.Item>
-      </Form>
+      </Form>}
       <Button type="primary" loading={saving} disabled={!strokes.length} onClick={()=>void save()}>Save drawing on device</Button>
     </>}
     {error?<Alert type="warning" message={error}/>:null}

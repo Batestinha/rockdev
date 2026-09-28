@@ -366,6 +366,20 @@ export function RockdevOfflineProvider({
     for(const operation of batch.operations){
       await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,offlineOperationPermission(operation));
       validateOfflineCapture(operation,snapshot.workspace);
+      if(operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM")
+        await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,"rockdev.photo.add");
+      if(operation.kind==="PHOTO_REPLACEMENT"){
+        const source=Object.values(snapshot.mediaByPlace).flatMap(media=>media.boulders.flatMap(boulder=>boulder.photos))
+          .find(photo=>photo.id===operation.sourcePhotoId);
+        if(!source||source.blobSha256!==operation.sourceBlobSha256)throw new Error("The replacement needs its original saved photo identity");
+      }
+      if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM"){
+        const reference=operation.replacement,retained=queue.find(entry=>entry.batch.batchId===reference.batchId)?.batch;
+        const source=retained?.schemaVersion===9&&retained.accountId===session.user.id?
+          retained.operations.find(item=>item.operationId===reference.operationId):undefined;
+        if(source?.kind!=="PHOTO_REPLACEMENT"||source.localReplacementId!==reference.localReplacementId)
+          throw new Error("Confirmation requires this account's original replacement draft");
+      }
       if(operation.kind==="TOPO_MARKUP"){
         let objectId:string;
         if(operation.photo.referenceKind==="JOURNAL_PHOTO"){
@@ -373,9 +387,11 @@ export function RockdevOfflineProvider({
           const retained=queue.find(entry=>entry.batch.batchId===source.batchId)?.batch;
           const photo=retained?.schemaVersion===9&&retained.accountId===session.user.id?
             retained.operations.find(item=>item.operationId===source.operationId):undefined;
-          if(photo?.kind!=="PHOTO_ADD"||photo.localPhotoId!==source.localPhotoId||
+          if((photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||photo.localPhotoId!==source.localPhotoId||
             photo.photo.sha256!==operation.markup.image.sha256||photo.photo.width!==operation.markup.image.width||
-            photo.photo.height!==operation.markup.image.height)
+            photo.photo.height!==operation.markup.image.height||
+          photo.kind==="PHOTO_REPLACEMENT"&&(!operation.problemTarget||!photo.sourceProblems.some(problem=>problem.problemId===operation.problemTarget?.sourceProblemId))||
+          photo.kind==="PHOTO_ADD"&&operation.problemTarget)
             throw new Error("Markup needs this account's original device photo");
           objectId=source.localPhotoId;
         }else {
@@ -394,7 +410,7 @@ export function RockdevOfflineProvider({
         place.placeId===operation.placeId&&place.kind==="BOULDER"&&place.location!==null))
         await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,"rockdev.curate");
     }
-    const photos=batch.operations.filter(operation=>operation.kind==="PHOTO_ADD");
+    const photos=batch.operations.filter(operation=>(operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT"));
     const ids=new Set<string>();
     for(const object of objects){
       const photo=photos.find(operation=>operation.localPhotoId===object.manifest.objectId);
@@ -607,7 +623,7 @@ export function RockdevOfflineProvider({
               if(!result.uploadIntent)continue;
               if(storeRef.current!==store)throw new Error("Offline workspace was locked during synchronization");
               const photo=batch.operations.find(operation=>operation.operationId===result.operationId);
-              if(photo?.kind!=="PHOTO_ADD"||result.localPhotoId!==photo.localPhotoId)
+              if((photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||result.localPhotoId!==photo.localPhotoId)
                 throw new Error("The upload response belongs to another saved photo");
               const bytes=await store.getProtectedObject(photo.localPhotoId,session.user.id);
               if(!bytes||bytes.length!==photo.photo.byteSize)throw new Error("The saved photo file is unavailable; its draft has been retained");

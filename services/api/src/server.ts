@@ -1,6 +1,7 @@
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
 import {RockdevOfflinePhotoSyncV9} from "./rockdev/offline-photo-sync-v9.js";
+import {RockdevOfflineReplacementSyncV9} from "./rockdev/offline-replacement-sync-v9.js";
 import {RockdevOfflineMarkupSyncV9} from "./rockdev/offline-markup-sync-v9.js";
 import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
@@ -324,7 +325,8 @@ export function createServer(input: {
     input.drawpileEditorOrigin,
   );
   const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration,topoWorkflows,
-    new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway),new RockdevOfflineMarkupSyncV9(topoWorkflows));
+    new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway),new RockdevOfflineMarkupSyncV9(topoWorkflows),
+    new RockdevOfflineReplacementSyncV9(photoReplacements,new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway)));
   if (input.drawpileActivityToken) {
     server.put("/internal/v1/drawpile/editor-activity", { bodyLimit: 262_144 }, async (request, reply) => {
       if (!tokenMatches(request.headers.authorization, input.drawpileActivityToken!)) {
@@ -1655,10 +1657,10 @@ export function createServer(input: {
     }));
 
   server.post("/v9/rockdev/offline/batches",{bodyLimit:2_097_152},async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
+    authorized(request,reply,"rockdev.view",async(actor,credential)=>{
       if(input.featureFlags?.offlineSyncV9!==true)return reply.code(503).send({error:"offline_sync_v9_disabled"});
       if(actor.credentialKind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
-      try{return await offlineSyncV9.submit(actor.topomareUserId,request.body);}
+      try{return await offlineSyncV9.submit(actor.topomareUserId,request.body,rockdbCredential(credential));}
       catch(error){return domainError(error,reply);}
     }));
   server.get("/v9/rockdev/offline/batches/:batchId",async(request,reply)=>

@@ -66,9 +66,11 @@ export class RockdevOfflineMarkupSyncV9{
         ON receipt.batch_id=batch.batch_id AND receipt.operation_id=$3
       WHERE batch.batch_id=$1 AND batch.actor_user_id=$2`,[source.batchId,actor,source.operationId])).rows[0];
     const photo=(row?.payload as {operations?:RockdevOfflineOperationV9[]})?.operations?.find(item=>item.operationId===source.operationId);
-    if(!photo||photo.kind!=="PHOTO_ADD"||photo.localPhotoId!==source.localPhotoId||
+    if(!photo||(photo.kind!=="PHOTO_ADD"&&photo.kind!=="PHOTO_REPLACEMENT")||photo.localPhotoId!==source.localPhotoId||
       photo.photo.sha256!==operation.markup.image.sha256||photo.photo.width!==operation.markup.image.width||
-      photo.photo.height!==operation.markup.image.height)
+      photo.photo.height!==operation.markup.image.height||
+      photo.kind==="PHOTO_REPLACEMENT"&&(!operation.problemTarget||!photo.sourceProblems.some(problem=>problem.problemId===operation.problemTarget?.sourceProblemId))||
+      photo.kind==="PHOTO_ADD"&&operation.problemTarget)
       throw new RockdevPhotoPolicyError("photo_not_found","Markup needs its original account's declared photo");
     const receipt=row?.receipt as RockdevOfflineOperationReceiptV9|null;
     if(!receipt)return undefined;
@@ -92,7 +94,30 @@ export class RockdevOfflineMarkupSyncV9{
     if(!image||image.sha256!==operation.markup.image.sha256||image.width!==operation.markup.image.width||
       image.height!==operation.markup.image.height)
       throw new RockdevPhotoPolicyError("upload_verification_failed","Markup image identity or oriented dimensions differ");
-    const problem=await this.topos.createProblemOnPhoto(actor,photoId,RockdevProblemCreateRequestV2Schema.parse({
+    let problem:{problemId:string};
+    if(operation.problemTarget){
+      if(operation.photo.referenceKind!=="JOURNAL_PHOTO")throw new RockdevPhotoPolicyError("photo_not_found","Carried problems require their original replacement");
+      const source=operation.photo;
+      const line=(await client.query<{id:string;problem_name:string|null;grade_system:string|null;grade_value:string|null;description:string|null}>(`
+        SELECT line.id,line.problem_name,line.grade_system,line.grade_value,line.description
+        FROM rockdev.photo_replacements replacement JOIN rockdev.photo_replacement_line_versions version
+          ON version.replacement_id=replacement.id JOIN rockdev.topo_lines line ON line.id=version.candidate_line_id
+        JOIN rockdev.offline_sync_operation_identities_v9 identity ON identity.actor_user_id=replacement.actor_user_id
+          AND identity.operation_id=replacement.mutation_id AND identity.batch_id=$4
+        WHERE replacement.actor_user_id=$1 AND replacement.mutation_id=$2 AND version.source_line_id=$3
+          AND replacement.candidate_photo_id=$5 AND replacement.state='REDRAWING' AND identity.request->>'kind'='PHOTO_REPLACEMENT' FOR UPDATE OF line`,
+      [actor,source.operationId,operation.problemTarget.sourceProblemId,source.batchId,photoId])).rows[0];
+      if(!line)throw new RockdevPhotoPolicyError("photo_not_found","The carried problem is unavailable in this account replacement");
+      const characteristics=(await client.query<{key:string;value_schema_version:number;payload:unknown}>(`
+        SELECT key::text,value_schema_version,payload FROM rockdev.subject_characteristics
+        WHERE topo_line_id=$1 AND status='ACTIVE' ORDER BY key`,[line.id])).rows;
+      const expected={problemName:line.problem_name,description:line.description??"",
+        ...(line.grade_system&&line.grade_value?{gradeSystem:line.grade_system,gradeValue:line.grade_value}:{}),
+        characteristics:characteristics.map(value=>({key:value.key,valueSchemaVersion:value.value_schema_version,value:value.payload}))};
+      if(canonicalJson({...operation.problem,characteristics:[...operation.problem.characteristics].sort((a,b)=>a.key.localeCompare(b.key))})!==canonicalJson(expected))
+        return {operationId:operation.operationId,status:"STALE",reason:"carried_problem_metadata_changed",currentValue:expected,draftValue:operation.problem};
+      problem={problemId:line.id};
+    }else problem=await this.topos.createProblemOnPhoto(actor,photoId,RockdevProblemCreateRequestV2Schema.parse({
       ...operation.problem,mutationId:operation.operationId,observedAt:operation.observedAt}));
     const drawing=(await client.query<{id:string;state:string;drawpile_session_ulid:string|null;background_pixel_sha256:string;
       line_state:string;line_archived:boolean;export_freeze_state:string;drawpile_layer_id:string|null;revision_id:string|null;cut_session_ulid:string|null;

@@ -17,6 +17,8 @@ import {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import {RockdevPhotoPolicyError} from "./photo-service.js";
 import {RockdevOfflinePhotoSyncV9} from "./offline-photo-sync-v9.js";
 import {RockdevOfflineMarkupSyncV9} from "./offline-markup-sync-v9.js";
+import {RockdevOfflineReplacementSyncV9} from "./offline-replacement-sync-v9.js";
+import type {RockdbRequestCredential} from "./catalog-proposal-boundary.js";
 import {RockdevMediaGatewayError} from "./media-gateway.js";
 
 export class RockdevOfflineSyncV9Error extends Error{
@@ -35,7 +37,7 @@ export class RockdevOfflineSyncV9Service{
   constructor(private readonly pool:DatabasePool,private readonly access:AccessService,
     private readonly places:RockdevPlaceService,private readonly collaboration:CollaborationService,
     private readonly topos?:RockdevTopoWorkflowService,private readonly photoSync?:RockdevOfflinePhotoSyncV9,
-    private readonly markupSync?:RockdevOfflineMarkupSyncV9){}
+    private readonly markupSync?:RockdevOfflineMarkupSyncV9,private readonly replacementSync?:RockdevOfflineReplacementSyncV9){}
 
   private async operationSlot():Promise<()=>void>{
     if(this.active<2)this.active++;
@@ -45,7 +47,7 @@ export class RockdevOfflineSyncV9Service{
       const next=this.waiting.shift();if(next)next();else this.active--;};
   }
 
-  async submit(actorUserId:string,raw:unknown):Promise<RockdevOfflineSyncReceiptV9>{
+  async submit(actorUserId:string,raw:unknown,credential?:RockdbRequestCredential):Promise<RockdevOfflineSyncReceiptV9>{
     const batch=RockdevOfflineSyncBatchV9Schema.parse(raw);
     const digest=createHash("sha256").update(canonicalJson(batch)).digest("hex");
     const registration=await this.register(actorUserId,batch,digest);
@@ -56,7 +58,7 @@ export class RockdevOfflineSyncV9Service{
       const dependencies=(operation.dependsOn??[]).map(id=>results.find(result=>result.operationId===id)!);
       const blocked=dependencies.some(result=>result.status==="DEFERRED")?"DEFERRED":
         dependencies.some(result=>result.status!=="APPLIED")?"REJECTED":undefined;
-      results.push(await this.process(actorUserId,batch.batchId,ordinal,operation,blocked));
+      results.push(await this.process(actorUserId,batch.batchId,ordinal,operation,blocked,credential));
     }
     const stage=results.some(result=>result.status==="DEFERRED")?"RETRY_PENDING":
       results.every(result=>result.status==="APPLIED")?"COMMITTED":"NEEDS_REVIEW";
@@ -125,7 +127,7 @@ export class RockdevOfflineSyncV9Service{
   }
 
   private async process(actorUserId:string,batchId:string,ordinal:number,
-    operation:RockdevOfflineOperationV9,blocked?:"DEFERRED"|"REJECTED"):Promise<RockdevOfflineOperationReceiptV9>{
+    operation:RockdevOfflineOperationV9,blocked?:"DEFERRED"|"REJECTED",credential?:RockdbRequestCredential):Promise<RockdevOfflineOperationReceiptV9>{
     const releaseSlot=await this.operationSlot();
     let client:PoolClient;
     try{client=await this.pool.connect();}
@@ -140,7 +142,7 @@ export class RockdevOfflineSyncV9Service{
       if(prior){await client.query("COMMIT");return RockdevOfflineOperationReceiptV9Schema.parse(prior.receipt);}
       const receipt=blocked?{operationId:operation.operationId,status:blocked,
         reason:blocked==="DEFERRED"?"dependency_pending":"dependency_failed"}:
-        await this.recoverApplied(client,actorUserId,operation)??await this.apply(actorUserId,operation,client,batchId);
+        await this.recoverApplied(client,actorUserId,operation)??await this.apply(actorUserId,operation,client,batchId,credential);
       // A held field lease is temporary. Keep the original operation identity
       // and retry it after the lease expires instead of finalizing its receipt.
       if(receipt.status!=="DEFERRED")await client.query(`
@@ -179,6 +181,8 @@ export class RockdevOfflineSyncV9Service{
     Promise<RockdevOfflineOperationReceiptV9|undefined>{
     if(operation.kind==="PHOTO_ADD")return this.photoSync?.recover(client,actorUserId,operation);
     if(operation.kind==="TOPO_MARKUP")return this.markupSync?.recover(client,actorUserId,operation);
+    if(operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM")
+      return this.replacementSync?.recover(client,actorUserId,operation);
     if(operation.kind==="ARCHIVE_STATE"){
       const row=(await client.query<{request_sha256:string;response_snapshot:unknown}>(`
         SELECT request_sha256,response_snapshot FROM rockdev.topo_lifecycle_mutations
@@ -223,15 +227,26 @@ export class RockdevOfflineSyncV9Service{
       ...(operation.kind==="BOULDER_CREATE"?{localPlaceId:operation.localPlaceId}:{})};
   }
 
-  private async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string):Promise<RockdevOfflineOperationReceiptV9>{
+  private async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string,
+    credential?:RockdbRequestCredential):Promise<RockdevOfflineOperationReceiptV9>{
     const permission=operation.kind==="PHOTO_ADD"?"rockdev.photo.add":
       operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION"?"rockdev.boulder.add":
-      operation.kind==="TOPO_MARKUP"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM"?
+      operation.kind==="TOPO_MARKUP"||operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM"?
         "rockdev.topo.draw":"rockdev.location.transition";
     const decision=await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:permission},{fresh:true});
     if(!decision.allowed)return {operationId:operation.operationId,status:"REVOKED",reason:"grant_revoked",
       ...(operation.kind==="FIELD_PATCH"?{draftValue:operation.value}:{})};
+    if(operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM"){
+      for(const permissionKey of ["rockdev.photo.add","rockdev.topo.draw"] as const){
+        if(!(await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey},{fresh:true})).allowed)
+          return {operationId:operation.operationId,status:"REVOKED",reason:"grant_revoked",draftValue:operation};
+      }
+    }
     try{
+      if(operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM"){
+        if(!this.replacementSync)throw new RockdevPhotoPolicyError("media_gateway_unavailable","Replacement synchronization is unavailable");
+        return await this.replacementSync.apply(client,actorUserId,batchId,operation,credential);
+      }
       if(operation.kind==="TOPO_MARKUP"){
         if(!this.markupSync)throw new RockdevPhotoPolicyError("media_gateway_unavailable","Native markup synchronization is unavailable");
         return await this.markupSync.apply(client,actorUserId,batchId,operation);
@@ -282,7 +297,7 @@ export class RockdevOfflineSyncV9Service{
           draftValue:operation};
       }
       if(error instanceof RockdevPhotoPolicyError)return {operationId:operation.operationId,
-        status:error.code==="permission_denied"?"REVOKED":error.code==="metadata_revision_conflict"?"STALE":
+        status:error.code==="permission_denied"?"REVOKED":error.code==="metadata_revision_conflict"||error.code==="archive_conflict"&&(operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM")?"STALE":
           ["field_locked","archive_conflict","editor_conflict","media_gateway_unavailable"].includes(error.code)?"DEFERRED":"REJECTED",
         reason:error.code,draftValue:operation};
       if(error instanceof CollaborationError){

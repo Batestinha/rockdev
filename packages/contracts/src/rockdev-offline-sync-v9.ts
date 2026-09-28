@@ -6,11 +6,16 @@ import {RockdevFieldTargetSchema} from "./rockdev-collaboration.js";
 import {RockdevPhotoUploadIntentRequestSchema,RockdevPhotoUploadIntentResponseSchema} from "./rockdev.js";
 import {RockdevOfflineMarkupV1Schema} from "./rockdev-offline-markup.js";
 import {RockdevProblemCreateRequestV2Schema} from "./rockdev-topo.js";
+import {RockdevOfflineFieldProblemV12Schema} from "./rockdev-offline-workspace-v12.js";
 
 export const ROCKDEV_OFFLINE_SYNC_V9_CONTRACT="topomare.rockdev.offline-sync.v9" as const;
 
 const OperationCommon={operationId:UuidSchema,observedAt:IsoDateTimeSchema,
   dependsOn:z.array(UuidSchema).max(99).optional()};
+const PhotoDeclaration=RockdevPhotoUploadIntentRequestSchema.omit({mutationId:true}).extend({
+  byteSize:z.number().int().positive().max(33_554_432)}).strict();
+export const RockdevOfflineReplacementReferenceV9Schema=z.object({batchId:UuidSchema,operationId:UuidSchema,
+  localReplacementId:UuidSchema}).strict();
 export const RockdevOfflinePhotoTargetV9Schema=z.discriminatedUnion("referenceKind",[
   z.object({referenceKind:z.literal("PLACE"),placeId:UuidSchema}).strict(),
   z.object({referenceKind:z.literal("LOCAL_PLACE"),localPlaceId:UuidSchema}).strict(),
@@ -36,12 +41,21 @@ export const RockdevOfflineOperationV9Schema=z.discriminatedUnion("kind",[
     archiveState:z.enum(["ACTIVE","ARCHIVED"]),reason:z.string().trim().min(1).max(2_000)}).strict(),
   z.object({...OperationCommon,kind:z.literal("PHOTO_ADD"),localPhotoId:UuidSchema,
     boulder:RockdevOfflinePhotoTargetV9Schema,
-    photo:RockdevPhotoUploadIntentRequestSchema.omit({mutationId:true}).extend({
-      byteSize:z.number().int().positive().max(33_554_432)}).strict()}).strict(),
+    photo:PhotoDeclaration}).strict(),
+  z.object({...OperationCommon,kind:z.literal("PHOTO_REPLACEMENT"),localPhotoId:UuidSchema,localReplacementId:UuidSchema,
+    boulder:z.object({referenceKind:z.literal("PLACE"),placeId:UuidSchema}).strict(),
+    sourcePhotoId:UuidSchema,sourceBlobSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+    sourceDrawing:z.object({drawingDocumentId:UuidSchema,lifecycleRevision:z.number().int().positive().safe(),
+      revisionId:UuidSchema.nullable()}).strict().nullable(),
+    sourceProblems:z.array(RockdevOfflineFieldProblemV12Schema).max(256),photo:PhotoDeclaration}).strict(),
+  z.object({...OperationCommon,kind:z.literal("PHOTO_REPLACEMENT_CONFIRM"),
+    replacement:RockdevOfflineReplacementReferenceV9Schema}).strict(),
   z.object({...OperationCommon,kind:z.literal("TOPO_MARKUP"),localProblemId:UuidSchema,
     provisionalNumber:z.number().int().min(1).max(9999),photo:RockdevOfflineMarkupPhotoV9Schema,
+    problemTarget:z.object({referenceKind:z.literal("REPLACEMENT_PROBLEM"),sourceProblemId:UuidSchema}).strict().optional(),
     markup:RockdevOfflineMarkupV1Schema,
     problem:RockdevProblemCreateRequestV2Schema.innerType().omit({mutationId:true,observedAt:true})
+      .extend({description:z.string().max(10_000)})
       .strict().superRefine((problem,context)=>{
         if((problem.gradeSystem===undefined)!==(problem.gradeValue===undefined)||
           new Set(problem.characteristics.map(value=>value.key)).size!==problem.characteristics.length)
@@ -74,7 +88,7 @@ export const RockdevOfflineSyncBatchV9Schema=z.object({schemaVersion:z.literal(9
       (!Object.prototype.hasOwnProperty.call(operation,"value")||operation.value===undefined))
       context.addIssue({code:"custom",path:["operations",index,"value"],
         message:"A field patch needs an explicit value; use null to clear it"});
-    if(operation.kind==="PHOTO_ADD"){
+    if(operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT"){
       if(photos.has(operation.localPhotoId))context.addIssue({code:"custom",path:["operations",index,"localPhotoId"],
         message:"Local photo identities must be unique"});
       photos.add(operation.localPhotoId);
@@ -85,7 +99,24 @@ export const RockdevOfflineSyncBatchV9Schema=z.object({schemaVersion:z.literal(9
           path:["operations",index,"boulder"],message:"A photo for a local Boulder must depend on its earlier creation in this batch"});
       }
     }
+    if(operation.kind==="PHOTO_REPLACEMENT"){
+      const ids=new Set<string>();
+      for(const problem of operation.sourceProblems){
+        if(ids.has(problem.problemId)||problem.photoId!==operation.sourcePhotoId||problem.boulderId!==operation.boulder.placeId||
+          problem.archiveState!=="ACTIVE"||problem.drawingDocumentId!==operation.sourceDrawing?.drawingDocumentId)
+          context.addIssue({code:"custom",path:["operations",index,"sourceProblems"],message:"Carried problems must match the original active drawing"});
+        ids.add(problem.problemId);
+      }
+    }
+    if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM"&&operation.replacement.batchId===batch.batchId){
+      const source=batch.operations.slice(0,index).find(item=>item.operationId===operation.replacement.operationId);
+      if(source?.kind!=="PHOTO_REPLACEMENT"||source.localReplacementId!==operation.replacement.localReplacementId||
+        !operation.dependsOn?.includes(source.operationId))context.addIssue({code:"custom",path:["operations",index,"replacement"],
+          message:"Confirmation must depend on its original replacement"});
+    }
     if(operation.kind==="TOPO_MARKUP"){
+      if(!operation.problemTarget&&!operation.problem.description.trim())context.addIssue({code:"custom",
+        path:["operations",index,"problem","description"],message:"Describe the new problem's start and finish"});
       if(problems.has(operation.localProblemId))context.addIssue({code:"custom",path:["operations",index,"localProblemId"],
         message:"Local problem identities must be unique"});
       problems.add(operation.localProblemId);
@@ -94,11 +125,16 @@ export const RockdevOfflineSyncBatchV9Schema=z.object({schemaVersion:z.literal(9
       if(operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batch.batchId){
         const source=operation.photo;
         const photo=batch.operations.slice(0,index).find(item=>item.operationId===source.operationId);
-        if(photo?.kind!=="PHOTO_ADD"||photo.localPhotoId!==source.localPhotoId||
+        if((photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||photo.localPhotoId!==source.localPhotoId||
           photo.photo.sha256!==operation.markup.image.sha256||photo.photo.width!==operation.markup.image.width||
           photo.photo.height!==operation.markup.image.height||!operation.dependsOn?.includes(photo.operationId))
           context.addIssue({code:"custom",path:["operations",index,"photo"],message:"A drawing must depend on its matching earlier photo"});
+        if(photo?.kind==="PHOTO_REPLACEMENT"&&(!operation.problemTarget||!photo.sourceProblems.some(problem=>
+          problem.problemId===operation.problemTarget?.sourceProblemId))||photo?.kind==="PHOTO_ADD"&&operation.problemTarget)
+          context.addIssue({code:"custom",path:["operations",index,"problemTarget"],message:"A replacement drawing must match its original carried problem"});
       }
+      if(operation.problemTarget&&operation.photo.referenceKind!=="JOURNAL_PHOTO")context.addIssue({code:"custom",
+        path:["operations",index,"problemTarget"],message:"A carried problem requires its original journal replacement"});
     }
   }
 });
@@ -108,6 +144,7 @@ export const RockdevOfflineOperationReceiptV9Schema=z.object({operationId:UuidSc
   status:z.enum(["APPLIED","DEFERRED","STALE","REVOKED","REJECTED"]),
   recordId:UuidSchema.optional(),localPlaceId:UuidSchema.optional(),localProblemId:UuidSchema.optional(),
   localPhotoId:UuidSchema.optional(),blobSha256:z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  localReplacementId:UuidSchema.optional(),replacementId:UuidSchema.optional(),
   uploadIntent:RockdevPhotoUploadIntentResponseSchema.optional(),
   stableCode:z.string().regex(/^R[0-9]{3,}$/u).optional(),drawingRevisionId:UuidSchema.optional(),
   assignedNumber:z.number().int().min(1).max(256).optional(),

@@ -38,7 +38,7 @@ Object.assign(window,{offlinePhotoFixtureReady:true,
     const reopened=await RockdevEncryptedOfflineStore.unlock("123456");
     try{
       const entries=await reopened.queueEntries();
-      const photos=entries.flatMap(entry=>entry.batch.schemaVersion===9?entry.batch.operations.filter(operation=>operation.kind==="PHOTO_ADD"):[]);
+      const photos=entries.flatMap(entry=>entry.batch.schemaVersion===9?entry.batch.operations.filter(operation=>operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT"):[]);
       const draftFiles=await Promise.all(photos.map(async operation=>({id:operation.localPhotoId,
         bytes:Array.from(await reopened.getProtectedObject(operation.localPhotoId,userId)??[]),
         foreign:await reopened.getProtectedObject(operation.localPhotoId,"00000000-0000-4000-8000-000000000999")!==undefined})));

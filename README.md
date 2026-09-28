@@ -84,8 +84,12 @@ numbers in that journal. Migrations 223–224 bind those strokes to an immutable
 recording without creating retired batch evidence. A drawing is acknowledged only after an
 independently verified revision contains its branch, active problem and assigned number. Original
 photo journals cannot be discarded while saved drawings depend on them. The browser and native
-preview preserve readable numbers at their display size. Replacement and the complete live native
-replay journeys remain required before enablement. Workspace v11 and queued v8 identities remain supported;
+preview preserve readable numbers at their display size. Migration 225 binds every operation to its first
+account journal. Structural conflicts retain separate recovery entries against the compared revision.
+Migration 226 extends protected transfers and native branches to normal photo replacement drafts;
+carried problem details, redraws and explicit confirmation remain durable. Publication waits for verified
+nonempty redraws and preserves original photo/problem versions. Complete live native replay, replacement
+and role journeys remain required before enablement. Workspace v11 and queued v8 identities remain supported;
 retired field evidence is preserved. Migration 221 follows the append-only v9 tables in 220 and
 widens conflict receipt bounds without changing retained receipts.
 

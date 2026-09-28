@@ -5,12 +5,27 @@ import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-s
 export function offlineOperationPermission(operation:RockdevOfflineOperationV9){
   if(operation.kind==="PHOTO_ADD")return "rockdev.photo.add" as const;
   if(operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION")return "rockdev.boulder.add" as const;
-  if(operation.kind==="TOPO_MARKUP"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
+  if(operation.kind==="TOPO_MARKUP"||operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
   return "rockdev.location.transition" as const;
 }
 
 export function validateOfflineCapture(operation:RockdevOfflineOperationV9,workspace:RockdevOfflineWorkspace){
   if(operation.kind==="BOULDER_CREATE")return;
+  if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM")return;
+  if(operation.kind==="PHOTO_REPLACEMENT"){
+    if(workspace.schemaVersion!==12)throw new Error("Refresh this photo's field workspace before replacing it offline");
+    const drawing=workspace.drawingBases.find(item=>item.photoId===operation.sourcePhotoId);
+    if((drawing?.drawingDocumentId??null)!==(operation.sourceDrawing?.drawingDocumentId??null)||
+      drawing&&(drawing.archiveState!=="ACTIVE"||drawing.lifecycleRevision!==operation.sourceDrawing?.lifecycleRevision||
+        drawing.revisionId!==operation.sourceDrawing?.revisionId))throw new Error("The replacement needs its matching saved source drawing");
+    const problems=workspace.fieldProblems.filter(problem=>problem.photoId===operation.sourcePhotoId&&problem.archiveState==="ACTIVE");
+    if(problems.length!==operation.sourceProblems.length||problems.some(problem=>!operation.sourceProblems.some(saved=>
+      saved.problemId===problem.problemId&&saved.metadataRevision===problem.metadataRevision&&saved.lifecycleRevision===problem.lifecycleRevision)))
+      throw new Error("The replacement needs every original active problem and saved revision");
+    if(!workspace.placeHierarchy.places.some(place=>place.placeId===operation.boulder.placeId&&place.kind==="BOULDER"))
+      throw new Error("Save this Boulder before replacing its photo offline");
+    return;
+  }
   if(operation.kind==="TOPO_MARKUP"){
     if(operation.photo.referenceKind==="JOURNAL_PHOTO")return;
     const photoId=operation.photo.photoId;
