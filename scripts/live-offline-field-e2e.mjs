@@ -70,6 +70,8 @@ try{
    await page.locator('nav[aria-label="Views"],a[href*="/platform-api/v1/auth/login"]').first().waitFor({timeout:45000});
    if(await page.getByRole('navigation',{name:'Views'}).isVisible())return {liveSession:true,resumedProfile:true};}
   await page.goto(location,{waitUntil:'domcontentloaded'});await page.locator('a[href*="/platform-api/v1/auth/login"]').first().click();
+  await page.locator('#username,nav[aria-label="Views"]').first().waitFor({timeout:45000});
+  if(await page.getByRole('navigation',{name:'Views'}).isVisible())return {liveSession:true,resumedMachineSso:true};
   await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);await page.locator('#kc-login').click();
   await page.locator('#topomare-mfa-select-form').waitFor({timeout:30000});await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();await page.locator('#topomare-mfa-code').waitFor();
   await page.waitForTimeout(30300-Date.now()%30000);await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
