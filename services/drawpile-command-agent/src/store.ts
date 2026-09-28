@@ -6,6 +6,7 @@ import {
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileRouteLayerRenameAgentRequestSchema,
+  DrawpileTopoContributionAgentRequestSchema,DrawpileTopoContributionAgentResponseSchema,
   drawpileRouteLayerName,
   DrawingRevisionCheckpointSchema,
   DrawingRevisionRequestSchema,
@@ -422,6 +423,26 @@ export class DurableCommandStore {
 
   revisionLayerNames(request: DrawingRevisionRequest): Map<string, string> | undefined {
     if (!this.hasRevisionLayerEvidence(request)) return undefined;
+    for(const contribution of request.attributedContributions??[]){
+      const stored=this.#select(`drawpile-contribution:${contribution.contributionId}`);
+      if(!stored||stored.commandTopic!=="drawpile.topo_contribution.replay"||stored.state!=="COMPLETED"||stored.httpStatus!==200)
+        return undefined;
+      const identity=DrawpileTopoContributionAgentRequestSchema.innerType()
+        .omit({recordingReadAuthorization:true}).parse(JSON.parse(stored.identityJson));
+      const receipt=DrawpileTopoContributionAgentResponseSchema.parse(stored.result);
+      const line=request.retainedLines.find(line=>line.problemId===contribution.lineId)!;
+      if(canonicalJson(identity)!==stored.identityJson||sha256Hex(stored.identityJson)!==stored.identitySha256||
+        identity.payloadSha256!==stored.payloadSha256||receipt.payloadSha256!==stored.payloadSha256||
+        identity.drawingDocumentId!==request.drawingDocumentId||receipt.drawingDocumentId!==request.drawingDocumentId||
+        identity.drawpileSessionUlid!==request.drawpileSessionUlid||receipt.drawpileSessionUlid!==request.drawpileSessionUlid||
+        identity.contributionId!==contribution.contributionId||receipt.contributionId!==contribution.contributionId||
+        identity.lineId!==contribution.lineId||receipt.lineId!==contribution.lineId||
+        identity.actorUserId!==contribution.actorUserId||receipt.actorUserId!==contribution.actorUserId||
+        identity.recordingSha256!==contribution.recordingSha256||receipt.recordingSha256!==contribution.recordingSha256||
+        identity.layerName!==contribution.layerName||receipt.layerName!==contribution.layerName||
+        receipt.drawpileLayerId!==contribution.drawpileLayerId||identity.replayPolicy!==contribution.replayPolicy||
+        identity.semanticLayerId!==line.semanticLayerId||identity.stableCode!==line.stableCode)return undefined;
+    }
     const names = new Map(request.retainedLines.map((line) => {
       const stored = this.#select(`drawpile-layer:${line.problemId}`)!;
       const creation = DrawpileRouteLayerAgentRequestSchema.parse(JSON.parse(stored.identityJson));

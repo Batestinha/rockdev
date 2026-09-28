@@ -119,6 +119,11 @@ describe("native Drawpile subprocess boundary", () => {
         metadataRevision: 3,
         active: false,
       }],
+      attributedContributions:[{contributionId:"318fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+        actorUserId:"418fd3dd-7f55-7c33-b2c7-66c6f7f14d20",lineId:"118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+        drawpileLayerId:258,recordingSha256:"a".repeat(64),
+        layerName:"R004 contribution 418fd3dd-7f55-7c33-b2c7-66c6f7f14d20 318fd3dd",
+        replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"}],
     }, {
       sessionAlias: provision.response.sessionAlias,
       photoLayerId: provision.response.photoLayerId,
@@ -136,6 +141,8 @@ describe("native Drawpile subprocess boundary", () => {
       layerName: "R004 South ridge",
       drawpileLayerId: 257,
     })]);
+    expect(envelope.request.contributionMappings).toEqual([expect.objectContaining({drawpileLayerId:258,
+      recordingSha256:"a".repeat(64),lineId:"118fd3dd-7f55-7c33-b2c7-66c6f7f14d20"})]);
   });
 });
 

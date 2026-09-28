@@ -11,7 +11,7 @@ export function createDrawingRevisionProducerServer(input: {
 }): FastifyInstance {
   const server = Fastify({
     logger: false,
-    bodyLimit: 262_144,
+    bodyLimit: 2_097_152,
     logController: new LogController({ disableRequestLogging: true }),
     requestTimeout: input.requestTimeoutMs,
   });

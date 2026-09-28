@@ -1,0 +1,72 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -933,10 +933,35 @@
+ 		painter.setTransform(canvasToView);
+ 		for(const auto &entry : m_layers) {
+ 			const int layerId = entry.first, number = entry.second;
+-			const QRect bounds = engine->viewCanvasState().layerBounds(layerId, false).intersected(photo.rect());
++			// An offline contribution is an immutable native branch of this
++			// problem. Merge its visible alpha into the presentation mask so
++			// an otherwise blank primary layer still gets one readable number.
++			QVector<int> routeLayerIds{layerId};
++			QString code;
++			const auto &items = model->layerlist()->layerItems();
++			for(const auto &item : items) if(item.id == layerId) {
++				code = item.title.section(QLatin1Char(' '), 0, 0);
++				break;
++			}
++			if(QRegularExpression(QStringLiteral("^R[0-9]{3,}$")).match(code).hasMatch()) {
++				const QRegularExpression branch(QStringLiteral("^") + code +
++					QStringLiteral(" contribution [a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12} [a-f0-9]{8}$"));
++				for(const auto &item : items) if(item.id != layerId && !item.hidden && !item.censoredAny()
++					&& branch.match(item.title).hasMatch()) routeLayerIds.append(item.id);
++			}
++			QRect bounds;
++			for(int routeLayerId : routeLayerIds) bounds = bounds.united(
++				engine->viewCanvasState().layerBounds(routeLayerId, false).intersected(photo.rect()));
+ 			if(bounds.isEmpty()) continue;
+-			QImage route = engine->getLayerImage(layerId, bounds).convertToFormat(QImage::Format_ARGB32);
+-			if(route.size() != bounds.size()) continue;
++			QImage route(bounds.size(), QImage::Format_ARGB32);
++			route.fill(Qt::transparent);
++			{
++				QPainter maskPainter(&route);
++				for(int routeLayerId : routeLayerIds) {
++					QImage branch = engine->getLayerImage(routeLayerId, bounds).convertToFormat(QImage::Format_ARGB32);
++					if(branch.size() == bounds.size()) maskPainter.drawImage(QPoint(0,0), branch);
++				}
++			}
+ 			QVector<QRgb> samples;
+ 			int lastY = -1, lastX = 0;
+ 			for(int y = 0; y < route.height(); ++y) {
+@@ -962,18 +987,22 @@
+ 				}
+ 			}
+ 			painter.drawImage(bounds.topLeft(),overlay);
+-			const int size = qBound(20, qRound(qMax(28.0, 22.0/qMax(0.01,qSqrt(qAbs(canvasToView.determinant()))))), qMax(28,qRound(qMin(photo.width(),photo.height())*0.12)));
+-			QFont font = painter.font(); font.setBold(true); font.setPixelSize(size);
+-			const QPointF anchor(bounds.x()+lastX,bounds.y()+lastY);
++			// Number labels use view pixels. Their readability must not depend
++			// on photo dimensions, aspect ratio, or the current canvas zoom.
++			painter.save();
++			painter.resetTransform();
++			QFont font = painter.font(); font.setBold(true); font.setPixelSize(22);
++			const QPointF anchor = canvasToView.map(QPointF(bounds.x()+lastX,bounds.y()+lastY));
+ 			const QString value = QString::number(number);
+ 			const qreal textWidth = QFontMetricsF(font).horizontalAdvance(value);
+-			const qreal labelX = qBound(qreal(2), anchor.x()+size*0.45,
+-				qreal(photo.width())-textWidth-2);
+-			const qreal labelY = qBound(qreal(size+2), anchor.y(), qreal(photo.height()-2));
++			const qreal labelX = qBound(qreal(2), anchor.x()+10,
++				qMax(qreal(2),qreal(width())-textWidth-2));
++			const qreal labelY = qBound(qreal(24), anchor.y(), qMax(qreal(24),qreal(height()-2)));
+ 			QPainterPath path; path.addText(QPointF(labelX,labelY),font,value);
+ 			const QColor outline = luminance(color) > 0.45 ? Qt::black : Qt::white;
+-			painter.setPen(QPen(outline,qMax(3.0,size*0.17),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
++			painter.setPen(QPen(outline,3.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+ 			painter.setBrush(color); painter.drawPath(path);
++			painter.restore();
+ 		}
+ 	}
+ 

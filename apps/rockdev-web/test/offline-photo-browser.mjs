@@ -91,6 +91,26 @@ try{
       await page.getByRole("button",{name:"Open device photo",exact:true}).click();
       await page.waitForFunction(()=>[...document.querySelectorAll('img[alt="Device photo field-capture.png"]')]
         .some(image=>image.complete&&image.naturalWidth===1&&image.src.startsWith("blob:")));
+      const deviceCard=page.locator('[aria-label="Device photo field-capture.png"]');
+      await deviceCard.getByRole("button",{name:"Draw a problem on device",exact:true}).click();
+      const surface=deviceCard.getByRole("application",{name:"Photo markup drawing surface"});
+      await surface.focus();await surface.press("Enter");await surface.press("ArrowRight");await surface.press("ArrowUp");await surface.press("Enter");
+      await surface.press("Escape");
+      await deviceCard.getByLabel("Problem name",{exact:true}).fill("Offline numbered line");
+      await deviceCard.getByLabel("Problem description",{exact:true}).fill("Marked start and top without network access.");
+      await deviceCard.getByRole("button",{name:"Save drawing on device",exact:true}).click();
+      await deviceCard.getByText("Drawing saved on device",{exact:true}).waitFor();
+      const marked=await page.evaluate(()=>window.offlinePhotoRestart());
+      assert.equal(marked.entries.length,4);Object.assign(recovered,{entries:marked.entries});
+      const drawing=marked.entries[3].batch.operations[0];
+      assert.equal(drawing.kind,"TOPO_MARKUP");assert.equal(drawing.provisionalNumber,1);
+      assert.equal(drawing.photo.batchId,recovered.entries[2].batch.batchId);
+      assert.equal(drawing.markup.image.sha256,recovered.entries[2].batch.operations[0].photo.sha256);
+      assert.deepEqual(drawing.markup.strokes[0].points,[{x:0.5,y:0.5},{x:0.51,y:0.49}]);
+      await page.evaluate(()=>window.offlinePhotoRemount());
+      await page.getByRole("button",{name:"Open device photo",exact:true}).click();
+      await deviceCard.getByRole("img",{name:"Provisional problem drawing",exact:true}).waitFor();
+      await deviceCard.getByText("~1",{exact:true}).waitFor();
       assert.ok(recovered.entries.every(entry=>entry.batch.accountId===fixture.snapshot.identity.id));
       await page.getByText("Field Problem",{exact:true}).waitFor();
       await page.getByText("Archived",{exact:true}).waitFor();
@@ -98,7 +118,8 @@ try{
       // fixtures inject lost transport and commit acknowledgements; PostgreSQL
       // and decoder journeys separately exercise the owning server domains.
       await page.unroute("**/*");await page.context().setOffline(false);
-      const submissions=[],uploadId=randomUUID(),syncedPhotoId=randomUUID();let staged=false,partCount=0,commitAckLost=false;
+      const submissions=[],uploadId=randomUUID(),syncedPhotoId=randomUUID();let staged=false,partCount=0,commitAckLost=false,drawingAckLost=false;
+      const syncedProblemId=randomUUID(),drawingRevisionId=randomUUID();
       const photoOperation=recovered.entries[2].batch.operations[0];
       const status=()=>({schemaVersion:1,contract:"topomare.rockdev.protected-upload.v1",uploadId,
         chunkByteSize:1048576,totalByteSize:photoOperation.photo.byteSize,staged,received:[]});
@@ -124,9 +145,14 @@ try{
                 uploadUrl:`https://media.example/v1/uploads/${uploadId}/content?cap=fixture`,uploadMethod:"PUT",
                 requiredHeaders:{"content-type":"image/png","x-topomare-content-sha256":operation.photo.sha256,
                   "x-topomare-upload-id":uploadId},expiresAt:new Date(Date.now()+900000).toISOString()}}:
+          operation.kind==="TOPO_MARKUP"?{operationId:operation.operationId,status:"APPLIED",recordId:syncedProblemId,
+            localProblemId:operation.localProblemId,stableCode:"R000003",assignedNumber:1,drawingRevisionId,renderedPngSha256:"e".repeat(64)}:
           {operationId:operation.operationId,status:"APPLIED",recordId:fixture.snapshot.workspace.fieldProblems[0].problemId});
         if(staged&&batch.operations.some(operation=>operation.kind==="PHOTO_ADD")&&!commitAckLost){
           commitAckLost=true;await route.abort("failed");return;
+        }
+        if(batch.operations.some(operation=>operation.kind==="TOPO_MARKUP")&&!drawingAckLost){
+          drawingAckLost=true;await route.abort("failed");return;
         }
         await route.fulfill({json:{schemaVersion:9,contract:batch.contract,batchId:batch.batchId,
           stage:results.some(result=>result.status==="DEFERRED")?"RETRY_PENDING":"COMMITTED",
@@ -135,15 +161,25 @@ try{
       await page.evaluate(()=>window.offlinePhotoConnection(true));
       await page.waitForFunction(()=>window.offlinePhotoOnline===true);
       await page.evaluate(()=>window.offlinePhotoSync());
-      await waitForJournal(page,entries=>entries.length===3&&entries.every(entry=>entry.receipt?.stage==="COMMITTED"));
-      assert.equal(partCount,1);assert.equal(commitAckLost,true);
+      await waitForJournal(page,entries=>entries.length===4&&entries.every(entry=>entry.receipt?.stage==="COMMITTED"));
+      assert.equal(partCount,1);assert.equal(commitAckLost,true);assert.equal(drawingAckLost,true);
+      const drawingSubmissions=submissions.filter(batch=>batch.operations.some(operation=>operation.kind==="TOPO_MARKUP"));
+      assert.ok(drawingSubmissions.length>=2);assert.ok(drawingSubmissions.every(batch=>batch.batchId===recovered.entries[3].batch.batchId));
+      assert.ok(drawingSubmissions.every(batch=>JSON.stringify(batch.operations)===JSON.stringify(recovered.entries[3].batch.operations)));
       const photoSubmissions=submissions.filter(batch=>batch.operations.some(operation=>operation.kind==="PHOTO_ADD"));
       assert.ok(photoSubmissions.length>=3);assert.ok(photoSubmissions.every(batch=>batch.batchId===recovered.entries[2].batch.batchId));
       assert.ok(photoSubmissions.every(batch=>JSON.stringify(batch.operations)===JSON.stringify(recovered.entries[2].batch.operations)));
       await page.evaluate(()=>window.offlinePhotoConnection(false));await page.context().setOffline(true);
+      await page.evaluate(()=>window.offlinePhotoRemount());
+      await page.getByRole("button",{name:"Open device photo",exact:true}).click();
+      await deviceCard.getByRole("img",{name:"Assigned problem drawing",exact:true}).waitFor();
+      await deviceCard.getByText("1",{exact:true}).waitFor();
+      const numberBounds=await deviceCard.getByRole("img",{name:"Assigned problem drawing",exact:true}).getByText("1",{exact:true}).boundingBox();
+      assert.ok(numberBounds&&numberBounds.height>=16&&numberBounds.height<=40,
+        `The assigned number must remain readable at the displayed photo size: ${JSON.stringify(numberBounds)}`);
       await page.getByText("Saved in Rockdev",{exact:true}).waitFor();
       assert.deepEqual(errors,[]);
-      report.push({browser:name,photo:"decrypted and rendered",fieldJournal:"details, archive and captured photo durable after unlock",photoCapture:"reopened after UI restart",reconnect:"lost upload and commit acknowledgements recovered with original batch",
+      report.push({browser:name,photo:"decrypted and rendered",fieldJournal:"details, archive, captured photo and numbered markup durable after unlock",photoCapture:"reopened after UI restart",markup:"canonical points and readable provisional/assigned numbers",reconnect:"lost upload and commit acknowledgements recovered with original batch",
         network:"disabled before opening or editing",persistence:"qualified device fixture"});
     }finally{await browser.close();}
   }

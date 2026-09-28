@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { DrawingRevisionCheckpointSchema } from "@topomare/rockdev-contracts";
+import { DrawingRevisionCheckpointSchema,drawpileContributionLayerName } from "@topomare/rockdev-contracts";
 import {
   DrawingRevisionProducerService,
   ProtectedRevisionMediaPublisher,
@@ -43,7 +43,12 @@ describe("drawing revision crash and replay boundaries", () => {
     const line = { problemId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
       stableCode: "R000001", semanticLayerId: "218fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
       drawpileLayerId: "257", metadataRevision: 4 };
-    const revision = { ...request, activeLines: [line], retainedLines: [{ ...line, active: true }] };
+    const contributionId="318fd3dd-7f55-7c33-b2c7-66c6f7f14d20",actorUserId="418fd3dd-7f55-7c33-b2c7-66c6f7f14d20";
+    const contribution={contributionId,actorUserId,lineId:line.problemId,recordingSha256:"1".repeat(64),
+      drawpileLayerId:258,layerName:drawpileContributionLayerName(line.stableCode,actorUserId,contributionId),
+      replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" as const};
+    const revision = { ...request, activeLines: [line], retainedLines: [{ ...line, active: true }],
+      attributedContributions:[contribution] };
     const nonce = "b".repeat(64);
     const { requestedAt: _requestedAt, ...checkpointIdentity } = revision;
     const checkpoint = DrawingRevisionCheckpointSchema.parse({ ...checkpointIdentity,
@@ -71,6 +76,10 @@ describe("drawing revision crash and replay boundaries", () => {
     expect(verifier.verify.mock.calls[0]?.[0].line_set[0]).toMatchObject({
       lineId: line.problemId, stableCode: line.stableCode, layerName: "R000001 R000001",
     });
+    expect(verifier.verify.mock.calls[0]?.[0].contribution_set).toEqual([contribution]);
+    checkpoint.attributedContributions=[];
+    await expect(producer.reconcile(revision)).rejects.toThrow("retained inventory");
+    expect(verifier.verify).toHaveBeenCalledTimes(1);
   });
 
   it("accepts an idempotent media finalization after authorization reports a terminal upload", async () => {

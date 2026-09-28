@@ -45,6 +45,7 @@ export * from "./rockdev-collaboration.js";
 export * from "./rockdev-offline-sync-v9.js";
 export * from "./rockdev-offline-workspace-v12.js";
 export * from "./rockdev-protected-upload.js";
+export * from "./rockdev-offline-markup.js";
 
 export * from "./rockdev-place-browse.js";
 export * from "./rockdev-place-inventory.js";

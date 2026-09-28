@@ -1,6 +1,7 @@
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
 import {RockdevOfflinePhotoSyncV9} from "./rockdev/offline-photo-sync-v9.js";
+import {RockdevOfflineMarkupSyncV9} from "./rockdev/offline-markup-sync-v9.js";
 import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
@@ -323,7 +324,7 @@ export function createServer(input: {
     input.drawpileEditorOrigin,
   );
   const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration,topoWorkflows,
-    new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway));
+    new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway),new RockdevOfflineMarkupSyncV9(topoWorkflows));
   if (input.drawpileActivityToken) {
     server.put("/internal/v1/drawpile/editor-activity", { bodyLimit: 262_144 }, async (request, reply) => {
       if (!tokenMatches(request.headers.authorization, input.drawpileActivityToken!)) {

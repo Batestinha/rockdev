@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DrawingRevisionRequestSchema } from "../src/drawing-revision.js";
+import {drawpileContributionLayerName} from "../src/drawpile-command-agent.js";
 
 const active = {
   problemId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
@@ -29,6 +30,20 @@ const request = {
 };
 
 describe("drawing revision retained inventory", () => {
+  it("keeps old requests exact and binds attributed branch identities to retained lines",()=>{
+    expect(DrawingRevisionRequestSchema.parse(request)).not.toHaveProperty("attributedContributions");
+    const contributionId="618fd3dd-7f55-7c33-b2c7-66c6f7f14d20",actorUserId="718fd3dd-7f55-7c33-b2c7-66c6f7f14d20";
+    const contribution={contributionId,lineId:active.problemId,actorUserId,recordingSha256:"a".repeat(64),
+      drawpileLayerId:259,layerName:drawpileContributionLayerName(active.stableCode,actorUserId,contributionId),
+      replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"};
+    const next={...request,attributedContributions:[contribution]};
+    expect(DrawingRevisionRequestSchema.parse(next)).toEqual(next);
+    for(const changed of [{...contribution,lineId:actorUserId},{...contribution,drawpileLayerId:257},
+      {...contribution,drawpileLayerId:1},{...contribution,layerName:"R004 fake"},
+      {...contribution,actorUserId:active.problemId}])
+      expect(()=>DrawingRevisionRequestSchema.parse({...request,attributedContributions:[changed]})).toThrow();
+    expect(()=>DrawingRevisionRequestSchema.parse({...request,attributedContributions:[contribution,contribution]})).toThrow();
+  });
   it("keeps archived layers while selecting only active layers for the composite", () => {
     expect(DrawingRevisionRequestSchema.parse(request)).toEqual(request);
     const retainedArchived = request.retainedLines[1]!;

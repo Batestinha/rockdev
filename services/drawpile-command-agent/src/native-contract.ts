@@ -638,7 +638,8 @@ export function buildNativeRevisionCheckpointEnvelope(
     drawpileLayerId: DrawpileLayerIdSchema.parse(Number(line.drawpileLayerId)),
   }));
   const lineMappingSha256 = sha256(canonicalExportLineMappings(lineMappings));
-  const contributionMappings: NativeContributionMapping[] = [];
+  const contributionMappings: NativeContributionMapping[] = (request.attributedContributions??[])
+    .map(({replayPolicy:_policy,...mapping})=>mapping);
   const contributionMappingSha256 = sha256(
     canonicalExportContributionMappings(contributionMappings),
   );

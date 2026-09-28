@@ -36,7 +36,7 @@ export function photoBrowserFixture(){
       contract:"topomare.rockdev.place-media.v2",placeId:boulderId,scopeKind:"BOULDER",acceptsNewBoulderMedia:false,
       capabilities:{canAddBoulder:false,canAddPhoto:false,canDrawTopo:false,isAdmin:false},boulders:[{
         id:boulderId,parentPlaceId:null,name:"Saved Boulder",source:"DIRECT",createdAt:timestamp,
-        photos:[{id:photoId,source:"DIRECT",blobSha256:"a".repeat(64),canonicalPixelSha256:"b".repeat(64),
+        photos:[{id:photoId,source:"DIRECT",blobSha256:createHash("sha256").update(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")).digest("hex"),canonicalPixelSha256:"b".repeat(64),
           mimeType:"image/png",width:1,height:1,capturedAt:timestamp,frozen:false,
           uploadedByCurrentUser:true,canDelete:false,canStartTopo:false}]}]}}}};
 }

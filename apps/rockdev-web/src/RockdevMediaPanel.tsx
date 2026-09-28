@@ -14,6 +14,8 @@ import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {SavedProblemDetails} from "./SavedProblemDetails.js";
+import {OfflinePhotoMarkup} from "./OfflinePhotoMarkup.js";
+import {IncrementalSha256} from "./sha256-incremental.js";
 import {
   RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, beginPhotoReplacement,
   cancelPhotoReplacement, completePhotoUpload, confirmPhotoReplacement, createProblem,
@@ -76,6 +78,8 @@ function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:st
     try{
       const bytes=await offline.protectedObject(photo.id);
       if(!bytes)throw new Error("This photo has not finished saving on this device");
+      if(new IncrementalSha256().update(bytes).digestHex()!==photo.blobSha256)
+        throw new Error("This saved photo failed its integrity check. Save the original again when connected.");
       setUrl(URL.createObjectURL(new Blob([Uint8Array.from(bytes)],{type:photo.mimeType})));
     }catch(caught){setError(caught instanceof Error?caught.message:"Saved photo is unavailable");}
     finally{setBusy(false);}
@@ -86,6 +90,8 @@ function SavedPhoto({photo,boulderName}:{photo:RockdevPhotoRecord;boulderName:st
       {url?<Image src={url} alt={`Saved photo for ${boulderName}`} className="boulder-photo"/>:
         <Button loading={busy} onClick={()=>void open()}>Open saved photo</Button>}
       {error?<Alert type="warning" message={error}/>:null}
+      {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
+        reference={{referenceKind:"PHOTO",photoId:photo.id}} url={url}/>:null}
       {offline.snapshot?.workspace.schemaVersion===12?offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===photo.id)
         .map(problem=><SavedProblemDetails key={problem.problemId} problem={problem}/>):null}
     </Space>

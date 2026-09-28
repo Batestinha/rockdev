@@ -226,7 +226,8 @@ export class DrawingRevisionProducerService {
         checkpoint.drawingDocumentId !== input.drawingDocumentId ||
         checkpoint.drawpileSessionUlid !== input.drawpileSessionUlid ||
         canonicalJson(checkpoint.activeLines) !== canonicalJson(input.activeLines) ||
-        canonicalJson(checkpoint.retainedLines) !== canonicalJson(input.retainedLines)) {
+        canonicalJson(checkpoint.retainedLines) !== canonicalJson(input.retainedLines) ||
+        canonicalJson(checkpoint.attributedContributions??[]) !== canonicalJson(input.attributedContributions??[])) {
       throw new Error("drawing revision checkpoint differs from its retained inventory");
     }
     if (!checkpoint.linePresentations) {
@@ -263,7 +264,7 @@ export class DrawingRevisionProducerService {
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY" as const,
         active: line.active,
       })),
-      contribution_set: [],
+      contribution_set: input.attributedContributions??[],
     };
     const verified = await this.verifier.verify(claim);
     const png = verified.artifacts.find((artifact) => artifact.kind === "PNG");
@@ -290,6 +291,7 @@ export class DrawingRevisionProducerService {
         recordingPrefixSha256: checkpoint.recordingSha256,
         activeLines: input.activeLines,
         retainedLines: input.retainedLines,
+        ...(input.attributedContributions?{attributedContributions:input.attributedContributions}:{}),
         renderedObjectKey: published.objectKey,
         renderedPngSha256: png.sha256,
         renderedPngByteSize: published.byteSize,
@@ -303,6 +305,7 @@ export class DrawingRevisionProducerService {
           routeBrushPolicyVerified: verified.bundle.routeBrushPolicyVerified,
           manifestSha256: verified.bundle.manifestSha256,
           verificationSignature: verified.bundle.verificationSignature,
+          ...(input.attributedContributions?{attributedContributions:input.attributedContributions}:{}),
         },
         verifiedAt: verified.bundle.verifiedAt,
       });

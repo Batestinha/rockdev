@@ -403,6 +403,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
       sealedAt: evidence.sealedAt,
       activeLines: request.activeLines,
       retainedLines: request.retainedLines,
+      ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{}),
       provisionEvidence,
       verification: {
         durableSynchronized: true,

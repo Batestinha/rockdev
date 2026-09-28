@@ -7,6 +7,7 @@ const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.drawing_documents:SELECT",
   "rockdev.media_blobs:SELECT",
   "rockdev.offline_sync_objects:SELECT",
+  "rockdev.offline_markup_recordings_v9:SELECT",
   "rockdev.photo_submissions:SELECT",
   "rockdev.protected_photos:SELECT",
   "rockdev.topo_lines:SELECT",
@@ -179,6 +180,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
             'rockdev.drawing_documents',
             'rockdev.media_blobs',
             'rockdev.offline_sync_objects',
+            'rockdev.offline_markup_recordings_v9',
             'rockdev.photo_submissions',
             'rockdev.protected_photos',
             'rockdev.topo_lines'

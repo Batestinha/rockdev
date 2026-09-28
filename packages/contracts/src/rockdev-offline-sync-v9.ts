@@ -4,6 +4,8 @@ import {RockdevPhysicalKindSchema,RockdevBoulderPositionRequestSchema,
   RockdevPlaceTransitionV2RequestSchema} from "./rockdev-places.js";
 import {RockdevFieldTargetSchema} from "./rockdev-collaboration.js";
 import {RockdevPhotoUploadIntentRequestSchema,RockdevPhotoUploadIntentResponseSchema} from "./rockdev.js";
+import {RockdevOfflineMarkupV1Schema} from "./rockdev-offline-markup.js";
+import {RockdevProblemCreateRequestV2Schema} from "./rockdev-topo.js";
 
 export const ROCKDEV_OFFLINE_SYNC_V9_CONTRACT="topomare.rockdev.offline-sync.v9" as const;
 
@@ -12,6 +14,11 @@ const OperationCommon={operationId:UuidSchema,observedAt:IsoDateTimeSchema,
 export const RockdevOfflinePhotoTargetV9Schema=z.discriminatedUnion("referenceKind",[
   z.object({referenceKind:z.literal("PLACE"),placeId:UuidSchema}).strict(),
   z.object({referenceKind:z.literal("LOCAL_PLACE"),localPlaceId:UuidSchema}).strict(),
+]);
+export const RockdevOfflineMarkupPhotoV9Schema=z.discriminatedUnion("referenceKind",[
+  z.object({referenceKind:z.literal("PHOTO"),photoId:UuidSchema}).strict(),
+  z.object({referenceKind:z.literal("JOURNAL_PHOTO"),batchId:UuidSchema,operationId:UuidSchema,
+    localPhotoId:UuidSchema}).strict(),
 ]);
 export const RockdevOfflineOperationV9Schema=z.discriminatedUnion("kind",[
   RockdevFieldTargetSchema.extend({...OperationCommon,kind:z.literal("FIELD_PATCH"),
@@ -31,6 +38,16 @@ export const RockdevOfflineOperationV9Schema=z.discriminatedUnion("kind",[
     boulder:RockdevOfflinePhotoTargetV9Schema,
     photo:RockdevPhotoUploadIntentRequestSchema.omit({mutationId:true}).extend({
       byteSize:z.number().int().positive().max(33_554_432)}).strict()}).strict(),
+  z.object({...OperationCommon,kind:z.literal("TOPO_MARKUP"),localProblemId:UuidSchema,
+    provisionalNumber:z.number().int().min(1).max(9999),photo:RockdevOfflineMarkupPhotoV9Schema,
+    markup:RockdevOfflineMarkupV1Schema,
+    problem:RockdevProblemCreateRequestV2Schema.innerType().omit({mutationId:true,observedAt:true})
+      .strict().superRefine((problem,context)=>{
+        if((problem.gradeSystem===undefined)!==(problem.gradeValue===undefined)||
+          new Set(problem.characteristics.map(value=>value.key)).size!==problem.characteristics.length)
+          context.addIssue({code:"custom",message:"Problem grade and unique characteristics must be complete"});
+      }),
+  }).strict(),
 ]);
 export type RockdevOfflineOperationV9=z.infer<typeof RockdevOfflineOperationV9Schema>;
 
@@ -38,8 +55,11 @@ export const RockdevOfflineSyncBatchV9Schema=z.object({schemaVersion:z.literal(9
   contract:z.literal(ROCKDEV_OFFLINE_SYNC_V9_CONTRACT),batchId:UuidSchema,deviceId:UuidSchema,
   createdAt:IsoDateTimeSchema,operations:z.array(RockdevOfflineOperationV9Schema).min(1).max(100),
 }).strict().superRefine((batch,context)=>{
+  if(new TextEncoder().encode(JSON.stringify(batch)).length>1_900_000)
+    context.addIssue({code:"custom",message:"This batch is too large to synchronize. Save fewer drawings together."});
   const seen=new Set<string>();
   const photos=new Set<string>();
+  const problems=new Set<string>();
   for(const [index,operation] of batch.operations.entries()){
     const dependencies=new Set<string>();
     for(const dependency of operation.dependsOn??[]){
@@ -65,15 +85,33 @@ export const RockdevOfflineSyncBatchV9Schema=z.object({schemaVersion:z.literal(9
           path:["operations",index,"boulder"],message:"A photo for a local Boulder must depend on its earlier creation in this batch"});
       }
     }
+    if(operation.kind==="TOPO_MARKUP"){
+      if(problems.has(operation.localProblemId))context.addIssue({code:"custom",path:["operations",index,"localProblemId"],
+        message:"Local problem identities must be unique"});
+      problems.add(operation.localProblemId);
+      if(new TextEncoder().encode(JSON.stringify(operation)).length>131_072)
+        context.addIssue({code:"custom",path:["operations",index],message:"A drawing operation must fit its durable journal limit"});
+      if(operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batch.batchId){
+        const source=operation.photo;
+        const photo=batch.operations.slice(0,index).find(item=>item.operationId===source.operationId);
+        if(photo?.kind!=="PHOTO_ADD"||photo.localPhotoId!==source.localPhotoId||
+          photo.photo.sha256!==operation.markup.image.sha256||photo.photo.width!==operation.markup.image.width||
+          photo.photo.height!==operation.markup.image.height||!operation.dependsOn?.includes(photo.operationId))
+          context.addIssue({code:"custom",path:["operations",index,"photo"],message:"A drawing must depend on its matching earlier photo"});
+      }
+    }
   }
 });
 export type RockdevOfflineSyncBatchV9=z.infer<typeof RockdevOfflineSyncBatchV9Schema>;
 
 export const RockdevOfflineOperationReceiptV9Schema=z.object({operationId:UuidSchema,
   status:z.enum(["APPLIED","DEFERRED","STALE","REVOKED","REJECTED"]),
-  recordId:UuidSchema.optional(),localPlaceId:UuidSchema.optional(),
+  recordId:UuidSchema.optional(),localPlaceId:UuidSchema.optional(),localProblemId:UuidSchema.optional(),
   localPhotoId:UuidSchema.optional(),blobSha256:z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   uploadIntent:RockdevPhotoUploadIntentResponseSchema.optional(),
+  stableCode:z.string().regex(/^R[0-9]{3,}$/u).optional(),drawingRevisionId:UuidSchema.optional(),
+  assignedNumber:z.number().int().min(1).max(256).optional(),
+  renderedPngSha256:z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   fieldRevision:z.number().int().positive().safe().optional(),
   aggregateRevision:z.number().int().positive().safe().optional(),
   geometryRevision:z.number().int().positive().safe().optional(),
@@ -81,7 +119,11 @@ export const RockdevOfflineOperationReceiptV9Schema=z.object({operationId:UuidSc
   currentValue:z.unknown().optional(),draftValue:z.unknown().optional(),
   reason:z.string().min(1).max(200).optional(),
 }).strict().refine(receipt=>!receipt.uploadIntent||receipt.status==="DEFERRED",
-  "An upload capability is temporary and cannot be part of a terminal receipt");
+  "An upload capability is temporary and cannot be part of a terminal receipt")
+  .refine(receipt=>!(receipt.drawingRevisionId||receipt.assignedNumber||receipt.renderedPngSha256)||
+    receipt.status==="APPLIED"&&Boolean(receipt.recordId&&receipt.localProblemId&&receipt.stableCode&&
+      receipt.drawingRevisionId&&receipt.assignedNumber&&receipt.renderedPngSha256),
+  "A numbered drawing receipt must bind its applied problem and verified revision");
 export type RockdevOfflineOperationReceiptV9=z.infer<typeof RockdevOfflineOperationReceiptV9Schema>;
 export const RockdevOfflineSyncReceiptV9Schema=z.object({schemaVersion:z.literal(9),
   contract:z.literal(ROCKDEV_OFFLINE_SYNC_V9_CONTRACT),batchId:UuidSchema,

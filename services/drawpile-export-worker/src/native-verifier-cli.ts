@@ -725,6 +725,9 @@ async function verifyOra(
     const activeLinesByLayer = new Map(envelope.retainedLines
       .filter((line) => envelope.activeLineIds.includes(line.lineId))
       .map((line) => [line.drawpileLayerId, line.lineId]));
+    for(const contribution of envelope.attributedContributions)
+      if(envelope.activeLineIds.includes(contribution.lineId))
+        activeLinesByLayer.set(contribution.drawpileLayerId,contribution.lineId);
     for (const [layerId] of layerTitles) {
       if (layerId === envelope.background.photoLayerId) continue;
       const source = `data/layer-${layerId.toString(16).padStart(4, "0")}.png`;
@@ -757,7 +760,7 @@ async function verifyOra(
                 if (layer.data[(y * layer.info.width + x) * 4 + 3]! > 0) painted += 1;
               }
             }
-            activeLinePixelCounts[lineId] = painted;
+            activeLinePixelCounts[lineId] = (activeLinePixelCounts[lineId]??0)+painted;
           }
         } finally {
           layer.data.fill(0);
@@ -766,7 +769,7 @@ async function verifyOra(
         layerPng.fill(0);
       }
     }
-    if (Object.keys(activeLinePixelCounts).length !== activeLinesByLayer.size) {
+    if (Object.keys(activeLinePixelCounts).length !== envelope.activeLineIds.length) {
       throw new Error("active route layer pixel evidence is incomplete");
     }
     return { backgroundPixelSha256: decoded.canonicalPixelSha256, activeLinePixelCounts };

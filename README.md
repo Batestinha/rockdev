@@ -79,8 +79,13 @@ part checksums, restart checkpoints and full-file verification. Only the private
 matching parts from an expired authorization into a fresh one; old capabilities stay expired.
 Photo operations retain their original batch and operation IDs through transfer retries and lost
 commit acknowledgements. Migration 222 binds each fresh immutable upload attempt to that original
-actor, Boulder and photo declaration. Offline markup, attributed native drawing replay, replacement
-and their full live journeys remain required before enablement. Workspace v11 and queued v8 identities remain supported;
+actor, Boulder and photo declaration. Canonical offline strokes retain image coordinates and provisional
+numbers in that journal. Migrations 223–224 bind those strokes to an immutable attributed native
+recording without creating retired batch evidence. A drawing is acknowledged only after an
+independently verified revision contains its branch, active problem and assigned number. Original
+photo journals cannot be discarded while saved drawings depend on them. The browser and native
+preview preserve readable numbers at their display size. Replacement and the complete live native
+replay journeys remain required before enablement. Workspace v11 and queued v8 identities remain supported;
 retired field evidence is preserved. Migration 221 follows the append-only v9 tables in 220 and
 widens conflict receipt bounds without changing retained receipts.
 

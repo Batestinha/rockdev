@@ -152,7 +152,7 @@ export function createDrawpileCommandAgentServer(
 
   server.post(
     "/v1/revisions/checkpoint",
-    { bodyLimit: 262_144, onRequest: authorize(options.config.serviceToken) },
+    { bodyLimit: 2_097_152, onRequest: authorize(options.config.serviceToken) },
     async (request, reply) => {
       requireJson(request);
       const input = DrawingRevisionRequestSchema.parse(request.body);
@@ -169,7 +169,7 @@ export function createDrawpileCommandAgentServer(
 
   server.post(
     "/v1/revisions/release",
-    { bodyLimit: 262_144, onRequest: authorize(options.config.serviceToken) },
+    { bodyLimit: 2_097_152, onRequest: authorize(options.config.serviceToken) },
     async (request, reply) => {
       requireJson(request);
       const input = z.object({

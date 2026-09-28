@@ -101,6 +101,40 @@ beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
 afterEach(() => { for (const store of stores.splice(0)) store.close(); vi.unstubAllGlobals(); });
 
 describe("encrypted current offline workspace", () => {
+  it("retains markup dependencies and rejects numbered acknowledgements without native revision evidence",async()=>{
+    const store=await createStore(),sourceId=crypto.randomUUID(),localPhotoId=crypto.randomUUID(),photoOperationId=crypto.randomUUID();
+    const photo={kind:"PHOTO_ADD",operationId:photoOperationId,localPhotoId,observedAt:timestamp,
+      boulder:{referenceKind:"PLACE",placeId:id},photo:{fileName:"field.png",sha256:"a".repeat(64),byteSize:10,
+        mimeType:"image/png",width:100,height:100,capturedAt:timestamp}};
+    const source=RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,contract:"topomare.rockdev.offline-sync.v9",
+      batchId:sourceId,deviceId:id,createdAt:timestamp,operations:[photo]});
+    await store.enqueue({...source,accountId:id,sequence:1,submissionState:"NEVER_ATTEMPTED",objects:[{
+      objectId:localPhotoId,kind:"PHOTO",relativePath:`photos/${localPhotoId}.png`,sha256:"a".repeat(64),byteSize:10,mimeType:"image/png"}]});
+    const operationId=crypto.randomUUID(),localProblemId=crypto.randomUUID();
+    const drawing=RockdevOfflineSyncBatchV9Schema.parse({...source,batchId:crypto.randomUUID(),operations:[{
+      kind:"TOPO_MARKUP",operationId,localProblemId,observedAt:timestamp,provisionalNumber:1,
+      photo:{referenceKind:"JOURNAL_PHOTO",batchId:sourceId,operationId:photoOperationId,localPhotoId},
+      markup:{schemaVersion:1,contract:"topomare.rockdev.offline-markup.v1",image:{sha256:"a".repeat(64),width:100,height:100},
+        strokes:[{colour:"RED",widthFraction:0.01,points:[{x:0.1,y:0.2},{x:0.4,y:0.5}]}]},
+      problem:{description:"Start low, finish at the lip",characteristics:[]}}]});
+    const request={...drawing,accountId:id,sequence:2,submissionState:"NEVER_ATTEMPTED" as const,objects:[]};
+    await expect(store.enqueue({...request,accountId:crypto.randomUUID()})).rejects.toThrow("original account");
+    await store.enqueue(request);
+    await expect(store.discardBatch(sourceId)).rejects.toThrow("required by a saved drawing");
+    await store.discardBatch(drawing.batchId);
+    expect((await store.queueEntries()).map(entry=>entry.batch.batchId)).toEqual([sourceId]);
+    await store.enqueue(request);
+    const receipt={schemaVersion:9 as const,contract:"topomare.rockdev.offline-sync.v9" as const,batchId:drawing.batchId,
+      stage:"COMMITTED" as const,replayed:false,acceptedAt:timestamp,results:[{operationId,status:"APPLIED" as const,
+        recordId:crypto.randomUUID(),localProblemId,stableCode:"R000003"}]};
+    await expect(store.recordBatchReceipt(drawing.batchId,receipt)).rejects.toThrow("verified numbered revision");
+    const verified={...receipt,results:[{...receipt.results[0]!,drawingRevisionId:crypto.randomUUID(),
+      renderedPngSha256:"c".repeat(64),assignedNumber:2}]};
+    await store.recordBatchReceipt(drawing.batchId,verified);
+    store.close();const reopened=await RockdevEncryptedOfflineStore.unlock("123456");stores.push(reopened);
+    expect((await reopened.queueEntries()).find(entry=>entry.batch.batchId===drawing.batchId)?.receipt).toEqual(verified);
+    await expect(reopened.discardBatch(sourceId)).rejects.toThrow("required by a saved drawing");
+  });
   it("retains an account-scoped geotagged v9 draft outside saved map coverage across restart",async()=>{
     const store=await createStore(),request={...geotaggedBatch(),accountId:id,
       submissionState:"NEVER_ATTEMPTED" as const,objects:[] as [],sequence:1};

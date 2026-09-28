@@ -119,7 +119,7 @@ export class DrawpileExportCommandClient {
       await response.body?.cancel().catch(() => undefined);
       throw new DrawpileExportCommandUnavailableError();
     }
-    const checkpoint = DrawingRevisionCheckpointSchema.parse(await boundedJson(response));
+    const checkpoint = DrawingRevisionCheckpointSchema.parse(await boundedJson(response,2_097_152));
     if (checkpoint.idempotencyKey !== input.idempotencyKey ||
         checkpoint.drawingDocumentId !== input.drawingDocumentId ||
         checkpoint.drawpileSessionUlid !== input.drawpileSessionUlid) {
@@ -169,11 +169,17 @@ export class DrawpileExportCommandClient {
   }
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+async function boundedJson(response: Response,maximumBytes=MAXIMUM_RESPONSE_BYTES): Promise<unknown> {
   if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
     throw new Error("content type");
   }
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0 || bytes.length > MAXIMUM_RESPONSE_BYTES) throw new Error("size");
+  const chunks:Buffer[]=[];let length=0;const reader=response.body?.getReader();
+  if(!reader)throw new Error("empty response");
+  try{for(;;){const chunk=await reader.read();if(chunk.done)break;
+    length+=chunk.value.length;if(length>maximumBytes){await reader.cancel();throw new Error("size");}
+    chunks.push(Buffer.from(chunk.value));
+  }}finally{reader.releaseLock();}
+  const bytes=Buffer.concat(chunks,length);
+  if (bytes.length === 0) throw new Error("size");
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 }

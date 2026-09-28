@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
-import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema } from "./drawpile-command-agent.js";
+import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema,
+  DrawpileExportFrozenContributionSchema,drawpileContributionLayerName } from "./drawpile-command-agent.js";
 
 export const DrawingRevisionActiveLineSchema = z.object({
   problemId: UuidSchema,
@@ -20,7 +21,8 @@ function retainedLineIdentity(value: z.infer<typeof DrawingRevisionActiveLineSch
 
 function validateLineSelection(
   value: { activeLines: Array<z.infer<typeof DrawingRevisionActiveLineSchema>>;
-    retainedLines: Array<z.infer<typeof DrawingRevisionRetainedLineSchema>> },
+    retainedLines: Array<z.infer<typeof DrawingRevisionRetainedLineSchema>>;
+    attributedContributions?:Array<z.infer<typeof DrawpileExportFrozenContributionSchema>>|undefined },
   context: z.RefinementCtx,
 ): void {
   const selected = value.retainedLines.filter((line) => line.active)
@@ -30,6 +32,18 @@ function validateLineSelection(
       selected.length !== active.length || selected.some((identity, index) => identity !== active[index])) {
     context.addIssue({ code: z.ZodIssueCode.custom,
       message: "active drawing lines must be the exact active subset of retained lines" });
+  }
+  const contributions=value.attributedContributions??[],ids=new Set<string>();
+  const layers=new Set(value.retainedLines.map(line=>Number(line.drawpileLayerId)));
+  for(const [index,contribution] of contributions.entries()){
+    const line=value.retainedLines.find(line=>line.problemId===contribution.lineId);
+    if(!line||ids.has(contribution.contributionId)||layers.has(contribution.drawpileLayerId)||
+      contribution.drawpileLayerId===1||contribution.layerName!==drawpileContributionLayerName(
+        line.stableCode,contribution.actorUserId,contribution.contributionId)||
+      index>0&&contribution.drawpileLayerId<=contributions[index-1]!.drawpileLayerId)
+      context.addIssue({code:"custom",path:["attributedContributions",index],
+        message:"Contributions must bind unique attributed layers to retained problems in layer order"});
+    ids.add(contribution.contributionId);layers.add(contribution.drawpileLayerId);
   }
 }
 
@@ -41,6 +55,7 @@ export const DrawingRevisionRequestSchema = z.object({
   requestedAt: IsoDateTimeSchema,
   activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
   retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  attributedContributions:z.array(DrawpileExportFrozenContributionSchema).max(4096).optional(),
 }).strict().superRefine(validateLineSelection);
 export type DrawingRevisionRequest = z.infer<typeof DrawingRevisionRequestSchema>;
 
@@ -55,6 +70,7 @@ export const DrawingRevisionResultSchema = z.object({
   recordingPrefixSha256: Sha256Schema,
   activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
   retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  attributedContributions:z.array(DrawpileExportFrozenContributionSchema).max(4096).optional(),
   renderedObjectKey: z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u),
   renderedPngSha256: Sha256Schema,
   renderedPngByteSize: z.number().int().positive().safe(),
@@ -79,6 +95,7 @@ export const DrawingRevisionCheckpointSchema = z.object({
   sealedAt: IsoDateTimeSchema,
   activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
   retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  attributedContributions:z.array(DrawpileExportFrozenContributionSchema).max(4096).optional(),
   // Optional for durable checkpoints written before presentation evidence was
   // returned. The command agent adds it to every new checkpoint response.
   linePresentations: z.array(z.object({

@@ -36,6 +36,10 @@
     {
       "path": "automatic-route-presentation.patch",
       "sha256": "84b116342de8f284a00cc8be454da2059b28d37a7b487ea67eb279c2a5547a57"
+    },
+    {
+      "path": "offline-contribution-presentation.patch",
+      "sha256": "078462c920db1857a16131daaa9c855e4de48fb94afa9822605aac7ce900646b"
     }
   ],
   "ownership": "ROCKDEV",
@@ -50,6 +54,7 @@
     "scoped-editor-layer-selection",
     "scoped-editor-gesture-repair",
     "scoped-route-style-and-visible-movement",
-    "automatic-route-presentation"
+    "automatic-route-presentation",
+    "offline-contribution-presentation"
   ]
 }

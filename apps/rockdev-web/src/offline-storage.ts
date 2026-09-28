@@ -446,13 +446,31 @@ export class RockdevEncryptedOfflineStore {
       batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
       RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
+    const sourceRecords:EncryptedRecord[]=[];
+    if(batch.schemaVersion===9)for(const operation of batch.operations){
+      if(operation.kind!=="TOPO_MARKUP"||operation.photo.referenceKind!=="JOURNAL_PHOTO"||operation.photo.batchId===batch.batchId)continue;
+      const reference=operation.photo,source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
+      const photo=sourceBatch.schemaVersion===9?sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
+      if(sourceBatch.schemaVersion!==9||sourceBatch.accountId!==batch.accountId||photo?.kind!=="PHOTO_ADD"||
+        photo.localPhotoId!==operation.photo.localPhotoId||photo.photo.sha256!==operation.markup.image.sha256||
+        photo.photo.width!==operation.markup.image.width||photo.photo.height!==operation.markup.image.height)
+        throw new Error("A saved drawing requires its original account's matching photo journal");
+      sourceRecords.push(source.batchRecord);
+    }
     const record = await this.encryptRecord(`queue:${batch.batchId}`, batch);
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
+    const done=transactionPromise(transaction);
+    const records=transaction.objectStore("records");
+    const retained=await Promise.all(sourceRecords.map(source=>requestPromise(records.get(source.id)) as Promise<EncryptedRecord|undefined>));
+    if(retained.some((source,index)=>!sameRecord(source,sourceRecords[index]))){
+      transaction.abort();await done.catch(()=>undefined);
+      throw new Error("The source photo journal changed before saving this drawing");
+    }
     transaction.objectStore("records").add(record);
     transaction.objectStore("queue").add({
       id: batch.batchId, createdAt: batch.createdAt, submissionState: batch.submissionState,
     } satisfies QueueIndex);
-    await transactionPromise(transaction);
+    await done;
   }
 
   private async readQueue(batchId: string) {
@@ -480,7 +498,7 @@ export class RockdevEncryptedOfflineStore {
     const submissionState = index.submissionState === "NEVER_ATTEMPTED" &&
       batch.submissionState === "NEVER_ATTEMPTED" && state.attempts === 0 && !state.earlierAttemptsUnknown && !state.receipt
       ? "NEVER_ATTEMPTED" as const : "SUBMISSION_ATTEMPTED" as const;
-    return { index, stateRecord, entry: { ...state, batch, submissionState } };
+    return { index, batchRecord, stateRecord, entry: { ...state, batch, submissionState } };
   }
 
   async queueEntries(): Promise<RockdevOfflineQueueEntry[]> {
@@ -552,6 +570,10 @@ export class RockdevEncryptedOfflineStore {
         if(operation.kind==="PHOTO_ADD"&&result.status==="APPLIED"&&
           (!result.recordId||result.localPhotoId!==operation.localPhotoId||result.blobSha256!==operation.photo.sha256))
           throw new Error("The photo receipt does not match the saved file");
+        if(operation.kind==="TOPO_MARKUP"&&result.status==="APPLIED"&&
+          (!result.recordId||result.localProblemId!==operation.localProblemId||!result.stableCode||
+            !result.assignedNumber||!result.drawingRevisionId||!result.renderedPngSha256))
+          throw new Error("The drawing receipt does not bind a verified numbered revision");
       }
     }
     await this.updateQueueState(batchId, (state) => isTerminalOfflineReceipt(state.receipt)
@@ -565,15 +587,23 @@ export class RockdevEncryptedOfflineStore {
   async discardBatch(batchId: string): Promise<void> {
     const prior = await this.readQueue(batchId);
     if (prior.entry.submissionState !== "NEVER_ATTEMPTED") throw new Error("Only never-submitted local work can be discarded");
+    const entries=await this.queueEntries();
+    if(entries.some(entry=>entry.batch.schemaVersion===9&&entry.batch.batchId!==batchId&&
+      entry.batch.operations.some(operation=>operation.kind==="TOPO_MARKUP"&&
+        operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batchId)))
+      throw new Error("This photo journal is required by a saved drawing. Discard the drawing first.");
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
     const done = transactionPromise(transaction);
     const queue = transaction.objectStore("queue");
     const records = transaction.objectStore("records");
-    const [current, state] = await Promise.all([
+    const [current, state, indices] = await Promise.all([
       requestPromise(queue.get(batchId)) as Promise<QueueIndex | undefined>,
       requestPromise(records.get(`queue-state:${batchId}`)) as Promise<EncryptedRecord | undefined>,
+      requestPromise(queue.getAll()) as Promise<QueueIndex[]>,
     ]);
-    if (!current || current.submissionState !== "NEVER_ATTEMPTED" || !sameRecord(state, prior.stateRecord)) {
+    const ids=new Set(entries.map(entry=>entry.batch.batchId));
+    if (!current || current.submissionState !== "NEVER_ATTEMPTED" || !sameRecord(state, prior.stateRecord)||
+      indices.length!==ids.size||indices.some(index=>!ids.has(index.id))) {
       transaction.abort();
       await done.catch(() => undefined);
       throw new Error("Offline work changed before discard; refresh the queue");

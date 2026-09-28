@@ -3,6 +3,7 @@ import {
   canonicalJson,
   DrawingRevisionRequestSchema,
   DrawingRevisionResultSchema,
+  drawpileContributionLayerName,
   UuidSchema,
   type DrawingRevisionRequest,
   type DrawingRevisionResult,
@@ -70,8 +71,16 @@ export class HttpDrawingRevisionProducer implements DrawingRevisionProducer {
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`drawing revision producer rejected the request (${response.status})`);
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > 262_144) {
+    const chunks:Buffer[]=[];let length=0;
+    const reader=response.body?.getReader();
+    if(!reader)throw new Error("drawing revision producer returned an empty response");
+    try{for(;;){const chunk=await reader.read();if(chunk.done)break;
+      length+=chunk.value.length;
+      if(length>4_194_304){await reader.cancel();throw new Error("drawing revision producer response is too large");}
+      chunks.push(Buffer.from(chunk.value));
+    }}finally{reader.releaseLock();}
+    const bytes = Buffer.concat(chunks,length);
+    if (bytes.length === 0) {
       throw new Error("drawing revision producer returned an invalid response size");
     }
     let body: unknown;
@@ -124,7 +133,7 @@ const OutboxPayloadSchema = z.object({
   drawingDocumentId: UuidSchema,
   requestedBy: UuidSchema,
   reason: z.enum(["LAST_HUMAN_EDITOR_LEFT", "METADATA_CHANGED", "LIFECYCLE_CHANGED", "WATCHDOG_RELEASE",
-    "PRESENTATION_UPGRADED"]),
+    "PRESENTATION_UPGRADED","OFFLINE_MARKUP_BASE","OFFLINE_MARKUP_APPLIED"]),
   idempotencyKey: z.string().min(1).max(255),
 }).strict();
 
@@ -163,7 +172,8 @@ function sameSnapshot(request: DrawingRevisionRequest, result: DrawingRevisionRe
     result.drawpileSessionUlid === request.drawpileSessionUlid &&
     result.requestedAt === request.requestedAt &&
     canonicalJson(result.activeLines) === canonicalJson(request.activeLines) &&
-    canonicalJson(result.retainedLines) === canonicalJson(request.retainedLines);
+    canonicalJson(result.retainedLines) === canonicalJson(request.retainedLines) &&
+    canonicalJson(result.attributedContributions??[]) === canonicalJson(request.attributedContributions??[]);
 }
 
 /** Captures a short, fenced snapshot before doing slow native work outside a DB transaction. */
@@ -267,10 +277,23 @@ export class DrawingRevisionWorker {
         metadataRevision: safeInteger(line.metadata_revision, "problem metadata revision"),
         active: line.archived_at === null,
       }));
+      const contributions=(await client.query<{id:string;line_id:string;actor_user_id:string;
+        recording_sha256:string;drawpile_layer_id:string;stable_code:string}>(`
+        SELECT contribution.id,contribution.line_id,contribution.actor_user_id,
+          contribution.recording_sha256,contribution.drawpile_layer_id::text,line.stable_code
+        FROM rockdev.topo_line_contributions contribution JOIN rockdev.topo_lines line ON line.id=contribution.line_id
+        WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND contribution.state='APPLIED'
+        ORDER BY contribution.drawpile_layer_id LIMIT 4097`,[drawing.id])).rows;
+      const attributedContributions=contributions.map(contribution=>({contributionId:contribution.id,
+        lineId:contribution.line_id,actorUserId:contribution.actor_user_id,
+        recordingSha256:contribution.recording_sha256,drawpileLayerId:safeInteger(contribution.drawpile_layer_id,"contribution layer"),
+        layerName:drawpileContributionLayerName(contribution.stable_code,contribution.actor_user_id,contribution.id),
+        replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" as const}));
       const request = DrawingRevisionRequestSchema.parse({ schemaVersion: 1,
         idempotencyKey: payload.idempotencyKey,drawingDocumentId: drawing.id,
         drawpileSessionUlid: drawing.drawpile_session_ulid.toLocaleLowerCase(),
-        requestedAt: outbox.created_at.toISOString(),activeLines,retainedLines });
+        requestedAt: outbox.created_at.toISOString(),activeLines,retainedLines,
+        ...(attributedContributions.length?{attributedContributions}:{}) });
       const snapshot = RevisionSnapshotSchema.parse({ request,
         documentLifecycleRevision: safeInteger(drawing.lifecycle_revision, "drawing lifecycle revision"),
         retainedLines: lineRows.map((line) => ({ problemId: line.id,stableCode: line.stable_code,

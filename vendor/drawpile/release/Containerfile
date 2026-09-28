@@ -23,6 +23,7 @@ COPY vendor/drawpile/rockdev-overlay/scoped-move-repaint.patch /tmp/rockdev-scop
 COPY vendor/drawpile/rockdev-overlay/scoped-move-acl-replay.patch /tmp/rockdev-scoped-move-acl-replay.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-move-policy-checkpoint.patch /tmp/rockdev-scoped-move-policy-checkpoint.patch
 COPY vendor/drawpile/rockdev-overlay/automatic-route-presentation.patch /tmp/rockdev-automatic-route-presentation.patch
+COPY vendor/drawpile/rockdev-overlay/offline-contribution-presentation.patch /tmp/rockdev-offline-contribution-presentation.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -51,6 +52,8 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-scoped-move-policy-checkpoint.patch \
     && git apply --check /tmp/rockdev-automatic-route-presentation.patch \
     && git apply /tmp/rockdev-automatic-route-presentation.patch \
+    && git apply --check /tmp/rockdev-offline-contribution-presentation.patch \
+    && git apply /tmp/rockdev-offline-contribution-presentation.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-automatic-browser-auth.patch /tmp/rockdev-native-cli-argv.patch \
@@ -58,7 +61,7 @@ RUN git apply --check /tmp/rockdev-integration.patch \
       /tmp/rockdev-scoped-style-move.patch /tmp/rockdev-scoped-presentation-move-v2.patch \
       /tmp/rockdev-scoped-move-repaint.patch /tmp/rockdev-scoped-move-acl-replay.patch \
       /tmp/rockdev-scoped-move-policy-checkpoint.patch \
-      /tmp/rockdev-automatic-route-presentation.patch
+      /tmp/rockdev-automatic-route-presentation.patch /tmp/rockdev-offline-contribution-presentation.patch
 
 FROM integrated-source AS server-build
 RUN --network=none cmake --preset linux-release-qt5-server-make \

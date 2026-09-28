@@ -5,12 +5,19 @@ import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-s
 export function offlineOperationPermission(operation:RockdevOfflineOperationV9){
   if(operation.kind==="PHOTO_ADD")return "rockdev.photo.add" as const;
   if(operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION")return "rockdev.boulder.add" as const;
-  if(operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
+  if(operation.kind==="TOPO_MARKUP"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
   return "rockdev.location.transition" as const;
 }
 
 export function validateOfflineCapture(operation:RockdevOfflineOperationV9,workspace:RockdevOfflineWorkspace){
   if(operation.kind==="BOULDER_CREATE")return;
+  if(operation.kind==="TOPO_MARKUP"){
+    if(operation.photo.referenceKind==="JOURNAL_PHOTO")return;
+    const photoId=operation.photo.photoId;
+    if(workspace.schemaVersion!==12||workspace.drawingBases.some(drawing=>drawing.photoId===photoId&&drawing.archiveState==="ARCHIVED"))
+      throw new Error("Refresh this photo's workspace before adding markup offline");
+    return;
+  }
   if(operation.kind==="PHOTO_ADD"){
     if(operation.boulder.referenceKind==="LOCAL_PLACE")return;
     const placeId=operation.boulder.placeId;

@@ -16,6 +16,7 @@ import {RockdevPlaceError,RockdevPlaceService} from "./place-service.js";
 import {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import {RockdevPhotoPolicyError} from "./photo-service.js";
 import {RockdevOfflinePhotoSyncV9} from "./offline-photo-sync-v9.js";
+import {RockdevOfflineMarkupSyncV9} from "./offline-markup-sync-v9.js";
 import {RockdevMediaGatewayError} from "./media-gateway.js";
 
 export class RockdevOfflineSyncV9Error extends Error{
@@ -33,7 +34,8 @@ export class RockdevOfflineSyncV9Service{
   private readonly waiting:Array<()=>void>=[];
   constructor(private readonly pool:DatabasePool,private readonly access:AccessService,
     private readonly places:RockdevPlaceService,private readonly collaboration:CollaborationService,
-    private readonly topos?:RockdevTopoWorkflowService,private readonly photoSync?:RockdevOfflinePhotoSyncV9){}
+    private readonly topos?:RockdevTopoWorkflowService,private readonly photoSync?:RockdevOfflinePhotoSyncV9,
+    private readonly markupSync?:RockdevOfflineMarkupSyncV9){}
 
   private async operationSlot():Promise<()=>void>{
     if(this.active<2)this.active++;
@@ -160,6 +162,7 @@ export class RockdevOfflineSyncV9Service{
   private async recoverApplied(client:PoolClient,actorUserId:string,operation:RockdevOfflineOperationV9):
     Promise<RockdevOfflineOperationReceiptV9|undefined>{
     if(operation.kind==="PHOTO_ADD")return this.photoSync?.recover(client,actorUserId,operation);
+    if(operation.kind==="TOPO_MARKUP")return this.markupSync?.recover(client,actorUserId,operation);
     if(operation.kind==="ARCHIVE_STATE"){
       const row=(await client.query<{request_sha256:string;response_snapshot:unknown}>(`
         SELECT request_sha256,response_snapshot FROM rockdev.topo_lifecycle_mutations
@@ -207,12 +210,16 @@ export class RockdevOfflineSyncV9Service{
   private async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string):Promise<RockdevOfflineOperationReceiptV9>{
     const permission=operation.kind==="PHOTO_ADD"?"rockdev.photo.add":
       operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION"?"rockdev.boulder.add":
-      operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM"?
+      operation.kind==="TOPO_MARKUP"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM"?
         "rockdev.topo.draw":"rockdev.location.transition";
     const decision=await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:permission},{fresh:true});
     if(!decision.allowed)return {operationId:operation.operationId,status:"REVOKED",reason:"grant_revoked",
       ...(operation.kind==="FIELD_PATCH"?{draftValue:operation.value}:{})};
     try{
+      if(operation.kind==="TOPO_MARKUP"){
+        if(!this.markupSync)throw new RockdevPhotoPolicyError("media_gateway_unavailable","Native markup synchronization is unavailable");
+        return await this.markupSync.apply(client,actorUserId,batchId,operation);
+      }
       if(operation.kind==="PHOTO_ADD"){
         if(!this.photoSync)throw new RockdevPhotoPolicyError("media_gateway_unavailable","Photo synchronization is unavailable");
         return await this.photoSync.apply(client,actorUserId,batchId,operation);

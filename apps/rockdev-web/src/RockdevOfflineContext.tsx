@@ -365,6 +365,30 @@ export function RockdevOfflineProvider({
     for(const operation of batch.operations){
       await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,offlineOperationPermission(operation));
       validateOfflineCapture(operation,snapshot.workspace);
+      if(operation.kind==="TOPO_MARKUP"){
+        let objectId:string;
+        if(operation.photo.referenceKind==="JOURNAL_PHOTO"){
+          const source=operation.photo;
+          const retained=queue.find(entry=>entry.batch.batchId===source.batchId)?.batch;
+          const photo=retained?.schemaVersion===9&&retained.accountId===session.user.id?
+            retained.operations.find(item=>item.operationId===source.operationId):undefined;
+          if(photo?.kind!=="PHOTO_ADD"||photo.localPhotoId!==source.localPhotoId||
+            photo.photo.sha256!==operation.markup.image.sha256||photo.photo.width!==operation.markup.image.width||
+            photo.photo.height!==operation.markup.image.height)
+            throw new Error("Markup needs this account's original device photo");
+          objectId=source.localPhotoId;
+        }else {
+          objectId=operation.photo.photoId;
+          const photo=Object.values(snapshot.mediaByPlace).flatMap(media=>media.boulders.flatMap(boulder=>boulder.photos))
+            .find(photo=>photo.id===objectId);
+          if(!photo||photo.blobSha256!==operation.markup.image.sha256||photo.width!==operation.markup.image.width||
+            photo.height!==operation.markup.image.height)
+            throw new Error("Markup needs the original photo in this account's saved area");
+        }
+        const bytes=await store.getProtectedObject(objectId,session.user.id);
+        if(!bytes||new IncrementalSha256().update(bytes).digestHex()!==operation.markup.image.sha256)
+          throw new Error("The saved drawing background does not match its protected photo");
+      }
       if(operation.kind==="BOULDER_POSITION"&&snapshot.workspace.placeHierarchy.places.some(place=>
         place.placeId===operation.placeId&&place.kind==="BOULDER"&&place.location!==null))
         await verifyRockdevOfflinePermit(snapshot.permit,session.user.id,deviceId,"rockdev.curate");
@@ -394,7 +418,7 @@ export function RockdevOfflineProvider({
     await store.enqueue(retained);await refreshPending();
     setStatus("Saved on this device. Rockdev will check grants and revisions when connected.");
     return retained;
-  },[refreshPending,session.user.id,snapshot]);
+  },[queue,refreshPending,session.user.id,snapshot]);
 
   const queueFieldOperation=useCallback(async(input:RockdevOfflineFieldOperationV8)=>{
     const {mutationId,...field}=RockdevOfflineFieldOperationV8Schema.parse(input);

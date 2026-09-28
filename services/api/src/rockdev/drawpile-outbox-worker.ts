@@ -650,9 +650,9 @@ export class DrawpileOutboxWorker {
              contribution.base_history_position::text,
              contribution.recording_sha256,
              contribution.background_pixel_sha256 AS contribution_background_pixel_sha256,
-             object.byte_size::text AS recording_byte_size,
-             object.mime_type AS recording_mime_type,
-             object.bytes IS NOT NULL AS recording_available,
+             coalesce(object.byte_size,journal.byte_size)::text AS recording_byte_size,
+             coalesce(object.mime_type,journal.mime_type) AS recording_mime_type,
+             coalesce(object.bytes,journal.bytes) IS NOT NULL AS recording_available,
              document.id AS drawing_document_id,
              document.state::text AS document_state,
              document.export_freeze_state::text AS export_freeze_state,
@@ -667,9 +667,12 @@ export class DrawpileOutboxWorker {
              photo.deleted_at IS NOT NULL AS photo_deleted,
              blob.purged_at IS NOT NULL AS blob_purged
       FROM rockdev.topo_line_contributions AS contribution
-      JOIN rockdev.offline_sync_objects AS object
+      LEFT JOIN rockdev.offline_sync_objects AS object
         ON object.batch_id = contribution.offline_batch_id
        AND object.object_id = contribution.recording_object_id
+      LEFT JOIN rockdev.offline_markup_recordings_v9 journal
+        ON journal.actor_user_id=contribution.actor_user_id AND journal.operation_id=contribution.journal_operation_id
+       AND journal.contribution_id=contribution.id AND journal.sha256=contribution.recording_sha256
       JOIN rockdev.topo_lines AS line ON line.id = contribution.line_id
       JOIN rockdev.drawing_documents AS document ON document.id = line.drawing_document_id
       JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
