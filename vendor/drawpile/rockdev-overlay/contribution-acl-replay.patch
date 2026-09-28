@@ -1,0 +1,136 @@
+--- a/src/topomare-command-agent-native/provision.cpp
++++ b/src/topomare-command-agent-native/provision.cpp
+@@ -763,6 +763,43 @@
+ 		acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
+ }
+ 
++// Only this command's unfinished branch may pass through the operator-only
++// writing or cleanup states. Every completed branch remains fully locked.
++bool isRepairableContributionAcl(const canvas::AclState::Layer &acl)
++{
++    return acl.tier == DP_ACCESS_TIER_OPERATOR && acl.exclusive.isEmpty() &&
++        ((acl.contentLocked && acl.propsLocked && acl.moveLocked) ||
++         (!acl.contentLocked && !acl.propsLocked));
++}
++
++bool setContributionReplayAcl(
++    Document &document, LoginState &state, int layerId, uint8_t flags,
++    QString &error)
++{
++    const net::Message acl = net::makeLayerAclMessage(
++        document.client()->myId(), uint32_t(layerId), flags, {});
++    document.client()->sendCommands(1, &acl);
++    if(!waitUntil([&document, &state, layerId, flags] {
++        if(!state.failure.isEmpty()) return true;
++        const auto actual = document.canvas()->aclState()->layerAcl(layerId);
++        return document.client()->uploadQueueBytes() == 0 &&
++            actual.tier == DP_ACCESS_TIER_OPERATOR && actual.exclusive.isEmpty() &&
++            actual.contentLocked == bool(flags & DP_ACL_CONTENT_LOCKED_BIT) &&
++            actual.propsLocked == bool(flags & DP_ACL_PROPS_LOCKED_BIT) &&
++            actual.moveLocked == bool(flags & DP_ACL_MOVE_LOCKED_BIT);
++    }, COMMAND_TIMEOUT_MSEC, error,
++       QStringLiteral("contribution ACL transition timed out")) ||
++       !state.failure.isEmpty() || !syncSessionDurably(document, state, error)) {
++        if(error.isEmpty()) error = state.failure;
++        return false;
++    }
++    return true;
++}
++
++constexpr uint8_t SEALED_CONTRIBUTION_ACL =
++    DP_ACCESS_TIER_OPERATOR | DP_ACL_CONTENT_LOCKED_BIT |
++    DP_ACL_PROPS_LOCKED_BIT | DP_ACL_MOVE_LOCKED_BIT;
++
+ QString pendingContributionTitle(const ContributionRequest &request)
+ {
+ 	return QStringLiteral("pending contribution %1").arg(request.contributionId);
+@@ -909,7 +946,10 @@
+ 				document.canvas()->aclState()->layerAcl(layer.id);
+ 			if(isCanonicalContributionTitle(layer.title)) {
+ 				if(!isExactLayerPresentation(layer) ||
+-				   !isExactContributionAcl(acl)) {
++				   (!isExactContributionAcl(acl) &&
++                    !(repairableContribution &&
++                      layer.title == repairableContribution->layerName &&
++                      isRepairableContributionAcl(acl)))) {
+ 					return sessionContractMismatch(
+ 						error, "contribution layer invariant");
+ 				}
+@@ -918,7 +958,7 @@
+ 			if(repairableContribution &&
+ 			   layer.title == pendingContributionTitle(*repairableContribution) &&
+ 			   isExactLayerPresentation(layer) &&
+-			   isExactContributionAcl(acl)) {
++			   isRepairableContributionAcl(acl)) {
+ 				continue;
+ 			}
+ 			const bool narrowlyRepairable =
+@@ -2639,7 +2679,7 @@
+ 			const canvas::AclState::Layer acl =
+ 				document.canvas()->aclState()->layerAcl(layer.id);
+ 			if(!isExactLayerPresentation(layer) ||
+-			   !isExactContributionAcl(acl)) {
++			   !isRepairableContributionAcl(acl)) {
+ 				identityConflict = true;
+ 				continue;
+ 			}
+@@ -2656,6 +2696,8 @@
+ 			return false;
+ 		}
+ 		if(finalLayerId != 0) {
++            if(!setContributionReplayAcl(document, state, finalLayerId,
++                                         SEALED_CONTRIBUTION_ACL, error)) return false;
+ 			result.drawpileLayerId = finalLayerId;
+ 			result.replayedMessageCount = sourceMessages.size();
+ 			return syncSessionDurably(document, state, error) &&
+@@ -2664,6 +2706,9 @@
+ 
+ 		const uint8_t contextId = document.client()->myId();
+ 		if(pendingLayerId != 0) {
++            // Deletion is also blocked by a move lock, even for an operator.
++            if(!setContributionReplayAcl(document, state, pendingLayerId,
++                                         DP_ACCESS_TIER_OPERATOR, error)) return false;
+ 			const net::Message deletion = net::makeLayerTreeDeleteMessage(
+ 				contextId, uint32_t(pendingLayerId), 0);
+ 			document.client()->sendCommands(1, &deletion);
+@@ -2718,6 +2763,14 @@
+ 			return false;
+ 		}
+ 
++        // Locked content and properties are rejected by native playback even
++        // for operators. Keep the branch operator-only while writing it.
++        if(!setContributionReplayAcl(document, state, createdLayerId,
++             DP_ACCESS_TIER_OPERATOR | DP_ACL_MOVE_LOCKED_BIT, error)) return false;
++#ifdef TOPOMARE_COMMAND_AGENT_NATIVE_TEST_HOOKS
++        if(qEnvironmentVariable("TOPOMARE_NATIVE_TEST_CUTPOINT") ==
++           QStringLiteral("contribution-after-write-acl")) ::_exit(92);
++#endif
+ 		constexpr int batchSize = 256;
+ 		for(int offset = 0; offset < sourceMessages.size(); offset += batchSize) {
+ 			net::MessageList batch;
+@@ -2766,6 +2819,8 @@
+ 			   QStringLiteral("contribution commit timed out")) ||
+ 		   !state.failure.isEmpty() ||
+ 		   !syncSessionDurably(document, state, error) ||
++           !setContributionReplayAcl(document, state, createdLayerId,
++                                     SEALED_CONTRIBUTION_ACL, error) ||
+ 		   !disconnect(document, state, error)) {
+ 			if(error.isEmpty()) error = state.failure;
+ 			return false;
+--- a/pkg/topomare-command-agent/tests/native-provision.integration.sh
++++ b/pkg/topomare-command-agent/tests/native-provision.integration.sh
+@@ -1402,6 +1402,14 @@
+ }
+ phase 'route identity conflict and exact replay verified'
+ 
++if [[ -n "${TOPOMARE_NATIVE_CONTRIBUTION_GATE:-}" ]]; then
++    node "${TOPOMARE_NATIVE_CONTRIBUTION_GATE}" "${AGENT_IMAGE}" \
++        "${server_container}" "${input_volume}" "${state_dir}/sessions" \
++        "${session_ulid}" "$(jq -er '.cut.resetStartId' <<<"${export_result}")" \
++        "$(jq -er '.cut.historyPosition' <<<"${export_result}")" \
++        "${NATIVE_TEST_HOOKS_AVAILABLE}"
++fi
++
+ post_route_provision_replay="$(run_native_provision)"
+ [[ "${post_route_provision_replay}" == "${provision_result}" ]] || {
+ 	printf 'provision replay changed after a valid route layer was added\n' >&2

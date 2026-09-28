@@ -40,6 +40,10 @@
     {
       "path": "offline-contribution-presentation.patch",
       "sha256": "078462c920db1857a16131daaa9c855e4de48fb94afa9822605aac7ce900646b"
+    },
+    {
+      "path": "contribution-acl-replay.patch",
+      "sha256": "2cc792389a8e02e6d47240815a3c9679b1b4370a99e49c0d99a66e54389e8db7"
     }
   ],
   "ownership": "ROCKDEV",
@@ -55,6 +59,7 @@
     "scoped-editor-gesture-repair",
     "scoped-route-style-and-visible-movement",
     "automatic-route-presentation",
-    "offline-contribution-presentation"
+    "offline-contribution-presentation",
+    "recoverable-operator-only-contribution-replay"
   ]
 }
