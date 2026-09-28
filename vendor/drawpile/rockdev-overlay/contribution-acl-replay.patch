@@ -119,7 +119,85 @@
  			return false;
 --- a/pkg/topomare-command-agent/tests/native-provision.integration.sh
 +++ b/pkg/topomare-command-agent/tests/native-provision.integration.sh
-@@ -1402,6 +1402,14 @@
+@@ -472,7 +472,7 @@
+ 		--network none --cap-drop ALL --security-opt no-new-privileges:true \
+ 		--volume "${input_volume}:/inputs" \
+ 		--entrypoint /bin/sh "${AGENT_IMAGE}" \
+-		-c 'umask 077; dd of="/inputs/$1" status=none; chmod 0444 "/inputs/$1"' \
++		-c 'umask 077; test ! -e "/inputs/$1" || chmod 0600 "/inputs/$1"; dd of="/inputs/$1" status=none; chmod 0444 "/inputs/$1"' \
+ 		sh "${destination}"
+ }
+ 
+@@ -1084,17 +1084,20 @@
+ });
+ const lineMappingBytes = Buffer.concat(lineMappingChunks);
+ const lineMappingSha256 = sha256(lineMappingBytes);
++const contributionMappingBytes = Buffer.from("TOPOMARE_DRAWPILE_CONTRIBUTION_MAPPINGS_V1\n", "ascii");
++const contributionMappingSha256 = sha256(contributionMappingBytes);
+ const payloadChunks = [Buffer.from("TOPOMARE_DRAWPILE_EXPORT_NATIVE_PAYLOAD_V1\n", "ascii")];
+ for (const value of [
+   operation, commandTopic, "drawpile://127.0.0.1:27750", "topomare-agent",
+-  certificateSha256, "536870912", "20000000", "256",
++  certificateSha256, "536870912", "20000000", "256", "4096",
+   exportJobId, drawingExportBundleId,
+   `drawpile-export:${exportJobId}`, drawingDocumentId, drawpileSessionUlid,
+-  sessionAlias, exportNonce, lineMappingSha256, "1", backgroundBlobSha256,
++  sessionAlias, exportNonce, lineMappingSha256, contributionMappingSha256, "1", backgroundBlobSha256,
+   backgroundPixelSha256, adminDescriptionSha256, bootstrapContractSha256,
+   "AUTHENTICATED_ROUTE_BRUSH_ONLY", "REJECT_AT_EXPORT", "OPERATOR_ONLY",
+ ]) append(payloadChunks, value);
+ append(payloadChunks, lineMappingBytes);
++append(payloadChunks, contributionMappingBytes);
+ const payloadSha256 = sha256(Buffer.concat(payloadChunks));
+ process.stdout.write(JSON.stringify({
+   schemaVersion: 1,
+@@ -1123,6 +1126,8 @@
+       drawpileLayerId: Number(drawpileLayerIdText),
+     }],
+     lineMappingSha256,
++    contributionMappings: [],
++    contributionMappingSha256,
+     expectedPolicy: {
+       photoLayerId: 1,
+       backgroundBlobSha256,
+@@ -1138,10 +1143,36 @@
+     maximumRecordingBytes: 536870912,
+     maximumCanvasPixels: 20000000,
+     maximumLineMappings: 256,
++    maximumContributionMappings: 4096,
+   },
+ }));
+ NODE
+ }
++
++# This gate uses a non-freezing native checkpoint so replay is qualified
++# independently of the export-release fixture and its policy mutations.
++if [[ "${TOPOMARE_NATIVE_CONTRIBUTION_ONLY:-0}" == '1' ]]; then
++    [[ -n "${TOPOMARE_NATIVE_CONTRIBUTION_GATE:-}" ]] || exit 64
++    checkpoint_json="$(build_export_command revision-checkpoint drawpile.export.freeze \
++        'c0000000-0000-4000-8000-00000000000c' 'd0000000-0000-4000-8000-00000000000d')"
++    printf '%s' "${checkpoint_json}" | stage_input contribution-checkpoint.json
++    checkpoint_result="$(docker run --rm --pull never \
++        --network "container:${server_container}" --read-only --cap-drop ALL \
++        --security-opt no-new-privileges:true --pids-limit 256 --memory 1024m \
++        --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777 \
++        --volume "${input_volume}:/inputs:ro" --entrypoint /bin/sh "${AGENT_IMAGE}" \
++        -c 'umask 077; mkdir -m 0700 /tmp/runtime /tmp/home; export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime; exec 3</inputs/contribution-checkpoint.json 4</inputs/account-password 5</inputs/operator-password-root 7</inputs/server-cert.pem; exec /usr/local/bin/topomare-drawpile-native revision-checkpoint' \
++        2>>"${native_stderr_evidence}")"
++    jq -e '.operation=="revision-checkpoint" and .status=="succeeded" and .editingFrozen==false' \
++        <<<"${checkpoint_result}" >/dev/null
++    node "${TOPOMARE_NATIVE_CONTRIBUTION_GATE}" "${AGENT_IMAGE}" \
++        "${server_container}" "${input_volume}" "${state_dir}/sessions" \
++        "${session_ulid}" "$(jq -er '.resetStartId' <<<"${checkpoint_result}")" \
++        "$(jq -er '.historyPosition' <<<"${checkpoint_result}")" \
++        "${NATIVE_TEST_HOOKS_AVAILABLE}"
++    phase 'permission-filtered native contribution and recovery verified'
++    exit 0
++fi
+ 
+ run_native_export() {
+ 	local command_file=$1
+@@ -1402,6 +1433,14 @@
  }
  phase 'route identity conflict and exact replay verified'
  
