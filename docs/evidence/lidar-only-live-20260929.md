@@ -105,3 +105,51 @@ Private evidence root:
 | `release-bound/operator-readiness.log` | `3b91b74dd55d8452311d6c713f6d91e898025733b841dda644165829882a2b37` |
 | `release-bound/live-readback-final.json` | `75cbe708bf3b8e757a922ec764d6878a44cffdec39468faad430d52d88f05336` |
 | `deployment-gates.log` | `b627482b4b3dba6727523d39788b3cd2317a6ba109b64339de9656a4ac335917` |
+
+## Final deployment configuration release
+
+Release `rockdev-lidar-only-bdf9f48-20260929` activated source
+`bdf9f4839ea50cb9f01dda0eb4f2618da8c14d8c`, tree
+`a91508fb378cc39c3d4d9cc765b0c60d8db743a4`. Signed inventory SHA-256:
+`41711159ce33aab53bcc334ba12fad0baa6608ac9981acb54fa6b33739300a6b`.
+
+This source delta contains only deployment configuration, packaging and evidence.
+The API and web images reuse the qualified application bytes and carry the new
+signed source identity. Both OCI archives were checked against the preceding
+release: rootfs layers are identical, and runtime configuration is identical
+except for source labels. The operator overlays the reviewed deployment gates
+onto the qualified immutable operator base. The tested native worker digest
+remains unchanged.
+
+| Role | Final immutable image digest |
+| --- | --- |
+| API | `sha256:56abaf47b95ab88e78b86317353601cc1855805808fc3b851e4383a3ce31a3dd` |
+| Web | `sha256:5d97cf41e0f0bf45f4affa2200a79c46a79eb316ee328b7b4ac3b3df800ea69e` |
+| Operator | `sha256:6f3c11c432253233fe1e9d6aa7299e71b0dc51013e107fbfb4d2fd9d8a106670` |
+| Native worker (retained) | `sha256:8d53ca90ac4725ffc50210e0689b3e953db7c548c0a675c5d913f004cb32877a` |
+
+All three updated images were built off host with provenance and SBOM and
+published with preserved, verified digests. Planning, signing and staging
+passed. The new signed operator passed production readiness before activation.
+Guarded activation passed all four probes, and service verification confirmed
+the final source/release identity. Production image readback at
+`2026-09-28T23:28:16Z` confirmed the API and web digests and source labels, schema
+target 230 and the restored active host work timer. The final read-only database
+and compiled-service checks repeated every result in the production table
+above, including zero outside-park evidence, zero image evidence/jobs and
+preserved national pauses.
+
+The first source transfer attempt used an unwritable remote home path; it made
+no release change. The source bundle was subsequently streamed into the private,
+root-owned candidate directory and its Git origin set to the canonical repository.
+
+| Final evidence | SHA-256 |
+| --- | --- |
+| `release-gates/rockdev-api.runtime-equivalence.json` | `123dd1188384e3061b74ddc1da79209561331f02698d874e45e49e80752a3d57` |
+| `release-gates/rockdev-web.runtime-equivalence.json` | `123dd1188384e3061b74ddc1da79209561331f02698d874e45e49e80752a3d57` |
+| `release-gates/prepare-stage.log` | `7abd2f065cbe6406f620895017e9b02acbc03833ae4292a20883230678a0eab6` |
+| `release-gates/operator-readiness-before-activation.log` | `28a75accbfee8263c68ff3e5f0ae02bb934a384280eee5305fe2ad5e5447463c` |
+| `release-gates/activate.log` | `ea6573fec3e1ccce33be8b809da801c60f9b91d654d294d05a3fb778db87e245` |
+| `release-gates/verify-service.log` | `c9fff5bfb5d548763c1bd3b9bc2110c788947570b4bd521d007729aaac032d91` |
+| `release-gates/live-readback.json` | `75cbe708bf3b8e757a922ec764d6878a44cffdec39468faad430d52d88f05336` |
+| `release-gates/live-images.log` | `e85b700e1a6375c1fc80eec56650b733dae5f01cd528429181e4df27c46cbb6b` |
