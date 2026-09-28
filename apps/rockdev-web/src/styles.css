@@ -215,6 +215,8 @@ body {
   position: relative;
   min-width: 0;
 }
+.workspace-map-notices { position: absolute; z-index: 6; left: 10px; bottom: 32px; max-width: min(440px, calc(100% - 20px)); max-height: calc(100% - 132px); display: grid; gap: 8px; overflow-y: auto; overscroll-behavior: contain; }
+.workspace-map-notices:empty { display: none; }
 
 .google-map-error { margin-top: 8px; }
 .google-place-map { contain: layout; }

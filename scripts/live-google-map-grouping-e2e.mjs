@@ -58,8 +58,8 @@ async function mapReady(zoom){
  throw Error('Visible map data did not settle at zoom '+zoom);
 }
 const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,headed:options.headed==='true',failed,events,
- ...(proxy?proxy.evidence():{}),apiFixtures:false,journey:options.journey??'full',childReads,exploreDiagnostic,finalCamera:camera(),finalSdkCamera:await page.locator('gmp-map-3d').evaluate(e=>({center:{lat:e.center.lat,lng:e.center.lng,altitude:e.center.altitude},cameraPosition:e.cameraPosition?{lat:e.cameraPosition.lat,lng:e.cameraPosition.lng,altitude:e.cameraPosition.altitude}:undefined,range:e.range,heading:e.heading,tilt:e.tilt,steady:window.rockdevNativeGoogleSteady})).catch(()=>null),mapReads,admissions,providerRequests,providerStatuses,providerResponseCounts:[...providerResponseCounts].map(([key,count])=>({...JSON.parse(key),count})),providerFailureCounts:[...providerFailureCounts].map(([key,count])=>({...JSON.parse(key),count})),consoleCodes,zoomMoves,pointerTargets,inspectionCameras,googleDiagnostics,nativeEvents:await page.evaluate(()=>window.rockdevNativeGoogleEvidence??[]).catch(()=>[]),googleMessages:await page.locator('.google-map-error').allTextContents().catch(()=>[])},null,2)+'\n',{mode:0o600});
-async function step(name,action){let passed=false,detail;try{detail=await action();passed=true;return detail;}
+ ...(proxy?proxy.evidence():{}),apiFixtures:false,journey:options.journey??'full',childReads,exploreDiagnostic,finalCamera:camera(),finalSdkCamera:await page.locator('gmp-map-3d').evaluate(e=>({center:{lat:e.center.lat,lng:e.center.lng,altitude:e.center.altitude},cameraPosition:e.cameraPosition?{lat:e.cameraPosition.lat,lng:e.cameraPosition.lng,altitude:e.cameraPosition.altitude}:undefined,range:e.range,heading:e.heading,tilt:e.tilt,steady:window.rockdevNativeGoogleSteady})).catch(()=>null),mapReads,admissions,providerRequests,providerStatuses,providerResponseCounts:[...providerResponseCounts].map(([key,count])=>({...JSON.parse(key),count})),providerFailureCounts:[...providerFailureCounts].map(([key,count])=>({...JSON.parse(key),count})),consoleCodes,zoomMoves,pointerTargets,inspectionCameras,googleDiagnostics,frameTrace:await page.evaluate(()=>({changes:window.rockdevFrameChanges??[],total:window.rockdevFrameChangeCount??0})).catch(()=>null),nativeEvents:await page.evaluate(()=>window.rockdevNativeGoogleEvidence??[]).catch(()=>[]),googleMessages:await page.locator('.google-map-error').allTextContents().catch(()=>[])},null,2)+'\n',{mode:0o600});
+async function step(name,action){let passed=false,detail;try{await page.evaluate(phase=>{window.rockdevE2EPhase=phase;},name);detail=await action();passed=true;return detail;}
  finally{events.push({name,passed,detail});await page.screenshot({path:join(options.output,events.length+'-'+name+'.png'),
   mask:[page.locator('#username,#password,#topomare-mfa-code')]}).catch(()=>undefined);await report();}}
 const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(value=>Number(Number(value).toFixed(5))||0);
@@ -162,6 +162,18 @@ try{
   assert.ok(found.length);return index===3?found[0]:found.at(-1);});
  await page.goto(origin+'/?view=map&map='+[...boulder.location.coordinates,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
  await mapReady(zooms[0]);
+ await page.evaluate(()=>{
+  window.rockdevFrameChanges=[];window.rockdevFrameChangeCount=0;let previous;
+  const sample=()=>{
+   const element=[...document.querySelectorAll('.site-map')].find(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0),box=element?.getBoundingClientRect(),sdk=document.querySelector('gmp-map-3d');
+   const current={phase:window.rockdevE2EPhase,scrollY:window.scrollY,box:box?[box.x,box.y,box.width,box.height]:null,
+    center:sdk?.center?[sdk.center.lng,sdk.center.lat,sdk.center.altitude]:null,
+    eye:sdk?.cameraPosition?[sdk.cameraPosition.lng,sdk.cameraPosition.lat,sdk.cameraPosition.altitude]:null,
+    range:sdk?.range,heading:sdk?.heading,tilt:sdk?.tilt};
+   if(JSON.stringify(current)!==JSON.stringify(previous)){window.rockdevFrameChangeCount++;if(window.rockdevFrameChanges.length<2048)window.rockdevFrameChanges.push({at:performance.now(),...current});previous=current;}
+   requestAnimationFrame(sample);
+  };requestAnimationFrame(sample);
+ });
  const map=page.getByRole('region',{name:'Google 3D locations map',exact:true});
  await step('enable-real-google-3d',async()=>{
   await page.locator('summary').filter({hasText:'Map & layers'}).first().click();

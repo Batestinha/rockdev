@@ -737,7 +737,7 @@ export function PlaceMap({
   const [candidateChoices, setCandidateChoices] = useState<DiscoveryCandidateChoice>();
   const loaded = useRef(false);
   const viewState = useRef({
-    ...DEFAULT_MAP_CAMERA, pitch: 0,
+    ...(cameraRequest??DEFAULT_MAP_CAMERA), pitch: 0,
   });
   const profileStart = useRef<[number, number] | undefined>(undefined);
   const draftMarkerInstance = useRef<Marker | undefined>(undefined);
@@ -768,7 +768,7 @@ export function PlaceMap({
   const selectedNodePlaceIdsRef=useRef(selectedNodePlaceIds);
   const fanNodeRef=useRef(fanNode);
   const lastCenteredMapItemRef = useRef<string | undefined>(undefined);
-  const overviewInitialized = useRef(false);
+  const overviewInitialized = useRef(!!cameraRequest);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);

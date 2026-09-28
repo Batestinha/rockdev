@@ -325,14 +325,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{
     const element=mapWorkspace.current;if(!element)return;
     let frame=0;
-    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top))}px`));};
+    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`));};
     const observer=new ResizeObserver(measure);observer.observe(element.parentElement!);measure();
     window.addEventListener('resize',measure);return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('resize',measure);};
   },[]);
   // Alerts and workspace controls can move the map without resizing its parent.
   useLayoutEffect(()=>{
     const element=mapWorkspace.current;
-    if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top))}px`);
+    if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`);
   });
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
@@ -1417,14 +1417,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
       {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Workspace unavailable" description={bootstrapError}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>Retry</Button>} /> : null}
-      {mapCatalogError && !catalogContractMismatch && view === "MAP" ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError}
-          action={<Button onClick={() => setReloadVersion(current => current + 1)}>Retry</Button>} />
-      ) : null}
-      {placeFeedError && view === "MAP" ? (
-        <Alert className="rockdev-alert" type="warning" showIcon
-          message="Place hierarchy feed is unavailable" description={placeFeedError} />
-      ) : null}
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
           void (async()=>offline.online?loadGeologyOutline(unit):offlineGeologyOutline(unit))().then(value=>{
@@ -1455,10 +1447,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             setOfflinePanelOpen(false);setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');setPanelOpen(true);}}/>:null}
         {mainView==='map'?<section className="rockdev-results" aria-label="Development locations" aria-busy={loading}>
-          {!offline.online&&unavailableOfflineFilter?<Alert type="info" message="Reconnect for problem, approach or archive filters"/>:null}
-          {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
-          {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
-            <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
@@ -1566,7 +1554,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     rasters:mapLegendRasters,tools:mapLegendTools,
                     groupingDistances:<GroupingDistances canEdit={bootstrap?.capabilities.canAdmin===true} online={offline.online}
                       onApplied={()=>setReloadVersion(value=>value+1)}/>}}/>
-                {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
+                <div className="workspace-map-notices">
+                  {!offline.online&&unavailableOfflineFilter?<Alert type="info" message="Reconnect for problem, approach or archive filters"/>:null}
+                  {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
+                  {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
+                    <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
+                  {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError}
+                    action={<Button onClick={()=>setReloadVersion(current=>current+1)}>Retry</Button>}/>:null}
+                  {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message="Place hierarchy feed is unavailable" description={placeFeedError}/>:null}
+                  {googleError?<Alert type="info" className="google-map-error" message={googleError}/>:null}
+                </div>
               </div>
               {terrainMeasurement ? (
                 <Alert

@@ -13,7 +13,7 @@ import type {PMTiles} from 'pmtiles';
 import "maplibre-gl/dist/maplibre-gl.css";
 import "../src/styles.css";
 
-const fixture = { map: undefined as maplibregl.Map | undefined, mapErrors: [] as string[],async offlineSamples(){
+const fixture = { map: undefined as maplibregl.Map | undefined, initialViews:[] as number[][],mapErrors: [] as string[],async offlineSamples(){
   // Real browser PNG decoding, isolated archive access and a frozen catalog.
   const canvas=new OffscreenCanvas(256,256),ctx=canvas.getContext('2d')!;
   const blank=await(await canvas.convertToBlob({type:'image/png'})).arrayBuffer();
@@ -34,6 +34,7 @@ const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) {
   if (fixture.map !== this) {
     fixture.map = this;
+    fixture.initialViews.push([this.getCenter().lng,this.getCenter().lat,this.getZoom()]);
     this.on("error", event => { if (fixture.mapErrors.length < 20) fixture.mapErrors.push(String(event.error)); });
     this.jumpTo({ center: [-9.09066, 38.44043], zoom: 17, pitch: 0, bearing: 0 });
   }

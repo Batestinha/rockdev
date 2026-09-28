@@ -29,7 +29,7 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role", "coverage"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage", "layout"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -366,7 +366,7 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}${['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='layout'?'?map=-9.09066,38.44043,17,0':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
   if(mode==='role'){
     await eventually(()=>evaluate("!!document.querySelector('.workspace-panel-launcher button')"));
@@ -422,6 +422,29 @@ try {
     checks.push({name:'map-browse-panel-and-in-app-geology',passed:true});
     assert.equal(errors.length,0,JSON.stringify(errors));
     succeeded=true;
+  }else if(mode==='layout'){
+    await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
+    const initial=await evaluate("window.workspaceDiscoveryFixture.initialViews");
+    assert(initial.length>0);for(const camera of initial)assert.deepEqual(camera,[-9.09066,38.44043,17],"Saved map URL must be the first constructed camera");
+    await record('saved-map-url-is-first-camera',true);
+    const geometry=()=>evaluate("(()=>{const r=document.querySelector('.rockdev-map-frame').getBoundingClientRect(),m=document.querySelector('.site-map').getBoundingClientRect();return {x:r.x,y:r.y,width:m.width,height:m.height,scrollY:window.scrollY};})()");
+    const before=await geometry();
+    await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:6});undefined");
+    await eventually(()=>evaluate("document.querySelector('.workspace-map-notices')?.textContent.includes('Zoom into a smaller area')"));
+    assert.deepEqual(await geometry(),before,"Zoom notice moved or resized the map frame");
+    await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:17});undefined");
+    await eventually(()=>evaluate("!document.querySelector('.workspace-map-notices')?.textContent.includes('Zoom into a smaller area')"));
+    assert.deepEqual(await geometry(),before,"Removing a zoom notice moved or resized the map frame");
+    await record('zoom-notices-preserve-map-frame',true);
+    await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:480,deviceScaleFactor:1,mobile:false});await delay(900);
+    const short=await geometry();await evaluate("window.scrollTo(0,120)");await delay(200);
+    assert(await evaluate('window.scrollY>0'),'Short viewport did not exercise page scrolling');
+    await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(700);
+    assert.equal((await geometry()).height,short.height,"Page scrolling changed the map height during a control update");
+    await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(400);
+    assert.equal((await geometry()).height,short.height,"Closing controls resized a scrolled map");
+    await record('short-viewport-scroll-keeps-map-height',true);
+    assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
   }else if(mode==='coverage'){
     const coverageReads=()=>requests.filter(r=>r.path.endsWith('/detector/coverage')).length;
     const progressReads=()=>requests.filter(r=>r.path.endsWith('/detector/progress')).length;
