@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "e6e2fdc3e91f0f91ba12a8ed5ebfec777dd430ed8b9ed7c165741858c1050e15",
+  "catalogueSha256": "826b655a20a4836072cd95f78182905cb7f4ec3cf769122f122985b5dcce86af",
   "operations": [
     {
       "id": "rockdev.get.v9.offline.batches.by-batchId",
@@ -1576,6 +1576,24 @@
       "id": "rockdev.post.v7.map-packs",
       "method": "POST",
       "routeTemplate": "/v7/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.grouping-policy",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/grouping-policy",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.grouping-policy",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/grouping-policy",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.grouping-policy.preview",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/grouping-policy/preview",
       "parameterPatterns": {}
     }
   ]
