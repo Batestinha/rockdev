@@ -19,6 +19,7 @@ export class GoogleMapSession {
     onLoading: (loading: boolean) => void;
     onFailure: (message: string) => void;
     timeoutMs?: number;
+    renderTimeoutMs?: number;
   }) {}
 
   setActive(active: boolean): void {
@@ -26,7 +27,7 @@ export class GoogleMapSession {
     clearTimeout(this.timer);
     if (!active || this.disposed || this.failed || this.ready) return;
     this.options.onLoading(true);
-    this.timer = setTimeout(() => this.fail("Google 3D took too long to load. Continue in 2D."), this.options.timeoutMs ?? 20_000);
+    this.armTimeout();
     if (this.map || this.pending) return;
     if (this.library) { this.initialize(); return; }
     this.pending = true;
@@ -60,7 +61,17 @@ export class GoogleMapSession {
       map.addEventListener("gmp-error", this.onError);
       map.addEventListener("gmp-steadychange", this.onSteady);
       this.options.attach(map, this.library);
+      // Script loading and admission must not consume the first scene budget.
+      this.armTimeout();
     } catch { this.onError(); }
+  }
+  private armTimeout(): void {
+    clearTimeout(this.timer);
+    if (!this.active || this.disposed || this.failed || this.ready) return;
+    const milliseconds = this.map
+      ? this.options.renderTimeoutMs ?? this.options.timeoutMs ?? 30_000
+      : this.options.timeoutMs ?? 20_000;
+    this.timer = setTimeout(() => this.fail("Google 3D took too long to load. Continue in 2D."), milliseconds);
   }
   private onError = (): void => this.fail("Google 3D could not start. Check browser support, authorization or Google usage limits. Continue in 2D.");
   private onSteady = (event: Event): void => {

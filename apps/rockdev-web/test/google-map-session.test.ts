@@ -51,6 +51,25 @@ describe("one Google map load per mounted workspace", () => {
     if (reason === "logout") f.session.dispose(); else await vi.advanceTimersByTimeAsync(20_000);
     allow(); await Promise.resolve(); expect(f.create).not.toHaveBeenCalled(); f.session.dispose();
   });
+  it("gives the initial scene its own bounded time after a slow script load", async () => {
+    const f = fixture(); f.session.setActive(true);
+    await vi.advanceTimersByTimeAsync(15_000); f.resolve(); await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.create).toHaveBeenCalledTimes(1); expect(f.onFailure).not.toHaveBeenCalled();
+    f.element.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true }));
+    await vi.advanceTimersByTimeAsync(30_000); expect(f.onFailure).not.toHaveBeenCalled(); f.session.dispose();
+  });
+  it("ends an initial scene that never becomes steady without a second admission", async () => {
+    const authorize = vi.fn().mockResolvedValue(undefined), f = fixture(authorize);
+    f.session.setActive(true); f.resolve(); await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(29_999); expect(f.onFailure).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1); expect(f.onFailure).toHaveBeenCalledTimes(1);
+    f.element.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true }));
+    f.session.setActive(false); f.session.setActive(true);
+    expect(f.onFailure).toHaveBeenCalledTimes(1); expect(authorize).toHaveBeenCalledTimes(1);
+    expect(f.create).toHaveBeenCalledTimes(1); f.session.dispose();
+  });
+
   it("does not load until explicitly active; rapid toggles share the pending load", async () => {
     const f = fixture();
     f.session.setActive(false); expect(f.load).not.toHaveBeenCalled();

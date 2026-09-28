@@ -9,12 +9,14 @@ import {chromium} from 'playwright-core';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const options={}, origin='https://rockdev.topomare.de';
 for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['credentials','output','candidate-ui','place','photo'].includes(key)||!value||options[key])throw Error('Invalid option');options[key]=value;}
+ if(!['credentials','output','candidate-ui','place','photo','resume-photo'].includes(key)||!value||options[key])throw Error('Invalid option');options[key]=value;}
 for(const key of ['credentials','output','candidate-ui'])assert.equal(resolve(options[key]),options[key]);
 assert.match(options.place,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u);
 if(options.photo)assert.equal(resolve(options.photo),options.photo);
-process.umask(0o077);assert.equal(await stat(options.output).then(()=>true,()=>false),false);
-await mkdir(options.output,{mode:0o700});
+assert.ok(!options['resume-photo']||options['resume-photo']==='true'&&options.photo);
+process.umask(0o077);
+if(options['resume-photo']){const previous=await readFile(join(options.output,'report.json'));await writeFile(join(options.output,'report-before-photo-resume-'+Date.now()+'.json'),previous,{mode:0o600});}
+else {assert.equal(await stat(options.output).then(()=>true,()=>false),false);await mkdir(options.output,{mode:0o700});}
 const events=[],receipts=[],errors=[],requests=[];let failure,originalBatchId,recoveryBatchId,outsidePlaceId,outsidePhotoId,a,b;
 const proxy=await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output,
  onOfflineBatchResponse:({body})=>{if(body?.schemaVersion===9&&Array.isArray(body.results))receipts.push({
@@ -65,11 +67,13 @@ async function unlock(){await a.page.getByRole('heading',{name:'RockDev offline'
  await a.page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});}
 async function queue(){await a.page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
  await a.page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
- return a.page.getByRole('region',{name:'Offline queue and receipts',exact:true});}
+ const q=a.page.getByRole('region',{name:'Offline queue and receipts',exact:true});await q.waitFor({state:'visible'});return q;}
 async function waitReceipt(predicate){for(let i=0;i<90;i++){const value=receipts.find(predicate);if(value)return value;await a.page.waitForTimeout(1000);}
  throw Error('Expected offline receipt was not observed');}
 try{
- a=await launchA();await step('public-login-and-enroll',async()=>{
+ a=await launchA(!!options['resume-photo']);
+ if(!options['resume-photo']){
+ await step('public-login-and-enroll',async()=>{
   await login(a.page,'contributor_a');const current=await read(a.page);assert.match(current.value,/^Rockdev E2E /u);
   const update=a.page.getByRole('button',{name:'Update Rockdev',exact:true});
   await a.page.getByRole('button',{name:/^(?:Update Rockdev|Offline & Sync)$/u}).first().waitFor({timeout:45000});
@@ -104,7 +108,10 @@ try{
   const field=await read(b.page);assert.equal(field.value,remoteName);await d.getByRole('button',{name:'Close',exact:true}).last().click();
   return {remoteName,fieldRevision:field.fieldRevision};},b.page);
  await step('stale-receipt-preserves-both-values',async()=>{
-  await a.context.setOffline(false);const receipt=await waitReceipt(r=>r.batchId===originalBatchId&&r.results.some(x=>x.status==='STALE'));
+  await a.context.setOffline(false);
+   if(options['resume-photo']){const response=await a.page.evaluate(async id=>{const r=await fetch('/api/v9/rockdev/offline/batches/'+id,{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Original photo batch status unavailable');return r.json();},photoBatchId);
+    assert.equal(response.schemaVersion,9);receipts.push({batchId:response.batchId,stage:response.stage,replayed:response.replayed,results:response.results.map(r=>({operationId:r.operationId,status:r.status,recordId:r.recordId,localPlaceId:r.localPlaceId,localPhotoId:r.localPhotoId,blobSha256:r.blobSha256}))});}
+   const receipt=await waitReceipt(r=>r.batchId===originalBatchId&&r.results.some(x=>x.status==='STALE'));
   const result=receipt.results.find(x=>x.status==='STALE');assert.equal(result.currentValue,remoteName);assert.equal(result.draftValue,deviceName);
   const q=a.page.getByRole('region',{name:'Offline queue and receipts',exact:true});await q.getByText('Needs review',{exact:true}).waitFor({timeout:30000});
   await q.getByText(`Current: ${remoteName}`,{exact:true}).waitFor();await q.getByText(`Device draft: ${deviceName}`,{exact:true}).waitFor();
@@ -126,11 +133,12 @@ try{
   await q.getByText(originalBatchId,{exact:true}).waitFor();await q.getByText(recoveryBatchId,{exact:true}).waitFor();
   await q.getByText('STALE',{exact:true}).waitFor();await q.getByText('APPLIED',{exact:true}).waitFor();
   return {nativeOfflineNavigation:true,originalBatchId,recoveryBatchId};});
+ }else await step('reopen-original-offline-photo-journal',async()=>{await a.page.goto(location,{waitUntil:'domcontentloaded'});await unlock();return {originalProfile:true};});
  if(options.photo){
-  const newName=`Rockdev E2E offline photo boulder ${suffix}`;
+  let newName=`Rockdev E2E offline photo boulder ${suffix}`;
   const expectedSha=createHash('sha256').update(await readFile(options.photo)).digest('hex');
   let photoBatchId;
-  await step('geotagged-boulder-and-photo-outside-saved-areas',async()=>{
+  if(!options['resume-photo'])await step('geotagged-boulder-and-photo-outside-saved-areas',async()=>{
    await a.page.getByRole('region',{name:'Offline queue and receipts',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
    const panel=a.page.getByRole('region',{name:'Offline & Sync',exact:true});
    assert.equal(await panel.getByRole('button',{name:'Remove area',exact:true}).count(),0);
@@ -147,14 +155,19 @@ try{
    const image=device.getByRole('img',{name:'Device photo '+options.photo.split('/').at(-1),exact:true});
    await image.evaluate(async e=>{await e.decode();if(e.naturalWidth!==1200||e.naturalHeight!==800)throw Error('Offline device photo is missing');});
    await device.getByRole('button',{name:'Close',exact:true}).click();const q=await queue();
-   const item=q.locator('.ant-collapse-item').filter({has:q.getByText(newName,{exact:true})});await item.locator('.ant-collapse-header').click();
+   const item=q.locator('.ant-collapse-item').filter({hasText:newName});await item.locator('.ant-collapse-header').click();
    const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
    photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);
    return {photoBatchId,savedMapAreas:0,coordinates:[-9.086,38.447],expectedSha};
   });
+  else await step('recover-original-photo-batch-identity',async()=>{const q=await queue();await q.waitFor({state:'visible'});
+   const item=q.locator('.ant-collapse-item').filter({hasText:'Rockdev E2E offline photo boulder'});
+   newName=(await item.locator('.ant-collapse-header .ant-typography').first().innerText()).trim();
+   await item.locator('.ant-collapse-header').click();const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
+   photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);return {photoBatchId,newName};});
   await step('restart-retains-new-boulder-and-protected-photo',async()=>{
    await a.context.close();a=await launchA(true);await a.page.goto(location,{waitUntil:'domcontentloaded'});await unlock();
-   const q=await queue();const item=q.locator('.ant-collapse-item').filter({has:q.getByText(newName,{exact:true})});
+   const q=await queue();const item=q.locator('.ant-collapse-item').filter({hasText:newName});
    await item.locator('.ant-collapse-header').click();await item.getByText(photoBatchId,{exact:true}).waitFor();
    await item.getByRole('button',{name:'Open device photo',exact:true}).click();
    await item.getByRole('img',{name:'Device photo '+options.photo.split('/').at(-1),exact:true}).evaluate(async e=>{
@@ -162,13 +175,21 @@ try{
    return {photoBatchId,nativeOfflineNavigation:true,protectedPhotoRetained:true};
   });
   await step('reconnect-uploads-original-object-and-dependent-place',async()=>{
-   await a.context.setOffline(false);const receipt=await waitReceipt(r=>r.batchId===photoBatchId&&r.results.length===2&&r.results.every(x=>x.status==='APPLIED'));
+   await a.context.setOffline(false);
+   if(options['resume-photo']){const response=await a.page.evaluate(async id=>{const r=await fetch('/api/v9/rockdev/offline/batches/'+id,{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Original photo batch status unavailable');return r.json();},photoBatchId);
+    assert.equal(response.schemaVersion,9);receipts.push({batchId:response.batchId,stage:response.stage,replayed:response.replayed,results:response.results.map(r=>({operationId:r.operationId,status:r.status,recordId:r.recordId,localPlaceId:r.localPlaceId,localPhotoId:r.localPhotoId,blobSha256:r.blobSha256}))});}
+   const receipt=await waitReceipt(r=>r.batchId===photoBatchId&&r.results.length===2&&r.results.every(x=>x.status==='APPLIED'));
    const place=receipt.results.find(r=>r.localPlaceId),photo=receipt.results.find(r=>r.localPhotoId);
    assert.ok(place?.recordId&&photo?.recordId);assert.equal(photo.blobSha256,expectedSha);
    outsidePlaceId=place.recordId;outsidePhotoId=photo.recordId;
    const media=await a.page.evaluate(async id=>{const r=await fetch(`/api/v6/rockdev/places/${id}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
     {credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Saved photo media unavailable');return r.json();},outsidePlaceId);
-   const saved=media.boulders.flatMap(v=>v.photos).find(v=>v.id===outsidePhotoId);assert.equal(saved?.blobSha256,expectedSha);
+   const saved=media.boulders.flatMap(v=>v.photos).find(v=>v.id===outsidePhotoId);assert.ok(saved,'Applied photo is missing from the existing media read contract');
+   const integrity=await a.page.evaluate(async id=>{const auth=await fetch('/api/v1/rockdev/photos/'+id+'/read-authorization',{credentials:'same-origin',cache:'no-store'});
+    if(!auth.ok)throw Error('Protected photo authorization unavailable');const capability=await auth.json();
+    const image=await fetch(capability.url,{cache:'no-store'});if(!image.ok)throw Error('Protected original unavailable');
+    const sha=await crypto.subtle.digest('SHA-256',await image.arrayBuffer());return {declaredSha:capability.sha256,receivedSha:[...new Uint8Array(sha)].map(b=>b.toString(16).padStart(2,'0')).join('')};},outsidePhotoId);
+   assert.equal(integrity.declaredSha,expectedSha);assert.equal(integrity.receivedSha,expectedSha);
    await a.page.goto(`${origin}/?view=map&place=${outsidePlaceId}&tab=media`,{waitUntil:'domcontentloaded'});
    const photoImage=a.page.locator('.photo-card img.boulder-photo').first();await photoImage.waitFor({timeout:45000});
    await photoImage.evaluate(async e=>{await e.decode();if(e.naturalWidth!==1200)throw Error('Public protected photo pixels are missing');});

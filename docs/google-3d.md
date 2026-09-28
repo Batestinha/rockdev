@@ -72,8 +72,10 @@ Complete these operator checks before supplying the optional build inputs:
    check Google metrics for load count and the correct SKU. Confirm repeated
    2D/3D and Work/Admin switches reuse the same instance.
 
-Google authentication, initialization, network and quota failures, including a
-20-second active initialization timeout, return to 2D with an explanation.
+Google authentication, initialization, network and quota failures, return to 2D with an explanation. Active script loading and admission have a
+20-second timeout; the first scene gets a separate 30-second timeout after the
+map is attached. A normal streamed scene must not lose its rendering time to
+script loading.
 There is no automatic retry loop. After correcting a failure, reload the page
 and explicitly choose 3D again. Missing photogrammetry coverage remains Google's
 native rendering; it does not enable MapLibre terrain or estimated extrusions.
