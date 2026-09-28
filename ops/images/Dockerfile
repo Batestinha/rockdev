@@ -154,8 +154,6 @@ USER 0
 WORKDIR /app
 ENV NODE_ENV=production
 RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
-    && rm -rf /opt/rockdev-models \
-    && /opt/geospatial/bin/python -m pip uninstall -y torchvision transformers safetensors huggingface-hub tokenizers \
     && mkdir -p /workspace/scripts
 COPY ops/geospatial/pmtiles-python.requirements.txt /tmp/pmtiles-python.requirements.txt
 RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/pmtiles-python.requirements.txt \
@@ -180,6 +178,8 @@ ENV NODE_ENV=production HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARAL
 # Reviewed geospatial bases may themselves be an earlier worker image. Retain
 # the toolchain, but remove inherited application/source execution paths.
 RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
+    && rm -rf /opt/rockdev-models \
+    && /opt/geospatial/bin/python -m pip uninstall -y torchvision transformers safetensors huggingface-hub tokenizers \
     && mkdir -p /workspace/scripts
 COPY ops/images/discovery-ml.requirements.txt /tmp/discovery-ml.requirements.txt
 RUN /opt/geospatial/bin/python -m pip install --no-cache-dir --disable-pip-version-check -r /tmp/discovery-ml.requirements.txt
@@ -190,7 +190,7 @@ RUN /opt/geospatial/bin/python /tmp/fetch-discovery-models.py --manifest /tmp/di
     && rm /tmp/fetch-discovery-models.py /tmp/discovery-models.json /tmp/discovery-ml.requirements.txt
 COPY --chmod=0555 scripts/discover-terrain.py scripts/prepare-national-detector-cell.py /workspace/scripts/
 COPY --chmod=0555 scripts/discovery-ml.py scripts/discovery_ml.py scripts/discovery_policy_mask.py scripts/discovery_rgb.py scripts/discovery_crs.py scripts/prepare-discovery-scenes.py scripts/inspect-discovery-source.py scripts/publish-discovery-map.py /workspace/scripts/
-RUN /opt/geospatial/bin/python -c 'import torch, rasterio, scipy, shapely, pmtiles.writer, mercantile; assert not torch.cuda.is_available()'
+RUN /opt/geospatial/bin/python -c 'import importlib.util, pathlib, torch, rasterio, scipy, shapely, pmtiles.writer, mercantile; assert not torch.cuda.is_available(); assert not list(pathlib.Path("/opt/rockdev-models").iterdir()); assert all(importlib.util.find_spec(m) is None for m in ("torchvision", "transformers", "safetensors", "huggingface_hub", "tokenizers"))'
 RUN for script in discover-terrain.py prepare-national-detector-cell.py prepare-discovery-scenes.py inspect-discovery-source.py publish-discovery-map.py discovery-ml.py; do \
       /opt/geospatial/bin/python "/workspace/scripts/$script" --help > /dev/null || exit 1; \
     done
