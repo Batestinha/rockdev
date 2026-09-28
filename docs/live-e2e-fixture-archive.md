@@ -10,6 +10,15 @@ directory. It completes the public Platform login and stage transition to
 `BUSTED`, then refreshes and confirms the stage and standalone placement.
 Confirm its active problem count is zero and record its current revision.
 
+For a fixture with several test problems, pass `--archive-problems true` and
+`--name` with its exact labeled name to
+archive each active problem through the public app before the stage transition.
+The browser checks the exact labeled Boulder, records each lifecycle
+receipt, and stops after at most 50 problems. Complete the field journeys before
+using this cleanup option. Its ordinary Busted transition removes automatic
+group membership; the browser verifies the resulting standalone placement
+before the signed operator runs.
+
 Migration `219_live_e2e_fixture_archive_receipts.sql` adds an immutable Rockdev
 archive receipt. Deploy it only through the signed source-bound operator image.
 The image-only command `scripts/archive-live-e2e-fixture.ts` accepts `plan` and
@@ -33,6 +42,13 @@ session, refresh, and confirm its media and drawing receipts remain available
 through the archived view. Only then retire the machine test cohort through
 Platform's unattended E2E host runner. If any precondition fails, keep the
 fixture active for diagnosis; do not use direct SQL to bypass the procedure.
+
+Use `scripts/live-e2e-fixture-stage.mjs --verify-archived true --name LABEL`
+with the same exact place, contributor, credentials and new evidence directory
+for that readback. It checks the retained standalone stage through place details,
+selects Archived in Browse, opens the exact row's media, and decodes its protected
+preview. The detail contract retains the Busted stage; Browse reports the separate
+archive state. This verification mode does not transition or restore the fixture.
 
 ## Field photo captures without problems
 

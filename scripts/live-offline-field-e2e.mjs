@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','imagery','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
@@ -20,6 +20,7 @@ if(options['candidate-ui'])assert.ok(options['candidate-ui'].startsWith('/')&&op
 if(options['lose-commit-ack'])assert.ok(options['candidate-ui'],'Lost acknowledgement injection requires the explicit candidate proxy');
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');
+assert.ok(!options.imagery||options.imagery==='true');
 for(const name of ['resume-area','retry-area']){assert.ok(!options[name]||options[name]==='true');if(options[name])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);}
 assert.ok(!(options['resume-area']&&options['retry-area']));assert.ok(!(options['retry-area']&&options['resume-draft']));process.umask(0o077);
 for(const name of ['lose-commit-ack','duplicate-tabs','resume-draft'])assert.ok(!options[name]||options[name]==='true');
@@ -66,6 +67,7 @@ function rememberReceipt(body){if(body?.schemaVersion!==9||typeof body.batchId!=
 }
 const recordPage=(target=page)=>{
  target.on('pageerror',error=>errors.push({name:error.name}));
+ target.on('crash',()=>errors.push({name:'BrowserPageCrash'}));
  target.on('response',async response=>{const u=new URL(response.url());if(u.origin!==origin||!u.pathname.startsWith('/api/'))return;
   requests.push({method:response.request().method(),path:u.pathname,status:response.status()});
   if(u.pathname==='/api/v9/rockdev/offline/batches'&&response.ok()){
@@ -94,6 +96,31 @@ async function renderedOfflineMap(){
  }
  throw Error('Cold offline map did not render saved map pixels');
 }
+async function savedOrthophotosPaint(){
+ const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
+ const restorePanel=!!options.mobile&&await hidePanel.isVisible();
+ if(restorePanel)await hidePanel.click();
+ const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor();
+ if(!await summary.evaluate(e=>e.parentElement.open))await summary.click();
+ const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Raster maps$/u});await rasters.waitFor();
+ if(!await rasters.evaluate(e=>e.parentElement.open))await rasters.click();
+ const control=page.getByRole('switch',{name:'Show DGT orthophotos',exact:true});await control.waitFor();assert.equal(await control.isEnabled(),true);
+ if(await control.getAttribute('aria-checked')==='true')await control.click();await summary.click();await page.waitForTimeout(1000);
+ const canvas=page.locator('.maplibregl-canvas').first(),before=await canvas.screenshot();
+ await writeFile(join(options.output,'offline-vector-baseline.png'),before,{mode:0o600});
+ const baseline=await sharp(before).removeAlpha().raw().toBuffer({resolveWithObject:true});
+ await summary.click();await control.click();assert.equal(await control.getAttribute('aria-checked'),'true');await summary.click();
+ for(let attempt=0;attempt<30;attempt++){
+  const bytes=await canvas.screenshot(),painted=await sharp(bytes).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  assert.deepEqual(painted.info,baseline.info);let changed=0;
+  for(let i=0;i<painted.data.length;i+=3)if(Math.abs(painted.data[i]-baseline.data[i])+Math.abs(painted.data[i+1]-baseline.data[i+1])+Math.abs(painted.data[i+2]-baseline.data[i+2])>48)changed++;
+  if(changed>10000){await writeFile(join(options.output,'offline-orthophotos-pixels.png'),bytes,{mode:0o600});
+   if(restorePanel)await page.getByRole('button',{name:'Show side panel',exact:true}).click();
+   return {networkDisabled:true,changedPixels:changed,savedImageryEnabled:true,...(restorePanel?{mobilePanelRestored:true}:{})};}
+  await page.waitForTimeout(1000);
+ }
+ throw Error('Saved orthophotos did not paint with the network disabled');
+}
 try{
  await step('public-login',async()=>{
   if(resumed){await page.goto(location,{waitUntil:'domcontentloaded'});
@@ -109,7 +136,11 @@ try{
   await page.locator('#topomare-mfa-select-form').waitFor({timeout:30000});await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();await page.locator('#topomare-mfa-code').waitFor();
   await page.waitForTimeout(30300-Date.now()%30000);await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
   await page.waitForURL(url=>url.origin===origin,{waitUntil:'domcontentloaded',timeout:45000});await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
-  await page.goto(location,{waitUntil:'domcontentloaded'});return {liveSession:true};
+  const returned=new URL(page.url()),camera=returned.searchParams.get('map')?.split(',').map(Number);
+  const returnedToPlace=returned.searchParams.get('place')===options.place&&camera?.length===4&&
+   Math.abs(camera[0]+9.087)<.00001&&Math.abs(camera[1]-38.443)<.00001&&Math.abs(camera[2]-17)<.00001;
+  if(!returnedToPlace)await page.goto(location,{waitUntil:'domcontentloaded'});
+  return {liveSession:true,loginReturnRetained:returnedToPlace};
  });
  await step('enroll-persistent-workspace',async()=>{
   // Resume through the product's update flow without clearing its durable drafts.
@@ -163,7 +194,9 @@ try{
   const area=page.locator('.ant-card').filter({has:page.getByText('Save this area',{exact:true})}).last();
   const refreshCount=requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length;
   if(options['import-pack']){
-   await area.locator('input[type="file"]').setInputFiles(options['import-pack']);await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});
+   await area.locator('input[type="file"]').setInputFiles(options['import-pack']);
+   await Promise.race([area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000}),
+    area.locator('.ant-alert-error').waitFor({timeout:180000}).then(async()=>{throw Error('Map import rejected: '+(await area.locator('.ant-alert-error').innerText()).slice(0,200));})]);
    await area.getByRole('button',{name:'Save or resume protected photos for this area',exact:true}).click();
    await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
    assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
@@ -187,6 +220,7 @@ try{
   return {packId:pack.packId,bounds:pack.bounds,...(previousTerminalPack?{previousTerminalPack}: {})};
  });
  await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
+ if(options.imagery)await step('saved-orthophotos-paint-offline',savedOrthophotosPaint);
  await step('draw-numbered-problem-offline',async()=>{
   await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByRole('button',{name:'Draw a problem on device',exact:true}).first().click();
   const surface=page.getByRole('application',{name:'Photo markup drawing surface'});

@@ -11,7 +11,7 @@ const args=process.argv.slice(2),options={};
 if(args.length%2)throw Error('Every option requires a value');
 for(let i=0;i<args.length;i+=2){
   const key=args[i].replace(/^--/u,'');
-  if(!['browser','credentials','output','place','role','verify-only'].includes(key)||options[key])throw Error('Unknown or duplicate option');
+  if(!['browser','credentials','output','place','name','role','verify-only','verify-archived','archive-problems'].includes(key)||options[key])throw Error('Unknown or duplicate option');
   options[key]=args[i+1];
 }
 if(!['chromium','firefox'].includes(options.browser)||!['contributor_a','contributor_b'].includes(options.role)||
@@ -19,6 +19,12 @@ if(!['chromium','firefox'].includes(options.browser)||!['contributor_a','contrib
   !/^[0-9a-f-]{36}$/u.test(options.place??''))
   throw Error('Usage: live-e2e-fixture-stage.mjs --browser chromium|firefox --credentials PRIVATE_DIR --output NEW_PRIVATE_DIR --place UUID --role contributor_a|contributor_b');
 if(options['verify-only']&&options['verify-only']!=='true')throw Error('verify-only must be true');
+if(options['verify-archived']&&options['verify-archived']!=='true')throw Error('verify-archived must be true');
+if(options['archive-problems']&&options['archive-problems']!=='true')throw Error('archive-problems must be true');
+if(['archive-problems','verify-only','verify-archived'].filter(key=>options[key]).length>1)throw Error('Choose archive preparation or verification');
+if(options.name&&!/^Rockdev E2E [\p{L}\p{N} ._:-]{1,180}$/u.test(options.name))throw Error('Exact labeled fixture name is required');
+if(options['archive-problems']&&!options.name)throw Error('Problem archive preparation requires --name with the exact fixture label');
+if(options['verify-archived']&&!options.name)throw Error('Archived verification requires the exact fixture label');
 process.umask(0o077);
 if(await stat(options.output).then(()=>true,()=>false))throw Error('Evidence directory must be new');
 await mkdir(options.output,{mode:0o700});
@@ -72,13 +78,92 @@ try{
   await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
   await page.waitForURL(url=>url.origin===origin,{timeout:45000});
   await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});authenticated=true;
+  if(options['verify-archived']){
+    await step('archived-fixture-readback',async()=>{
+      const place=await page.evaluate(async id=>{const r=await fetch('/api/v5/rockdev/places/'+id,{credentials:'same-origin',cache:'no-store'});return r.ok?(await r.json()).place:null;},options.place);
+      // The existing detail contract keeps the standalone stage; Browse carries
+      // the separate archive state. Verify each through its owning read contract.
+      if(place?.placeId!==options.place||place.name!==options.name||place.kind!=='BOULDER'||place.lifecycle!=='BUSTED'||place.parentPlaceId!==null)
+        throw Error('Archived fixture identity or standalone stage did not persist');
+      return {placeId:place.placeId,name:place.name,lifecycle:place.lifecycle,aggregateRevision:place.aggregateRevision};
+    });
+    await step('archived-browse-row',async()=>{
+      await page.getByRole('tab',{name:'Browse',exact:true}).click();
+      const browse=page.getByRole('main',{name:'Browse places, photos, problems and candidates'});
+      await browse.waitFor();
+      await browse.getByRole('combobox',{name:'Browse archive'}).locator('xpath=ancestor::*[contains(@class,"ant-select-selector")]').click();
+      await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:/^Archived$/u}).click();
+      const name=browse.getByRole('button',{name:options.name,exact:true});
+      await name.waitFor({timeout:30000});
+      const row=name.locator('..');
+      await row.getByText('Archived',{exact:true}).waitFor();
+      await row.getByRole('button',{name:'Media and editing',exact:true}).click();
+      return {exactArchivedRowVisible:true};
+    });
+    await step('archived-protected-media',async()=>{
+      await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:30000});
+      const value=await page.evaluate(async id=>{
+        const r=await fetch('/api/v6/rockdev/places/'+id+'/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=true',{credentials:'same-origin',cache:'no-store'});
+        if(!r.ok)return null;const body=await r.json();
+        if(body.boulders.some(b=>b.id!==id))return null;
+        const photos=body.boulders.flatMap(b=>b.photos??[]);
+        return {photos:photos.map(p=>({photoId:p.id,revisionId:p.currentPreviewRevisionId??null})),
+          archivedProblems:photos.flatMap(p=>p.drawing?.problems??[]).filter(p=>p.archiveState==='ARCHIVED').length,
+          activeProblems:photos.flatMap(p=>p.drawing?.problems??[]).filter(p=>p.archiveState==='ACTIVE').length};
+      },options.place);
+      if(value?.photos.length!==1||value.activeProblems!==0)throw Error('Archived protected media was not retained');
+      const preview=page.locator('.photo-card img.boulder-photo').first();await preview.waitFor({timeout:30000});
+      await preview.evaluate(async e=>{await e.decode();if(!e.naturalWidth||!e.naturalHeight)throw Error('Protected preview has no pixels');});
+      return {...value,protectedPreviewDecoded:true};
+    });
+  }else{
   await step('open-e2e-boulder',async()=>{
     await page.goto(`${origin}/?view=map&place=${options.place}&tab=overview`,{waitUntil:'domcontentloaded'});
     await page.getByRole('tab',{name:'Overview'}).waitFor({timeout:30000});
     await page.getByRole('button',{name:'Change stage'}).waitFor({timeout:30000});
-    return {placeId:options.place};
+    const value=await page.evaluate(async id=>{const r=await fetch('/api/v5/rockdev/places/'+id,{credentials:'same-origin',cache:'no-store'});return r.ok?(await r.json()).place:null;},options.place);
+    if(value?.placeId!==options.place||value.kind!=='BOULDER'||!/^Rockdev E2E /u.test(value.name)||
+      (options.name&&value.name!==options.name))
+      throw Error('Exact labeled E2E Boulder identity is required');
+    return {placeId:options.place,initialParentPlaceId:value.parentPlaceId};
+  });
+  if(options['archive-problems'])await step('archive-cohort-problems',async()=>{
+    const archived=[];
+    for(let attempt=0;attempt<50;attempt++){
+      const mediaResponse=page.waitForResponse(r=>r.request().method()==='GET'&&
+        new URL(r.url()).pathname===`/api/v6/rockdev/places/${options.place}/media`,{timeout:30000});
+      await page.goto(`${origin}/?view=map&place=${options.place}&tab=media`,{waitUntil:'domcontentloaded'});
+      if(!(await mediaResponse).ok())throw Error('Fixture media did not load in the public app');
+      await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
+      const target=await page.evaluate(async id=>{
+        const r=await fetch('/api/v6/rockdev/places/'+id+'/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false',{credentials:'same-origin',cache:'no-store'});
+        if(!r.ok)return {error:'media-unavailable'};const body=await r.json();
+        if(body.boulders.some(b=>b.id!==id))return {error:'unexpected-boulder'};
+        const photos=body.boulders.flatMap(b=>b.photos??[]);
+        for(const [photoIndex,photo] of photos.entries()){
+          const problems=(photo.drawing?.problems??[]).toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}));
+          const problemIndex=problems.findIndex(p=>p.archiveState==='ACTIVE');
+          if(problemIndex>=0)return {photoIndex,problemIndex,problemId:problems[problemIndex].id};
+        }
+        return {complete:true};
+      },options.place);
+      if(target.error)throw Error('Exact fixture media could not be inspected');
+      if(target.complete)return {archivedProblems:archived,activeProblems:0};
+      const action=page.locator('.photo-card').nth(target.photoIndex).locator('.topo-problem-details').nth(target.problemIndex).getByRole('button',{name:'Archive problem',exact:true});
+      await action.waitFor({timeout:30000});await action.click();
+      const dialog=page.getByRole('dialog',{name:'Archive problem',exact:true});
+      await dialog.locator('textarea').fill('ROCKDEV E2E TEST RECORD. Field cohort qualification completed; retain media and drawing evidence.');
+      const responsePromise=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===`/api/v6/rockdev/topo-problems/${target.problemId}/archive`,{timeout:30000});
+      await dialog.locator('.ant-modal-footer').getByRole('button',{name:'Archive',exact:true}).click();
+      const response=await responsePromise;if(response.status()!==200)throw Error('Fixture problem archive was rejected ('+response.status()+')');
+      const receipt=await response.json();if(receipt.targetId!==target.problemId||receipt.archiveState!=='ARCHIVED')throw Error('Unexpected fixture archive receipt');
+      archived.push({problemId:target.problemId,lifecycleRevision:receipt.lifecycleRevision});
+    }
+    throw Error('Fixture problem count exceeds its bounded cleanup limit');
   });
   if(!options['verify-only'])await step('transition-to-busted',async()=>{
+    await page.goto(`${origin}/?view=map&place=${options.place}&tab=overview`,{waitUntil:'domcontentloaded'});
+    await page.getByRole('tab',{name:'Overview'}).waitFor({timeout:30000});
     await page.getByRole('button',{name:'Change stage'}).click();
     const dialog=page.getByRole('dialog',{name:/^Change stage/u});
     await dialog.getByText('New stage',{exact:true}).waitFor({timeout:15000});
@@ -107,6 +192,7 @@ try{
     return {placeId:options.place,name:detail.body.place.name,aggregateRevision:detail.body.place.aggregateRevision,
       lifecycle:detail.body.place.lifecycle,parentPlaceId:detail.body.place.parentPlaceId};
   });
+  }
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',
   message:String(error?.message??error).slice(0,500),url:clean(page.url()),
   options:await page.locator('[role="option"]').evaluateAll(items=>items.map(item=>({text:item.textContent?.trim().slice(0,60),
