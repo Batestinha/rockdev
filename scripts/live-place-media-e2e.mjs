@@ -328,7 +328,7 @@ try{
   });
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',message:String(error?.message??error).slice(0,300),url:sanitize(page.url()),
   alerts:await page.locator('[role="alert"],.ant-alert-message').allTextContents().then(x=>x.map(s=>s.slice(0,150)),()=>[])});
-  await page.screenshot({path:join(options.output,'fatal.png'),mask:page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')}).catch(()=>undefined);
+  await page.screenshot({path:join(options.output,'fatal.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);
 }finally{const expectedTransients=requests.filter(r=>r.method==='POST'&&r.status===409&&r.errorCode==='drawing_unavailable'&&
   r.url.includes('/editor-launches')&&requests.some(next=>next.method==='POST'&&next.url===r.url&&next.status===201));
   const report={variant:`${options.browser}-${options.role}`,authenticated,events,fixtures,requests,browserErrors,consoleDiagnostics,
