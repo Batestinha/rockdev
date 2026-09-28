@@ -51,7 +51,8 @@ export class NationalMapPackWorker {
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
-    await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)",[id,event,JSON.stringify(detail)]);
+    await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)"+
+      (event==="DELIVERY_READY"?" ON CONFLICT (pack_id) WHERE event='DELIVERY_READY' DO NOTHING":""),[id,event,JSON.stringify(detail)]);
   }
   private async remove(client:PoolClient,id:string,path:string):Promise<void> {
     if(!NATIONAL_PACK_FILE.test(basename(path))||dirname(path)!==this.config.dataRoot)throw new Error("Map cleanup path is not scoped");
@@ -79,6 +80,21 @@ export class NationalMapPackWorker {
       if(p.state==='READY')await client.query("UPDATE rockdev.national_map_pack_work SET state='EXPIRED' WHERE pack_id=$1",[p.pack_id]);
       await this.event(client,p.pack_id,"EXPIRED");return true;
     }
+    const delivery=await client.query<{pack_id:string;file_name:string;sha256:string;byte_size:string}>(`
+      SELECT p.pack_id,p.file_name,p.sha256,p.byte_size FROM rockdev.national_map_pack_publications p
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id
+      JOIN rockdev.national_map_pack_requests r ON r.id=p.pack_id
+      WHERE w.state='READY' AND p.expires_at>clock_timestamp()
+        AND r.plan->>'schemaVersion' IN ('5','6','7')
+        AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e
+          WHERE e.pack_id=p.pack_id AND e.event='DELIVERY_READY')
+      ORDER BY p.recorded_at,p.pack_id LIMIT 1`);
+    if(delivery.rows[0]){
+      const p=delivery.rows[0];
+      await prepareVerifiedMapPackDelivery(join(this.config.dataRoot,p.file_name),{sha256:p.sha256,byteSize:Number(p.byte_size)});
+      await this.event(client,p.pack_id,"DELIVERY_READY",{sha256:p.sha256,byteSize:Number(p.byte_size),mode:"0640"});
+      return true;
+    }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
       WHERE r.plan->>'schemaVersion' IN ('5','6','7') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
@@ -96,6 +112,7 @@ export class NationalMapPackWorker {
         await prepareVerifiedMapPackDelivery(await exists(final)?final:staged,{sha256:p.sha256,byteSize:Number(p.byte_size)});
         if(!await exists(final))await rename(staged,final);
         await this.cleanup(client,row.id);
+        await this.event(client,row.id,"DELIVERY_READY",{sha256:p.sha256,byteSize:Number(p.byte_size),mode:"0640"});
         await client.query("UPDATE rockdev.national_map_pack_work SET state='READY' WHERE pack_id=$1",[row.id]);
         await this.event(client,row.id,"READY");return true;
       }

@@ -725,6 +725,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     if (sql.includes('national_map_pack_work')) {
       assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7'\)/u);
       assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7'\)/u);
+      assert.match(sql, /w\.state='READY'.*p\.expires_at>clock_timestamp\(\)/u);
+      assert.match(sql, /e\.event='DELIVERY_READY'/u);
       assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);
     }
     return { rows: [{ pending: false }] };
