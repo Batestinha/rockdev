@@ -10,6 +10,14 @@ function valueText(value:unknown):string{
   if(value===null)return "Cleared";
   if(typeof value==="string"||typeof value==="number"||typeof value==="boolean")return String(value);
   if(value&&typeof value==="object"&&"key" in value&&typeof value.key==="string")return value.key.replaceAll("_"," ").toLowerCase();
+  if(value&&typeof value==="object"){
+    const draft=value as {location?:{coordinates?:unknown};lifecycle?:unknown;archiveState?:unknown;positionSource?:unknown};
+    const coordinates=draft.location?.coordinates;
+    if(Array.isArray(coordinates)&&coordinates.length===2&&coordinates.every(number=>typeof number==="number"&&Number.isFinite(number)))
+      return `${coordinates[1].toFixed(6)}, ${coordinates[0].toFixed(6)}${typeof draft.positionSource==="string"?` (${draft.positionSource.toLowerCase()})`:""}`;
+    if(typeof draft.lifecycle==="string")return draft.lifecycle.replaceAll("_"," ").toLowerCase();
+    if(typeof draft.archiveState==="string")return draft.archiveState==="ARCHIVED"?"Archived":"Active";
+  }
   return "Structured draft value";
 }
 function recovery(status:string):string{
@@ -54,13 +62,15 @@ export function RockdevOfflineQueue() {
               type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??"Review this draft"}`}
               description={<><div>Current: {valueText(result.currentValue)}</div>
                 <div>Device draft: {valueText(result.draftValue)}</div><div>{recovery(result.status)}</div>
-                {result.status==="STALE"&&result.fieldRevision&&
-                  ((entry.batch.schemaVersion===8&&"mutationId" in result)||
-                    (entry.batch.schemaVersion===9&&"operationId" in result))?
-                  <Popconfirm title="Retry this saved value over the current field?"
-                    description="Rockdev will refresh the field revision and check your current grants again. The earlier receipt is retained."
-                    onConfirm={async()=>{try{await offline.retryStaleField(entry.batch.batchId,
-                      "mutationId" in result?result.mutationId:result.operationId);setError(undefined);}
+                {result.status==="STALE"&&
+                  (result.fieldRevision&&((entry.batch.schemaVersion===8&&"mutationId" in result)||
+                    (entry.batch.schemaVersion===9&&"operationId" in result))||
+                    entry.batch.schemaVersion===9&&"operationId" in result&&entry.batch.operations.some(operation=>
+                      operation.operationId===result.operationId&&["BOULDER_POSITION","PLACE_TRANSITION","ARCHIVE_STATE"].includes(operation.kind)))?
+                  <Popconfirm title="Apply this saved change over the current value?"
+                    description="Rockdev will refresh the compared revision and check your current grants again. The earlier draft and receipt are retained."
+                    onConfirm={async()=>{try{if("mutationId" in result)await offline.retryStaleField(entry.batch.batchId,result.mutationId);
+                      else await offline.retryStaleOperation(entry.batch.batchId,result.operationId);setError(undefined);}
                       catch(caught){setError(caught instanceof Error?caught.message:"Could not recover field draft");}}}>
                     <Button size="small" disabled={!offline.online||!offline.unlocked}>Retry my saved value</Button>
                   </Popconfirm>:null}</>}/>):null}

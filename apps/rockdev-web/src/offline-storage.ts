@@ -84,7 +84,9 @@ const StoredBatchV9Schema=RockdevOfflineSyncBatchV9Schema.innerType().extend({
   objects:z.array(RockdevOfflineObjectManifestV1Schema.refine(object=>object.kind==="PHOTO","Only declared photos belong in the v9 journal")).max(100),
   sequence:z.number().int().positive().safe(),
   recoveryOf:z.object({batchId:UuidSchema,operationId:UuidSchema,
-    fieldRevision:z.number().int().positive().safe()}).strict().optional(),
+    fieldRevision:z.number().int().positive().safe().optional(),revisionKey:z.string().min(1).max(100).optional()})
+    .strict().refine(value=>(value.fieldRevision!==undefined)!==(value.revisionKey!==undefined),
+      "A recovery must identify exactly one compared revision").optional(),
 }).strict().superRefine((stored,context)=>{
   const {accountId:_account,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
   const checked=RockdevOfflineSyncBatchV9Schema.safeParse(batch);

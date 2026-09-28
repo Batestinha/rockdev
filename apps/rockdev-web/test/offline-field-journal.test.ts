@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {RockdevPlaceV5Schema,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
-import {offlinePlaceDrafts,validateOfflineCapture} from "../src/offline-field-journal.js";
+import {offlinePlaceDrafts,validateOfflineCapture,recoverOfflineStructuralDraft} from "../src/offline-field-journal.js";
 import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "../src/offline-storage.js";
 
 const actor="00000000-0000-4000-8000-000000000001",placeId="00000000-0000-4000-8000-000000000002";
@@ -23,6 +23,28 @@ const entry:RockdevOfflineQueueEntry={batch:{schemaVersion:9,contract:"topomare.
   submissionState:"NEVER_ATTEMPTED",attempts:0,earlierAttemptsUnknown:false};
 
 describe("account field journal previews",()=>{
+  it("recovers the compared position or stage with a new baseline and refuses a later concurrent change",()=>{
+    const latest={...place,aggregateRevision:4,geometryRevision:3};
+    const workspace={schemaVersion:12,placeHierarchy:{places:[latest]},fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
+    for(const original of operations.slice(1)){
+      const receipt={operationId:original.operationId,status:"STALE" as const,aggregateRevision:4,geometryRevision:3};
+      const recovered=recoverOfflineStructuralDraft(original,receipt,workspace);
+      expect(recovered.operation).toMatchObject({expectedAggregateRevision:4});
+      if(original.kind==="BOULDER_POSITION")expect(recovered.operation).toMatchObject({expectedGeometryRevision:3,location:original.location});
+      expect(()=>recoverOfflineStructuralDraft(original,{...receipt,aggregateRevision:5},workspace)).toThrow("changed again");
+      expect(original).toMatchObject({expectedAggregateRevision:3});
+    }
+  });
+  it("retains the archive intention and refuses a lifecycle changed after the comparison",()=>{
+    const original:RockdevOfflineOperationV9={kind:"ARCHIVE_STATE",operationId:actor,observedAt:time,
+      targetKind:"PROBLEM",targetId:placeId,expectedLifecycleRevision:2,archiveState:"ARCHIVED",reason:"Field evidence"};
+    const workspace={schemaVersion:12,placeHierarchy:{places:[]},fieldProblems:[{problemId:placeId,lifecycleRevision:4}],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
+    const receipt={operationId:actor,status:"STALE" as const,lifecycleRevision:4};
+    expect(recoverOfflineStructuralDraft(original,receipt,workspace)).toEqual({
+      operation:{...original,expectedLifecycleRevision:4},revisionKey:"archive:PROBLEM:4"});
+    expect(()=>recoverOfflineStructuralDraft(original,{...receipt,lifecycleRevision:5},workspace)).toThrow("changed again");
+    expect(()=>recoverOfflineStructuralDraft(original,{...receipt,status:"REJECTED"},workspace)).toThrow("stale result");
+  });
   it("shows pending v9 work in map and Browse while retaining the saved server baseline",()=>{
     const drafts=offlinePlaceDrafts([entry],actor);
     expect(drafts.apply(place)).toMatchObject({name:"Field name",lifecycle:"BUSTED",

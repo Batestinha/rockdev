@@ -84,18 +84,34 @@ export class RockdevOfflineSyncV9Service{
   }
 
   private async register(actorUserId:string,batch:RockdevOfflineSyncBatchV9,digest:string):Promise<{acceptedAt:string;existed:boolean}>{
-    const inserted=await this.pool.query<{accepted_at:Date}>(`
-      INSERT INTO rockdev.offline_sync_batches_v9
-        (batch_id,actor_user_id,device_id,request_sha256,payload,created_at)
-      VALUES($1,$2,$3,$4,$5::jsonb,$6::timestamptz)
-      ON CONFLICT (batch_id) DO NOTHING RETURNING accepted_at`,
-    [batch.batchId,actorUserId,batch.deviceId,digest,JSON.stringify(batch),batch.createdAt]);
-    const row=(await this.pool.query<BatchRow>(`
-      SELECT actor_user_id,request_sha256,accepted_at FROM rockdev.offline_sync_batches_v9
-      WHERE batch_id=$1`,[batch.batchId])).rows[0];
-    if(!row||row.actor_user_id!==actorUserId||row.request_sha256!==digest)
-      throw new RockdevOfflineSyncV9Error("idempotency_conflict","Batch ID was already used for different work");
-    return {acceptedAt:new Date(row.accepted_at).toISOString(),existed:inserted.rowCount===0};
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const inserted=await client.query<{accepted_at:Date}>(`
+        INSERT INTO rockdev.offline_sync_batches_v9
+          (batch_id,actor_user_id,device_id,request_sha256,payload,created_at)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6::timestamptz)
+        ON CONFLICT (batch_id) DO NOTHING RETURNING accepted_at`,
+      [batch.batchId,actorUserId,batch.deviceId,digest,JSON.stringify(batch),batch.createdAt]);
+      const row=(await client.query<BatchRow>(`
+        SELECT actor_user_id,request_sha256,accepted_at FROM rockdev.offline_sync_batches_v9
+        WHERE batch_id=$1`,[batch.batchId])).rows[0];
+      if(!row||row.actor_user_id!==actorUserId||row.request_sha256!==digest)
+        throw new RockdevOfflineSyncV9Error("idempotency_conflict","Batch ID was already used for different work");
+      for(const operation of batch.operations){
+        await client.query(`INSERT INTO rockdev.offline_sync_operation_identities_v9(actor_user_id,operation_id,batch_id,request)
+          VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(actor_user_id,operation_id) DO NOTHING`,
+        [actorUserId,operation.operationId,batch.batchId,canonicalJson(operation)]);
+        const identity=(await client.query<{batch_id:string;request:unknown}>(`
+          SELECT batch_id,request FROM rockdev.offline_sync_operation_identities_v9 WHERE actor_user_id=$1 AND operation_id=$2`,
+        [actorUserId,operation.operationId])).rows[0];
+        if(!identity||identity.batch_id!==batch.batchId||canonicalJson(identity.request)!==canonicalJson(operation))
+          throw new RockdevOfflineSyncV9Error("idempotency_conflict","Operation ID already belongs to another original journal request");
+      }
+      await client.query("COMMIT");
+      return {acceptedAt:new Date(row.accepted_at).toISOString(),existed:inserted.rowCount===0};
+    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally{client.release();}
   }
 
   private async committed(actorUserId:string,batchId:string):Promise<RockdevOfflineSyncReceiptV9|undefined>{
@@ -255,6 +271,16 @@ export class RockdevOfflineSyncV9Service{
     }catch(error){
       if(error instanceof RockdevMediaGatewayError)return {operationId:operation.operationId,status:"DEFERRED",reason:error.code};
       if(error instanceof ZodError)return {operationId:operation.operationId,status:"REJECTED",reason:"invalid_field_value"};
+      if(error instanceof RockdevPhotoPolicyError&&error.code==="metadata_revision_conflict"&&operation.kind==="ARCHIVE_STATE"){
+        const current=(await client.query<{lifecycle_revision:string;archived:boolean}>(operation.targetKind==="PROBLEM"?
+          `SELECT lifecycle_revision::text,archived_at IS NOT NULL archived FROM rockdev.topo_lines WHERE id=$1`:
+          `SELECT lifecycle_revision::text,archived_at IS NOT NULL OR state='ARCHIVED' archived FROM rockdev.drawing_documents WHERE id=$1`,
+        [operation.targetId])).rows[0];
+        return {operationId:operation.operationId,status:"STALE",recordId:operation.targetId,reason:error.code,
+          ...(current?{lifecycleRevision:Number(current.lifecycle_revision),
+            currentValue:{archiveState:current.archived?"ARCHIVED":"ACTIVE",lifecycleRevision:Number(current.lifecycle_revision)}}:{}),
+          draftValue:operation};
+      }
       if(error instanceof RockdevPhotoPolicyError)return {operationId:operation.operationId,
         status:error.code==="permission_denied"?"REVOKED":error.code==="metadata_revision_conflict"?"STALE":
           ["field_locked","archive_conflict","editor_conflict","media_gateway_unavailable"].includes(error.code)?"DEFERRED":"REJECTED",
@@ -274,7 +300,8 @@ export class RockdevOfflineSyncV9Service{
         const current=status==="STALE"&&"placeId" in operation?
           await this.places.detail(actorUserId,operation.placeId):undefined;
         return {operationId:operation.operationId,status,reason:error.code,
-          ...(current?{currentValue:{aggregateRevision:current.place.aggregateRevision,
+          ...(current?{aggregateRevision:current.place.aggregateRevision,geometryRevision:current.place.geometryRevision,
+            currentValue:{aggregateRevision:current.place.aggregateRevision,
             geometryRevision:current.place.geometryRevision,lifecycle:current.place.lifecycle,
             ...(current.place.kind==="BOULDER"?{location:current.place.location,positionSource:current.place.positionSource}:{})},
             draftValue:operation}:{}),

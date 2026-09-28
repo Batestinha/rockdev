@@ -3,7 +3,8 @@ import {randomUUID} from "node:crypto";
 import {describe,expect,it,vi} from "vitest";
 import type {DatabasePool} from "../src/database.js";
 import type {AccessService} from "../src/access-service.js";
-import type {RockdevPlaceService} from "../src/rockdev/place-service.js";
+import {RockdevPlaceError,type RockdevPlaceService} from "../src/rockdev/place-service.js";
+import {RockdevPhotoPolicyError} from "../src/rockdev/photo-service.js";
 import {CollaborationError,CollaborationService} from "../src/rockdev/collaboration-service.js";
 import {RockdevOfflineSyncV9Service} from "../src/rockdev/offline-sync-v9-service.js";
 import {canonicalJson,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
@@ -16,6 +17,8 @@ function fixture(){
   const appliedFields=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
   const appliedPlaces=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
   const appliedArchives=new Map<string,{request_sha256:string;response_snapshot:unknown}>();
+  const identities=new Map<string,{batch_id:string;request:unknown}>();
+  const archiveBaselines=new Map<string,{lifecycle_revision:string;archived:boolean}>();
   let audits=0;
   let failReceiptInsert=false;
   const query=async(sql:string,parameters:unknown[]=[]):Promise<{rows:Record<string,unknown>[];rowCount:number}>=>{
@@ -27,6 +30,15 @@ function fixture(){
     }
     if(sql.includes("SELECT actor_user_id,request_sha256,accepted_at"))
       return {rows:batches.has(key)?[batches.get(key)!]:[],rowCount:batches.has(key)?1:0};
+    if(sql.includes("INSERT INTO rockdev.offline_sync_operation_identities_v9")){
+      const id=`${parameters[0]}:${parameters[1]}`;
+      if(identities.has(id))return {rows:[],rowCount:0};
+      identities.set(id,{batch_id:String(parameters[2]),request:JSON.parse(String(parameters[3]))});
+      return {rows:[],rowCount:1};
+    }
+    if(sql.includes("SELECT batch_id,request FROM rockdev.offline_sync_operation_identities_v9")){
+      const row=identities.get(`${parameters[0]}:${parameters[1]}`);return {rows:row?[row]:[],rowCount:row?1:0};
+    }
     if(sql.includes("JOIN rockdev.offline_sync_batches_v9")){
       const receipt=commits.get(key),batch=batches.get(key);
       return {rows:receipt&&batch?[{actor_user_id:batch.actor_user_id,receipt}]:[],rowCount:receipt?1:0};
@@ -38,6 +50,9 @@ function fixture(){
     if(sql.includes("FROM rockdev.collaboration_mutations")){
       const row=appliedFields.get(String(parameters[1]));
       return {rows:row?[row]:[],rowCount:row?1:0};
+    }
+    if(sql.includes("SELECT lifecycle_revision::text")){
+      const row=archiveBaselines.get(key);return {rows:row?[row]:[],rowCount:row?1:0};
     }
     if(sql.includes("FROM rockdev.boulder_place_actions")||sql.includes("FROM rockdev.topo_lifecycle_mutations")){
       const row=(sql.includes("topo_lifecycle_mutations")?appliedArchives:appliedPlaces).get(String(parameters[1]));
@@ -89,8 +104,9 @@ function fixture(){
     return result;
   });
   const createBoulder=vi.fn().mockResolvedValue({place:{placeId:randomUUID()}});
+  const detail=vi.fn();
   const service=new RockdevOfflineSyncV9Service(pool,{check} as unknown as AccessService,
-    {createBoulder,positionBoulder} as unknown as RockdevPlaceService,
+    {createBoulder,positionBoulder,detail} as unknown as RockdevPlaceService,
     {mutateOffline,offlineMutationDigest} as unknown as CollaborationService,
     {archiveProblem} as never);
   const actor=randomUUID(),recordId=randomUUID();
@@ -100,12 +116,51 @@ function fixture(){
   const batch=(operations:RockdevOfflineOperationV9[])=>({schemaVersion:9 as const,
     contract:"topomare.rockdev.offline-sync.v9" as const,batchId:randomUUID(),deviceId:randomUUID(),
     createdAt:new Date().toISOString(),operations});
-  return {service,actor,field,batch,mutateOffline,createBoulder,positionBoulder,archiveProblem,check,
+  return {service,actor,field,batch,mutateOffline,createBoulder,positionBoulder,archiveProblem,detail,check,
+    archiveBaseline:(id:string,revision:number,archived:boolean)=>archiveBaselines.set(id,{lifecycle_revision:String(revision),archived}),
     loseNextReceipt:()=>{failReceiptInsert=true;},
     count:()=>({operations:operations.size,commits:commits.size,audits})};
 }
 
 describe("offline sync v9 receipt boundary",()=>{
+  it("pins an account operation across batches and domain kinds before any domain acknowledgement",async()=>{
+    const f=fixture(),first=f.field("Original field"),request=f.batch([first]);
+    f.mutateOffline.mockRejectedValueOnce(new Error("Domain connection lost"));
+    await expect(f.service.submit(f.actor,request)).rejects.toThrow("Domain connection lost");
+    await expect(f.service.submit(f.actor,f.batch([{kind:"BOULDER_CREATE",operationId:first.operationId,
+      localPlaceId:randomUUID(),observedAt:first.observedAt,name:"Reused ID",featureKind:"BOULDER",
+      location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS"}]))).rejects.toMatchObject({code:"idempotency_conflict"});
+    await expect(f.service.submit(f.actor,f.batch([first]))).rejects.toMatchObject({code:"idempotency_conflict"});
+    expect(f.createBoulder).not.toHaveBeenCalled();
+    expect(await f.service.submit(f.actor,request)).toMatchObject({stage:"COMMITTED"});
+    expect(f.mutateOffline).toHaveBeenCalledTimes(2);
+  });
+  it("retains the current archive baseline and acknowledges only a separate recovery operation",async()=>{
+    const f=fixture(),operation:RockdevOfflineOperationV9={kind:"ARCHIVE_STATE",operationId:randomUUID(),
+      targetKind:"PROBLEM",targetId:randomUUID(),observedAt:new Date().toISOString(),expectedLifecycleRevision:2,
+      archiveState:"ARCHIVED",reason:"Field evidence"};
+    f.archiveBaseline(operation.targetId,4,false);
+    f.archiveProblem.mockRejectedValueOnce(new RockdevPhotoPolicyError("metadata_revision_conflict","Archive state changed"));
+    const request=f.batch([operation]),receipt=await f.service.submit(f.actor,request);
+    expect(receipt).toMatchObject({stage:"NEEDS_REVIEW",results:[{status:"STALE",lifecycleRevision:4,
+      currentValue:{archiveState:"ACTIVE",lifecycleRevision:4},draftValue:operation}]});
+    expect(await f.service.submit(f.actor,request)).toMatchObject({results:[{status:"STALE"}]});
+    expect(f.archiveProblem).toHaveBeenCalledTimes(1);
+    const recovery={...operation,operationId:randomUUID(),expectedLifecycleRevision:4};
+    expect(await f.service.submit(f.actor,f.batch([recovery]))).toMatchObject({stage:"COMMITTED",results:[{status:"APPLIED",lifecycleRevision:5}]});
+    expect(receipt.results[0]?.draftValue).toEqual(operation);
+  });
+  it("receipts the position the user must compare before a new geometry recovery",async()=>{
+    const f=fixture(),operation:RockdevOfflineOperationV9={kind:"BOULDER_POSITION",operationId:randomUUID(),
+      observedAt:new Date().toISOString(),placeId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,
+      location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS"};
+    f.positionBoulder.mockRejectedValueOnce(new RockdevPlaceError("revision_conflict","Position changed"));
+    f.detail.mockResolvedValue({place:{aggregateRevision:4,geometryRevision:3,kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",
+      location:{type:"Point",coordinates:[-9.1,38.1]},positionSource:"MANUAL"}});
+    expect(await f.service.submit(f.actor,f.batch([operation]))).toMatchObject({stage:"NEEDS_REVIEW",results:[{
+      status:"STALE",aggregateRevision:4,geometryRevision:3,draftValue:operation,
+      currentValue:{location:{coordinates:[-9.1,38.1]},positionSource:"MANUAL"}}]});
+  });
   it("uses the collaboration service's normalized digest when recovering a field write",()=>{
     const collaboration=new CollaborationService({} as DatabasePool),operation=fixture().field("  Trim me  ");
     const input={mutationId:operation.operationId,recordKind:operation.recordKind,

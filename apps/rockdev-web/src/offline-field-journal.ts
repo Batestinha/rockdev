@@ -1,5 +1,5 @@
 import {RockdevPlaceV5Schema,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,
-  type RockdevOfflineOperationV9,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+  type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
 import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-storage.js";
 
 export function offlineOperationPermission(operation:RockdevOfflineOperationV9){
@@ -48,6 +48,35 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV9,works
     operation.expectedGeometryRevision!==undefined&&place.geometryRevision!==operation.expectedGeometryRevision)
     throw new Error("This place has no matching saved revision. Refresh the area before editing it.");
   if(operation.kind==="BOULDER_POSITION"&&place.kind!=="BOULDER")throw new Error("Only a Boulder can be positioned");
+}
+
+/** A recovery uses a fresh operation identity and the exact baseline the user
+ * compared. An additional concurrent change requires another comparison. */
+export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV9,
+  receipt:RockdevOfflineOperationReceiptV9,workspace:RockdevOfflineWorkspace){
+  if(receipt.status!=="STALE"||receipt.operationId!==operation.operationId)
+    throw new Error("This draft has no stale result to compare");
+  const changed=()=>new Error("This record changed again. Compare the current value before retrying the saved draft.");
+  if(operation.kind==="ARCHIVE_STATE"){
+    if(workspace.schemaVersion!==12)throw new Error("Refresh this account's field workspace before recovery");
+    const target=operation.targetKind==="PROBLEM"?workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
+      workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
+    if(!target||!receipt.lifecycleRevision||target.lifecycleRevision!==receipt.lifecycleRevision)throw changed();
+    return {operation:{...operation,expectedLifecycleRevision:target.lifecycleRevision},
+      revisionKey:`archive:${operation.targetKind}:${target.lifecycleRevision}`};
+  }
+  if(operation.kind!=="BOULDER_POSITION"&&operation.kind!=="PLACE_TRANSITION")
+    throw new Error("Open this draft online to review its dependencies before recovery");
+  if(workspace.schemaVersion!==11&&workspace.schemaVersion!==12)throw new Error("Refresh this account's field workspace before recovery");
+  const target=workspace.placeHierarchy.places.find(place=>place.placeId===operation.placeId);
+  const current=receipt.currentValue as {aggregateRevision?:number;geometryRevision?:number}|undefined;
+  const aggregate=receipt.aggregateRevision??current?.aggregateRevision,geometry=receipt.geometryRevision??current?.geometryRevision;
+  if(!target||!aggregate||target.aggregateRevision!==aggregate||
+    operation.kind==="BOULDER_POSITION"&&(!geometry||target.kind!=="BOULDER"||target.geometryRevision!==geometry))throw changed();
+  return operation.kind==="BOULDER_POSITION"?
+    {operation:{...operation,expectedAggregateRevision:aggregate,expectedGeometryRevision:geometry!},
+      revisionKey:`position:${aggregate}:${geometry}`}:
+    {operation:{...operation,expectedAggregateRevision:aggregate},revisionKey:`stage:${aggregate}`};
 }
 
 /** Apply unapplied device work to map/Browse without changing its saved server baseline. */
