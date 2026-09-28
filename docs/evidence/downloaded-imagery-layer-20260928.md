@@ -37,3 +37,23 @@ Private evidence is retained under
 | `downloaded-imagery-live-firefox-candidate-5e1b0cf/report.json` | `254cf240bb536310f1b7cd3d27a1cbe066d031ff82482b91f9d0a87e2b435d45` |
 
 Production journeys are recorded after signed image deployment.
+
+## Deployed-site qualification
+
+After signed release `rockdev-map-frame-d6e0b25-20260928`, Chromium and Firefox
+each passed all four checks against the deployed public assets and API, without
+a candidate proxy. Each decoded 65,536 opaque pixels in the tile containing
+the known covered map center and painted over 420,000 changed map pixels.
+Reload kept the visibility settings, and the nearby uncovered view reported
+unavailable coverage. There were no page errors or field writes.
+
+An initial Chromium assertion selected the first arriving tile, which was an
+uncovered edge tile and correctly transparent. That failed report is retained
+as `downloaded-imagery-live-chromium-d6e0b25/report.json`. The journey now
+selects the actual tile containing the known covered center, independent of
+network arrival order. Transparent edge coverage remains unchanged.
+
+| Deployed report | SHA-256 |
+| --- | --- |
+| `downloaded-imagery-live-chromium-covered-tile-d6e0b25/report.json` | `dcf8eec9669a47fd5583df84469317f7f28bb9878b3c96d03d3bdce5a30285ed` |
+| `downloaded-imagery-live-firefox-covered-tile-d6e0b25/report.json` | `26a29ca6e09047ee7a7ab8776c4bfb2d2ffbf19958c62c4b927cb5b7b249ddf8` |

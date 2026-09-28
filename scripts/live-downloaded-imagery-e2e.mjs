@@ -66,7 +66,14 @@ try{
  await toggle('Show scan coverage',false);await toggle('Show DGT orthophotos',false);await toggle('Show Downloaded imagery',false);await page.waitForTimeout(2000);
  const before=await canvas.screenshot({path:join(options.output,'downloaded-imagery-off.png')});
  await step('downloaded-imagery-paints-with-national-layer-off',async()=>{
-  const response=page.waitForResponse(r=>new URL(r.url()).pathname.startsWith('/api/v4/rockdev/map-layer-tiles/discovery-imagery/')&&r.status()===200,{timeout:30000});
+  const response=page.waitForResponse(r=>{
+   const path=new URL(r.url()).pathname;if(!path.startsWith('/api/v4/rockdev/map-layer-tiles/discovery-imagery/')||r.status()!==200)return false;
+   const tile=/\/(\d+)\/(\d+)\/(\d+)\.png$/u.exec(path);if(!tile)return false;
+   // Edge tiles can legitimately be transparent outside the retained cell.
+   const count=2**Number(tile[1]),lat=38.4402*Math.PI/180;
+   return Number(tile[2])===Math.floor((-9.09071+180)/360*count)&&
+    Number(tile[3])===Math.floor((1-Math.asinh(Math.tan(lat))/Math.PI)/2*count);
+  },{timeout:30000});
   await toggle('Show Downloaded imagery',true);const tile=await response;assert.equal(tile.headers()['content-type'],'image/png');
   const pixels=await sharp(await tile.body()).ensureAlpha().raw().toBuffer({resolveWithObject:true});assert.equal(pixels.info.width,256);assert.equal(pixels.info.height,256);
   let opaque=0;for(let i=3;i<pixels.data.length;i+=4)if(pixels.data[i]>0)opaque++;assert.ok(opaque>1000,'Published imagery tile has no visible coverage');

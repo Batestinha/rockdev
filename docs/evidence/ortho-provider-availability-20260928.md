@@ -72,3 +72,18 @@ Private reports remain under `/home/sidecar/rockdev-release-artifacts-20260927/`
 `dgt-imagery-availability-after-scan-coverage-20260928.json`,
 `dgt-ortho-current-endpoint-20260928.json`, and
 `dgt-ortho-2018-and-2025-production-20260928.json`.
+
+## Provider recovery at 17:26 UTC
+
+A new bounded production probe received HTTP 200, `text/xml` and a valid
+`WMS_Capabilities` document from the same published HTTPS endpoint in 237 ms.
+A fresh 256 × 256 GetMap around the cohort's uncovered location
+(-9.087, 38.443) then returned 45,398 image bytes with 65,536 opaque pixels.
+Visual inspection confirmed an actual wooded terrain orthophoto. This is new
+provider evidence; the earlier timeout and failed-pack records remain intact.
+
+Private recovery reports: `dgt-ortho-production-after-map-frame-20260928.json`
+and `dgt-ortho-fresh-production-map-frame-20260928.png.evidence.json`. Image
+SHA-256: `91f61348d293bf123c1c116023f1e90890ce8ee8775fd2dd28b4b47fc7928320`.
+Fresh saved-area qualification is now possible and remains a separate gate
+from this successful single-image probe.

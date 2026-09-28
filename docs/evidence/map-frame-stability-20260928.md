@@ -61,3 +61,29 @@ frame changes before explicit viewport resize/scroll. Private report
 `76f0dea24daabeef7bb2bda07f494a698d933c9377f30101b7b8c0d2f2d0889e`. Both final candidate journeys reported no page errors.
 
 Signed deployment and public qualification are recorded after activation.
+
+## Signed release and deployed verification
+
+Release `rockdev-map-frame-d6e0b25-20260928` activated source
+`d6e0b25baf22b2c800e4b6ed708bea224771ea81`, tree
+`0fbd402d4c569aa721ee6fb323cff723db46ec2d`. Signed inventory SHA-256:
+`94dd590aed8b21e0ad0672390b4dd85895e085960ede644c0fdf8c118554c20a`.
+
+- API: `sha256:ee9d6bc3a7c630f0c99181294134c2227d5fe9bc87865d9501af991f05021736`.
+- Web: `sha256:f44f98352a5962884a8269ab285d4a6eb8a81b86cf591ee8058c0b70b1c55e5f`.
+
+Images were built off host from the clean frozen checkout with SBOM and
+provenance, published by digest, signed and staged with coordinated release
+tooling. Guarded activation passed all four probes and service verification.
+Only Rockdev changed; Platform, operator and native integrations were retained.
+No migration was needed. The heavy-work timer was restored active.
+
+Chromium and Firefox each passed all five checks against deployed public
+static assets and actual API/Google services without the candidate proxy.
+The reports contain no frame changes before explicit viewport resize/scroll,
+no page errors, no API fixtures and zero field writes.
+
+| Deployed report | SHA-256 |
+| --- | --- |
+| `map-frame-live-chromium-d6e0b25/report.json` | `2e49699de17af5b47217f227d029d2a4f8e737f02b6c41dc29d836cde2b2fe25` |
+| `map-frame-live-firefox-d6e0b25/report.json` | `27de9834d61a42489cc49a29ef8f1d0607a7c36c3eafee57f0a79db3ddfbb444` |
