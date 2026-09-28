@@ -72,7 +72,7 @@ async function renderedOfflineMap(){
   let changed=0;const colours=new Set();
   for(let offset=0;offset<data.length;offset+=info.channels){
    const [r,g,b]=data.subarray(offset,offset+3);
-   if(Math.abs(r-232)+Math.abs(g-237)+Math.abs(b-233)>48){changed++;colours.add(`${r>>5},${g>>5},${b>>5}`);}
+   if(Math.abs(r-232)+Math.abs(g-237)+Math.abs(b-233)>16){changed++;colours.add(`${r>>5},${g>>5},${b>>5}`);}
   }
   const fraction=changed/(info.width*info.height);
   if(fraction>.1&&colours.size>=8){await writeFile(join(options.output,'offline-map-pixels.png'),bytes,{mode:0o600});return {nonBackgroundFraction:fraction,colours:colours.size};}
