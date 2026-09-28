@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1.7
+# The application image contains the reviewed, compiled LiDAR worker and contracts.
+# Both foundations must be supplied by immutable digest. Native scripts come from
+# the same reviewed source checkout; its runtime must contain no image detector.
+ARG ROCKDEV_GEOSPATIAL_IMAGE
+ARG ROCKDEV_LIDAR_APPLICATION_IMAGE
+FROM ${ROCKDEV_LIDAR_APPLICATION_IMAGE} AS application
+
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS discovery-native-runtime
+USER 0
+WORKDIR /app
+ENV NODE_ENV=production HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false \
+    TORCHINDUCTOR_CACHE_DIR=/tmp/rockdev-discovery-torchinductor \
+    TORCH_HOME=/tmp/rockdev-discovery-torch HF_HOME=/tmp/rockdev-discovery-hf \
+    PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
+# Reviewed geospatial bases may themselves be an earlier worker image. Retain
+# the toolchain, but remove inherited application/source execution paths.
+RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
+    && rm -rf /opt/rockdev-models \
+    && /opt/geospatial/bin/python -m pip uninstall -y torchvision transformers safetensors huggingface-hub tokenizers \
+    && mkdir -p /workspace/scripts
+COPY ops/images/discovery-ml.requirements.txt /tmp/discovery-ml.requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-cache-dir --disable-pip-version-check -r /tmp/discovery-ml.requirements.txt
+COPY ops/images/discovery-models.json /tmp/discovery-models.json
+COPY scripts/fetch-discovery-models.py /tmp/fetch-discovery-models.py
+RUN /opt/geospatial/bin/python /tmp/fetch-discovery-models.py --manifest /tmp/discovery-models.json --output /opt/rockdev-models \
+    && chmod -R a+rX /opt/rockdev-models \
+    && rm /tmp/fetch-discovery-models.py /tmp/discovery-models.json /tmp/discovery-ml.requirements.txt
+COPY --chmod=0555 scripts/discover-terrain.py scripts/prepare-national-detector-cell.py /workspace/scripts/
+COPY --chmod=0555 scripts/discovery-ml.py scripts/discovery_ml.py scripts/discovery_policy_mask.py scripts/discovery_rgb.py scripts/discovery_crs.py scripts/prepare-discovery-scenes.py scripts/inspect-discovery-source.py scripts/publish-discovery-map.py /workspace/scripts/
+RUN /opt/geospatial/bin/python -c 'import importlib.util, json, pathlib, torch, rasterio, scipy, shapely, pmtiles.writer, mercantile; assert not torch.cuda.is_available(); assert sorted(p.name for p in pathlib.Path("/opt/rockdev-models").iterdir())==["manifest.json"]; assert json.loads(pathlib.Path("/opt/rockdev-models/manifest.json").read_text())["files"]==[]; assert all(importlib.util.find_spec(m) is None for m in ("torchvision", "transformers", "safetensors", "huggingface_hub", "tokenizers"))'
+RUN for script in discover-terrain.py prepare-national-detector-cell.py prepare-discovery-scenes.py inspect-discovery-source.py publish-discovery-map.py discovery-ml.py; do \
+      /opt/geospatial/bin/python "/workspace/scripts/$script" --help > /dev/null || exit 1; \
+    done
+USER 62004:62004
+ENTRYPOINT []
+CMD []
+
+FROM discovery-native-runtime AS terrain-detector-worker
+USER 0:0
+COPY --from=application /app/node_modules /app/node_modules
+COPY --from=application /app/packages /app/packages
+COPY --from=application /app/services/terrain-detector-worker /app/services/terrain-detector-worker
+RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
