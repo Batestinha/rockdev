@@ -11,26 +11,27 @@ import {chromium,firefox} from 'playwright-core';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output','candidate-ui'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');assert.ok(!options['resume-area']||options['resume-area']==='true');if(options['resume-area'])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);process.umask(0o077);
-for(const name of ['lose-commit-ack','duplicate-tabs'])assert.ok(!options[name]||options[name]==='true');
+for(const name of ['lose-commit-ack','duplicate-tabs','resume-draft'])assert.ok(!options[name]||options[name]==='true');
+const resumed=!!(options['resume-area']||options['resume-draft']);
 if(options['import-pack']){assert.ok(options['import-pack'].startsWith('/')&&resolve(options['import-pack'])===options['import-pack']);assert.ok(!options['resume-area']);}
-await mkdir(options.output,{mode:0o700,...(options['resume-area']?{recursive:true}:{})});
+await mkdir(options.output,{mode:0o700,...(resumed?{recursive:true}:{})});
 const handle=await open(join(options.credentials,options.role+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let credential;
 try{const s=await handle.stat();assert.ok(s.isFile()&&s.nlink===1&&(s.mode&0o077)===0&&s.uid===process.geteuid()&&s.size<=4096);credential=JSON.parse(await handle.readFile('utf8'));}finally{await handle.close();}
 assert.equal(credential.issuer,'https://auth.topomare.de/realms/topomare');
 function totp(seed){const abc='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bits=0,acc=0;
  for(const c of seed.replace(/=+$/u,'').toUpperCase()){const n=abc.indexOf(c);if(n<0)throw Error('Invalid machine credential');acc=(acc<<5)|n;bits+=5;if(bits>=8){bytes.push((acc>>>(bits-=8))&255);acc&=(1<<bits)-1;}}
  const count=Buffer.alloc(8);count.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const digest=createHmac('sha1',Buffer.from(bytes)).update(count).digest(),offset=digest.at(-1)&15;return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');}
-if(options['resume-area'])await copyFile(join(options.output,'report.json'),join(options.output,'report-before-resume-'+Date.now()+'.json'));
+if(resumed)await copyFile(join(options.output,'report.json'),join(options.output,'report-before-resume-'+Date.now()+'.json'));
 const proxy=await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output});
-const profile=join(options.output,'.profile');await mkdir(profile,{mode:0o700,...(options['resume-area']?{recursive:true}:{})});
+const profile=join(options.output,'.profile');await mkdir(profile,{mode:0o700,...(resumed?{recursive:true}:{})});
 if(options.browser==='firefox'){
- if(!options['resume-area'])await run('certutil',['-N','--empty-password','-d','sql:'+profile]);if(options['resume-area'])await run('certutil',['-D','-d','sql:'+profile,'-n','Rockdev candidate static CA']);await run('certutil',['-A','-d','sql:'+profile,'-n','Rockdev candidate static CA','-t','C,,','-i',proxy.certificate]);
+ if(!resumed)await run('certutil',['-N','--empty-password','-d','sql:'+profile]);if(resumed)await run('certutil',['-D','-d','sql:'+profile,'-n','Rockdev candidate static CA']);await run('certutil',['-A','-d','sql:'+profile,'-n','Rockdev candidate static CA','-t','C,,','-i',proxy.certificate]);
 }
 const type=options.browser==='chromium'?chromium:firefox;
 const launch=async(offline=false)=>{
@@ -65,7 +66,9 @@ const pin='683921',name='Rockdev E2E offline route '+options.place.slice(0,8);
 async function unlock(){await page.getByRole('heading',{name:'RockDev offline',exact:true}).waitFor({timeout:30000});await page.getByLabel('Offline PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock RockDev',exact:true}).click();await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});}
 try{
  await step('public-login',async()=>{
-  if(options['resume-area']){await page.goto(location,{waitUntil:'domcontentloaded'});await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});return {liveSession:true,resumedProfile:true};}
+  if(resumed){await page.goto(location,{waitUntil:'domcontentloaded'});
+   await page.locator('nav[aria-label="Views"],a[href*="/platform-api/v1/auth/login"]').first().waitFor({timeout:45000});
+   if(await page.getByRole('navigation',{name:'Views'}).isVisible())return {liveSession:true,resumedProfile:true};}
   await page.goto(location,{waitUntil:'domcontentloaded'});await page.locator('a[href*="/platform-api/v1/auth/login"]').first().click();
   await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);await page.locator('#kc-login').click();
   await page.locator('#topomare-mfa-select-form').waitFor({timeout:30000});await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();await page.locator('#topomare-mfa-code').waitFor();
@@ -77,11 +80,11 @@ try{
   await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:45000});await page.waitForTimeout(400);
   const before=new URL(page.url());
   await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-  const panel=page.getByRole('region',{name:'Offline & Sync',exact:true});await panel.getByRole('button',{name:options['resume-area']?'Unlock offline workspace':'Enable offline access',exact:true}).waitFor();
+  const panel=page.getByRole('region',{name:'Offline & Sync',exact:true});await panel.getByRole('button',{name:resumed?'Unlock offline workspace':'Enable offline access',exact:true}).waitFor();
   await panel.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor();
   const after=new URL(page.url());assert.equal(after.searchParams.get('place'),options.place);assert.equal(after.searchParams.get('map'),before.searchParams.get('map'));
   await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-  if(options['resume-area']){
+  if(resumed){
     await panel.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Unlock offline workspace',exact:true});await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByRole('button',{name:'Unlock',exact:true}).click();
   }else{
   await panel.getByRole('button',{name:'Enable offline access',exact:true}).click();
@@ -99,6 +102,14 @@ try{
    const propose=page.getByRole('button',{name:'Propose',exact:true});
    assert.ok(await propose.count()===0||await propose.isDisabled());
    return {nativeOfflineNavigation:true,selectedPlaceRetained:true,authoringDenied:true};
+  });
+ }else{
+ if(options['resume-draft']){
+  await step('resume-durable-offline-draft',async()=>{
+   await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+   await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();
+   await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByText('Drawing saved on device',{exact:true}).waitFor();
+   return {originalDraftRetained:true,nativeOfflineNavigation:true};
   });
  }else{
  await step('prepare-and-save-area-with-photos',async()=>{
@@ -139,6 +150,7 @@ try{
   await context.close();context=await launch(true);page=context.pages()[0];recordPage();await page.goto(location,{waitUntil:'domcontentloaded'});await unlock();await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByText('Drawing saved on device',{exact:true}).waitFor();
   return {browserRestart:true,areaRemoved:true,draftRetained:true};
  });
+ }
  await step('reconnect-through-native-replay',async()=>{
   if(options['duplicate-tabs']){
    duplicatePage=await context.newPage();recordPage(duplicatePage);await duplicatePage.goto(location,{waitUntil:'domcontentloaded'});
