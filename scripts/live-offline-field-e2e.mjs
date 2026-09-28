@@ -8,6 +8,7 @@ import {copyFile,mkdir,open,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {chromium,firefox} from 'playwright-core';
+import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
@@ -64,6 +65,21 @@ async function step(name,action){stage=name;const start=performance.now();try{co
 const location=origin+'/?view=map&place='+options.place+'&tab=media&map=-9.087,38.443,17,0';
 const pin='683921',name='Rockdev E2E offline route '+options.place.slice(0,8);
 async function unlock(){await page.getByRole('heading',{name:'RockDev offline',exact:true}).waitFor({timeout:30000});await page.getByLabel('Offline PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock RockDev',exact:true}).click();await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});}
+async function renderedOfflineMap(){
+ const canvas=page.locator('.maplibregl-canvas').first();await canvas.waitFor({timeout:30000});
+ for(let attempt=0;attempt<30;attempt++){
+  const bytes=await canvas.screenshot(),{data,info}=await sharp(bytes).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  let changed=0;const colours=new Set();
+  for(let offset=0;offset<data.length;offset+=info.channels){
+   const [r,g,b]=data.subarray(offset,offset+3);
+   if(Math.abs(r-232)+Math.abs(g-237)+Math.abs(b-233)>48){changed++;colours.add(`${r>>5},${g>>5},${b>>5}`);}
+  }
+  const fraction=changed/(info.width*info.height);
+  if(fraction>.1&&colours.size>=8){await writeFile(join(options.output,'offline-map-pixels.png'),bytes,{mode:0o600});return {nonBackgroundFraction:fraction,colours:colours.size};}
+  await page.waitForTimeout(1000);
+ }
+ throw Error('Cold offline map did not render saved map pixels');
+}
 try{
  await step('public-login',async()=>{
   if(resumed){await page.goto(location,{waitUntil:'domcontentloaded'});
@@ -140,7 +156,7 @@ try{
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
   return {packId:pack.packId,bounds:pack.bounds};
  });
- await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true};});
+ await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
  await step('draw-numbered-problem-offline',async()=>{
   await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByRole('button',{name:'Draw a problem on device',exact:true}).first().click();
   const surface=page.getByRole('application',{name:'Photo markup drawing surface'});
@@ -183,7 +199,9 @@ try{
   for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied){
    if(options['lose-commit-ack']){assert.ok(lostCommitAck);assert.ok(receipts.some(r=>r.batchId===lostCommitAck.batchId&&r.replayed&&r.stage==='COMMITTED'));}
    return {...applied,duplicateTabs:!!duplicatePage,lostCommitAcknowledgement:!!lostCommitAck};
-  }await page.waitForTimeout(2000);}
+  }const rejected=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='REJECTED');
+  if(rejected)throw Error('Offline replay rejected: '+rejected.reason);
+  await page.waitForTimeout(2000);}
   throw Error('Offline drawing did not reach an attributed verified native revision');
  });
  await step('verify-persisted-native-photo',async()=>{

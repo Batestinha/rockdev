@@ -8,8 +8,22 @@ import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.j
 import { boundaryFootprint, geometryDraftGeoJson } from "../src/place-geometry-map.js";
 import {mapSelectionVisibilityOperations} from '../src/site-map-policy.js';
 import {placeFootprintBounds,type ContainerPlace} from '../src/place-map-hierarchy.js';
+import {replacePortableMapSources} from '../src/portable-map-registry.js';
 
 describe("resident MapLibre basemap stacks", () => {
+  it('renders the saved vector base when the workspace has no explicit base selection or saved imagery',()=>{
+    const catalog={catalogVersion:'offline',sources:[
+      {sourceId:'vector',sourceVersion:'v1',role:'VECTOR_BASEMAP',kind:'VECTOR_PMTILES',vectorSchema:'PROTOMAPS',archiveUrl:'https://example.test/vector.pmtiles'},
+      {sourceId:'ortofotos',sourceVersion:'v1',role:'IMAGERY_BASEMAP',kind:'XYZ_RASTER',tileSize:256,minimumZoom:0,maximumZoom:19,urlTemplate:'https://example.test/tiles/{z}/{x}/{y}.png'},
+    ]} as unknown as RockdevMapCatalog;
+    replacePortableMapSources([{sourceId:'vector',sourceVersion:'v1'}]);
+    const style=catalogStyle(catalog,undefined,[],false,false);
+    expect(Object.keys(style.sources)).toEqual(['rockdev-map-vector']);
+    const vectorLayers=style.layers.filter(layer=>layer.id.startsWith('rockdev-base:vector:'));
+    expect(vectorLayers.length).toBeGreaterThan(0);
+    expect(vectorLayers.every(layer=>layer.layout?.visibility==='visible')).toBe(true);
+    expect(new Map(mapSelectionVisibilityOperations(catalog,undefined,[]).map(op=>[op.layerId,op.visibility])).get('rockdev-base:vector:earth')).toBe('visible');
+  });
   it('keeps the vector map below national imagery on initial load and selection changes',()=>{
     const catalog={catalogVersion:'national',sources:[
       {sourceId:'vector',sourceVersion:'v1',role:'VECTOR_BASEMAP',kind:'VECTOR_PMTILES',vectorSchema:'PROTOMAPS',archiveUrl:'https://example.test/vector.pmtiles'},

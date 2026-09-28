@@ -110,7 +110,7 @@ import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
 import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
-import {workspaceDisplayCatalog} from './workspace-map-layers.js';
+import {workspaceDisplayCatalog,workspaceOfflineSourceIds} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {offlineBoulderDraftPlaces} from "./offline-boulder-drafts.js";
@@ -1583,7 +1583,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>{setOfflinePanelOpen(false);setWorkspace('administration');}}>Administration</Button>:null}
           </nav>
           {offlineFieldEnabled?<WorkspacePanel open={offlinePanelOpen} title="Offline & Sync" onClose={()=>setOfflinePanelOpen(false)}><RockdevOfflinePanel {...(mapCatalog?{mapCatalog}:{})} activeSourceIds={mapCatalog?.schemaVersion===4?
-            mapCatalog.sources.filter(source=>source.role==='VECTOR_BASEMAP'||osm.layers.trails&&source.role==='TRAIL_OVERLAY').map(source=>source.sourceId):[]}
+            workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails):[]}
             layerIds={visibleRasters.filter(layer=>layer.offlineAllowed&&layer.availability==='READY').map(layer=>layer.id)}
             layers={raster.layers}
             {...(raster.catalog?{mapRevision:raster.catalog.revision}:{})}

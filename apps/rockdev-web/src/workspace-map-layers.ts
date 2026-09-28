@@ -11,6 +11,11 @@ export function workspaceDisplayCatalog<T extends RockdevCurrentMapCatalog>(cata
   const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS']);
   return {...catalog,sources:catalog.sources.filter(source=>roles.has(source.role))} as T;
 }
+export function workspaceOfflineSourceIds(catalog:RockdevMapCatalog,visibleLayers:readonly MapLayerDescriptor[],trails:boolean):string[] {
+  const imageryVisible=visibleLayers.some(layer=>layer.id==='ortofotos');
+  return catalog.sources.filter(source=>source.role==='VECTOR_BASEMAP'||
+    trails&&source.role==='TRAIL_OVERLAY'||imageryVisible&&source.sourceId==='ortofotos').map(source=>source.sourceId);
+}
 export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],catalog?:RockdevMapCatalog,evidenceSource?:string):MapLayerDescriptor[] {
   const source=catalog?.sources.find(s=>s.sourceId==='ortofotos');
   const layers=[...published.filter(l=>WORKSPACE_RASTER_IDS.has(l.id)&&(l.id!=='discovery-imagery'||evidenceSource)).map(l=>l.id==='discovery-imagery'?{...l,title:'Candidate source image'}:l)];

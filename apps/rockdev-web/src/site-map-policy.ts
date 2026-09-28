@@ -75,7 +75,8 @@ export function usesVectorFallback(source:RockdevMapSource):boolean {
   return source.kind==='XYZ_RASTER'&&source.role==='IMAGERY_BASEMAP';
 }
 export function visibleBaseSourceIds(catalog:RockdevMapCatalog,selectedId:string|undefined):Set<string> {
-  const ids=new Set(selectedId?[selectedId]:[]);
+  const defaultId=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP')?.sourceId;
+  const ids=new Set(selectedId?[selectedId]:defaultId?[defaultId]:[]);
   const selected=catalog.sources.find(source=>source.sourceId===selectedId);
   if(selected&&usesVectorFallback(selected)) {
     const vector=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP');

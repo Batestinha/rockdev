@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {MapLayerDescriptor} from '@topomare/rockdev-contracts';
-import {defaultRasterState,workspaceDisplayCatalog,workspaceRasterLayers} from '../src/workspace-map-layers.js';
+import {defaultRasterState,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceRasterLayers} from '../src/workspace-map-layers.js';
 
 const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
   id,title:id,kind,modality:kind==='IMAGERY'?'VISUAL':'LIDAR',revision:'1',availability:'READY',
@@ -10,6 +10,13 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('saves visible national orthophotos alongside vectors and selected trails',()=>{
+    const catalog={sources:[{sourceId:'vector',role:'VECTOR_BASEMAP'},
+      {sourceId:'ortofotos',role:'IMAGERY_BASEMAP'},{sourceId:'trails',role:'TRAIL_OVERLAY'},
+      {sourceId:'analysis',role:'ANALYSIS'}]} as any;
+    expect(workspaceOfflineSourceIds(catalog,[layer('ortofotos','IMAGERY')],true)).toEqual(['vector','ortofotos','trails']);
+    expect(workspaceOfflineSourceIds(catalog,[],false)).toEqual(['vector']);
+  });
   it('exposes every published derived LiDAR product but keeps it off initially',()=>{
     const published=[
       layer('discovery-elevation','ELEVATION'),layer('discovery-slope','SLOPE'),
