@@ -375,7 +375,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=194_geology_frozen_membership_guard.sql.
+# Current field journal images require ROCKDEV_MIGRATION_TARGET=226_offline_replacement_journal_v9.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

@@ -441,15 +441,15 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"194_geology_frozen_membership_guard.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"194_geology_frozen_membership_guard.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"194_geology_frozen_membership_guard.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"226_offline_replacement_journal_v9.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"226_offline_replacement_journal_v9.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"226_offline_replacement_journal_v9.sql");
   for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql",
     "213_numbered_topo_presentation_refresh.sql","214_collaboration_topo_status_place_binding.sql",
     "215_acquisition_pending_state_lookup.sql","216_service_projection_writer_login.sql",
     "217_scanning_invalid_mask_resolution.sql",
     "218_photo_replacement_line_lock_privilege.sql",
-    "219_live_e2e_fixture_archive_receipts.sql"]){
+    "219_live_e2e_fixture_archive_receipts.sql","226_offline_replacement_journal_v9.sql"]){
     const staged=new Map(environment);staged.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.doesNotThrow(()=>validateReleaseEnvironment(staged,{allowExample:true}));
   }
@@ -460,6 +460,12 @@ test("current images require the current schema in both operator gates", () => {
   const generation=new Map(environment);generation.set("ROCKDEV_DISCOVERY_ENABLED","true");
   assert.throws(()=>validateReleaseEnvironment(generation,{allowExample:true}),/migration_target_feature_flag_mismatch/u);
   generation.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");validateReleaseEnvironment(generation,{allowExample:true});
+  const offline=new Map(environment);offline.set("ROCKDEV_OFFLINE_SYNC_V9_ENABLED","true");
+  validateReleaseEnvironment(offline,{allowExample:true});
+  offline.set("ROCKDEV_MIGRATION_TARGET","219_live_e2e_fixture_archive_receipts.sql");
+  assert.throws(()=>validateReleaseEnvironment(offline,{allowExample:true}),/migration_target_offline_sync_flag_mismatch/u);
+  offline.set("ROCKDEV_OFFLINE_SYNC_V9_ENABLED","invalid");
+  assert.throws(()=>validateReleaseEnvironment(offline,{allowExample:true}),/feature_flag_invalid:ROCKDEV_OFFLINE_SYNC_V9_ENABLED/u);
   const drifted=structuredClone(model);drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET="054_current_mergin_attachments.sql";
   assert.throws(()=>validateRenderedCompose(drifted,environment,{allowExample:true}),/migration_target_configuration_invalid/u);
 });
