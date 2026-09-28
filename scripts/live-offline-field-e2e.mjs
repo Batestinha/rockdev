@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// Product UI with native browser storage and public live services. Candidate assets are explicit.
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {constants} from 'node:fs';
+import {copyFile,mkdir,open,writeFile} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {promisify} from 'node:util';
+import {chromium,firefox} from 'playwright-core';
+import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
+const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
+for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','pack','read-only'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
+assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
+for(const name of ['credentials','output','candidate-ui'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
+for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
+assert.ok(!options.mobile||options.mobile==='true');assert.ok(!options['resume-area']||options['resume-area']==='true');if(options['resume-area'])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);process.umask(0o077);
+await mkdir(options.output,{mode:0o700,...(options['resume-area']?{recursive:true}:{})});
+const handle=await open(join(options.credentials,options.role+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let credential;
+try{const s=await handle.stat();assert.ok(s.isFile()&&s.nlink===1&&(s.mode&0o077)===0&&s.uid===process.geteuid()&&s.size<=4096);credential=JSON.parse(await handle.readFile('utf8'));}finally{await handle.close();}
+assert.equal(credential.issuer,'https://auth.topomare.de/realms/topomare');
+function totp(seed){const abc='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bits=0,acc=0;
+ for(const c of seed.replace(/=+$/u,'').toUpperCase()){const n=abc.indexOf(c);if(n<0)throw Error('Invalid machine credential');acc=(acc<<5)|n;bits+=5;if(bits>=8){bytes.push((acc>>>(bits-=8))&255);acc&=(1<<bits)-1;}}
+ const count=Buffer.alloc(8);count.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const digest=createHmac('sha1',Buffer.from(bytes)).update(count).digest(),offset=digest.at(-1)&15;return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');}
+if(options['resume-area'])await copyFile(join(options.output,'report.json'),join(options.output,'report-before-resume-'+Date.now()+'.json'));
+const proxy=await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output});
+const profile=join(options.output,'.profile');await mkdir(profile,{mode:0o700,...(options['resume-area']?{recursive:true}:{})});
+if(options.browser==='firefox'){
+ if(!options['resume-area'])await run('certutil',['-N','--empty-password','-d','sql:'+profile]);if(options['resume-area'])await run('certutil',['-D','-d','sql:'+profile,'-n','Rockdev candidate static CA']);await run('certutil',['-A','-d','sql:'+profile,'-n','Rockdev candidate static CA','-t','C,,','-i',proxy.certificate]);
+}
+const type=options.browser==='chromium'?chromium:firefox;
+const launch=async(offline=false)=>{
+ const c=await type.launchPersistentContext(profile,{headless:true,offline,acceptDownloads:false,proxy:{server:proxy.server},
+  viewport:options.mobile?{width:390,height:844}:{width:1440,height:900},
+  ...(options.mobile?{hasTouch:true,isMobile:options.browser==='chromium'}:{}),
+  // This Firefox build omits storage from Juggler's permission manager.
+  // Approve its native permission prompt in this isolated test profile.
+  ...(options.browser==='firefox'?{firefoxUserPrefs:{'permissions.default.persistent-storage':1}}:{}),
+  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage','--ignore-certificate-errors'],ignoreHTTPSErrors:true}:{}),});
+ if(options.browser==='chromium'){const session=await c.newCDPSession(c.pages()[0]);await session.send('Browser.grantPermissions',{origin,permissions:['durableStorage']});}
+ return c;
+};
+let context=await launch(),page=context.pages()[0],stage='login',failure;
+const events=[],receipts=[],requests=[],errors=[];
+const recordPage=()=>{
+ page.on('pageerror',error=>errors.push({name:error.name}));
+ page.on('response',async response=>{const u=new URL(response.url());if(u.origin!==origin||!u.pathname.startsWith('/api/'))return;
+  requests.push({method:response.request().method(),path:u.pathname,status:response.status()});
+  if(u.pathname==='/api/v9/rockdev/offline/batches'&&response.ok()){
+   const body=await response.json().catch(()=>null);if(body)receipts.push({batchId:body.batchId,stage:body.stage,replayed:body.replayed,
+    results:body.results?.map(r=>({operationId:r.operationId,status:r.status,reason:r.reason,recordId:r.recordId,assignedNumber:r.assignedNumber,drawingRevisionId:r.drawingRevisionId,stableCode:r.stableCode}))});
+  }});
+};recordPage();
+const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,...proxy.evidence(),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
+async function step(name,action){stage=name;const start=performance.now();try{const detail=await action();events.push({name,passed:true,durationMs:Math.round(performance.now()-start),detail});console.log(JSON.stringify({step:name,passed:true}));return detail;}
+ catch(error){events.push({name,passed:false,durationMs:Math.round(performance.now()-start)});throw error;}
+ finally{await page.screenshot({path:join(options.output,String(events.length).padStart(3,'0')+'-'+name+'.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);await report();}}
+const location=origin+'/?view=map&place='+options.place+'&tab=media&map=-9.087,38.443,17,0';
+const pin='683921',name='Rockdev E2E offline route '+options.place.slice(0,8);
+async function unlock(){await page.getByRole('heading',{name:'RockDev offline',exact:true}).waitFor({timeout:30000});await page.getByLabel('Offline PIN',{exact:true}).fill(pin);await page.getByRole('button',{name:'Unlock RockDev',exact:true}).click();await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});}
+try{
+ await step('public-login',async()=>{
+  if(options['resume-area']){await page.goto(location,{waitUntil:'domcontentloaded'});await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});return {liveSession:true,resumedProfile:true};}
+  await page.goto(location,{waitUntil:'domcontentloaded'});await page.locator('a[href*="/platform-api/v1/auth/login"]').first().click();
+  await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);await page.locator('#kc-login').click();
+  await page.locator('#topomare-mfa-select-form').waitFor({timeout:30000});await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();await page.locator('#topomare-mfa-code').waitFor();
+  await page.waitForTimeout(30300-Date.now()%30000);await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
+  await page.waitForURL(url=>url.origin===origin,{waitUntil:'domcontentloaded',timeout:45000});await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
+  await page.goto(location,{waitUntil:'domcontentloaded'});return {liveSession:true};
+ });
+ await step('enroll-persistent-workspace',async()=>{
+  await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:45000});await page.waitForTimeout(400);
+  const before=new URL(page.url());
+  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Offline & Sync',exact:true});await panel.getByRole('button',{name:options['resume-area']?'Unlock offline workspace':'Enable offline access',exact:true}).waitFor();
+  await panel.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor();
+  const after=new URL(page.url());assert.equal(after.searchParams.get('place'),options.place);assert.equal(after.searchParams.get('map'),before.searchParams.get('map'));
+  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
+  if(options['resume-area']){
+    await panel.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Unlock offline workspace',exact:true});await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByRole('button',{name:'Unlock',exact:true}).click();
+  }else{
+  await panel.getByRole('button',{name:'Enable offline access',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Enable RockDev offline access'});await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByLabel('Confirm PIN',{exact:true}).fill(pin);await dialog.getByRole('button',{name:'Encrypt workspace',exact:true}).click();}
+  await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor({timeout:60000});
+  const persisted=await page.evaluate(()=>navigator.storage.persisted());assert.equal(persisted,true);await page.evaluate(async()=>{await navigator.serviceWorker.ready;});await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  return {signedLivePermit:true,persisted};
+ });
+ if(options['read-only']){
+  await step('viewer-cold-offline-workspace',async()=>{
+   await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+   await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();
+   await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:30000});
+   assert.equal(new URL(page.url()).searchParams.get('place'),options.place);
+   const propose=page.getByRole('button',{name:'Propose',exact:true});
+   assert.ok(await propose.count()===0||await propose.isDisabled());
+   return {nativeOfflineNavigation:true,selectedPlaceRetained:true,authoringDenied:true};
+  });
+ }else{
+ await step('prepare-and-save-area-with-photos',async()=>{
+  const area=page.locator('.ant-card').filter({has:page.getByText('Save this area',{exact:true})}).last();
+  await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Save protected photos separately with this area'}).check();
+  let pack;if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return {packId:value.packId,bounds:value.bounds};}}return null;},options.pack);assert.ok(pack);}else{
+  const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v7/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());pack=await response.json();}
+  await area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:1200000});await area.getByRole('button',{name:'Save on this device',exact:true}).click();
+  await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
+  return {packId:pack.packId,bounds:pack.bounds};
+ });
+ await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true};});
+ await step('draw-numbered-problem-offline',async()=>{
+  await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByRole('button',{name:'Draw a problem on device',exact:true}).first().click();
+  const surface=page.getByRole('application',{name:'Photo markup drawing surface'});
+  if(options.mobile&&options.browser==='chromium'){
+   const box=await surface.boundingBox();assert.ok(box);const touch=await context.newCDPSession(page);
+   const point=(x,y)=>[{x:box.x+box.width*x,y:box.y+box.height*y,id:1,radiusX:1,radiusY:1}];
+   await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:point(.35,.7)});
+   for(const [x,y] of [[.4,.6],[.45,.5],[.5,.4],[.55,.3]])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:point(x,y)});
+   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
+  }else{await surface.focus();await surface.press('Enter');await surface.press('Shift+ArrowRight');await surface.press('Shift+ArrowUp');await surface.press('Enter');await surface.press('Escape');}
+  await page.getByLabel('Problem name',{exact:true}).fill(name);await page.getByLabel('Font grade',{exact:true}).fill('4');await page.getByLabel('Problem description',{exact:true}).fill('ROCKDEV E2E TEST ROUTE. Offline capture from lower centre to upper right.');await page.getByRole('button',{name:'Save drawing on device',exact:true}).click();
+  await page.getByText('Drawing saved on device',{exact:true}).waitFor();const number=page.getByRole('img',{name:'Provisional problem drawing',exact:true}).locator('text');const box=await number.boundingBox();assert.ok(box&&box.height>=16&&box.height<=40);
+  return {capture:options.mobile?'native touch':'keyboard',numberHeight:box.height};
+ });
+ await step('remove-area-retain-draft-and-restart',async()=>{
+  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();await page.getByRole('button',{name:'Remove area',exact:true}).first().click();await page.getByRole('button',{name:'Remove area',exact:true}).waitFor({state:'hidden'});
+  await context.close();context=await launch(true);page=context.pages()[0];recordPage();await page.goto(location,{waitUntil:'domcontentloaded'});await unlock();await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByText('Drawing saved on device',{exact:true}).waitFor();
+  return {browserRestart:true,areaRemoved:true,draftRetained:true};
+ });
+ await step('reconnect-through-native-replay',async()=>{
+  await context.setOffline(false);
+  for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied)return applied;await page.waitForTimeout(2000);}
+  throw Error('Offline drawing did not reach an attributed verified native revision');
+ });
+ await step('verify-persisted-native-photo',async()=>{
+  const result=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);assert.ok(result);
+  const value=await page.evaluate(async({placeId,problemId})=>{
+   const response=await fetch('/api/v6/rockdev/places/'+placeId+'/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false',{credentials:'same-origin',cache:'no-store'});if(!response.ok)return null;const body=await response.json();
+   for(const photo of body.boulders?.flatMap(b=>b.photos??[])??[]){const problem=photo.drawing?.problems?.find(p=>p.id===problemId);if(problem)return {photoId:photo.id,revisionId:photo.currentPreviewRevisionId,problemId:problem.id,lineDrawn:problem.lineDrawn};}return null;
+  },{placeId:options.place,problemId:result.recordId});assert.ok(value?.lineDrawn);assert.equal(value.revisionId,result.drawingRevisionId);
+  await page.goto(location,{waitUntil:'domcontentloaded'});const preview=page.locator('.photo-card img.boulder-photo').first();await preview.waitFor({timeout:45000});await preview.evaluate(async e=>{await e.decode();if(!e.naturalWidth)throw Error('Native preview has no pixels');});await preview.screenshot({path:join(options.output,'verified-native-preview.png')});return value;
+ });
+ }
+ assert.deepEqual(errors,[]);
+}catch(error){failure={stage,name:error.name,message:error.message.slice(0,300)};process.exitCode=1;await report();}
+finally{await context.close().catch(()=>undefined);await report();await proxy.close();}
+console.log(JSON.stringify({browser:options.browser,mobile:!!options.mobile,passed:!failure,events:events.length,...(failure?{failure}:{})}));
