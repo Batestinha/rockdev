@@ -148,10 +148,14 @@ try{
   if(options['lose-commit-ack'])await context.route(origin+'/api/v9/rockdev/offline/batches',async route=>{
    // Forward to the real service, then lose one already committed response.
    // The application must recover its original durable batch without a fixture.
-   const response=await route.fetch(),body=response.ok()?await response.json().catch(()=>null):null;
+   try{
+   // Node's request client does not use the Firefox profile's private CA.
+   // The candidate proxy verifies the actual public upstream certificate.
+   const response=await route.fetch({ignoreHTTPSErrors:true}),body=response.ok()?await response.json().catch(()=>null):null;
    if(!lostCommitAck&&body?.stage==='COMMITTED'&&body.results?.some(r=>r.status==='APPLIED'&&r.drawingRevisionId)){
     lostCommitAck={batchId:body.batchId,operationIds:body.results.map(r=>r.operationId)};await route.abort('failed');
    }else await route.fulfill({response});
+   }catch(error){errors.push({name:error.name,stage:'real-service-network-fault'});await route.abort('failed').catch(()=>undefined);}
   });
   await context.setOffline(false);
   for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied){
