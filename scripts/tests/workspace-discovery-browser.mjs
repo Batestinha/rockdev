@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { reviewCandidate, reviewedPlace, candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
-import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope} from '@topomare/rockdev-contracts';
+import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1} from '@topomare/rockdev-contracts';
 
 const fixtureRole=process.env.ROCKDEV_FIXTURE_ROLE??"full";
 assert(["full","viewer","operator","admin"].includes(fixtureRole),"Synthetic role is invalid");
@@ -29,7 +29,7 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -178,6 +178,8 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
+    if(path==='/platform-api/v1/auth/session')return await fulfill(requestId,{authenticated:true,
+      user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic test actor'}});
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
@@ -220,6 +222,9 @@ async function intercept({ requestId, request }) {
     assert.equal(request.method, "GET", "Only fixture scan-control writes are permitted");
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+    if(path==='/api/health/live')return await fulfill(requestId,{ok:true});
+    if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:1,
+      distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
     if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,scanningStatus());
     if(path==='/api/v1/rockdev/scanning-plan/seed')return await fulfill(requestId,scanningSeed);
@@ -296,6 +301,7 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
+    if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});}
     if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean)});
     if(path==='/api/v4/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
@@ -360,7 +366,7 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='smoke'||mode==='role'?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
   if(mode==='role'){
     await eventually(()=>evaluate("!!document.querySelector('.workspace-panel-launcher button')"));
@@ -415,6 +421,42 @@ try {
     await writeFile(join(runtime,'geology-context.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
     checks.push({name:'map-browse-panel-and-in-app-geology',passed:true});
     assert.equal(errors.length,0,JSON.stringify(errors));
+    succeeded=true;
+  }else if(mode==='coverage'){
+    const coverageReads=()=>requests.filter(r=>r.path.endsWith('/detector/coverage')).length;
+    const progressReads=()=>requests.filter(r=>r.path.endsWith('/detector/progress')).length;
+    const painted=()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return m?.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0;})()");
+    const launch=async label=>{
+      await evaluate(`(()=>{const b=[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(label)});if(!b)throw Error('Missing workspace');b.dataset.coverageControl='launcher';})()`);
+      await click('[data-coverage-control=launcher]');await evaluate("document.querySelector('[data-coverage-control=launcher]')?.removeAttribute('data-coverage-control')");
+    };
+    await delay(1300);assert.equal(coverageReads(),0);assert.equal(progressReads(),0);
+    await click('.rockdev-map-legend > summary');await click('[aria-label="Show scan coverage"]');
+    await eventually(painted);assert(coverageReads()>0);assert.equal(progressReads(),0);
+    await record('coverage-loads-and-paints-in-places',true);
+    await launch('Administration');
+    const before=coverageReads();await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:16.5});undefined");
+    await eventually(()=>coverageReads()>before);await eventually(painted);assert.equal(progressReads(),0);
+    await record('coverage-refreshes-in-administration',true);
+    await click('.rockdev-map-legend > summary');
+    const camera=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return [m.getCenter().lng,m.getCenter().lat,m.getZoom()];})()");
+    const point=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project([-9.0914,38.441]),r=m.getCanvas().getBoundingClientRect();return {x:r.x+p.x,y:r.y+p.y};})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
+    await eventually(()=>evaluate("!![...document.querySelectorAll('.workspace-panel-heading')].find(e=>e.textContent.includes('Discovery in selected area'))"));
+    assert.deepEqual(await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return [m.getCenter().lng,m.getCenter().lat,m.getZoom()];})()"),camera);
+    await eventually(()=>progressReads()>0);await record('cell-tap-opens-inspection-without-camera-action',true);
+    await click('.rockdev-map-legend > summary');await click('[aria-label="Show scan coverage"]');
+    await eventually(async()=>!await painted());await delay(1000);const disabled=coverageReads();
+    await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:16});undefined");await delay(1300);
+    assert.equal(coverageReads(),disabled);await record('coverage-off-stops-paint-and-viewport-requests',true);
+    await click('[aria-label="Show scan coverage"]');await eventually(painted);await delay(1000);
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");await delay(1300);
+    const browsing=coverageReads();assert.equal(await evaluate("!!document.querySelector('.site-map canvas')"),false);await delay(1300);
+    assert.equal(coverageReads(),browsing);
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Map').click()");
+    await eventually(()=>coverageReads()>browsing);await eventually(painted);await record('browse-pauses-coverage-and-map-resumes',true);
+    assert.equal(errors.length,0,JSON.stringify(errors));assert.equal((await facts()).mapErrors.length,0);
     succeeded=true;
   }else{
   await setLegend(true);

@@ -3,7 +3,8 @@ import {useEffect,useState} from 'react';
 import {DiscoveryProgressSchema,DiscoveryScanCoverageSchema as DiscoveryCoverageSchema,type DiscoveryProgress,type DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 
-export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{west:number;south:number;east:number;north:number;zoom:number},coverageEnabled=true) {
+// Status belongs to the Discovery panel; coverage belongs to the visible map.
+export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{west:number;south:number;east:number;north:number;zoom:number},coverageEnabled=true,coverageActive=active) {
   const [progress,setProgress]=useState<DiscoveryProgress>(),[coverage,setCoverage]=useState<DiscoveryCoverage>();
   const [progressError,setProgressError]=useState(false),[coverageError,setCoverageError]=useState(false);
   const [revision,setRevision]=useState(0),[now,setNow]=useState(Date.now()),[coverageQuery,setCoverageQuery]=useState<string>();
@@ -30,7 +31,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     void load();return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,revision]);
   useEffect(()=>{
-    if(!online||!active||!visible||!coverageEnabled)return;
+    if(!online||!coverageActive||!visible||!coverageEnabled)return;
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
       if(!query){setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);return;}
@@ -40,7 +41,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     }catch{if(!c.signal.aborted)setCoverageError(true);}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
     timer=setTimeout(()=>void load(),250);return()=>{c.abort();clearTimeout(timer);};
-  },[online,active,visible,query,revision,coverageEnabled]);
+  },[online,coverageActive,visible,query,revision,coverageEnabled]);
   // Keep the previous cells during a request. Progress polling is independent
   // of the camera, so continuous panning cannot abort worker status updates.
   return {progress,coverage,coverageUpdating:coverageQuery!==query,

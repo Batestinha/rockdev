@@ -428,7 +428,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[scanCoveragePreference]);
   const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('COMBINED');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
-  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery',viewport,scanCoverageVisible);
+  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery',viewport,scanCoverageVisible,active&&mainView==='map');
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
@@ -1489,6 +1489,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     }else if(priorityMapIntent!=='AREA'&&!g.preview&&'point' in g.geometry){setPriorityReference(g.geometry.point);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
                   }}
                   onScanCoverageSelect={id=>{
+                    setWorkspace('discovery');setOfflinePanelOpen(false);
                     setPanelOpen(true);
                     const area=discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties;
                     setSelectedScanArea(area);setScanDetailsOpen(true);setLegendOpen(false);
