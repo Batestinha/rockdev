@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import {DrawpileTopoContributionAgentRequestSchema,drawpileContributionLayerName} from "@topomare/rockdev-contracts";
 import {
   DrawpileCommandAgentContractError,
   DrawpileCommandAgentRejectedError,
   DrawpileCommandAgentUnavailableError,
   HttpDrawpileCommandAgent,
   HttpProtectedMediaReadAuthorizer,
+  HttpRecordingReadAuthorizer,
   ProtectedMediaReadAuthorizerUnavailableError,
 } from "../src/rockdev/drawpile-command-agent.js";
 
@@ -194,6 +196,22 @@ describe("Drawpile command-agent HTTP boundary", () => {
     await expect(rejectionAgent.provisionDocument(provisionRequest)).rejects.toMatchObject<
       Partial<DrawpileCommandAgentRejectedError>
     >({ code: "background_digest_mismatch" });
+  });
+
+  it("passes a versioned recording authorization into the strict native replay command",async()=>{
+    const contributionId=photoId,actorUserId=blobId,stableCode="R001",expiresAt="2026-08-17T20:05:00.000Z";
+    const authorization={contributionId,sha256:blobSha256,byteSize:1936,
+      url:`https://recordings.topomare.test/v1/recordings/${blobSha256}?contributionId=${contributionId}&byteSize=1936&expiresAt=2026-08-17T20%3A05%3A00.000Z&cap=${readCapability}`,expiresAt};
+    const authorizer=new HttpRecordingReadAuthorizer("https://recordings.topomare.test","https://recordings.topomare.test",
+      token,1000,vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({schemaVersion:1,...authorization})));
+    const read=await authorizer.authorizeRead({contributionId,sha256:blobSha256,byteSize:1936});
+    const command={schemaVersion:1,commandTopic:"drawpile.topo_contribution.replay",idempotencyKey:`drawpile-contribution:${contributionId}`,
+      payloadSha256,contributionId,drawingDocumentId,drawpileSessionUlid:"00000000000000000000000001",lineId:photoId,
+      semanticLayerId:blobId,stableCode,actorUserId,baseResetStartId:1790571048,baseHistoryPosition:311,
+      backgroundPixelSha256:pixelSha256,recordingSha256:blobSha256,recordingByteSize:1936,
+      layerName:drawpileContributionLayerName(stableCode,actorUserId,contributionId),replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1",
+      recordingReadAuthorization:read};
+    expect(DrawpileTopoContributionAgentRequestSchema.parse(command).recordingReadAuthorization).toEqual(authorization);
   });
 
   it("bounds protected-media responses and validates their immutable echoes", async () => {

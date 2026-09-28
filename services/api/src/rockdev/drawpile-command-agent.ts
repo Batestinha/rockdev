@@ -555,7 +555,8 @@ export class HttpRecordingReadAuthorizer implements RecordingReadAuthorizer {
       ) {
         throw new Error("recording authorization identity differs");
       }
-      return authorized;
+      return {contributionId:authorized.contributionId,sha256:authorized.sha256,
+        byteSize:authorized.byteSize,url:authorized.url,expiresAt:authorized.expiresAt};
     } catch {
       throw new RecordingReadAuthorizerUnavailableError();
     }
