@@ -178,11 +178,14 @@ try{
   await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByRole('button',{name:'Draw a problem on device',exact:true}).first().click();
   const surface=page.getByRole('application',{name:'Photo markup drawing surface'});
   if(options.mobile&&options.browser==='chromium'){
+   await surface.scrollIntoViewIfNeeded();
    const box=await surface.boundingBox();assert.ok(box);const touch=await context.newCDPSession(page);
    const point=(x,y)=>[{x:box.x+box.width*x,y:box.y+box.height*y,id:1,radiusX:1,radiusY:1}];
    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:point(.35,.7)});
    for(const [x,y] of [[.4,.6],[.45,.5],[.5,.4],[.55,.3]])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:point(x,y)});
    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
+   await page.getByRole('button',{name:'Undo stroke',exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:'Undo stroke',exact:true}).isEnabled(),true);
   }else{await surface.focus();await surface.press('Enter');await surface.press('Shift+ArrowRight');await surface.press('Shift+ArrowUp');await surface.press('Enter');await surface.press('Escape');}
   await page.getByLabel('Problem name',{exact:true}).fill(name);await page.getByLabel('Font grade',{exact:true}).fill('4');await page.getByLabel('Problem description',{exact:true}).fill('ROCKDEV E2E TEST ROUTE. Offline capture from lower centre to upper right.');await page.getByRole('button',{name:'Save drawing on device',exact:true}).click();
   await page.getByText('Drawing saved on device',{exact:true}).waitFor();const number=page.getByRole('img',{name:'Provisional problem drawing',exact:true}).locator('text');const box=await number.boundingBox();assert.ok(box&&box.height>=16&&box.height<=40);

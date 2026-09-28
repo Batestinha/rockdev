@@ -1780,8 +1780,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Alert type="warning" showIcon message="Group suggestions unavailable"
                     description={parentCandidatesError} />
                 ) : null}
-                {createKind==='BOULDER'&&createMutationId&&offline.online?<PhotoPicker draftKey={manualPhotosKey}
-                  canAdd={offline.online&&bootstrap?.capabilities.canAddPhoto===true} disabled={submitting} online={offline.online}/>:null}
+                {createKind==='BOULDER'&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
+                  canAdd={offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture("rockdev.photo.add")}
+                  disabled={submitting} online={offline.online}/>:null}
                 {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message="Remove selected boulder photos before saving another place kind."
                   action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>Remove photos</Button>}/>:null}
                 <Space wrap size="small">
