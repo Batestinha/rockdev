@@ -79,6 +79,13 @@ try{
   await page.goto(location,{waitUntil:'domcontentloaded'});return {liveSession:true};
  });
  await step('enroll-persistent-workspace',async()=>{
+  // Resume through the product's update flow without clearing its durable drafts.
+  const update=page.getByRole('button',{name:'Update Rockdev',exact:true});
+  await page.getByRole('button',{name:/^(?:Update Rockdev|Offline & Sync)$/u}).first().waitFor({timeout:45000});
+  if(await update.isVisible()){
+   await update.click();await update.waitFor({state:'hidden',timeout:45000});
+   await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
+  }
   await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:45000});await page.waitForTimeout(400);
   const before=new URL(page.url());
   await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
