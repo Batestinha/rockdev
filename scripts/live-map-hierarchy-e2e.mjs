@@ -37,7 +37,7 @@ if(proxy&&options.browser==='firefox'){
 const context=await (options.browser==='chromium'?chromium:firefox).launchPersistentContext(profile,{headless:true,
  viewport:{width:1440,height:900},...(proxy?{proxy:{server:proxy.server}}:{}),
  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],ignoreHTTPSErrors:!!proxy}:{})});
-const page=context.pages()[0],events=[],mapReads=[];let failed=false;
+const page=context.pages()[0],events=[],mapReads=[];let failed=false,viewportReadStart=0;
 page.on('response',async response=>{
  if(new URL(response.url()).pathname!=='/api/v1/rockdev/map-nodes/viewport')return;
  const read={zoom:Number(new URL(response.url()).searchParams.get('zoom')),status:response.status()};mapReads.push(read);
@@ -45,7 +45,7 @@ page.on('response',async response=>{
 });
 async function mapReady(zoom){
  for(let i=0;i<60;i++){
-  if(mapReads.some(r=>Math.abs(r.zoom-zoom)<.01&&r.status===200&&Array.isArray(r.nodes))&&
+  if(mapReads.slice(viewportReadStart).some(r=>Math.abs(r.zoom-zoom)<.01&&r.status===200&&Array.isArray(r.nodes))&&
    await page.locator('.rockdev-results').getAttribute('aria-busy')==='false'){
     await page.waitForTimeout(700);return;
   }
@@ -58,11 +58,13 @@ const report=()=>writeFile(join(options.output,'report.json'),JSON.stringify({br
 async function step(name,action){let passed=false,detail;try{detail=await action();passed=true;return detail;}
  finally{events.push({name,passed,detail});await page.screenshot({path:join(options.output,events.length+'-'+name+'.png'),
   mask:[page.locator('#username,#password,#topomare-mfa-code')]}).catch(()=>undefined);await report();}}
-const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
+// Compare at the precision persisted by WorkspaceMap, including initial URLs
+// whose input coordinates may contain more decimals than the saved camera.
+const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(value=>Number(Number(value).toFixed(5)));
 function project([lon,lat],zoom){const scale=512*2**zoom,radians=lat*Math.PI/180;
  return [(lon+180)/360*scale,(1-Math.log(Math.tan(radians)+1/Math.cos(radians))/Math.PI)/2*scale];}
 async function tap(place){const before=camera(),canvas=page.locator('.site-map .maplibregl-canvas').first(),box=await canvas.boundingBox();
- assert.ok(box);const read=mapReads.findLast(read=>Math.abs(read.zoom-before[2])<.01&&read.nodes);
+ assert.ok(box);const read=mapReads.slice(viewportReadStart).findLast(read=>Math.abs(read.zoom-before[2])<.01&&read.nodes);
  const node=read?.nodes.find(node=>node.kind==='PLACE'&&node.placeId===place.placeId);
  const coordinate=options['candidate-ui']?(place.kind==='BOULDER'?place.location:place.labelPoint).coordinates:node?.point;
  assert.ok(coordinate,'Expected named place is missing from the shared feed');
@@ -96,7 +98,7 @@ try{
   assert.ok(visible.length,'A hierarchy level was skipped');return index===chain.length-1?visible[0]:visible.at(-1);
  });
  const center=boulder.location.coordinates;
- await page.goto(origin+'/?view=map'+(options['explore-only']==='true'?'&place='+chain[0].placeId:'')+'&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
+ viewportReadStart=mapReads.length;await page.goto(origin+'/?view=map'+(options['explore-only']==='true'?'&place='+chain[0].placeId:'')+'&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
  await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zooms[0]);await page.waitForTimeout(2500);
  for(const index of options['explore-only']==='true'?[]:[0,1,2,3,2,1,0])await step('manual-'+chain[index].kind.toLowerCase()+'-'+events.length,async()=>{
   while(Math.abs(camera()[2]-zooms[index])>.01){
@@ -112,12 +114,12 @@ try{
   return {placeId:chain[index].placeId,kind:chain[index].kind,zoom:zooms[index],visibleAndTappable:true,inspectionPreservedCamera:true};
  });
  for(const [index,zoom] of [[0,12.60469],[1,14.84809],[2,16.85221]])await step('screenshot-boundary-'+chain[index].kind.toLowerCase(),async()=>{
-  await page.goto(origin+'/?view=map&map='+[...center,zoom,0].join(','),{waitUntil:'domcontentloaded'});
+  viewportReadStart=mapReads.length;await page.goto(origin+'/?view=map&map='+[...center,zoom,0].join(','),{waitUntil:'domcontentloaded'});
   await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zoom);await tap(chain[index]);
   return {zoom,kind:chain[index].kind,visibleAndTappable:true,noNumberedPlaceGroups:true};
  });
  // Return to Region for an explicit, one-level Explore action.
- await page.goto(origin+'/?view=map&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
+ viewportReadStart=mapReads.length;await page.goto(origin+'/?view=map&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
  await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zooms[0]);await tap(chain[0]);
  await step('explore-one-level',async()=>{
   const panel=page.locator('.workspace-detail-panel').filter({has:page.getByRole('heading',{name:chain[0].name,exact:true})});
