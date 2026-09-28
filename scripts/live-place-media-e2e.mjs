@@ -322,9 +322,15 @@ try{
     await image.waitFor({timeout:30000});
     await image.evaluate(async element=>{if(!element.complete)await new Promise((resolve,reject)=>{element.addEventListener('load',resolve,{once:true});element.addEventListener('error',reject,{once:true});});
       if(element.naturalWidth<1)throw Error('Drawn preview has no pixels');});
-    await image.scrollIntoViewIfNeeded();
-    await image.screenshot({path:join(options.output,'persisted-topo-preview.png')});
-    return {...value,previewPixels:await image.evaluate(e=>({width:e.naturalWidth,height:e.naturalHeight}))};
+    let previewPixels;
+    for(let attempt=0;attempt<3;attempt++){
+      try{
+        await image.waitFor({timeout:30000});await image.evaluate(e=>e.decode());
+        await image.screenshot({path:join(options.output,'persisted-topo-preview.png')});
+        previewPixels=await image.evaluate(e=>({width:e.naturalWidth,height:e.naturalHeight}));break;
+      }catch(error){if(attempt===2||!String(error.message).includes('not attached'))throw error;}
+    }
+    return {...value,previewPixels};
   });
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',message:String(error?.message??error).slice(0,300),url:sanitize(page.url()),
   alerts:await page.locator('[role="alert"],.ant-alert-message').allTextContents().then(x=>x.map(s=>s.slice(0,150)),()=>[])});
