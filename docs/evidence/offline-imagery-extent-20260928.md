@@ -83,3 +83,39 @@ proxy. Syntax checking passed; public execution awaits feature qualification.
 | `fresh-imagery-all-tiles-subpixel-fixed-20260928.json` | `07be7d6e0ab59f2182c5ba034b98ecce0910dff329a1ba36a5be634b362fa239` |
 | `offline-imagery-subpixel.unit.log` | `2bfb441aa5c801e5648744aa8abad3fb982cfa48faa375a01e33a7f508806220` |
 | `offline-imagery-subpixel.worker-typecheck.log` | `084cc76ae2c40bd3ed8d400fde953c5221b69b294952361019ac4c6d33fd456d` |
+
+## Deployed corrected worker
+
+Release `rockdev-imagery-extent-r3-e13d485-20260928` is live from commit
+`e13d485b0689c630dad8bfd369a2321dbb37e0b9`, tree
+`e1f37b2f0e1414c899a70a09252cff54d048a90c`.
+The enabled inventory SHA-256 is
+`fcbfcca861a8ad189ab12d256ad1e2ee07102fc600aef65e881abfbe3214fce5`.
+All 4 activation probes and service verification passed; the scheduler timer
+was restored and active. The full offline UI remains disabled.
+
+| Role | Image digest |
+| --- | --- |
+| API | `sha256:bac2825d4133c8d6959548c920ef268e78af1a8b940230165a4c69b2884b74c8` |
+| Web | `sha256:f3129edd3012f72fbff89d13fbcaaf7f0e9a3fbe86ac74853d10b2132e4a9d7c` |
+| Map worker | `sha256:11b6d28911486ec2f63e716016a6903ae69c64002c334bfd2421d0508a532c92` |
+
+The initial worker-only candidate failed the required source binding check for
+API/Web. It was not activated. Matching source images were built and staged
+through the same check; it was not relaxed. The failed staging log is retained.
+
+The original `be373982-7df3-46da-aee0-b01c6d2a3cf0` request exhausted its
+fifth attempt under the old worker before activation. Its failure records and
+one completed file receipt remain intact. The preserved Chromium profile
+requested `d3a3fc43-0a70-4b54-85ed-09d2fcd15ea8` through the real UI after the
+update, confirming the terminal request was replaced with a new identity.
+This request is queued in the shared scheduler; it has no reported failure.
+The browser helper now checks terminal states promptly and retains the old
+request identity when retrying through the UI. Published-bundle and fresh
+cold-offline journeys remain pending.
+
+| Evidence | SHA-256 |
+| --- | --- |
+| `rockdev-imagery-extent-r2-stage-release.log` | `f5c1d51d48726fa6fa862c06ecf8272546cefa694b3cbd4fce4eb6fd865affac` |
+| `rockdev-imagery-extent-r3.activation.log` | `ec76a561d07a17438b948c9cccd02d790340c0630d0fe13e444e26f30bea1e5a` |
+| `fresh-imagery-staging-before-e13d485.json` | `0c05b0f731c77913cb3d76b38ef14c18b9c4eb2de1e709d5965516034333528c` |

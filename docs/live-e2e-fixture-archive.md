@@ -33,3 +33,19 @@ session, refresh, and confirm its media and drawing receipts remain available
 through the archived view. Only then retire the machine test cohort through
 Platform's unattended E2E host runner. If any precondition fails, keep the
 fixture active for diagnosis; do not use direct SQL to bypass the procedure.
+
+## Field photo captures without problems
+
+A geotagged offline photo capture can legitimately create a labeled Boulder
+without a problem. For that fixture, pass the explicit
+`--evidence-kind PHOTO_WITHOUT_PROBLEMS` to both `plan` and `apply`.
+The tool counts all problem records across its protected photos, including
+archived records, and requires that count to be zero. The ordinary mode still
+requires an archived problem. Both modes retain the exact creator, cohort,
+label, revision, BUSTED stage, photo, lease, promotion, and submission checks.
+
+The explicit mode and zero count are bound into its plan hash and immutable
+receipt. Receipt replay requires the same evidence kind. Existing ordinary
+plans and receipt hashes retain their contract and fields. No migration is
+needed. Deploy the updated operator image through the coordinated procedure
+before using this mode; do not use SQL to bypass it.

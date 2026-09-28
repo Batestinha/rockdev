@@ -17,8 +17,8 @@ if(url.hostname!=='127.0.0.1'||url.port!=='55496'||url.pathname!=='/rockdev')
 const pool=new pg.Pool({connectionString:url.toString(),max:6});
 const actor=randomUUID(),other=randomUUID(),cohort=randomUUID(),place=randomUUID();
 const name='Rockdev E2E isolated boulder',sourceSha='a'.repeat(64),pixelSha='b'.repeat(64);
-async function command(action,extra=[],who=actor){
-  const args=['--cohort',cohort,'--place',place,'--actor',who,'--name',name];
+async function command(action,extra=[],who=actor,{placeId=place,label=name}={}){
+  const args=['--cohort',cohort,'--place',placeId,'--actor',who,'--name',label];
   const child=spawn(process.execPath,['--import','tsx','scripts/archive-live-e2e-fixture.ts',action,...args,...extra],
     {env:{...process.env,ROCKDEV_DATABASE_URL_FILE:file},stdio:['ignore','pipe','pipe']});
   const chunks={stdout:[],stderr:[]};
@@ -67,6 +67,8 @@ try{
   const plan=JSON.parse(preview.stdout);
   assert.equal(plan.protectedPhotos,1);
   assert.equal(plan.archivedProblems,1);
+  const incorrectKind=await command('plan',['--revision',String(revision),'--evidence-kind','PHOTO_WITHOUT_PROBLEMS']);
+  assert.notEqual(incorrectKind.code,0,'even an archived problem excludes the photo without problems mode');
   const tampered=await command('apply',['--revision',String(revision),'--plan-sha256','f'.repeat(64)]);
   assert.notEqual(tampered.code,0,'a changed plan cannot archive the Boulder');
   assert.equal((await pool.query('SELECT archived_at FROM rockdev.boulders WHERE id=$1',[place])).rows[0].archived_at,null);
@@ -86,5 +88,38 @@ try{
   assert.deepEqual(retained,{archived:true,photos:1,problems:1,receipts:1});
   await assert.rejects(pool.query(`UPDATE rockdev.live_e2e_fixture_archives SET recorded_at=clock_timestamp()
     WHERE place_id=$1`,[place]));
-  process.stdout.write('archive plan, exact actor, apply, replay, retention, and immutable receipt passed\n');
+  const photoPlace=randomUUID(),photoLabel='Rockdev E2E isolated photo capture';
+  await pool.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
+    position_source,creation_origin,standalone_lifecycle,feature_kind)
+    VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.51,40),4326),
+      'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[photoPlace,photoLabel,actor]);
+  const photoUpload=await photos.createUploadIntent(actor,photoPlace,{mutationId:randomUUID(),fileName:'capture.jpg',
+    byteSize:2048,mimeType:'image/jpeg',sha256:sourceSha,width:100,height:100,capturedAt:new Date().toISOString()});
+  await photos.completeUpload(actor,photoUpload.uploadId,{});
+  const photoTransition=await pool.connect();
+  try{await photoTransition.query('BEGIN');
+    await photoTransition.query("UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[photoPlace]);
+    await reconcilePlaceGroups(photoTransition,actor,randomUUID());await photoTransition.query('COMMIT');
+  }catch(error){await photoTransition.query('ROLLBACK');throw error;}
+  finally{photoTransition.release();}
+  const photoRevision=Number((await pool.query('SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1',[photoPlace])).rows[0].aggregate_revision);
+  const fixture={placeId:photoPlace,label:photoLabel},revisionArgs=['--revision',String(photoRevision)];
+  const missingKind=await command('plan',revisionArgs,actor,fixture);
+  assert.notEqual(missingKind.code,0,'the default continues to require an archived problem');
+  const photoArgs=[...revisionArgs,'--evidence-kind','PHOTO_WITHOUT_PROBLEMS'];
+  const photoPreview=await command('plan',photoArgs,actor,fixture);assert.equal(photoPreview.code,0,photoPreview.stderr);
+  const photoPlan=JSON.parse(photoPreview.stdout);assert.equal(photoPlan.totalProblems,0);assert.equal(photoPlan.protectedPhotos,1);
+  const photoApply=await command('apply',[...photoArgs,'--plan-sha256',photoPlan.planSha256],actor,fixture);
+  assert.equal(photoApply.code,0,photoApply.stderr);const photoReceipt=JSON.parse(photoApply.stdout);
+  assert.equal(photoReceipt.receipt.evidenceKind,'PHOTO_WITHOUT_PROBLEMS');assert.equal(photoReceipt.receipt.totalProblems,0);
+  const wrongReplay=await command('apply',[...revisionArgs,'--plan-sha256',photoPlan.planSha256],actor,fixture);
+  assert.notEqual(wrongReplay.code,0,'receipt replay remains bound to the explicit evidence kind');
+  const photoReplay=await command('apply',[...photoArgs,'--plan-sha256',photoPlan.planSha256],actor,fixture);
+  assert.equal(photoReplay.code,0,photoReplay.stderr);assert.equal(JSON.parse(photoReplay.stdout).receiptSha256,photoReceipt.receiptSha256);
+  const photoRetained=(await pool.query(`SELECT b.archived_at IS NOT NULL archived,
+    (SELECT count(*)::int FROM rockdev.protected_photos p JOIN rockdev.photo_submissions s ON s.id=p.submission_id WHERE s.boulder_id=b.id) photos,
+    (SELECT count(*)::int FROM rockdev.live_e2e_fixture_archives WHERE place_id=b.id) receipts
+    FROM rockdev.boulders b WHERE b.id=$1`,[photoPlace])).rows[0];
+  assert.deepEqual(photoRetained,{archived:true,photos:1,receipts:1});
+  process.stdout.write('archive plan, exact actor, apply, replay, retention, immutable receipt, and explicit photo without problems mode passed\n');
 }finally{await pool.end();}

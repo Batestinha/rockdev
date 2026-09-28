@@ -12,17 +12,19 @@ import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
 if(options['candidate-ui'])assert.ok(options['candidate-ui'].startsWith('/')&&options['candidate-ui']===resolve(options['candidate-ui']));
 if(options['lose-commit-ack'])assert.ok(options['candidate-ui'],'Lost acknowledgement injection requires the explicit candidate proxy');
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
-assert.ok(!options.mobile||options.mobile==='true');assert.ok(!options['resume-area']||options['resume-area']==='true');if(options['resume-area'])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);process.umask(0o077);
+assert.ok(!options.mobile||options.mobile==='true');
+for(const name of ['resume-area','retry-area']){assert.ok(!options[name]||options[name]==='true');if(options[name])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);}
+assert.ok(!(options['resume-area']&&options['retry-area']));assert.ok(!(options['retry-area']&&options['resume-draft']));process.umask(0o077);
 for(const name of ['lose-commit-ack','duplicate-tabs','resume-draft'])assert.ok(!options[name]||options[name]==='true');
-const resumed=!!(options['resume-area']||options['resume-draft']);
-if(options['import-pack']){assert.ok(options['import-pack'].startsWith('/')&&resolve(options['import-pack'])===options['import-pack']);assert.ok(!options['resume-area']);}
+const resumed=!!(options['resume-area']||options['retry-area']||options['resume-draft']);
+if(options['import-pack']){assert.ok(options['import-pack'].startsWith('/')&&resolve(options['import-pack'])===options['import-pack']);assert.ok(!options['resume-area']&&!options['retry-area']);}
 await mkdir(options.output,{mode:0o700,...(resumed?{recursive:true}:{})});
 const handle=await open(join(options.credentials,options.role+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let credential;
 try{const s=await handle.stat();assert.ok(s.isFile()&&s.nlink===1&&(s.mode&0o077)===0&&s.uid===process.geteuid()&&s.size<=4096);credential=JSON.parse(await handle.readFile('utf8'));}finally{await handle.close();}
@@ -168,12 +170,21 @@ try{
    return {importedPublishedBundle:true,refreshedLiveWorkspace:true};
   }
   await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Save protected photos separately with this area'}).check();
-  let pack;if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return {packId:value.packId,bounds:value.bounds};}}return null;},options.pack);assert.ok(pack);}else{
+  let pack,previousTerminalPack;
+  if(options['retry-area']){
+   previousTerminalPack=await page.evaluate(async id=>{const response=await fetch('/api/v7/rockdev/map-packs/'+id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)return null;const value=await response.json();return {packId:value.packId,state:value.state,failureCode:value.failureCode};},options.pack);
+   assert.equal(previousTerminalPack?.packId,options.pack);assert.ok(['FAILED','EXPIRED'].includes(previousTerminalPack.state));
+  }
+  if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return {packId:value.packId,bounds:value.bounds};}}return null;},options.pack);assert.ok(pack);}else{
   const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v7/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());pack=await response.json();}
-  await area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:1200000});await area.getByRole('button',{name:'Save on this device',exact:true}).click();
+  if(previousTerminalPack){assert.notEqual(pack.packId,previousTerminalPack.packId);
+   await area.getByText(previousTerminalPack.state,{exact:true}).waitFor({state:'hidden',timeout:30000});}
+  await Promise.race([area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:1200000}),
+   area.getByText(/^(FAILED|EXPIRED)$/u,{exact:true}).waitFor({timeout:1200000}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
+  await area.getByRole('button',{name:'Save on this device',exact:true}).click();
   await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
-  return {packId:pack.packId,bounds:pack.bounds};
+  return {packId:pack.packId,bounds:pack.bounds,...(previousTerminalPack?{previousTerminalPack}: {})};
  });
  await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
  await step('draw-numbered-problem-offline',async()=>{

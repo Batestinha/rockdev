@@ -8,18 +8,19 @@ import {createDatabasePool} from '../services/api/src/database.js';
 const Cli=z.object({action:z.enum(['plan','apply']),cohort:UuidSchema,place:UuidSchema,actor:UuidSchema,
   name:z.string().regex(/^Rockdev E2E [\p{L}\p{N} ._:-]{1,180}$/u),
   revision:z.coerce.number().int().positive().safe(),
+  evidenceKind:z.enum(['ARCHIVED_PROBLEMS','PHOTO_WITHOUT_PROBLEMS']).default('ARCHIVED_PROBLEMS'),
   planSha256:z.string().regex(/^[a-f0-9]{64}$/u).optional()}).strict();
 const [action,...pairs]=process.argv.slice(2);
-if(!action||pairs.length%2)throw Error('Usage: archive-live-e2e-fixture.ts plan|apply --cohort UUID --place UUID --actor UUID --name LABEL --revision N [--plan-sha256 SHA256]');
+if(!action||pairs.length%2)throw Error('Usage: archive-live-e2e-fixture.ts plan|apply --cohort UUID --place UUID --actor UUID --name LABEL --revision N [--evidence-kind ARCHIVED_PROBLEMS|PHOTO_WITHOUT_PROBLEMS] [--plan-sha256 SHA256]');
 const values:Record<string,string>={};
 for(let i=0;i<pairs.length;i+=2){
   const key=pairs[i]!,value=pairs[i+1]!;
-  if(!/^--(?:cohort|place|actor|name|revision|plan-sha256)$/u.test(key)||!value||values[key])
+  if(!/^--(?:cohort|place|actor|name|revision|evidence-kind|plan-sha256)$/u.test(key)||!value||values[key])
     throw Error('Unknown, duplicate, or empty fixture archive argument');
   values[key]=value;
 }
 const input=Cli.parse({action,cohort:values['--cohort'],place:values['--place'],actor:values['--actor'],
-  name:values['--name'],revision:values['--revision'],planSha256:values['--plan-sha256']});
+  name:values['--name'],revision:values['--revision'],evidenceKind:values['--evidence-kind'],planSha256:values['--plan-sha256']});
 if(input.action==='apply'&&!input.planSha256)throw Error('Apply requires the exact reviewed plan SHA-256');
 const digest=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
 
@@ -27,7 +28,7 @@ interface PlaceRow {
   id:string;name:string;created_by:string;source_kind:string;creation_origin:string;place_epoch:number;
   parent_place_id:string|null;standalone_lifecycle:string;aggregate_revision:string;
   archived_at:Date|null;tombstoned_at:Date|null;active_problems:number;protected_photos:number;
-  archived_problems:number;active_field_leases:number;active_topo_leases:number;
+  archived_problems:number;total_problems:number;active_field_leases:number;active_topo_leases:number;
   promotion_members:number;catalog_submissions:number;
 }
 async function readPlace(client:PoolClient):Promise<PlaceRow>{
@@ -41,6 +42,11 @@ async function readPlace(client:PoolClient):Promise<PlaceRow>{
       JOIN rockdev.protected_photos p ON p.id=d.photo_id
       JOIN rockdev.photo_submissions s ON s.id=p.submission_id
       WHERE s.boulder_id=b.id AND line.archived_at IS NOT NULL) archived_problems,
+    (SELECT count(*)::int FROM rockdev.topo_lines line
+      JOIN rockdev.drawing_documents d ON d.id=line.drawing_document_id
+      JOIN rockdev.protected_photos p ON p.id=d.photo_id
+      JOIN rockdev.photo_submissions s ON s.id=p.submission_id
+      WHERE s.boulder_id=b.id) total_problems,
     (SELECT count(*)::int FROM rockdev.collaboration_field_leases lease
       WHERE (lease.record_id=b.id OR lease.place_id=b.id) AND lease.expires_at>clock_timestamp()) active_field_leases,
     (SELECT count(*)::int FROM rockdev.topo_editor_leases lease
@@ -61,7 +67,8 @@ async function readPlace(client:PoolClient):Promise<PlaceRow>{
     row.archived_at||row.standalone_lifecycle!=='BUSTED'||Number(row.aggregate_revision)!==input.revision)
     throw Error('Fixture identity, archive state, stage, or expected revision changed');
   if(row.active_problems!==0||row.active_field_leases!==0||row.active_topo_leases!==0||
-    row.promotion_members!==0||row.catalog_submissions!==0||row.protected_photos<1||row.archived_problems<1)
+    row.promotion_members!==0||row.catalog_submissions!==0||row.protected_photos<1||
+    (input.evidenceKind==='ARCHIVED_PROBLEMS'?row.archived_problems<1:row.total_problems!==0))
     throw Error('Fixture evidence or archive preconditions are incomplete');
   return row;
 }
@@ -79,9 +86,10 @@ try{
     'SELECT receipt,receipt_sha256 FROM rockdev.live_e2e_fixture_archives WHERE place_id=$1',[input.place]);
   if(prior.rows[0]){
     const receipt=z.object({cohortId:UuidSchema,placeId:UuidSchema,actorUserId:UuidSchema,
-      name:z.string()}).passthrough().parse(prior.rows[0].receipt);
+      name:z.string(),evidenceKind:z.enum(['ARCHIVED_PROBLEMS','PHOTO_WITHOUT_PROBLEMS']).optional()}).passthrough().parse(prior.rows[0].receipt);
     if(receipt.cohortId!==input.cohort||receipt.placeId!==input.place||
-      receipt.actorUserId!==input.actor||receipt.name!==input.name)
+      receipt.actorUserId!==input.actor||receipt.name!==input.name||
+      (receipt.evidenceKind??'ARCHIVED_PROBLEMS')!==input.evidenceKind)
       throw Error('Fixture archive receipt belongs to another exact cohort or actor');
     if(input.action==='plan')throw Error('Fixture has already been archived');
     await client.query('COMMIT');
@@ -94,7 +102,8 @@ try{
       aggregateRevision:Number(row.aggregate_revision),protectedPhotos:row.protected_photos,
       archivedProblems:row.archived_problems,activeProblems:row.active_problems,
       activeFieldLeases:row.active_field_leases,activeTopoLeases:row.active_topo_leases,
-      promotionMembers:row.promotion_members,catalogSubmissions:row.catalog_submissions};
+      promotionMembers:row.promotion_members,catalogSubmissions:row.catalog_submissions,
+      ...(input.evidenceKind==='PHOTO_WITHOUT_PROBLEMS'?{evidenceKind:input.evidenceKind,totalProblems:row.total_problems}:{})};
     const sha256=digest(plan);
     if(input.action==='plan'){
       await client.query('ROLLBACK');
@@ -112,7 +121,8 @@ try{
         cohortId:input.cohort,placeId:input.place,actorUserId:input.actor,name:row.name,
         previousAggregateRevision:input.revision,archivedAggregateRevision:Number(next.aggregate_revision),
         protectedPhotos:row.protected_photos,archivedProblems:row.archived_problems,
-        archiveReason:reason,archivedAt:next.archived_at.toISOString(),planSha256:sha256};
+        archiveReason:reason,archivedAt:next.archived_at.toISOString(),planSha256:sha256,
+        ...(input.evidenceKind==='PHOTO_WITHOUT_PROBLEMS'?{evidenceKind:input.evidenceKind,totalProblems:row.total_problems}:{})};
       await client.query(`INSERT INTO rockdev.live_e2e_fixture_archives
         (id,cohort_id,place_id,actor_user_id,previous_aggregate_revision,archived_aggregate_revision,
           receipt,receipt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
