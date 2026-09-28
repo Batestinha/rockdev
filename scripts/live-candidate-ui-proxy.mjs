@@ -24,12 +24,12 @@ export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitA
   await writeFile(extensions,'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:'+host+'\n',{mode:0o600});
   await run('openssl',['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN='+host,'-keyout',leafKey,'-out',csr],{maxBuffer:16384});
   await run('openssl',['x509','-req','-in',csr,'-CA',certificate,'-CAkey',key,'-CAcreateserial','-days','2','-extfile',extensions,'-out',leaf],{maxBuffer:16384});
-  const sockets=new Set(),requests=new Set();let apiRequests=0,staticRequests=0,lostOfflineCommit;
+  const sockets=new Set(),requests=new Set();let apiRequests=0,publicMapRequests=0,staticRequests=0,lostOfflineCommit;
   const https=createHttpsServer({key:await readFile(leafKey),cert:Buffer.concat([await readFile(leaf),await readFile(certificate)])},async(req,res)=>{
     if(req.headers.host!==host){res.writeHead(421);res.end();return;}
     const path=new URL(req.url,'https://'+host).pathname;
-    if(path.startsWith('/api/')||path.startsWith('/platform-api/')){
-      apiRequests++;
+    if(path.startsWith('/api/')||path.startsWith('/platform-api/')||path.startsWith('/maps/')){
+      if(path.startsWith('/maps/'))publicMapRequests++;else apiRequests++;
       const upstream=upstreamRequest('https://'+host+req.url,{method:req.method,headers:req.headers,timeout:55000},reply=>{
         if(path==='/api/v9/rockdev/offline/batches'&&req.method==='POST'&&onOfflineBatchResponse){
           // Fault the actual network response, including service-worker fetches.
@@ -98,6 +98,6 @@ export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitA
   });
   await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
   return {server:'http://127.0.0.1:'+proxy.address().port,certificate,
-    evidence:()=>({candidateStaticProxy:true,publicGatewayApis:true,apiRequests,staticRequests}),
+    evidence:()=>({candidateStaticProxy:true,publicGatewayApis:true,apiRequests,publicMapRequests,staticRequests}),
     close:async()=>{for(const request of requests)request.destroy();for(const socket of sockets)socket.destroy();https.closeAllConnections();proxy.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>https.close(r))]);}};
 }
