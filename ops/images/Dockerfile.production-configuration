@@ -1,0 +1,11 @@
+# syntax=docker/dockerfile:1.7
+# Overlay the reviewed deployment gates onto an immutable operator runtime.
+# Application code, migrations and native tools remain in the qualified base.
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+FROM ${ROCKDEV_OPERATOR_BASE_IMAGE}
+USER 0:0
+COPY --chown=0:0 ops/production /src/ops/production
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"

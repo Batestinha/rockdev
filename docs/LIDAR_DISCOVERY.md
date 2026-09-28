@@ -20,3 +20,9 @@ Objects with retained candidate locations inside the park are kept. The immutabl
 removal ledger records the boundary snapshot and retained candidate IDs. Source
 runs, receipts, annotations, evidence and developed places are preserved. This is
 an existing-candidate cleanup; it does not change future scan selection areas.
+
+Deployment requires the signed operator to apply migrations through
+`230_arrabida_candidate_removal.sql` and pass release readiness. Coordinated image
+activation does not apply database migrations. Operator Compose invocations need
+the `heavy` profile to resolve the readiness dependency graph; use
+`run --rm --no-deps` with the explicitly selected operator job.

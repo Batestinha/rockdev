@@ -375,8 +375,8 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current field journal images require ROCKDEV_MIGRATION_TARGET=226_offline_replacement_journal_v9.sql.
-rockdev_compose run --rm --no-deps migrate
+# Current LiDAR discovery images require ROCKDEV_MIGRATION_TARGET=230_arrabida_candidate_removal.sql.
+rockdev_compose --profile heavy run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init
 rockdev_compose run --rm --no-deps mergin-bootstrap-operator
@@ -410,7 +410,7 @@ rockdev_compose up --detach \
   drawpile-export-worker
 rockdev_compose up --detach drawpile-web
 # When acquisition is enabled, start dgt-acquisition-agent here after its data initializer succeeds.
-rockdev_compose run --rm --no-deps release-readiness
+rockdev_compose --profile heavy run --rm --no-deps release-readiness
 npm run production:validate -- live --env /run/rockdev/release.env
 ```
 
