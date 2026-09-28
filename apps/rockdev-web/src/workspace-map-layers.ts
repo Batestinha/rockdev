@@ -18,7 +18,11 @@ export function workspaceOfflineSourceIds(catalog:RockdevMapCatalog,visibleLayer
 }
 export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],catalog?:RockdevMapCatalog,evidenceSource?:string):MapLayerDescriptor[] {
   const source=catalog?.sources.find(s=>s.sourceId==='ortofotos');
-  const layers=[...published.filter(l=>WORKSPACE_RASTER_IDS.has(l.id)&&(l.id!=='discovery-imagery'||evidenceSource)).map(l=>l.id==='discovery-imagery'?{...l,title:'Candidate source image'}:l)];
+  const layers=[...published.filter(l=>WORKSPACE_RASTER_IDS.has(l.id)).map(l=>l.id==='discovery-imagery'?{
+    ...l,title:evidenceSource?'Candidate source image':'Downloaded imagery',
+    ...(!evidenceSource&&l.provider?{provider:{...l.provider,
+      note:'Downloaded source imagery within the covered areas. Available independently of the national imagery service; transparent pixels are outside downloaded coverage.'}}:{}),
+  }:l)];
   if(source&&(source.kind==='XYZ_RASTER'||source.kind==='WMS_RASTER'||source.kind==='RASTER_PMTILES'||source.kind==='COMPOSITE_IMAGERY')) {
     const raster=mapLibreRasterSource(source),tiles=String(raster.url??(raster.tiles as string[])[0]);
     const saved=tiles.startsWith('pmtiles://');

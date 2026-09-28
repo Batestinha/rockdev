@@ -58,6 +58,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
               <span>{lnegPage} / {Math.ceil(lnegMaps.total/20)}</span><Button size="small" disabled={lnegPage>=Math.ceil(lnegMaps.total/20)} onClick={()=>setLnegPage(p=>p+1)}>Next</Button></Space>:null}
             <p>Scale follows LNEG polygon coverage. Open a map for its printed legend and retained originals.</p></>:null}
           {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.kind==='GEOLOGY'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
+          {layer.id==='discovery-imagery'?<p>Available within downloaded coverage, independently of the national imagery service.</p>:null}
           {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres} m native<br/>
             {s.acquiredAt?new Date(s.acquiredAt).toLocaleDateString():'Acquisition date unavailable'} · {s.verticalDatum??'Vertical datum unavailable'}<br/>
             {s.attribution} · {s.license}<br/><small>Version {s.sourceVersion} · {s.sourceSha256.slice(0,12)}</small></p>)}
