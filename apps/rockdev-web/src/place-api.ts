@@ -32,6 +32,8 @@ import {
   RockdevBrowsePageV2Schema,
   RockdevPlaceViewportQueryV7Schema,
   MapNodeViewportV1Schema,
+  RockdevGroupingPolicyV1Schema,RockdevGroupingPolicyPreviewRequestV1Schema,RockdevGroupingPolicyPreviewV1Schema,
+  RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema,
   RockdevBrowsePathPageSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevBrowseTreePageSchema,
@@ -125,6 +127,21 @@ export async function loadMapNodeViewport(input:unknown,signal?:AbortSignal){
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v1/rockdev/map-nodes/viewport?${parameters}`,signal?{signal}:{});
   return MapNodeViewportV1Schema.parse(await placeResponseJson(response,64*1_048_576));
+}
+
+export async function loadGroupingPolicy(signal?:AbortSignal){
+  const response=await request('/v1/rockdev/grouping-policy',signal?{signal}:{});
+  return RockdevGroupingPolicyV1Schema.parse(await placeResponseJson(response,65_536));
+}
+export async function previewGroupingPolicy(input:unknown){
+  const response=await request('/v1/rockdev/grouping-policy/preview',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify(RockdevGroupingPolicyPreviewRequestV1Schema.parse(input))});
+  return RockdevGroupingPolicyPreviewV1Schema.parse(await placeResponseJson(response,65_536));
+}
+export async function applyGroupingPolicy(input:unknown){
+  const response=await request('/v1/rockdev/grouping-policy',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify(RockdevGroupingPolicyApplyRequestV1Schema.parse(input))});
+  return RockdevGroupingPolicyApplyResponseV1Schema.parse(await placeResponseJson(response,65_536));
 }
 
 export async function loadBrowseTreeChildren(input:unknown,signal?:AbortSignal) {

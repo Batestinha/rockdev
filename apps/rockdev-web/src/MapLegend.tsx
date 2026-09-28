@@ -35,6 +35,7 @@ export interface MapLegendControls {
   zoom:number;
   rasters:ReactNode;
   tools:ReactNode;
+  groupingDistances?:ReactNode;
 }
 
 const vectorLabels:Record<MapVectorKind,string>={
@@ -109,6 +110,7 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </details>:null}
         {places?<details aria-label="Development places key"><summary>Container marker behavior</summary>
           <p>S, A and R identify sectors, areas and regions. Their badge is derived from child lifecycles and shows Early or Advanced.</p>
+          {controls?.groupingDistances}
         </details>:null}
       </section>:null}
 

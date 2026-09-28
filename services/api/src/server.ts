@@ -153,6 +153,7 @@ import {
   RockdevPromotionService,
 } from "./rockdev/promotion-service.js";
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
+import {RockdevGroupingPolicyService,RockdevGroupingPolicyError} from './rockdev/grouping-policy-service.js';
 import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
 import {
   RockdevFieldProjectionError,
@@ -287,6 +288,7 @@ export function createServer(input: {
     enabled: input.featureFlags?.merginPlaceCommands === true,
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
+  const groupingPolicy=new RockdevGroupingPolicyService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
@@ -546,6 +548,8 @@ export function createServer(input: {
           : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
+    if(error instanceof RockdevGroupingPolicyError)return reply.code(error.code==='grouping_scope_too_large'?422:409)
+      .send({error:error.code,message:error.message});
     if (error instanceof RockdevDgtAcquisitionError) {
       const status = error.code.endsWith("_not_found") ? 404
         : error.code.endsWith("_unavailable") ? 503
@@ -1045,6 +1049,17 @@ export function createServer(input: {
   });
 
   {
+  server.get('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    try{return await groupingPolicy.read();}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v1/rockdev/grouping-policy/preview',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
+    if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
+    try{return await groupingPolicy.preview(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
+    if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
+    try{return await groupingPolicy.apply(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.post('/v4/rockdev/places/grouping',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     try{return await places.reconfigureGroups(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
   }));

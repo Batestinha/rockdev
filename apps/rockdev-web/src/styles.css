@@ -218,6 +218,10 @@ body {
 
 .google-map-error { margin-top: 8px; }
 .google-place-map { contain: layout; }
+.grouping-distances .ant-input-number-group-wrapper { width: 145px; }
+.grouping-distances table { width: 100%; margin: 12px 0; border-collapse: collapse; font-size: 11px; }
+.grouping-distances th, .grouping-distances td { padding: 4px; text-align: right; border-bottom: 1px solid #ddd; }
+.grouping-distances th:first-child { text-align: left; }
 .google-map-host { position: absolute; inset: 0; }
 .google-map-navigation { position: absolute; z-index: 5; top: 10px; left: 10px; }
 .google-map-navigation button { display: block; width: 29px; height: 29px; border: 0; border-bottom: 1px solid #ddd;

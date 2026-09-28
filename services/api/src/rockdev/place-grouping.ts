@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import {RockdevGroupingPolicyV1Schema,type RockdevGroupingDistancesV1} from '@topomare/rockdev-contracts';
 
 type Kind = "SECTOR" | "AREA" | "REGION";
 type Child = { id:string; parent_id:string|null; created_at:Date };
@@ -27,9 +28,18 @@ function components(children:Child[],edges:Edge[]):string[][] {
   return result;
 }
 
-async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationId:string) {
+export async function readGroupingPolicy(client:Pick<PoolClient,'query'>){
+  const row=(await client.query<{revision:number;sector_metres:number;area_metres:number;region_metres:number;updated_at:Date;actor_user_id:string|null}>(
+    'SELECT revision,sector_metres,area_metres,region_metres,updated_at,actor_user_id FROM rockdev.geographic_grouping_policy_revisions ORDER BY revision DESC LIMIT 1')).rows[0];
+  if(!row)throw Error('Geographic grouping policy is unavailable');
+  return RockdevGroupingPolicyV1Schema.parse({schemaVersion:1,revision:row.revision,
+    distances:{sectorMetres:row.sector_metres,areaMetres:row.area_metres,regionMetres:row.region_metres},
+    updatedAt:row.updated_at.toISOString(),updatedBy:row.actor_user_id});
+}
+
+async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationId:string,distances:RockdevGroupingDistancesV1) {
   const childKind=kind==="SECTOR"?"BOULDER":kind==="AREA"?"SECTOR":"AREA";
-  const metres=kind==="SECTOR"?50:kind==="AREA"?500:5000;
+  const metres=kind==="SECTOR"?distances.sectorMetres:kind==="AREA"?distances.areaMetres:distances.regionMetres;
   const children=(await client.query<Child>(childKind==="BOULDER"?`
     SELECT id,parent_place_id parent_id,created_at FROM rockdev.boulders
     WHERE place_epoch=2 AND tombstoned_at IS NULL AND archived_at IS NULL
@@ -108,8 +118,9 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
 }
 
 /** Rebuild all three transitive proximity graphs inside the physical edit transaction. */
-export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutationId:string):Promise<void>{
+export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+  const distances=previewDistances??(await readGroupingPolicy(client)).distances;
   const previous=(await client.query<{actor:string|null}>("SELECT current_setting('rockdev.human_actor_id',true) actor")).rows[0]?.actor??"";
   const previousProjection=(await client.query<{actor:string|null}>(
     "SELECT current_setting('rockdev.structural_projection_actor_id',true) actor")).rows[0]?.actor??"";
@@ -127,11 +138,11 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
     aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
     WHERE place_epoch=2 AND parent_place_id IS NOT NULL AND tombstoned_at IS NULL AND archived_at IS NULL
       AND (location IS NULL OR standalone_lifecycle='BUSTED')`);
-  await reconcileLevel(client,"SECTOR",actor,mutationId);
+  await reconcileLevel(client,"SECTOR",actor,mutationId,distances);
   await refreshGroupFootprints(client,actor,mutationId,"SECTOR");
-  await reconcileLevel(client,"AREA",actor,mutationId);
+  await reconcileLevel(client,"AREA",actor,mutationId,distances);
   await refreshGroupFootprints(client,actor,mutationId,"AREA");
-  await reconcileLevel(client,"REGION",actor,mutationId);
+  await reconcileLevel(client,"REGION",actor,mutationId,distances);
   const revised=(await client.query<{id:string}>(`UPDATE rockdev.development_place_containers sector SET depth=2,
     aggregate_revision=sector.aggregate_revision+1,geometry_revision=sector.geometry_revision+1
     FROM rockdev.development_place_containers area

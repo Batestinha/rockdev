@@ -141,6 +141,7 @@ import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaborat
 import {loadActorLabels} from "./actor-labels-api.js";
 import { google3DConfiguration, type MapViewMode } from "./map-view-policy.js";
 import { MapLegend } from "./MapLegend.js";
+import {GroupingDistances} from './GroupingDistances.js';
 import {filterMapCandidates,filterMapPlaces,mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
@@ -1561,7 +1562,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
-                    rasters:mapLegendRasters,tools:mapLegendTools}}/>
+                    rasters:mapLegendRasters,tools:mapLegendTools,
+                    groupingDistances:<GroupingDistances canEdit={bootstrap?.capabilities.canAdmin===true} online={offline.online}
+                      onApplied={()=>setReloadVersion(value=>value+1)}/>}}/>
                 {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
               </div>
               {terrainMeasurement ? (
