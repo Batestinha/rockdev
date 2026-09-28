@@ -84,6 +84,7 @@ try{
   await panel.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor();
   const after=new URL(page.url());assert.equal(after.searchParams.get('place'),options.place);assert.equal(after.searchParams.get('map'),before.searchParams.get('map'));
   await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
+  if(options['resume-draft'])await context.setOffline(true);
   if(resumed){
     await panel.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Unlock offline workspace',exact:true});await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByRole('button',{name:'Unlock',exact:true}).click();
   }else{
