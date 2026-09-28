@@ -51,9 +51,29 @@ describe("one map node grouping model",()=>{
     const sector={...parent,placeId:"sector",kind:"SECTOR",parentPlaceId:"area",footprint} as RockdevPlaceV4;
     const boulder={...child("boulder",-9.09),parentPlaceId:"sector"} as RockdevPlaceV4;
     const places=[region,area,sector,boulder];
-    expect(buildMapNodesV1(places,17).map(node=>node.key)).toEqual(["place:region"]);
+    expect(buildMapNodesV1(places,14.85).map(node=>node.key)).toEqual(["place:region"]);
+    expect(buildMapNodesV1(places,15.85).map(node=>node.key)).toEqual(["place:area"]);
+    expect(buildMapNodesV1(places,16.85).map(node=>node.key)).toEqual(["place:sector"]);
+    expect(buildMapNodesV1(places,17).map(node=>node.key)).toEqual(["place:sector"]);
     expect(buildMapNodesV1(places,17.85).map(node=>node.key)).toEqual(["place:boulder"]);
     expect(mapPointsGeoJson(places,undefined,17.85).features[0]?.properties?.kind).toBe("BOULDER");
+  });
+
+  it("retains every hierarchy level when a child separates before its parent footprint grows",()=>{
+    const region={...parent,placeId:"region",kind:"REGION",parentPlaceId:null} as RockdevPlaceV4;
+    const area={...parent,placeId:"area",kind:"AREA",parentPlaceId:"region"} as RockdevPlaceV4;
+    const sector={...parent,placeId:"sector",parentPlaceId:"area",labelPoint:{type:"Point",coordinates:[-9.05,38.44]}} as RockdevPlaceV4;
+    const places=[region,area,sector,{...child("boulder",-9.05),parentPlaceId:"sector"} as RockdevPlaceV4];
+    let nodes=buildMapNodesV1(places,7);
+    for(const id of ["region","area","sector","boulder"]){
+      expect(nodes.map(node=>node.key)).toEqual([`place:${id}`]);
+      if(id!=="boulder")nodes=buildMapNodesV1(places,nodes[0]!.nextExpansionZoom!);
+    }
+    const sequence=[7,8,9,10,11,12,13,14,15,16,17,18].map(zoom=>buildMapNodesV1(places,zoom).map(node=>node.key));
+    for(const id of ["region","area","sector","boulder"])expect(sequence.flat()).toContain(`place:${id}`);
+    expect([...sequence].reverse()).toEqual([18,17,16,15,14,13,12,11,10,9,8,7]
+      .map(zoom=>buildMapNodesV1(places,zoom).map(node=>node.key)));
+    expect(buildMapNodesV1(places.filter(place=>place.kind==="SECTOR"),7).map(node=>node.key)).toEqual(["place:sector"]);
   });
 
   it("reveals a child that is visually separated from a small parent footprint",()=>{

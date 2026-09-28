@@ -884,6 +884,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (!query||place.name.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase())))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const visibleMapPlaces=filterMapPlaces(mapPlaces,visibleVectorKinds,visibleVectorStages);
+  const mapHierarchyPlaces=placesVisible?[...new Map([...visibleMapPlaces,
+    ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
+      selectedChildren.places:[])]:[])].map(place=>[place.placeId,place])).values()]:[];
   const visibleDetectorCandidates=characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
       (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
@@ -1464,9 +1467,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(googleConfiguration.apiKey ? { apiKey: googleConfiguration.apiKey } : {})}
                   googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
                   onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
-                  hierarchyPlaces={placesVisible?[...new Map([...visibleMapPlaces,
-                    ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
-                      selectedChildren.places:[])]:[])].map(place=>[place.placeId,place])).values()]:[]}
+                  hierarchyPlaces={mapHierarchyPlaces}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={visibleDetectorCandidates}
@@ -1873,13 +1874,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {selectedPlace.kind!=='BOULDER'&&selectedChildren?.parentId===selectedPlace.placeId&&selectedChildren.places.length?<>
               <Button onClick={()=>{
                 const children=selectedChildren.places;
-                const level=Math.floor(viewport?.zoom??11);
+                const level=viewport?.zoom??11;
                 const finalNodes=buildMapNodesV1(children,22);
                 if(finalNodes.length===1&&finalNodes[0]?.kind==='COUNT_GROUP'&&finalNodes[0].nextExpansionZoom===null){
                   setSelectedMapNode(finalNodes[0]);setSelectedPlaceId(undefined);setDetailsOpen(false);
                   setOverlapChooserOpen(true);return;
                 }
-                const parentNode=buildMapNodesV1([selectedPlace,...children],level)
+                const parentNode=buildMapNodesV1(mapHierarchyPlaces,level,viewport)
                   .find(node=>node.kind==='PLACE'&&node.placeId===selectedPlace.placeId);
                 const points=children.flatMap(child=>{const point=child.kind==='BOULDER'?child.location:child.labelPoint;
                   return point?[point.coordinates as [number,number]]:[];});

@@ -25,6 +25,7 @@ export const MapNodeViewportV1Schema = z.object({
 
 export const MAP_PARENT_FOOTPRINT_PIXELS = 144;
 export const MAP_NODE_COLLISION_PIXELS = 44;
+export const MAP_HIERARCHY_LEVEL_ZOOM_GAP = 1;
 const MAX_ZOOM = 22;
 type Point = [number, number];
 export type MapNodeViewportBoundsV1={west:number;south:number;east:number;north:number};
@@ -65,21 +66,46 @@ function representatives(places: readonly RockdevPlaceV4[], zoom: number): Repre
   };
   const result: Representative[] = [];
   const visited = new Set<string>();
-  const separatedChildren = (point:Point,descendants:readonly RockdevPlaceV4[]) => {
-    const projected=[mercator(point,zoom),...descendants.flatMap(child=>{
+  const childSpreadPixels = (point:Point,descendants:readonly RockdevPlaceV4[]) => {
+    const projected=[mercator(point,0),...descendants.flatMap(child=>{
       const childPoint=markerPoint(child);
-      return childPoint?[mercator(childPoint,zoom)]:[];
+      return childPoint?[mercator(childPoint,0)]:[];
     })];
     const xs=projected.map(value=>value[0]),ys=projected.map(value=>value[1]);
-    return Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))>=MAP_NODE_COLLISION_PIXELS;
+    return Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+  };
+  const expansionZooms = new Map<string, number>();
+  const measuring = new Set<string>();
+  const expansionZoom = (place: RockdevPlaceV4): number => {
+    const known = expansionZooms.get(place.placeId);
+    if (known !== undefined) return known;
+    if (measuring.has(place.placeId)) return Infinity;
+    measuring.add(place.placeId);
+    const descendants = children.get(place.placeId) ?? [];
+    const point = markerPoint(place);
+    let threshold = Infinity;
+    if (descendants.length) {
+      threshold = point ? Math.min(
+        Math.log2(MAP_PARENT_FOOTPRINT_PIXELS / footprintPixels(place, 0)),
+        Math.log2(MAP_NODE_COLLISION_PIXELS / childSpreadPixels(point, descendants)),
+      ) : -Infinity;
+      // Equal footprints and a widely separated child branch must not erase
+      // intermediate containers. Reveal the parent early enough to leave each
+      // renderable child one zoom level before that child's own expansion.
+      for (const child of descendants) if (markerPoint(child)) {
+        threshold = Math.min(threshold, expansionZoom(child) - MAP_HIERARCHY_LEVEL_ZOOM_GAP);
+      }
+    }
+    measuring.delete(place.placeId);
+    expansionZooms.set(place.placeId, threshold);
+    return threshold;
   };
   const visit = (place: RockdevPlaceV4) => {
     if (visited.has(place.placeId)) return;
     visited.add(place.placeId);
     const descendants = children.get(place.placeId) ?? [];
     const point = markerPoint(place);
-    if (descendants.length && (!point || footprintPixels(place, zoom) >= MAP_PARENT_FOOTPRINT_PIXELS ||
-      separatedChildren(point,descendants))) {
+    if (descendants.length && zoom >= expansionZoom(place)) {
       for (const child of descendants) visit(child);
     } else if (point) result.push({ place, point, descendants: count(place) });
   };
