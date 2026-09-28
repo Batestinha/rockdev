@@ -743,6 +743,7 @@ export async function createMediaGatewayServer(
   });
 
   server.get("/v1/objects/:sha256", async (request, reply) => {
+    applyProtectedReadCors(request,reply,config.rockdevOrigin);
     const { sha256 } = ObjectParametersSchema.parse(request.params);
     const query = ReadCapabilityQuerySchema.parse(request.query);
     const expires = new Date(query.expiresAt).getTime();
@@ -777,6 +778,7 @@ export async function createMediaGatewayServer(
   });
 
   server.get("/v1/composite-objects/:sha256", async (request, reply) => {
+    applyProtectedReadCors(request,reply,config.rockdevOrigin);
     const { sha256 } = ObjectParametersSchema.parse(request.params);
     const query = CompositeReadCapabilityQuerySchema.parse(request.query);
     const expires = new Date(query.expiresAt).getTime();
@@ -897,6 +899,15 @@ function assertUploadHeaders(
   ) {
     throw new GatewayHttpError(422, "upload_headers_rejected");
   }
+}
+
+function applyProtectedReadCors(request:FastifyRequest,reply:FastifyReply,rockdevOrigin:string):void{
+  // Signed capabilities remain mandatory. Only the product origin can read
+  // their bytes in a browser, including expiry and integrity error responses.
+  if(request.headers.origin!==rockdevOrigin)return;
+  reply.header("access-control-allow-origin",rockdevOrigin);
+  reply.header("access-control-expose-headers","etag");
+  reply.header("vary","Origin");
 }
 
 function applyUploadCors(

@@ -180,7 +180,7 @@ describe("protected media gateway", () => {
     }finally{await resumed.close();}
   });
   it("authorizes, stores, verifies, promotes, replays, and reads exact image bytes", async () => {
-    const { server, bytes, sha256 } = await fixture();
+    const { server, bytes, sha256, config } = await fixture();
     const expiresAt = "2026-08-17T18:10:00.000Z";
     const authorization = await server.inject({
       method: "POST",
@@ -294,13 +294,22 @@ describe("protected media gateway", () => {
       payload: {},
     })).statusCode).toBe(401);
     const readUrl = new URL(readAuthorization.json<{ url: string }>().url);
-    const read = await server.inject({ url: `${readUrl.pathname}${readUrl.search}` });
+    const read = await server.inject({ url: `${readUrl.pathname}${readUrl.search}`,
+      headers:{origin:config.rockdevOrigin} });
     expect(read.statusCode).toBe(200);
+    expect(read.headers['access-control-allow-origin']).toBe(config.rockdevOrigin);
+    expect(read.headers['access-control-allow-credentials']).toBeUndefined();
+    expect(read.headers['access-control-expose-headers']).toBe('etag');
+    const foreignRead=await server.inject({url:`${readUrl.pathname}${readUrl.search}`,
+      headers:{origin:'https://foreign.invalid'}});
+    expect(foreignRead.headers['access-control-allow-origin']).toBeUndefined();
     expect(read.headers["content-type"]).toBe("image/png");
     expect(read.rawPayload).toEqual(bytes);
     readUrl.searchParams.set("cap", "A".repeat(43));
-    expect((await server.inject({ url: `${readUrl.pathname}${readUrl.search}` })).statusCode)
-      .toBe(403);
+    const rejectedRead=await server.inject({url:`${readUrl.pathname}${readUrl.search}`,
+      headers:{origin:config.rockdevOrigin}});
+    expect(rejectedRead.statusCode).toBe(403);
+    expect(rejectedRead.headers['access-control-allow-origin']).toBe(config.rockdevOrigin);
 
     const compositeAuthorization = await server.inject({
       method: "POST",
@@ -319,9 +328,13 @@ describe("protected media gateway", () => {
     expect(compositeUrl.pathname).toBe(`/v1/composite-objects/${sha256}`);
     const compositeRead = await server.inject({
       url: `${compositeUrl.pathname}${compositeUrl.search}`,
+      headers:{origin:config.rockdevOrigin},
     });
     expect(compositeRead.statusCode).toBe(200);
     expect(compositeRead.rawPayload).toEqual(bytes);
+    expect(compositeRead.headers['access-control-allow-origin']).toBe(config.rockdevOrigin);
+    expect((await server.inject({url:`${compositeUrl.pathname}${compositeUrl.search}`,
+      headers:{origin:'https://foreign.invalid'}})).headers['access-control-allow-origin']).toBeUndefined();
     compositeUrl.searchParams.set("revisionId", uploadId);
     expect((await server.inject({
       url: `${compositeUrl.pathname}${compositeUrl.search}`,
