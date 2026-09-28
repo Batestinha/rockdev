@@ -11,12 +11,14 @@ import {chromium,firefox} from 'playwright-core';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','pack','read-only'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','resume-area','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output','candidate-ui'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');assert.ok(!options['resume-area']||options['resume-area']==='true');if(options['resume-area'])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);process.umask(0o077);
+for(const name of ['lose-commit-ack','duplicate-tabs'])assert.ok(!options[name]||options[name]==='true');
+if(options['import-pack']){assert.ok(options['import-pack'].startsWith('/')&&resolve(options['import-pack'])===options['import-pack']);assert.ok(!options['resume-area']);}
 await mkdir(options.output,{mode:0o700,...(options['resume-area']?{recursive:true}:{})});
 const handle=await open(join(options.credentials,options.role+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let credential;
 try{const s=await handle.stat();assert.ok(s.isFile()&&s.nlink===1&&(s.mode&0o077)===0&&s.uid===process.geteuid()&&s.size<=4096);credential=JSON.parse(await handle.readFile('utf8'));}finally{await handle.close();}
@@ -44,16 +46,17 @@ const launch=async(offline=false)=>{
 };
 let context=await launch(),page=context.pages()[0],stage='login',failure;
 const events=[],receipts=[],requests=[],errors=[];
-const recordPage=()=>{
- page.on('pageerror',error=>errors.push({name:error.name}));
- page.on('response',async response=>{const u=new URL(response.url());if(u.origin!==origin||!u.pathname.startsWith('/api/'))return;
+let lostCommitAck,duplicatePage;
+const recordPage=(target=page)=>{
+ target.on('pageerror',error=>errors.push({name:error.name}));
+ target.on('response',async response=>{const u=new URL(response.url());if(u.origin!==origin||!u.pathname.startsWith('/api/'))return;
   requests.push({method:response.request().method(),path:u.pathname,status:response.status()});
   if(u.pathname==='/api/v9/rockdev/offline/batches'&&response.ok()){
    const body=await response.json().catch(()=>null);if(body)receipts.push({batchId:body.batchId,stage:body.stage,replayed:body.replayed,
     results:body.results?.map(r=>({operationId:r.operationId,status:r.status,reason:r.reason,recordId:r.recordId,assignedNumber:r.assignedNumber,drawingRevisionId:r.drawingRevisionId,stableCode:r.stableCode}))});
   }});
 };recordPage();
-const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,...proxy.evidence(),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
+const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,lostCommitAck,...proxy.evidence(),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
 async function step(name,action){stage=name;const start=performance.now();try{const detail=await action();events.push({name,passed:true,durationMs:Math.round(performance.now()-start),detail});console.log(JSON.stringify({step:name,passed:true}));return detail;}
  catch(error){events.push({name,passed:false,durationMs:Math.round(performance.now()-start)});throw error;}
  finally{await page.screenshot({path:join(options.output,String(events.length).padStart(3,'0')+'-'+name+'.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);await report();}}
@@ -100,11 +103,20 @@ try{
  }else{
  await step('prepare-and-save-area-with-photos',async()=>{
   const area=page.locator('.ant-card').filter({has:page.getByText('Save this area',{exact:true})}).last();
+  const refreshCount=requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length;
+  if(options['import-pack']){
+   await area.locator('input[type="file"]').setInputFiles(options['import-pack']);await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});
+   await area.getByRole('button',{name:'Save or resume protected photos for this area',exact:true}).click();
+   await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
+   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
+   return {importedPublishedBundle:true,refreshedLiveWorkspace:true};
+  }
   await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Save protected photos separately with this area'}).check();
   let pack;if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return {packId:value.packId,bounds:value.bounds};}}return null;},options.pack);assert.ok(pack);}else{
   const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v7/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());pack=await response.json();}
   await area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:1200000});await area.getByRole('button',{name:'Save on this device',exact:true}).click();
   await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
+  assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
   return {packId:pack.packId,bounds:pack.bounds};
  });
  await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true};});
@@ -128,8 +140,24 @@ try{
   return {browserRestart:true,areaRemoved:true,draftRetained:true};
  });
  await step('reconnect-through-native-replay',async()=>{
+  if(options['duplicate-tabs']){
+   duplicatePage=await context.newPage();recordPage(duplicatePage);await duplicatePage.goto(location,{waitUntil:'domcontentloaded'});
+   await duplicatePage.getByRole('heading',{name:'RockDev offline',exact:true}).waitFor({timeout:30000});await duplicatePage.getByLabel('Offline PIN',{exact:true}).fill(pin);
+   await duplicatePage.getByRole('button',{name:'Unlock RockDev',exact:true}).click();await duplicatePage.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
+  }
+  if(options['lose-commit-ack'])await context.route(origin+'/api/v9/rockdev/offline/batches',async route=>{
+   // Forward to the real service, then lose one already committed response.
+   // The application must recover its original durable batch without a fixture.
+   const response=await route.fetch(),body=response.ok()?await response.json().catch(()=>null):null;
+   if(!lostCommitAck&&body?.stage==='COMMITTED'&&body.results?.some(r=>r.status==='APPLIED'&&r.drawingRevisionId)){
+    lostCommitAck={batchId:body.batchId,operationIds:body.results.map(r=>r.operationId)};await route.abort('failed');
+   }else await route.fulfill({response});
+  });
   await context.setOffline(false);
-  for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied)return applied;await page.waitForTimeout(2000);}
+  for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied){
+   if(options['lose-commit-ack']){assert.ok(lostCommitAck);assert.ok(receipts.some(r=>r.batchId===lostCommitAck.batchId&&r.replayed&&r.stage==='COMMITTED'));}
+   return {...applied,duplicateTabs:!!duplicatePage,lostCommitAcknowledgement:!!lostCommitAck};
+  }await page.waitForTimeout(2000);}
   throw Error('Offline drawing did not reach an attributed verified native revision');
  });
  await step('verify-persisted-native-photo',async()=>{

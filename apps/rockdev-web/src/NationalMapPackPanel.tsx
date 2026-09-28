@@ -9,11 +9,12 @@ import { downloadAndInstallMapPack, installMapPackFromFile, installedMapPacks, o
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 
-export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,viewport,online,actorId,onMounted,onSavePhotos}:{
+export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,viewport,online,actorId,onMounted,onSavePhotos,onSaveWorkspace}:{
   catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
   actorId:string;
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
   onMounted:(pack:MountedNationalMapPack)=>void;
+  onSaveWorkspace?:(()=>Promise<void>)|undefined;
   onSavePhotos?:((bounds:{west:number;south:number;east:number;north:number},onProgress:(saved:number,total:number)=>void)=>Promise<{photos:number;bytes:number}>)|undefined;
 }) {
   const statusKey=`rockdev-area-request:${actorId}`;
@@ -70,13 +71,16 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   };
   const mount=async(file:File)=>{
     setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
-    try{const pack=await installMapPackFromFile(file,actorId,catalog,(n,total)=>setProgress(Math.round(n/total*100)));onMounted(pack);setMounted(pack);}
+    try{const pack=await installMapPackFromFile(file,actorId,catalog,(n,total)=>setProgress(Math.round(n/total*100)));
+      if(online)await onSaveWorkspace?.();
+      onMounted(pack);setMounted(pack);}
     catch(e){setError(e instanceof Error?e.message:"Could not open this map bundle");}
     finally{setBusy(false);setProgress(undefined);if(input.current)input.current.value="";}
   };
   const save=async()=>{
     if(!status)return;setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
     try{const pack=await downloadAndInstallMapPack(status,actorId,catalog,(done,total)=>setProgress(Math.round(done/total*100)));
+      await onSaveWorkspace?.();
       onMounted(pack);setMounted(pack);setInstalled(await installedMapPacks(actorId));
       if(includePhotos&&onSavePhotos){
         setPhotoProgress({saved:0,total:0});
@@ -89,7 +93,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   const saveMountedPhotos=async()=>{
     if(!mounted||!onSavePhotos)return;
     setBusy(true);setError(undefined);setPhotoProgress({saved:0,total:0});
-    try{setPhotoResult(await onSavePhotos(mounted.manifest.plan.request.bounds,
+    try{await onSaveWorkspace?.();setPhotoResult(await onSavePhotos(mounted.manifest.plan.request.bounds,
       (saved,total)=>setPhotoProgress({saved,total})));}
     catch(e){setError(e instanceof Error?e.message:"Could not save protected photos");}
     finally{setBusy(false);}
