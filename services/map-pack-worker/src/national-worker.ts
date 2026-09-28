@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
 import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
-import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
@@ -192,11 +192,36 @@ export class NationalMapPackWorker {
         database.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS tiles(z INTEGER,x INTEGER,y INTEGER,sha256 TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(z,x,y))");
         const existing=database.prepare("SELECT z,x,y FROM tiles LIMIT 20001").all() as {z:number;x:number;y:number}[];
         if(existing.length>20_000||existing.some(t=>!keys.has(`${t.z}/${t.x}/${t.y}`)))throw new Error("Retained tile coordinates differ from selected extent");
+        if(file.kind==='ORTHOPHOTO_MOSAIC'){
+          database.exec('CREATE TABLE IF NOT EXISTS imagery_extent(id INTEGER PRIMARY KEY CHECK(id=1),sha256 TEXT NOT NULL)');
+          const expected=mapDigest({version:1,extent:b});
+          const retained=database.prepare('SELECT sha256 FROM imagery_extent WHERE id=1').get() as {sha256:string}|undefined;
+          if(retained&&retained.sha256!==expected)throw Error('Retained imagery extent differs from the request');
+          if(!retained){
+            await admit(root,(await lstat(tilesPath)).size+1024**2);
+            // Only unpublished staging is upgraded. The transaction keeps a
+            // restart from applying an antialiased boundary more than once.
+            database.exec('BEGIN IMMEDIATE');
+            try{
+              for(const {z,x,y} of existing){
+                const tile=database.prepare('SELECT sha256,data FROM tiles WHERE z=? AND x=? AND y=? AND length(data) BETWEEN 1 AND 8388608').get(z,x,y) as {sha256:string;data:Uint8Array}|undefined;
+                if(!tile)throw Error('Retained imagery tile exceeds its byte bound');
+                const bytes=Buffer.from(tile.data);
+                if(createHash('sha256').update(bytes).digest('hex')!==tile.sha256)throw Error('Retained imagery tile digest changed');
+                const clipped=await clipTileToExtent(bytes,b,z,x,y);
+                database.prepare('UPDATE tiles SET sha256=?,data=? WHERE z=? AND x=? AND y=?').run(createHash('sha256').update(clipped).digest('hex'),clipped,z,x,y);
+              }
+              database.prepare('INSERT INTO imagery_extent VALUES(1,?)').run(expected);
+              database.exec('COMMIT');
+            }catch(error){database.exec('ROLLBACK');throw error;}
+          }
+        }
         const done=new Set(existing.map(t=>`${t.z}/${t.x}/${t.y}`));
         const remaining=tiles.filter(t=>!done.has(t.join("/")));
         // Raw official imagery is retained in this selected pack, with its exact
         // output digests; the shared online cache is independently evictable.
-        const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot});
+        const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot,
+          ...(file.kind==='ORTHOPHOTO_MOSAIC'?{extent:b}:{})});
         const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
         const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
         const cartaPacket=layer?.kind==='GEOLOGY'?OfflineGeologyPacketSchema.parse((await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0]?.packet):undefined;

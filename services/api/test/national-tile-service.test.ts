@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PMTiles } from 'pmtiles';
 import { coverageAtTile, rectangle, tileBounds, RockdevMapCatalogV3Schema, RockdevCoverageV4Schema } from "@topomare/rockdev-contracts";
 import { nationalCoverageSeed, nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import { NationalTileService, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
+import { NationalTileService, clipTileToExtent, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
 
 const old=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog);
 function memory():TileCache {const values=new Map<string,Buffer>();return {get:async k=>values.get(k),put:async(k,v)=>{values.set(k,v);}};}
@@ -13,6 +13,52 @@ const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
   afterEach(()=>vi.restoreAllMocks());
+  it('limits saved-area provider dependencies and pixels to the requested extent',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    const split=(bounds[0]+bounds[2])/2;
+    catalog.coverage=[{...base,sourceId:'selected',coverage:rectangle([bounds[0],bounds[1],split,bounds[3]]),hosted:[]},
+      {...base,sourceId:'unrelated',coverage:rectangle([split,bounds[1],bounds[2],bounds[3]]),hosted:[],online:{...base.online!,layers:'unrelated'}}];
+    const fetcher=vi.fn(async(url:URL|RequestInfo)=>{
+      if(new URL(String(url)).searchParams.get('layers')==='unrelated')throw new TypeError('unrelated provider unavailable');
+      return new Response(await png(180),{headers:{'content-type':'image/png'}});
+    });
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch,
+      extent:{west:bounds[0],south:bounds[1],east:split,north:bounds[3]}});
+    const pixels=await sharp(await service.tile('ortofotos',catalog.catalogVersion,...coords)).ensureAlpha().raw().toBuffer();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect([...pixels.subarray((100*256+32)*4,(100*256+32)*4+4)]).toEqual([180,0,0,255]);
+    expect([...pixels.subarray((100*256+224)*4,(100*256+224)*4+4)]).toEqual([0,0,0,0]);
+    const wholeTile=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    expect((await wholeTile.browserTile('ortofotos',catalog.catalogVersion,...coords)).complete).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+  it('accepts retained imagery covering the saved area without probing an uncovered area',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,local=await png(210),split=(bounds[0]+bounds[2])/2;
+    catalog.coverage=[{...base,coverage:rectangle(bounds),hosted:[{archiveUrl:'https://example.test/local.pmtiles',
+      archiveSha256:'a'.repeat(64),archiveByteSize:1000,coverage:rectangle([bounds[0],bounds[1],split,bounds[3]]),minimumZoom:0,maximumZoom:19}]}];
+    vi.spyOn(PMTiles.prototype,'getZxy').mockResolvedValue({data:Uint8Array.from(local).buffer});
+    const fetcher=vi.fn(async()=>{throw new TypeError('unavailable');});
+    const service=new NationalTileService(catalog,memory(),{archiveRoot:'/fixture',fetch:fetcher as typeof fetch,
+      extent:{west:bounds[0],south:bounds[1],east:split,north:bounds[3]}});
+    const pixels=await sharp(await service.tile('ortofotos',catalog.catalogVersion,...coords)).ensureAlpha().raw().toBuffer();
+    expect(fetcher).not.toHaveBeenCalled();expect(pixels[(100*256+32)*4]).toBe(210);expect(pixels[(100*256+224)*4+3]).toBe(0);
+  });
+  it('keeps separately scoped tiles apart in a shared cache',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,split=(bounds[0]+bounds[2])/2,cache=memory();
+    catalog.coverage=[{...base,coverage:rectangle(bounds),hosted:[]}];
+    const fetcher=vi.fn(async()=>new Response(await png(160),{headers:{'content-type':'image/png'}}));
+    const left=new NationalTileService(catalog,cache,{fetch:fetcher as typeof fetch,extent:{west:bounds[0],south:bounds[1],east:split,north:bounds[3]}});
+    const right=new NationalTileService(catalog,cache,{fetch:fetcher as typeof fetch,extent:{west:split,south:bounds[1],east:bounds[2],north:bounds[3]}});
+    const pixels=await Promise.all([left,right].map(async service=>sharp(await service.tile('ortofotos',catalog.catalogVersion,...coords)).ensureAlpha().raw().toBuffer()));
+    expect(fetcher).toHaveBeenCalledTimes(2);expect(pixels[0]![(100*256+224)*4+3]).toBe(0);expect(pixels[1]![(100*256+32)*4+3]).toBe(0);
+  });
+  it('clips legacy unpublished pixels while retaining their selected portion',async()=>{
+    const split=(bounds[0]+bounds[2])/2;
+    const clipped=await clipTileToExtent(await png(190),{west:bounds[0],south:bounds[1],east:split,north:bounds[3]},...coords);
+    const pixels=await sharp(clipped).ensureAlpha().raw().toBuffer();
+    expect([...pixels.subarray((100*256+32)*4,(100*256+32)*4+4)]).toEqual([190,0,0,255]);
+    expect([...pixels.subarray((100*256+224)*4,(100*256+224)*4+4)]).toEqual([0,0,0,0]);
+  });
   it('uses hosted overviews outside detail scales and retains them during detail outages',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
     const pixels=Buffer.alloc(256*256*4);
