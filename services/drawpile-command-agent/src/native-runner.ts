@@ -26,6 +26,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { z } from "zod";
+import { nativeContractInvariants } from "./native-diagnostics.js";
 import {
   NativeProbeResultSchema,
   NativeExportFreezeResultSchema,
@@ -510,7 +511,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
           : Promise.resolve(),
         writeChildFd(childStdio[7] as Writable | null, certificate),
       ]);
-      const [exitResult, [stdoutBytes]] = await Promise.all([exit, output]);
+      const [exitResult, [stdoutBytes, invariants]] = await Promise.all([exit, output]);
       terminateProcessTree(child.pid);
       try {
         if (exitResult.code !== 0 || exitResult.signal !== null || stdoutBytes.length === 0) {
@@ -524,7 +525,12 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
         }
         if (/\0/u.test(decoded)) throw new NativeRunnerUnavailableError();
         try {
-          return JSON.parse(decoded);
+          const result: unknown = JSON.parse(decoded);
+          if (result && typeof result === "object" && "status" in result && result.status === "rejected" &&
+              "code" in result && result.code === "session_contract_mismatch") {
+            console.warn(JSON.stringify({event:"native-drawpile-contract-rejected",operation,invariants}));
+          }
+          return result;
         } catch {
           throw new NativeRunnerUnavailableError();
         }
@@ -606,31 +612,10 @@ function collectBounded(stream: Readable | null, maximumBytes: number): Promise<
   });
 }
 
-function drainBounded(stream: Readable | null, maximumBytes: number): Promise<void> {
-  if (!stream) return Promise.reject(new NativeRunnerUnavailableError());
-  return new Promise((resolve, reject) => {
-    let total = 0;
-    let settled = false;
-    const fail = (error: unknown): void => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
-    stream.on("data", (chunk: Buffer) => {
-      if (settled) return;
-      total += chunk.length;
-      if (total > maximumBytes) {
-        stream.destroy();
-        fail(new NativeRunnerUnavailableError());
-      }
-    });
-    stream.once("error", fail);
-    stream.once("end", () => {
-      if (settled) return;
-      settled = true;
-      resolve();
-    });
-  });
+async function drainBounded(stream: Readable | null, maximumBytes: number): Promise<string[]> {
+  const bytes = await collectBounded(stream, maximumBytes);
+  try { return nativeContractInvariants(bytes); }
+  finally { bytes.fill(0); }
 }
 
 function writeChildFd(stream: Writable | null, bytes: Buffer): Promise<void> {
