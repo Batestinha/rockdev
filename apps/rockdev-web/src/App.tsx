@@ -6,6 +6,7 @@ import {
 } from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
+import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {NotificationCenter} from './NotificationCenter.js';
@@ -15,8 +16,12 @@ import {Button,Result} from 'antd';
 
 function RockdevHome({
   session,
+  offlineBootstrap,
+  onOfflineLocked,
 }: {
   session: BrowserSession;
+  offlineBootstrap?: OfflineBootstrap;
+  onOfflineLocked?: () => void;
 }) {
   const [canAdmin,setCanAdmin]=useState(false);
   const onBootstrap=useCallback((value:RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
@@ -49,7 +54,9 @@ function RockdevHome({
       : "Invalid Catalog review URL template.";
   }
   return (
-    <RockdevOfflineProvider session={session}>
+    <RockdevOfflineProvider session={session}
+      {...(offlineBootstrap ? {initialStore: offlineBootstrap.store, initialSnapshot: offlineBootstrap.snapshot} : {})}
+      {...(onOfflineLocked ? {onLocked: onOfflineLocked} : {})}>
       <AppShell
         title="RockDev"
         subtitle="Discover · Develop · Publish"
@@ -69,10 +76,19 @@ function RockdevHome({
   );
 }
 
+function OfflineRockdevHome() {
+  const [bootstrap, setBootstrap] = useState<OfflineBootstrap>();
+  const lock = useCallback(() => setBootstrap(undefined), []);
+  return bootstrap
+    ? <RockdevHome session={bootstrap.session} offlineBootstrap={bootstrap} onOfflineLocked={lock}/>
+    : <RockdevOfflineUnlock onUnlocked={setBootstrap}/>;
+}
+
 export function App() {
   const handoff = window.location.pathname === "/drawpile-auth/";
   return (
-    <AuthGate offlineFallback={<Result status="warning" title="Connection required"
+    <AuthGate offlineFallback={import.meta.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED === "true"
+      ? <OfflineRockdevHome/> : <Result status="warning" title="Connection required"
       subTitle="Rockdev needs a connection to verify your access. Protected field drafts remain on this device."
       extra={<Button type="primary" onClick={()=>window.location.reload()}>Retry connection</Button>}/> }>
       {(session) =>

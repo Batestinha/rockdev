@@ -94,11 +94,13 @@ export function RockdevOfflineProvider({
   session,
   initialStore,
   initialSnapshot,
+  onLocked,
   children,
 }: {
   session: BrowserSession;
   initialStore?: RockdevEncryptedOfflineStore;
   initialSnapshot?: RockdevOfflineSnapshot;
+  onLocked?: () => void;
   children: ReactNode;
 }) {
   const [supported, setSupported] = useState(initialStore !== undefined);
@@ -238,7 +240,8 @@ export function RockdevOfflineProvider({
     setUnlocked(false);
     setSnapshot(undefined);
     setQueue([]);
-  }, []);
+    onLocked?.();
+  }, [onLocked]);
 
   useEffect(()=>{
     if(snapshot&&snapshot.identity.id!==session.user.id)lock();

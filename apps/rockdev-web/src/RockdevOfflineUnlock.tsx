@@ -2,6 +2,7 @@ import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
 import { LockKeyhole } from "lucide-react";
 import { useEffect, useState } from "react";
+import { verifyRockdevOfflinePermit } from "./offline-permit.js";
 import {
   RockdevEncryptedOfflineStore,
   probeRockdevOfflineStorage,
@@ -41,12 +42,15 @@ export function RockdevOfflineUnlock({
     try {
       const store = await RockdevEncryptedOfflineStore.unlock(pin);
       let snapshot;
-      try { snapshot = await store.loadSnapshot(); }
-      catch (error) { store.close(); throw error; }
-      if (!snapshot) {
-        store.close();
-        throw new Error("No saved RockDev field workspace was found");
-      }
+      try {
+        snapshot = await store.loadSnapshot();
+        if (!snapshot) throw new Error("No saved RockDev field workspace was found");
+        if (snapshot.deviceRevokedAt) throw new Error("This offline device has been revoked. Reconnect to recover your saved drafts.");
+        if (!snapshot.permit) throw new Error("Reconnect to enroll this saved workspace for offline access. Your drafts remain saved.");
+        if (snapshot.workspace.schemaVersion === 12 && snapshot.workspace.snapshot.accountId !== snapshot.identity.id)
+          throw new Error("The saved workspace belongs to another account");
+        await verifyRockdevOfflinePermit(snapshot.permit, snapshot.identity.id, await store.currentDeviceId(), "rockdev.view");
+      } catch (error) { store.close(); throw error; }
       onUnlocked({
         store,
         snapshot,
