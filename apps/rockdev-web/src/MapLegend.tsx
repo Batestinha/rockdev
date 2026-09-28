@@ -110,6 +110,7 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </details>:null}
         {places?<details aria-label="Development places key"><summary>Container marker behavior</summary>
           <p>S, A and R identify sectors, areas and regions. Their badge is derived from child lifecycles and shows Early or Advanced.</p>
+          <p>Region → Area above zoom 12.60469; Area → Sector above 14.84809; Sector → Boulder above 16.85221. Tap a marker to inspect, or Explore children to zoom.</p>
           {controls?.groupingDistances}
         </details>:null}
       </section>:null}

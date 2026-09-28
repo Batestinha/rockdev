@@ -38,11 +38,14 @@ const context=await (options.browser==='chromium'?chromium:firefox).launchPersis
  viewport:{width:1440,height:900},...(proxy?{proxy:{server:proxy.server}}:{}),
  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],ignoreHTTPSErrors:!!proxy}:{})});
 const page=context.pages()[0],events=[],mapReads=[];let failed=false;
-page.on('response',response=>{if(new URL(response.url()).pathname==='/api/v1/rockdev/map-nodes/viewport')
- mapReads.push({zoom:Number(new URL(response.url()).searchParams.get('zoom')),status:response.status()});});
+page.on('response',async response=>{
+ if(new URL(response.url()).pathname!=='/api/v1/rockdev/map-nodes/viewport')return;
+ const read={zoom:Number(new URL(response.url()).searchParams.get('zoom')),status:response.status()};mapReads.push(read);
+ if(response.ok())try{read.nodes=(await response.json()).nodes;}catch{}
+});
 async function mapReady(zoom){
  for(let i=0;i<60;i++){
-  if(mapReads.some(r=>Math.abs(r.zoom-zoom)<.01&&r.status===200)&&
+  if(mapReads.some(r=>Math.abs(r.zoom-zoom)<.01&&r.status===200&&Array.isArray(r.nodes))&&
    await page.locator('.rockdev-results').getAttribute('aria-busy')==='false'){
     await page.waitForTimeout(700);return;
   }
@@ -59,8 +62,17 @@ const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Num
 function project([lon,lat],zoom){const scale=512*2**zoom,radians=lat*Math.PI/180;
  return [(lon+180)/360*scale,(1-Math.log(Math.tan(radians)+1/Math.cos(radians))/Math.PI)/2*scale];}
 async function tap(place){const before=camera(),canvas=page.locator('.site-map .maplibregl-canvas').first(),box=await canvas.boundingBox();
- assert.ok(box);const center=project(before,before[2]),point=project((place.kind==='BOULDER'?place.location:place.labelPoint).coordinates,before[2]);
+ assert.ok(box);const read=mapReads.findLast(read=>Math.abs(read.zoom-before[2])<.01&&read.nodes);
+ const node=read?.nodes.find(node=>node.kind==='PLACE'&&node.placeId===place.placeId);
+ const coordinate=options['candidate-ui']?(place.kind==='BOULDER'?place.location:place.labelPoint).coordinates:node?.point;
+ assert.ok(coordinate,'Expected named place is missing from the shared feed');
+ if(!options['candidate-ui'])assert.ok(read.nodes.every(node=>node.kind==='PLACE'),'Places must never have numbered groups');
+ const center=project(before,before[2]),point=project(coordinate,before[2]);
  await page.mouse.click(box.x+box.width/2+point[0]-center[0],box.y+box.height/2+point[1]-center[1]);
+ const chooser=page.getByRole('dialog',{name:'Choose an overlapping place',exact:true});
+ // Every coincident marker remains reachable through the accessible named chooser.
+ await page.waitForTimeout(250);
+ if(await chooser.isVisible())await chooser.getByRole('button',{name:place.name+' · '+place.kind,exact:true}).click();
  const panel=page.locator('.workspace-detail-panel').filter({has:page.getByRole('heading',{name:place.name,exact:true})});
  await panel.waitFor({state:'visible',timeout:20000});assert.deepEqual(camera(),before,'Inspection moved the camera');
  return panel;}
@@ -99,6 +111,14 @@ try{
   await mapReady(zooms[index]);await tap(chain[index]);
   return {placeId:chain[index].placeId,kind:chain[index].kind,zoom:zooms[index],visibleAndTappable:true,inspectionPreservedCamera:true};
  });
+ for(const [index,zoom] of [[0,12.60469],[1,14.84809],[2,16.85221]])await step('screenshot-boundary-'+chain[index].kind.toLowerCase(),async()=>{
+  await page.goto(origin+'/?view=map&map='+[...center,zoom,0].join(','),{waitUntil:'domcontentloaded'});
+  await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zoom);await tap(chain[index]);
+  return {zoom,kind:chain[index].kind,visibleAndTappable:true,noNumberedPlaceGroups:true};
+ });
+ // Return to Region for an explicit, one-level Explore action.
+ await page.goto(origin+'/?view=map&map='+[...center,zooms[0],0].join(','),{waitUntil:'domcontentloaded'});
+ await page.locator('.maplibregl-canvas').first().waitFor();await mapReady(zooms[0]);await tap(chain[0]);
  await step('explore-one-level',async()=>{
   const panel=page.locator('.workspace-detail-panel').filter({has:page.getByRole('heading',{name:chain[0].name,exact:true})});
   await panel.waitFor({state:'visible'});

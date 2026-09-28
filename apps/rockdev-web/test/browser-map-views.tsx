@@ -4,8 +4,9 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import maplibregl from "maplibre-gl";
 import { WorkspaceMap } from "../src/WorkspaceMap.js";
-import { google3DConfiguration, type MapViewMode } from "../src/map-view-policy.js";
+import { googleRange, google3DConfiguration, type MapViewMode } from "../src/map-view-policy.js";
 import "../src/styles.css";
+import {buildMapNodesV1} from '@topomare/rockdev-contracts';
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
@@ -100,7 +101,13 @@ function Harness() {
   const effectiveMode = editing || !configuration.apiKey ? "DGT_2D" : mode;
   const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
   Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
-    setSelected,setSelectedFootprint,sector,sectorBoulders,selectedNode,
+    setSelected,setSelectedFootprint,setSelectedNode,sector,sectorBoulders,selectedNode,
+    namedHierarchy:[{...sector,placeId:'test-region',name:'Test region',kind:'REGION'},
+      {...sector,placeId:'test-area',name:'Test area',kind:'AREA',parentPlaceId:'test-region'},
+      {...sector,parentPlaceId:'test-area'},...sectorBoulders],
+    setGoogleZoom:(zoom:number)=>{const map=fixture.maps.at(-1);map.range=googleRange({center:[map.center.lng,map.center.lat],zoom,bearing:0,pitch:0},document.querySelector('.google-place-map')!.clientHeight);},
+    nodeAtZoom:(zoom:number)=>buildMapNodesV1(places,zoom).find(node=>node.kind==='PLACE'&&node.placeId===sector.placeId),
+    exploreSector:()=>setExploreNode({node:buildMapNodesV1(places,16)[0],revision:Date.now()}),
     exploreSelectedNode:()=>selectedNode&&setExploreNode({node:selectedNode,revision:Date.now()}),
     setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
   return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey} googleAttempt={googleAttempt}
@@ -108,7 +115,7 @@ function Harness() {
     onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
     hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint}
     {...(selectedNode?{selectedNodeKey:selectedNode.key,selectedNodePlaceIds:selectedNode.children.map((child:any)=>child.placeId)}:{})}
-    {...(exploreNode?{exploreNode}:{})} onNodeSelect={setSelectedNode}
+    {...(exploreNode?{exploreNode}:{})} {...(selectedNode?.kind==='COUNT_GROUP'?{fanNode:selectedNode}:{})} onNodeSelect={setSelectedNode}
     detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
     mapCatalog={{schemaVersion:4,catalogVersion:'osm-fixture',sources:osmSources} as any} namesEnabled={false} poisEnabled={pois} selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={trails?['portugal-trails']:[]} terrainEnabled={false} terrainTool="NONE"
     scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}

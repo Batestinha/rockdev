@@ -24,7 +24,7 @@ import {NationalDetectorAdminPanel} from './NationalDetectorAdminPanel.js';
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema} from "@topomare/rockdev-contracts";
-import {buildMapNodesV1,type MapNodeV1} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1,mapPlaceOverlapV1,type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
@@ -849,7 +849,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectMapNode=useCallback((node:MapNodeV1)=>{
     if(node.kind==='PLACE'){selectMapPlace(node.placeId);return;}
     setOfflinePanelOpen(false);setSelectedMapNode(node);setSelectedPlaceId(undefined);setDetailsOpen(false);setPanelOpen(true);
-    setLegendOpen(false);setOverlapChooserOpen(false);
+    setLegendOpen(false);setOverlapChooserOpen(node.key.startsWith('overlap:'));
   },[selectMapPlace]);
   const showBrowsePlaceOnMap=useCallback((placeId:string)=>{
     const request=++searchLocateRequest.current;
@@ -1843,7 +1843,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </div>
 
       <WorkspacePanel
-        title={selectedMapNode?.kind==='COUNT_GROUP'?`${selectedMapNode.immediateMemberCount} grouped places`:'Grouped places'}
+        title="Nearby places"
         open={!offlinePanelOpen&&selectedMapNode?.kind==='COUNT_GROUP'&&mainView==='map'}
         onClose={()=>{setSelectedMapNode(undefined);setOverlapChooserOpen(false);}}
       >
@@ -1859,7 +1859,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
       <Modal title="Choose an overlapping place" open={overlapChooserOpen} footer={null} onCancel={()=>setOverlapChooserOpen(false)}>
         <Space direction="vertical" className="site-detail-stack">
-          <Typography.Text>These places cannot be separated at the available map zoom. Choose one to inspect.</Typography.Text>
+          <Typography.Text>Choose one of these nearby places to inspect.</Typography.Text>
           {selectedMapNode?.children.map(child=><Button key={child.key} onClick={()=>selectMapPlace(child.placeId)}>{child.name} · {child.kind}</Button>)}
         </Space>
       </Modal>
@@ -1880,8 +1880,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 const children=selectedChildren.places;
                 const level=viewport?.zoom??11;
                 const finalNodes=buildMapNodesV1(children,22);
-                if(finalNodes.length===1&&finalNodes[0]?.kind==='COUNT_GROUP'&&finalNodes[0].nextExpansionZoom===null){
-                  setSelectedMapNode(finalNodes[0]);setSelectedPlaceId(undefined);setDetailsOpen(false);
+                const overlap=finalNodes[0]?mapPlaceOverlapV1(finalNodes,finalNodes[0].key,22,children):null;
+                if(overlap&&overlap.immediateMemberCount===finalNodes.length){
+                  setSelectedMapNode(overlap);setSelectedPlaceId(undefined);setDetailsOpen(false);
                   setOverlapChooserOpen(true);return;
                 }
                 const parentNode=buildMapNodesV1(mapHierarchyPlaces,level,viewport)

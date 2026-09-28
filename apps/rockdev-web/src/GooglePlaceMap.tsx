@@ -2,7 +2,7 @@ import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import { PlaceMap } from "./PlaceMap.js";
-import {buildMapNodesV1,mapNodeSelectionAncestors} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
 import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
@@ -336,25 +336,19 @@ export function GooglePlaceMap(props: Props) {
       icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
-      if(node.kind==='COUNT_GROUP'){
-        const count=node.immediateMemberCount,size=clusterMarkerSize(count);
-        const selected=node.key===props.selectedNodeKey||node.children.some(child=>selectedAncestors.has(child.placeId));
-        items.push({id:node.key,coordinate:node.point,selected,
-          title:`${count.toLocaleString()} grouped places`,icon:`cluster:place:${count}:${size}:${selected}`,
-          image:()=>clusterMarkerImage('place',count,String(count),selected),size,sizePreserved:true,
-          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:20,
-          activate:()=>latest.current.onNodeSelect?.(node)});
-        continue;
-      }
+      if(node.kind!=='PLACE')continue;
       const place=placesById.get(node.placeId);if(!place)continue;
-      const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)continue;
       const selected=selectedAncestors.has(place.placeId);
-      items.push({id:`place:${place.placeId}`,coordinate:point.coordinates,selected,
+      items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
         image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:2,
-        activate:()=>latest.current.onSelect(place.placeId)});
+        activate:()=>{
+          const overlap=mapPlaceOverlapV1(mapNodes,node.key,zoom,props.hierarchyPlaces);
+          if(overlap && latest.current.onNodeSelect) latest.current.onNodeSelect(overlap);
+          else latest.current.onSelect(place.placeId);
+        }});
     }
     for(const result of googleMarkerClusters(candidateClusterIndex,bounds,zoom)){
       if(result.kind==='cluster'){
@@ -362,7 +356,7 @@ export function GooglePlaceMap(props: Props) {
         items.push({id:`candidate-cluster:${result.clusterId}`,coordinate:result.coordinate,selected:result.selected,
           title:`${result.count.toLocaleString()} discovery candidates`,
           icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${result.selected}`,
-          image:()=>clusterMarkerImage('candidate',result.count,result.abbreviatedCount,result.selected),size,sizePreserved:true,
+          image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,result.selected),size,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:result.selected?110:30,
           activate:()=>setCandidateChoices({ids:googleClusterLeafIds(candidateClusterIndex,result.clusterId),
             coordinate:result.coordinate,zoom:nextZoom})});
@@ -390,8 +384,11 @@ export function GooglePlaceMap(props: Props) {
         const angle=-Math.PI/2+index*2*Math.PI/members.length;
         const coordinate:[number,number]=[props.fanNode!.point[0]+Math.cos(angle)*radius*longitudePerPixel,
           props.fanNode!.point[1]-Math.sin(angle)*radius*latitudePerPixel];
-        items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:`${index+1}. ${child.name}`,
-          icon:`fan:${index+1}`,image:()=>clusterMarkerImage('place',index+1,String(index+1),true),size:32,sizePreserved:true,
+        const place=placesById.get(child.placeId);
+        const markerKind=place?.kind==='BOULDER'?place.featureKind:child.kind;
+        const lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
+        items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
+          icon:`fan:${markerKind}:${lifecycle}`,image:()=>markerImage(markerKind,lifecycle),size:36,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:200,
           activate:()=>latest.current.onSelect(child.placeId)});
         if(sdk.Polyline3DElement){
@@ -475,13 +472,13 @@ function geographicMarkerImage(): ImageData {
 
 function clusterMarkerSize(count:number):number{return count<25?32:count<100?42:54;}
 
-function clusterMarkerImage(kind:'candidate'|'place',count:number,label:string,selected:boolean):ImageData{
+function clusterMarkerImage(count:number,label:string,selected:boolean):ImageData{
   const size=clusterMarkerSize(count),scale=2,canvas=document.createElement('canvas');canvas.width=size*scale;canvas.height=size*scale;
   const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('Browser cannot draw map clusters');
   context.scale(scale,scale);context.beginPath();context.arc(size/2,size/2,size/2-(selected?2:1),0,Math.PI*2);
-  context.fillStyle=kind==='place'?'#315c3a':count<25?'#4f6f52':count<100?'#315c3a':'#173f29';context.fill();
+  context.fillStyle=count<25?'#4f6f52':count<100?'#315c3a':'#173f29';context.fill();
   context.strokeStyle=selected?'#102a43':'#ffffff';context.lineWidth=selected?4:2;context.stroke();
-  context.fillStyle='#ffffff';context.font=`bold ${kind==='candidate'?14:11}px sans-serif`;context.textAlign='center';context.textBaseline='middle';
+  context.fillStyle='#ffffff';context.font='bold 14px sans-serif';context.textAlign='center';context.textBaseline='middle';
   context.fillText(label,size/2,size/2+.5);
   return context.getImageData(0,0,canvas.width,canvas.height);
 }
