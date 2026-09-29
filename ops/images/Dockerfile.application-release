@@ -101,7 +101,8 @@ COPY --from=build --chown=0:0 /src/packages /app/packages
 COPY --from=build --chown=0:0 /src/services/drawpile-export-worker/dist /app/services/drawpile-export-worker/dist
 COPY --from=build --chmod=0444 /src/services/drawpile-export-worker/export-protocol-v1.json /app/services/drawpile-export-worker/export-protocol-v1.json
 COPY --from=build --chmod=0555 /src/scripts/create-drawpile-runtime-integrity.mjs /tmp/create-drawpile-runtime-integrity.mjs
-RUN node /tmp/create-drawpile-runtime-integrity.mjs \
+RUN chmod 0555 /app/services/drawpile-export-worker/dist/native-verifier-cli.js \
+    && node /tmp/create-drawpile-runtime-integrity.mjs \
       --output /app/services/drawpile-export-worker/runtime-integrity-v1.json \
       --native /app/services/drawpile-export-worker/dist/native-verifier-cli.js \
       --dprectool /usr/local/bin/dprectool \
