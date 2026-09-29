@@ -75,6 +75,10 @@ try{
   await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);
   await page.locator('#kc-login').click();await page.locator('#topomare-mfa-select-form').waitFor({timeout:30000});
   await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
+  // Sequential fixture checks may authenticate the same actor within one
+  // TOTP interval. Use a fresh interval to avoid replaying the earlier code
+  // or submitting one just as it expires.
+  await new Promise(resolve=>setTimeout(resolve,30000-(Date.now()%30000)+250));
   await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
   await page.waitForURL(url=>url.origin===origin,{timeout:45000});
   await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});authenticated=true;

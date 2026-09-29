@@ -68,6 +68,15 @@ try{
     await page.waitForURL(url=>url.origin===origin);await page.getByRole('navigation',{name:'Views'}).waitFor();
     return {role:options.role};
   });
+  if(options.role!=='viewer')await step('proposal-menu-readback',async()=>{
+    await page.getByRole('button',{name:'Propose',exact:true}).click();
+    await page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).waitFor();
+    await page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
+    await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+    assert.equal(await page.getByLabel('Longitude',{exact:true}).isVisible(),true);
+    assert.equal(await page.getByLabel('Latitude',{exact:true}).isVisible(),true);
+    return {bothProposalChoicesVisible:true,coordinateFormOpened:true};
+  });
   await step('mapped-raster-and-parent-filter',async()=>{
     await page.goto(origin+'/?view=map&map=-9.087,38.443,13,0',{waitUntil:'domcontentloaded'});
     const legend=page.locator('.rockdev-map-legend');await legend.locator(':scope > summary').click();

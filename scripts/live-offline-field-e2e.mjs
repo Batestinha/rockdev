@@ -247,8 +247,12 @@ try{
   const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v7/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());pack=await response.json();}
   if(previousTerminalPack){assert.notEqual(pack.packId,previousTerminalPack.packId);
    await area.getByText(previousTerminalPack.state,{exact:true}).waitFor({state:'hidden',timeout:30000});}
-  await Promise.race([area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:1200000}),
-   area.getByText(/^(FAILED|EXPIRED)$/u,{exact:true}).waitFor({timeout:1200000}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
+  // Real packs verify the national archive at a paced rate and yield the
+  // shared work lane between files. Queue delay can exceed an hour;
+  // a terminal pack failure still rejects immediately.
+  const preparationTimeout=90*60*1000;
+  await Promise.race([area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:preparationTimeout}),
+   area.getByText(/^(FAILED|EXPIRED)$/u,{exact:true}).waitFor({timeout:preparationTimeout}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
   await area.getByRole('button',{name:'Save on this device',exact:true}).click();
   await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
