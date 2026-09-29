@@ -111,15 +111,17 @@ COPY services services
 COPY apps apps
 COPY scripts scripts
 COPY db db
+ENV NODE_ENV=production
 RUN node -e 'for (const key of ["VITE_DRAWPILE_EXTAUTH_GROUP","VITE_ROCKDEV_MERGIN_URL","VITE_ROCKDEV_DRAWPILE_CLIENT_URL","VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_ATTRIBUTION","VITE_ROCKDEV_MAP_PMTILES_URL","VITE_ROCKDEV_MAP_SOURCE_VERSION"]) { if (!process.env[key]) throw new Error(`missing required release build input ${key}`); }'
 FROM build-source AS web-build
 RUN export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-contracts run build \
     && npm --workspace @topomare/rockdev-web-ui run build \
-    && npm --workspace @topomare/rockdev-web run build
+    && npm --workspace @topomare/rockdev-web run build \
+    && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM build-source AS build
-RUN npm run build
+RUN npm run build && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM build AS production-files
 RUN npm prune --omit=dev

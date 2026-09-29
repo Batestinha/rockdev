@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { verifyWebRelease } from "./verify-web-release.mjs";
 import {
   MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES,
   parseReleaseEnvironment,
@@ -14,6 +16,22 @@ import {
 } from "./release-build-contract.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("compiled web releases reject development mode and missing offline shell registration", async () => {
+  const directory = await mkdtemp(resolve(tmpdir(), "rockdev-web-release-"));
+  try {
+    await mkdir(resolve(directory, "assets"));
+    await writeFile(resolve(directory, "index.html"), '<script type="module" src="/assets/app.js"></script>');
+    await writeFile(resolve(directory, "sw.js"), 'precacheAndRoute(["index.html"]);');
+    const entry = resolve(directory, "assets/app.js");
+    await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");');
+    assert.equal((await verifyWebRelease(directory)).production, true);
+    await writeFile(entry, 'navigator.serviceWorker.register("/sw.js"); React.jsxDEV();');
+    await assert.rejects(verifyWebRelease(directory), /compiled in development mode/u);
+    await writeFile(entry, 'React.createElement("div");');
+    await assert.rejects(verifyWebRelease(directory), /native application-shell registration/u);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("detailed terrestrial AOI manifests retain a bounded publication envelope", () => {
   assert.equal(MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES, 8 * 1024 * 1024);

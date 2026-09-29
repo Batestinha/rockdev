@@ -65,7 +65,10 @@ COPY apps apps
 COPY scripts scripts
 COPY db db
 COPY ops ops
-RUN npm run build
+# Install build dependencies above, then compile the browser in production mode.
+# Inheriting development here removes import.meta.env.PROD application setup.
+ENV NODE_ENV=production
+RUN npm run build && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
@@ -159,7 +162,8 @@ USER 101:101
 # disabled. Qualify the enabled web target through the candidate static proxy.
 FROM build AS web-qualification-build
 ENV VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false
-RUN npm --workspace @topomare/rockdev-web run build
+RUN npm --workspace @topomare/rockdev-web run build \
+    && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM web AS web-qualification
 USER 0:0

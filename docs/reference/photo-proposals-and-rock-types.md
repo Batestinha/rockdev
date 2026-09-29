@@ -59,6 +59,10 @@ acknowledgements, retained drafts, Short cliffs, native raster pixels, unchanged
 camera/frame, cached filtering, frozen-source inspection, encrypted v9
 dependencies, account isolation and a cold restart with networking disabled.
 Browser qualification does not substitute for public-stack role journeys.
+Both image build paths compile with production NODE_ENV after installing build
+dependencies. `verify-web-release.mjs` rejects development React entries and
+missing native shell registration in the compiled bytes. Live enrollment waits
+for actual service-worker control before any network-disabled restart.
 The live offline suite accepts `--rock-types true` to inspect frozen mapped units
 after a network-disabled cold reload. The conflict journey accepts
 `--geotagged-photo true` with the labeled GPS fixture to verify photo import,

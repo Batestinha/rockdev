@@ -59,7 +59,9 @@ const launch=async(offline=false)=>{
  return c;
 };
 let context=await launch(!!options['resume-draft']),page=context.pages()[0],stage='login',failure;
-const events=[],receipts=[],requests=[],errors=[];
+const events=[],receipts=[],requests=[],errors=[],serviceWorkerDiagnostics=[];
+context.on('console',message=>{if(message.type()==='error'&&/(?:service.?worker|precache)/iu.test(message.text()))
+ serviceWorkerDiagnostics.push({message:message.text().replace(/https?:\/\/\S+/gu,value=>{try{const u=new URL(value);return u.origin+u.pathname;}catch{return '[url]';}}).slice(0,400)});});
 let lostCommitAck,duplicatePage,retainedBatchId;
 const networkFaultEvidence=[];
 function rememberReceipt(body){if(body?.schemaVersion!==9||typeof body.batchId!=="string"||!Array.isArray(body.results))return;
@@ -75,7 +77,7 @@ const recordPage=(target=page)=>{
    const body=await response.json().catch(()=>null);rememberReceipt(body);
   }});
 };recordPage();
-const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,failure,lostCommitAck,networkFaultEvidence,...(proxy?proxy.evidence():{candidateStaticProxy:false,publicGatewayApis:true}),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
+const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,mobile:!!options.mobile,events,receipts,requests,errors,serviceWorkerDiagnostics,failure,lostCommitAck,networkFaultEvidence,...(proxy?proxy.evidence():{candidateStaticProxy:false,publicGatewayApis:true}),nativePersistence:true,manualCacheWrites:false,apiFixtures:false},null,2)+'\n',{mode:0o600});
 async function step(name,action){stage=name;const start=performance.now();try{const detail=await action();events.push({name,passed:true,durationMs:Math.round(performance.now()-start),detail});console.log(JSON.stringify({step:name,passed:true}));return detail;}
  catch(error){events.push({name,passed:false,durationMs:Math.round(performance.now()-start)});throw error;}
  finally{await page.screenshot({path:join(options.output,String(events.length).padStart(3,'0')+'-'+name+'.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);await report();}}
@@ -197,7 +199,11 @@ try{
   await panel.getByRole('button',{name:'Enable offline access',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Enable RockDev offline access'});await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByLabel('Confirm PIN',{exact:true}).fill(pin);await dialog.getByRole('button',{name:'Encrypt workspace',exact:true}).click();}
   await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor({timeout:60000});
-  const persisted=await page.evaluate(()=>navigator.storage.persisted());assert.equal(persisted,true);await page.evaluate(async()=>{await navigator.serviceWorker.ready;});await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+  const persisted=await page.evaluate(()=>navigator.storage.persisted());assert.equal(persisted,true);
+  const workers=await page.evaluate(async()=>({controlled:!!navigator.serviceWorker.controller,
+   registrations:(await navigator.serviceWorker.getRegistrations()).map(r=>({active:r.active?.state,waiting:r.waiting?.state,installing:r.installing?.state}))}));
+  serviceWorkerDiagnostics.push(workers);console.log(JSON.stringify({phase:'encrypted-workspace-unlocked',persisted,...workers}));
+  await page.waitForFunction(()=>!!navigator.serviceWorker.controller,undefined,{timeout:45000});
   return {signedLivePermit:true,persisted};
  });
  if(options['read-only']){
