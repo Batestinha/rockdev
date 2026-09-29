@@ -7,6 +7,7 @@ import { createDrawpileCommandAgentServer } from "./server.js";
 import { DurableCommandStore } from "./store.js";
 import { DrawpileRevisionCoordinator } from "./revision-coordinator.js";
 import { EditorActivityReporter, loadEditorActivityConfig } from "./editor-activity.js";
+import { DrawpileSessionCapacitySchema, ensureDrawpileSessionCapacity } from "./session-capacity.js";
 
 process.umask(0o077);
 
@@ -14,6 +15,11 @@ async function main(): Promise<void> {
   const config = await loadDrawpileCommandAgentConfig();
   const activityConfig = await loadEditorActivityConfig();
   const store = await DurableCommandStore.open(config.stateRoot);
+  if (activityConfig) {
+    const capacity = await ensureDrawpileSessionCapacity(activityConfig,
+      DrawpileSessionCapacitySchema.parse(process.env.ROCKDEV_DRAWPILE_SESSION_COUNT_LIMIT));
+    process.stdout.write(JSON.stringify({ event: "topomare.drawpile.session-capacity", ...capacity }) + "\n");
+  }
   const backgroundReader = new ProtectedBackgroundReader({
     protectedMediaOrigin: config.protectedMediaOrigin,
     maximumInputBytes: config.maximumBackgroundBytes,

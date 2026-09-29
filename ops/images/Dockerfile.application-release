@@ -8,6 +8,7 @@ ARG ROCKDEV_API_BASE_IMAGE
 ARG ROCKDEV_WEB_BASE_IMAGE
 ARG ROCKDEV_MEDIA_GATEWAY_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_EXPORT_BASE_IMAGE
+ARG ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE
 ARG ROCKDEV_OPERATOR_BASE_IMAGE
 ARG ROCKDEV_MERGIN_SERVER_BASE_IMAGE
 ARG ROCKDEV_MERGIN_INTAKE_BASE_IMAGE
@@ -106,6 +107,18 @@ RUN node /tmp/create-drawpile-runtime-integrity.mjs \
       --drawpile-cmd /usr/local/bin/drawpile-cmd \
       --protocol /app/services/drawpile-export-worker/export-protocol-v1.json \
     && rm /tmp/create-drawpile-runtime-integrity.mjs
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+# Retain the reviewed native binary and its runtime; replace only the Node agent.
+FROM ${ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE} AS drawpile-command-agent
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/drawpile-command-agent/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/drawpile-command-agent/dist /app/services/drawpile-command-agent/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

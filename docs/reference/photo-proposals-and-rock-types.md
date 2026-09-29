@@ -76,3 +76,9 @@ field UI flag false. Photo proposals and rock shading share that flag. Qualify
 the enabled `web` target through the candidate static proxy against real public
 APIs, then replace the qualification image with that exact tested digest. Keep scanning pauses and
 existing evidence intact. This feature adds no database migration.
+
+Persistent Drawpile sessions count towards its server capacity even after a
+place is archived. The signed agent sets a bounded minimum of 128 sessions on
+startup (`ROCKDEV_DRAWPILE_SESSION_COUNT_LIMIT`, 25–256), preserves a higher
+existing limit, and verifies the setting through the private service account.
+It keeps all sessions and histories; concurrent command execution stays bounded.

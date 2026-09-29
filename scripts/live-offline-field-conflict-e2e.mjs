@@ -168,7 +168,7 @@ try{
    const item=q.locator('.ant-collapse-item').filter({hasText:newName});await item.locator('.ant-collapse-header').click();
    const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
    photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);
-   return {photoBatchId,savedMapAreas:0,coordinates:options['geotagged-photo']?[-9.087,38.443]:[-9.086,38.447],expectedSha,photoGpsWorker:!!options['geotagged-photo']};
+   return {photoBatchId,newName,savedMapAreas:0,coordinates:options['geotagged-photo']?[-9.087,38.443]:[-9.086,38.447],expectedSha,photoGpsWorker:!!options['geotagged-photo']};
   });
   else await step('recover-original-photo-batch-identity',async()=>{const q=await queue();await q.waitFor({state:'visible'});
    const item=q.locator('.ant-collapse-item').filter({hasText:'Rockdev E2E offline photo boulder'});
