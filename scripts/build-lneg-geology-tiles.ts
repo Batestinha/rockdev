@@ -8,6 +8,8 @@ import {join,isAbsolute,dirname} from 'node:path';
 import {GeologyDataReleaseSchema,canonicalJson,ROCK_TYPE_TAXONOMY_VERSION,buildRockTypeIndex,classifyRockTypeUnit,ROCK_TYPE_TREE} from '@topomare/rockdev-contracts';
 import {GeologySnapshot} from '../services/api/src/rockdev/geology-snapshot.js';
 import {RockTypeService} from '../services/api/src/rockdev/rock-type-service.js';
+import {MemoryBoundedCache} from '../services/api/src/rockdev/memory-bounded-cache.js';
+import {coverageBytes,type Coverage} from '../services/api/src/rockdev/lneg-ogc-coverage.js';
 
 const [directory,mode='build',workerArg,workersArg]=process.argv.slice(2);
 if(!directory||!isAbsolute(directory))throw Error('An absolute geology build directory is required');
@@ -43,7 +45,16 @@ if(mode==='worker'){
   if(metadata('compiler_sha256')!==compilerSha256)throw Error('Geology build compiler changed; restart the build with consistent code');
   const worker=Number(workerArg),workers=Number(workersArg);
   if(!Number.isInteger(worker)||!Number.isInteger(workers)||worker<0||worker>=workers||workers>8)throw Error('Invalid geology worker partition');
-  const snapshot=new GeologySnapshot(staging),service=new RockTypeService(snapshot);
+  const snapshot=new GeologySnapshot(staging);
+  // Off-host workers have a larger heap than the API. Keep a source window's
+  // original objects available even when it exceeds the renderer's API cache.
+  const coverageCache=new MemoryBoundedCache<Coverage>(128*1024**2,96);
+  const service=new RockTypeService({forBounds:async(bounds,scale)=>{
+    const key=`${scale}:${canonicalJson(bounds)}`,hit=coverageCache.get(key);
+    if(hit)return hit;
+    const coverage=await snapshot.forBounds(bounds,scale);
+    coverageCache.set(key,coverage,coverageBytes(coverage));return coverage;
+  }});
   let completed=0;
   try{
     // Finish each zoom-11 source window before moving on. The renderer can
