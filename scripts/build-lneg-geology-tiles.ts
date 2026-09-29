@@ -44,26 +44,35 @@ if(mode==='worker'){
   const worker=Number(workerArg),workers=Number(workersArg);
   if(!Number.isInteger(worker)||!Number.isInteger(workers)||worker<0||worker>=workers||workers>8)throw Error('Invalid geology worker partition');
   const snapshot=new GeologySnapshot(staging),service=new RockTypeService(snapshot);
-  let completed=0,cursor:[number,number,number]=[-1,-1,-1];
+  let completed=0;
   try{
-    while(true){
-      const rows=writer.prepare('SELECT z,x,y FROM tiles WHERE (z,x,y)>(?,?,?) AND packet IS NULL AND x % ? = ? ORDER BY z,x,y LIMIT 64')
-        .all(...cursor,workers,worker);
-      if(!rows.length)break;
-      const prepared:Array<{row:typeof rows[number];bytes:Buffer}>=[];
-      for(const row of rows){
-        const packet=await service.tile(row),bytes=gzipSync(Buffer.from(JSON.stringify(packet)),{level:6});
-        prepared.push({row,bytes});
-        if(++completed%1000===0)process.stdout.write(JSON.stringify({worker,completed})+'\n');
+    // Finish each zoom-11 source window before moving on. The renderer can
+    // reuse its bounded polygon cache for all descendants of that window.
+    const windows=writer.prepare(`SELECT DISTINCT z,x/(1 << max(0,z-11)) sx,y/(1 << max(0,z-11)) sy
+      FROM tiles WHERE packet IS NULL AND x % ? = ? ORDER BY z,sx,sy`).all(workers,worker);
+    for(const window of windows){
+      const z=Number(window.z),factor=2**Math.max(0,z-11),west=Number(window.sx)*factor,north=Number(window.sy)*factor;
+      let cursor:[number,number,number]=[-1,-1,-1];
+      while(true){
+        const rows=writer.prepare(`SELECT z,x,y FROM tiles WHERE z=? AND x BETWEEN ? AND ? AND y BETWEEN ? AND ?
+          AND (z,x,y)>(?,?,?) AND packet IS NULL AND x % ? = ? ORDER BY z,x,y LIMIT 64`)
+          .all(z,west,west+factor-1,north,north+factor-1,...cursor,workers,worker);
+        if(!rows.length)break;
+        const prepared:Array<{row:typeof rows[number];bytes:Buffer}>=[];
+        for(const row of rows){
+          const packet=await service.tile(row),bytes=gzipSync(Buffer.from(JSON.stringify(packet)),{level:6});
+          prepared.push({row,bytes});
+          if(++completed%1000===0)process.stdout.write(JSON.stringify({worker,completed})+'\n');
+        }
+        writer.exec('BEGIN IMMEDIATE');
+        try{
+          const save=writer.prepare('UPDATE tiles SET packet=? WHERE z=? AND x=? AND y=? AND packet IS NULL');
+          for(const {row,bytes} of prepared)save.run(bytes,row.z!,row.x!,row.y!);
+          writer.exec('COMMIT');
+          const last=prepared.at(-1)!.row;
+          cursor=[Number(last.z),Number(last.x),Number(last.y)];
+        }catch(error){writer.exec('ROLLBACK');throw error;}
       }
-      writer.exec('BEGIN IMMEDIATE');
-      try{
-        const save=writer.prepare('UPDATE tiles SET packet=? WHERE z=? AND x=? AND y=? AND packet IS NULL');
-        for(const {row,bytes} of prepared)save.run(bytes,row.z!,row.x!,row.y!);
-        writer.exec('COMMIT');
-        const last=prepared.at(-1)!.row;
-        cursor=[Number(last.z),Number(last.x),Number(last.y)];
-      }catch(error){writer.exec('ROLLBACK');throw error;}
     }
   }finally{snapshot.close();writer.close();}
   process.stdout.write(JSON.stringify({worker,completed,finished:true})+'\n');
