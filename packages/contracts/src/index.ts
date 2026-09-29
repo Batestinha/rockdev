@@ -76,3 +76,4 @@ export * from "./lneg-carta-release.js";
 export * from "./geology-offline.js";
 export * from "./rockdev-offline-permit.js";
 export * from './rockdev-grouping-policy.js';
+export * from './rockdev-rock-types.js';

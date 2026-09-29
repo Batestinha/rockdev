@@ -1,4 +1,5 @@
 import {inspectOfflineCartas} from './offline-geology.js';
+import {inspectSavedRockTypes} from './rock-type-protocol.js';
 import {MapLayerInspectionSchema,type MapLayerCatalog,type DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 import type {PMTiles} from 'pmtiles';
 let frozen: {catalog:MapLayerCatalog;coverage:DiscoveryScanCoverage;values:Map<string,PMTiles>}|undefined;
@@ -13,6 +14,10 @@ function inRing(point:[number,number],ring:number[][]){let inside=false;
   return inside;
 }
 export async function inspectFrozenLayer(id:string,coordinates:[number,number][]) {
+  if(id==='lneg-rock-types'){
+    if(coordinates.length!==1)throw Error('Inspect one saved geology location at a time');
+    return inspectSavedRockTypes(coordinates[0]!);
+  }
   if(id==='lneg-geological-sheets')return inspectOfflineCartas(coordinates);
   const layer=frozen?.catalog.layers.find(l=>l.id===id),archive=frozen?.values.get(id);
   if(!layer||!frozen)throw Error('This layer was not included in the open map bundle');

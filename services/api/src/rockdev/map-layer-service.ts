@@ -83,7 +83,12 @@ export class MapLayerService {
         cells:rows.slice(0,500).map(row=>({sourceSha256:row.source_sha256,footprint:row.receipt.footprint})),
         footprint:polygons.length?{type:"MultiPolygon",coordinates:polygons}:null,offlineAllowed:true,delivery:'IMMUTABLE'};
     });
-    return MapLayerCatalogSchema.parse({schemaVersion:1,contract:"topomare.rockdev.map-layers.v1",revision,generatedAt:new Date().toISOString(),layers:[...layers,await this.lneg.layer()]});
+    return MapLayerCatalogSchema.parse({schemaVersion:1,contract:"topomare.rockdev.map-layers.v1",revision,generatedAt:new Date().toISOString(),layers:[...layers,await this.lneg.layer(),{
+      id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,revision:'1',availability:'READY',minimumZoom:8,maximumZoom:15,
+      tiles:'rocktypes://live/{z}/{x}/{y}',legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'LIVE',
+      provider:{title:'LNEG mapped lithology',url:'https://ogcapi.lneg.pt/collections',attribution:'© LNEG · CC BY 4.0',
+        note:'Mapped units at 1:50,000, 1:200,000 or 1:1,000,000 where available. Mixed units retain all named constituents. Zoom does not increase source accuracy.'},
+    }]});
   }
   private async checkRevision(revision:string) {
     revisionSchema.parse(revision);

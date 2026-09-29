@@ -144,6 +144,7 @@ try{
    assert.equal(await panel.getByRole('button',{name:'Remove area',exact:true}).count(),0);
    await panel.getByRole('button',{name:'Back',exact:true}).click();
    await a.page.getByRole('button',{name:'Propose',exact:true}).click();
+   await a.page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
    const form=a.page.getByRole('region',{name:'Propose a place',exact:true});
    await form.getByLabel('Location name',{exact:true}).fill(newName);
    await form.getByLabel('Longitude',{exact:true}).fill('-9.086');await form.getByLabel('Latitude',{exact:true}).fill('38.447');

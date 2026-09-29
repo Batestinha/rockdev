@@ -5,9 +5,13 @@ import type {PMTiles} from 'pmtiles';
 let frozen:OfflineGeologyPacket|undefined;
 let assets=new Map<string,string>();
 let usage:PMTiles|undefined;
+let generation=0;
+export const offlineRockTypeRegion=()=>frozen?.schemaVersion===2?frozen:undefined;
+export const offlineRockTypeGeneration=()=>generation;
 export function mountOfflineGeology(region:OfflineGeologyPacket|undefined,next:Map<string,string>,nextUsage?:PMTiles){
   for(const url of assets.values())URL.revokeObjectURL(url);
   frozen=region;assets=next;usage=nextUsage;
+  generation++;
 }
 export function offlineCartaArtifact(sha256:string){return assets.get(sha256);}
 export async function offlineLnegMaps(viewport:{west:number;south:number;east:number;north:number;zoom:number},page:number){

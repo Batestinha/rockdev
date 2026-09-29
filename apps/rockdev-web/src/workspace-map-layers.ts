@@ -5,7 +5,7 @@ import {mapLibreRasterSource} from './map-catalog-api.js';
 // detector and evidence inspection, but are not map overlays.
 export const WORKSPACE_RASTER_IDS = new Set([
   'discovery-imagery', 'discovery-elevation', 'discovery-slope', 'discovery-hillshade',
-  'lidar-source-coverage', 'lneg-geological-sheets', 'ortofotos',
+  'lidar-source-coverage', 'lneg-geological-sheets', 'lneg-rock-types', 'ortofotos',
 ]);
 export function workspaceDisplayCatalog<T extends RockdevCurrentMapCatalog>(catalog:T):T {
   const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS']);
@@ -35,4 +35,4 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
   return layers;
 }
 export const defaultRasterState=(layer:MapLayerDescriptor)=>({id:layer.id,
-  visible:layer.id==='ortofotos',opacity:layer.id==='lneg-geological-sheets'?0.65:1});
+  visible:layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});

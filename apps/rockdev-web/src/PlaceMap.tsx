@@ -3,6 +3,7 @@ import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
+import {rockTypeProtocol,disposeRockTypeRenderer} from './rock-type-protocol.js';
 import type {
   DiscoveryMapMarker, PrioritySelectedCell, PriorityRulesStatus,
   DiscoveryCoverageMode, MapLayerDescriptor, MapLayerState,
@@ -1092,8 +1093,10 @@ export function PlaceMap({
     if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity);
   },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);
 
+  useEffect(()=>()=>{maplibregl.removeProtocol('rocktypes');disposeRockTypeRenderer();},[]);
   useEffect(()=>{
     if(!map.current||!loaded.current)return;
+    maplibregl.addProtocol('rocktypes',rockTypeProtocol);
     const displayLayers=rasterLayers.map(layer=>layer.id==='ortofotos'&&imageryRefresh&&!layer.tiles.startsWith('pmtiles://')?
       {...layer,tiles:`${layer.tiles}${layer.tiles.includes('?')?'&':'?'}recovery=${imageryRefresh}`}:layer);
     updateRasterLayers(map.current,displayLayers,rasterStates,online);

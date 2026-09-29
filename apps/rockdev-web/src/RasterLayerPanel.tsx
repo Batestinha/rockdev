@@ -3,8 +3,10 @@ import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
 import {loadLnegMaps} from './lneg-map-api.js';
 import {offlineLnegMaps} from './offline-geology.js';
+import {RockTypeTree} from './RockTypeTree.js';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,threeD=false,compact=false}: {
+export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,rockTypes,threeD=false,compact=false}: {
+  rockTypes?:{selection:readonly string[];setSelection:(selection:string[])=>void};
   children?:ReactNode;threeD?:boolean;compact?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
   onInspect:(id:string)=>void;onOpenMap?:(map:LnegMapSummary)=>void;
@@ -13,7 +15,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
 }) {
   const [lnegMaps,setLnegMaps]=useState<LnegLegendsResponse>(),[lnegError,setLnegError]=useState<string>();
   const [lnegPage,setLnegPage]=useState(1);
-  const hasGeology=layers.some(layer=>layer.kind==='GEOLOGY');
+  const hasGeology=layers.some(layer=>layer.id==='lneg-geological-sheets');
   const west=viewport?.west,south=viewport?.south,east=viewport?.east,north=viewport?.north,zoom=viewport?.zoom;
   useEffect(()=>{setLnegPage(1);},[west,south,east,north]);
   useEffect(()=>{if(!hasGeology||!viewport)return;
@@ -44,11 +46,12 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
           <Space wrap><Button size="small" disabled={index===0} aria-label={`Move ${layer.title} up`} onClick={()=>move(index,-1)}>↑</Button>
             <Button size="small" disabled={index===shownStates.length-1} aria-label={`Move ${layer.title} down`} onClick={()=>move(index,1)}>↓</Button>
-            {layer.kind!=='GEOLOGY'&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
+            {(layer.kind!=='GEOLOGY'||layer.id==='lneg-rock-types')&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
               onClick={()=>onInspect(state.id)}>Inspect layer</Button>:null}</Space></>:null}
+        {layer.id==='lneg-rock-types'&&state.visible&&rockTypes?<RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:'Legend & source',children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
-          {layer.kind==='GEOLOGY'?<><p>Local maps used in the visible area · {lnegMaps?.total??0}</p>
+          {layer.id==='lneg-geological-sheets'?<><p>Local maps used in the visible area · {lnegMaps?.total??0}</p>
             {lnegError?<Typography.Text type="secondary">{lnegError}</Typography.Text>:null}
             <div className="lneg-map-list">{lnegMaps?.maps.map(map=><div key={map.id}>
               {onOpenMap?<Button type="link" size="small" onClick={()=>onOpenMap(map)}>{map.title}</Button>:map.title}
@@ -57,7 +60,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
             {lnegMaps&&lnegMaps.total>20?<Space><Button size="small" disabled={lnegPage===1} onClick={()=>setLnegPage(p=>p-1)}>Previous</Button>
               <span>{lnegPage} / {Math.ceil(lnegMaps.total/20)}</span><Button size="small" disabled={lnegPage>=Math.ceil(lnegMaps.total/20)} onClick={()=>setLnegPage(p=>p+1)}>Next</Button></Space>:null}
             <p>Scale follows LNEG polygon coverage. Open a map for its printed legend and retained originals.</p></>:null}
-          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.kind==='GEOLOGY'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
+          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.id==='lneg-geological-sheets'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
           {layer.id==='discovery-imagery'?<p>Available within downloaded coverage, independently of the national imagery service.</p>:null}
           {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres} m native<br/>
             {s.acquiredAt?new Date(s.acquiredAt).toLocaleDateString():'Acquisition date unavailable'} · {s.verticalDatum??'Vertical datum unavailable'}<br/>

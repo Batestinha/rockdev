@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "826b655a20a4836072cd95f78182905cb7f4ec3cf769122f122985b5dcce86af",
+  "catalogueSha256": "e877e6c43ec82045dd3aa2be80b63138a14c0643c550e10812931c43900b5d10",
   "operations": [
     {
       "id": "rockdev.get.v9.offline.batches.by-batchId",
@@ -1595,6 +1595,16 @@
       "method": "POST",
       "routeTemplate": "/v1/rockdev/grouping-policy/preview",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.geology.rock-types.tiles.by-z.by-x.by-y",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geology/rock-types/tiles/:z/:x/:y",
+      "parameterPatterns": {
+        "z": "[0-9]+",
+        "x": "[0-9]+",
+        "y": "[0-9]+"
+      }
     }
   ]
 }

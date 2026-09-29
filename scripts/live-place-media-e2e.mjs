@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // Public-stack, real-session write journey. Evidence and credentials stay in private directories.
-import {createHmac} from 'node:crypto';
+import {createHmac,createHash} from 'node:crypto';
+import {execFile} from 'node:child_process';
 import {constants} from 'node:fs';
-import {mkdir,open,rm,stat,writeFile} from 'node:fs/promises';
+import {mkdir,open,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
 import sharp from 'sharp';
+import {promisify} from 'node:util';
+import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 
 const origin='https://rockdev.topomare.de';
 const args=process.argv.slice(2),options={};
 if(args.length%2)throw Error('Every option requires a value');
 for(let i=0;i<args.length;i+=2){const key=args[i]?.replace(/^--/u,'');
-  if(!['browser','credentials','output','photo','role','resume-place','resume-problem','verify-only','reopen-only','archive-only','restore-only','replace-only','replacement-photo'].includes(key)||options[key])throw Error('Unknown or duplicate option');
+  if(!['browser','credentials','output','photo','role','candidate-ui','geotagged-photo','resume-place','resume-problem','verify-only','reopen-only','archive-only','restore-only','replace-only','replacement-photo'].includes(key)||options[key])throw Error('Unknown or duplicate option');
   options[key]=args[i+1];}
 if(!['chromium','firefox'].includes(options.browser)||!['contributor_a','contributor_b'].includes(options.role)||
   !['credentials','output','photo'].every(key=>options[key]?.startsWith('/')&&resolve(options[key])===options[key]))
   throw Error('Usage: live-place-media-e2e.mjs --browser chromium|firefox --credentials PRIVATE_DIR --output NEW_PRIVATE_DIR --photo JPEG --role contributor_a|contributor_b');
 if(options['verify-only']&&options['verify-only']!=='true')throw Error('verify-only must be true');
+if(options['candidate-ui']&&(!options['candidate-ui'].startsWith('/')||resolve(options['candidate-ui'])!==options['candidate-ui']))throw Error('Candidate UI requires an absolute path');
+if(options['geotagged-photo']&&options['geotagged-photo']!=='true')throw Error('geotagged-photo must be true');
 if(options['verify-only']&&(!options['resume-place']||!options['resume-problem']))throw Error('Verification requires saved place and problem IDs');
 if(options['reopen-only']&&options['reopen-only']!=='true')throw Error('reopen-only must be true');
 if(options['reopen-only']&&(!options['resume-place']||!options['resume-problem']||options['verify-only']))
@@ -46,9 +51,16 @@ function totp(seed){const abc='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bi
   return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');}
 function sanitize(url){try{const u=new URL(url,origin);return u.origin+u.pathname;}catch{return 'invalid-url';}}
 const profile=join(options.output,'.profile');
+const proxy=options['candidate-ui']?await createCandidateUiProxy({root:options['candidate-ui'],privateDir:options.output}):undefined;
+await mkdir(profile,{mode:0o700});
+if(options.browser==='firefox'&&proxy){
+  const run=promisify(execFile);await run('certutil',['-N','--empty-password','-d','sql:'+profile]);
+  await run('certutil',['-A','-d','sql:'+profile,'-n','Rockdev candidate static CA','-t','C,,','-i',proxy.certificate]);
+}
 const type=options.browser==='chromium'?chromium:firefox;
 const context=await type.launchPersistentContext(profile,{headless:true,acceptDownloads:false,
-  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']}:{}),
+  ...(proxy?{proxy:{server:proxy.server}}:{}),
+  ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],...(proxy?{ignoreHTTPSErrors:true}:{})}:{}),
   permissions:['geolocation'],viewport:{width:1440,height:900}});
 const page=context.pages()[0]??await context.newPage();
 const events=[],requests=[],browserErrors=[],consoleDiagnostics=[],fixtures=[];
@@ -93,15 +105,24 @@ try{
     });
   }else created=await step('create-boulder-with-photo',async()=>{
     await page.getByRole('button',{name:'Propose',exact:true}).click();
+    if(options['geotagged-photo']){
+      const picker=page.waitForEvent('filechooser');
+      await page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).click();
+      await (await picker).setFiles(options.photo);
+      await page.getByText('Photo GPS records the camera location.',{exact:false}).waitFor();
+      if(Number(await page.getByLabel('Longitude',{exact:true}).inputValue())!==-9.087||
+        Number(await page.getByLabel('Latitude',{exact:true}).inputValue())!==38.443)throw Error('Photo GPS did not match the labeled test image');
+    }else await page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
     await page.getByRole('heading',{name:'Add boulder'}).waitFor();
     await page.getByLabel('Location name').fill(name);
-    await page.getByLabel('Longitude').fill('-9.087');await page.getByLabel('Latitude').fill('38.443');
+    if(!options['geotagged-photo']){await page.getByLabel('Longitude').fill('-9.087');await page.getByLabel('Latitude').fill('38.443');}
     await page.getByLabel('Working notes').fill('ROCKDEV E2E TEST RECORD. Machine operated public live journey.');
-    await page.getByLabel('Choose boulder photos').setInputFiles(options.photo);
+    if(!options['geotagged-photo'])await page.getByLabel('Choose boulder photos').setInputFiles(options.photo);
     const responsePromise=page.waitForResponse(response=>response.url().includes('/v4/rockdev/places/point-proposals')&&response.request().method()==='POST',{timeout:30000});
     await page.getByRole('button',{name:'Create',exact:true}).click();
     const response=await responsePromise,body=await response.json().catch(()=>null);
     if(response.status()!==201&&response.status()!==200)throw Error(`Create returned ${response.status()}`);
+    if(options['geotagged-photo']&&body?.place?.positionSource!=='GPS')throw Error('Saved photo proposal lost its GPS attribution');
     await page.getByText('Boulder saved',{exact:true}).waitFor({timeout:30000});
     await page.waitForFunction(()=>new URL(location.href).searchParams.has('place'),{timeout:10000});
     const placeId=body?.place?.placeId??new URL(page.url()).searchParams.get('place');
@@ -122,6 +143,22 @@ try{
     await image.evaluate(async element=>{if(!element.complete)await new Promise((resolve,reject)=>{element.addEventListener('load',resolve,{once:true});element.addEventListener('error',reject,{once:true});});
       if(element.naturalWidth<1)throw Error('Protected preview has no pixels');});
     return {previewVisible:await image.isVisible(),naturalWidth:await image.evaluate(e=>e.naturalWidth)};
+  });
+  if(options['geotagged-photo'])await step('protected-original-integrity',async()=>{
+    const expected=createHash('sha256').update(await readFile(options.photo)).digest('hex');
+    const value=await page.evaluate(async placeId=>{
+      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw Error('Media inspection failed');const body=await response.json();
+      const photo=body.boulders?.flatMap(b=>b.photos??[])[0];if(!photo)throw Error('No protected photo');
+      const authorization=await fetch(`/api/v1/rockdev/photos/${photo.id}/read-authorization`,{credentials:'same-origin',cache:'no-store'});
+      if(!authorization.ok)throw Error('Original photo authorization failed');const grant=await authorization.json();
+      const original=await fetch(grant.url,{cache:'no-store'});if(!original.ok)throw Error('Protected original read failed');
+      const bytes=await original.arrayBuffer();if(bytes.byteLength>64*1024**2)throw Error('Oversized test original');
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+      return {sha256:grant.sha256,downloadedSha256:digest};
+    },created.placeId);
+    if(value?.sha256!==expected||value?.downloadedSha256!==expected)throw Error('Protected original photo digest changed');
+    return {originalDigestVerified:true};
   });
   await step('refresh-persisted-media',async()=>{
     await page.goto(`${origin}/?view=map&place=${created.placeId}&tab=media`,{waitUntil:'domcontentloaded'});
@@ -399,10 +436,10 @@ try{
   await page.screenshot({path:join(options.output,'fatal.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);
 }finally{const expectedTransients=requests.filter(r=>r.method==='POST'&&r.status===409&&r.errorCode==='drawing_unavailable'&&
   r.url.includes('/editor-launches')&&requests.some(next=>next.method==='POST'&&next.url===r.url&&next.status===201));
-  const report={variant:`${options.browser}-${options.role}`,authenticated,events,fixtures,requests,browserErrors,consoleDiagnostics,
+  const report={variant:`${options.browser}-${options.role}`,authenticated,events,fixtures,requests,browserErrors,consoleDiagnostics,...(proxy?proxy.evidence():{}),
     expectedTransients,failed:events.some(e=>!e.passed)||browserErrors.length>0||
       requests.some(r=>r.url.startsWith(`${origin}/api/`)&&r.status>=400&&!expectedTransients.includes(r))};
   await writeFile(join(options.output,'trace.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
-  await context.close();await rm(profile,{recursive:true,force:true});
+  await context.close();await proxy?.close();await rm(profile,{recursive:true,force:true});
   console.log(JSON.stringify({authenticated,failed:report.failed,events:events.map(e=>({name:e.name,passed:e.passed})),fixtures}));
   if(report.failed)process.exitCode=1;}
