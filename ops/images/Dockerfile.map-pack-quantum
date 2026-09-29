@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1.7
+# Reuse qualified build dependencies and native tools; replace only admission code.
+ARG ROCKDEV_BUILD_IMAGE
+ARG ROCKDEV_MAP_PACK_BASE_IMAGE
+FROM ${ROCKDEV_BUILD_IMAGE} AS build
+USER 0:0
+WORKDIR /src
+COPY tsconfig.base.json ./
+COPY services/map-pack-worker/src services/map-pack-worker/src
+COPY services/map-pack-worker/tsconfig.json services/map-pack-worker/tsconfig.json
+RUN npm --workspace @topomare/rockdev-map-pack-worker run build \
+    && npm --workspace @topomare/rockdev-map-pack-worker test -- --run src/quantum.test.ts
+
+FROM ${ROCKDEV_MAP_PACK_BASE_IMAGE}
+USER 0:0
+COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist/main.* /app/services/map-pack-worker/dist/
+COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist/quantum.* /app/services/map-pack-worker/dist/
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"
+USER 62004:62004
