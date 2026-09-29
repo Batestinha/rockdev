@@ -67,14 +67,19 @@ export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitA
     try{
       const candidate=resolve(root,'.'+decodeURIComponent(path));
       assert.ok(candidate===root||candidate.startsWith(root+sep));
-      const file=await stat(candidate).then(s=>s.isFile()?candidate:null,()=>null);
+      const file=await stat(candidate).then(async s=>s.isFile()?candidate:s.isDirectory()?
+        await stat(join(candidate,'index.html')).then(index=>index.isFile()?join(candidate,'index.html'):null,()=>null):null,()=>null);
       const html=path==='/'||!!req.headers.accept?.includes('text/html');
       if(!file&&!html){res.writeHead(404);res.end();return;}
       const bytes=file?await readFile(file):index;
       assert.ok(bytes.length<=33554432);
       const extension=file?.slice(file.lastIndexOf('.'))??'.html';staticRequests++;
+      const handoff=path.startsWith('/drawpile-auth/');
       res.writeHead(200,{'content-type':mime[extension]??'application/octet-stream','content-length':bytes.length,
         'cache-control':extension==='.html'||path==='/sw.js'?'no-cache':'public, max-age=31536000, immutable',
+        ...(handoff?{'cache-control':'no-store','cross-origin-embedder-policy':'require-corp',
+          'cross-origin-resource-policy':'same-site','referrer-policy':'no-referrer','x-content-type-options':'nosniff',
+          'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors https://rockdevdraw.topomare.de; base-uri 'none'; form-action 'none'"}:{}),
         ...(path==='/sw.js'?{'service-worker-allowed':'/'}:{})});res.end(req.method==='HEAD'?undefined:bytes);
     }catch{if(!res.headersSent)res.writeHead(404);res.end();}
   });
