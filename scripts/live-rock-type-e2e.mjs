@@ -8,6 +8,7 @@ import {mkdir,open,rm,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {promisify} from 'node:util';
 import {chromium,firefox} from 'playwright-core';
+import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 
 const origin='https://rockdev.topomare.de',options={};
@@ -75,12 +76,18 @@ try{
     await page.getByRole('switch',{name:'Show Rock types',exact:true}).click();
     const response=await received,packet=await response.json();assert.equal(packet.schemaVersion,1);assert.ok(packet.dictionary.length>0);
     await page.waitForTimeout(2000);
-    const before=await snapshot(),canvas=page.locator('.maplibregl-canvas').first(),colored=await canvas.screenshot();
+    const before=await snapshot(),canvas=page.locator('.maplibregl-canvas').first();
     const tree=page.getByRole('region',{name:'Rock-type filters',exact:true});
     assert.ok((await legend.boundingBox()).width<=238);
-    await tree.getByRole('button',{name:'None',exact:true}).click();await page.waitForTimeout(1500);
-    const blank=await canvas.screenshot();assert.notDeepEqual(colored,blank,'Mapped raster must change visible map pixels');
-    await tree.getByRole('checkbox',{name:'Sedimentary',exact:true}).check();await page.waitForTimeout(1500);
+    // Keep changed checkboxes outside both screenshots: only map pixels count.
+    await legend.locator(':scope > summary').click();const colored=await canvas.screenshot();
+    await legend.locator(':scope > summary').click();await tree.getByRole('button',{name:'None',exact:true}).click();
+    await legend.locator(':scope > summary').click();await page.waitForTimeout(1500);const blank=await canvas.screenshot();
+    const a=await sharp(colored).removeAlpha().raw().toBuffer(),b=await sharp(blank).removeAlpha().raw().toBuffer();assert.equal(a.length,b.length);
+    let changedPixels=0;for(let i=0;i<a.length;i+=3)if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>48)changedPixels++;
+    assert.ok(changedPixels>10000,'Mapped raster must change visible map pixels');
+    await writeFile(join(options.output,'mapped-rock-pixels.png'),colored,{mode:0o600});await writeFile(join(options.output,'no-rock-pixels.png'),blank,{mode:0o600});
+    await legend.locator(':scope > summary').click();await tree.getByRole('checkbox',{name:'Sedimentary',exact:true}).check();await page.waitForTimeout(1500);
     assert.deepEqual(await snapshot(),before,'Filtering must preserve map frame and camera');
     await tree.getByLabel('Search rock types',{exact:true}).fill('calcário');
     await tree.getByRole('checkbox',{name:'Limestone',exact:true}).uncheck();await tree.getByLabel('Search rock types',{exact:true}).fill('');
@@ -89,7 +96,7 @@ try{
     const failures=requests.filter(request=>request.path.includes('/geology/rock-types/tiles/')&&request.status>=400);
     assert.deepEqual(failures,[]);assert.deepEqual(errors,[]);
     return {mappedUnits:packet.dictionary.length,originalScales:[...new Set(packet.dictionary.flatMap(group=>group.units.map(unit=>unit.scale)))],
-      visibleRasterPixels:true,bilingualSearch:true,triStateParent:true,mapFrameAndCameraStable:true};
+      visibleRasterPixels:true,changedPixels,bilingualSearch:true,triStateParent:true,mapFrameAndCameraStable:true};
   });
   await step('inspect-original-mapped-unit',async()=>{
     await page.getByRole('button',{name:'Inspect layer',exact:true}).click();
