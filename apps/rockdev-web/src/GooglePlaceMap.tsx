@@ -9,7 +9,7 @@ import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type Goog
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
-import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
+import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage } from "./presentation-registry.js";
 import { discoveryMarkerImage } from "./discovery-marker.js";
 import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
@@ -545,9 +545,9 @@ function clusterMarkerImage(count:number,label:string,selected:boolean):ImageDat
   const size=clusterMarkerSize(count),scale=2,canvas=document.createElement('canvas');canvas.width=size*scale;canvas.height=size*scale;
   const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('Browser cannot draw map clusters');
   context.scale(scale,scale);context.beginPath();context.arc(size/2,size/2,size/2-(selected?2:1),0,Math.PI*2);
-  context.fillStyle=count<25?'#4f6f52':count<100?'#315c3a':'#173f29';context.fill();
+  context.fillStyle=candidateClusterColor(count);context.fill();
   context.strokeStyle=selected?'#102a43':'#ffffff';context.lineWidth=selected?4:2;context.stroke();
-  context.fillStyle='#ffffff';context.font='bold 14px sans-serif';context.textAlign='center';context.textBaseline='middle';
+  context.fillStyle='#102a43';context.font='bold 14px sans-serif';context.textAlign='center';context.textBaseline='middle';
   context.fillText(label,size/2,size/2+.5);
   return context.getImageData(0,0,canvas.width,canvas.height);
 }

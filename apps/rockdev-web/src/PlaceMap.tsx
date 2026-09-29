@@ -63,7 +63,7 @@ import {
 import { type TerrainSampleStatus,type TerrainProfileSample } from "./terrain-sampler.js";
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {
-  candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  candidateClusterColors, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 import {
@@ -499,7 +499,7 @@ function addInteractiveLayers(
     filter: ["has", "point_count"],
     paint: {
       "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
-      "circle-color": ["step", ["get", "point_count"], "#4f6f52", 25, "#315c3a", 100, "#173f29"],
+      "circle-color": ["step", ["get", "point_count"], candidateClusterColors[0], 25, candidateClusterColors[1], 100, candidateClusterColors[2]],
       "circle-stroke-color": ["case", [">", ["get", "selectedCount"], 0], "#102a43", "#ffffff"],
       "circle-stroke-width": ["case", [">", ["get", "selectedCount"], 0], 4, 2],
     },
@@ -509,7 +509,7 @@ function addInteractiveLayers(
     filter: ["has", "point_count"],
     layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 14,
       "text-allow-overlap": true, "text-ignore-placement": true },
-    paint: { "text-color": "#ffffff" },
+    paint: { "text-color": "#102a43" },
   });
   instance.addLayer({
     id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",

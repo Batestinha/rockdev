@@ -49,6 +49,9 @@ export const candidateStatusPresentation = {
   ...lifecyclePresentation,
 } as const;
 
+export const candidateClusterColors = ["#ffc53d", candidateStatusPresentation.UNREVIEWED.color, "#d48806"] as const;
+export const candidateClusterColor = (count: number) => candidateClusterColors[count < 25 ? 0 : count < 100 ? 1 : 2];
+
 export const trailPresentation: Record<RockdevTrailClass, {
   label: string; color: string; dash: readonly number[];
 }> = {
@@ -112,7 +115,7 @@ export function markerImage(
 
 export const mapOverlayPresentation = {
   selectedHalo: { label: "Selected item", color: "#102a43" },
-  cluster: { label: "Cluster", color: "#315c3a" },
+  cluster: { label: "Cluster", color: candidateStatusPresentation.UNREVIEWED.color },
   navigation: { label: "Safe approach route", color: "#1677ff" },
   draft: { label: "Draft marker", color: "#d4380d" },
   profile: { label: "Elevation profile", color: "#d4380d" },
