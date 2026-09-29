@@ -49,13 +49,13 @@ if(mode==='worker'){
     // Finish each zoom-11 source window before moving on. The renderer can
     // reuse its bounded polygon cache for all descendants of that window.
     const windows=writer.prepare(`SELECT DISTINCT z,x/(1 << max(0,z-11)) sx,y/(1 << max(0,z-11)) sy
-      FROM tiles WHERE packet IS NULL AND x % ? = ? ORDER BY z,sx,sy`).all(workers,worker);
+      FROM tiles WHERE packet IS NULL AND (x+y) % ? = ? ORDER BY z,sx,sy`).all(workers,worker);
     for(const window of windows){
       const z=Number(window.z),factor=2**Math.max(0,z-11),west=Number(window.sx)*factor,north=Number(window.sy)*factor;
       let cursor:[number,number,number]=[-1,-1,-1];
       while(true){
         const rows=writer.prepare(`SELECT z,x,y FROM tiles WHERE z=? AND x BETWEEN ? AND ? AND y BETWEEN ? AND ?
-          AND (z,x,y)>(?,?,?) AND packet IS NULL AND x % ? = ? ORDER BY z,x,y LIMIT 64`)
+          AND (z,x,y)>(?,?,?) AND packet IS NULL AND (x+y) % ? = ? ORDER BY z,x,y LIMIT 64`)
           .all(z,west,west+factor-1,north,north+factor-1,...cursor,workers,worker);
         if(!rows.length)break;
         const prepared:Array<{row:typeof rows[number];bytes:Buffer}>=[];
