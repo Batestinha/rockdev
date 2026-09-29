@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','imagery','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','imagery','rock-types','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
@@ -21,6 +21,7 @@ if(options['lose-commit-ack'])assert.ok(options['candidate-ui'],'Lost acknowledg
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');
 assert.ok(!options.imagery||options.imagery==='true');
+assert.ok(!options['rock-types']||options['rock-types']==='true');
 for(const name of ['resume-area','retry-area']){assert.ok(!options[name]||options[name]==='true');if(options[name])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);}
 assert.ok(!(options['resume-area']&&options['retry-area']));assert.ok(!(options['retry-area']&&options['resume-draft']));process.umask(0o077);
 for(const name of ['lose-commit-ack','duplicate-tabs','resume-draft'])assert.ok(!options[name]||options[name]==='true');
@@ -120,6 +121,34 @@ async function savedOrthophotosPaint(){
   await page.waitForTimeout(1000);
  }
  throw Error('Saved orthophotos did not paint with the network disabled');
+}
+async function savedRockTypesPaint(){
+ const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
+ const restorePanel=!!options.mobile&&await hidePanel.isVisible();if(restorePanel)await hidePanel.click();
+ const legend=page.locator('.rockdev-map-legend'),summary=legend.locator(':scope > summary');
+ if(!await legend.evaluate(e=>e.open))await summary.click();
+ const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Raster maps$/u});
+ if(!await rasters.evaluate(e=>e.parentElement.open))await rasters.click();
+ const control=page.getByRole('switch',{name:'Show Rock types',exact:true});assert.equal(await control.isEnabled(),true);
+ if(await control.getAttribute('aria-checked')!=='true')await control.click();
+ const tree=page.getByRole('region',{name:'Rock-type filters',exact:true}),canvas=page.locator('.maplibregl-canvas').first();
+ await tree.getByRole('button',{name:'None',exact:true}).click();await summary.click();await page.waitForTimeout(1000);
+ const before=await canvas.screenshot(),frame=await canvas.boundingBox(),camera=new URL(page.url()).searchParams.get('map');
+ await summary.click();await tree.getByRole('button',{name:'All',exact:true}).click();await summary.click();
+ const baseline=await sharp(before).removeAlpha().raw().toBuffer();let changed=0;
+ for(let attempt=0;attempt<30;attempt++){
+  const image=await canvas.screenshot(),after=await sharp(image).removeAlpha().raw().toBuffer();assert.equal(after.length,baseline.length);changed=0;
+  for(let i=0;i<after.length;i+=3)if(Math.abs(after[i]-baseline[i])+Math.abs(after[i+1]-baseline[i+1])+Math.abs(after[i+2]-baseline[i+2])>48)changed++;
+  if(changed>10000){await writeFile(join(options.output,'offline-rock-type-pixels.png'),image,{mode:0o600});break;}
+  await page.waitForTimeout(1000);
+ }
+ assert.ok(changed>10000,'Saved rock types must paint visible map pixels');assert.deepEqual(await canvas.boundingBox(),frame);
+ assert.equal(new URL(page.url()).searchParams.get('map'),camera);
+ await summary.click();await page.getByRole('button',{name:'Inspect layer',exact:true}).click();await summary.click();
+ await canvas.click({position:{x:frame.width/2,y:frame.height/2}});await summary.click();
+ const inspection=page.getByLabel('Layer inspection',{exact:true});await inspection.waitFor();assert.match(await inspection.innerText(),/1:[\d,.]+/u);
+ await summary.click();if(restorePanel)await page.getByRole('button',{name:'Show side panel',exact:true}).click();
+ return {networkDisabled:true,changedPixels:changed,frozenOriginalScaleVisible:true,mapFrameAndCameraStable:true};
 }
 try{
  await step('public-login',async()=>{
@@ -221,6 +250,7 @@ try{
  });
  await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
  if(options.imagery)await step('saved-orthophotos-paint-offline',savedOrthophotosPaint);
+ if(options['rock-types'])await step('saved-rock-types-paint-offline',savedRockTypesPaint);
  await step('draw-numbered-problem-offline',async()=>{
   await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByRole('button',{name:'Draw a problem on device',exact:true}).first().click();
   const surface=page.getByRole('application',{name:'Photo markup drawing surface'});

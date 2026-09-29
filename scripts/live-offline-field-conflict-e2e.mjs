@@ -9,10 +9,11 @@ import {chromium} from 'playwright-core';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const options={}, origin='https://rockdev.topomare.de';
 for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['credentials','output','candidate-ui','place','photo','resume-photo'].includes(key)||!value||options[key])throw Error('Invalid option');options[key]=value;}
+ if(!['credentials','output','candidate-ui','place','photo','resume-photo','geotagged-photo'].includes(key)||!value||options[key])throw Error('Invalid option');options[key]=value;}
 for(const key of ['credentials','output','candidate-ui'])assert.equal(resolve(options[key]),options[key]);
 assert.match(options.place,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u);
 if(options.photo)assert.equal(resolve(options.photo),options.photo);
+assert.ok(!options['geotagged-photo']||options['geotagged-photo']==='true'&&options.photo);
 assert.ok(!options['resume-photo']||options['resume-photo']==='true'&&options.photo);
 process.umask(0o077);
 if(options['resume-photo']){const previous=await readFile(join(options.output,'report.json'));await writeFile(join(options.output,'report-before-photo-resume-'+Date.now()+'.json'),previous,{mode:0o600});}
@@ -144,22 +145,30 @@ try{
    assert.equal(await panel.getByRole('button',{name:'Remove area',exact:true}).count(),0);
    await panel.getByRole('button',{name:'Back',exact:true}).click();
    await a.page.getByRole('button',{name:'Propose',exact:true}).click();
-   await a.page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
+   if(options['geotagged-photo']){
+    const picker=a.page.waitForEvent('filechooser');
+    await a.page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).click();
+    await (await picker).setFiles(options.photo);
+    await a.page.getByText('Photo GPS records the camera location.',{exact:false}).waitFor();
+   }else await a.page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
    const form=a.page.getByRole('region',{name:'Propose a place',exact:true});
    await form.getByLabel('Location name',{exact:true}).fill(newName);
-   await form.getByLabel('Longitude',{exact:true}).fill('-9.086');await form.getByLabel('Latitude',{exact:true}).fill('38.447');
+   if(options['geotagged-photo']){
+    assert.equal(Number(await form.getByLabel('Longitude',{exact:true}).inputValue()),-9.087);
+    assert.equal(Number(await form.getByLabel('Latitude',{exact:true}).inputValue()),38.443);
+   }else {await form.getByLabel('Longitude',{exact:true}).fill('-9.086');await form.getByLabel('Latitude',{exact:true}).fill('38.447');}
    await form.getByLabel('Working notes',{exact:true}).fill('ROCKDEV E2E TEST. Offline photo and geotagged draft outside saved map areas.');
-   await form.getByLabel('Choose boulder photos',{exact:true}).setInputFiles(options.photo);
+   if(!options['geotagged-photo'])await form.getByLabel('Choose boulder photos',{exact:true}).setInputFiles(options.photo);
    await form.getByText('Ready to save',{exact:true}).waitFor();await form.getByRole('button',{name:'Create',exact:true}).click();
    await a.page.getByText('Geotagged Boulder queued for sync',{exact:true}).waitFor({timeout:30000});
    const device=a.page.getByRole('region',{name:newName,exact:true});await device.getByRole('button',{name:'Open device photo',exact:true}).click();
    const image=device.getByRole('img',{name:'Device photo '+options.photo.split('/').at(-1),exact:true});
-   await image.evaluate(async e=>{await e.decode();if(e.naturalWidth!==1200||e.naturalHeight!==800)throw Error('Offline device photo is missing');});
+   await image.evaluate(async(e,height)=>{await e.decode();if(e.naturalWidth!==1200||e.naturalHeight!==height)throw Error('Offline device photo is missing');},options['geotagged-photo']?900:800);
    await device.getByRole('button',{name:'Close',exact:true}).click();const q=await queue();
    const item=q.locator('.ant-collapse-item').filter({hasText:newName});await item.locator('.ant-collapse-header').click();
    const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
    photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);
-   return {photoBatchId,savedMapAreas:0,coordinates:[-9.086,38.447],expectedSha};
+   return {photoBatchId,savedMapAreas:0,coordinates:options['geotagged-photo']?[-9.087,38.443]:[-9.086,38.447],expectedSha,photoGpsWorker:!!options['geotagged-photo']};
   });
   else await step('recover-original-photo-batch-identity',async()=>{const q=await queue();await q.waitFor({state:'visible'});
    const item=q.locator('.ant-collapse-item').filter({hasText:'Rockdev E2E offline photo boulder'});
@@ -183,6 +192,11 @@ try{
    const place=receipt.results.find(r=>r.localPlaceId),photo=receipt.results.find(r=>r.localPhotoId);
    assert.ok(place?.recordId&&photo?.recordId);assert.equal(photo.blobSha256,expectedSha);
    outsidePlaceId=place.recordId;outsidePhotoId=photo.recordId;
+   if(options['geotagged-photo']){
+    const position=await a.page.evaluate(async id=>{const r=await fetch('/api/v5/rockdev/places/'+id,{credentials:'same-origin',cache:'no-store'});
+     if(!r.ok)throw Error('Saved position unavailable');return r.json();},outsidePlaceId);
+    assert.equal(position.place.positionSource,'GPS');assert.deepEqual(position.place.location.coordinates,[-9.087,38.443]);
+   }
    const media=await a.page.evaluate(async id=>{const r=await fetch(`/api/v6/rockdev/places/${id}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
     {credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error('Saved photo media unavailable');return r.json();},outsidePlaceId);
    const saved=media.boulders.flatMap(v=>v.photos).find(v=>v.id===outsidePhotoId);assert.ok(saved,'Applied photo is missing from the existing media read contract');

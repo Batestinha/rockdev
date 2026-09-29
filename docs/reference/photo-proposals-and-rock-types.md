@@ -32,7 +32,9 @@ zooming does not improve geological accuracy.
 
 Live packets and worker jobs have size, vertex, dictionary, concurrency and
 queue bounds. A failed fine provider is an error, rather than evidence of absent
-coverage. Workers reuse the unit index when filters change. Existing v7 saved
+coverage. Neighbouring detail tiles share zoom-11 source windows; only one
+three-scale window opens at a time, and each output tile retains its own coverage
+and unit index. Workers reuse the unit index when filters change. Existing v7 saved
 areas provide the full frozen polygons and labels locally; shading is clipped
 to the saved extent. No map-pack, workspace or journal version changes are needed.
 Older packs without retained LNEG polygons cannot supply this overlay.
@@ -57,6 +59,10 @@ acknowledgements, retained drafts, Short cliffs, native raster pixels, unchanged
 camera/frame, cached filtering, frozen-source inspection, encrypted v9
 dependencies, account isolation and a cold restart with networking disabled.
 Browser qualification does not substitute for public-stack role journeys.
+The live offline suite accepts `--rock-types true` to inspect frozen mapped units
+after a network-disabled cold reload. The conflict journey accepts
+`--geotagged-photo true` with the labeled GPS fixture to verify photo import,
+restart and protected-original replay with no saved areas.
 
 Release Platform's catalogue permission first. Build Rockdev off host from the
 reviewed commit, retain every unchanged native/service image by digest, and use

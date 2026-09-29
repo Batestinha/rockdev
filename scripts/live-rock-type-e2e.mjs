@@ -44,8 +44,12 @@ const context=await engine.launchPersistentContext(profile,{headless:true,
 const page=context.pages()[0],events=[],requests=[],errors=[];let stage='login',failure;
 page.setDefaultTimeout(45000);
 page.on('pageerror',error=>errors.push({name:error.name}));
-page.on('response',response=>{const url=new URL(response.url());if(url.origin===origin&&url.pathname.startsWith('/api/'))
-  requests.push({method:response.request().method(),path:url.pathname,status:response.status()});});
+page.on('response',async response=>{const url=new URL(response.url());if(url.origin===origin&&url.pathname.startsWith('/api/')){
+  const record={method:response.request().method(),path:url.pathname,status:response.status()};requests.push(record);
+  if(response.status()>=400){const body=await response.json().catch(()=>null);
+    if(typeof body?.error==='string'&&/^[a-z0-9_:-]{1,100}$/u.test(body.error))record.error=body.error;
+  }
+}});
 const report=async()=>writeFile(join(options.output,'report.json'),JSON.stringify({browser:options.browser,role:options.role,mobile:!!options.mobile,
   events,requests,errors,failure,...(proxy?proxy.evidence():{candidateStaticProxy:false,publicGatewayApis:true}),apiFixtures:false},null,2)+'\n',{mode:0o600});
 async function step(name,action){stage=name;const start=performance.now();try{const detail=await action();events.push({name,passed:true,durationMs:Math.round(performance.now()-start),detail});

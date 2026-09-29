@@ -20,4 +20,23 @@ describe('rock-type tile source',()=>{
     fail=false;expect((await service.tile({z:8,x:128,y:128})).dictionary).toEqual([]);expect(forBounds).toHaveBeenCalledTimes(6);
     await expect(service.tile({z:8,x:256,y:128})).rejects.toThrow();
   });
+  it('shares adjacent detail tiles without opening duplicate source queries',async()=>{
+    const forBounds=vi.fn(async(_bounds:unknown,scale:number)=>({observedAt:'2026-09-29T00:00:00Z',features:scale===50000?[feature]:[]}));
+    const service=new RockTypeService({forBounds});
+    const [a,b]=await Promise.all([service.tile({z:14,x:8192,y:8192}),service.tile({z:14,x:8193,y:8192})]);
+    expect(forBounds).toHaveBeenCalledTimes(3);
+    expect(a.dictionary).not.toHaveLength(0);expect(b.dictionary).not.toHaveLength(0);
+    expect(a.x).toBe(8192);expect(b.x).toBe(8193);
+    const bounds=forBounds.mock.calls[0]![0] as {west:number;east:number};
+    expect(bounds.east-bounds.west).toBeCloseTo(360/2**11);
+  });
+  it('limits distinct source windows to three simultaneous provider reads',async()=>{
+    let active=0,maximum=0;
+    const forBounds=vi.fn(async()=>{active++;maximum=Math.max(maximum,active);
+      await new Promise(resolve=>setTimeout(resolve,5));active--;
+      return {observedAt:'2026-09-29T00:00:00Z',features:[]};});
+    const service=new RockTypeService({forBounds});
+    await Promise.all([service.tile({z:14,x:8192,y:8192}),service.tile({z:14,x:8200,y:8192})]);
+    expect(forBounds).toHaveBeenCalledTimes(6);expect(maximum).toBe(3);
+  });
 });
