@@ -375,7 +375,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current geology data images require ROCKDEV_MIGRATION_TARGET=231_geology_data_releases.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=234_compact_route_label_previews.sql.
 rockdev_compose --profile heavy run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init
