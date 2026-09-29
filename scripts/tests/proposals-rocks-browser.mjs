@@ -206,7 +206,11 @@ try{
       const livePixels=await page.evaluate(({z,x,y,selection})=>window.proposalFixture.render('live',selection,z,x,y),{z,x,y,selection:DEFAULT_ROCK_TYPE_SELECTION});
       const liveInspection=await page.evaluate(()=>window.proposalFixture.inspect('live',[-9.1,38.44]));
       assert.match(liveInspection.samples[0].note,/Calcários e arenitos/);assert.match(liveInspection.samples[0].note,/50,000/);
-      await context.setOffline(true);await page.evaluate(()=>{window.proposalFixture.connection(false);window.proposalFixture.mountArea();});
+      await context.setOffline(true);
+      // After disconnecting, only the installed service worker may answer reads.
+      // Firefox's route interception otherwise interferes with native navigation.
+      await context.unroute('**/*');
+      await page.evaluate(()=>{window.proposalFixture.connection(false);window.proposalFixture.mountArea();});
       const savedPixels=await page.evaluate(({z,x,y,selection})=>window.proposalFixture.render('offline',selection,z,x,y),{z,x,y,selection:DEFAULT_ROCK_TYPE_SELECTION});
       assert.deepEqual(savedPixels,livePixels);
       const savedInspection=await page.evaluate(()=>window.proposalFixture.inspect('offline',[-9.1,38.44]));
