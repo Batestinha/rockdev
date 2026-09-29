@@ -9,12 +9,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { loadOfflineSearch, loadSearch } from "./search-api.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
 import {CharacteristicTags} from "./TopoProblemDetails.js";
+import {useLanguage} from "./language.js";
 
 const territoryLabel = { MAINLAND: "Mainland Portugal", MADEIRA: "Madeira", AZORES: "Azores" };
 const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
-export function geographicResultContext(entry: GeographicSearchEntry): string {
-  return [entry.category.replaceAll("_", " "), entry.locality
-    ? (entry.localityRelation === "NEAR" ? "near " : "") + entry.locality : undefined, territoryLabel[entry.territory]].filter(Boolean).join(" · ");
+export function geographicResultContext(entry: GeographicSearchEntry, t:(english:string)=>string=(value)=>value): string {
+  return [t(entry.category.replaceAll("_", " ").toLowerCase()), entry.locality
+    ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(territoryLabel[entry.territory])].filter(Boolean).join(" · ");
 }
 
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online, offlinePlaces, refreshVersion,
@@ -30,6 +31,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   initialScope?:RockdevSearchQueryV6["scope"];proximity?:{longitude:number;latitude:number};
   geographicOnly?:boolean;
 }) {
+  const {t}=useLanguage();
   const canSearchGeography = !!onSelectGeographic && !ancestorPlaceId;
   const searchId = useId();
   const [scope,setScope]=useState<RockdevSearchQueryV6["scope"]>(initialScope??(canSearchGeography?"ALL":"ROCKDEV"));
@@ -66,47 +68,47 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
     const setCursors = group === "rockdev" ? setRockdevCursors : setGeographicCursors;
     const next = result?.[group].nextCursor;
     return <Space><Button disabled={loading || cursors.length === 1} onClick={() => setCursors(values => values.slice(0, -1))}
-      aria-label={"Previous " + group + " results"}>Previous</Button>
+      aria-label={t("Previous {group} results",{group:t(group)})}>{t("Previous")}</Button>
       <Button disabled={loading || !next} onClick={() => { if (next) setCursors(values => [...values, next]); }}
-        aria-label={"Next " + group + " results"}>Next</Button></Space>;
+        aria-label={t("Next {group} results",{group:t(group)})}>{t("Next")}</Button></Space>;
   };
-  return <section aria-label="Place search results" style={{ marginBottom: 16 }} aria-busy={loading}>
-    {canSearchGeography&&!geographicOnly?<Segmented aria-label="Search scope" value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
-      options={[{ label: "All", value: "ALL" }, { label: "Rockdev", value: "ROCKDEV" }, { label: "Places & POIs", value: "GEOGRAPHIC" }]}/> : null}
+  return <section aria-label={t("Place search results")} style={{ marginBottom: 16 }} aria-busy={loading}>
+    {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
+      options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]}/> : null}
     <Typography.Paragraph>{description ?? (online
-      ? "Search Rockdev records and places across Portugal. Select a result to locate it."
-      : "Search the downloaded field workspace and map regions.")}</Typography.Paragraph>
-    {canSearchGeography ? <Typography.Paragraph type="secondary">Kind and state filters apply to Rockdev results.</Typography.Paragraph> : null}
-    {error ? <Alert type="error" message={error} action={<Button onClick={refresh}>Refresh search</Button>}/> : null}
+      ? t("Search Rockdev records and places across Portugal. Select a result to locate it.")
+      : t("Search the downloaded field workspace and map regions."))}</Typography.Paragraph>
+    {canSearchGeography ? <Typography.Paragraph type="secondary">{t("Kind and state filters apply to Rockdev results.")}</Typography.Paragraph> : null}
+    {error ? <Alert type="error" message={error} action={<Button onClick={refresh}>{t("Refresh search")}</Button>}/> : null}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16 }}>
     {actualScope !== "GEOGRAPHIC" ? <section aria-labelledby={`${searchId}-rockdev-heading`} style={{ minWidth: 0 }}>
-      <Typography.Title id={`${searchId}-rockdev-heading`} level={5}><Mountain size={16}/> Rockdev places</Typography.Title>
+      <Typography.Title id={`${searchId}-rockdev-heading`} level={5}><Mountain size={16}/> {t("Rockdev places")}</Typography.Title>
       {result?.rockdev.message ? <Alert type={result.rockdev.state === "UNAVAILABLE" ? "warning" : "info"} message={result.rockdev.message}
-        action={result.rockdev.state === "UNAVAILABLE" ? <Button onClick={refresh}>Retry</Button> : null}/> : null}
+        action={result.rockdev.state === "UNAVAILABLE" ? <Button onClick={refresh}>{t("Retry")}</Button> : null}/> : null}
       <List loading={loading} dataSource={result?.rockdev.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }}
-        locale={{ emptyText: result?.rockdev.state === "UNAVAILABLE" ? "Rockdev search unavailable." : "No Rockdev places match." }}
+        locale={{ emptyText: result?.rockdev.state === "UNAVAILABLE" ? t("Rockdev search unavailable.") : t("No Rockdev places match.") }}
         renderItem={({ place }) => <List.Item key={place.placeId}>
           <List.Item.Meta title={<Button type="link" onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button>}
-            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || "Region"}</Typography.Text>
-              <Space wrap><Tag icon={<Mountain size={12}/>}>Rockdev</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label}</Tag>
-                <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
-                {!place.location ? <Tag>Unlocated</Tag> : null}</Space><CharacteristicTags values={place.characteristics}/></Space>}/>
+            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || t("Region")}</Typography.Text>
+              <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label)}</Tag>
+                <Tag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</Tag>
+                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><CharacteristicTags values={place.characteristics}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
     {actualScope !== "ROCKDEV" ? <section aria-labelledby={`${searchId}-geographic-heading`} style={{ minWidth: 0 }}>
-      <Typography.Title id={`${searchId}-geographic-heading`} level={5}><MapPin size={16}/> Places & POIs</Typography.Title>
+      <Typography.Title id={`${searchId}-geographic-heading`} level={5}><MapPin size={16}/> {t("Places & POIs")}</Typography.Title>
       {result?.geographic.message ? <Alert type={result.geographic.state === "UNAVAILABLE" ? "warning" : "info"} message={result.geographic.message}
-        action={result.geographic.state === "UNAVAILABLE" ? <Button onClick={refresh}>Retry</Button> : null}/> : null}
+        action={result.geographic.state === "UNAVAILABLE" ? <Button onClick={refresh}>{t("Retry")}</Button> : null}/> : null}
       <List loading={loading} dataSource={result?.geographic.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }}
-        locale={{ emptyText: result?.geographic.state === "UNAVAILABLE" ? "Geographic search unavailable." : "No places or POIs match." }}
+        locale={{ emptyText: result?.geographic.state === "UNAVAILABLE" ? t("Geographic search unavailable.") : t("No places or POIs match.") }}
         renderItem={entry => <List.Item key={entry.featureId}>
           <List.Item.Meta title={<Button type="link" onClick={() => onSelectGeographic?.(entry)}>{entry.name}</Button>}
-            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{geographicResultContext(entry)}</Typography.Text>
-              <Tag icon={<MapPin size={12}/>}>Map place · OpenStreetMap</Tag></Space>}/>
+            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{geographicResultContext(entry,t)}</Typography.Text>
+              <Tag icon={<MapPin size={12}/>}>{t("Map place · OpenStreetMap")}</Tag></Space>}/>
         </List.Item>}/>
       {result?.geographic.snapshot ? <Typography.Paragraph type="secondary">
-        {result.geographic.snapshot.attribution} · source snapshot {result.geographic.snapshot.snapshotAt.slice(0,10)}
+        {result.geographic.snapshot.attribution} · {t("source snapshot")} {result.geographic.snapshot.snapshotAt.slice(0,10)}
       </Typography.Paragraph> : null}
       {pagination("geographic")}
     </section> : null}

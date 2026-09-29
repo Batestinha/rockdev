@@ -7,6 +7,7 @@ import { ConfigProvider } from "antd";
 import maplibregl from "maplibre-gl";
 import { RockdevWorkspace } from "../src/RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "../src/RockdevOfflineContext.js";
+import { LanguageProvider } from "../src/language.js";
 import {mountFrozenMapLayers,inspectFrozenLayer} from '../src/offline-map-layers.js';
 import {rasterMapLayers,emptyScanCoverage} from '../../../scripts/tests/map-layer-fixture.js';
 import type {PMTiles} from 'pmtiles';
@@ -43,8 +44,8 @@ maplibregl.Map.prototype.addControl = function (...args) {
 
 const session = { authenticated: true as const,
   user: { id: "10000000-0000-4000-8000-000000000099", displayName: "Local browser regression actor" } };
-createRoot(document.getElementById("root")!).render(<ConfigProvider>
+createRoot(document.getElementById("root")!).render(<LanguageProvider><ConfigProvider>
   <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish" userName="Synthetic test actor" showSignOut={false}>
     <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" /></RockdevOfflineProvider>
   </AppShell>
-</ConfigProvider>);
+</ConfigProvider></LanguageProvider>);

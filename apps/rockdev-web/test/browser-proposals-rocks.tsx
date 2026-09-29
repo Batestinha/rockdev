@@ -1,5 +1,6 @@
 import './osm-fixture.js';
 import {createRoot} from 'react-dom/client';
+import {LanguageProvider} from '../src/language.js';
 import {ConfigProvider} from 'antd';
 import maplibregl from 'maplibre-gl';
 import {AppShell} from '../../../packages/web-ui/src/shell.js';
@@ -48,11 +49,11 @@ maplibregl.Map.prototype.addControl=function(...args){
   return addControl.apply(this,args);
 };
 const root=createRoot(document.getElementById('root')!);
-root.render(<ConfigProvider><AppShell title="RockDev" subtitle="Discover · Develop · Publish" userName="Synthetic regression actor" showSignOut={false}>
+root.render(<LanguageProvider><ConfigProvider><AppShell title="RockDev" subtitle="Discover · Develop · Publish" userName="Synthetic regression actor" showSignOut={false}>
   <RockdevOfflineProvider session={{authenticated:true,user:snapshot.identity}} initialStore={store} initialSnapshot={snapshot}>
     <RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid"/>
   </RockdevOfflineProvider>
-</AppShell></ConfigProvider>);
+</AppShell></ConfigProvider></LanguageProvider>);
 const registration=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
 if(!navigator.serviceWorker.controller)await new Promise<void>(resolve=>navigator.serviceWorker.addEventListener('controllerchange',()=>resolve(),{once:true}));
 Object.assign(window,{proposalAssetsCached:registration.active!==null});

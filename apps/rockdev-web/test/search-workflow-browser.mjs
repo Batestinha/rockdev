@@ -16,6 +16,8 @@ await mkdir(output,{recursive:true});
 const run=await mkdtemp(path.join(output,'run-'));
 await build({absWorkingDir:repository,entryPoints:['apps/rockdev-web/test/browser-search-workflow.tsx'],
   bundle:true,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outdir:run,
+  plugins:[{name:'unused-vite-workers',setup(build){build.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-vite-workers'}));
+    build.onLoad({filter:/.*/,namespace:'unused-vite-workers'},()=>({contents:'export default class UnusedWorker { constructor() { throw new Error("Worker is outside the search fixture"); } }',loader:'js'}));}}],
   define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'},
   alias:{'@topomare/rockdev-contracts':path.join(repository,'packages/contracts/src/index.ts')}});
 const server=createServer(async(request,response)=>{
@@ -118,6 +120,15 @@ try{
   }
   assert.equal(requests.length,beforeOffline,'Offline search must use saved data without an API request');
   checks.push('offline saved places, beach, town and POI search works without network');
+  await page.evaluate(()=>window.searchFixture.setLanguage('pt'));
+  await page.getByRole('heading',{name:'Locais RockDev'}).waitFor();
+  await page.getByRole('heading',{name:'Locais e POI'}).waitFor();
+  await page.getByRole('textbox',{name:'Pesquisar locais RockDev, localidades, praias e pontos de interesse'}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.lang),'pt-PT');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('rockdev-language-v1')),'pt');
+  await page.getByRole('button',{name:'Test beach',exact:true}).click();
+  await page.waitForFunction(()=>window.searchFixture.selectedGeo?.name==='Test beach');
+  checks.push('Portuguese search labels switch in place while offline results remain usable');
   assert.deepEqual(errors,[]);
   await page.screenshot({path:path.join(run,'search-workflow.png')});
   await context.close();

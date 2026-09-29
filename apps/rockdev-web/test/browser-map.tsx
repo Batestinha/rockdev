@@ -10,6 +10,7 @@ import { PlaceSearchResults } from "../src/PlaceSearchResults.js";
 import { MapLayerControl, type TerrainTool } from "../src/MapLayerControl.js";
 import { DEFAULT_POI_CATEGORIES } from "../src/map-annotations.js";
 import { installPersistentPmtilesProtocol, verifyAndMountNationalMapPack } from "../src/offline-pmtiles.js";
+import { LanguageProvider } from "../src/language.js";
 
 const fixture = (window as unknown as { mapFixture: Record<string, unknown> }).mapFixture = {};
 const addControl = maplibregl.Map.prototype.addControl;
@@ -76,4 +77,4 @@ function Harness() {
         refreshVersion={0} onSelectPlace={id=>{fixture.rockdevSelection=id;}} onSelectGeographic={entry=>{fixture.geographicSelection=entry;setSelection(entry);setRevision(value=>value+1);}}/></>:null}
   </aside></main>;
 }
-createRoot(document.getElementById("root")!).render(<Harness/>);
+createRoot(document.getElementById("root")!).render(<LanguageProvider><Harness/></LanguageProvider>);

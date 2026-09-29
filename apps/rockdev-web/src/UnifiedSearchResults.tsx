@@ -5,11 +5,13 @@ import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQuer
 import {loadUnifiedSearch} from "./place-api.js";
 import {useBrowsePage} from "./use-browse-page.js";
 import {offlineBrowseNodes} from "./PlaceInventory.js";
+import {useLanguage} from "./language.js";
 
 export function UnifiedSearchResults({q,kind,stage,archive,filters,online,offlinePlaces,refreshVersion,onPlace,onCandidate}:{
   q:string;kind?:string;stage?:string;archive:"ACTIVE"|"ARCHIVED"|"ALL";filters:CharacteristicFilterQueryV2;
   online:boolean;offlinePlaces:RockdevPlaceV5[];refreshVersion:number;onPlace:(id:string)=>void;onCandidate:(id:string)=>void;
 }){
+  const {t}=useLanguage();
   const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
     const page=await loadUnifiedSearch({mode:"FLAT",q,kind,stage,archive,sort:"PATH_ASC",characteristicFilters:filters,
       limit:50,...(cursor?{cursor}:{})},signal);
@@ -22,17 +24,17 @@ export function UnifiedSearchResults({q,kind,stage,archive,filters,online,offlin
     [online,unavailable,offlinePlaces,q,kind,stage,archive,filters]);
   const results=online?items:offlineItems;
   const open=(node:RockdevBrowseNodeV2)=>node.candidateId?onCandidate(node.candidateId):node.mapPlaceId?onPlace(node.mapPlaceId):undefined;
-  return <section aria-label="Matching Rockdev records">
-    <Typography.Text strong>Matching records</Typography.Text>
-    {!online?<Alert type="info" message={unavailable?"Reconnect for problem, approach or archive filters":
-      "Showing matching downloaded places. Reconnect for photos, problems and candidates."}/>:null}
-    {error?<Alert type="error" message={error} action={<Button onClick={retry}>Retry</Button>}/>:null}
-    <List loading={loading} dataSource={results??[]} size="small" locale={{emptyText:"No matching records"}}
+  return <section aria-label={t("Matching Rockdev records")}>
+    <Typography.Text strong>{t("Matching records")}</Typography.Text>
+    {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
+      t("Showing matching downloaded places. Reconnect for photos, problems and candidates.")}/>:null}
+    {error?<Alert type="error" message={error} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    <List loading={loading} dataSource={results??[]} size="small" locale={{emptyText:t("No matching records")}}
       renderItem={node=><List.Item><Space direction="vertical" size={0}>
-        <Button type="link" onClick={()=>open(node)}>{node.name} <Tag>{node.kind.toLowerCase()}</Tag></Button>
+        <Button type="link" onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>
         <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")}</Typography.Text>
         {node.grade?<Typography.Text>{node.grade}</Typography.Text>:null}
       </Space></List.Item>}/>
-    {next?<Button loading={loading} onClick={loadMore}>Load more matches</Button>:null}
+    {next?<Button loading={loading} onClick={loadMore}>{t("Load more matches")}</Button>:null}
   </section>;
 }

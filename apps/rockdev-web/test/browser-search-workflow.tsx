@@ -5,6 +5,7 @@ import maplibregl from 'maplibre-gl';
 import {PlaceMap} from '../src/PlaceMap.js';
 import {PlaceSearchResults} from '../src/PlaceSearchResults.js';
 import {storeGeographicSearchRegion} from '../src/geographic-search-offline.js';
+import {LanguageProvider, useLanguage} from '../src/language.js';
 import type {GeographicSearchEntry,RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import '../src/styles.css';
 
@@ -27,10 +28,11 @@ fixture.seedOfflineGeography=async(entries:GeographicSearchEntry[])=>storeGeogra
   bounds:{west:-9.15,south:38.42,east:-9.08,north:38.48},entries});
 
 function Harness(){
+  const {t,setLanguage}=useLanguage();
   const [q,setQ]=useState(''),[online,setOnline]=useState(true),[selectedPlace,setSelectedPlace]=useState<string>();
   const [selectedGeo,setSelectedGeo]=useState<GeographicSearchEntry>();
   const [locate,setLocate]=useState<{coordinate:[number,number];revision:number}>();
-  fixture.setOnline=setOnline;fixture.setQuery=setQ;fixture.selectedPlace=selectedPlace;fixture.selectedGeo=selectedGeo;
+  fixture.setOnline=setOnline;fixture.setQuery=setQ;fixture.setLanguage=setLanguage;fixture.selectedPlace=selectedPlace;fixture.selectedGeo=selectedGeo;
   return <main style={{display:'grid',gridTemplateColumns:'minmax(600px,1fr) 380px',gap:12}}>
     <div style={{height:680}}><PlaceMap hierarchyPlaces={[place]} selectedPlaceId={selectedPlace}
       {...(selectedGeo?{geographicSelection:selectedGeo}:{})}
@@ -38,7 +40,7 @@ function Harness(){
       {...(locate?{discoveryLocate:locate}:{})}
       overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE" coordinatePicking={false}
       online={online} onSelect={setSelectedPlace} onCoordinatePick={()=>undefined}/></div>
-    <aside><Input aria-label="Search Rockdev places, towns, beaches and points of interest" value={q}
+    <aside><Input aria-label={t("Search Rockdev places, towns, beaches and points of interest")} value={q}
       onChange={event=>setQ(event.target.value)}/>
       {q?<PlaceSearchResults q={q} kind={undefined} lifecycle={undefined} includeArchived={false}
         online={online} offlinePlaces={offlinePlaces} refreshVersion={0} initialScope="ALL"
@@ -49,4 +51,4 @@ function Harness(){
     </aside>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<Harness/>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><Harness/></LanguageProvider>);

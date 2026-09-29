@@ -5,6 +5,7 @@ import {PlaceInventory} from '../src/PlaceInventory.js';
 import {RockdevMediaPanel} from '../src/RockdevMediaPanel.js';
 import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 import {PhotoUploadsProvider} from '../src/PhotoUploads.js';
+import {LanguageProvider} from '../src/language.js';
 import '../src/styles.css';
 
 function Fixture(){
@@ -21,6 +22,6 @@ function Fixture(){
     </aside>
   </div>;
 }
-createRoot(document.getElementById('root')!).render(<ConfigProvider><RockdevOfflineProvider session={{authenticated:true,
+createRoot(document.getElementById('root')!).render(<LanguageProvider><ConfigProvider><RockdevOfflineProvider session={{authenticated:true,
   user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Synthetic browser fixture'}}}>
-  <PhotoUploadsProvider><Fixture/></PhotoUploadsProvider></RockdevOfflineProvider></ConfigProvider>);
+  <PhotoUploadsProvider><Fixture/></PhotoUploadsProvider></RockdevOfflineProvider></ConfigProvider></LanguageProvider>);

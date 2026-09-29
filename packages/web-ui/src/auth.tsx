@@ -54,9 +54,13 @@ function loginUrl(): string {
 export function AuthGate({
   children,
   offlineFallback,
+  anonymousExtra,
+  labels,
 }: {
   children: (session: BrowserSession) => ReactNode;
   offlineFallback?: ReactNode;
+  anonymousExtra?: ReactNode;
+  labels?: Partial<Record<"checking" | "signInTitle" | "signInDescription" | "signIn" | "sessionError", string>>;
 }) {
   const [state, setState] = useState<SessionState>({ kind: "LOADING" });
 
@@ -80,30 +84,31 @@ export function AuthGate({
   useEffect(() => void load(), [load]);
 
   if (state.kind === "LOADING") {
-    return <Spin fullscreen tip="Checking access…" />;
+    return <Spin fullscreen tip={labels?.checking ?? "Checking access…"} />;
   }
   if (state.kind === "ANONYMOUS") {
     return (
       <Result
         status="info"
-        title="Sign in to Topomare"
-        subTitle="Your account determines which applications and records are available."
-        extra={
+        title={labels?.signInTitle ?? "Sign in to Topomare"}
+        subTitle={labels?.signInDescription ?? "Your account determines which applications and records are available."}
+        extra={<>
           <Button type="primary" icon={<LogIn size={17} />} href={loginUrl()}>
-            Sign in
+            {labels?.signIn ?? "Sign in"}
           </Button>
-        }
+          {anonymousExtra ? <div style={{marginTop:12}}>{anonymousExtra}</div> : null}
+        </>}
       />
     );
   }
   if (state.kind === "ERROR") {
     return offlineFallback ??
-      <Alert type="error" showIcon message="Could not check your session" description={state.message} />;
+      <Alert type="error" showIcon message={labels?.sessionError ?? "Could not check your session"} description={state.message} />;
   }
   return <>{children(state.session)}</>;
 }
 
-export function SignOutButton() {
+export function SignOutButton({label="Sign out"}:{label?:string}) {
   const [busy, setBusy] = useState(false);
   const logout = async () => {
     setBusy(true);
@@ -119,7 +124,7 @@ export function SignOutButton() {
   };
   return (
     <Button icon={<LogOut size={16} />} loading={busy} onClick={() => void logout()}>
-      Sign out
+      {label}
     </Button>
   );
 }

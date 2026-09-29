@@ -6,6 +6,7 @@ import {RockdevEncryptedOfflineStore} from "../src/offline-storage.js";
 import {RockdevOfflineProvider,useRockdevOffline} from "../src/RockdevOfflineContext.js";
 import {PhotoUploadsProvider} from "../src/PhotoUploads.js";
 import {RockdevMediaPanel} from "../src/RockdevMediaPanel.js";
+import {LanguageProvider} from "../src/language.js";
 
 declare const __OFFLINE_PHOTO_FIXTURE__:{deviceId:string;boulderId:string;photoId:string;snapshot:RockdevOfflineSnapshot};
 const {deviceId,boulderId,photoId,snapshot}=__OFFLINE_PHOTO_FIXTURE__;
@@ -22,11 +23,11 @@ function SyncBridge(){
   return null;
 }
 const root=createRoot(document.getElementById("root")!);
-const render=()=>root.render(<PhotoUploadsProvider key={crypto.randomUUID()}>
+const render=()=>root.render(<LanguageProvider><PhotoUploadsProvider key={crypto.randomUUID()}>
   <RockdevOfflineProvider session={{authenticated:true,user:snapshot.identity}} initialStore={store} initialSnapshot={snapshot}>
     <SyncBridge/><RockdevMediaPanel placeId={boulderId}/>
   </RockdevOfflineProvider>
-</PhotoUploadsProvider>);
+</PhotoUploadsProvider></LanguageProvider>);
 render();
 Object.assign(window,{offlinePhotoFixtureReady:true,
   offlinePhotoConnection:(value:boolean)=>{connected=value;window.dispatchEvent(new Event(value?"online":"offline"));},offlinePhotoJournal:()=>store.queueEntries(),

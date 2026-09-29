@@ -6,6 +6,7 @@ import type { MapLayerDescriptor, RockdevCurrentMapCatalog } from "@topomare/roc
 import type { MountedNationalMapPack } from "./offline-pmtiles.js";
 import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import {useLanguage} from "./language.js";
 
 export interface RockdevMapViewport {
   west: number;
@@ -28,6 +29,7 @@ export function RockdevOfflinePanel({
   onPortablePackMounted: (pack: MountedNationalMapPack) => void;
 }) {
   const offline = useRockdevOffline();
+  const {t}=useLanguage();
   const [modal, setModal] = useState<"SETUP" | "UNLOCK">();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -35,7 +37,7 @@ export function RockdevOfflinePanel({
   const submit = async () => {
     const values = await form.validateFields();
     if (modal === "SETUP" && values.pin !== values.confirmation) {
-      setError("PIN confirmation does not match");
+      setError(t("PIN confirmation does not match"));
       return;
     }
     setBusy(true);
@@ -46,7 +48,7 @@ export function RockdevOfflinePanel({
       setModal(undefined);
       form.resetFields();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Offline workspace operation failed");
+      setError(caught instanceof Error ? caught.message : t("Offline workspace operation failed"));
     } finally {
       setBusy(false);
     }
@@ -59,61 +61,61 @@ export function RockdevOfflinePanel({
           viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
           {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/> : null}
         <Space wrap>
-          {offline.online ? <Tag icon={<Cloud size={13} />} color="green">Online</Tag>
-            : <Tag icon={<CloudOff size={13} />} color="orange">Offline</Tag>}
-          <Tag>{offline.pendingCount} queued</Tag>
-          {offline.unlocked ? <Tag color="blue">Encrypted workspace unlocked</Tag> : null}
+          {offline.online ? <Tag icon={<Cloud size={13} />} color="green">{t("Online")}</Tag>
+            : <Tag icon={<CloudOff size={13} />} color="orange">{t("Offline")}</Tag>}
+          <Tag>{offline.pendingCount} {t("queued")}</Tag>
+          {offline.unlocked ? <Tag color="blue">{t("Encrypted workspace unlocked")}</Tag> : null}
         </Space>
         {offline.checkingSupport ? (
-          <Alert type="info" showIcon message="Checking protected offline storage…" />
+          <Alert type="info" showIcon message={t("Checking protected offline storage…")} />
         ) : !offline.supported ? (
-          <Alert type="warning" showIcon message="This browser cannot provide protected offline storage." />
+          <Alert type="warning" showIcon message={t("This browser cannot provide protected offline storage.")} />
         ) : !offline.configured ? (
           <Button icon={<LockKeyhole size={16} />} onClick={() => setModal("SETUP")}>
-            Enable offline access
+            {t("Enable offline access")}
           </Button>
         ) : !offline.unlocked ? (
           <Button icon={<LockKeyhole size={16} />} onClick={() => setModal("UNLOCK")}>
-            Unlock offline workspace
+            {t("Unlock offline workspace")}
           </Button>
         ) : (
           <>
             <Space wrap>
               <Button icon={<RefreshCw size={16} />} loading={offline.syncing}
                 disabled={!offline.online} onClick={() => void offline.sync()}>
-                Sync Rockdev drafts
+                {t("Sync Rockdev drafts")}
               </Button>
               <Button disabled={!offline.online} onClick={() => void offline.cacheWorkspace().catch((error: unknown) =>
-                setError(error instanceof Error ? error.message : "Could not refresh saved places"))}>Refresh saved places</Button>
+                setError(error instanceof Error ? error.message : t("Could not refresh saved places")))}>{t("Refresh saved places")}</Button>
               <RockdevOfflineQueue />
-              <Button onClick={offline.lock}>Lock</Button>
+              <Button onClick={offline.lock}>{t("Lock")}</Button>
             </Space>
             <Space>
               <Switch onChange={(checked) => void offline.setMobileDataAllowed(checked)} />
-              <Typography.Text>Allow large media sync on mobile data</Typography.Text>
+              <Typography.Text>{t("Allow large media sync on mobile data")}</Typography.Text>
             </Space>
             {offline.persistence === "BEST_EFFORT" ? (
               <Alert type="warning" showIcon
-                message="Browser storage is best-effort"
-                description="Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure." />
+                message={t("Browser storage is best-effort")}
+                description={t("Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure.")} />
             ) : null}
           </>
         )}
         {offline.status ? <Typography.Text type="secondary">{offline.status}</Typography.Text> : null}
         {error ? <Alert type="error" showIcon message={error} /> : null}
       </Space>
-      <Modal title={modal === "SETUP" ? "Enable RockDev offline access" : "Unlock offline workspace"}
+      <Modal title={t(modal === "SETUP" ? "Enable RockDev offline access" : "Unlock offline workspace")}
         open={modal !== undefined} confirmLoading={busy} onOk={() => void submit()}
         onCancel={() => { setModal(undefined); setError(undefined); form.resetFields(); }}
-        okText={modal === "SETUP" ? "Encrypt workspace" : "Unlock"} destroyOnHidden>
-        <Alert type="info" showIcon message="The PIN encrypts field records and protected media stored on this device." />
+        okText={t(modal === "SETUP" ? "Encrypt workspace" : "Unlock")} destroyOnHidden>
+        <Alert type="info" showIcon message={t("The PIN encrypts field records and protected media stored on this device.")} />
         {error ? <Alert className="rockdev-alert" type="error" showIcon message={error} /> : null}
         <Form form={form} layout="vertical" className="line-form">
-          <Form.Item name="pin" label="6–12 digit PIN" rules={[{ required: true, pattern: /^[0-9]{6,12}$/u }]}>
+          <Form.Item name="pin" label={t("6–12 digit PIN")} rules={[{ required: true, pattern: /^[0-9]{6,12}$/u }]}>
             <Input.Password inputMode="numeric" autoComplete="new-password" />
           </Form.Item>
           {modal === "SETUP" ? (
-            <Form.Item name="confirmation" label="Confirm PIN" rules={[{ required: true }]}>
+            <Form.Item name="confirmation" label={t("Confirm PIN")} rules={[{ required: true }]}>
               <Input.Password inputMode="numeric" autoComplete="new-password" />
             </Form.Item>
           ) : null}
