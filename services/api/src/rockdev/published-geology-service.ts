@@ -1,15 +1,22 @@
-import {GeologyDataReleaseSchema,type GeologyDataRelease,type LnegBoundsSchema} from '@topomare/rockdev-contracts';
+import {GeologyDataReleaseSchema,RockTypeTileCoordinateSchema,type GeologyDataRelease,type LnegBoundsSchema,type RockTypeTileV1} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction} from './discovery-support.js';
 import {GeologySnapshot} from './geology-snapshot.js';
 import type {LnegScale} from './lneg-ogc-coverage.js';
+import {MemoryBoundedCache} from './memory-bounded-cache.js';
 
 type Release={revision:string;packet:GeologyDataRelease};
 export class PublishedGeologyService {
   private readonly snapshots=new Map<string,{snapshot:GeologySnapshot;readers:number}>();
   private readonly opening=new Map<string,Promise<GeologySnapshot>>();
+  private readonly tileCache=new MemoryBoundedCache<RockTypeTileV1>(8*1024**2,128);
+  private readonly pendingTiles=new Map<string,Promise<RockTypeTileV1>>();
+  private activeTiles=0;
+  private readonly tileWaiting:Array<()=>void>=[];
+  private pointActive=false;
+  private readonly pointWaiting:Array<()=>void>=[];
   constructor(private readonly db:Pick<DatabasePool,'query'>,private readonly store=new DiscoveryArtifactStore()){}
   close(){for(const entry of this.snapshots.values())entry.snapshot.close();this.snapshots.clear();}
   async current(revision?:string):Promise<Release|null>{
@@ -37,8 +44,32 @@ export class PublishedGeologyService {
       for(const [old,value] of this.snapshots)if(this.snapshots.size>2&&old!==key&&!value.readers){value.snapshot.close();this.snapshots.delete(old);}
     }
   }
-  tile(raw:unknown,revision?:string){return this.read(snapshot=>snapshot.tile(raw),revision);}
-  forPoint(coordinate:[number,number],revision?:string){return this.read(snapshot=>snapshot.forPoint(coordinate),revision);}
+  async tile(raw:unknown,revision?:string){
+    const coordinate=RockTypeTileCoordinateSchema.parse(raw),key=`${revision??'current'}:${coordinate.z}/${coordinate.x}/${coordinate.y}`;
+    const prior=this.pendingTiles.get(key);if(prior)return prior;
+    if(this.pendingTiles.size>=128)discoveryFail('geology_queue_full','Geology reads are busy; retry shortly');
+    const work=(async()=>{
+      if(this.activeTiles>=4)await new Promise<void>(resolve=>this.tileWaiting.push(resolve));else this.activeTiles++;
+      try{return await this.read(async(snapshot,release)=>{
+        const bound=`${release.packet.artifact.sha256}:${coordinate.z}/${coordinate.x}/${coordinate.y}`,hit=this.tileCache.get(bound);
+        if(hit)return hit;
+        const packet=await snapshot.tile(coordinate);
+        this.tileCache.set(bound,packet,Buffer.byteLength(JSON.stringify(packet))*4);return packet;
+      },revision);}finally{const next=this.tileWaiting.shift();if(next)next();else this.activeTiles--;}
+    })();
+    this.pendingTiles.set(key,work);
+    try{return await work;}finally{this.pendingTiles.delete(key);}
+  }
+  async forPoint(coordinate:[number,number],revision?:string){
+    if(this.pointWaiting.length>=128)discoveryFail('geology_queue_full','Geology reads are busy; retry shortly');
+    if(this.pointActive)await new Promise<void>(resolve=>this.pointWaiting.push(resolve));else this.pointActive=true;
+    try{return await this.read(async snapshot=>{
+      const point=await snapshot.forPoint(coordinate);
+      // Context responses need unit metadata. Do not retain full polygons in
+      // every result while a multi-point request waits for its remaining reads.
+      return {...point,features:point.features.map(({unit})=>({unit}))};
+    },revision);}finally{const next=this.pointWaiting.shift();if(next)next();else this.pointActive=false;}
+  }
   forBounds(bounds:z.infer<typeof LnegBoundsSchema>,scale:LnegScale){return this.read(snapshot=>snapshot.forBounds(bounds,scale));}
   outline(collectionId:string,featureId:string,revision?:string){return this.read(async snapshot=>snapshot.outline(collectionId,featureId),revision);}
 }

@@ -90,6 +90,32 @@ describe('immutable geology data serving',()=>{
     await expect(snapshot.tile({z:15,x:15526,y:12549})).rejects.toThrow(/missing a required tile/);
     expect((await snapshot.tile({z:15,x:15000,y:12549})).dictionary).toEqual([]);snapshot.close();
   });
+  it('bounds concurrent tile decoding, coalesces duplicates and reuses retained packets',async()=>{
+    const {root,release,focused}=await fixture();let active=0,maximum=0;
+    const decode=vi.spyOn(GeologySnapshot.prototype,'tile').mockImplementation(async raw=>{
+      active++;maximum=Math.max(maximum,active);await new Promise(resolve=>setTimeout(resolve,3));active--;
+      return {...focused,...raw as {z:number;x:number;y:number}};
+    });
+    const query=vi.fn(async()=>({rows:[{revision:'7',manifest:release}]}));
+    const geology=new PublishedGeologyService({query} as never,new DiscoveryArtifactStore(root));
+    const coordinate={z:15,x:15526,y:12549};
+    await Promise.all([geology.tile(coordinate,'7'),geology.tile(coordinate,'7')]);
+    expect(decode).toHaveBeenCalledTimes(1);await geology.tile(coordinate,'7');expect(decode).toHaveBeenCalledTimes(1);
+    await Promise.all(Array.from({length:24},(_,i)=>geology.tile({...coordinate,x:15527+i},'7')));
+    expect(maximum).toBe(4);geology.close();
+  });
+  it('serializes point reads and keeps geometry out of aggregate context results',async()=>{
+    const {root,release}=await fixture();let active=0,maximum=0;
+    const original=GeologySnapshot.prototype.forPoint;
+    vi.spyOn(GeologySnapshot.prototype,'forPoint').mockImplementation(async function(coordinate){
+      active++;maximum=Math.max(maximum,active);await new Promise(resolve=>setTimeout(resolve,3));
+      try{return await original.call(this,coordinate);}finally{active--;}
+    });
+    const query=vi.fn(async()=>({rows:[{revision:'7',manifest:release}]}));
+    const geology=new PublishedGeologyService({query} as never,new DiscoveryArtifactStore(root));
+    const results=await Promise.all(Array.from({length:32},()=>geology.forPoint([-9.423,38.776],'7')));
+    expect(maximum).toBe(1);expect(results[0]!.features[0]).toEqual({unit:expect.objectContaining({lithology:'limestone'})});geology.close();
+  });
   it('rejects a changed source inventory or spatial coverage proof',async()=>{
     const {path,release}=await fixture(),snapshot=new GeologySnapshot(path);
     expect(()=>snapshot.verify({...release,coverageDigest:'c'.repeat(64)})).toThrow(/coverage proof/);
