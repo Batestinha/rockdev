@@ -12,6 +12,19 @@ afterEach(async () => {
 });
 
 describe("Rockdev API startup configuration", () => {
+  it("accepts RockDB's public API mount without allowing unrelated paths", async () => {
+    const fixture = await createFixture();
+    const config = await loadConfig({
+      ...fixture.environment,
+      ROCKDEV_ROCKDB_ORIGIN: "https://rockdb.topomare.de/api",
+    });
+    expect(config.rockdb.origin).toBe("https://rockdb.topomare.de/api");
+    await expect(loadConfig({
+      ...fixture.environment,
+      ROCKDEV_ROCKDB_ORIGIN: "https://rockdb.topomare.de/review",
+    })).rejects.toThrow();
+  });
+
   it("cannot re-enable the retired Mergin browser handoff through environment variables", async () => {
     const fixture = await createFixture();
     const environment = {

@@ -7,6 +7,7 @@ import {
   DrawpileKeyIdSchema,
   MediaGatewayControlOriginSchema,
   MediaGatewayPublicOriginSchema,
+  RockdbApiBaseUrlSchema,
   RockdbServiceOriginSchema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
@@ -47,7 +48,7 @@ const EnvironmentSchema = z
     ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID: ServiceClientIdSchema,
     ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
     ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
-    ROCKDEV_ROCKDB_ORIGIN: RockdbServiceOriginSchema,
+    ROCKDEV_ROCKDB_ORIGIN: RockdbApiBaseUrlSchema,
     ROCKDEV_ROCKDB_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(10_000),
     ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: z.string().min(1),
     ROCKDEV_CATALOG_EVIDENCE_TTL_MS: z.coerce.number().int().min(1_000).max(300_000).default(60_000),

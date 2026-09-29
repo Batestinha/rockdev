@@ -4,7 +4,7 @@ import {
   CatalogManagedRevisionRequestSchema,
   CatalogPhotoReplacementRequestSchema,
   CatalogPhotoReplacementReceiptSchema,
-  RockdbServiceOriginSchema,
+  RockdbApiBaseUrlSchema,
   type CatalogManagedLinkCreateRequest,
   type CatalogManagedPublicationResponse,
   type CatalogManagedRevisionRequest,
@@ -78,7 +78,7 @@ export class HttpManagedCatalogBoundary implements ManagedCatalogBoundary {
     private readonly timeoutMs = 10_000,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    this.#origin = RockdbServiceOriginSchema.parse(origin);
+    this.#origin = RockdbApiBaseUrlSchema.parse(origin);
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) throw new Error("RockDB managed-publication timeout is invalid");
   }
 

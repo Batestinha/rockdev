@@ -33,6 +33,18 @@ export const RockdbServiceOriginSchema = z.string().url().superRefine((value, co
   }
 });
 
+// RockDB's public ingress mounts its API below /api; direct container origins
+// expose the same routes at /. Keep the optional path specific to RockDB API
+// clients so other service origins continue to require an exact origin.
+export const RockdbApiBaseUrlSchema = z.string().url().superRefine((value, context) => {
+  const url = new URL(value);
+  if (!RockdbServiceOriginSchema.safeParse(url.origin).success ||
+      (value !== url.origin && value !== `${url.origin}/api`)) {
+    context.addIssue({ code: z.ZodIssueCode.custom,
+      message: "RockDB API base URL must be an exact service origin or its /api mount" });
+  }
+});
+
 export const GeoJsonPointSchema = z
   .object({
     type: z.literal("Point"),

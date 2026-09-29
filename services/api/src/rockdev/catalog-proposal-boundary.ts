@@ -4,7 +4,7 @@ import {
   CatalogProposalStateSchema,
   CatalogProposalEnvelopeV4Schema,
   requireCatalogCapabilitiesV4,
-  RockdbServiceOriginSchema,
+  RockdbApiBaseUrlSchema,
   RockdevPlacePromotionSnapshotV4Schema,
   Sha256Schema,
   UuidSchema,
@@ -128,7 +128,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     private readonly timeoutMs = 10_000,
     private readonly fetchImplementation: typeof fetch = fetch,
   ) {
-    this.#origin = RockdbServiceOriginSchema.parse(origin);
+    this.#origin = RockdbApiBaseUrlSchema.parse(origin);
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
       throw new Error("RockDB proposal timeout must be from 250 to 30000 milliseconds");
     }
