@@ -51,6 +51,7 @@ const productionMigrationTargets = new Set([
   "228_geographic_grouping_policy.sql",
   "229_lidar_only_discovery.sql",
   "230_arrabida_candidate_removal.sql",
+  "231_geology_data_releases.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -224,7 +225,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   const offlineSyncEnabled = environment.get("ROCKDEV_OFFLINE_SYNC_V9_ENABLED") ?? "false";
   invariant(["true", "false"].includes(offlineSyncEnabled), "feature_flag_invalid:ROCKDEV_OFFLINE_SYNC_V9_ENABLED");
   invariant(offlineSyncEnabled !== "true" || ["226_offline_replacement_journal_v9.sql","227_verified_map_pack_delivery.sql",
-    "228_geographic_grouping_policy.sql","229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql"].includes(migrationTarget),
+    "228_geographic_grouping_policy.sql","229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql",
+    "231_geology_data_releases.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");

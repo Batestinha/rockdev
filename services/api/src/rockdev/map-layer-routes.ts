@@ -2,26 +2,26 @@ import { z } from "zod";
 import { Sha256Schema } from "@topomare/rockdev-contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MapLayerService } from "./map-layer-service.js";
-import {RockTypeService} from './rock-type-service.js';
 import type { DatabasePool } from "../database.js";
 
 export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:DatabasePool;
   authorize:(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>Promise<unknown>;
   domainError:(error:unknown,reply:FastifyReply)=>unknown}) {
   const service=new MapLayerService(input.pool),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
-  const rockTypes=new RockTypeService();
+  const dataQuery=z.object({revision:z.string().regex(/^[0-9]{1,18}$/u).optional()}).strict();
+  input.server.addHook('onClose',async()=>service.geology.close());
   const identity=z.object({layerId:z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),revision:z.string().regex(/^[0-9]{1,18}$/u)}).strict();
   const safe=(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>input.authorize(request,reply,async()=>{
     try{return await work();}catch(error){return input.domainError(error,reply);}
   });
   input.server.get('/v4/rockdev/map-layers',async(request,reply)=>safe(request,reply,()=>service.catalog(request.query)));
   input.server.get('/v1/rockdev/geology/rock-types/tiles/:z/:x/:y',async(request,reply)=>safe(request,reply,async()=>{
-    z.object({}).strict().parse(request.query);
-    const packet=await rockTypes.tile(request.params);
-    return reply.header('cache-control','private, max-age=300').send(packet);
+    const {revision}=dataQuery.parse(request.query);
+    const packet=await service.geology.tile(request.params,revision);
+    return reply.header('cache-control',revision?'private, max-age=31536000, immutable':'private, max-age=60').send(packet);
   }));
   input.server.post('/v5/rockdev/geology/context',{bodyLimit:8192},async(request,reply)=>
-    safe(request,reply,()=>service.lneg.context(request.body)));
+    safe(request,reply,()=>service.lneg.context(request.body,dataQuery.parse(request.query).revision)));
   input.server.get('/v5/rockdev/geology/legends',async(request,reply)=>safe(request,reply,async()=>{
     const cursor=z.object({longitude:z.coerce.number().min(-180).max(180),latitude:z.coerce.number().min(-85).max(85)}).strict();
     if(cursor.safeParse(request.query).success){
@@ -46,7 +46,7 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
   }));
   input.server.get('/v5/rockdev/geology/outline/:collectionId/:featureId',async(request,reply)=>safe(request,reply,async()=>{
     const {collectionId,featureId}=z.object({collectionId:z.string().max(120),featureId:z.string().max(200)}).strict().parse(request.params);
-    return service.lneg.outline(collectionId,featureId);
+    return service.lneg.outline(collectionId,featureId,dataQuery.parse(request.query).revision);
   }));
   input.server.get('/v5/rockdev/geology/tiles/:revision/:z/:x/:y.png',async(request,reply)=>safe(request,reply,async()=>{
     const p=z.object({revision:z.string().regex(/^[0-9]{1,18}$/u),z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).strict().parse(request.params);

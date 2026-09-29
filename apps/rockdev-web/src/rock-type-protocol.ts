@@ -8,8 +8,9 @@ const jobs=new Map<number,{resolve:(data:ArrayBuffer)=>void;reject:(error:Error)
 const packets=new Map<string,{until:number;packet:RockTypeTileV1}>(),pending=new Map<string,Promise<RockTypeTileV1>>();
 let activeReads=0;
 const waitingReads:Array<()=>void>=[];
-async function loadPacket(z:number,x:number,y:number){
-  const key=`${z}/${x}/${y}`,hit=packets.get(key);if(hit&&hit.until>Date.now())return hit.packet;
+async function loadPacket(z:number,x:number,y:number,revision?:string){
+  if(revision!==undefined&&!/^[0-9]{1,18}$/u.test(revision))throw Error('Invalid geology release revision');
+  const coordinate=`${z}/${x}/${y}`,key=`${revision??'current'}:${coordinate}`,hit=packets.get(key);if(hit&&hit.until>Date.now())return hit.packet;
   const prior=pending.get(key);if(prior)return prior;
   if(pending.size>=64)throw Error('Rock-type request queue is full');
   const started=generation;
@@ -17,7 +18,7 @@ async function loadPacket(z:number,x:number,y:number){
     if(activeReads>=4)await new Promise<void>(resolve=>waitingReads.push(resolve));else activeReads++;
     try{
     if(started!==generation)throw Error('Rock-type request is no longer current');
-    const response=await apiRequest(`/v1/rockdev/geology/rock-types/tiles/${key}`,{signal:AbortSignal.timeout(20000)});
+    const response=await apiRequest(`/v1/rockdev/geology/rock-types/tiles/${coordinate}${revision?`?revision=${revision}`:''}`,{signal:AbortSignal.timeout(20000)});
     if(!response.ok)throw Error(`Rock types unavailable (${response.status})`);
     if(Number(response.headers.get('content-length')??0)>2*1024**2)throw Error('Rock-type tile exceeds its size bound');
     const reader=response.body?.getReader();if(!reader)throw Error('Rock-type tile has no body');
@@ -49,7 +50,7 @@ export const rockTypeProtocol:AddProtocolAction=async(params,abort)=>{
   const url=new URL(params.url),parts=url.pathname.split('/').filter(Boolean),mode=url.hostname;
   if(!['live','offline'].includes(mode)||parts.length!==4)throw Error('Invalid geology tile URL');
   const selection=decodeRockTypeSelection(parts[0]!),{z,x,y}=RockTypeTileCoordinateSchema.parse({z:parts[1],x:parts[2],y:parts[3]});
-  const packet=mode==='live'?await loadPacket(z,x,y):undefined;
+  const packet=mode==='live'?await loadPacket(z,x,y,url.searchParams.get('revision')??undefined):undefined;
   return {data:await runWorker(mode,'render',z,x,y,selection,abort,packet)};
 };
 async function runWorker(mode:string,kind:'render'|'inspect',z:number,x:number,y:number,selection:string[],abort:AbortController,packet?:RockTypeTileV1,coordinate?:[number,number]){
@@ -76,9 +77,9 @@ export async function inspectSavedRockTypes(coordinate:[number,number]):Promise<
   return MapLayerInspectionSchema.parse(JSON.parse(new TextDecoder().decode(data)));
 }
 /** Inspect the same cached unit dictionary used to draw the tile, never a different-scale query. */
-export async function inspectRockTypes(coordinate:[number,number]):Promise<MapLayerInspection>{
+export async function inspectRockTypes(coordinate:[number,number],revision?:string):Promise<MapLayerInspection>{
   const z=15,n=2**z,x=Math.floor((coordinate[0]+180)/360*n),y=Math.floor((1-Math.asinh(Math.tan(coordinate[1]*Math.PI/180))/Math.PI)/2*n);
-  const packet=await loadPacket(z,x,y),bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(packet.indexPng),c=>c.charCodeAt(0))],{type:'image/png'}),{premultiplyAlpha:'none',colorSpaceConversion:'none'});
+  const packet=await loadPacket(z,x,y,revision),bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(packet.indexPng),c=>c.charCodeAt(0))],{type:'image/png'}),{premultiplyAlpha:'none',colorSpaceConversion:'none'});
   let units:RockTypeTileV1['dictionary'][number]['units']=[],types:string[]=[];
   try{
     const canvas=document.createElement('canvas');canvas.width=256;canvas.height=256;const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Geology inspection canvas unavailable');

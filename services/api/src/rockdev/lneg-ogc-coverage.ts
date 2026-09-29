@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {geologyContains,LnegBoundsSchema,LnegUnitSchema,RockdevGeoJsonAreaSchema,
   type LnegUnit} from '@topomare/rockdev-contracts';
+import {MemoryBoundedCache} from './memory-bounded-cache.js';
 
 const COLLECTIONS=[
   {scale:50000,collectionId:'cgp50k-prt-lneg-en-50k-lithology'},
@@ -15,6 +16,16 @@ export function lnegCollectionId(scale:LnegScale){
 }
 export interface CoverageFeature {unit:LnegUnit;geometry:z.infer<typeof RockdevGeoJsonAreaSchema>;bounds:[number,number,number,number]}
 export interface Coverage {observedAt:string;features:CoverageFeature[]}
+/** Conservative JS heap estimate, including coordinate arrays, not just JSON bytes. */
+export function coverageBytes(coverage:Coverage):number {
+  let bytes=256;
+  for(const feature of coverage.features){
+    bytes+=2048+2*(feature.unit.name.length+(feature.unit.lithology?.length??0)+(feature.unit.age?.length??0));
+    const polygons=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;
+    for(const polygon of polygons){bytes+=128;for(const ring of polygon)bytes+=128+ring.length*128;}
+  }
+  return bytes;
+}
 export class LnegOgcUnavailableError extends Error {
   readonly code='lneg_ogc_unavailable';
 }
@@ -71,7 +82,8 @@ async function boundedBytes(response:Response,maximum:number){
 }
 type Fetch=typeof fetch;
 export class LnegOgcCoverage {
-  private readonly cache=new Map<string,{until:number;value:Promise<Coverage>}>();
+  private readonly cache=new MemoryBoundedCache<Coverage>(16*1024**2,32);
+  private readonly pending=new Map<string,Promise<Coverage>>();
   private unavailableUntil=0;
   private activeCoverageRequests=0;
   private readonly waitingCoverageRequests:Array<()=>void>=[];
@@ -80,12 +92,14 @@ export class LnegOgcCoverage {
     const bounds=LnegBoundsSchema.parse(raw),collection=COLLECTIONS.find(c=>c.scale===scale);
     if(!collection)throw Error('Unsupported LNEG scale');
     const key=`${scale}:${bounds.west},${bounds.south},${bounds.east},${bounds.north}`;
-    const prior=this.cache.get(key);if(prior&&prior.until>Date.now())return prior.value;
-    const value=this.load(bounds,collection.collectionId,scale);
-    this.cache.set(key,{until:Date.now()+300000,value});
-    value.catch(()=>{if(this.cache.get(key)?.value===value)this.cache.delete(key);});
-    while(this.cache.size>128)this.cache.delete(this.cache.keys().next().value!);
-    return value;
+    const cached=this.cache.get(key);if(cached)return cached;
+    const prior=this.pending.get(key);if(prior)return prior;
+    if(this.pending.size>=128)throw new LnegOgcUnavailableError('LNEG OGC coverage request capacity reached');
+    const value=this.load(bounds,collection.collectionId,scale).then(coverage=>{
+      this.cache.set(key,coverage,coverageBytes(coverage));return coverage;
+    });
+    this.pending.set(key,value);
+    try{return await value;}finally{this.pending.delete(key);}
   }
   async forPoint(coordinate:[number,number]){
     const [lon,lat]=coordinate,delta=0.00001;

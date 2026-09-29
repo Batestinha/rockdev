@@ -24,9 +24,11 @@ fixture.snapshot.workspace.mapCatalog=catalog;
 const {snapshot:_binding,...state}=fixture.snapshot.workspace;
 fixture.snapshot.workspace.snapshot.stateSha256=createHash('sha256').update(canonicalJson(state)).digest('hex');
 const geometry={type:'Polygon',coordinates:[[[-9.3,38.2],[-8.9,38.2],[-8.9,38.7],[-9.3,38.7],[-9.3,38.2]]]};
+const sintraGeometry={type:'Polygon',coordinates:[[[-9.5,38.73],[-9.35,38.73],[-9.35,38.84],[-9.5,38.84],[-9.5,38.73]]]};
 const features=[
   {unit:{collectionId:'CGP1M',featureId:'coarse',scale:1000000,name:'Granito',lithology:'granite',age:null},geometry},
   {unit:{collectionId:'CGP50k',featureId:'fine',scale:50000,name:'Calcários e arenitos',lithology:'limestone and sandstone',age:null},geometry},
+  {unit:{collectionId:'CGP1M',featureId:'sintra',scale:1000000,name:'Granito biotítico de Sintra',lithology:'granite',age:null},geometry:sintraGeometry},
 ];
 const region=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',revision:'1',
   releaseId:randomUUID(),manifestSha256:'a'.repeat(64),observedAt:new Date().toISOString(),
@@ -35,8 +37,9 @@ const layers=MapLayerCatalogSchema.parse({...rasterMapLayers,layers:[{id:'lneg-r
   revision:'1',availability:'READY',minimumZoom:8,maximumZoom:15,tiles:'rocktypes://live/{z}/{x}/{y}',legend:[],sources:[],
   cells:[],sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'LIVE',
   provider:{title:'LNEG mapped lithology',attribution:'Synthetic LNEG fixture',url:'https://ogcapi.lneg.pt/collections',
-    note:'Mapped polygon units at their original source scale.'}}]});
-const service=new RockTypeService({forBounds:async(_bounds,scale)=>({observedAt:region.observedAt,features:features.filter(f=>f.unit.scale===scale)})});
+    note:'Mapped polygon units at 1:50,000, 1:200,000 and 1:1,000,000 where available. Mixed units retain all named constituents. Zoom does not increase source accuracy.'}},...rasterMapLayers.layers]});
+const service=new RockTypeService({forBounds:async(_bounds,scale)=>({observedAt:region.observedAt,
+  features:features.filter(f=>f.unit.scale===scale).map(f=>({...f,bounds:f.unit.featureId==='sintra'?[-9.5,38.73,-9.35,38.84]:[-9.3,38.2,-8.9,38.7]}))})});
 const jpeg=await sharp({create:{width:32,height:24,channels:3,background:'#ccbbaa'}}).jpeg().toBuffer();
 function taggedPhoto(){
   const bytes=Buffer.alloc(160),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -76,6 +79,9 @@ try{
     try{
       const context=await browser.newContext({viewport:name.startsWith('mobile')?{width:390,height:844}:{width:1440,height:900}});
       await context.addInitScript(()=>Object.defineProperty(navigator.storage,'persisted',{value:async()=>true}));
+      await context.addInitScript(()=>localStorage.setItem('rockdev-map-layers-v1',JSON.stringify([
+        {id:'lneg-rock-types',visible:false,opacity:0.65},{id:'discovery-elevation',visible:false,opacity:1},
+        {id:'lneg-geological-sheets',visible:false,opacity:0.65},{id:'ortofotos',visible:true,opacity:1}])));
       const page=await context.newPage(),errors=[],mutations=[],uploads=[],unexpected=[],tileRequests=[];
       page.setDefaultTimeout(45000);
       page.on('pageerror',error=>errors.push(String(error)));
@@ -108,6 +114,10 @@ try{
           if(p==='/api/v5/rockdev/workspace-bootstrap')return fulfill(route,{...bootstrap,capabilities:{...bootstrap.capabilities,canAddBoulder:true,canAddPhoto:true}});
           if(p==='/api/v4/rockdev/map-catalog')return fulfill(route,catalog);
           if(p==='/api/v4/rockdev/map-layers')return fulfill(route,layers);
+          if(p==='/api/v5/rockdev/geology/legends')return fulfill(route,{schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
+            observedAt:region.observedAt,page:1,pageSize:20,total:1,maps:[{id:'fixture-sheet',revision:'7',scale:50000,
+              title:'Carta Geológica de Portugal · Sintra, Cascais e arredores · Folha de demonstração com título longo',
+              sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/',legendCount:1}]});
           const match=p.match(/^\/api\/v1\/rockdev\/geology\/rock-types\/tiles\/(\d+)\/(\d+)\/(\d+)$/);
           if(match){tileRequests.push(p);return fulfill(route,await service.tile({z:match[1],x:match[2],y:match[3]}));}
           if(p==='/api/v1/rockdev/grouping-policy')return fulfill(route,{schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:region.observedAt,updatedBy:null});
@@ -149,6 +159,25 @@ try{
       assert.equal(Number(await page.getByLabel('Longitude',{exact:true}).inputValue()),-9.1);
       assert.equal(Number(await page.getByLabel('Latitude',{exact:true}).inputValue()),38.44);
       await page.getByLabel('Location name',{exact:true}).fill('Synthetic GPS photo proposal');
+      await page.getByLabel('Working notes',{exact:true}).fill('Retain these field notes');
+      await page.getByLabel('Longitude',{exact:true}).fill('-9.111');
+      const replace=async(filename)=>{
+        const chooser=page.waitForEvent('filechooser');
+        await page.getByRole('button',{name:'Replace geotagged photo',exact:true}).click();
+        await (await chooser).setFiles({name:filename,mimeType:'image/jpeg',buffer:tagged});
+        await page.getByRole('button',{name:'Keep current coordinates',exact:true}).waitFor();
+      };
+      await replace('replacement-gps.jpg');
+      assert.equal(await page.getByLabel('Location name',{exact:true}).inputValue(),'Synthetic GPS photo proposal');
+      assert.equal(await page.getByLabel('Working notes',{exact:true}).inputValue(),'Retain these field notes');
+      assert.equal(Number(await page.getByLabel('Longitude',{exact:true}).inputValue()),-9.111);
+      await page.getByRole('button',{name:'Keep current coordinates',exact:true}).click();
+      await page.getByText('replacement-gps.jpg',{exact:true}).waitFor();
+      assert.equal(await page.getByText('field-gps.jpg',{exact:true}).count(),0);
+      await replace('correct-field-gps.jpg');
+      await page.getByRole('button',{name:'Use photo coordinates',exact:true}).click();
+      assert.equal(await page.getByText('replacement-gps.jpg',{exact:true}).count(),0);
+      await page.getByText('correct-field-gps.jpg',{exact:true}).waitFor();
       await page.getByRole('button',{name:'Create',exact:true}).click();await page.getByText('Boulder saved',{exact:true}).waitFor();
       process.stdout.write(name+': first place created\n');
       await page.getByRole('button',{name:'Retry',exact:true}).click();
@@ -158,6 +187,8 @@ try{
       assert.deepEqual(mutations[0].location.coordinates,[-9.1,38.44]);
       assert.ok(uploads.length>=1);assert.ok(uploads.every(bytes=>bytes.equals(tagged)));
       assert.equal(new Set(photos.writes.filter(w=>w.path.endsWith('/photo-uploads')).map(w=>w.body.mutationId)).size,1);
+      assert.ok(photos.writes.filter(w=>w.path.endsWith('/photo-uploads')).every(w=>w.body.fileName==='correct-field-gps.jpg'));
+      process.stdout.write(name+': permanent photo replacement preserved fields and uploaded only the replacement\n');
       // Import into an existing draft, explicitly preserve or replace coordinates.
       await page.getByRole('button',{name:'Propose',exact:true}).click();await page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
       await page.getByLabel('Location name',{exact:true}).fill('Draft retained');
@@ -182,13 +213,20 @@ try{
       }
       // Actual MapLibre raster and browser worker, without camera or layout movement.
       await page.locator('.rockdev-map-legend > summary').click();
+      process.stdout.write(name+': map legend opened\n');
       await page.getByText('Raster maps',{exact:true}).click();
       await page.getByRole('switch',{name:'Show Rock types',exact:true}).click();
       await page.waitForFunction(()=>window.proposalFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types'));
+      const rows=page.locator('.raster-layer-row');
+      const titles=await rows.locator('.map-tool-toggle').allTextContents();
+      assert.equal(titles.indexOf('Rock types'),titles.indexOf('LNEG · Cartas geológicas 1:50 000')+1);
+      const tree=page.getByRole('region',{name:'Rock-type filters',exact:true});
+      await tree.getByRole('button',{name:'All',exact:true}).click();
+      await page.getByText('All rock types selected · Layer on',{exact:true}).waitFor();
       const before=await camera(),apiCount=tileRequests.length;
       const canvas=page.locator('canvas.maplibregl-canvas');
       const colored=await canvas.screenshot();
-      const tree=page.getByRole('region',{name:'Rock-type filters',exact:true});
+      process.stdout.write(name+': selected rock pixels captured\n');
       await tree.getByRole('button',{name:'None',exact:true}).click();
       await page.waitForFunction(()=>window.proposalFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types'));
       const blank=await canvas.screenshot();assert.notDeepEqual(colored,blank);
@@ -205,6 +243,48 @@ try{
       await tree.getByRole('checkbox',{name:'Limestone',exact:true}).uncheck();
       await tree.getByLabel('Search rock types',{exact:true}).fill('');
       assert.equal(await tree.getByRole('checkbox',{name:'Sedimentary',exact:true}).evaluate(el=>el.indeterminate),true);
+      // The reported Sintra view must change actual map pixels with Plutonic,
+      // survive zooming both ways, and inspect the same granite unit.
+      if(process.env.ROCKDEV_BROWSER_LEGEND_ONLY){
+        await tree.getByLabel('Search rock types',{exact:true}).fill('');
+        await tree.getByRole('button',{name:'None',exact:true}).click();
+        await page.evaluate(()=>window.proposalFixture.map.jumpTo({center:[-9.42253,38.77564],zoom:15.39733}));
+        await page.waitForFunction(()=>window.proposalFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types'));
+        const sintraBlank=await canvas.screenshot(),sintraCamera=await camera();
+        await tree.getByRole('button',{name:'Expand Igneous',exact:true}).click();
+        await tree.getByRole('checkbox',{name:'Plutonic',exact:true}).click();
+        await page.waitForFunction(()=>window.proposalFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types'));
+        assert.notDeepEqual(await canvas.screenshot(),sintraBlank);
+        assert.deepEqual(await camera(),sintraCamera);
+        const inspection=await page.evaluate(()=>window.proposalFixture.inspect('live',[-9.42253,38.77564]));
+        assert.match(inspection.samples[0].note,/Granito biotítico de Sintra/);
+        process.stdout.write(name+': Sintra plutonic pixels verified\n');
+        for(const zoom of [12.27,8,15.39733]){
+          await page.evaluate(zoom=>window.proposalFixture.map.jumpTo({zoom}),zoom);
+          await page.waitForFunction(()=>window.proposalFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types'));
+        }
+        for(const row of await rows.all())await row.getByText('Legend & source',{exact:true}).click();
+        const overflow=await page.locator('.rockdev-map-legend').evaluate(legend=>{
+          const bounds=legend.getBoundingClientRect(),bad=[];
+          const walker=document.createTreeWalker(legend,NodeFilter.SHOW_TEXT);
+          while(walker.nextNode()){
+            const node=walker.currentNode;if(!node.textContent.trim()||!node.parentElement?.checkVisibility())continue;
+            const range=document.createRange();range.selectNodeContents(node);
+            for(const rect of range.getClientRects())if(rect.width&&(rect.left<bounds.left-1||rect.right>bounds.right+1))bad.push(node.textContent.trim());
+          }
+          for(const toggle of legend.querySelectorAll('[role="switch"]')){const rect=toggle.getBoundingClientRect();
+            if(rect.width&&(rect.left<bounds.left||rect.right>bounds.right))bad.push(toggle.getAttribute('aria-label'));}
+          return bad;
+        });assert.deepEqual(overflow,[],'legend text and switches must fit its fixed width');
+        await tree.getByRole('button',{name:'All',exact:true}).click();
+        await page.evaluate(()=>window.proposalFixture.map.jumpTo({zoom:6.27919}));
+        await page.getByText('All rock types selected · Zoom in to see shading',{exact:true}).waitFor();
+        assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
+        if(evidence)await page.screenshot({path:path.join(evidence,name.replaceAll(' ','-')+'.png'),fullPage:true});
+        report.push({browser:name,geologyAdjacent:true,legendTextFits:true,filterStatus:true,sintraGranitePixels:true,
+          zoomSequence:true,mapFrameAndCameraStable:true,filterNetworkReuse:true});
+        process.stdout.write(JSON.stringify(report.at(-1))+'\n');continue;
+      }
       // The exact shared polygon source produces identical retained offline pixels.
       const z=15,n=2**z,x=Math.floor((-9.1+180)/360*n),y=Math.floor((1-Math.asinh(Math.tan(38.44*Math.PI/180))/Math.PI)/2*n);
       const livePixels=await page.evaluate(({z,x,y,selection})=>window.proposalFixture.render('live',selection,z,x,y),{z,x,y,selection:DEFAULT_ROCK_TYPE_SELECTION});

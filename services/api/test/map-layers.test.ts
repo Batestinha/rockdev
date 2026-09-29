@@ -5,7 +5,7 @@ import {PublishedRasterReader} from '@topomare/rockdev-map-delivery';
 import {LnegMapService,lnegLayer} from '../src/rockdev/lneg-map-service.js';
 import {MapLayerService} from '../src/rockdev/map-layer-service.js';
 import {registerMapLayerRoutes} from '../src/rockdev/map-layer-routes.js';
-import {RockTypeService} from '../src/rockdev/rock-type-service.js';
+import {PublishedGeologyService} from '../src/rockdev/published-geology-service.js';
 
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe('LNEG geological sheets',()=>{
@@ -40,7 +40,7 @@ describe('LNEG geological sheets',()=>{
 });
 describe('map delivery boundary',()=>{
   it('denies geology tiles before reading providers and rejects extra query fields',async()=>{
-    const server=Fastify(),tile=vi.spyOn(RockTypeService.prototype,'tile').mockResolvedValue({schemaVersion:1} as never);
+    const server=Fastify(),tile=vi.spyOn(PublishedGeologyService.prototype,'tile').mockResolvedValue({schemaVersion:1} as never);
     let allowed=false;
     registerMapLayerRoutes({server,pool:{} as never,
       authorize:async(_request,reply,work)=>allowed?work():reply.code(403).send({error:'permission_denied'}),
@@ -51,8 +51,11 @@ describe('map delivery boundary',()=>{
       expect((await server.inject('/v1/rockdev/geology/rock-types/tiles/15/15555/12555?filter=granite')).statusCode).toBe(400);
       expect(tile).not.toHaveBeenCalled();
       const response=await server.inject('/v1/rockdev/geology/rock-types/tiles/15/15555/12555');
-      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, max-age=300');
-      expect(tile).toHaveBeenCalledWith({z:'15',x:'15555',y:'12555'});
+      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, max-age=60');
+      expect(tile).toHaveBeenCalledWith({z:'15',x:'15555',y:'12555'},undefined);
+      const pinned=await server.inject('/v1/rockdev/geology/rock-types/tiles/15/15555/12555?revision=4');
+      expect(pinned.statusCode).toBe(200);expect(pinned.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+      expect(tile).toHaveBeenLastCalledWith({z:'15',x:'15555',y:'12555'},'4');
     }finally{await server.close();}
   });
   it('keeps styled and numeric tile routes distinct, authorizes reads and rejects unbounded inspection',async()=>{

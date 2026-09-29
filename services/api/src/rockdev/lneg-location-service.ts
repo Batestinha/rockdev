@@ -12,6 +12,7 @@ import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction} from './discovery-support.js';
 import {lnegCoverage,lnegCollectionId,type LnegScale} from './lneg-ogc-coverage.js';
+import {PublishedGeologyService} from './published-geology-service.js';
 
 interface MapRow {id:string;scale_denominator:LnegScale;metadata:Omit<LnegLocalMap,'footprint'|'originals'|'printedLegends'|'tiles'>;
   footprint:LnegLocalMap['footprint'];originals:LnegLocalMap['originals'];printed_legends:LnegLocalMap['printedLegends'];tiles:LnegLocalMap['tiles'];revision:string}
@@ -114,7 +115,8 @@ export class LnegLocationService {
   readonly store=new DiscoveryArtifactStore();
   private readonly reader=new PublishedRasterReader(a=>this.store.path(a));
   private readonly tileCache=new Map<string,{until:number;value:Promise<Buffer>}>();
-  constructor(private readonly db:Pick<DatabasePool,'query'>){}
+  constructor(private readonly db:Pick<DatabasePool,'query'>,
+    private readonly coverage:Pick<PublishedGeologyService,'forPoint'|'outline'>=new PublishedGeologyService(db)){}
   async current(){return (await this.db.query<{id:string;revision:string}>(`SELECT r.id,r.revision::text FROM rockdev.lneg_raster_control c
     JOIN rockdev.lneg_raster_releases r ON r.id=c.release_id`)).rows[0]??null;}
   async layer(){
@@ -124,7 +126,7 @@ export class LnegLocationService {
       tiles:`/api/v5/rockdev/geology/tiles/${current?.revision??'0'}/{z}/{x}/{y}.png`,legend:[],sources:[],cells:[],
       sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG — Carta Geológica de Portugal',attribution:'LNEG — Laboratório Nacional de Energia e Geologia, I.P.',
-        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Raster pixels come from the retained, OGC-audited LNEG map release. The finest available retained raster is displayed first. Point lithology is queried from the live LNEG OGC API.'}});
+        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Raster pixels come from the retained, OGC-audited LNEG map release. The finest available retained raster is displayed first. Point lithology comes from the retained LNEG dataset.'}});
   }
   private async mapRows(revision:string,bounds?:z.infer<typeof LnegBoundsSchema>){
     const args:unknown[]=[revision];let clause='';
@@ -135,11 +137,11 @@ export class LnegLocationService {
       FROM rockdev.lneg_raster_maps m JOIN rockdev.lneg_raster_releases r ON r.id=m.release_id
       WHERE r.revision=$1 ${clause} ORDER BY m.scale_denominator,m.id LIMIT 501`,args)).rows;
   }
-  async context(raw:unknown){
+  async context(raw:unknown,revision?:string){
     const input=LnegContextRequestSchema.parse(raw),current=await this.current();
     const samples=[];let observedAt=new Date().toISOString();
     for(const coordinate of input.coordinates){
-      const resolved=await lnegCoverage.forPoint(coordinate);observedAt=resolved.observedAt;
+      const resolved=await this.coverage.forPoint(coordinate,revision);observedAt=resolved.observedAt;
       const delta=0.00001,rows=current&&resolved.scale?await this.mapRows(current.revision,
         {west:coordinate[0]-delta,south:coordinate[1]-delta,east:coordinate[0]+delta,north:coordinate[1]+delta}):[];
       const maps=rows.filter(row=>row.scale_denominator===resolved.scale&&geologyContains(coordinate,row.footprint)).map(summary);
@@ -175,8 +177,8 @@ export class LnegLocationService {
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
       observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
   }
-  async outline(collectionId:string,featureId:string){
-    return lnegCoverage.outline(collectionId,featureId);
+  async outline(collectionId:string,featureId:string,revision?:string){
+    return this.coverage.outline(collectionId,featureId,revision);
   }
   async tile(revision:string,z:number,x:number,y:number){
     if(!Number.isInteger(z)||z<8||z>15||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=2**z||y>=2**z)

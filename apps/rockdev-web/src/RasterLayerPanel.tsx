@@ -1,6 +1,7 @@
 import {useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
+import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
 import {loadLnegMaps} from './lneg-map-api.js';
 import {offlineLnegMaps} from './offline-geology.js';
 import {RockTypeTree} from './RockTypeTree.js';
@@ -41,6 +42,10 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{layer.title}</Typography.Text>
           <Switch size="small" aria-label={`Show ${layer.title}`} checked={state.visible} onChange={(visible:boolean)=>update(state.id,{visible})}/></div>
+        {layer.id==='lneg-rock-types'&&rockTypes?<Typography.Paragraph role="status" type="secondary" className="rock-type-layer-status">
+          {rockTypes.selection.length===ROCK_TYPE_LEAVES.length?'All rock types selected':`${rockTypes.selection.length} rock types selected`}
+          {' · '}{!state.visible?'Layer off':unavailable?'Shading unavailable':error?.includes('Rock types')?'Tile loading failed':rockTypes.selection.length===0?'No shading':state.opacity===0?'Opacity is zero':viewport&&viewport.zoom<layer.minimumZoom?'Zoom in to see shading':'Layer on'}
+        </Typography.Paragraph>:null}
         {unavailable?<Typography.Text role="status" type="secondary">{threeD?'Shown in 2D':!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view'}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={`${layer.title} opacity`}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>

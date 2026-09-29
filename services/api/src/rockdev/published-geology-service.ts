@@ -1,0 +1,70 @@
+import {GeologyDataReleaseSchema,type GeologyDataRelease,type LnegBoundsSchema} from '@topomare/rockdev-contracts';
+import type {z} from 'zod';
+import type {DatabasePool} from '../database.js';
+import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
+import {discoveryDigest,discoveryFail,discoveryTransaction} from './discovery-support.js';
+import {GeologySnapshot} from './geology-snapshot.js';
+import type {LnegScale} from './lneg-ogc-coverage.js';
+
+type Release={revision:string;packet:GeologyDataRelease};
+export class PublishedGeologyService {
+  private readonly snapshots=new Map<string,{snapshot:GeologySnapshot;readers:number}>();
+  private readonly opening=new Map<string,Promise<GeologySnapshot>>();
+  constructor(private readonly db:Pick<DatabasePool,'query'>,private readonly store=new DiscoveryArtifactStore()){}
+  close(){for(const entry of this.snapshots.values())entry.snapshot.close();this.snapshots.clear();}
+  async current(revision?:string):Promise<Release|null>{
+    const result=revision?await this.db.query<{revision:string;manifest:unknown}>(
+      'SELECT revision::text,manifest FROM rockdev.geology_data_releases WHERE revision=$1',[revision]):
+      await this.db.query<{revision:string;manifest:unknown}>(`SELECT r.revision::text,r.manifest FROM rockdev.geology_data_activations a
+        JOIN rockdev.geology_data_releases r ON r.id=a.release_id ORDER BY a.sequence DESC LIMIT 1`);
+    const row=result.rows[0];return row?{revision:row.revision,packet:GeologyDataReleaseSchema.parse(row.manifest)}:null;
+  }
+  async read<T>(work:(snapshot:GeologySnapshot,release:Release)=>Promise<T>,revision?:string):Promise<T>{
+    const release=await this.current(revision);
+    if(!release)discoveryFail('geology_data_unavailable','A complete geology data release is required');
+    const key=release.packet.artifact.sha256;
+    let entry=this.snapshots.get(key);
+    if(!entry){
+      let pending=this.opening.get(key);
+      if(!pending){pending=this.store.path(release.packet.artifact).then(path=>new GeologySnapshot(path));this.opening.set(key,pending);}
+      try{const snapshot=await pending;entry=this.snapshots.get(key);
+        if(!entry){entry={snapshot,readers:0};this.snapshots.set(key,entry);}
+      }finally{this.opening.delete(key);}
+    }
+    entry.readers++;
+    try{return await work(entry.snapshot,release);}finally{
+      entry.readers--;
+      for(const [old,value] of this.snapshots)if(this.snapshots.size>2&&old!==key&&!value.readers){value.snapshot.close();this.snapshots.delete(old);}
+    }
+  }
+  tile(raw:unknown,revision?:string){return this.read(snapshot=>snapshot.tile(raw),revision);}
+  forPoint(coordinate:[number,number],revision?:string){return this.read(snapshot=>snapshot.forPoint(coordinate),revision);}
+  forBounds(bounds:z.infer<typeof LnegBoundsSchema>,scale:LnegScale){return this.read(snapshot=>snapshot.forBounds(bounds,scale));}
+  outline(collectionId:string,featureId:string,revision?:string){return this.read(async snapshot=>snapshot.outline(collectionId,featureId),revision);}
+}
+
+export async function importGeologyDataRelease(pool:DatabasePool,raw:unknown,store=new DiscoveryArtifactStore()){
+  const packet=GeologyDataReleaseSchema.parse(raw),{id,manifestSha256,...content}=packet;
+  if(discoveryDigest(content)!==manifestSha256)throw Error('Geology release manifest checksum changed');
+  await store.verify(packet.sourceEvidence);
+  const path=await store.verify(packet.artifact),snapshot=new GeologySnapshot(path);
+  try{snapshot.verify(packet);}finally{snapshot.close();}
+  return discoveryTransaction(pool,async db=>{
+    const prior=(await db.query<{revision:string;manifest_sha256:string}>(
+      'SELECT revision::text,manifest_sha256 FROM rockdev.geology_data_releases WHERE id=$1',[id])).rows[0];
+    if(prior){if(prior.manifest_sha256!==manifestSha256)throw Error('Geology release identity changed');return {id,revision:prior.revision,replayed:true};}
+    const row=(await db.query<{revision:string}>(`INSERT INTO rockdev.geology_data_releases(id,manifest_sha256,manifest)
+      VALUES($1,$2,$3) RETURNING revision::text`,[id,manifestSha256,JSON.stringify(packet)])).rows[0]!;
+    return {id,revision:row.revision,replayed:false};
+  });
+}
+export async function activateGeologyDataRelease(pool:DatabasePool,id:string){
+  return discoveryTransaction(pool,async db=>{
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('rockdev-geology-data-activation'))");
+    const release=(await db.query<{revision:string}>('SELECT revision::text FROM rockdev.geology_data_releases WHERE id=$1',[id])).rows[0];
+    if(!release)throw Error('Geology release has not been retained');
+    const current=(await db.query<{release_id:string}>('SELECT release_id FROM rockdev.geology_data_activations ORDER BY sequence DESC LIMIT 1')).rows[0];
+    if(current?.release_id!==id)await db.query('INSERT INTO rockdev.geology_data_activations(release_id) VALUES($1)',[id]);
+    return {id,revision:release.revision};
+  });
+}

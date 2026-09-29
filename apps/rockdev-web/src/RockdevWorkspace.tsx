@@ -293,6 +293,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
   const photoProposalInput=useRef<HTMLInputElement>(null),photoImportGeneration=useRef(0);
+  const replaceProposalPhoto=useRef(false),proposalPhotoAttachment=useRef<{key:string;id:string}|undefined>(undefined);
   const [photoGps,setPhotoGps]=useState<[number,number]>(),[pendingPhotoGps,setPendingPhotoGps]=useState<[number,number]>();
   const [photoImportNotice,setPhotoImportNotice]=useState<string>(),[photoImportBusy,setPhotoImportBusy]=useState(false);
   const manualPhotosKey=manualPhotoKey(createMutationId??'new');
@@ -438,6 +439,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
+  const geologyRevision=raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision;
   useEffect(()=>{if(!mapContext)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
     if(offline.online)return;
@@ -450,11 +452,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(!mapContext)return;
     setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
     const controller=new AbortController();setPointGeologyLoading(true);
-    void (async()=>offline.online?loadGeologyContext([mapContext.coordinate],controller.signal):readOfflineGeology([mapContext.coordinate]))()
+    void (async()=>offline.online?loadGeologyContext([mapContext.coordinate],controller.signal,undefined,geologyRevision):readOfflineGeology([mapContext.coordinate]))()
       .then(result=>{if(!controller.signal.aborted)setPointGeology(result.samples[0]);})
       .catch(error=>{if(!controller.signal.aborted)setPointGeologyError(error instanceof Error?error.message:'Mapped unit unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online]);
+  },[mapContext,offline.online,geologyRevision]);
   const selectingScanCells=canvasTool==='SCAN_CELLS';
   const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');setViewMode('DGT_2D');};
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
@@ -1233,7 +1235,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     const mutationId=crypto.randomUUID();setCreateMutationId(mutationId);
-    photoImportGeneration.current++;setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);setPhotoImportBusy(false);
+    photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);setPhotoImportBusy(false);
 
     setCreateParentContextId(offline.online?parent?.placeId:undefined);
     setParentCandidates(undefined);
@@ -1263,7 +1265,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
     setPhotoImportNotice('Photo GPS records the camera location. Check or correct the position before creating the place.');
   };
-  const importPhotoProposal=async(file:File)=>{
+  const importPhotoProposal=async(file:File,replace=false)=>{
     if(!creatableKinds.includes('BOULDER')||!(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add')))return;
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>(offline.online?64:32)*1024**2){
       setError(`Choose a JPEG, PNG, or WebP photo no larger than ${offline.online?64:32} MiB.`);return;
@@ -1274,7 +1276,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const hadCoordinates=!!createMutationId&&!createdInline&&!queuedInline&&
       Number.isFinite(createForm.getFieldValue('longitude'))&&Number.isFinite(createForm.getFieldValue('latitude'));
     const mutationId=openCreate('BOULDER');if(!mutationId)return;
-    try{photoUploads.add(manualPhotoKey(mutationId),[file]);}
+    try{
+      const key=manualPhotoKey(mutationId),prior=proposalPhotoAttachment.current;
+      photoUploads.add(key,[file]);
+      const attached=photoUploads.get(key).photos.find(photo=>photo.file?.name===file.name&&photo.file.size===file.size&&photo.file.lastModified===file.lastModified);
+      if(!attached)throw Error('Could not attach the selected photo');
+      if(replace&&prior?.key===key&&prior.id!==attached.id){photoUploads.remove(key,prior.id);setPhotoGps(undefined);}
+      proposalPhotoAttachment.current={key,id:attached.id};
+    }
     catch(error){setError(error instanceof Error?error.message:'Could not attach the photo to this draft.');return;}
     const generation=++photoImportGeneration.current;setPhotoImportBusy(true);setPendingPhotoGps(undefined);setError(undefined);
     try{
@@ -1417,7 +1426,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             offlineFieldEnabled?<Dropdown trigger={['click']} menu={{items:[{key:'coordinates',label:'From coordinates'},
               {key:'photo',label:'From geotagged photo',disabled:photoImportBusy||!creatableKinds.includes('BOULDER')||
                 !(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}],
-              onClick:({key})=>{if(key==='coordinates'){setMainView('map');openCreate();}else photoProposalInput.current?.click();}}}>
+              onClick:({key})=>{if(key==='coordinates'){setMainView('map');openCreate();}else{replaceProposalPhoto.current=false;photoProposalInput.current?.click();}}}}>
             <Button
               size="small"
               type="primary"
@@ -1429,7 +1438,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           ) : null}
         </Space>
         <input ref={photoProposalInput} className="photo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
-          aria-label="Choose geotagged proposal photo" onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)void importPhotoProposal(file);}}/>
+          aria-label="Choose geotagged proposal photo" onChange={event=>{const file=event.target.files?.[0],replace=replaceProposalPhoto.current;replaceProposalPhoto.current=false;event.target.value='';if(file)void importPhotoProposal(file,replace);}}/>
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
@@ -1463,7 +1472,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>Retry</Button>} /> : null}
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
-          void (async()=>offline.online?loadGeologyOutline(unit):offlineGeologyOutline(unit))().then(value=>{
+          void (async()=>offline.online?loadGeologyOutline(unit,raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision):offlineGeologyOutline(unit))().then(value=>{
             if(request===outlineRequest.current){setGeologyOutline(value);closeMapContext();}
           }).catch(error=>{if(request===outlineRequest.current)setPointGeologyError(error instanceof Error?error.message:'Unit outline unavailable');});}}
         geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
@@ -1769,6 +1778,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   :"Click the map or enter coordinates. Containers receive a provisional 5 m footprint; Boulder coordinates update their ancestor footprints automatically."}
               </Typography.Paragraph>
               {photoImportBusy?<Typography.Paragraph role="status">Reading photo GPS…</Typography.Paragraph>:null}
+              {createKind==='BOULDER'?<Button size="small" disabled={submitting||photoImportBusy||
+                !(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}
+                onClick={()=>{replaceProposalPhoto.current=true;photoProposalInput.current?.click();}}>
+                {manualPhotos.photos.some(photo=>photo.id===proposalPhotoAttachment.current?.id)?'Replace geotagged photo':'Choose geotagged photo'}
+              </Button>:null}
               {photoImportNotice?<Alert type="info" message={photoImportNotice}/>:null}
               {pendingPhotoGps?<Space wrap><Button size="small" onClick={()=>{setPendingPhotoGps(undefined);setPhotoImportNotice('Draft coordinates kept. The photo is attached.');}}>Keep current coordinates</Button>
                 <Button size="small" onClick={()=>applyPhotoGps(pendingPhotoGps)}>Use photo coordinates</Button></Space>:null}
@@ -1842,7 +1856,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     Create
                   </Button>
                   <Button size="small" onClick={() => {
-                    photoImportGeneration.current++;setPhotoImportBusy(false);setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);
+                    photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoImportBusy(false);setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);
                     photoUploads.discard(manualPhotosKey);
                     setCreateOpen(false);
                     setCreateMutationId(undefined);

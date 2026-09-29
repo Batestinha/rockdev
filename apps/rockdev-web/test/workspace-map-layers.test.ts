@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {MapLayerDescriptor} from '@topomare/rockdev-contracts';
-import {defaultRasterState,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceRasterLayers} from '../src/workspace-map-layers.js';
+import {adjacentGeologyStates,defaultRasterState,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceRasterLayers} from '../src/workspace-map-layers.js';
 
 const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
   id,title:id,kind,modality:kind==='IMAGERY'?'VISUAL':'LIDAR',revision:'1',availability:'READY',
@@ -10,6 +10,18 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('moves existing Rock types beside LNEG while retaining every layer setting',()=>{
+    const states=[
+      {id:'lneg-rock-types',visible:true,opacity:0.42},
+      {id:'discovery-elevation',visible:false,opacity:1},
+      {id:'lneg-geological-sheets',visible:false,opacity:0.7},
+      {id:'discovery-slope',visible:true,opacity:0.8},
+      {id:'ortofotos',visible:true,opacity:1},
+    ];
+    expect(adjacentGeologyStates(states)).toEqual([states[1],states[2],states[0],states[3],states[4]]);
+    expect(adjacentGeologyStates(states.slice(0,2))).toEqual(states.slice(0,2));
+    expect(adjacentGeologyStates(adjacentGeologyStates(states))).toEqual(adjacentGeologyStates(states));
+  });
   it('saves visible national orthophotos alongside vectors and selected trails',()=>{
     const catalog={sources:[{sourceId:'vector',role:'VECTOR_BASEMAP'},
       {sourceId:'ortofotos',role:'IMAGERY_BASEMAP'},{sourceId:'trails',role:'TRAIL_OVERLAY'},

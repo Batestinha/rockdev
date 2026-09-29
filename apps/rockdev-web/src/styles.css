@@ -681,7 +681,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend { display: block; width: auto; min-width: 100px; height: auto; max-height: calc(100% - 48px); top: 10px; right: 10px; padding: 0; }
 .rockdev-map-legend[open] { width: 236px; max-width: calc(100% - 20px); }
 .rockdev-map-legend > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
-.map-legend-content { display: grid; gap: 10px; padding: 0 10px 10px; }
+.map-legend-content { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; padding: 0 10px 10px; overflow-wrap: anywhere; }
+.map-legend-content > * { min-width: 0; }
 .map-legend-content[hidden] { display: none; }
 .map-legend-content p { margin: 4px 0; }
 .map-legend-content > section + section,
@@ -689,6 +690,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .map-legend-content > details + section,
 .map-legend-content > details + details { border-top: 1px solid #dce4de; padding-top: 8px; }
 .map-legend-content .map-tool-toggle { min-height: 25px; }
+.map-legend-content .map-tool-toggle > .ant-typography { display: block; min-width: 0; }
+.map-legend-content .map-tool-toggle > .ant-switch { flex-shrink: 0; }
 .legend-master-switches { display: grid; gap: 2px; margin-top: 4px; }
 .legend-filter-heading { display: flex; align-items: center; justify-content: space-between; min-height: 25px; }
 .legend-filter-heading .legend-heading { margin: 0; }
@@ -720,10 +723,12 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend .ant-alert-message,
 .rockdev-map-legend .ant-alert-description { font-size: 10px; }
 .rockdev-map-legend .raster-layer-panel--compact > .ant-typography { margin: 3px 0; font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact { min-width: 0; max-width: 100%; }
 .rockdev-map-legend .raster-layer-panel--compact .raster-layer-row { padding: 6px 0; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-slider { margin: 6px 4px; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-space { gap: 3px !important; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-btn { height: 23px; padding-inline: 5px; font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact .lneg-map-list .ant-btn-link { max-width: 100%; height: auto; white-space: normal; text-align: left; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-collapse-header { padding: 4px 0 !important; font-size: 10px; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-collapse-content-box { padding: 4px 0 !important; }
 .legend-outline { width: 16px; height: 16px; border: 2px solid; flex-shrink: 0; }

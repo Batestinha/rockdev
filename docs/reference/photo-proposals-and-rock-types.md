@@ -8,6 +8,10 @@ edits make the position source MANUAL. Importing into a draft preserves its name
 notes and position until the user chooses **Use photo coordinates**. Missing or
 invalid GPS leaves the photograph attached for manual or map-picked positioning.
 The physical feature can be Boulder or Short cliff.
+The open proposal panel always offers **Choose geotagged photo** or **Replace
+geotagged photo**. Replacement removes only the previous proposal photo and
+preserves other attachments and form fields. The new GPS position requires the
+same explicit choice; cancellation or a rejected file leaves the draft intact.
 
 Offline capture uses the existing account-scoped encrypted store and v9 journal:
 PHOTO_ADD depends on BOULDER_CREATE and references its local place identity.
@@ -30,11 +34,15 @@ Mixed units retain their constituents and use stripes. Source inspection uses
 the same indexed pixels and states the original scale and mapped lithology;
 zooming does not improve geological accuracy.
 
-Live packets and worker jobs have size, vertex, dictionary, concurrency and
-queue bounds. A failed fine provider is an error, rather than evidence of absent
-coverage. Neighbouring detail tiles share zoom-11 source windows; only one
-three-scale window opens at a time, and each output tile retains its own coverage
-and unit index. Workers reuse the unit index when filters change. Existing v7 saved
+Production reads tiles, right-click context and outlines from a retained,
+versioned SQLite dataset. An off-host build acquires the complete official
+inventories at all three scales, retains the original pages and their checksums,
+proves a sparse polygon cover and compiles every tile at zooms 8–15. A missing
+required tile blocks publication. Uncovered cells return an empty index.
+No public LNEG query runs during these browsing reads. The catalog's dataset
+revision pins tile and context requests; changing filters reuses the unit index.
+Packets, worker jobs and caches have size, vertex, dictionary, concurrency and
+queue bounds. Existing v7 saved
 areas provide the full frozen polygons and labels locally; shading is clipped
 to the saved extent. No map-pack, workspace or journal version changes are needed.
 Older packs without retained LNEG polygons cannot supply this overlay.
@@ -68,14 +76,13 @@ after a network-disabled cold reload. The conflict journey accepts
 `--geotagged-photo true` with the labeled GPS fixture to verify photo import,
 restart and protected-original replay with no saved areas.
 
-Release Platform's catalogue permission first. Build Rockdev off host from the
-reviewed commit, retain every unchanged native/service image by digest, and use
-the coordinated signed release procedure. The API and web source identity must
-match: initially pair the API with `web-qualification`, which keeps the existing
-field UI flag false. Photo proposals and rock shading share that flag. Qualify
-the enabled `web` target through the candidate static proxy against real public
-APIs, then replace the qualification image with that exact tested digest. Keep scanning pauses and
-existing evidence intact. This feature adds no database migration.
+The existing Platform permissions and public read contracts are preserved.
+Build Rockdev off host from the reviewed commit, retain unchanged native/service
+images by digest, and use the coordinated signed release procedure. Migration
+231 adds append-only geology releases and activations in `rockdev`. Install and
+verify the complete data image through the one-time owner boundary before
+activating the application images. Keep scanning pauses and existing evidence
+intact. See [the geology data release procedure](../../ops/production/geology-data-release.md).
 
 Persistent Drawpile sessions count towards its server capacity even after a
 place is archived. The signed agent sets a bounded minimum of 128 sessions on

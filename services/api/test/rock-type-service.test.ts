@@ -39,4 +39,18 @@ describe('rock-type tile source',()=>{
     await Promise.all([service.tile({z:14,x:8192,y:8192}),service.tile({z:14,x:8200,y:8192})]);
     expect(forBounds).toHaveBeenCalledTimes(6);expect(maximum).toBe(3);
   });
+  it('releases dense source geometry while panning and reloads an evicted window correctly',async()=>{
+    // Full upstream polygons can be much larger than the visible tile. Six
+    // windows remain below the old 128-entry limit but exceed the heap budget.
+    const dense:CoverageFeature={...feature,bounds:[100,0,101,1],geometry:{type:'Polygon',
+      coordinates:[Array.from({length:32000},(_,i)=>[100+i/32000,0])]}};
+    const forBounds=vi.fn(async(_bounds:unknown,scale:number)=>({observedAt:'2026-09-29T00:00:00Z',features:scale===1000000?[dense]:[]}));
+    const service=new RockTypeService({forBounds});
+    for(let window=0;window<6;window++)await service.tile({z:14,x:8192+window*8,y:8192});
+    expect(forBounds).toHaveBeenCalledTimes(18);
+    // A new detail tile in the first window must not reuse its retained polygon.
+    expect((await service.tile({z:14,x:8193,y:8192})).dictionary).toEqual([]);
+    expect(forBounds).toHaveBeenCalledTimes(21);
+    await service.tile({z:14,x:8194,y:8192});expect(forBounds).toHaveBeenCalledTimes(21);
+  });
 });

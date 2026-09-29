@@ -1,0 +1,38 @@
+# One-time, signed-image data installation. Use with the captured runtime Compose.
+services:
+  geology-data-install:
+    image: ${ROCKDEV_GEOLOGY_DATA_IMAGE:?set the verified geology bundle image digest}
+    pull_policy: never
+    profiles: [operator]
+    user: "0:0"
+    command:
+      - /opt/rockdev-geology
+      - ${ROCKDEV_GEOLOGY_MANIFEST_SHA256:?set the reviewed manifest file SHA-256}
+      - --activate
+    environment:
+      ROCKDEV_DEPLOYMENT_MODE: production
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      NODE_OPTIONS: --max-old-space-size=256
+    secrets:
+      - source: owner_database_url
+        target: database-url
+        uid: "0"
+        gid: "0"
+        mode: 0600
+    volumes:
+      - type: volume
+        source: detector-data
+        target: /var/lib/rockdev-detector
+        volume: { nocopy: true }
+    networks: [backend]
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 1g
+    pids_limit: 64
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"

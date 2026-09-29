@@ -6,6 +6,7 @@ import type { DatabasePool } from "../database.js";
 import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
 import { discoveryFail } from "./discovery-support.js";
 import {LnegLocationService} from './lneg-location-service.js';
+import {PublishedGeologyService} from './published-geology-service.js';
 
 const definitions = [
   {id:"discovery-imagery",title:"Discovery source imagery",kind:"IMAGERY",modality:"VISUAL"},
@@ -33,9 +34,10 @@ export class MapLayerService {
   private readonly tiles=new Map<string,Buffer>();
   private readonly pending=new Map<string,Promise<Buffer>>();
   readonly lneg:LnegLocationService;
+  readonly geology:PublishedGeologyService;
   private active=0;
   private readonly waiting:(()=>void)[]=[];
-  constructor(private readonly pool:Pick<DatabasePool,"query">) {this.lneg=new LnegLocationService(pool);}
+  constructor(private readonly pool:Pick<DatabasePool,"query">) {this.geology=new PublishedGeologyService(pool);this.lneg=new LnegLocationService(pool,this.geology);}
 
   private definition(id:string) {
     const value=definitions.find(d=>d.id===id);
@@ -83,11 +85,12 @@ export class MapLayerService {
         cells:rows.slice(0,500).map(row=>({sourceSha256:row.source_sha256,footprint:row.receipt.footprint})),
         footprint:polygons.length?{type:"MultiPolygon",coordinates:polygons}:null,offlineAllowed:true,delivery:'IMMUTABLE'};
     });
+    const geology=await this.geology.current();
     return MapLayerCatalogSchema.parse({schemaVersion:1,contract:"topomare.rockdev.map-layers.v1",revision,generatedAt:new Date().toISOString(),layers:[...layers,await this.lneg.layer(),{
-      id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,revision:'1',availability:'READY',minimumZoom:8,maximumZoom:15,
-      tiles:'rocktypes://live/{z}/{x}/{y}',legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'LIVE',
+      id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,revision:geology?.revision??'0',availability:geology?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,
+      tiles:`rocktypes://live/{z}/{x}/{y}?revision=${geology?.revision??'0'}`,legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG mapped lithology',url:'https://ogcapi.lneg.pt/collections',attribution:'© LNEG · CC BY 4.0',
-        note:'Mapped units at 1:50,000, 1:200,000 or 1:1,000,000 where available. Mixed units retain all named constituents. Zoom does not increase source accuracy.'},
+        note:'Retained mapped units at 1:50,000, 1:200,000 or 1:1,000,000 where available. Mixed units retain all named constituents. Zoom does not increase source accuracy.'},
     }]});
   }
   private async checkRevision(revision:string) {

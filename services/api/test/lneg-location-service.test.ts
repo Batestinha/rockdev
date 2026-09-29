@@ -98,15 +98,16 @@ it('returns every matching fine map at a seam and never adds a coarser map',asyn
       name:'Fine unit',lithology:'granite',age:null},geometry:polygon(0,1),bounds:[0,0,1,1]}]});
   const query=vi.fn(async(sql:string)=>({rows:sql.includes('lneg_raster_control')?[{id:'22f42ff8-2c13-4d29-ad19-142d86e33f10',revision:'12'}]:[
     row('west',50000,polygon(0,.5)),row('east',50000,polygon(.5,1)),row('coarse',200000,polygon(0,1))]}));
-  const result=await new LnegLocationService({query} as never).context({coordinates:[[.5,.5]]});
+  const result=await new LnegLocationService({query} as never,{forPoint:lnegCoverage.forPoint.bind(lnegCoverage),outline:lnegCoverage.outline.bind(lnegCoverage)}).context({coordinates:[[.5,.5]]});
   expect(result.samples[0]).toMatchObject({selectedScale:50000,units:[{name:'Fine unit'}],
     maps:[{id:'west'},{id:'east'}]});
   expect(result.observedAt).toBe('2026-09-24T12:00:00Z');
 });
 
-it('surfaces an OGC error without inferring absent finer coverage',async()=>{
-  vi.spyOn(lnegCoverage,'forPoint').mockRejectedValue(Error('LNEG OGC API returned 503'));
+it('surfaces a missing retained dataset without inferring absent finer coverage',async()=>{
+  const provider=vi.spyOn(lnegCoverage,'forPoint');
   const query=vi.fn(async()=>({rows:[]}));
   await expect(new LnegLocationService({query} as never).context({coordinates:[[.5,.5]]}))
-    .rejects.toThrow(/503/);
+    .rejects.toThrow(/complete geology data release/);
+  expect(provider).not.toHaveBeenCalled();
 });

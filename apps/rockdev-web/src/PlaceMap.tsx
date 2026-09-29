@@ -1103,8 +1103,12 @@ export function PlaceMap({
   },[rasterLayers,rasterStates,online,mapRevision,imageryRefresh]);
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;
     onRasterError?.(undefined);
+    const failed=new Set<string>();
     const error=(event:{sourceId?:string})=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
-      if(layer&&rasterStates.some(s=>s.id===layer.id&&s.visible))onRasterError?.(`${layer.title} could not load some map tiles. Check the connection or toggle the layer to retry.`);};
+      if(layer&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
+        failed.add(layer.title);
+        onRasterError?.(`${[...failed].join(', ')} could not load some map tiles. Check the connection or toggle the layer to retry.`);
+      }};
     instance.on('error',error);return()=>{instance.off('error',error);};
   },[rasterLayers,rasterStates,mapRevision,onRasterError]);
   useEffect(() => {

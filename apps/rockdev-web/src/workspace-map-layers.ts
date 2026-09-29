@@ -1,4 +1,4 @@
-import type {MapLayerDescriptor, RockdevCurrentMapCatalog, RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import type {MapLayerDescriptor, MapLayerState, RockdevCurrentMapCatalog, RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {mapLibreRasterSource} from './map-catalog-api.js';
 
 // These are the display layers. Analysis products remain available to the
@@ -36,3 +36,12 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
 }
 export const defaultRasterState=(layer:MapLayerDescriptor)=>({id:layer.id,
   visible:layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});
+
+/** Keep the two geology choices together when importing the previous UI order. */
+export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerState[] {
+  const rock=states.find(state=>state.id==='lneg-rock-types');
+  if(!rock||!states.some(state=>state.id==='lneg-geological-sheets'))return [...states];
+  const next=states.filter(state=>state.id!==rock.id);
+  next.splice(next.findIndex(state=>state.id==='lneg-geological-sheets')+1,0,rock);
+  return next;
+}

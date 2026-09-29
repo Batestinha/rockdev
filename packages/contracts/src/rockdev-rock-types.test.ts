@@ -6,6 +6,14 @@ function feature(id:string,name:string,scale:50000|200000|1000000=1000000,west=-
   return {unit:{collectionId:`lneg-${scale}`,featureId:id,scale,name,lithology:name,age:null},geometry:{type:'Polygon',coordinates:[[[west,-1.5],[east,-1.5],[east,.1],[west,.1],[west,-1.5]]]}};
 }
 describe('rock type filtering and raster pixels',()=>{
+  it('does not spend the tile dictionary on thousands of invisible subpixel units',()=>{
+    const tiny=Array.from({length:4500},(_,i)=>feature(String(i),'limestone',50000,.000001,.000002));
+    for(const item of tiny)if(item.geometry.type==='Polygon')item.geometry.coordinates=[[[.000001,-.000001],[.000002,-.000001],[.000002,-.000002],[.000001,-.000002],[.000001,-.000001]]];
+    const result=buildRockTypeIndex(8,128,128,tiny);
+    expect(result.dictionary).toEqual([]);expect(result.indices.every(value=>value===0)).toBe(true);
+    const replaced=buildRockTypeIndex(8,128,128,[feature('coarse','granite'),feature('fine','limestone',50000)]);
+    expect(replaced.dictionary).toHaveLength(1);expect(replaced.dictionary[0]!.typeIds).toEqual(['limestone']);
+  });
   it('covers every existing rock exactly once and keeps andesite volcanic / quartzite metamorphic',()=>{
     const leafIds=ROCK_TYPE_LEAVES.map(r=>r.id);expect(new Set(leafIds).size).toBe(leafIds.length);
     expect(leafIds.filter(id=>!id.startsWith('unspecified_')&&id!=='unclassified').sort()).toEqual(ROCKDEV_LITHOLOGY_REFERENCE.map(r=>r.id).sort());

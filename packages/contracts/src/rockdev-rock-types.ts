@@ -86,6 +86,11 @@ export const RockTypeTileV1Schema=z.object({schemaVersion:z.literal(1),contract:
   .refine(p=>p.x<2**p.z&&p.y<2**p.z,'Tile coordinates exceed the zoom');
 export type RockTypeTileV1=z.infer<typeof RockTypeTileV1Schema>;
 export interface RockTypeFeature {unit:LnegUnit;geometry:RockdevGeoJsonArea}
+// Source geometry belongs to an immutable release. Weak keys let discarded
+// windows release these derived values along with their original coordinates.
+const geometryBounds=new WeakMap<RockdevGeoJsonArea,{west:number;east:number;south:number;north:number;vertices:number}>();
+const polygonBounds=new WeakMap<object,{west:number;east:number;south:number;north:number}>();
+const projectedLatitudes=new WeakMap<object,Float64Array>();
 
 /** Shared online/offline scan conversion. Resolve source precedence before coloring. */
 export function buildRockTypeIndex(z:number,x:number,y:number,input:readonly RockTypeFeature[]){
@@ -99,35 +104,57 @@ export function buildRockTypeIndex(z:number,x:number,y:number,input:readonly Roc
   let vertexBudget=0,intersectionBudget=0;
   const features=input.filter(f=>{
     if(seen.has(identity(f.unit)))return false;seen.add(identity(f.unit));
-    const polygons=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
-    let w=Infinity,s=Infinity,e=-Infinity,no=-Infinity;
-    for(const polygon of polygons)for(const ring of polygon)for(const p of ring){
-      if(++vertexBudget>4_000_000)throw Error('Geology vertex budget exceeded');
-      w=Math.min(w,p[0]!);e=Math.max(e,p[0]!);s=Math.min(s,p[1]!);no=Math.max(no,p[1]!);
+    let bounds=geometryBounds.get(f.geometry);
+    if(!bounds){
+      const polygons=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
+      bounds={west:Infinity,south:Infinity,east:-Infinity,north:-Infinity,vertices:0};
+      for(const polygon of polygons){
+        const part={west:Infinity,south:Infinity,east:-Infinity,north:-Infinity};
+        for(const ring of polygon)for(const p of ring){
+          if(++bounds.vertices>4_000_000)throw Error('Geology vertex budget exceeded');
+          part.west=Math.min(part.west,p[0]!);part.east=Math.max(part.east,p[0]!);
+          part.south=Math.min(part.south,p[1]!);part.north=Math.max(part.north,p[1]!);
+        }
+        polygonBounds.set(polygon,part);
+        bounds.west=Math.min(bounds.west,part.west);bounds.east=Math.max(bounds.east,part.east);
+        bounds.south=Math.min(bounds.south,part.south);bounds.north=Math.max(bounds.north,part.north);
+      }
+      geometryBounds.set(f.geometry,bounds);
     }
-    return w<=east&&e>=west&&s<=north&&no>=south;
+    vertexBudget+=bounds.vertices;if(vertexBudget>4_000_000)throw Error('Geology vertex budget exceeded');
+    return bounds.west<=east&&bounds.east>=west&&bounds.south<=north&&bounds.north>=south;
   }).sort((a,b)=>b.unit.scale-a.unit.scale||identity(a.unit).localeCompare(identity(b.unit)));
   const entry=(units:LnegUnit[])=>{
     const key=units.map(identity).sort().join('|'),hit=combinations.get(key);if(hit)return hit;
-    if(dictionary.length>=4096||units.length>16)throw Error('Geology unit dictionary budget exceeded');
+    if(dictionary.length>=65535||units.length>16)throw Error('Geology unit dictionary budget exceeded');
     const typeIds=[...new Set(units.flatMap(classifyRockTypeUnit))];
     dictionary.push({units,typeIds,mixed:typeIds.length>1||units.length>1});
     const index=dictionary.length;combinations.set(key,index);return index;
   };
   for(const feature of features){
-    const index=entry([feature.unit]),polygons=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;
+    let index:number|undefined;
+    const polygons=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;
     // An intersecting unit combination is the same across all its pixels.
-    const replacements=new Map<number,number>([[0,index],[index,index]]);
+    const replacements=new Map<number,number>();
     for(const polygon of polygons){
+      const part=polygonBounds.get(polygon)!;
+      if(part.west>east||part.east<west||part.south>north||part.north<south)continue;
       const rows:number[][]=Array.from({length:256},()=>[]);
-      for(const ring of polygon)for(let i=1;i<ring.length;i++){
+      for(const ring of polygon){
+        let projected=projectedLatitudes.get(ring);
+        if(!projected){
+          projected=Float64Array.from(ring,point=>(1-Math.asinh(Math.tan(Math.max(-85.05112878,Math.min(85.05112878,point[1]!))*Math.PI/180))/Math.PI)/2);
+          projectedLatitudes.set(ring,projected);
+        }
+        for(let i=1;i<ring.length;i++){
         const a=ring[i-1]!,b=ring[i]!;
-        const py=(lat:number)=>(1-Math.asinh(Math.tan(Math.max(-85.05112878,Math.min(85.05112878,lat))*Math.PI/180))/Math.PI)/2*n*256-y*256;
-        const ay=py(a[1]!),by=py(b[1]!),ax=(a[0]!-west)/(east-west)*256,bx=(b[0]!-west)/(east-west)*256;
+        const ay=projected[i-1]!*n*256-y*256,by=projected[i]!*n*256-y*256,
+          ax=(a[0]!-west)/(east-west)*256,bx=(b[0]!-west)/(east-west)*256;
         const start=Math.max(0,Math.ceil(Math.min(ay,by)-.5)),end=Math.min(256,Math.ceil(Math.max(ay,by)-.5));
         for(let row=start;row<end;row++){
           if(++intersectionBudget>2_000_000)throw Error('Geology scan conversion budget exceeded');
           rows[row]!.push(ax+(row+.5-ay)/(by-ay)*(bx-ax));
+        }
         }
       }
       for(let row=0;row<256;row++){
@@ -137,7 +164,7 @@ export function buildRockTypeIndex(z:number,x:number,y:number,input:readonly Roc
           let replacement=replacements.get(prior);
           if(replacement===undefined){
             replacement=previous?.units.some(unit=>identity(unit)===identity(feature.unit))?prior:
-              previous?.units[0]?.scale===feature.unit.scale?entry([...previous.units,feature.unit]):index;
+              previous?.units[0]?.scale===feature.unit.scale?entry([...previous.units,feature.unit]):(index??=entry([feature.unit]));
             replacements.set(prior,replacement);
           }
           indices[offset]=replacement;
@@ -145,7 +172,20 @@ export function buildRockTypeIndex(z:number,x:number,y:number,input:readonly Roc
       }
     }
   }
-  return {indices,dictionary};
+  // Coarser units replaced by finer coverage and subpixel polygons do not need
+  // dictionary entries in the published tile. Compact only after precedence is
+  // resolved; filtering must never expose a coarser unit underneath a fine one.
+  const used:RockTypeUnitGroup[]=[],remap=new Map<number,number>();
+  for(let i=0;i<indices.length;i++){
+    const prior=indices[i]!;if(!prior)continue;
+    let next=remap.get(prior);
+    if(next===undefined){
+      if(used.length>=4096)throw Error('Geology visible unit dictionary budget exceeded');
+      used.push(dictionary[prior-1]!);next=used.length;remap.set(prior,next);
+    }
+    indices[i]=next;
+  }
+  return {indices,dictionary:used};
 }
 export function rockTypeIndexPixels(indices:Uint16Array){
   if(indices.length!==65536)throw Error('Geology index must be 256 by 256');

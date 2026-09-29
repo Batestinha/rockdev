@@ -1,0 +1,12 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKDEV_OPERATOR_IMAGE
+FROM ${ROCKDEV_OPERATOR_IMAGE}
+USER 0:0
+ARG GEOLOGY_RELEASE_ID
+ARG GEOLOGY_MANIFEST_SHA256
+LABEL org.opencontainers.image.title="Rockdev immutable geology data" \
+      de.topomare.geology.release-id=${GEOLOGY_RELEASE_ID} \
+      de.topomare.geology.manifest-file-sha256=${GEOLOGY_MANIFEST_SHA256}
+COPY --from=geology-data --chown=62004:62004 /release.json /opt/rockdev-geology/release.json
+COPY --from=geology-data --chown=62004:62004 /artifacts/ /opt/rockdev-geology/artifacts/
+ENTRYPOINT ["node", "--import", "tsx", "scripts/install-geology-data-release.ts"]

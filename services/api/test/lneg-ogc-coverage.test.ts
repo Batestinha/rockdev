@@ -9,6 +9,17 @@ const feature=(id:number,geometry:ReturnType<typeof polygon>)=>({type:'Feature',
 const page=(features:unknown[],links:unknown[]=[])=>(JSON.stringify({type:'FeatureCollection',features,
   numberReturned:features.length,timeStamp:'2026-09-24T12:00:00Z',links}));
 describe('LNEG OGC coverage',()=>{
+  it('serves oversized geometry without keeping a settled promise in the cache',async()=>{
+    const ring=Array.from({length:19000},(_,i)=>[i/19000,0]);ring.push([0,0]);
+    const dense={type:'Polygon' as const,coordinates:[ring]};
+    const request=vi.fn(async()=>new Response(page(Array.from({length:7},(_,i)=>feature(i,dense)))));
+    const client=new LnegOgcCoverage(request as typeof fetch),bounds={west:0,south:0,east:1,north:1};
+    const [first,duplicate]=await Promise.all([client.forBounds(bounds,50000),client.forBounds(bounds,50000)]);
+    expect(first).toBe(duplicate);expect(first.features[0]?.geometry.coordinates[0]).toHaveLength(19001);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect((await client.forBounds(bounds,50000)).features).toHaveLength(7);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
   it('selects 50k, then 200k, then 1M by polygon at the point',async()=>{
     const request=vi.fn(async(input:URL)=>new Response(input.pathname.includes('50k-')?page([feature(50,polygon(0,0,1,1))]):
       input.pathname.includes('200k-')?page([feature(200,polygon(0,0,2,2))]):page([feature(1000,polygon(0,0,3,3))])));
