@@ -51,7 +51,7 @@ describe("authoritative Drawpile editor activity", () => {
     const reports: unknown[] = [];
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const value = String(url);
-      if (value.endsWith("/api/sessions/?v=2")) return Response.json({ sessions: [{ id: "01j5a7b8c9d0e1f2g3h4jkmnpq" }] });
+      if (value.endsWith("/api/sessions/?v=2")) return Response.json({ sessions: [{ id: "01j5a7b8c9d0e1f2g3h4jkmnpq", userCount: connected ? 1 : 0 }] });
       if (value.includes("/api/sessions/")) {
         if (failDetail) return new Response("failed", { status: 503 });
         return Response.json({ users: connected ? [{ online: true, state: "session", topomareEditor: binding }] : [] });
@@ -76,7 +76,10 @@ describe("authoritative Drawpile editor activity", () => {
     connected = false;
     await reporter.tick();
     expect(reports[2]).toEqual([]);
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes("/api/sessions/01j5"))).toHaveLength(3);
     failDetail = true;
+    await reporter.tick();
+    connected = true;
     await expect(reporter.tick()).rejects.toThrow(/snapshot/u);
     expect(reports).toHaveLength(3);
   });

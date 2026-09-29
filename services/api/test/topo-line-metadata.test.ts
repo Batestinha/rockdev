@@ -34,7 +34,8 @@ describe("editable problem metadata", () => {
     expect(update.sql).not.toMatch(/\blabel\s*=/u);
     const reconcile = writes.find(write => write.sql.includes("INSERT INTO rockdev.outbox"))!;
     expect(reconcile.sql).toContain("drawing.revision.reconcile");
-    expect(reconcile.params).toEqual([drawingId,actor,2]);
+    expect(reconcile.params).toEqual([drawingId,actor,2,lineId]);
+    expect(reconcile.sql).toContain("':metadata:'||$4::text||':'||$3::text");
     expect(writes.some(write => write.sql.includes("INSERT INTO rockdev.topo_line_metadata_mutations"))).toBe(true);
   });
   it("replaces edited problem characteristics in the metadata transaction", async () => {

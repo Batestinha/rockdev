@@ -1343,12 +1343,12 @@ export class RockdevPhotoService {
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object(
           'drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,'reason','METADATA_CHANGED',
-          'idempotencyKey','drawing-revision:'||$1::text||':metadata:'||$3::text)
+          'idempotencyKey','drawing-revision:'||$1::text||':metadata:'||$4::text||':'||$3::text)
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
           WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
             WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1::uuid
-              AND pending.delivered_at IS NULL)`,[document.id,actorUserId,revision+1]);
+              AND pending.delivered_at IS NULL)`,[document.id,actorUserId,revision+1,lineId]);
       await client.query("COMMIT");
       return response;
     } catch (error) {

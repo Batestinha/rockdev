@@ -9,7 +9,10 @@ const Binding = z.object({
   drawingDocumentId: Uuid,
   problemId: Uuid,
 }).strict();
-const Sessions = z.object({ sessions: z.array(z.object({ id: z.string().min(1).max(255) }).passthrough()).max(1_000) }).passthrough();
+const Sessions = z.object({ sessions: z.array(z.object({
+  id: z.string().min(1).max(255),
+  userCount: z.number().int().nonnegative(),
+}).passthrough()).max(1_000) }).passthrough();
 const Session = z.object({ users: z.array(z.object({
   online: z.boolean().optional(),
   state: z.string().optional(),
@@ -122,7 +125,10 @@ export class EditorActivityReporter {
 
   private async snapshot(): Promise<Array<z.infer<typeof Binding>>> {
     const sessions = Sessions.parse(await this.adminJson("/api/sessions/?v=2"));
-    const details = await Promise.all(sessions.sessions.map((session) =>
+    // The Drawpile list includes persistent rooms with no connected users.
+    // Fetching full history and user details for every idle room on each tick
+    // grows linearly with saved photos and contends with live drawing traffic.
+    const details = await Promise.all(sessions.sessions.filter((session) => session.userCount > 0).map((session) =>
       this.adminJson(`/api/sessions/${encodeURIComponent(session.id)}/`).then((value) => Session.parse(value))));
     const bindings = details.flatMap((detail) => detail.users
       .filter((user) => user.online !== false && user.state !== "graceful_disconnect" && user.state !== "quiet_disconnect")

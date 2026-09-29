@@ -303,7 +303,7 @@ export class CollaborationService {
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'drawing.revision.reconcile',line.drawing_document_id,jsonb_build_object(
           'drawingDocumentId',line.drawing_document_id,'requestedBy',$2::uuid,'reason','METADATA_CHANGED',
-          'idempotencyKey','drawing-revision:'||line.drawing_document_id::text||':metadata:'||line.metadata_revision::text)
+          'idempotencyKey','drawing-revision:'||line.drawing_document_id::text||':metadata:'||line.id::text||':'||line.metadata_revision::text)
         FROM rockdev.topo_lines line WHERE line.id=$1
           AND NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
             WHERE lease.drawing_document_id=line.drawing_document_id AND lease.released_at IS NULL)

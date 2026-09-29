@@ -95,7 +95,7 @@ async function main(): Promise<void> {
     await server.listen({ host: config.httpsHost, port: config.httpsPort });
     if (activityReporter) {
       reportActivity();
-      activityTimer = setInterval(reportActivity, 1_000);
+      activityTimer = setInterval(reportActivity, 2_000);
       activityTimer.unref();
     }
     process.stdout.write("topomare-drawpile-command-agent listening\n");

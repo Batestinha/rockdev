@@ -528,7 +528,7 @@ export class RockdevTopoWorkflowService {
       if (revisionRequested) {
         await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload) VALUES(
           'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,
-            'reason','LAST_HUMAN_EDITOR_LEFT','idempotencyKey','drawing-revision:'||$1::text||':'||extract(epoch from clock_timestamp())::bigint::text))`,
+            'reason','LAST_HUMAN_EDITOR_LEFT','idempotencyKey','drawing-revision:'||$1::text||':editor-done:'||gen_random_uuid()::text))`,
         [lease.drawing_document_id, actorUserId]);
       }
       await client.query("COMMIT");
@@ -580,7 +580,7 @@ export class RockdevTopoWorkflowService {
         const queued = await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
           SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,
             'requestedBy',$2::uuid,'reason',CASE WHEN $3='WATCHDOG' THEN 'WATCHDOG_RELEASE' ELSE 'LAST_HUMAN_EDITOR_LEFT' END,
-            'idempotencyKey','drawing-revision:'||$1::text||':disconnect:'||extract(epoch from clock_timestamp())::bigint::text)
+            'idempotencyKey','drawing-revision:'||$1::text||':disconnect:'||gen_random_uuid()::text)
           WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases active
             WHERE active.drawing_document_id=$1::uuid AND active.released_at IS NULL)
             AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.topic='drawing.revision.reconcile'

@@ -396,7 +396,7 @@ export class DrawingRevisionWorker {
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,
           'requestedBy',$2::uuid,'reason','LIFECYCLE_CHANGED',
-          'idempotencyKey','drawing-revision:'||$1::text||':followup:'||$3::text)
+          'idempotencyKey','drawing-revision:'||$1::text||':followup:'||$3::text||':'||gen_random_uuid()::text)
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
           WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
