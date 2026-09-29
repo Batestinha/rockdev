@@ -19,6 +19,7 @@ import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
+import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {useMapLayers} from './useMapLayers.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {DgtAcquisitionPanel} from './DgtAcquisitionPanel.js';
@@ -1621,6 +1622,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </section>:null}
 
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label="Workspace context" hidden={!panelOpen}>
+          <MobilePanelResizeHandle/>
           <nav className="workspace-panel-launcher" aria-label="Side panel sections">
             <Button type={workspace==='discovery'?'primary':'default'} onClick={()=>{setOfflinePanelOpen(false);setWorkspace('discovery');}}>Discovery</Button>
             {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>{setOfflinePanelOpen(false);setWorkspace('administration');}}>Administration</Button>:null}

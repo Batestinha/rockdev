@@ -90,7 +90,8 @@ body {
 .characteristic-filter-entry label { display: grid; gap: 3px; }
 .unified-browse-tree-row { padding-block: 2px; border-bottom: 1px solid #edf1ee; }
 .workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel) { display: none; }
+.mobile-panel-resize-handle { display: none; }
+.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel):not(.mobile-panel-resize-handle) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }
 .workspace-panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; position: sticky; top: -12px; padding: 12px 0; background: #fff; z-index: 2; }
 .workspace-panel-heading h4 { margin: 0; }
@@ -593,8 +594,11 @@ body {
 @media (max-width: 800px) {
   .rockdev-map-workspace { display: flex; flex-direction: column; gap: 0; padding-bottom: 36dvh; }
   .rockdev-results { width: 100%; position: relative; top: 0; }
-  .rockdev-tool-rail { position: fixed; bottom: 0; left: 0; right: 0; max-height: 36dvh; min-height: 15dvh; padding: 16px; z-index: 20; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 20px #17382d26; }
-  .workspace-panel-heading { top: -16px; }
+  .rockdev-tool-rail { position: fixed; bottom: 0; left: 0; right: 0; height: var(--rockdev-mobile-panel-height, 36dvh); max-height: 90dvh; min-height: 18dvh; padding: 16px; z-index: 20; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 20px #17382d26; overscroll-behavior: contain; }
+  .mobile-panel-resize-handle { display: flex; align-items: center; justify-content: center; position: sticky; top: -16px; z-index: 3; height: 40px; min-height: 40px; margin: -16px -16px 8px; background: #fff; border-radius: 18px 18px 0 0; touch-action: none; cursor: ns-resize; }
+  .mobile-panel-resize-handle > span { width: 44px; height: 5px; border-radius: 99px; background: #97a9a0; }
+  .mobile-panel-resize-handle:focus-visible { outline: 2px solid #1677ff; outline-offset: -2px; }
+  .workspace-panel-heading { top: 40px; }
   .rockdev-command-bar .ant-card-body { gap: 6px; }
   .rockdev-command-context { display: none; }
   .site-map { height: 52dvh; min-height: 320px; }
@@ -747,7 +751,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .rockdev-map-workspace { padding-bottom: 0; }
   .rockdev-map-workspace .site-map { height: max(280px, calc(64dvh - var(--workspace-map-top, 180px) - 8px)); }
   .rockdev-map-workspace.panel-collapsed .site-map { height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); }
-  .rockdev-tool-rail { max-height: 36dvh; }
+  .rockdev-tool-rail { max-height: 90dvh; }
   .rockdev-map-legend { position: absolute; align-self: auto; margin-top: 0; height: auto; max-height: calc(100% - 45px); }
   .rockdev-map-workspace:not(.panel-collapsed) .rockdev-map-legend {
     max-height: min(calc(100% - 45px), max(64px, calc(64dvh - var(--workspace-map-top, 180px) - 20px)));
