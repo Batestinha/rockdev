@@ -1414,7 +1414,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <CharacteristicFilterControl value={characteristicFilters} onChange={setCharacteristicFilters}/>
         <Space wrap size="small" className="rockdev-command-actions">
           {canCreate ? (
-            <Dropdown trigger={['click']} menu={{items:[{key:'coordinates',label:'From coordinates'},
+            offlineFieldEnabled?<Dropdown trigger={['click']} menu={{items:[{key:'coordinates',label:'From coordinates'},
               {key:'photo',label:'From geotagged photo',disabled:photoImportBusy||!creatableKinds.includes('BOULDER')||
                 !(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}],
               onClick:({key})=>{if(key==='coordinates'){setMainView('map');openCreate();}else photoProposalInput.current?.click();}}}>
@@ -1425,7 +1425,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             >
               Propose <span className="proposal-chevron" aria-hidden="true"/>
             </Button>
-            </Dropdown>
+            </Dropdown>:<Button size="small" type="primary" icon={<MapPinPlus size={17}/>} onClick={()=>{setMainView('map');openCreate();}}>Propose</Button>
           ) : null}
         </Space>
         <input ref={photoProposalInput} className="photo-file-input" type="file" accept="image/jpeg,image/png,image/webp"

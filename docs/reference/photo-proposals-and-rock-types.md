@@ -60,6 +60,9 @@ Browser qualification does not substitute for public-stack role journeys.
 
 Release Platform's catalogue permission first. Build Rockdev off host from the
 reviewed commit, retain every unchanged native/service image by digest, and use
-the coordinated signed release procedure. Qualify candidate static assets
-against real public APIs before enabling the new UI. Keep scanning pauses and
+the coordinated signed release procedure. The API and web source identity must
+match: initially pair the API with `web-qualification`, which keeps the existing
+field UI flag false. Photo proposals and rock shading share that flag. Qualify
+the enabled `web` target through the candidate static proxy against real public
+APIs, then replace the qualification image with that exact tested digest. Keep scanning pauses and
 existing evidence intact. This feature adds no database migration.

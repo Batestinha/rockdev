@@ -9,6 +9,7 @@ import {offlineRockTypeRegion,offlineRockTypeGeneration} from './offline-geology
 import {inspectRockTypes} from './rock-type-protocol.js';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
 const storageKey='rockdev-map-layers-v1';
+const fieldToolsEnabled=import.meta.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true';
 function savedLayers():MapLayerState[]{try{return MapLayerStateSchema.array().max(16).parse(JSON.parse(localStorage.getItem(storageKey)??'[]')).filter(s=>WORKSPACE_RASTER_IDS.has(s.id));}catch{return [];}}
 export async function inspectMapLayer(id:string,revision:string,coordinates:[number,number][],sourceSha256?:string,signal?:AbortSignal) {
   const q=sourceSha256?'?sourceSha256='+sourceSha256:'';
@@ -22,8 +23,8 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   const [frozenRevision,setFrozenRevision]=useState(0);
   const rockTypes=useRockTypeSelection(),selectionKey=encodeRockTypeSelection(rockTypes.selection);
   const layers=useMemo(()=>{
-    const next=workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256),region=online?undefined:offlineRockTypeRegion();
-    if(!online&&!next.some(layer=>layer.id==='lneg-rock-types'))next.unshift({id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,
+    const next=workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256).filter(layer=>fieldToolsEnabled||layer.id!=='lneg-rock-types'),region=online?undefined:offlineRockTypeRegion();
+    if(fieldToolsEnabled&&!online&&!next.some(layer=>layer.id==='lneg-rock-types'))next.unshift({id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,
       revision:'1',availability:region?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,tiles:'',legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG mapped lithology',attribution:'© LNEG · CC BY 4.0',url:'https://ogcapi.lneg.pt/collections',note:region?'Frozen mapped units in this saved area. Zoom does not increase source accuracy.':'Open a v7 saved area to filter its frozen rock types.'}});
     return next.map(layer=>layer.id==='lneg-rock-types'?{...layer,availability:online||region?'READY' as const:'UNAVAILABLE' as const,
