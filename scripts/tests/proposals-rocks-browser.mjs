@@ -197,6 +197,10 @@ try{
       assert.equal(tileRequests.length,apiCount,'filter changes must reuse the unit index');
       assert.deepEqual(await camera(),before,'tree changes must preserve frame and camera');
       const panel=await page.locator('.rockdev-map-legend').boundingBox();assert.ok(panel.width<=238);
+      if(name.startsWith('mobile')){
+        const sheet=await page.getByRole('complementary',{name:'Workspace context',exact:true}).boundingBox();
+        assert.ok(panel.y+panel.height<=sheet.y,'Map layers must stay above the open mobile panel');
+      }
       await tree.getByLabel('Search rock types',{exact:true}).fill('calcário');
       await tree.getByRole('checkbox',{name:'Limestone',exact:true}).uncheck();
       await tree.getByLabel('Search rock types',{exact:true}).fill('');
@@ -252,6 +256,7 @@ try{
       process.stdout.write(JSON.stringify(report.at(-1))+'\n');
     }catch(error){
       for(const context of browser.contexts())for(const page of context.pages()){
+        if(evidence)await page.screenshot({path:path.join(evidence,name.replaceAll(' ','-')+'-failure.png'),fullPage:true}).catch(()=>undefined);
         process.stderr.write(JSON.stringify({browser:name,body:(await page.locator('body').innerText()).slice(-6000),
           fixture:await page.evaluate(async()=>({errors:window.proposalFixture?.errors,ready:window.proposalAssetsCached,worker:!!navigator.serviceWorker.controller,
             registrations:(await navigator.serviceWorker.getRegistrations()).map(r=>({scope:r.scope,installing:r.installing?.state,active:r.active?.state,waiting:r.waiting?.state}))}))})+'\n');

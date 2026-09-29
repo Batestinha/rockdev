@@ -87,6 +87,16 @@ try{
     return {mappedUnits:packet.dictionary.length,originalScales:[...new Set(packet.dictionary.flatMap(group=>group.units.map(unit=>unit.scale)))],
       visibleRasterPixels:true,bilingualSearch:true,triStateParent:true,mapFrameAndCameraStable:true};
   });
+  await step('inspect-original-mapped-unit',async()=>{
+    await page.getByRole('button',{name:'Inspect layer',exact:true}).click();
+    await page.locator('.rockdev-map-legend > summary').click();
+    const canvas=page.locator('.maplibregl-canvas').first(),box=await canvas.boundingBox();
+    await canvas.click({position:{x:box.width/2,y:box.height/2}});
+    await page.locator('.rockdev-map-legend > summary').click();
+    const inspection=page.getByLabel('Layer inspection',{exact:true});await inspection.waitFor({timeout:90000});
+    assert.match(await inspection.innerText(),/1:[\d,.]+/u);
+    return {mappedNameAndOriginalScaleVisible:true};
+  });
   if(options.role==='viewer')await step('viewer-remains-read-only',async()=>{
     const propose=page.getByRole('button',{name:'Propose',exact:true});
     assert.ok(await propose.count()===0||await propose.isDisabled());return {writeControlsUnavailable:true};
