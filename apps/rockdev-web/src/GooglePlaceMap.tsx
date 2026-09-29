@@ -1,6 +1,7 @@
 import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
+import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
@@ -70,6 +71,12 @@ export function GooglePlaceMap(props: Props) {
   const sceneIsSteady=useRef(false);
   const pendingGroundTarget=useRef<MapCamera|undefined>(undefined);
   const cameraFrame=useRef<number|undefined>(undefined);
+  const touchContext=useMobileMapContextMenu((x,y)=>{
+    const instance=map.current,rect=container.current?.getBoundingClientRect();
+    if(!instance||!rect||!latest.current.onMapContextMenu)return;
+    latest.current.onMapContextMenu({coordinate:googleGroundCoordinate(camera.current,instance.range,instance.tilt,
+      rect.width,rect.height,x-rect.left,y-rect.top),x,y});
+  },target=>!!mapHost.current?.contains(target));
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
@@ -133,6 +140,7 @@ export function GooglePlaceMap(props: Props) {
 
   function openContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     event.preventDefault();
+    if(touchContext.suppressNative())return;
     if (!props.onMapContextMenu || !map.current || !container.current ||
         (event.target as Element).closest(".google-map-navigation")) return;
     const rect = container.current.getBoundingClientRect();
@@ -508,6 +516,8 @@ export function GooglePlaceMap(props: Props) {
     candidateClusterIndex,candidatesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"
+    onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
+    onPointerUp={touchContext.onPointerUp} onPointerCancel={touchContext.onPointerCancel}
     onContextMenu={openContextMenu}>
     <div ref={mapHost} className="google-map-host"/>
     <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label="Map navigation">

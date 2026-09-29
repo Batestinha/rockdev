@@ -25,6 +25,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
+import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { type ContainerPlace } from "./place-map-hierarchy.js";
 import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
@@ -778,6 +779,14 @@ export function PlaceMap({
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
   const styleIdentity = `${siteMapStyleIdentity(mapCatalog?.catalogVersion)}:${portablePackRevision??"online"}:${portablePackRevision&&!online?"portable":"connected"}`;
+  const touchContext=useMobileMapContextMenu((x,y)=>{
+    const instance=map.current;
+    if(!instance||selectingScanCellsRef.current||terrainToolRef.current!=="NONE"||
+      coordinatePickingRef.current||markerPlacementRef.current)return;
+    const rect=instance.getCanvas().getBoundingClientRect();
+    const coordinate=instance.unproject([x-rect.left,y-rect.top]);
+    contextMenuRef.current?.({coordinate:[coordinate.lng,coordinate.lat],x,y});
+  },target=>target===map.current?.getCanvas());
 
   onSelectRef.current = onSelect;
   onNodeSelectRef.current=onNodeSelect;
@@ -1004,6 +1013,7 @@ export function PlaceMap({
     });
     instance.on("contextmenu", (event) => {
       event.preventDefault();
+      if(touchContext.suppressNative())return;
       if (!selectingScanCellsRef.current && terrainToolRef.current === "NONE") {
         const rect=instance.getCanvas().getBoundingClientRect();
         contextMenuRef.current?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:rect.left+event.point.x,y:rect.top+event.point.y});
@@ -1348,6 +1358,8 @@ export function PlaceMap({
 
   return (
     <div className="site-map-surface"><div ref={container}
+      onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
+      onPointerUp={touchContext.onPointerUp} onPointerCancel={touchContext.onPointerCancel}
       className={siteMapContainerClassName(
         coordinatePicking || markerPlacementEnabled || terrainTool !== "NONE",
       )}
