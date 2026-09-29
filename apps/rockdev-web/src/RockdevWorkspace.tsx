@@ -366,10 +366,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
-  const [localTerrainEnabled,setLocalTerrainEnabled]=useState(false);
-  const [localHillshadeEnabled,setLocalHillshadeEnabled]=useState(false);
-  const [localSlopeEnabled,setLocalSlopeEnabled]=useState(false);
-  const [localContoursEnabled,setLocalContoursEnabled]=useState(false);
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
   const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
 
@@ -1341,14 +1337,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }} {...(googleUnavailableReason?{threeDUnavailableReason:googleUnavailableReason}:{})}
     threeDLoading={googleLoading} googleLabelsEnabled={googleLabelsEnabled} onGoogleLabelsChange={setGoogleLabelsEnabled}/>;
   const mapLegendRasters=<>
-    {effectiveViewMode==='DGT_2D'&&displayMapCatalog?<section aria-label="Local terrain layers">
-      {displayMapCatalog.sources.some(source=>source.role==='LIDAR_DEM')?<>
-        <div className="map-tool-toggle"><Typography.Text>Terrain relief</Typography.Text><Switch size="small" aria-label="Show local terrain relief" checked={localTerrainEnabled} onChange={setLocalTerrainEnabled}/></div>
-        <div className="map-tool-toggle"><Typography.Text>Hillshade</Typography.Text><Switch size="small" aria-label="Show local hillshade" checked={localHillshadeEnabled} onChange={setLocalHillshadeEnabled}/></div>
-      </>:null}
-      {displayMapCatalog.sources.some(source=>source.role==='LIDAR_SLOPE')?<div className="map-tool-toggle"><Typography.Text>Slope map</Typography.Text><Switch size="small" aria-label="Show local slope map" checked={localSlopeEnabled} onChange={setLocalSlopeEnabled}/></div>:null}
-      {displayMapCatalog.sources.some(source=>source.role==='LIDAR_CONTOURS')?<div className="map-tool-toggle"><Typography.Text>Contours</Typography.Text><Switch size="small" aria-label="Show local contours" checked={localContoursEnabled} onChange={setLocalContoursEnabled}/></div>:null}
-    </section>:null}
     {rasterSource?<Alert type="info" message="Candidate source is pinned" action={<Button size="small" onClick={()=>setRasterSource(undefined)}>Use current</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
       rockTypes={raster.rockTypes}
@@ -1548,12 +1536,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(exploreNode?{exploreNode}:{})}
                   {...(overlapChooserOpen&&selectedMapNode?{fanNode:selectedMapNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
-                  overlaySourceIds={[...(osm.layers.trails?osmTrails:[]),...(localSlopeEnabled?displayMapCatalog?.sources.filter(source=>source.role==='LIDAR_SLOPE').map(source=>source.sourceId)??[]:[]),
-                    ...(localContoursEnabled?displayMapCatalog?.sources.filter(source=>source.role==='LIDAR_CONTOURS').map(source=>source.sourceId)??[]:[])]}
+                  overlaySourceIds={osm.layers.trails?osmTrails:[]}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
-                  terrainEnabled={localTerrainEnabled}
+                  terrainEnabled={false}
                   namesEnabled={false} poisEnabled={osm.layers.pois}
-                  buildingsEnabled={false} hillshadeEnabled={localHillshadeEnabled}
+                  buildingsEnabled={false} hillshadeEnabled={false}
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
                   terrainTool={terrainTool}

@@ -91,7 +91,16 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       const detectorJob=(await owner.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND payload->'terrain'->'source'->>'sourceId'=$1 LIMIT 1",[source.sourceId])).rows[0].id;
       await owner.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[detectorJob,randomUUID()]);expect((await raw.evict()).objects.some(o=>o.sha256===fake)).toBe(false);
       await owner.query("UPDATE rockdev.discovery_jobs SET state='QUEUED',lease_id=NULL,lease_until=NULL WHERE id=$1",[detectorJob]);
-      const eviction=(await raw.evict()).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();expect((await raw.evict(true)).objects).toContainEqual(eviction);
+      expect((await raw.evict()).objects.some(o=>o.sha256===fake)).toBe(false);
+      expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(false);
+      // A queued or interrupted scan pins originals even under storage pressure.
+      // After the last issued analysis has acknowledged completion, release the
+      // raw DTM below the pressure threshold and retain its reacquisition identity.
+      await owner.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE kind='SCAN' AND state IN ('QUEUED','RUNNING') AND id<>$1",[detectorJob]);
+      await owner.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed)
+        VALUES($1,$2,$3,'{"status":"COMPLETED","artifacts":[]}',true)`,[randomUUID(),detectorJob,discoveryDigest(randomUUID())]);
+      await owner.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp(),lease_id=NULL,lease_until=NULL WHERE id=$1",[detectorJob]);
+      const eviction=(await raw.evict(true)).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();expect((await raw.evict(true)).objects).toContainEqual(eviction);
       await raw.missing(sourceManifestSha256,fake+'.tif');await raw.missing(sourceManifestSha256,fake+'.tif');
       expect((await api.query("SELECT id FROM rockdev.national_raw_events WHERE sha256=$1 AND event='REMOVED'",[fake])).rowCount).toBe(1);
       await raw.removed(eviction);await expect(raw.removed({...eviction,byteSize:101})).rejects.toMatchObject({code:'raw_event_conflict'});
@@ -99,9 +108,9 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");const reacquire=(await raw.claim())!;expect(reacquire.sha256).toBe(fake);expect(reacquire.inventory.footprint).toEqual(footprint);expect(reacquire.policy.policyId).toBe(policyId);
       const result={operationId:reacquire.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey};await raw.reacquired(result);await raw.reacquired(result);
       expect((await api.query('SELECT present FROM rockdev.national_raw_cache WHERE sha256=$1',[fake])).rows[0].present).toBe(true);
-      // Raw orthophotos expire after their final issued scan, even below the
-      // pressure threshold. A shared checksum stays while any source needs it.
-      await discovery.register({...registration,modality:'VISUAL',source:{...source,sourceId:`visual-${randomUUID()}`}},null);
+      // A shared checksum stays while any second LiDAR source still needs it.
+      await discovery.register({...registration,source:{...source,sourceId:`shared-${randomUUID()}`}},null);
+      const sharedJob=randomUUID();await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND')`,[sharedJob,discoveryDigest(sharedJob),JSON.stringify({terrain:{source:{assets:[{sha256:fake}]},scanPolicyMask:{sha256:fake,fullyExcluded:false}},configuration:{}})]);
       expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(false);
       await owner.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE kind='SCAN' AND state IN ('QUEUED','RUNNING')");
       expect(await raw.pending()).toBe(true);

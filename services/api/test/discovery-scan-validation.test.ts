@@ -28,6 +28,19 @@ function learnedFixture() {
   receipt.runs.push(learned);return {payload,receipt};
 }
 describe("issued discovery scan evidence",()=>{
+  it('rejects source, resolution, count and artifact substitution in scalar measurements',()=>{
+    const {payload,receipt}=fixture(),p=payload.terrain!,rasterSha=discoveryDigest('prepared terrain'),measurementSha=discoveryDigest('native measurements');
+    const raster={key:`discovery/artifacts/sha256/${rasterSha.slice(0,2)}/${rasterSha}`,sha256:rasterSha,byteSize:100,mediaType:'image/tiff'};
+    const artifact={key:`discovery/artifacts/sha256/${measurementSha.slice(0,2)}/${measurementSha}`,sha256:measurementSha,byteSize:500,mediaType:'application/json'};
+    const measured=DiscoveryScanReceiptSchema.parse({...receipt,artifacts:[raster,artifact],measurements:[{artifact,evidence:{schemaVersion:1,
+      contract:'topomare.rockdev.discovery-scan-measurement.v1',sourceId:p.source.sourceId,sourceSha256:p.sourceManifestSha256,rasterSha256:rasterSha,
+      crs:p.source.nativeCrs,resolutionMetres:.5,coreBounds:p.cell.bounds,validCorePixels:500000,totalCorePixels:1024**2}}]});
+    expect(()=>validateDiscoveryScanReceipt(payload,measured)).not.toThrow();
+    for(const patch of [{sourceSha256:discoveryDigest('another source')},{resolutionMetres:1},{totalCorePixels:512**2},{rasterSha256:discoveryDigest('another raster')}]){
+      const changed=structuredClone(measured);Object.assign(changed.measurements![0]!.evidence,patch);
+      expect(()=>validateDiscoveryScanReceipt(payload,changed)).toThrow(expect.objectContaining({code:'scan_measurement_binding'}));
+    }
+  });
   it("binds terminal empty-data evidence to every requested modality and source asset",()=>{
     const {payload,receipt}=fixture(),p=payload.terrain!;
     const artifact={key:`discovery/artifacts/sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:250,mediaType:'application/json'};
@@ -139,6 +152,10 @@ describe("issued discovery scan evidence",()=>{
       receipt.scenes=[scene];receipt.artifacts=[raster];return {payload,receipt};
     };
     const valid=make();expect(()=>validateDiscoveryScanReceipt(valid.payload,valid.receipt)).not.toThrow();
+    const cropped=make(),scene=cropped.receipt.scenes![0]!;
+    scene.transform[2]+=scene.scene.window.column*.5;scene.transform[5]-=scene.scene.window.row*.5;
+    scene.scene.window.column=0;scene.scene.window.row=0;
+    expect(()=>validateDiscoveryScanReceipt(cropped.payload,cropped.receipt)).not.toThrow();
     for(const mutation of [
       (r:ReturnType<typeof make>["receipt"])=>{r.scenes![0]!.transform[0]=0;},
       (r:ReturnType<typeof make>["receipt"])=>{r.scenes![0]!.transform[0]=.25;},

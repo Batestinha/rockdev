@@ -100,7 +100,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   };
   return <Card size="small" title="Save this area">
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. Published terrain rasters include numeric samples and a dated coverage snapshot. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.</Typography.Text>
+      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. A dated scan coverage snapshot is included. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.</Typography.Text>
       <Space wrap>{catalog.sources.filter(source=>sourceIds.includes(source.sourceId)).map(source=><Tag key={source.sourceId} color="blue">{source.title}</Tag>)}</Space>
       {layers.map(layer=><Space key={layer.id} wrap><Typography.Text>{layer.title}</Typography.Text>
         <Tag color={layerIds.includes(layer.id)?"green":"orange"}>{layerIds.includes(layer.id)?"Selected":"Unavailable offline"}</Tag>

@@ -36,6 +36,7 @@ function api(claims:DiscoveryWork[],published:unknown[],failures:unknown[]) {
     if(action==="publish"){published.push(DiscoveryPublishSchema.parse(body));return Response.json({recorded:true});}
     if(action==="failed"){failures.push(body);return Response.json({recorded:true});}
     if(action==="heartbeat")return Response.json({active:true});
+    if(action==='temporary-artifact-work')return Response.json({objects:[]});
     if(action==='retention-work')return Response.json({jobs:[]});
     return Response.json({recorded:true});
   });
@@ -51,6 +52,13 @@ async function native(script:string,args:string[]) {
     const request=JSON.parse(await readFile(argument("--input"),"utf8"));
     await writeFile(argument("--output"),JSON.stringify({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
       sourceEvidence:{sourceId:request.sourceId,sourceSha256:request.sourceSha256,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:[-256,-256,768,768]},candidates:[],statistics:{windows:1}}));return;
+  }
+  if(script==='measure-discovery-cell.py'){
+    const request=JSON.parse(await readFile(argument('--input'),'utf8'));
+    await writeFile(argument('--output'),JSON.stringify({schemaVersion:1,contract:'topomare.rockdev.discovery-scan-measurement.v1',
+      sourceId:request.sourceId,sourceSha256:request.sourceSha256,rasterSha256:request.raster.sha256,
+      crs:request.crs,resolutionMetres:request.resolutionMetres,coreBounds:request.coreBounds,
+      validCorePixels:1024**2,totalCorePixels:1024**2}));return;
   }
   throw new Error(`unexpected native script: ${script}`);
 }
@@ -96,7 +104,7 @@ describe("current discovery worker",()=>{
   it("checks completed scratch retention when no processing work is eligible",async()=>{
     const {config}=await setup();const fetcher=api([],[],[]);const worker=new DiscoveryWorker(config,{fetch:fetcher});
     await expect(worker.runOnce()).resolves.toBe(false);
-    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim","http://api:3300/internal/v6/rockdev/discovery/retention-work"]);
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim","http://api:3300/internal/v6/rockdev/discovery/retention-work","http://api:3300/internal/v6/rockdev/discovery/temporary-artifact-work"]);
   });
   it("keeps a foreground quantum on member work and skips automatic retention",async()=>{
     const {config}=await setup();const fetcher=api([],[],[]);
@@ -125,7 +133,7 @@ describe("current discovery worker",()=>{
     const second={...first,leaseId:randomUUID()};const published:unknown[]=[],failures:unknown[]=[];const fetcher=api([first,second],published,failures);
     const runner=vi.fn(native);const worker=new DiscoveryWorker(config,{fetch:fetcher,runNative:runner});
     await expect(worker.runOnce()).resolves.toBe(true);await expect(worker.runOnce()).resolves.toBe(true);
-    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py"]);
+    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py","measure-discovery-cell.py"]);
     expect(published).toHaveLength(2);expect(failures).toEqual([]);
     const receipt=DiscoveryPublishSchema.parse(published[0]);expect(receipt.workSha256).toBe(first.workSha256);expect(receipt.receipt.status).toBe("COMPLETED");
   });
@@ -149,7 +157,7 @@ describe("current discovery worker",()=>{
     await new DiscoveryWorker(config,{fetch:api([claim],published,[]),runNative:runner}).runOnce();
     const current={...config,imageDigest:`sha256:${"e".repeat(64)}`};
     await new DiscoveryWorker(current,{fetch:api([{...claim,leaseId:randomUUID()}],published,[]),runNative:runner}).runOnce();
-    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py","prepare-national-detector-cell.py","discover-terrain.py"]);
+    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py","measure-discovery-cell.py","prepare-national-detector-cell.py","discover-terrain.py","measure-discovery-cell.py"]);
     expect(DiscoveryPublishSchema.parse(published[1]).receipt.imageDigest).toBe(current.imageDigest);
   });
   it("rejects a retained checkpoint produced by another worker image",async()=>{
@@ -175,6 +183,24 @@ describe("current discovery worker",()=>{
   it("rejects path traversal and intermediate symlinks",async()=>{
     const {root}=await setup();await symlink(tmpdir(),join(root,"escape"));
     await expect(managedPath(root,"../outside")).rejects.toThrow();await expect(managedPath(root,"escape/file")).rejects.toThrow("symlinks");
+  });
+  it('recovers a lost acknowledgement after temporary raster removal',async()=>{
+    const {root,config}=await setup(),bytes='temporary-cell',hash=contentHash(bytes),key=`discovery/artifacts/sha256/${hash.slice(0,2)}/${hash}`;
+    await mkdir(join(root,key,'..'),{recursive:true});await writeFile(join(root,key),bytes);
+    const artifact={key,sha256:hash,byteSize:bytes.length,mediaType:'image/tiff'},id=randomUUID(),receipts:unknown[]=[];
+    let acknowledgements=0;
+    const fetcher:typeof fetch=async(url,init)=>{
+      const action=String(url).split('/').at(-1),body=JSON.parse(String(init?.body));
+      if(action==='temporary-artifact-work')return Response.json({objects:[{artifact,jobId:randomUUID()}]});
+      if(action==='temporary-artifact-authorize')return Response.json({operationId:id});
+      if(action==='temporary-artifact-removed'){receipts.push(body);if(++acknowledgements===1)throw Error('Acknowledgement lost');return Response.json({recorded:true});}
+      throw Error('Unexpected retention action');
+    };
+    const worker=new DiscoveryWorker(config,{fetch:fetcher});
+    await expect(worker.cleanupTemporaryArtifacts()).rejects.toThrow('Acknowledgement lost');
+    await expect(readFile(join(root,key))).rejects.toMatchObject({code:'ENOENT'});
+    await expect(worker.cleanupTemporaryArtifacts()).resolves.toBe(1);
+    expect(receipts).toEqual([{operationId:id,artifact,missing:false},{operationId:id,artifact,missing:true}]);
   });
   it("rejects private source-download addresses",()=>{
     for(const address of ["127.0.0.1","10.0.1.1","169.254.169.254","192.168.1.1","172.20.1.1","::1"])expect(publicAddress(address)).toBe(false);

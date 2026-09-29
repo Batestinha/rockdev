@@ -275,6 +275,14 @@ class DiscoveryLearningTests(unittest.TestCase):
         request={"sourceId":"fixture","sourceSha256":self.source_sha,"raster":self.raster,"modality":"LIDAR","coreBounds":bounds,"maximumScenes":16}
         grid=module.prepare({**request,"regularGrid":True},self.root,self.root/"scenes-grid")
         self.assertEqual(len(grid["scenes"]),1)
+        retained=grid['scenes'][0]['scene'];registration=grid['scenes'][0]
+        self.assertNotEqual(retained['raster']['sha256'],self.raster['sha256'])
+        self.assertEqual((retained['window']['column'],retained['window']['row']),(0,0))
+        with rasterio.open(ml.resolve_artifact(self.root,retained['raster'])) as crop,rasterio.open(self.root/'terrain.tif') as original:
+            self.assertEqual((crop.height,crop.width),(retained['window']['height'],retained['window']['width']))
+            self.assertEqual(list(crop.transform)[:6],registration['transform'])
+            self.assertEqual(crop.tags()['original_raster_sha256'],self.raster['sha256'])
+            np.testing.assert_array_equal(crop.read(1,masked=True),original.read(1,masked=True))
         self.assertFalse(grid["scenes"][0]["scene"]["fullyReviewed"])
         self.assertEqual(grid["scenes"][0]["scene"]["annotations"],[])
         locations=[[longitude[0],latitude[0]]]*3

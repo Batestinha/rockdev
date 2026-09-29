@@ -58,12 +58,27 @@ export const DiscoveryEmptyCellSchema = z.object({
   coreBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
   sourceSha256s:z.array(Sha256Schema).min(1).max(256),validCorePixels:z.literal(0),policyCoverage:ScanPolicyCoverageSchema.optional(),
 }).strict();
+/** Native scan measurements remain available after temporary raster bytes are removed. */
+export const DiscoveryScanMeasurementSchema=z.object({
+  schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.discovery-scan-measurement.v1'),
+  sourceId:z.string().min(1).max(200),sourceSha256:Sha256Schema,rasterSha256:Sha256Schema,
+  crs:z.enum(['EPSG:3763','EPSG:5014','EPSG:5015','EPSG:5016']),resolutionMetres:z.number().positive(),
+  coreBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
+  validCorePixels:z.number().int().nonnegative(),totalCorePixels:z.number().int().positive(),
+  policyCoverage:ScanPolicyCoverageSchema.optional(),
+  terrainStatistics:z.object({meanSlopeDegrees:z.number().min(0).max(90),roughnessMetres:z.number().finite().nonnegative(),validPixels:z.number().int().positive()}).strict().optional(),
+}).strict().superRefine((v,c)=>{
+  if(v.validCorePixels>v.totalCorePixels||v.terrainStatistics&&v.terrainStatistics.validPixels>v.validCorePixels||
+    v.policyCoverage&&v.policyCoverage.eligibleValidCorePixels!==v.validCorePixels)
+    c.addIssue({code:'custom',message:'Scan measurements must bind valid native core pixels'});
+});
 export const DiscoveryScanReceiptSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-scan-receipt.v1"),
   status: z.enum(["CHECKPOINT", "COMPLETED", "NO_DATA"]), checkpoint: DiscoveryArtifactSchema.optional(),
   noData:z.array(z.object({evidence:DiscoveryEmptyCellSchema,artifact:DiscoveryArtifactSchema}).strict()).max(2).optional(),
   runs: z.array(DiscoveryNativeRunSchema).max(8), artifacts: z.array(DiscoveryArtifactSchema).max(1000),
   scenes: z.array(z.lazy(()=>DiscoverySceneRegistrationSchema)).max(128).optional(),
+  measurements:z.array(z.object({evidence:DiscoveryScanMeasurementSchema,artifact:DiscoveryArtifactSchema}).strict()).max(1).optional(),
   imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,
 }).strict().superRefine((v,ctx)=>{
   if(v.status==="CHECKPOINT"&&!v.checkpoint)ctx.addIssue({code:"custom",path:["checkpoint"],message:"checkpoint receipt needs its resumable artifact"});

@@ -28,16 +28,20 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
     return()=>controller.abort();},[hasGeology,online,west,south,east,north,zoom,lnegPage]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
-  const move=(index:number,offset:number)=>{const other=shownStates[index+offset];if(!other)return;
-    const next=[...states],from=next.findIndex(s=>s.id===shownStates[index]!.id),to=next.findIndex(s=>s.id===other.id);
+  const groups=[{title:'Geology',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind==='GEOLOGY')},
+    {title:'Imagery',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind!=='GEOLOGY')}];
+  const move=(group:MapLayerState[],index:number,offset:number)=>{const other=group[index+offset];if(!other)return;
+    const next=[...states],from=next.findIndex(s=>s.id===group[index]!.id),to=next.findIndex(s=>s.id===other.id);
     next[to]=next[from]!;next[from]=other;onChange(next);};
   return <section aria-label="Map layers" className={`raster-layer-panel${compact?' raster-layer-panel--compact':''}`}>
     {!compact?<Typography.Title level={5}>Layers</Typography.Title>:null}
     {children}
-    <Typography.Paragraph type="secondary">{compact?'Top raster first; vectors stay above.':'Raster layers · top layer first. Places, discovery, scan coverage and OSM overlays stay above them.'}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.'}</Typography.Paragraph>
     {error?<Alert type="warning" message={error}/>:null}
     {threeD?<Typography.Paragraph type="secondary">Raster settings are retained for 2D.</Typography.Paragraph>:null}
-    {shownStates.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
+    {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={`${group.title} layers`}>
+      <Typography.Text className="legend-heading">{group.title}</Typography.Text>
+      {group.states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
       const unavailable=threeD||layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{layer.title}</Typography.Text>
@@ -49,8 +53,8 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
         {unavailable?<Typography.Text role="status" type="secondary">{threeD?'Shown in 2D':!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view'}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={`${layer.title} opacity`}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
-          <Space wrap><Button size="small" disabled={index===0} aria-label={`Move ${layer.title} up`} onClick={()=>move(index,-1)}>↑</Button>
-            <Button size="small" disabled={index===shownStates.length-1} aria-label={`Move ${layer.title} down`} onClick={()=>move(index,1)}>↓</Button>
+          <Space wrap><Button size="small" disabled={index===0} aria-label={`Move ${layer.title} up`} onClick={()=>move(group.states,index,-1)}>↑</Button>
+            <Button size="small" disabled={index===group.states.length-1} aria-label={`Move ${layer.title} down`} onClick={()=>move(group.states,index,1)}>↓</Button>
             {(layer.kind!=='GEOLOGY'||layer.id==='lneg-rock-types')&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
               onClick={()=>onInspect(state.id)}>Inspect layer</Button>:null}</Space></>:null}
         {layer.id==='lneg-rock-types'&&state.visible&&rockTypes?<RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/>:null}
@@ -74,7 +78,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
           <p>Transparent pixels mean no published value. Zoom level does not increase source accuracy.</p>
         </>}]} />
       </div>;
-    })}
+    })}</section>)}
     {inspectLayer?<Typography.Paragraph role="status">Click the 2D map to inspect the selected layer.</Typography.Paragraph>:null}
     {inspecting?<Typography.Text role="status">Reading layer…</Typography.Text>:null}
     {inspection?<div aria-label="Layer inspection" className="raster-inspection">{inspection.samples.map((sample,i)=><div key={i}>

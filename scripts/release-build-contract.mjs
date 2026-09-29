@@ -223,6 +223,7 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
     "automatic-route-presentation.patch",
     "offline-contribution-presentation.patch",
     "contribution-acl-replay.patch",
+    "cached-photo-presentation.patch",
   ];
   invariant(Array.isArray(overlay.patches) &&
     overlay.patches.length === expectedOverlayPatches.length,

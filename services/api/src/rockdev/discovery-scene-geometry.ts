@@ -4,8 +4,8 @@ import { discoveryFail } from "./discovery-support.js";
 
 type Registration = z.infer<typeof DiscoverySceneRegistrationSchema>;
 
-/** The current preparers retain north-up native pixels. Window offsets refer to
- * the complete analysis raster, not to a separately translated preview image. */
+/** Window offsets refer to the retained raster. Cropped rasters keep their
+ * translated native transform, so review pixels preserve their exact position. */
 export function discoverySceneMetricBounds(registration: Registration, resolution: number): [number, number, number, number] {
   const [a, b, c, d, e, f] = registration.transform;
   if (!(resolution > 0) || Math.abs(a - resolution) > 1e-8 || Math.abs(e + resolution) > 1e-8 ||

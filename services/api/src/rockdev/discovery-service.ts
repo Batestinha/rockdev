@@ -1,6 +1,6 @@
 import {freezeJobPriority,refreshCellPriority,pendingPriorityInputRefresh,queuePriorityInputRefresh,finishPriorityEvaluation,hasDynamicPriorityRules} from './discovery-priority-service.js';
-import {pendingScratchRetention} from './discovery-storage-service.js';
-import { pendingMapPublications, queueMapPublications, publishMapProducts } from "./discovery-map-publication.js";
+import {pendingScratchRetention,pendingTemporaryArtifacts} from './discovery-storage-service.js';
+import { publishMapProducts } from "./discovery-map-publication.js";
 import { MapPublicationPayloadSchema } from "@topomare/rockdev-contracts";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -16,9 +16,9 @@ import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
-import {scanningInputs,scanningCellPreparations,scanningLock} from './scanning-plan-service.js';
+import {scanningInputs,scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
+import {pendingPolygonReplacements,queuePolygonReplacements,polygonCandidateExclusions} from './discovery-polygon-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
-import {settlementMaskForCell} from './settlement-mask.js';
 import {pendingSettlementRescan,queueSettlementRescan} from './settlement-rescan.js';
 import { DiscoveryLearningService } from "./discovery-learning-service.js";
 import { NationalAcquisitionService } from "./national-acquisition-service.js";
@@ -61,8 +61,7 @@ export class DiscoveryService {
       if(retained?.manifest_sha256!==sha)discoveryFail("source_conflict","this source version already identifies different immutable bytes");
       const frozenInputs=registration.territory==='MAINLAND'?await scanningInputs(c):null;
       const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,"LIDAR"),cells=new Set<string>();
-      const settlementSnapshotId=(await c.query<{snapshot_id:string}>(
-        'SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1')).rows[0]?.snapshot_id;
+      const policyInputs=await captureScanPolicyInputs(c),settlementSnapshotId=policyInputs.settlementSnapshotId??undefined;
       for(const a of source.assets) {
         const [w,s,e,n]=a.metricBounds;
         if((e-w)*(n-s)>100_000_000)discoveryFail("source_asset_extent","individual assets must be bounded to100km²");
@@ -75,19 +74,17 @@ export class DiscoveryService {
         const [x,y]=cell.split(":").map(Number) as [number,number],bounds:[number,number,number,number]=[x*CELL,y*CELL,(x+1)*CELL,(y+1)*CELL];
         const preparations=frozenInputs?await scanningCellPreparations(c,x,y,registration.modality,sha):[null];
         for(const planned of preparations){
-        // Retain compatible results and leases, including earlier unmasked scans
-        // when the frozen policy excludes no pixels. Registration is not rescan.
+        // Completed evidence can remain compatible with an empty polygon mask;
+        // every runnable scan carries its own frozen polygon policy.
         if(planned&&!humanFind&&(await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f
           JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE f.cell_key=md5(jsonb_build_array($1::text,$2::int,$3::jsonb)::text)
             AND f.source_manifest_sha256=$4 AND j.state IN ('COMPLETED','NO_DATA','QUEUED','RUNNING')
             AND rockdev.scanning_payload_compatible(j.payload,$5,$6) LIMIT 1`,
           [source.sourceId,Number(source.nativeCrs.slice(5)),JSON.stringify(bounds),sha,JSON.stringify(planned.inputs),JSON.stringify(planned.mask)])).rowCount)continue;
         const assets=source.assets.filter(a=>a.metricBounds[0]<bounds[2]+HALO&&a.metricBounds[2]>bounds[0]-HALO&&a.metricBounds[1]<bounds[3]+HALO&&a.metricBounds[3]>bounds[1]-HALO);
-        const settlementMask=planned?undefined:await settlementMaskForCell(c,bounds,source.nativeCrs,HALO,settlementSnapshotId);
+        const scanPolicyMask=planned?.mask??await policyMaskForCell(c,bounds,source.nativeCrs,HALO,policyInputs);
         const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha,
-          ...(!planned&&settlementSnapshotId?{settlementSnapshotId}:{}),
-          ...(planned?{scanPolicyMask:planned.mask}:{}),
-          ...(settlementMask?{settlementMask}:{})};
+          scanPolicyMask};
         const payload={terrain:preparation,
           configuration:{...(planned?.inputs.configuration??scanConfiguration),preserveScenes:registration.priority>=50,
             modelRevision:planned?(planned.inputs.modelRevisions?.[registration.modality]??discoveryDigest(planned.inputs.models[registration.modality])):modelRevision,
@@ -115,6 +112,7 @@ export class DiscoveryService {
   }
 
   async pending() {
+    if(await pendingPolygonReplacements(this.pool))return true;
     if(await pendingSettlementRescan(this.pool))return true;
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
@@ -122,18 +120,16 @@ export class DiscoveryService {
       JOIN rockdev.national_processing_control p USING(territory) WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
       AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))) pending`)).rows[0]!.pending)return true;
-    if(await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool)||await pendingMapPublications(this.pool))return true;
+    if(await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
-    if((await this.pool.query(`SELECT 1 FROM rockdev.discovery_jobs j WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING','SKIPPED')
-      AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND NOT (coalesce(j.payload->'terrain',j.payload->'imagery') ? 'scanPolicyMask') AND j.scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key() LIMIT 1`)).rowCount)return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;
     if(await pendingHumanFindSources(this.pool)||await pendingDiscoveryReconciliation(this.pool)||await this.learning.pending())return true;
-    return pendingScratchRetention(this.pool);
+    return await pendingScratchRetention(this.pool)||await pendingTemporaryArtifacts(this.pool);
   }
   async claim(serviceClass:"foreground"|"background"="background"):Promise<DiscoveryWork|undefined> {
+    await discoveryTransaction(this.pool,c=>queuePolygonReplacements(c));
     if(serviceClass==='background')await discoveryTransaction(this.pool,c=>queueSettlementRescan(c,input=>this.register(input,null,c)));
     await queuePriorityInputRefresh(this.pool);
-    await discoveryTransaction(this.pool,c=>queueMapPublications(c));
     await discoveryTransaction(this.pool,c=>refreshDiscoveryContexts(c,{limit:200}));
     await new NationalAcquisitionService(this.pool).queueRegistration();
     await discoveryTransaction(this.pool,c=>queueHumanFindSources(c,(input,client,cause)=>this.register(input,null,client,cause)));
@@ -144,10 +140,6 @@ export class DiscoveryService {
     return discoveryTransaction(this.pool,async c=>{
       await reconcileScanningProgress(c);
       await c.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:discovery-context-sources',0))");
-      await c.query(`WITH stale AS (SELECT id FROM rockdev.discovery_jobs WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND kind='SCAN' AND state IN ('QUEUED','RUNNING','SKIPPED')
-        AND (lease_until IS NULL OR lease_until<clock_timestamp()) AND NOT (coalesce(payload->'terrain',payload->'imagery') ? 'scanPolicyMask') AND scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key()
-        ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 200)
-        UPDATE rockdev.discovery_jobs j SET state='QUEUED' FROM stale s WHERE j.id=s.id`);
       // Enforce the shared heavy-worker limit across retries and job kinds, even with multiple worker processes.
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-single-heavy-work',0))");
       if((await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE lease_until>clock_timestamp() AND state='RUNNING' LIMIT 1")).rowCount)return;
@@ -268,6 +260,30 @@ export class DiscoveryService {
           const retained=JSON.parse(await readFile(await this.learning.artifacts.path(empty.artifact),"utf8"));
           if(discoveryDigest(retained)!==discoveryDigest(empty.evidence))discoveryFail("scan_empty_evidence_binding","empty-cell evidence differs from its native artifact");
         }
+        for(const {evidence,artifact} of receipt.measurements??[]){
+          const retained=JSON.parse(await readFile(await this.learning.artifacts.path(artifact),'utf8'));
+          if(discoveryDigest(retained)!==discoveryDigest(evidence))discoveryFail('scan_measurement_artifact','Native measurement differs from its retained artifact');
+          if(completed){
+            const [w,s,e,n]=evidence.coreBounds,crs=Number(evidence.crs.slice(5));
+            await c.query(`INSERT INTO rockdev.discovery_scan_metrics(scan_job_id,source_sha256,native_crs,cell_x,cell_y,
+              native_resolution,valid_core_pixels,total_core_pixels,geography,evidence,evidence_sha256)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,ST_Multi(ST_Transform(ST_MakeEnvelope($9,$10,$11,$12,$3),4326)),$13,$14)
+              ON CONFLICT DO NOTHING`,[job.id,evidence.sourceSha256,crs,Math.floor(w/512),Math.floor(s/512),evidence.resolutionMetres,
+              evidence.validCorePixels,evidence.totalCorePixels,w,s,e,n,JSON.stringify(evidence),discoveryDigest(evidence)]);
+            const stats=evidence.terrainStatistics;
+            if(stats)await c.query(`INSERT INTO rockdev.discovery_priority_terrain_facts(scan_job_id,source_sha256,cell_x,cell_y,
+              mean_slope_degrees,roughness_metres,valid_pixels) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+              [job.id,evidence.sourceSha256,Math.floor(w/512),Math.floor(s/512),stats.meanSlopeDegrees,stats.roughnessMetres,stats.validPixels]);
+          }
+        }
+        if(receipt.status==='NO_DATA')for(const {evidence} of receipt.noData??[]){
+          const [w,s,e,n]=evidence.coreBounds,crs=Number(evidence.crs.slice(5));
+          await c.query(`INSERT INTO rockdev.discovery_scan_metrics(scan_job_id,source_sha256,native_crs,cell_x,cell_y,
+            native_resolution,valid_core_pixels,total_core_pixels,geography,evidence,evidence_sha256)
+            VALUES($1,$2,$3,$4,$5,$6,0,$7,ST_Multi(ST_Transform(ST_MakeEnvelope($8,$9,$10,$11,$3),4326)),$12,$13)
+            ON CONFLICT DO NOTHING`,[job.id,evidence.sourceSha256,crs,Math.floor(w/512),Math.floor(s/512),evidence.resolutionMetres,
+            Math.round(512/evidence.resolutionMetres)**2,w,s,e,n,JSON.stringify(evidence),discoveryDigest(evidence)]);
+        }
         if(completed) {
           const payload=DiscoveryWorkSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-work.v6",jobId:job.id,leaseId:request.leaseId,jobKey:job.job_key,workSha256:job.work_sha256,kind:job.kind,payload:job.payload}).payload;
           if(!("configuration" in payload))discoveryFail("scan_payload","scan payload is unavailable");
@@ -379,6 +395,7 @@ export class DiscoveryService {
       if(!match)await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,$2,ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4))`,[objectId,candidate.kind,point,geo]);
       const geology=await discoveryGeology(c,candidate.sourceFace??candidate.footprint,candidate.kind);
       const exclusions=await discoveryArtificialExclusions(c,candidate.footprint,candidate.kind,candidate.sourceFace,candidate.base,candidate.location);
+      exclusions.push(...await polygonCandidateExclusions(c,candidate.sourceFace??candidate.footprint,run.sourceEvidence.crs));
       if(candidate.reviewFlags.includes("OBJECT_EXTENT_UNRESOLVED"))exclusions.push("OBJECT_EXTENT_UNRESOLVED");
       const excluded=exclusions.length>0;
       const payload={...candidate,geology:geology.assessment,geologicalGate:geology.gate,exclusionReasons:exclusions};

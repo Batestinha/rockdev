@@ -158,6 +158,12 @@ export function geospatialRuntimeBindings(manifest) {
   if(imagery?.kind!=="XYZ_RASTER"||imagery.mosaic!==true||manifest.catalog.sources.some(s=>s.sourceId.startsWith("arrabida-")||(s.role==="IMAGERY_BASEMAP"&&"archiveUrl" in s)))
     fail("national imagery must use the shared online mosaic without regional archives");
   const terrain=manifest.catalog.sources.find(s=>s.sourceId==="portugal-copernicus-dsm"),artifact=manifest.artifacts.find(a=>a.sourceId===terrain?.sourceId);
+  if(!terrain){
+    if(manifest.catalog.sources.some(s=>['LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS'].includes(s.role))||
+      manifest.artifacts.some(a=>a.sourceId==='portugal-copernicus-dsm'))
+      fail("retired terrain runtime still has human map artifacts");
+    return {imagery:{sourceId:"ortofotos",delivery:"ONLINE_WMS"},terrainRender:null};
+  }
   if(!terrain||!artifact||terrain.archiveUrl!==`${manifest.publicMapOrigin}/maps/${artifact.fileName}`||terrain.archiveSha256!==artifact.sha256||terrain.archiveByteSize!==artifact.byteSize)
     fail("national terrain runtime binding differs from the manifest artifact");
   return {imagery:{sourceId:"ortofotos",delivery:"ONLINE_WMS"},terrainRender:{sourceId:terrain.sourceId,fileName:artifact.fileName}};
@@ -195,14 +201,16 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const sorted = [...artifacts].sort((a, b) => a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0);
   const inventorySha256 = createHash("sha256").update(sorted.map(a => `${a.sha256}  ./${a.fileName}\n`).join("")).digest("hex");
+  const runtimeBindings=geospatialRuntimeBindings(manifest);
+  if(runtimeBindings.terrainRender!==null)fail("retire human terrain maps before building a new release");
   return {
     inventory: {
-      schemaVersion: 4,
+      schemaVersion: 5,
       manifestSha256: manifestRead.sha256,
       manifestSizeBytes: manifestRead.sizeBytes,
       catalogVersion: manifest.catalog.catalogVersion,
       artifacts, inventorySha256,
-      ...geospatialRuntimeBindings(manifest),
+      ...runtimeBindings,
     },
     buildArgs: [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion], ["ROCKDEV_MAP_INVENTORY_SHA256", inventorySha256]],
   };

@@ -24,10 +24,10 @@ describe('automatic topo presentation',()=>{
     expect(routeBottomAnchor(new Uint8Array(9),3,3)).toBeUndefined();
     expect(routeLabelsSvg([{number:2,anchor:[2,1],color:[0,0,0]}],80,80).toString()).toContain('<title>Problem 2</title>');
     expect(routeLabelsSvg([{number:16,anchor:[160,400],color:[255,230,0]}],640,480).toString())
-      .toContain('scale(0.48)');
-    // A 4,000 px source shown at 320 px keeps a 24 px number in the preview.
+      .toContain('scale(0.16)');
+    // A 4,000 px source shown at 320 px now has an 8 px number.
     expect(routeLabelsSvg([{number:16,anchor:[1000,2000],color:[255,230,0]}],4000,3000).toString())
-      .toContain('scale(3)');
+      .toContain('scale(1)');
   });
   it('renders distinct, readable numerals without fonts at normal thumbnail size',async()=>{
     const fingerprints=new Set<string>();
@@ -37,9 +37,15 @@ describe('automatic topo presentation',()=>{
       const image=await sharp(svg).resize(300,200).ensureAlpha().raw().toBuffer();
       const occupied:Array<number>=[];
       for(let i=0;i<image.length;i+=4)if(image[i+3]!>127)occupied.push(Math.floor(i/4));
-      expect(occupied.length).toBeGreaterThan(100);
+      expect(occupied.length).toBeGreaterThan(10);
       const ys=occupied.map(pixel=>Math.floor(pixel/300));
-      expect(Math.max(...ys)-Math.min(...ys)+1).toBeGreaterThanOrEqual(20);
+      expect(Math.max(...ys)-Math.min(...ys)+1).toBeGreaterThanOrEqual(7);
+      expect(Math.max(...ys)-Math.min(...ys)+1).toBeLessThanOrEqual(9);
+      const xs=occupied.map(pixel=>pixel%300);
+      // The bottom endpoint is (75,162.5) in this thumbnail. The number
+      // remains beside it, with at most a two pixel gap.
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(75);
+      expect(Math.min(...xs)).toBeLessThanOrEqual(77);
       fingerprints.add(image.toString('base64'));
     }
     expect(fingerprints.size).toBe(10);

@@ -8,23 +8,29 @@ import {dgtPolicyForImage} from "./dgt-release-policy-service.js";
 // Include every source sharing the physical checksum. Completed evidence does not pin
 // reacquirable bytes; current scan/manual leases and pending acquisition registration do.
 const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-  WHERE ((j.lease_until>clock_timestamp() AND j.state='RUNNING') OR (j.kind='REGISTER_SOURCE' AND j.state='QUEUED')) AND
+  WHERE (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED')) AND
     (j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'imagery'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
-     j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))`;
-// Orthophotos are working inputs. Once every issued scan using a source is
-// terminal, their verified raw bytes can be reacquired instead of archived.
-// Compute each source once; do not inspect every scan payload for every file.
-const finishedOrthophotos=`WITH pending_sources AS MATERIALIZED(
+     j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))
+ OR EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacement_requests r JOIN rockdev.discovery_jobs j ON j.id=r.job_id
+   WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacements p WHERE p.job_id=r.job_id)
+     AND j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))`;
+// Verified raw terrain and imagery are temporary inputs. Release a terrain
+// object only after analysis acknowledged completion, and after all issued work
+// for every source sharing its physical checksum has finished.
+const finishedInputs=`WITH pending_sources AS MATERIALIZED(
     SELECT DISTINCT f.source_manifest_sha256 FROM rockdev.discovery_scan_footprints f
       JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE j.state IN ('QUEUED','RUNNING')),
-  finished_orthophotos AS MATERIALIZED(
+  finished_inputs AS MATERIALIZED(
     SELECT a->>'sha256' sha256 FROM rockdev.discovery_sources s CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a
-      WHERE s.modality='VISUAL'
+      WHERE s.modality='VISUAL' OR (s.modality='LIDAR' AND EXISTS(
+        SELECT 1 FROM rockdev.discovery_scan_footprints f JOIN rockdev.discovery_jobs j ON j.id=f.job_id
+        WHERE f.source_manifest_sha256=s.manifest_sha256 AND j.state IN ('COMPLETED','NO_DATA')
+          AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status' IN ('COMPLETED','NO_DATA'))))
     EXCEPT
     SELECT a->>'sha256' FROM pending_sources p JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_manifest_sha256
       CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a)`;
-const disposableOrthophoto=`raw.sha256 IN (SELECT sha256 FROM finished_orthophotos)`;
+const disposableInput=`raw.sha256 IN (SELECT sha256 FROM finished_inputs)`;
 export class NationalRawAssetsService {
   constructor(private readonly pool:DatabasePool,private readonly agentImageDigest?:string) {}
   private async tx<T>(fn:(c:PoolClient)=>Promise<T>) {const c=await this.pool.connect();try{await c.query('BEGIN');const v=await fn(c);await c.query('COMMIT');return v;}
@@ -75,13 +81,13 @@ export class NationalRawAssetsService {
       return {queued:true};
     });
   }
-  async pending() {return (await this.pool.query<{pending:boolean}>(`${finishedOrthophotos} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
+  async pending() {return (await this.pool.query<{pending:boolean}>(`${finishedInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
     (EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())) OR eviction_id IS NOT NULL
-    OR (raw.present AND raw.reacquisition_id IS NULL AND ${disposableOrthophoto} AND NOT (${pinned}))) pending`)).rows[0]!.pending;}
+    OR (raw.present AND raw.reacquisition_id IS NULL AND ${disposableInput} AND NOT (${pinned}))) pending`)).rows[0]!.pending;}
   async evict(recoverOnly=false) {
     return this.tx(async c=>{
-      const rows=await c.query<{sha256:string;byte_size:string;eviction_id:string|null}>(`${finishedOrthophotos} SELECT raw.sha256,raw.byte_size,raw.eviction_id FROM rockdev.national_raw_cache raw
-        WHERE raw.present AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL OR ${disposableOrthophoto})
+      const rows=await c.query<{sha256:string;byte_size:string;eviction_id:string|null}>(`${finishedInputs} SELECT raw.sha256,raw.byte_size,raw.eviction_id FROM rockdev.national_raw_cache raw
+        WHERE raw.present AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL OR ${disposableInput})
         ORDER BY (raw.eviction_id IS NULL),raw.last_used_at,raw.sha256 FOR UPDATE OF raw SKIP LOCKED LIMIT 16`,[recoverOnly]);
       const output=[];
       for(const row of rows.rows) {

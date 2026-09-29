@@ -1,4 +1,4 @@
-import { MapPublicationReceiptSchema,DiscoveryPriorityBatchSchema } from "@topomare/rockdev-contracts";
+import { DiscoveryPriorityBatchSchema,DiscoveryScanMeasurementSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -20,7 +20,7 @@ type ScanPayload=Extract<DiscoveryWork,{kind:"SCAN"}>["payload"];
 type Preparation=NonNullable<ScanPayload["terrain"]>;
 type ArtifactMetadata=Record<string,unknown>&{analysisPath:string;sourceId:string;sourceSha256:string;crs:string;coreBounds:number[]};
 type Prepared={artifact:DiscoveryArtifact;metadata:ArtifactMetadata;noData?:ReturnType<typeof DiscoveryEmptyCellSchema.parse>};
-interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain",Prepared>>;runs:Partial<Record<"geometry"|"lidar",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;nativeCheckpoints:Partial<Record<"lidar",DiscoveryArtifact>>}
+interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain",Prepared>>;runs:Partial<Record<"geometry"|"lidar",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;measurements?:unknown[];nativeCheckpoints:Partial<Record<"lidar",DiscoveryArtifact>>}
 
 export async function readBounded(path:string,maximum:number):Promise<Buffer> {
   const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -94,6 +94,19 @@ export class DiscoveryWorker {
   constructor(private readonly config:DiscoveryWorkerConfig,private readonly dependencies:DiscoveryWorkerDependencies={}) {this.fetcher=dependencies.fetch??globalThis.fetch;}
   requestStop():void {this.stopping=true;this.activeController?.abort();}
   cleanupScratch(jobId?:string) {return cleanScratch(this.config.dataRoot,(action,body)=>this.api(action,body),jobId);}
+  async cleanupTemporaryArtifacts(){
+    const work=(await this.api('temporary-artifact-work',{})) as {objects:{artifact:DiscoveryArtifact;jobId:string}[]};
+    for(const {artifact:raw} of work.objects){
+      const artifact=DiscoveryArtifactSchema.parse(raw),path=await managedPath(this.config.dataRoot,artifact.key);
+      if(!/^discovery\/artifacts\/sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u.test(artifact.key))throw Error('Temporary artifact escaped owned storage');
+      const before=await lstat(path).catch(e=>{if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;return undefined;});
+      if(before){if(!before.isFile()||before.isSymbolicLink()||before.uid!==process.geteuid?.())throw Error('Unsafe temporary artifact');
+        const identity=await fileDigest(path);if(identity.sha256!==artifact.sha256||identity.byteSize!==artifact.byteSize)throw Error('Temporary artifact checksum changed');}
+      const authorization=await this.api('temporary-artifact-authorize',{artifact}) as {operationId:string};
+      if(before){const current=await lstat(path);if(current.ino!==before.ino||current.dev!==before.dev||current.size!==before.size||current.mtimeMs!==before.mtimeMs)throw Error('Temporary artifact changed after authorization');await rm(path);}
+      await this.api('temporary-artifact-removed',{operationId:authorization.operationId,artifact,missing:!before});
+    }return work.objects.length;
+  }
   private async api(action:string,body:unknown):Promise<unknown|undefined> {
     const response=await this.fetcher(`${this.config.apiOrigin}/internal/v6/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
     if(response.status===204)return undefined;
@@ -240,15 +253,27 @@ export class DiscoveryWorker {
     }
     complete=complete&&Boolean(state.scenesComplete);
     const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact))));
+    if(complete&&!state.measurements&&terrain&&!terrain.noData){
+      const input=join(directory,'measurement-request.json'),output=join(directory,'measurement.json');
+      await atomicJson(input,{sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,
+        raster:terrain.artifact,coreBounds:work.payload.terrain!.cell.bounds,crs:work.payload.terrain!.source.nativeCrs,
+        resolutionMetres:work.payload.terrain!.source.resolutionMetres});
+      await this.native('measure-discovery-cell.py',['--input',input,'--output',output,'--root',this.config.dataRoot],signal);
+      const evidence=DiscoveryScanMeasurementSchema.parse(await maybeJson(output)),artifact=await this.retain(output);
+      state.measurements=[{evidence,artifact}];state.artifacts.push(artifact);await save();
+    }
     const checkpoint=await this.retain(statePath);
     await stage('SAVING_RESULTS');
     const noData=Object.values(state.prepared).flatMap(p=>p?.noData?[{evidence:p.noData,artifact:p.artifact}]:[]);
-    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?(runs.length?"COMPLETED":"NO_DATA"):"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(noData.length?{noData}:{}),...(state.scenes?{scenes:state.scenes}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?(runs.length?"COMPLETED":"NO_DATA"):"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(noData.length?{noData}:{}),...(state.scenes?{scenes:state.scenes}:{}),...(state.measurements?{measurements:state.measurements}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;
     const claimed=await this.api("claim",{serviceClass:this.config.workClass});
-    if(!claimed)return this.config.workClass==="foreground"?false:(await this.cleanupScratch()).jobs>0;
+    if(!claimed){
+      if(this.config.workClass==='foreground')return false;
+      const scratch=await this.cleanupScratch(),artifacts=await this.cleanupTemporaryArtifacts();return scratch.jobs+artifacts>0;
+    }
     const work=DiscoveryWorkSchema.parse(claimed);
     if((work.kind==="SCAN"&&(!work.payload.terrain||work.payload.imagery||work.payload.models?.visual))||
       ((work.kind==="TRAIN"||work.kind==="EVALUATE")&&work.payload.snapshot.modality!=="LIDAR")||
@@ -285,16 +310,7 @@ export class DiscoveryWorker {
           status:result.complete?'COMPLETED':'CHECKPOINT',revision:work.payload.revision,evaluated:result.evaluated,total:result.total,
           imageDigest:this.config.imageDigest,resources:await this.resources(started)});
       }
-      else if(work.kind==="PUBLISH_MAP_LAYERS") {
-        await this.stage('MAP_LAYERS');
-        const checkpoint=join(directory,"map-products.sqlite");
-        if(work.checkpoint&&!(await lstat(checkpoint).catch(()=>undefined)))await copyFile(await this.artifactPath(work.checkpoint),checkpoint,constants.COPYFILE_EXCL);
-        const input=join(directory,"map-work.json"),output=join(directory,"map-receipt.json");
-        await atomicJson(input,work.payload);
-        await this.native("publish-discovery-map.py",["--input",input,"--output",output,"--root",this.config.dataRoot,"--image-digest",this.config.imageDigest],controller.signal);
-        const parsed=MapPublicationReceiptSchema.parse(await maybeJson(output));this.peakNativeRssMiB=parsed.resources.peakRssMiB;
-        receipt={...parsed,resources:await this.resources(started)};
-      }
+      else if(work.kind==='PUBLISH_MAP_LAYERS')throw Error('Human raster map generation has been retired');
       else if(work.kind==="REGISTER_SOURCE") {
         await this.stage('REGISTERING');
         const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,work.payload);
@@ -317,6 +333,6 @@ export class DiscoveryWorker {
       await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});published=true;return true;
     } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
     finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;
-      if(published)await this.cleanupScratch(work.jobId).catch(()=>{process.stderr.write('Completed scratch cleanup will be retried\n');});}
+      if(published)await this.cleanupScratch(work.jobId).then(()=>this.cleanupTemporaryArtifacts()).catch(()=>{process.stderr.write('Completed scratch cleanup will be retried\n');});}
   }
 }

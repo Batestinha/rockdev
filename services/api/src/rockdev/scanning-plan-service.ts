@@ -70,7 +70,15 @@ export async function captureScanningInputs(db:DiscoveryDatabase,modalities:Scan
     'frozenAt',clock_timestamp()) inputs`)).rows[0]!;
   return InputSchema.parse({...row.inputs as object,configuration:discoveryScanConfiguration,requiredModalities:modalities});
 }
-export async function policyMaskForCell(db:DiscoveryDatabase,bounds:readonly number[],crs:string,halo:number,inputs:ScanningInputs):Promise<ScanPolicyMask>{
+export type ScanPolicyInputs={geologySnapshotIds:string[];settlementSnapshotId:string|null;mainlandBoundaryId:string|null};
+export async function captureScanPolicyInputs(db:DiscoveryDatabase):Promise<ScanPolicyInputs>{
+  const row=(await db.query<{inputs:unknown}>(`SELECT jsonb_build_object(
+    'geologySnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'exclusionAllowed' IS DISTINCT FROM 'false'),'[]'),
+    'settlementSnapshotId',(SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1),
+    'mainlandBoundaryId',(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)) inputs`)).rows[0]!;
+  return z.object({geologySnapshotIds:z.array(z.string()).max(32),settlementSnapshotId:z.string().nullable(),mainlandBoundaryId:z.string().uuid().nullable()}).strict().parse(row.inputs);
+}
+export async function policyMaskForCell(db:DiscoveryDatabase,bounds:readonly number[],crs:string,halo:number,inputs:ScanPolicyInputs):Promise<ScanPolicyMask>{
   const value=(await db.query<{mask:unknown}>('SELECT rockdev.discovery_policy_mask($1,$2,$3,$4,$5,$6) mask',
     [JSON.stringify(bounds),Number(crs.slice(5)),halo,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId])).rows[0]!.mask;
   if(JSON.stringify(value).length>2_000_000)discoveryFail('mask_size','Exclusion mask exceeds the bounded preparation size; simplify the source in a new release');
@@ -162,8 +170,11 @@ export async function previewScanningPlan(pool:DatabasePool,actor:string|null,ra
     if(conditions.some(c=>c.kind==='DISTANCE'&&c.reference==='BOULDERS'))
       await db.query('INSERT INTO rockdev.scanning_plan_points(revision,id,location) SELECT $1,id,location FROM rockdev.boulders WHERE tombstoned_at IS NULL',[revision]);
     const coverage=conditions.some(c=>c.kind==='COVERAGE'),terrain=conditions.some(c=>c.kind==='TERRAIN');
-    const grid=await db.query(`WITH published AS MATERIALIZED (
-      SELECT cell_x,cell_y,bool_or(valid_core_pixels>0) usable FROM rockdev.discovery_map_publications
+    const grid=await db.query(`WITH measured AS MATERIALIZED(
+      SELECT scan_job_id,cell_x,cell_y,valid_core_pixels,native_crs,'LIDAR'::text modality FROM rockdev.discovery_scan_metrics
+      UNION ALL SELECT scan_job_id,cell_x,cell_y,valid_core_pixels,native_crs,modality FROM rockdev.discovery_map_publications
+    ),published AS MATERIALIZED (
+      SELECT cell_x,cell_y,bool_or(valid_core_pixels>0) usable FROM measured
       WHERE $2 AND native_crs=3763 AND modality='LIDAR' GROUP BY cell_x,cell_y)
       INSERT INTO rockdev.scanning_plan_grid(revision,cell_x,cell_y,facts)
       SELECT $1,g.cell_x,g.cell_y,jsonb_strip_nulls(jsonb_build_object(
@@ -171,10 +182,10 @@ export async function previewScanningPlan(pool:DatabasePool,actor:string|null,ra
         -- Coverage is a frozen lifecycle fact. Calling the legacy cell-status
         -- helper here would reevaluate geology over every mainland cell.
         'ready',CASE WHEN $2 THEN CASE WHEN p.usable THEN
-          EXISTS(SELECT 1 FROM rockdev.discovery_cell_work(g.cell_x,g.cell_y) j JOIN rockdev.discovery_map_publications output ON output.scan_job_id=j.id
+          EXISTS(SELECT 1 FROM rockdev.discovery_cell_work(g.cell_x,g.cell_y) j JOIN measured output ON output.scan_job_id=j.id
             WHERE j.state='COMPLETED' AND output.valid_core_pixels>0)
           AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_cell_work(g.cell_x,g.cell_y) j WHERE j.state IN ('QUEUED','RUNNING')
-            OR j.state IN ('COMPLETED','NO_DATA') AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_map_publications output WHERE output.scan_job_id=j.id))
+            OR j.state IN ('COMPLETED','NO_DATA') AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status'=j.state))
           AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.plan_id=$5
             AND a.cell_x BETWEEN floor(g.cell_x*512.0/8000)::int AND ceil((g.cell_x+1)*512.0/8000)::int-1
             AND a.cell_y BETWEEN floor(g.cell_y*512.0/8000)::int AND ceil((g.cell_y+1)*512.0/8000)::int-1

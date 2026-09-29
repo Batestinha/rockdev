@@ -25,7 +25,7 @@ import { discoveryTransaction } from "./discovery-support.js";
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
 import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
 import {budgetMapRead} from './map-read-budget.js';
-import {scratchRetentionWork,authorizeScratchRetention,recordScratchRemoval} from './discovery-storage-service.js';
+import {scratchRetentionWork,authorizeScratchRetention,recordScratchRemoval,temporaryArtifactWork,authorizeTemporaryArtifact,recordTemporaryArtifactRemoval} from './discovery-storage-service.js';
 import {discoveryFeedbackSettings,updateDiscoveryFeedbackSettings} from './discovery-use-feedback.js';
 
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
@@ -124,11 +124,14 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       VALUES($1,ST_GeomFromGeoJSON($2),$3,$4,$5,$6)`,[b.id,JSON.stringify(b.geography),b.reason,actor.topomareUserId,b.supersedesId??null,b.active]);
     return {recorded:true,id:b.id};
   });
-  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing","priority-refresh","retention-work","retention-authorize","retention-removed"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
+  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing","priority-refresh","retention-work","retention-authorize","retention-removed","temporary-artifact-work","temporary-artifact-authorize","temporary-artifact-removed"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
     reply.header("cache-control","no-store");
     if(!input.serviceAuthorized(request))return reply.code(401).send({error:"invalid_service_credential"});
     try {
       if(action==="priority-refresh")return advancePriorityEvaluation(pool,request.body);
+      if(action==='temporary-artifact-work')return temporaryArtifactWork(pool);
+      if(action==='temporary-artifact-authorize')return authorizeTemporaryArtifact(pool,request.body);
+      if(action==='temporary-artifact-removed')return recordTemporaryArtifactRemoval(pool,request.body);
       if(action==='retention-work')return scratchRetentionWork(pool,request.body);
       if(action==='retention-authorize')return authorizeScratchRetention(pool,request.body);
       if(action==='retention-removed')return recordScratchRemoval(pool,request.body);

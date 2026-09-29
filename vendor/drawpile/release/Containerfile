@@ -26,6 +26,7 @@ COPY vendor/drawpile/rockdev-overlay/scoped-move-policy-checkpoint.patch /tmp/ro
 COPY vendor/drawpile/rockdev-overlay/automatic-route-presentation.patch /tmp/rockdev-automatic-route-presentation.patch
 COPY vendor/drawpile/rockdev-overlay/offline-contribution-presentation.patch /tmp/rockdev-offline-contribution-presentation.patch
 COPY vendor/drawpile/rockdev-overlay/contribution-acl-replay.patch /tmp/rockdev-contribution-acl-replay.patch
+COPY vendor/drawpile/rockdev-overlay/cached-photo-presentation.patch /tmp/rockdev-cached-photo-presentation.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -58,7 +59,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-offline-contribution-presentation.patch \
     && git apply --check /tmp/rockdev-contribution-acl-replay.patch \
     && git apply /tmp/rockdev-contribution-acl-replay.patch \
-    && rm /tmp/rockdev-contribution-acl-replay.patch /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
+    && git apply --check /tmp/rockdev-cached-photo-presentation.patch \
+    && git apply /tmp/rockdev-cached-photo-presentation.patch \
+    && rm /tmp/rockdev-cached-photo-presentation.patch /tmp/rockdev-contribution-acl-replay.patch /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-automatic-browser-auth.patch /tmp/rockdev-native-cli-argv.patch \
       /tmp/rockdev-scoped-layer-selection.patch /tmp/rockdev-scoped-gestures.patch \

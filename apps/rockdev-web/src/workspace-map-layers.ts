@@ -4,11 +4,10 @@ import {mapLibreRasterSource} from './map-catalog-api.js';
 // These are the display layers. Analysis products remain available to the
 // detector and evidence inspection, but are not map overlays.
 export const WORKSPACE_RASTER_IDS = new Set([
-  'discovery-imagery', 'discovery-elevation', 'discovery-slope', 'discovery-hillshade',
-  'lidar-source-coverage', 'lneg-geological-sheets', 'lneg-rock-types', 'ortofotos',
+  'discovery-imagery', 'lneg-geological-sheets', 'lneg-rock-types', 'ortofotos',
 ]);
 export function workspaceDisplayCatalog<T extends RockdevCurrentMapCatalog>(catalog:T):T {
-  const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS']);
+  const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP']);
   return {...catalog,sources:catalog.sources.filter(source=>roles.has(source.role))} as T;
 }
 export function workspaceOfflineSourceIds(catalog:RockdevMapCatalog,visibleLayers:readonly MapLayerDescriptor[],trails:boolean):string[] {

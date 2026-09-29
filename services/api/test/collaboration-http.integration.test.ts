@@ -73,6 +73,7 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         }catch(error){throw new Error(`collaboration stream ${stage} failed: ${String(error)}`,{cause:error});}
         finally{clearTimeout(timeout);abort.abort();}
       };
+      const streams:AbortController[]=[];
       try{
         const name=await request(bases[0]!,target('NAME')+'/lease',first,'POST',{});
         expect(name.status).toBe(200);
@@ -81,6 +82,22 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         const tide=await request(bases[1]!,target('CHARACTERISTIC_TIDE_DEPENDENT')+'/lease',second,'POST',{});
         expect(tide.status).toBe(200);
         const tideLease=await tide.json() as {leaseId:string;fieldRevision:number};
+        // A completed GET must keep its SSE response open. Otherwise both
+        // workspace subscribers reconnect and refresh their panels every 2s.
+        const steady=new AbortController();streams.push(steady);
+        const snapshot=await (await request(bases[1]!,`/v11/rockdev/places/${place.placeId}/collaboration`,second,'GET')).json() as {sequence:number};
+        const response=await fetch(`${bases[1]}/v11/rockdev/places/${place.placeId}/events?after=${snapshot.sequence}`,{
+          headers:headers(second),signal:steady.signal});
+        expect(response.status).toBe(200);
+        let ended=false,heartbeats=0;
+        const reader=response.body!.getReader(),decoder=new TextDecoder();
+        const consuming=(async()=>{try{for(;;){const chunk=await reader.read();
+          if(chunk.done){ended=true;break;}
+          heartbeats+=(decoder.decode(chunk.value,{stream:true}).match(/event: heartbeat/gu)??[]).length;
+        }}catch{if(!steady.signal.aborted)ended=true;}})();
+        await new Promise(resolve=>setTimeout(resolve,4_500));
+        expect(ended).toBe(false);expect(heartbeats).toBeGreaterThanOrEqual(1);
+        steady.abort();await consuming;
         const saved=await request(bases[0]!,target('NAME'),first,'PATCH',{
           mutationId:randomUUID(),leaseId:nameLease.leaseId,
           expectedFieldRevision:nameLease.fieldRevision,value:'Edited by first operator'});
@@ -139,7 +156,7 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
           expectedFieldRevision:nameLease.fieldRevision+1,value:'Revoked edit'});
         expect(denied.status).toBe(403);
         expect(await denied.json()).toEqual({error:'permission_denied',reason:'GRANT_REVOKED'});
-      }finally{await Promise.all(servers.map(server=>server.close()));}
+      }finally{streams.forEach(stream=>stream.abort());await Promise.all(servers.map(server=>server.close()));}
     });
   },30_000);
 });

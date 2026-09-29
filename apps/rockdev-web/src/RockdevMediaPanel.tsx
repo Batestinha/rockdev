@@ -10,6 +10,7 @@ import {
 } from "antd";
 import { Archive, ExternalLink, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {TopoPreview} from "./TopoPreview.js";
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -18,7 +19,7 @@ import {OfflinePhotoReplacementCapture} from "./OfflinePhotoReplacement.js";
 import {OfflinePhotoMarkup} from "./OfflinePhotoMarkup.js";
 import {IncrementalSha256} from "./sha256-incremental.js";
 import {
-  RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, beginPhotoReplacement,
+  RockdevMediaRequestError, archiveProblem, beginPhotoReplacement,
   cancelPhotoReplacement, completePhotoUpload, confirmPhotoReplacement, createProblem,
   createProblemOnPhoto, createReplacementPhotoUpload, deletePhoto, launchProblemEditor,
   loadPlaceMediaV4, photoDeclaration, preparePhotoReplacement, putPhotoUpload,
@@ -45,30 +46,6 @@ function reserveEditorTab(): Window | null {
   return tab;
 }
 
-function Preview({ photoId, alt, revisionId, updating, lineMissing }: {
-  photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
-}) {
-  const [url, setUrl] = useState<string>();
-  const [error, setError] = useState<string>();
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setUrl(undefined); setError(undefined);
-    void authorizeTopoPreview(photoId).then((authorization) => {
-      if (active) { setUrl(authorization.url); setError(undefined); }
-    }).catch((caught) => {
-      if (active) setError(caught instanceof Error ? caught.message : "Preview unavailable");
-    });
-    return () => { active = false; };
-  }, [photoId, revisionId, retry]);
-  return <div className="topo-preview">
-    {url ? <Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer"
-      preview={{ mask: "Open large viewer" }} /> : error ? <Alert type="warning" message="Preview unavailable" description={error}
-        action={<Button onClick={() => setRetry(value => value + 1)}>Retry preview</Button>} /> : <Skeleton.Image active />}
-    {updating ? <Typography.Text type="secondary">Updating preview…</Typography.Text> : null}
-    {lineMissing ? <Typography.Text type="secondary">No route line is visible yet. Open topo editor to draw it.</Typography.Text> : null}
-  </div>;
-}
 
 function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boulderName:string;boulderId:string}){
   const offline=useRockdevOffline();
@@ -448,7 +425,7 @@ export function RockdevMediaPanel({
                       Replace photo</Button> : null}
                 </Space>
                 <div className="photo-card-grid">
-                  <Preview photoId={photo.id} alt={`Topo preview for ${boulder.name}`}
+                  <TopoPreview photoId={photo.id} alt={`Topo preview for ${boulder.name}`}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&

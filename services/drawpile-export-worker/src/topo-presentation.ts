@@ -102,17 +102,17 @@ const NUMERAL_PATHS:Readonly<Record<string,string>>={
   '9':'M10 87 C37 103 53 81 53 42 C53 15 44 6 29 6 C14 6 7 16 7 31 C7 51 36 61 52 43',
 };
 export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:number):Buffer{
-  // The verified composite is also shown as a narrow photo thumbnail. Keep
-  // numbers readable there while sizing them from the original photo pixels.
-  const size=Math.max(28,Math.round(Math.min(width,height)*0.1));
+  // Keep the label in photo coordinates so every preview displays the same
+  // placement. Presentation v2 uses one third of the previous dimensions.
+  const size=Math.max(28,Math.round(Math.min(width,height)*0.1))/3;
   const placed:Array<[number,number,number,number]>=[];
   const text=labels.map(label=>{
     if(!Number.isSafeInteger(label.number)||label.number<1)throw new Error('Invalid route number');
     const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
     const [ax,ay]=label.anchor;
     const candidates:[[number,number],[number,number],[number,number],[number,number]]=[
-      [ax+size*0.45,ay],[ax-boxWidth-size*0.45,ay],
-      [ax-boxWidth/2,ay-boxHeight-size*0.3],[ax-boxWidth/2,ay+boxHeight+size*0.3],
+      [ax+size*0.15,ay],[ax-boxWidth-size*0.15,ay],
+      [ax-boxWidth/2,ay-boxHeight-size*0.1],[ax-boxWidth/2,ay+boxHeight+size*0.1],
     ];
     const fits=(x:number,y:number)=>placed.every(([left,top,right,bottom])=>
       x>right+3||x+boxWidth<left-3||y-boxHeight>bottom+3||y<top-3);

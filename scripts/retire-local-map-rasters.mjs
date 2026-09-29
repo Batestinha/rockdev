@@ -32,6 +32,26 @@ export function retireLocalMapRasters(input,now=new Date().toISOString()) {
   next.changedArtifactIds=next.artifacts.map(a=>a.artifactId);
   return {manifest:RockdevGeospatialDeploymentV4Schema.parse(next),retiredFiles};
 }
+/** Retire only human terrain maps; retain imagery, geology, vectors and routing. */
+export function retireHumanTerrainMaps(input,now=new Date().toISOString()){
+  const before=RockdevGeospatialDeploymentV4Schema.parse(input),next=structuredClone(before);
+  const ids=new Set(next.catalog.sources.filter(s=>['LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS'].includes(s.role)).map(s=>s.sourceId));
+  next.catalog.sources=next.catalog.sources.filter(s=>!ids.has(s.sourceId));
+  next.catalog.coverage=next.catalog.coverage.filter(c=>!ids.has(c.sourceId)&&!['DSM','DTM'].includes(c.product));
+  const urls=new Set(next.catalog.sources.flatMap(s=>'archiveUrl' in s?[s.archiveUrl]:[]));
+  for(const c of next.catalog.coverage)for(const h of c.hosted)urls.add(h.archiveUrl);
+  for(const shard of next.catalog.trailRoutingGraph?.shards??[])urls.add(shard.archiveUrl);
+  const retiredFiles=next.artifacts.filter(a=>!urls.has(`${next.publicMapOrigin}/maps/${a.fileName}`));
+  next.artifacts=next.artifacts.filter(a=>!retiredFiles.some(old=>old.artifactId===a.artifactId));
+  const retainedIds=new Set(next.artifacts.map(a=>a.artifactId));
+  next.derivationReceipts=next.derivationReceipts.filter(d=>d.outputs.every(o=>retainedIds.has(o.artifactId)));
+  next.nationalDerivations=next.nationalDerivations.map(d=>({...d,outputs:d.outputs.filter(o=>retainedIds.has(o.artifactId))})).filter(d=>d.outputs.length);
+  next.previousCatalogVersion=before.catalog.catalogVersion;
+  next.catalog.catalogVersion=`national-${digest({sources:next.catalog.sources,coverage:next.catalog.coverage}).slice(0,32)}`;
+  next.catalog.generatedAt=now;if('generatedAt' in next)next.generatedAt=now;
+  next.changedCatalogIds=next.catalog.sources.map(s=>s.sourceId);next.changedArtifactIds=next.artifacts.map(a=>a.artifactId);
+  return {manifest:RockdevGeospatialDeploymentV4Schema.parse(next),retiredFiles};
+}
 async function boundedJson(path) {
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
   try{const s=await file.stat();if(!s.isFile()||s.size>8*1024**2)throw Error('Invalid map metadata');return JSON.parse(await file.readFile('utf8'));}finally{await file.close();}
@@ -106,7 +126,7 @@ export async function applyMapRetirement(before,after,root,pool) {
 async function main(){const args=process.argv.slice(2),get=k=>args[args.indexOf(k)+1];
   if(!args.includes('--before')||!args.includes('--after'))throw Error('Use --before MANIFEST --after MANIFEST [--apply --map-root ROOT]');
   const before=RockdevGeospatialDeploymentV4Schema.parse(await boundedJson(get('--before')));
-  if(!args.includes('--apply')){const result=retireLocalMapRasters(before);await writeAtomic(get('--after'),result.manifest);console.log(JSON.stringify({catalogVersion:result.manifest.catalog.catalogVersion,retiredFiles:result.retiredFiles.map(a=>a.fileName)}));return;}
+  if(!args.includes('--apply')){const result=args.includes('--human-terrain')?retireHumanTerrainMaps(before):retireLocalMapRasters(before);await writeAtomic(get('--after'),result.manifest);console.log(JSON.stringify({catalogVersion:result.manifest.catalog.catalogVersion,retiredFiles:result.retiredFiles.map(a=>a.fileName)}));return;}
   const after=RockdevGeospatialDeploymentV4Schema.parse(await boundedJson(get('--after')));
   const secret=await open(process.env.ROCKDEV_DATABASE_URL_FILE,constants.O_RDONLY|constants.O_NOFOLLOW);let url;
   try{const s=await secret.stat();if(!s.isFile()||s.size>4096||(s.mode&0o077))throw Error('Private operator database file required');url=(await secret.readFile('utf8')).trim();}finally{await secret.close();}

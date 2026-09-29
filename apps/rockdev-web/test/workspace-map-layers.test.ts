@@ -29,22 +29,22 @@ describe('workspace LiDAR layers',()=>{
     expect(workspaceOfflineSourceIds(catalog,[layer('ortofotos','IMAGERY')],true)).toEqual(['vector','ortofotos','trails']);
     expect(workspaceOfflineSourceIds(catalog,[],false)).toEqual(['vector']);
   });
-  it('exposes every published derived LiDAR product but keeps it off initially',()=>{
+  it('omits retired LiDAR products from existing live and saved catalogs',()=>{
     const published=[
       layer('discovery-elevation','ELEVATION'),layer('discovery-slope','SLOPE'),
       layer('discovery-hillshade','HILLSHADE'),layer('lidar-source-coverage','COVERAGE'),
       layer('discovery-imagery','IMAGERY'),
     ];
     const visible=workspaceRasterLayers(published,undefined,'source-a');
-    expect(visible.map(item=>item.id)).toEqual(published.map(item=>item.id));
-    expect(visible.slice(0,4).every(item=>defaultRasterState(item).visible===false)).toBe(true);
+    expect(visible.map(item=>item.id)).toEqual(['discovery-imagery']);
+    expect(defaultRasterState(visible[0]!).visible).toBe(false);
   });
-  it('retains derived elevation, slope and contour catalog sources for map rendering',()=>{
+  it('excludes analysis and retired terrain sources from renderer residency',()=>{
     const catalog={schemaVersion:4,catalogVersion:'test',sources:[
       {sourceId:'base',role:'VECTOR_BASEMAP'},{sourceId:'dem',role:'LIDAR_DEM'},
       {sourceId:'slope',role:'LIDAR_SLOPE'},{sourceId:'contours',role:'LIDAR_CONTOURS'},
       {sourceId:'analysis-only',role:'ANALYSIS'},
     ]} as any;
-    expect(workspaceDisplayCatalog(catalog).sources.map((source:any)=>source.sourceId)).toEqual(['base','dem','slope','contours']);
+    expect(workspaceDisplayCatalog(catalog).sources.map((source:any)=>source.sourceId)).toEqual(['base']);
   });
 });

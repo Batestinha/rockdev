@@ -1,4 +1,4 @@
-import {retireLocalMapRasters} from "./retire-local-map-rasters.mjs";
+import {retireLocalMapRasters,retireHumanTerrainMaps} from "./retire-local-map-rasters.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -115,6 +115,17 @@ test("publisher rejects missing and mismatched national runtime bindings",()=>{
   assert.throws(()=>validateGeospatialAcquisitionInventory(missing),/inventory keys/u);
   const wrong=inventory();wrong.geospatialAcquisition.terrainRender.fileName="wrong.pmtiles";
   assert.throws(()=>validateGeospatialAcquisitionInventory(wrong),/terrain render runtime binding/u);
+});
+
+test("terrain-free publications keep imagery and vectors without a rendered DSM",async()=>{
+  const historical=JSON.parse(await readFile(new URL("../ops/production/test-fixtures/discovery-geospatial.json",import.meta.url),"utf8"));
+  const manifest=retireHumanTerrainMaps(retireLocalMapRasters(historical).manifest).manifest;
+  assert.deepEqual(geospatialRuntimeBindings(manifest),{imagery:imagery(),terrainRender:null});
+  const v5=inventory(ARTIFACTS.filter(([id])=>id!=='portugal-copernicus-dsm'));
+  v5.geospatialAcquisition.schemaVersion=5;v5.geospatialAcquisition.terrainRender=null;
+  assert.doesNotThrow(()=>validateGeospatialAcquisitionInventory(v5));
+  v5.geospatialAcquisition.terrainRender={sourceId:'portugal-copernicus-dsm',fileName:'old.pmtiles'};
+  assert.throws(()=>validateGeospatialAcquisitionInventory(v5),/retires all human terrain/u);
 });
 
 test("new publications reject retired geospatial inventories", () => {

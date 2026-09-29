@@ -50,6 +50,10 @@ export class DiscoveryLearningService {
     if(parsed.scene.annotations.length||parsed.scene.fullyReviewed||parsed.scene.reviewedRegions.length)
       discoveryFail("scene_truth_boundary","source generation cannot create human annotations");
     const run=async(c:PoolClient)=>{
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[parsed.scene.raster.key]);
+      if((await c.query(`SELECT 1 FROM rockdev.discovery_storage_retention_events WHERE scope='TEMPORARY_SCAN_ARTIFACT'
+        AND object_key=$1 AND action='AUTHORIZED' LIMIT 1`,[parsed.scene.raster.key])).rowCount)
+        discoveryFail('scene_raster_retired','This temporary analysis raster has been released; create a new retained scene window');
       const source=(await c.query<{source_id:string;native_crs:string;resolution:number}>(`SELECT source_id,
         manifest->>'nativeCrs' native_crs,(manifest->>'resolutionMetres')::double precision resolution
         FROM rockdev.discovery_sources WHERE manifest_sha256=$1 AND modality=$2`,

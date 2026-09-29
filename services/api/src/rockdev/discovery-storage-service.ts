@@ -1,10 +1,11 @@
 import {StorageScratchAuthorizationSchema,StorageScratchQueueSchema,StorageRemovalReceiptSchema} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
+import {DiscoveryArtifactSchema} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryUuid,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 
-const eligible=`j.state IN ('COMPLETED','NO_DATA') AND j.lease_id IS NULL
-  AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.completed)
+const eligible=`(j.state IN ('COMPLETED','NO_DATA') AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status' IN ('COMPLETED','NO_DATA'))
+    OR j.kind='PUBLISH_MAP_LAYERS' AND j.state='CANCELLED' AND j.failure_code='RASTER_MAPS_RETIRED') AND j.lease_id IS NULL
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_storage_retention_events e WHERE e.scope='DISCOVERY_SCRATCH'
     AND e.object_key='discovery/jobs/'||j.job_key AND e.action='REMOVED')`;
 export async function pendingScratchRetention(db:DiscoveryDatabase) {
@@ -51,4 +52,60 @@ export async function recordScratchRemoval(pool:DatabasePool,raw:unknown) {
       [input.operationId,authorization.object_key,authorization.job_id,input,discoveryDigest(input)]);
     return {recorded:true};
   });
+}
+
+// Byte retirement never mutates the original receipts. Full analysis rasters
+// referenced by historical scenes/snapshots remain required learning evidence.
+const disposableArtifacts=`WITH candidates AS (
+  SELECT a artifact,j.id job_id FROM rockdev.discovery_jobs j JOIN rockdev.discovery_receipts r ON r.job_id=j.id
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(r.receipt->'artifacts','[]')) a
+    WHERE j.kind='SCAN' AND j.state IN ('COMPLETED','NO_DATA') AND r.completed AND a->>'mediaType'='image/tiff'
+  UNION ALL SELECT product->'display',p.job_id FROM rockdev.discovery_map_publications p
+    CROSS JOIN LATERAL jsonb_array_elements(p.receipt->'products') product WHERE p.modality='LIDAR'
+  UNION ALL SELECT product->'values',p.job_id FROM rockdev.discovery_map_publications p
+    CROSS JOIN LATERAL jsonb_array_elements(p.receipt->'products') product WHERE p.modality='LIDAR' AND product ? 'values'
+), eligible AS (
+ SELECT DISTINCT ON (artifact->>'key') artifact,job_id FROM candidates a
+ WHERE artifact IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM rockdev.discovery_storage_retention_events e WHERE e.scope='TEMPORARY_SCAN_ARTIFACT'
+    AND e.object_key=a.artifact->>'key' AND e.action='REMOVED')
+ AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_scenes s WHERE s.registration#>>'{scene,raster,sha256}'=a.artifact->>'sha256')
+ AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_training_snapshots s WHERE position((a.artifact->>'sha256') in s.snapshot::text)>0)
+ AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.state IN ('QUEUED','RUNNING') AND (
+   position((a.artifact->>'sha256') in j.payload::text)>0 OR j.checkpoint->>'sha256'=a.artifact->>'sha256' OR
+   EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND
+     r.receipt->'artifacts' @> jsonb_build_array(jsonb_build_object('sha256',a.artifact->>'sha256')))))
+ AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_work w WHERE w.state IN ('QUEUED','BUILDING'))
+ ORDER BY artifact->>'key',job_id
+) `;
+export async function pendingTemporaryArtifacts(db:DiscoveryDatabase){
+ return Boolean((await db.query(disposableArtifacts+'SELECT 1 FROM eligible LIMIT 1')).rowCount);
+}
+export async function temporaryArtifactWork(db:DiscoveryDatabase){
+ const rows=(await db.query(disposableArtifacts+'SELECT artifact,job_id FROM eligible LIMIT 16')).rows;
+ return {objects:rows.map(r=>({artifact:DiscoveryArtifactSchema.parse(r.artifact),jobId:r.job_id}))};
+}
+export async function authorizeTemporaryArtifact(pool:DatabasePool,raw:unknown){
+ const input=z.object({artifact:DiscoveryArtifactSchema}).strict().parse(raw),key=input.artifact.key;
+ return discoveryTransaction(pool,async c=>{
+  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[key]);
+  const row=(await c.query(disposableArtifacts+"SELECT * FROM eligible WHERE artifact->>'key'=$1",[key])).rows[0];
+  if(!row||discoveryDigest(row.artifact)!==discoveryDigest(input.artifact))discoveryFail('retention_pinned','Raster remains needed by active work or learning evidence');
+  const evidence={policy:'TEMPORARY_LIDAR_INPUTS_V1',artifact:input.artifact},sha=discoveryDigest(evidence),id=discoveryUuid(key+':'+sha);
+  await c.query(`INSERT INTO rockdev.discovery_storage_retention_events(operation_id,action,scope,object_key,job_id,evidence,evidence_sha256)
+   VALUES($1,'AUTHORIZED','TEMPORARY_SCAN_ARTIFACT',$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[id,key,row.job_id,evidence,sha]);
+  return {operationId:id};
+ });
+}
+export async function recordTemporaryArtifactRemoval(pool:DatabasePool,raw:unknown){
+ const input=z.object({operationId:z.string().uuid(),artifact:DiscoveryArtifactSchema,missing:z.boolean()}).strict().parse(raw);
+ return discoveryTransaction(pool,async c=>{
+  const a=(await c.query(`SELECT * FROM rockdev.discovery_storage_retention_events WHERE operation_id=$1
+    AND scope='TEMPORARY_SCAN_ARTIFACT' AND action='AUTHORIZED'`,[input.operationId])).rows[0];
+  if(!a||discoveryDigest(a.evidence.artifact)!==discoveryDigest(input.artifact))discoveryFail('retention_authorization','Removal differs from its authorized artifact');
+  await c.query(`INSERT INTO rockdev.discovery_storage_retention_events(operation_id,action,scope,object_key,job_id,evidence,evidence_sha256)
+   VALUES($1,'REMOVED','TEMPORARY_SCAN_ARTIFACT',$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+   [input.operationId,a.object_key,a.job_id,input,discoveryDigest(input)]);
+  return {recorded:true};
+ });
 }

@@ -11,6 +11,18 @@ type Receipt=z.infer<typeof DiscoveryScanReceiptSchema>;
 export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receipt:Receipt) {
   if(!payload.terrain||payload.imagery||payload.models?.visual||receipt.runs.some(run=>run.modality!=="LIDAR"||Boolean(run.surfaceHypotheses?.length))||receipt.noData?.some(item=>item.evidence.modality!=="LIDAR")||receipt.scenes?.some(item=>item.scene.modality!=="LIDAR"))
     discoveryFail("scanner_retired","Only LiDAR scan receipts can be published");
+  for(const {evidence,artifact} of receipt.measurements??[]){
+    const p=payload.terrain!;
+    if(evidence.sourceId!==p.source.sourceId||evidence.sourceSha256!==p.sourceManifestSha256||evidence.crs!==p.source.nativeCrs||
+      evidence.resolutionMetres!==p.source.resolutionMetres||evidence.coreBounds.some((v,i)=>v!==p.cell.bounds[i])||
+      evidence.totalCorePixels!==Math.round(512/p.source.resolutionMetres)**2||
+      artifact.mediaType!=='application/json'||artifact.byteSize>65536||
+      !receipt.artifacts.some(a=>a.sha256===artifact.sha256&&a.key===artifact.key&&a.byteSize===artifact.byteSize)||
+      !receipt.artifacts.some(a=>a.mediaType==='image/tiff'&&a.sha256===evidence.rasterSha256))
+      discoveryFail('scan_measurement_binding','Scan measurements differ from the issued native cell or retained artifact');
+    if(p.scanPolicyMask&&evidence.policyCoverage?.maskSha256!==p.scanPolicyMask.sha256)
+      discoveryFail('scan_measurement_policy_binding','Scan measurements differ from the issued policy mask');
+  }
   const expected=new Set<string>();
   if(payload.terrain){expected.add("GEOMETRY");if(payload.models?.lidar)expected.add("TERRAIN_FCN");}
   const emptyModalities=new Set<string>();
@@ -94,9 +106,10 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       const [west,south,east,north]=run.sourceEvidence.metricBounds,resolution=run.sourceEvidence.resolutionMetres;
       const columns=(east-west)/resolution,rows=(north-south)/resolution;
       const window=scene.scene.window;
-      if(Math.abs(scene.transform[2]-west)>1e-6||Math.abs(scene.transform[5]-north)>1e-6||
+      const offsetColumn=(scene.transform[2]-west)/resolution,offsetRow=(north-scene.transform[5])/resolution;
+      if(Math.abs(offsetColumn-Math.round(offsetColumn))>1e-6||Math.abs(offsetRow-Math.round(offsetRow))>1e-6||offsetColumn< -1e-6||offsetRow< -1e-6||
         Math.abs(columns-Math.round(columns))>1e-6||Math.abs(rows-Math.round(rows))>1e-6||
-        window.column+window.width>Math.round(columns)||window.row+window.height>Math.round(rows)||
+        offsetColumn+window.column+window.width>Math.round(columns)||offsetRow+window.row+window.height>Math.round(rows)||
         windowBounds[0]<west-1e-6||windowBounds[1]<south-1e-6||windowBounds[2]>east+1e-6||windowBounds[3]>north+1e-6)
         discoveryFail("scan_scene_raster_binding","scene transform or pixel window differs from its issued analysis raster");
     }

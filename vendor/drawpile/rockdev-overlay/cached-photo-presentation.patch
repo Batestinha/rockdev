@@ -1,0 +1,41 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index 94daab3..c50a4c0 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -909,7 +909,17 @@ protected:
+ 		canvas::CanvasModel *model = m_canvas->canvas();
+ 		if(!model || m_layers.isEmpty()) return;
+ 		canvas::PaintEngine *engine = model->paintEngine();
+-		QImage photo = engine->getLayerImage(1).convertToFormat(QImage::Format_ARGB32);
++		// The photo layer is immutable during scoped authoring. Keep its native
++		// content alive and flatten it only when that content actually changes.
++		const drawdance::CanvasState state = engine->viewCanvasState();
++		const auto background = state.searchLayer(1, true);
++		const auto *content = std::get_if<drawdance::LayerContent>(&background.data);
++		if(!content || content->isNull()) return;
++		if(m_photoContent.get() != content->get()) {
++			m_photoContent = *content;
++			m_photo = engine->getLayerImage(1).convertToFormat(QImage::Format_ARGB32);
++		}
++		const QImage &photo = m_photo;
+ 		if(photo.isNull() || qint64(photo.width()) * photo.height() > 20000000) return;
+ 		const QPointF origin = m_canvas->mapViewPointToCanvas(QPointF(0, 0));
+ 		const QPointF xAxis = m_canvas->mapViewPointToCanvas(QPointF(1, 0)) - origin;
+@@ -995,7 +1005,7 @@ protected:
+ 			const QPointF anchor = canvasToView.map(QPointF(bounds.x()+lastX,bounds.y()+lastY));
+ 			const QString value = QString::number(number);
+ 			const qreal textWidth = QFontMetricsF(font).horizontalAdvance(value);
+-			const qreal labelX = qBound(qreal(2), anchor.x()+10,
++			const qreal labelX = qBound(qreal(2), anchor.x()+3,
+ 				qMax(qreal(2),qreal(width())-textWidth-2));
+ 			const qreal labelY = qBound(qreal(24), anchor.y(), qMax(qreal(24),qreal(height()-2)));
+ 			QPainterPath path; path.addText(QPointF(labelX,labelY),font,value);
+@@ -1028,6 +1038,8 @@ private:
+ 	}
+ 	view::CanvasWrapper *m_canvas;
+ 	docks::ToolSettings *m_toolSettings;
++	drawdance::LayerContent m_photoContent = drawdance::LayerContent::null();
++	QImage m_photo;
+ 	QVector<QPair<int,int>> m_layers;
+ };
+ 

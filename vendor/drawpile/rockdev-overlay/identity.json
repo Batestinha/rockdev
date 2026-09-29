@@ -44,6 +44,10 @@
     {
       "path": "contribution-acl-replay.patch",
       "sha256": "f3804dcf5f7dcf3da42a220489fe38b2fa8e5c3bd7cd6867d2a7d01de3bc517a"
+    },
+    {
+      "path": "cached-photo-presentation.patch",
+      "sha256": "8b66c0832f133dcdfefffef7e62e6f68133809fbe1d23660b2451e4bf197dcb8"
     }
   ],
   "ownership": "ROCKDEV",
@@ -60,6 +64,7 @@
     "scoped-route-style-and-visible-movement",
     "automatic-route-presentation",
     "offline-contribution-presentation",
-    "recoverable-operator-only-contribution-replay"
+    "recoverable-operator-only-contribution-replay",
+    "cached-photo-presentation"
   ]
 }

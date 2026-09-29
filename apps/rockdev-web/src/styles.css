@@ -725,6 +725,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend .raster-layer-panel--compact > .ant-typography { margin: 3px 0; font-size: 10px; }
 .rockdev-map-legend .raster-layer-panel--compact { min-width: 0; max-width: 100%; }
 .rockdev-map-legend .raster-layer-panel--compact .raster-layer-row { padding: 6px 0; }
+.rockdev-map-legend .raster-layer-group > .legend-heading { display: block; margin-top: 6px; color: #52645b; }
+.rockdev-map-legend .raster-layer-group > .raster-layer-row:last-child { border-bottom: 0; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-slider { margin: 6px 4px; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-space { gap: 3px !important; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-btn { height: 23px; padding-inline: 5px; font-size: 10px; }

@@ -82,8 +82,9 @@ export async function loadPlaceMediaV4(placeId: string, signal?: AbortSignal, in
   return RockdevPlaceMediaResponseV4Schema.parse(await response.json());
 }
 
-export async function authorizeTopoPreview(photoId: string) {
-  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`);
+export async function authorizeTopoPreview(photoId: string, signal?: AbortSignal) {
+  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`,
+    signal ? { signal } : {});
   if (!response.ok) throw await responseError(response);
   return RockdevPreviewAuthorizationResponseSchema.parse(await response.json());
 }

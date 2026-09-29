@@ -65,8 +65,21 @@ def prepare(request:dict,root:Path,directory:Path):
             rgb=np.repeat(gray[:,:,None],3,axis=2)
             if valid.mean()<.5:continue
             column,row,width,height=map(int,(window.col_off,window.row_off,window.width,window.height))
-            identity={"sourceId":request["sourceId"],"sourceSha256":request["sourceSha256"],"modality":request["modality"],"rasterSha256":request["raster"]["sha256"],
-                      "window":{"column":column,"row":row,"width":width,"height":height}}
+            # Keep only the review/training window. The complete analysis cell
+            # is temporary; crop coordinates preserve its exact native grid.
+            crop_transform=source.window_transform(window)
+            crop_path=directory/f'window-{column}-{row}-{width}-{height}.tif'
+            profile=source.profile.copy();profile.update(driver='GTiff',width=width,height=height,
+                transform=crop_transform,count=1,tiled=True,blockxsize=256,blockysize=256,compress='deflate')
+            crop_path.unlink(missing_ok=True)
+            with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),rasterio.open(crop_path,'w',**profile) as crop:
+                crop.write(data.filled(source.nodata if source.nodata is not None else np.nan),1)
+                crop.write_mask(valid.astype('uint8')*255)
+                crop.update_tags(**source.tags(),original_raster_sha256=request['raster']['sha256'],
+                    original_window_column=column,original_window_row=row)
+            raster=retain_artifact(root,crop_path,'image/tiff');artifacts.append(raster)
+            identity={"sourceId":request["sourceId"],"sourceSha256":request["sourceSha256"],"modality":request["modality"],"rasterSha256":raster['sha256'],
+                      "window":{"column":0,"row":0,"width":width,"height":height}}
             scene_id=digest(identity)
             preview_path=directory/(scene_id+".png")
             rgba=np.concatenate((rgb,(valid.astype(np.uint8)*255)[:,:,None]),axis=2)
@@ -84,8 +97,8 @@ def prepare(request:dict,root:Path,directory:Path):
             group=f"{source.crs}:{math.floor(center_x/2000)}:{math.floor(center_y/2000)}"
             scene={"sceneId":scene_id,"areaId":group,"spatialGroup":group,"partition":"TRAIN","modality":request["modality"],
                 "sourceId":request["sourceId"],"sourceSha256":request["sourceSha256"],"annotationSha256":digest(empty),
-                "raster":request["raster"],"window":identity["window"],**empty}
-            scenes.append({"scene":scene,"nativeCrs":str(source.crs),"transform":list(source.transform)[:6],
+                "raster":raster,"window":identity["window"],**empty}
+            scenes.append({"scene":scene,"nativeCrs":str(source.crs),"transform":list(crop_transform)[:6],
                 "bounds":{"type":"Polygon","coordinates":[[[lon,lat] for lon,lat in zip(longitude,latitude)]]},"preview":preview})
     return {"scenes":scenes,"artifacts":artifacts}
 

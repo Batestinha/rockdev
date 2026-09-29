@@ -182,34 +182,24 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
     const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
     if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');
     const emptySource=()=>({measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[] as string[],sourcesTruncated:false});
-    const publications=(await c.query(`WITH selected AS (
+    const publications=(await c.query(`WITH measured AS (
+      SELECT scan_job_id,source_sha256,native_crs,cell_x,cell_y,native_resolution,valid_core_pixels,total_core_pixels,geography,
+        'LIDAR'::text modality,recorded_at observed_at FROM rockdev.discovery_scan_metrics
+      UNION ALL SELECT scan_job_id,source_sha256,native_crs,cell_x,cell_y,native_resolution,valid_core_pixels,total_core_pixels,geography,
+        modality,created_at observed_at FROM rockdev.discovery_map_publications
+    ),selected AS (
       SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,j.state scan_state
-      FROM rockdev.discovery_map_publications p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
+      FROM measured p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
       JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_sha256
       WHERE p.native_crs=3763 AND p.modality='LIDAR' AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
       ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
-        (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.revision DESC)
+        (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.observed_at DESC)
       SELECT floor(cell_x*512.0/$5)::int i,floor(cell_y*512.0/$5)::int j,modality,
         count(*)*262144.0 measured,sum(valid_core_pixels*native_resolution*native_resolution) valid,
         sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) processed,
         (array_agg(DISTINCT source_sha256))[1:32] revisions,count(DISTINCT source_sha256)>32 truncated
       FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
-    const publicationWork=(await c.query(`WITH cells AS (
-      SELECT DISTINCT ON ((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float,
-        (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float,j.payload ? 'terrain')
-        j.*,floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float/$5)::int i,
-        floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float/$5)::int k
-      FROM rockdev.discovery_jobs j JOIN rockdev.discovery_scan_footprints f ON f.job_id=j.id
-      WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j) AND f.geometry && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
-      ORDER BY (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float,
-        (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float,j.payload ? 'terrain',j.queued_at DESC,j.id DESC)
-      SELECT i,k,CASE WHEN s.payload ? 'terrain' THEN 'LIDAR' ELSE 'VISUAL' END modality,
-        count(*) FILTER(WHERE (s.state='COMPLETED' AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_map_publications p WHERE p.scan_job_id=s.id))
-          OR EXISTS(SELECT 1 FROM rockdev.discovery_jobs p WHERE p.kind='PUBLISH_MAP_LAYERS' AND p.payload->>'scanJobId'=s.id::text AND p.state IN ('QUEUED','RUNNING')))::int pending,
-        count(*) FILTER(WHERE EXISTS(SELECT 1 FROM rockdev.discovery_jobs p WHERE p.kind='PUBLISH_MAP_LAYERS' AND p.payload->>'scanJobId'=s.id::text
-          AND p.state='RUNNING' AND p.lease_until>clock_timestamp()))::int running
-      FROM cells s GROUP BY i,k,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
-    const publicationCounts=new Map(publicationWork.map(p=>[`${p.i}:${p.k}:${p.modality}`,{pending:p.pending as number,running:p.running as number}]));
+    const publicationCounts=new Map<string,{pending:number;running:number}>();
     const byCell=new Map(publications.map(p=>[`${p.i}:${p.j}:${p.modality}`,p]));
     const features=rows.map(r=>{
       const source=(modality:string)=>{const p=byCell.get(`${r.i}:${r.j}:${modality}`);return p?{

@@ -226,7 +226,7 @@ async function validateReleaseRuntimeIntegrity(inventory, inventoryPath) {
 
 export function validateGeospatialAcquisitionInventory(inventory) {
   const geospatial = inventory.geospatialAcquisition;
-  if (geospatial?.schemaVersion !== 4) fail("new geospatial publications require inventory schema 4");
+  if (![4,5].includes(geospatial?.schemaVersion)) fail("geospatial publications require inventory schema 4 or 5");
   requireExactObjectKeys(geospatial,["manifestSha256","manifestSizeBytes","catalogVersion","artifacts","schemaVersion","imagery","terrainRender","inventorySha256"],"geospatial acquisition inventory");
   if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
       !/^[a-f0-9]{64}$/u.test(geospatial.inventorySha256 ?? "") ||
@@ -264,6 +264,12 @@ export function validateGeospatialAcquisitionInventory(inventory) {
   if(geospatial.imagery.sourceId!=="ortofotos"||geospatial.imagery.delivery!=="ONLINE_WMS"||geospatial.artifacts.some(a=>a.sourceId.startsWith("arrabida-")))
     fail("regional map archives are retired; imagery uses the national online mosaic");
   const terrain=geospatial.terrainRender;
+  if(geospatial.schemaVersion===5){
+    if(terrain!==null||geospatial.artifacts.some(a=>a.sourceId==='portugal-copernicus-dsm'||
+      ['discovery-elevation','discovery-slope','discovery-hillshade','lidar-usable-coverage'].includes(a.sourceId)))
+      fail("schema 5 retires all human terrain map artifacts");
+    return;
+  }
   requireExactObjectKeys(terrain,["sourceId","fileName"],"geospatial terrain render runtime");
   const artifact=geospatial.artifacts.find(a=>a.sourceId==="portugal-copernicus-dsm");
   if(terrain.sourceId!=="portugal-copernicus-dsm"||!artifact||terrain.fileName!==artifact.fileName)fail("national terrain render runtime binding is invalid");

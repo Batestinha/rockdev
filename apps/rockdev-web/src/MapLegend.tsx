@@ -71,14 +71,21 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         <Typography.Text strong>View</Typography.Text>{controls.view}
       </section>:null}
 
+      {controls?<details className="legend-control-group" open><summary>Imagery &amp; geology</summary>{controls.rasters}</details>:
+        rasters.map(layer=><section key={layer.id} aria-label={`${layer.title} key`}><Typography.Text strong>{layer.title}</Typography.Text>
+          {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
+          <p>{layer.kind==="GEOLOGY"?"Colours and symbols vary by sheet. Scale 1:50 000.":"Aerial imagery."}</p>
+        </section>)}
+
       {hasRockLayers?<section aria-label="Rock feature and stage key">
-        <Typography.Text strong>Rock features</Typography.Text>
+        <Typography.Text strong>{controls?'Places & candidates':'Rock features'}</Typography.Text>
         {controls?<div className="legend-master-switches">
           <div className="map-tool-toggle"><Typography.Text>Development places</Typography.Text><Switch size="small" aria-label="Show development places" checked={places} onChange={controls.onPlacesVisible}/></div>
           <div className="map-tool-toggle"><Typography.Text>Scan candidates</Typography.Text><Switch size="small" aria-label="Show discovery candidates" checked={controls.candidatesAvailable&&candidates} disabled={!controls.candidatesAvailable} onChange={controls.onCandidatesVisible}/></div>
         </div>:null}
-        <p>Shape and main colour identify the object. The small badge shows its review or lifecycle stage.</p>
         {controls?<>
+          <details className="legend-feature-filters"><summary>Object &amp; stage filters</summary>
+          <p>Shape and main colour identify the object. The small badge shows its review or lifecycle stage.</p>
           <div className="legend-filter-heading"><Typography.Text className="legend-heading">Objects</Typography.Text><span><Button type="link" size="small" onClick={()=>controls.onVectorKindsChange([...mapVectorKinds])}>All</Button><Button type="link" size="small" onClick={()=>controls.onVectorKindsChange([])}>None</Button></span></div>
           <div className="legend-vector-filters">
             {mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
@@ -93,7 +100,9 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
               <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{item.label}</span>
             </label>;})}
           </div>
+          </details>
         </>:<>
+          <p>Shape and main colour identify the object. The small badge shows its review or lifecycle stage.</p>
           {selectedKinds.map(kind=><span className="legend-row legend-discovery-row" key={kind}>{vectorSymbol(kind)}{vectorLabels[kind]}</span>)}
           <Typography.Text className="legend-heading">Stage badges</Typography.Text>
           {(candidates?Object.values(candidateStatusPresentation):Object.values(lifecyclePresentation)).map(item=><span className="legend-row" key={item.label}>
@@ -115,8 +124,22 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </details>:null}
       </section>:null}
 
+      {trails||pois||controls?<section aria-label="OSM overlay controls">
+        <Typography.Text strong>Paths &amp; points</Typography.Text>
+        {controls?<>
+          <div className="map-tool-toggle"><Typography.Text>OSM trails</Typography.Text><Switch size="small" aria-label="Show OSM trails" checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>
+          {!controls.trailsAvailable?<Typography.Text type="secondary">Trail source unavailable.</Typography.Text>:controls.trailsEnabled&&controls.zoom<10?<Typography.Text type="secondary">Zoom in to see trails.</Typography.Text>:null}
+          <div className="map-tool-toggle"><Typography.Text>OSM points of interest</Typography.Text><Switch size="small" aria-label="Show OSM points of interest" checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>
+          {!controls.poisAvailable?<Typography.Text type="secondary">Point source unavailable.</Typography.Text>:controls.poisEnabled&&controls.zoom<10?<Typography.Text type="secondary">Zoom in to see points.</Typography.Text>:null}
+        </>:null}
+        {trails?<details aria-label="OSM trails key"><summary>Trail styles</summary>
+          {Object.values(trailPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-line" style={{borderColor:item.color,borderTopStyle:item.dash[1]?"dashed":"solid"}}/>{item.label}</span>)}
+          <p>Red casing marks restricted access.</p></details>:null}
+        {pois?<details aria-label="OSM points of interest key"><summary>Point styles</summary><p>Outdoor landmarks, parking, facilities, food and accommodation. More appear as you zoom in.</p></details>:null}
+      </section>:null}
+
       {scanCoverage||controls?<section className="legend-scan-coverage" aria-label="Scan coverage key">
-        <div className="map-tool-toggle"><Typography.Text strong>Scan coverage</Typography.Text>{controls?<Switch size="small" aria-label="Show scan coverage" checked={scanCoverage} onChange={controls.onCoverageVisible}/>:null}</div>
+        <div className="map-tool-toggle"><Typography.Text strong>LiDAR scan coverage</Typography.Text>{controls?<Switch size="small" aria-label="Show scan coverage" checked={scanCoverage} onChange={controls.onCoverageVisible}/>:null}</div>
         {scanCoverage?<>
           {controls?<div className="legend-coverage-controls"><Segmented aria-label="Coverage source" value={controls.coverageMode} onChange={controls.onCoverageMode}
             options={[{value:"LIDAR",label:"LiDAR"}]}/>
@@ -132,25 +155,6 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </>:null}
       </section>:null}
 
-      {trails||pois||controls?<section aria-label="OSM overlay controls">
-        <Typography.Text strong>Paths &amp; points</Typography.Text>
-        {controls?<>
-          <div className="map-tool-toggle"><Typography.Text>OSM trails</Typography.Text><Switch size="small" aria-label="Show OSM trails" checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>
-          {!controls.trailsAvailable?<Typography.Text type="secondary">Trail source unavailable.</Typography.Text>:controls.trailsEnabled&&controls.zoom<10?<Typography.Text type="secondary">Zoom in to see trails.</Typography.Text>:null}
-          <div className="map-tool-toggle"><Typography.Text>OSM points of interest</Typography.Text><Switch size="small" aria-label="Show OSM points of interest" checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>
-          {!controls.poisAvailable?<Typography.Text type="secondary">Point source unavailable.</Typography.Text>:controls.poisEnabled&&controls.zoom<10?<Typography.Text type="secondary">Zoom in to see points.</Typography.Text>:null}
-        </>:null}
-        {trails?<details aria-label="OSM trails key"><summary>Trail styles</summary>
-          {Object.values(trailPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-line" style={{borderColor:item.color,borderTopStyle:item.dash[1]?"dashed":"solid"}}/>{item.label}</span>)}
-          <p>Red casing marks restricted access.</p></details>:null}
-        {pois?<details aria-label="OSM points of interest key"><summary>Point styles</summary><p>Outdoor landmarks, parking, facilities, food and accommodation. More appear as you zoom in.</p></details>:null}
-      </section>:null}
-
-      {controls?<details className="legend-control-group"><summary>Raster maps</summary>{controls.rasters}</details>:
-        rasters.map(layer=><section key={layer.id} aria-label={`${layer.title} key`}><Typography.Text strong>{layer.title}</Typography.Text>
-          {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
-          <p>{layer.kind==="GEOLOGY"?"Colours and symbols vary by sheet. Scale 1:50 000.":"Aerial imagery."}</p>
-        </section>)}
       {controls?<details className="legend-control-group" open={draftMarker||navigation||undefined}><summary>Map tools{draftMarker||navigation?" · active":""}</summary>{controls.tools}</details>:null}
       {selection?<div className="legend-row"><span className="legend-outline" style={{borderColor:"#facc15"}}/>Selected priority cells</div>:null}
       {draftMarker?<div className="legend-row"><span className="legend-symbol" style={{background:"#f97316"}}>⌖</span>Draft marker</div>:null}

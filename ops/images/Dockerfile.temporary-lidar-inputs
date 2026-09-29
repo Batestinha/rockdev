@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1.7
+# Retain the qualified CPU native environment; replace reviewed application code
+# and native analysis scripts without reinstalling its toolchain.
+ARG ROCKDEV_BUILD_IMAGE
+ARG ROCKDEV_DETECTOR_BASE_IMAGE
+FROM ${ROCKDEV_BUILD_IMAGE} AS application
+FROM ${ROCKDEV_DETECTOR_BASE_IMAGE}
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/terrain-detector-worker/dist \
+    && rm -f /workspace/scripts/publish-discovery-map.py
+COPY --from=application --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=application --chown=0:0 /src/services/terrain-detector-worker/dist /app/services/terrain-detector-worker/dist
+COPY --chmod=0555 scripts/measure-discovery-cell.py scripts/prepare-discovery-scenes.py /workspace/scripts/
+RUN /opt/geospatial/bin/python /workspace/scripts/measure-discovery-cell.py --help > /dev/null \
+    && /opt/geospatial/bin/python /workspace/scripts/prepare-discovery-scenes.py --help > /dev/null \
+    && node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004

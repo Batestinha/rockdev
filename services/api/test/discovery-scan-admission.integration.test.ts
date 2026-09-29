@@ -49,7 +49,7 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
         [snapshot,JSON.stringify(await shape(c,[-1,-1,513,513]))]);
       const service=new DiscoveryService(pool);await source(c,service);
       expect((await c.query("SELECT state,failure_code FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0])
-        .toMatchObject({state:'SKIPPED',failure_code:'MAPPED_SETTLEMENT_CELL'});
+        .toMatchObject({state:'SKIPPED',failure_code:'POLICY_EXCLUDED_CORE'});
       expect((await c.query('SELECT snapshot_id FROM rockdev.discovery_settlement_rescans')).rows)
         .toEqual([{snapshot_id:snapshot}]);
     });
@@ -84,7 +84,8 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       const work=await service.claim();if(work?.kind!=='SCAN')throw Error('expected scan');
       const p=work.payload.terrain!,evidence={schemaVersion:1,contract:'topomare.rockdev.discovery-empty-cell.v1',modality:'LIDAR',
         sourceId:p.source.sourceId,sourceSha256:p.sourceManifestSha256,crs:p.source.nativeCrs,resolutionMetres:p.source.resolutionMetres,
-        coreBounds:p.cell.bounds,sourceSha256s:p.source.assets.map(a=>a.sha256),validCorePixels:0};
+        coreBounds:p.cell.bounds,sourceSha256s:p.source.assets.map(a=>a.sha256),validCorePixels:0,
+        policyCoverage:{maskSha256:p.scanPolicyMask!.sha256,sourceValidCorePixels:0,policyExcludedCorePixels:0,eligibleValidCorePixels:0}};
       const directory=await mkdtemp(join(tmpdir(),'rockdev-empty-evidence-'));
       try{
         const bytes=Buffer.from(JSON.stringify(evidence)),sha=createHash('sha256').update(bytes).digest('hex'),path=join(directory,'evidence.json');await writeFile(path,bytes);
@@ -102,13 +103,15 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
   });
   it('skips a whole unsuitable cell before any lease and retains a source-bound admission',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      await geology(c,[-1,-1,513,513],'Areias, cascalheiras, siltes e argilas');
+      // A 1:1,000,000 unit must extend beyond the complete uncertainty margin.
+      await geology(c,[-600,-600,1200,1200],'Areias, cascalheiras, siltes e argilas');
       expect((await c.query('SELECT rockdev.discovery_unsuitable_map_context(properties) unsuitable FROM rockdev.geology_units')).rows[0]?.unsuitable).toBe(true);
       const registration=await source(c,new DiscoveryService(pool));expect(registration.queued).toBe(0);
       const job=(await c.query("SELECT * FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!;
-      expect(job).toMatchObject({state:'SKIPPED',attempts:0,lease_id:null,failure_code:'GEOLOGY_UNSUITABLE_CELL'});
+      expect(job).toMatchObject({state:'SKIPPED',attempts:0,lease_id:null,failure_code:'POLICY_EXCLUDED_CORE'});
       const retained=(await c.query('SELECT decision FROM rockdev.discovery_scan_admissions WHERE job_id=$1',[job.id])).rows[0]!.decision;
-      expect(retained.units).toHaveLength(1);expect(retained.units[0].sourceSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(retained.maskSha256s).toEqual([job.payload.terrain.scanPolicyMask.sha256]);
+      expect(job.payload.terrain.scanPolicyMask.geologySnapshotIds).toHaveLength(1);
       expect((await discoveryProgress(pool)).scans).toMatchObject({skipped:1,queued:0,retrying:0,completed:0});
     });
   });
@@ -119,16 +122,20 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       expect((await source(c,new DiscoveryService(pool))).queued).toBe(1);
     });
   });
-  it('allows adjoining unsuitable units to cover a cell but rechecks changed geology before claim',async()=>{
+  it('preserves polygon uncertainty and freezes admission when geology changes before claim',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const id=await geology(c,[-512,-512,256,1024],'Areias');await geology(c,[256,-512,1024,1024],'Argilas',id);
       const service=new DiscoveryService(pool);await source(c,service);
-      expect((await c.query("SELECT state FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!.state).toBe('SKIPPED');
+      const original=(await c.query("SELECT id,state,payload FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!;
+      expect(original.state).toBe('QUEUED');
+      const originalMask=original.payload.terrain.scanPolicyMask;
       await c.query('UPDATE rockdev.geology_snapshots SET active=false WHERE snapshot_id=$1',[id]);
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       vi.spyOn(service.learning,'schedule').mockResolvedValue({} as never);
       const work=await service.claim();expect(work?.kind).toBe('SCAN');
-      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_scan_admissions')).rows[0]!.n).toBe(2);
+      if(work?.kind!=='SCAN')throw Error('expected frozen scan');
+      expect(work.payload.terrain!.scanPolicyMask).toEqual(originalMask);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_scan_admissions')).rows[0]!.n).toBe(1);
     });
   });
   it('excludes offshore cells while retaining partly coastal land cells',async()=>{
@@ -137,7 +144,7 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
         VALUES($1,$1,ST_Multi(ST_GeomFromGeoJSON($2)),$3,$3,$4,clock_timestamp())`,[id,JSON.stringify(g),sha,randomUUID()]);
       expect((await source(c,new DiscoveryService(pool),[0,0,1536,512])).queued).toBe(2);
-      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE state='SKIPPED' AND failure_code='OUTSIDE_MAINLAND'")).rows[0]!.n).toBe(1);
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE state='SKIPPED' AND failure_code='POLICY_EXCLUDED_CORE'")).rows[0]!.n).toBe(1);
     });
   });
   it('promotes existing work, honors pause and manual-only mode, then resumes the automatic queue',async()=>{
@@ -156,8 +163,8 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp(),lease_id=NULL,lease_until=NULL WHERE id=$1",[next.jobId]);
       await refreshManualDiscoveryCells(c);expect(await service.claim()).toBeUndefined();
       await controlDiscoveryScans(pool,actor,{automaticScanning:true});expect((await service.claim())?.kind).toBe('SCAN');
-      // A scan without retained output cannot claim that its layers are ready.
-      expect((await discoveryProgress(pool)).manualCells[0]).toMatchObject({state:'NEEDS_ATTENTION',reason:'SCAN_RASTER_UNAVAILABLE'});
+      // Completion requires a verified scan receipt, independently of map files.
+      expect((await discoveryProgress(pool)).manualCells[0]).toMatchObject({state:'NEEDS_ATTENTION',reason:'SCAN_RECEIPT_UNAVAILABLE'});
     });
   });
   it('prioritizes acquiring a requested cell despite a full automatic scan backlog',async()=>{

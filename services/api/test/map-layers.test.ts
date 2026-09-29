@@ -39,6 +39,14 @@ describe('LNEG geological sheets',()=>{
   });
 });
 describe('map delivery boundary',()=>{
+  it('rejects retired terrain maps before reading revisions or retained files',async()=>{
+    const query=vi.fn(),service=new MapLayerService({query} as never);
+    for(const id of ['discovery-elevation','discovery-slope','discovery-hillshade','discovery-lidar-coverage']){
+      await expect(service.tile(id,'1',15,15555,12555)).rejects.toThrow();
+      await expect(service.inspect(id,'1',[[-9,39]])).rejects.toThrow();
+    }
+    expect(query).not.toHaveBeenCalled();
+  });
   it('denies geology tiles before reading providers and rejects extra query fields',async()=>{
     const server=Fastify(),tile=vi.spyOn(PublishedGeologyService.prototype,'tile').mockResolvedValue({schemaVersion:1} as never);
     let allowed=false;
