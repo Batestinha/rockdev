@@ -95,6 +95,8 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
       ST_Transform(ST_Centroid(grid.geom),4326) center FROM bounds,
       LATERAL ST_SquareGrid($5,ST_Transform(bounds.g,3763)) grid
   ), envelope AS (SELECT ST_Envelope(ST_Collect(geometry)) g FROM grid),areas AS (${acquisitions}),
+  purge AS (SELECT r.removed_at,b.geometry FROM rockdev.discovery_arrabida_purge_receipts r
+    JOIN rockdev.discovery_boundary_snapshots b ON b.id=r.boundary_snapshot_id ORDER BY r.id DESC LIMIT 1),
   scans AS (
     SELECT s.*,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
     FROM rockdev.discovery_scan_lifecycle s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
@@ -109,6 +111,8 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
     FROM grid g JOIN areas a ON a.cell_x*8000<(g.i+1)*$5 AND (a.cell_x+1)*8000>g.i*$5
       AND a.cell_y*8000<(g.j+1)*$5 AND (a.cell_y+1)*8000>g.j*$5
       AND a.geometry && g.geometry AND ST_Relate(a.geometry,g.geometry,'T********')
+    LEFT JOIN purge p ON true
+    WHERE p.removed_at IS NULL OR a.updated_at>p.removed_at OR ST_Intersects(g.geometry,p.geometry)
     UNION ALL
     -- Assign each 512 m core by its native origin. Geographic boundary touches
     -- must not give a neighbouring cell a running/completed job it does not own.

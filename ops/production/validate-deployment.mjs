@@ -56,6 +56,7 @@ const productionMigrationTargets = new Set([
   "233_polygon_scan_exclusions.sql",
   "234_compact_route_label_previews.sql",
   "235_archived_drawing_presentation_revisions.sql",
+  "236_purge_outside_arrabida_lidar_history.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -232,7 +233,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "228_geographic_grouping_policy.sql","229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql",
     "231_geology_data_releases.sql","232_temporary_lidar_inputs.sql",
     "233_polygon_scan_exclusions.sql","234_compact_route_label_previews.sql",
-    "235_archived_drawing_presentation_revisions.sql"].includes(migrationTarget),
+    "235_archived_drawing_presentation_revisions.sql","236_purge_outside_arrabida_lidar_history.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
