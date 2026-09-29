@@ -441,9 +441,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"234_compact_route_label_previews.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"234_compact_route_label_previews.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"234_compact_route_label_previews.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"235_archived_drawing_presentation_revisions.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"235_archived_drawing_presentation_revisions.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"235_archived_drawing_presentation_revisions.sql");
   for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql",
     "213_numbered_topo_presentation_refresh.sql","214_collaboration_topo_status_place_binding.sql",
     "215_acquisition_pending_state_lookup.sql","216_service_projection_writer_login.sql",
@@ -466,7 +466,8 @@ test("current images require the current schema in both operator gates", () => {
   validateReleaseEnvironment(offline,{allowExample:true});
   for (const target of ["227_verified_map_pack_delivery.sql","228_geographic_grouping_policy.sql",
     "229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql","231_geology_data_releases.sql",
-    "232_temporary_lidar_inputs.sql","233_polygon_scan_exclusions.sql","234_compact_route_label_previews.sql"]) {
+    "232_temporary_lidar_inputs.sql","233_polygon_scan_exclusions.sql","234_compact_route_label_previews.sql",
+    "235_archived_drawing_presentation_revisions.sql"]) {
     offline.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.doesNotThrow(()=>validateReleaseEnvironment(offline,{allowExample:true}));
   }

@@ -217,6 +217,7 @@ export function GooglePlaceMap(props: Props) {
         instance.addEventListener('pointerdown',cancelGroundTarget);
         // Google POI labels are for orientation. No Places requests are needed.
         instance.addEventListener("gmp-click", event => {
+          if(touchContext.suppressNative())return;
           event.preventDefault(); latest.current.onMapContextMenu?.(undefined);
         });
         mapHost.current!.append(instance);

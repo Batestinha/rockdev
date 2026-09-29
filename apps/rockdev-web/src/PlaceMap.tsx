@@ -880,6 +880,7 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      if(touchContext.suppressNative())return;
       contextMenuRef.current?.(undefined);
       if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
       if(selectingScanCellsRef.current)return;

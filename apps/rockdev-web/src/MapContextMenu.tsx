@@ -10,13 +10,20 @@ export function MapContextMenu({point,onClose,onOpenSheet,onOpenMap,onHighlightU
   const ref=useRef<HTMLDivElement>(null),[position,setPosition]=useState({left:point.x,top:point.y});
   useLayoutEffect(()=>{
     const menu=ref.current!,previous=document.activeElement;
-    const rect=menu.getBoundingClientRect();
-    setPosition({left:Math.max(8,Math.min(point.x,window.innerWidth-rect.width-8)),top:Math.max(8,Math.min(point.y,window.innerHeight-rect.height-8))});
+    const place=()=>{
+      const rect=menu.getBoundingClientRect();
+      const left=Math.max(8,Math.min(point.x,window.innerWidth-rect.width-8));
+      const top=Math.max(8,Math.min(point.y,window.innerHeight-rect.height-8));
+      setPosition(current=>current.left===left&&current.top===top?current:{left,top});
+    };
+    place();
+    const resize=new ResizeObserver(place);
+    resize.observe(menu);
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     const dismiss=(e:PointerEvent)=>{if(!menu.contains(e.target as Node))onClose();};
     const close=()=>onClose();
     document.addEventListener('pointerdown',dismiss);window.addEventListener('resize',close);window.addEventListener('scroll',close,true);
-    return()=>{document.removeEventListener('pointerdown',dismiss);window.removeEventListener('resize',close);window.removeEventListener('scroll',close,true);
+    return()=>{resize.disconnect();document.removeEventListener('pointerdown',dismiss);window.removeEventListener('resize',close);window.removeEventListener('scroll',close,true);
       if(menu.contains(document.activeElement)&&previous instanceof HTMLElement)previous.focus();};
   },[point,onClose]);
   const publishedSheets=geology?.samples[0]?.sheets?.filter(sheet=>sheet.published)??[];
