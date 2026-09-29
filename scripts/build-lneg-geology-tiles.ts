@@ -44,10 +44,11 @@ if(mode==='worker'){
   const worker=Number(workerArg),workers=Number(workersArg);
   if(!Number.isInteger(worker)||!Number.isInteger(workers)||worker<0||worker>=workers||workers>8)throw Error('Invalid geology worker partition');
   const snapshot=new GeologySnapshot(staging),service=new RockTypeService(snapshot);
-  let completed=0;
+  let completed=0,cursor:[number,number,number]=[-1,-1,-1];
   try{
     while(true){
-      const rows=writer.prepare('SELECT z,x,y FROM tiles WHERE packet IS NULL AND x % ? = ? ORDER BY z,x,y LIMIT 64').all(workers,worker);
+      const rows=writer.prepare('SELECT z,x,y FROM tiles WHERE (z,x,y)>(?,?,?) AND packet IS NULL AND x % ? = ? ORDER BY z,x,y LIMIT 64')
+        .all(...cursor,workers,worker);
       if(!rows.length)break;
       const prepared:Array<{row:typeof rows[number];bytes:Buffer}>=[];
       for(const row of rows){
@@ -60,6 +61,8 @@ if(mode==='worker'){
         const save=writer.prepare('UPDATE tiles SET packet=? WHERE z=? AND x=? AND y=? AND packet IS NULL');
         for(const {row,bytes} of prepared)save.run(bytes,row.z!,row.x!,row.y!);
         writer.exec('COMMIT');
+        const last=prepared.at(-1)!.row;
+        cursor=[Number(last.z),Number(last.x),Number(last.y)];
       }catch(error){writer.exec('ROLLBACK');throw error;}
     }
   }finally{snapshot.close();writer.close();}
@@ -136,8 +139,14 @@ if(mode==='worker'){
     const packet=GeologyDataReleaseSchema.parse({id:finished.metadata('id'),
       manifestSha256:createHash('sha256').update(canonicalJson(content)).digest('hex'),...content});
     finished.verify(packet);
-    const manifest=join(directory,'release.json'),handle=await open(manifest,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY,0o444);
-    try{await handle.writeFile(canonicalJson(packet)+'\n');await handle.sync();}finally{await handle.close();}
+    const manifest=join(directory,'release.json'),temporary=manifest+'.partial-'+randomUUID();
+    const handle=await open(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY,0o444);
+    try{
+      try{await handle.writeFile(canonicalJson(packet)+'\n');await handle.sync();}finally{await handle.close();}
+      await link(temporary,manifest);
+      const parent=await open(directory,constants.O_RDONLY|constants.O_DIRECTORY);
+      try{await parent.sync();}finally{await parent.close();}
+    }finally{await unlink(temporary);}
     process.stdout.write(JSON.stringify({id:packet.id,tileCount:packet.tileCount,unitCount:packet.unitCount,byteSize:artifact.byteSize,sha256:artifact.sha256,sourceEvidenceBytes:sourceEvidence.byteSize,manifestSha256:packet.manifestSha256})+'\n');
   }finally{finished.close();}
 }else{writer.close();throw Error('Choose build or worker');}
