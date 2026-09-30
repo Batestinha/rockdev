@@ -214,11 +214,16 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
-FROM build AS operator
+# The inherited operator build image is already deep. Repack the exact built
+# filesystem as one layer so production engines can pull this image reliably.
+FROM scratch AS operator
+COPY --from=build / /
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
-ENV NODE_ENV=production
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    NODE_ENV=production
+WORKDIR /src
 ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
