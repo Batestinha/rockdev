@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "../database.js";
+import {problemPublicationBlocker} from './topo-completion.js';
 import type { RockdbRequestCredential } from "./catalog-proposal-boundary.js";
 import {
   ManagedCatalogConflictError,
@@ -73,6 +74,8 @@ interface VerifiedRevision {
   rendered_object_key: string;
   rendered_png_sha256: string;
   rendered_png_byte_size: string;
+  verification_result: unknown;
+  verified_at: Date;
 }
 
 const LifecyclePayloadSchema = z.object({
@@ -287,11 +290,15 @@ export class RockdevManagedCatalogService {
     const mappingByLine = new Map(mappings.map((mapping) => [mapping.topo_line_id, mapping]));
     const operations: CatalogManagedRevisionOperation[] = [];
     if (payload.operation === "UPSERT_REVISION") {
+      await this.requireDrawingSettled(client,link.drawing_document_id);
       const revision = (await client.query<VerifiedRevision>(`
-        SELECT id,revision_number::text,recording_prefix_sha256,snapshot_sha256,active_line_mapping,rendered_object_key,
-          rendered_png_sha256,rendered_png_byte_size::text FROM rockdev.drawing_revisions
-        WHERE id=$1 AND drawing_document_id=$2 AND verified FOR SHARE
-      `, [payload.drawingRevisionId, link.drawing_document_id])).rows[0];
+        SELECT revision.id,revision.revision_number::text,revision.recording_prefix_sha256,revision.snapshot_sha256,
+          revision.active_line_mapping,revision.rendered_object_key,revision.rendered_png_sha256,
+          revision.rendered_png_byte_size::text,revision.verification_result,revision.verified_at
+        FROM rockdev.drawing_documents document
+        JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
+        WHERE document.id=$1 AND revision.verified FOR SHARE OF revision
+      `, [link.drawing_document_id])).rows[0];
       if (!revision) throw new Error("verified drawing revision was not found");
       const revisionNumber=safeVersion(revision.revision_number);
       operations.push({ operation: "TOPO_UPDATE", expectedCatalogVersion: safeVersion(link.catalog_topo_version),
@@ -301,7 +308,7 @@ export class RockdevManagedCatalogService {
             mimeType:"image/png",recordingPrefixSha256:revision.recording_prefix_sha256,snapshotSha256:revision.snapshot_sha256,
             lineMappingSha256:createHash("sha256").update(canonicalJson(revision.active_line_mapping)).digest("hex")} } });
       const lines = (await client.query<LocalLine>(`
-        SELECT id,stable_code,problem_name,grade_system,grade_value,description,metadata_revision::text,archived_at
+        SELECT id,drawpile_layer_id::text,stable_code,problem_name,grade_system,grade_value,description,metadata_revision::text,archived_at
         FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE' ORDER BY stable_code FOR SHARE
       `, [link.drawing_document_id])).rows;
       for (const line of lines) {
@@ -311,6 +318,7 @@ export class RockdevManagedCatalogService {
             rockdevProblemId: line.id, expectedCatalogVersion: safeVersion(mapping.catalog_version) });
           continue;
         }
+        this.requireProblemComplete(line,revision);
         if (!mapping || safeVersion(mapping.last_metadata_revision) < safeVersion(line.metadata_revision)) {
           const characteristics = await this.characteristics(client, line.id);
           const metadata = { rockdevProblemId: line.id, problemName: line.problem_name, stableCode: line.stable_code,
@@ -322,11 +330,13 @@ export class RockdevManagedCatalogService {
         }
       }
     } else if (payload.targetKind === "TOPO") {
+      if(payload.operation==='REACTIVATE')await this.requireCurrentProblemsComplete(client,link.drawing_document_id);
       operations.push({ operation: payload.operation === "RETIRE" ? "TOPO_RETIRE" : "TOPO_REACTIVATE",
         expectedCatalogVersion: safeVersion(link.catalog_topo_version) });
     } else {
       const mapping = mappingByLine.get(payload.targetId);
       if (!mapping) throw new Error("managed problem mapping was not found");
+      if(payload.operation==='REACTIVATE')await this.requireCurrentProblemsComplete(client,link.drawing_document_id,payload.targetId);
       operations.push({ operation: payload.operation === "RETIRE" ? "PROBLEM_RETIRE" : "PROBLEM_REACTIVATE",
         rockdevProblemId: payload.targetId, expectedCatalogVersion: safeVersion(mapping.catalog_version) });
       const revision=(await client.query<VerifiedRevision>(`SELECT revision.id,revision.revision_number::text,revision.recording_prefix_sha256,
@@ -344,6 +354,37 @@ export class RockdevManagedCatalogService {
     }
     return CatalogManagedRevisionRequestSchema.parse({ schemaVersion: 1, contract: "topomare.rockdb.managed-revision.v1",
       linkId: link.catalog_link_id, idempotencyKey: payload.idempotencyKey, sourceRevision: payload.idempotencyKey, operations });
+  }
+
+  private async requireDrawingSettled(client:PoolClient,drawingDocumentId:string){
+    const row=(await client.query<{pending:boolean}>(`SELECT (
+      EXISTS(SELECT 1 FROM rockdev.outbox o WHERE o.aggregate_id=document.id
+        AND o.topic='drawing.revision.reconcile' AND o.delivered_at IS NULL)
+      OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL)
+      OR EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch WHERE launch.drawing_document_id=document.id
+        AND launch.consumed_at IS NULL AND launch.cancelled_at IS NULL AND launch.expires_at>clock_timestamp())) pending
+      FROM rockdev.drawing_documents document WHERE document.id=$1 FOR SHARE`,[drawingDocumentId])).rows[0];
+    if(!row||row.pending)throw new Error('Finish editing and wait for drawing verification before managed publication.');
+  }
+
+  private requireProblemComplete(line:Pick<LocalLine,'id'|'description'>,revision:VerifiedRevision){
+    const blocker=problemPublicationBlocker({problemId:line.id,description:line.description,pending:false,
+      verificationResult:revision.verification_result,revision:{revisionId:revision.id,revisionNumber:safeVersion(revision.revision_number),
+        renderedPngSha256:revision.rendered_png_sha256,verifiedAt:revision.verified_at.toISOString()}});
+    if(blocker)throw new Error(`${line.id}: ${blocker}`);
+  }
+
+  private async requireCurrentProblemsComplete(client:PoolClient,drawingDocumentId:string,problemId?:string){
+    await this.requireDrawingSettled(client,drawingDocumentId);
+    const revision=(await client.query<VerifiedRevision>(`SELECT revision.* FROM rockdev.drawing_documents document
+      JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
+      WHERE document.id=$1 AND revision.verified FOR SHARE OF revision`,[drawingDocumentId])).rows[0];
+    if(!revision)throw new Error('Verify drawing content before managed reactivation.');
+    const lines=(await client.query<Pick<LocalLine,'id'|'description'>>(`SELECT id,description FROM rockdev.topo_lines
+      WHERE drawing_document_id=$1 AND state='ACTIVE' AND archived_at IS NULL
+        AND ($2::uuid IS NULL OR id=$2) ORDER BY id FOR SHARE`,[drawingDocumentId,problemId??null])).rows;
+    if(!lines.length)throw new Error('Managed reactivation requires a completed problem.');
+    for(const line of lines)this.requireProblemComplete(line,revision);
   }
 
   private async characteristics(client: PoolClient, lineId: string) {

@@ -5,6 +5,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { RockdevPromotionError } from "./promotion-service.js";
+import {problemPublicationBlocker} from './topo-completion.js';
 
 interface PhotoRow {
   submission_id: string;
@@ -32,6 +33,8 @@ interface DrawingRow {
   snapshot_sha256: string | null;
   rendered_png_sha256: string | null;
   revision_verified_at: Date | null;
+  verification_result: unknown;
+  editing_pending: boolean;
 }
 
 interface LineRow {
@@ -107,6 +110,13 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
     if ((line.grade_system === null) !== (line.grade_value === null)) {
       add("TOPO_METADATA_INCOMPLETE", "A climbing line must specify both the grade system and grade value, or neither", line.id);
     }
+    const drawing=aggregate.drawings.find(d=>d.id===line.drawing_document_id);
+    const blocker=problemPublicationBlocker({problemId:line.id,description:line.description,
+      pending:drawing?.editing_pending??true,verificationResult:drawing?.verification_result,
+      ...(drawing?.drawing_revision_id&&drawing.revision_number&&drawing.rendered_png_sha256&&drawing.revision_verified_at?{
+        revision:{revisionId:drawing.drawing_revision_id,revisionNumber:Number(drawing.revision_number),
+          renderedPngSha256:drawing.rendered_png_sha256,verifiedAt:drawing.revision_verified_at.toISOString()}}:{})});
+    if(blocker)add('TOPO_PROBLEM_UNFINISHED',blocker,line.id);
   }
   const drawingByPhoto = new Map(aggregate.drawings.map((drawing) => [drawing.photo_id, drawing]));
   const exportByDrawing = selectedExports(aggregate);
@@ -336,9 +346,15 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             SELECT document.id,document.photo_id,document.state,
               revision.id drawing_revision_id,revision.revision_number::text,
               revision.recording_prefix_sha256,revision.snapshot_sha256,
-              revision.rendered_png_sha256,revision.verified_at revision_verified_at
+              revision.rendered_png_sha256,revision.verified_at revision_verified_at,revision.verification_result,
+              (EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=document.id
+                AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL)
+               OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id
+                 AND lease.released_at IS NULL)
+               OR EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch WHERE launch.drawing_document_id=document.id
+                 AND launch.consumed_at IS NULL AND launch.cancelled_at IS NULL AND launch.expires_at>clock_timestamp())) editing_pending
             FROM rockdev.drawing_documents document
-            LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
+            LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
             WHERE document.photo_id = ANY($1::uuid[])
             ORDER BY document.id LIMIT 1001 FOR SHARE OF document
           `,

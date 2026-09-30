@@ -19,6 +19,7 @@ import {
   RockdevEditorLaunchResponseSchema,
   RockdevPlaceMediaQueryV4Schema,
   RockdevPlaceMediaResponseV4Schema,
+  RockdevPlaceMediaResponseV5Schema,RockdevProblemCreateRequestV3Schema,
   RockdevPreviewAuthorizationResponseSchema,
   RockdevProblemCreateRequestV2Schema,
   RockdevProblemMutationResponseV2Schema,
@@ -82,6 +83,15 @@ export async function loadPlaceMediaV4(placeId: string, signal?: AbortSignal, in
   return RockdevPlaceMediaResponseV4Schema.parse(await response.json());
 }
 
+export async function loadPlaceMediaV5(placeId:string,signal?:AbortSignal,input:unknown={}){
+  const query=RockdevPlaceMediaQueryV4Schema.parse(input),parameters=new URLSearchParams({
+    boulderCharacteristicFilters:JSON.stringify(query.boulderCharacteristicFilters),problemCharacteristicFilters:JSON.stringify(query.problemCharacteristicFilters),
+    includeArchived:String(query.includeArchived)});
+  const response=await apiRequest(`/v7/rockdev/places/${encodeURIComponent(placeId)}/media?${parameters}`,signal?{signal}:{});
+  if(!response.ok)throw await responseError(response);
+  return RockdevPlaceMediaResponseV5Schema.parse(await response.json());
+}
+
 export async function authorizeTopoPreview(photoId: string, signal?: AbortSignal) {
   const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`,
     signal ? { signal } : {});
@@ -112,6 +122,14 @@ export async function createProblemOnPhoto(photoId: string, input: RockdevProble
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
   });
   if (!response.ok) throw await responseError(response);
+  return RockdevProblemMutationResponseV2Schema.parse(await response.json());
+}
+
+export async function createProblemDraft(target:{photoId:string}|{drawingDocumentId:string},input:RockdevProblemCreateRequestV2){
+  const body=RockdevProblemCreateRequestV3Schema.parse(input),path='photoId' in target?
+    `photos/${encodeURIComponent(target.photoId)}`:`drawing-documents/${encodeURIComponent(target.drawingDocumentId)}`;
+  const response=await apiRequest(`/v7/rockdev/${path}/problems`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw await responseError(response);
   return RockdevProblemMutationResponseV2Schema.parse(await response.json());
 }
 

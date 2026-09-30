@@ -135,8 +135,12 @@ body {
 
 .photo-card-actions {
   display: flex;
-  margin-bottom: 12px;
+  margin-top: 12px;
 }
+.photo-card.ant-card { border: 2px solid #c5d0c9; }
+.topo-problem-details.ant-card { border: 1px solid #c5d0c9; }
+.photo-preview-controls { min-width: 0; }
+.problem-constraints { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .rockdev-tool-rail .workspace-detail-panel,
 .rockdev-tool-rail .site-detail-stack,
@@ -768,3 +772,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-tool-rail .ant-alert { flex-wrap: wrap; gap: 8px; }
 .rockdev-tool-rail .ant-alert-action { margin-inline-start: 0; }
 .proposal-chevron::after { content: '▾'; }
+.approach-map { width: 100%; height: min(52vh, 520px); min-height: 300px; border: 1px solid #c5d0c9; border-radius: 6px; }
+.approach-map-group { display: flex; flex-direction: column; gap: 8px; }
+.approach-map-vertex { width: 22px; height: 22px; border-radius: 50%; border: 2px solid white; color: white; background: #276c48; cursor: grab; }
+.approach-map-vertex:focus-visible { outline: 3px solid #e6a43b; outline-offset: 2px; }
+.approach-preference-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }

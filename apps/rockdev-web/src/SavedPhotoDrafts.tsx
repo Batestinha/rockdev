@@ -68,9 +68,9 @@ function Photo({operation,status,batchId}:{operation:PhotoDraft;status?:string|u
 export function SavedPhotoDrafts({boulderId,batchId}:{boulderId?:string;batchId?:string}){
   const offline=useRockdevOffline();
   return <>{offline.queue.flatMap(entry=>{
-    if(entry.batch.schemaVersion!==9||entry.batch.accountId!==offline.actorId||batchId&&entry.batch.batchId!==batchId)return [];
-    const receipt=entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?entry.receipt:undefined;
-    const photos=entry.batch.operations.filter((operation):operation is PhotoDraft=>{
+    if((entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)||entry.batch.accountId!==offline.actorId||batchId&&entry.batch.batchId!==batchId)return [];
+    const receipt=entry.receipt&&"schemaVersion" in entry.receipt&&(entry.receipt.schemaVersion===9||entry.receipt.schemaVersion===10)?entry.receipt:undefined;
+    const photos=[...entry.batch.operations].filter((operation):operation is PhotoDraft=>{
       if(operation.kind!=="PHOTO_ADD"&&operation.kind!=="PHOTO_REPLACEMENT")return false;
       if(!boulderId)return true;
       if(operation.boulder.referenceKind==="PLACE")return operation.boulder.placeId===boulderId;
@@ -78,7 +78,7 @@ export function SavedPhotoDrafts({boulderId,batchId}:{boulderId?:string;batchId?
       return localPlaceId===boulderId||receipt?.results.some(result=>result.localPlaceId===localPlaceId&&result.recordId===boulderId)===true;
     }).map(operation=><Photo key={`${entry.batch.batchId}:${operation.operationId}`} operation={operation} batchId={entry.batch.batchId}
       status={receipt?.results.find(result=>result.operationId===operation.operationId)?.status}/>);
-    const markups=boulderId?[]:entry.batch.operations.filter((operation):operation is MarkupDraft=>
+    const markups=boulderId?[]:[...entry.batch.operations].filter((operation):operation is MarkupDraft=>
       operation.kind==="TOPO_MARKUP"&&operation.photo.referenceKind==="PHOTO")
       .map(operation=><SavedMarkup key={`${entry.batch.batchId}:${operation.operationId}`} operation={operation}/>);
     return [...photos,...markups];

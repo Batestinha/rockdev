@@ -47,6 +47,7 @@ describe.skipIf(!file)('national offline PostgreSQL boundaries',()=>{
   it("captures unprojected problems, current field revisions and archive state in v12",async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const actor=randomUUID(),access={check:async()=>({allowed:true})} as unknown as AccessService;
+      await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-national-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
       const places=new RockdevPlaceService(pool,access);
       const boulder=(await places.createBoulder(actor,{mutationId:randomUUID(),name:"Offline snapshot Boulder",
         parentPlaceId:null,expectedParentAggregateRevision:null,featureKind:"BOULDER",
@@ -64,6 +65,16 @@ describe.skipIf(!file)('national offline PostgreSQL boundaries',()=>{
       const drawing=await topos.startTopo(actor,photo.photoId);
       const problem=await topos.createProblem(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),
         problemName:"Saved problem",description:"Field inspection",observedAt:new Date().toISOString(),characteristics:[]});
+      const draft=await topos.createProblem(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),
+        description:'',observedAt:new Date().toISOString(),characteristics:[]},true);
+      const described=await topos.createProblem(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),
+        description:' Start low\nFinish at the lip\n',observedAt:new Date().toISOString(),characteristics:[]},true);
+      const media=await topos.listPlaceMedia(actor,boulder.placeId,{},5);
+      const currentDrawing=media.boulders[0]!.photos[0]!.drawing!;
+      expect(currentDrawing).toMatchObject({completedProblemCount:0,draftProblemCount:3});
+      expect(currentDrawing.problems.find(p=>p.id===draft.problemId)).toMatchObject({description:'',complete:false,problemName:null});
+      expect(currentDrawing.problems.find(p=>p.id===described.problemId)?.description).toBe(' Start low\nFinish at the lip\n');
+      expect((await topos.listPlaceMedia(actor,boulder.placeId,{})).boulders[0]!.photos[0]!.drawing!.problems.some(p=>p.id===draft.problemId)).toBe(false);
       await new CollaborationService(pool).mutateOffline(actor,{mutationId:randomUUID(),recordKind:"PROBLEM",
         recordId:problem.problemId,fieldKey:"PROBLEM_NAME",expectedFieldRevision:1,value:"Current problem name"});
       const offline=new RockdevOfflineFieldService(pool,access,catalog);

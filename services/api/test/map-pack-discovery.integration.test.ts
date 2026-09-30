@@ -15,6 +15,9 @@ import { PublishedGeologyService } from "../src/rockdev/published-geology-servic
 import { MapLayerService } from "../src/rockdev/map-layer-service.js";
 import { MapLayerCatalogSchema } from '@topomare/rockdev-contracts';
 import { rasterMapLayers } from '../../../scripts/tests/map-layer-fixture.js';
+import {authoringNetworkFixture} from '../../../apps/rockdev-web/test/approach-network-fixture.js';
+import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
+import {mapDigest} from '@topomare/rockdev-map-delivery';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const {trailRoutingGraph:retiredGraph,...catalog}=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(
@@ -92,6 +95,33 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       expect((await client.query("SELECT detail FROM rockdev.national_map_pack_events WHERE pack_id=$1 AND event='FILE_REMOVED' AND detail->>'fileName'=$2",[id,name])).rows)
         .toEqual([{detail:{fileName:name,sha256:verified.sha256,byteSize:verified.byteSize,recoveredMissing:true}}]);
       await expect(worker.step(client)).resolves.toBe(false);
+      await client.query('SET LOCAL ROLE NONE');
+      const network=authoringNetworkFixture();
+      await client.query('INSERT INTO rockdev.approach_network_releases(release_id,manifest_sha256,manifest) VALUES($1,$2,$3)',
+        [network.manifest.releaseId,network.selection.binding.manifestSha256,network.manifest]);
+      await client.query('UPDATE rockdev.shared_approach_runtime_state SET enabled=true,activated_at=clock_timestamp(),network_release_id=$1 WHERE singleton',[network.manifest.releaseId]);
+      await client.query('UPDATE rockdev.geographic_search_snapshots SET active=true WHERE snapshot_id=$1',[snapshot.snapshotId]);
+      await client.query('SET LOCAL ROLE rockdev_api');
+      const sharedPacks=new NationalMapPackService(pool,catalog,new ApproachNetworkService(pool,root));
+      const next={...request,schemaVersion:9 as const,requestId:randomUUID(),savedSectorIds:[],
+        bounds:{west:-9.09,south:38.44,east:-9.08,north:38.45}};
+      const packed=await sharedPacks.create(actor,next);
+      const frozen=NationalMapPackPlanSchema.parse((await client.query('SELECT plan FROM rockdev.national_map_pack_requests WHERE id=$1',[packed.pack.packId])).rows[0].plan);
+      expect(frozen.approachNetworks).toEqual([network.selection]);
+      expect(frozen.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v13',sectorIds:[]});
+      expect(frozen.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);
+      expect(frozen.files.some(f=>f.kind==='ROUTING')).toBe(false);
+      expect((await client.query(`SELECT release_id,reference_id,actor_user_id FROM rockdev.approach_network_references
+        WHERE reference_kind='MAP_PACK' AND reference_id=$1`,[packed.pack.packId])).rows)
+        .toEqual([{release_id:network.manifest.releaseId,reference_id:packed.pack.packId,actor_user_id:actor}]);
+      expect((await sharedPacks.create(actor,next)).replayed).toBe(true);
+      const forged=structuredClone(frozen);forged.packId=randomUUID();forged.request.requestId=randomUUID();
+      forged.approachNetworks![0]!.binding.manifestSha256='f'.repeat(64);
+      await client.query('SAVEPOINT forged_network');
+      await expect(client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
+        VALUES($1,$2,$3,$4,$5,$6)`,[forged.packId,forged.request.requestId,actor,mapDigest(forged.request),forged,mapDigest(forged)]))
+        .rejects.toThrow(/immutable registered source/);
+      await client.query('ROLLBACK TO SAVEPOINT forged_network');
     });}finally{layers.mockRestore();geological.mockRestore();coverage.mockRestore();await rm(root,{recursive:true,force:true});}
   },30000);
 });

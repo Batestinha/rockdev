@@ -2,6 +2,7 @@ import {CHARACTERISTIC_DEFINITIONS} from "@topomare/rockdev-contracts";
 import type {CharacteristicKey,CharacteristicMutationValue,CharacteristicReadValue,CharacteristicStars,RockdevTopoLineRecord} from "@topomare/rockdev-contracts";
 import {Button,Checkbox,Form,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {PenLine} from "lucide-react";
+import {useLanguage} from './language.js';
 
 export interface LineFields {
   problemName?:string|undefined;
@@ -56,7 +57,8 @@ export function problemCharacteristicFields(values:readonly CharacteristicReadVa
   };
 }
 
-export function TopoProblemFields({metadataDisabled=false}:{metadataDisabled?:boolean}){
+export function TopoProblemFields({metadataDisabled=false,draft=false}:{metadataDisabled?:boolean;draft?:boolean}){
+  const {t}=useLanguage();
   const form=Form.useFormInstance<LineFields>();
   const highball=Form.useWatch("highball",form);
   const tide=Form.useWatch("tideDependent",form);
@@ -64,7 +66,8 @@ export function TopoProblemFields({metadataDisabled=false}:{metadataDisabled?:bo
   return <>
     <Form.Item name="problemName" label="Problem name (optional)" rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="gradeValue" label="Grade (Font)" rules={[{max:50}]}><Input placeholder="6B" disabled={metadataDisabled}/></Form.Item>
-    <Form.Item name="description" label="Start, top, and other constraints" rules={[{required:true,max:10000,whitespace:true}]}><Input.TextArea rows={3} disabled={metadataDisabled}/></Form.Item>
+    <Form.Item name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
+      <Input.TextArea rows={3} disabled={metadataDisabled} aria-required="true" required={!draft}/></Form.Item>
     <Typography.Title level={5}>Characteristics</Typography.Title>
     <Form.Item name="landing" label="Landing">
       <Select allowClear options={starOptions.map(option=>({...option}))} placeholder="Not recorded"
@@ -102,7 +105,6 @@ export function TopoProblemDetails({line,onEdit}:{line:RockdevTopoLineRecord;onE
   const presentationName=line.problemName?.trim()||`Problem ${line.stableCode}`;
   return <section className="topo-problem-details" aria-label={presentationName}>
     <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<Tag color="blue">Font {line.gradeValue}</Tag>:null}</Space>
-    <Typography.Text strong>Start, top, and other constraints</Typography.Text>
     <Typography.Paragraph className="problem-constraints">{line.description||"Not recorded"}</Typography.Paragraph>
     <Typography.Text strong>Characteristics</Typography.Text>
     <CharacteristicTags values={line.characteristics}/>

@@ -14,7 +14,7 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
   const source=Object.values(offline.snapshot?.mediaByPlace??{}).flatMap(media=>media.boulders.flatMap(boulder=>boulder.photos))
     .find(photo=>photo.id===photoId);
   const allowed=offline.canCapture("rockdev.photo.add")&&offline.canCapture("rockdev.topo.draw");
-  if(!allowed||workspace?.schemaVersion!==12||!source)return null;
+  if(!allowed||(workspace?.schemaVersion!==12&&workspace?.schemaVersion!==13)||!source)return null;
   const save=async()=>{
     if(!file)return;setSaving(true);setError(undefined);
     try{
@@ -52,12 +52,12 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
 
 export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operation:Replacement;batchId:string}){
   const offline=useRockdevOffline(),[saving,setSaving]=useState(false),[error,setError]=useState<string>();
-  const entries=offline.queue.filter(entry=>entry.batch.schemaVersion===9&&entry.batch.accountId===offline.actorId);
-  const confirmation=entries.flatMap(entry=>entry.batch.schemaVersion===9?entry.batch.operations.filter(item=>
+  const entries=offline.queue.filter(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&entry.batch.accountId===offline.actorId);
+  const confirmation=entries.flatMap(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)?entry.batch.operations.filter(item=>
     item.kind==="PHOTO_REPLACEMENT_CONFIRM"&&item.replacement.batchId===batchId&&item.replacement.operationId===operation.operationId)
-    .map(item=>({item,receipt:entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?
+    .map(item=>({item,receipt:entry.receipt&&"schemaVersion" in entry.receipt&&(entry.receipt.schemaVersion===9||entry.receipt.schemaVersion===10)?
       entry.receipt.results.find(result=>result.operationId===item.operationId):undefined})):[])[0];
-  const drawn=new Set(entries.flatMap(entry=>entry.batch.schemaVersion===9?entry.batch.operations.filter(item=>
+  const drawn=new Set(entries.flatMap(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)?entry.batch.operations.filter(item=>
     item.kind==="TOPO_MARKUP"&&item.photo.referenceKind==="JOURNAL_PHOTO"&&item.photo.batchId===batchId&&
       item.photo.operationId===operation.operationId&&item.problemTarget).map(item=>item.kind==="TOPO_MARKUP"?item.problemTarget!.sourceProblemId:""):[]));
   const complete=operation.sourceProblems.every(problem=>drawn.has(problem.problemId));

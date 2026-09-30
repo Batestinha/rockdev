@@ -56,16 +56,16 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
   const [error,setError]=useState<string>(),[saving,setSaving]=useState(false),[form]=Form.useForm();
   const drawing=useRef<number|undefined>(undefined),keyboardStroke=useRef(false),pointer=useRef<number|undefined>(undefined);
   const entries=offline.queue.flatMap(entry=>{
-    if(entry.batch.schemaVersion!==9||entry.batch.accountId!==offline.actorId)return [];
-    const receipt=entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?entry.receipt:undefined;
-    return entry.batch.operations.filter((operation):operation is Extract<RockdevOfflineOperationV9,{kind:"TOPO_MARKUP"}>=>
+    if((entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)||entry.batch.accountId!==offline.actorId)return [];
+    const receipt=entry.receipt&&"schemaVersion" in entry.receipt&&(entry.receipt.schemaVersion===9||entry.receipt.schemaVersion===10)?entry.receipt:undefined;
+    return [...entry.batch.operations].filter((operation):operation is Extract<RockdevOfflineOperationV9,{kind:"TOPO_MARKUP"}>=>
       operation.kind==="TOPO_MARKUP"&&operation.problemTarget?.sourceProblemId===carriedProblem?.problemId&&(reference.referenceKind==="PHOTO"?
         operation.photo.referenceKind==="PHOTO"&&operation.photo.photoId===reference.photoId:
         operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===reference.batchId&&
           operation.photo.operationId===reference.operationId&&operation.photo.localPhotoId===reference.localPhotoId))
       .map(operation=>({operation,receipt:receipt?.results.find(result=>result.operationId===operation.operationId)}));
   });
-  const existingCount=reference.referenceKind==="PHOTO"&&offline.snapshot?.workspace.schemaVersion===12?
+  const existingCount=reference.referenceKind==="PHOTO"&&(offline.snapshot?.workspace.schemaVersion===12||offline.snapshot?.workspace.schemaVersion===13)?
     offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===reference.photoId&&problem.archiveState==="ACTIVE").length:0;
   const provisionalNumber=carriedNumber??Math.max(existingCount,...entries.map(entry=>entry.operation.provisionalNumber))+1;
   const supportedImage=image.width<=20_000&&image.height<=20_000&&image.width*image.height<=ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS;

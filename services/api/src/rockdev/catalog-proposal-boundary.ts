@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson,
   CatalogProposalStateSchema,
-  CatalogProposalEnvelopeV4Schema,
-  requireCatalogCapabilitiesV4,
+  CatalogProposalEnvelopeV4Schema, CatalogProposalEnvelopeV5Schema,
+  requireCatalogCapabilitiesV4, requireCatalogCapabilitiesV5,
   RockdbApiBaseUrlSchema,
-  RockdevPlacePromotionSnapshotV4Schema,
+  RockdevCurrentPlacePromotionSnapshotSchema,
   Sha256Schema,
   UuidSchema,
-  type CatalogProposalEnvelopeV4,
+  type CatalogProposalEnvelopeV4, type CatalogProposalEnvelopeV5,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -168,16 +168,16 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     if (digest(row.canonical_payload) !== row.payload_sha256) {
       throw new Error("sealed Rockdev place snapshot digest is invalid");
     }
-    const payload = RockdevPlacePromotionSnapshotV4Schema.parse({
+    const payload = RockdevCurrentPlacePromotionSnapshotSchema.parse({
       ...(row.canonical_payload as object),snapshotSha256:row.payload_sha256,
     });
     if (!payload.media) {
       throw new RockdevCatalogProposalConflictError("a new Catalog submission requires a current media-bound snapshot");
     }
-    if (payload.envelope.schemaVersion !== 4) {
+    if (![4,5].includes(payload.envelope.schemaVersion)) {
       throw new RockdevCatalogProposalConflictError("Historical Catalog proposals are read-only; seal a current snapshot before submitting");
     }
-    const envelope = CatalogProposalEnvelopeV4Schema.parse(payload.envelope);
+    const envelope = payload.schemaVersion===5?CatalogProposalEnvelopeV5Schema.parse(payload.envelope):CatalogProposalEnvelopeV4Schema.parse(payload.envelope);
     if (envelope.sourceSystem !== "ROCKDEV" ||
         envelope.submittedByUserId !== row.created_by ||
         digest(envelope) !== expectedPayloadSha256) {
@@ -187,7 +187,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
   }
 
   async #submitEnvelope(
-    envelope: CatalogProposalEnvelopeV4,
+    envelope: CatalogProposalEnvelopeV4 | CatalogProposalEnvelopeV5,
     expectedPayloadSha256: string,
     credential: RockdbRequestCredential,
   ): Promise<StoredProposal> {
@@ -195,20 +195,22 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
-      const advertised = await this.fetchImplementation(`${this.#origin}/v4/catalog/capabilities`, {
+      const advertised = await this.fetchImplementation(`${this.#origin}/v${envelope.schemaVersion}/catalog/capabilities`, {
         method: "GET", redirect: "error", headers, signal,
       });
       if (!advertised.ok) {
         await advertised.body?.cancel().catch(() => undefined);
         throw new RockdevCatalogProposalUnavailableError(`RockDB capability check returned ${advertised.status}`);
       }
-      try { requireCatalogCapabilitiesV4(envelope, await boundedJsonResponse(advertised)); }
+      try { const capabilities=await boundedJsonResponse(advertised);
+        if(envelope.schemaVersion===5)requireCatalogCapabilitiesV5(envelope,capabilities);
+        else requireCatalogCapabilitiesV4(envelope,capabilities); }
       catch (error) {
         throw new RockdevCatalogProposalUnavailableError(error instanceof z.ZodError
-          ? "RockDB does not advertise the exact Catalog V4 and characteristic-registry contract"
+          ? `RockDB does not advertise the exact Catalog v${envelope.schemaVersion} and characteristic-registry contract`
           : error instanceof Error ? error.message : "RockDB capability contract is invalid");
       }
-      response = await this.fetchImplementation(`${this.#origin}/v4/catalog/proposals`, {
+      response = await this.fetchImplementation(`${this.#origin}/v${envelope.schemaVersion}/catalog/proposals`, {
         method: "POST",
         redirect: "error",
         headers,

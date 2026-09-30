@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Checkbox, InputNumber, Space, Tag, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, InputNumber, Select, Space, Tag, Typography } from "antd";
 import { Download, Upload } from "lucide-react";
 import { NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
 import { createNationalMapPack, loadNationalMapPack } from "./national-map-pack-api.js";
@@ -9,6 +9,8 @@ import { downloadAndInstallMapPack, installMapPackFromFile, installedMapPacks, o
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 import {useLanguage} from "./language.js";
+import {useRockdevOffline} from './RockdevOfflineContext.js';
+import {sharedApproachesEnabled} from './combined-features.js';
 
 export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,viewport,online,actorId,onMounted,onSavePhotos,onSaveWorkspace}:{
   catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
@@ -19,6 +21,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   onSavePhotos?:((bounds:{west:number;south:number;east:number;north:number},onProgress:(saved:number,total:number)=>void)=>Promise<{photos:number;bytes:number}>)|undefined;
 }) {
   const {t,dateLocale}=useLanguage();
+  const offline=useRockdevOffline();
+  const [savedSectorIds,setSavedSectorIds]=useState<string[]>([]);
+  const savedSectors=offline.unlocked&&offline.snapshot?.workspace.schemaVersion===13?
+    offline.snapshot.workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR'):[];
   const statusKey=`rockdev-area-request:${actorId}`;
   const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus|undefined>(()=>{
     try {const stored=localStorage.getItem(statusKey);return stored?NationalMapPackStatusSchema.parse(JSON.parse(stored)):undefined;}
@@ -45,10 +51,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   },[actorId,status?.state,mounted?.outerSha256,photoResult?.bytes]);
   useEffect(()=>{
     let active=true;
-    void reopenInstalledMapPacks(actorId,catalog,pack=>{if(active){onMounted(pack);setMounted(pack);}})
+    void offline.readSavedWorkspace().then(workspace=>reopenInstalledMapPacks(actorId,catalog,pack=>{if(active){onMounted(pack);setMounted(pack);}},workspace))
       .catch(e=>{if(active)setError(e instanceof Error?e.message:"Could not reopen saved map");});
     return()=>{active=false;};
-  },[actorId,catalog.catalogVersion]);
+  },[actorId,catalog.catalogVersion,offline.unlocked]);
   useEffect(()=>{
     if(!online||!status||!["QUEUED","BUILDING"].includes(status.state))return;
     const controller=new AbortController();
@@ -60,7 +66,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     if(!viewport)return;setBusy(true);setError(undefined);
     try {
       const {west,south,east,north}=viewport;
-      const selection={schemaVersion:8 as const,layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+      if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
+        if(workspace?.schemaVersion!==13)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
+      const selection={schemaVersion:sharedApproachesEnabled?9 as const:8 as const,
+        ...(sharedApproachesEnabled?{savedSectorIds}:{}),layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds};
       const previous=retainedRequest.current;
       const candidate=NationalMapPackRequestSchema.parse({...selection,requestId:previous?.requestId??crypto.randomUUID()});
@@ -72,16 +81,16 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   };
   const mount=async(file:File)=>{
     setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
-    try{const pack=await installMapPackFromFile(file,actorId,catalog,(n,total)=>setProgress(Math.round(n/total*100)));
-      if(online)await onSaveWorkspace?.();
+    try{if(online)await onSaveWorkspace?.();
+      const pack=await installMapPackFromFile(file,actorId,catalog,(n,total)=>setProgress(Math.round(n/total*100)),await offline.readSavedWorkspace());
       onMounted(pack);setMounted(pack);}
     catch(e){setError(e instanceof Error?e.message:"Could not open this map bundle");}
     finally{setBusy(false);setProgress(undefined);if(input.current)input.current.value="";}
   };
   const save=async()=>{
     if(!status)return;setBusy(true);setError(undefined);setProgress(0);setPhotoProgress(undefined);setPhotoResult(undefined);
-    try{const pack=await downloadAndInstallMapPack(status,actorId,catalog,(done,total)=>setProgress(Math.round(done/total*100)));
-      await onSaveWorkspace?.();
+    try{await onSaveWorkspace?.();
+      const pack=await downloadAndInstallMapPack(status,actorId,catalog,(done,total)=>setProgress(Math.round(done/total*100)),await offline.readSavedWorkspace());
       onMounted(pack);setMounted(pack);setInstalled(await installedMapPacks(actorId));
       if(includePhotos&&onSavePhotos){
         setPhotoProgress({saved:0,total:0});
@@ -112,6 +121,9 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       <Checkbox checked={includePhotos} disabled={!onSavePhotos} onChange={event=>setIncludePhotos(event.target.checked)}>
         {t("Save protected photos separately with this area")}
       </Checkbox>
+      {sharedApproachesEnabled?<Select mode="multiple" aria-label={t('Saved Sector approaches')} placeholder={t('Include saved Sector approaches')}
+        style={{width:'100%'}} disabled={!savedSectors.length} maxCount={128} value={savedSectorIds} onChange={setSavedSectorIds}
+        showSearch optionFilterProp="label" options={savedSectors.map(p=>({value:p.placeId,label:p.name??p.placeId}))}/>:null}
       {status?<Space wrap><Tag color={status.state==="READY"?"green":status.state==="FAILED"?"red":"blue"}>{t(status.state)}</Tag>
         {status.state==="BUILDING"?<Typography.Text>{t("{done} / {total} map files ready",{done:status.completedFiles,total:status.totalFiles})}</Typography.Text>:null}
         {status.state==="READY"?<><Typography.Text>{t("{size} MB estimated",{size:(status.byteSize/1024**2).toFixed(0)})}</Typography.Text>
@@ -129,7 +141,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       {photoResult?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:photoResult.photos,size:(photoResult.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
       {storage?<Typography.Text type="secondary">{t("Available browser storage: {size} MB.",{size:(storage.available/1024**2).toFixed(0)})}</Typography.Text>:null}
       {installed.map(pack=><Space key={pack.packId} wrap><Tag color="green">{t("Saved on device")}</Tag><Typography.Text>{(pack.byteSize/1024**2).toFixed(0)} MB · {new Date(pack.installedAt).toLocaleDateString(dateLocale)}</Typography.Text>
-        <Button size="small" loading={busy} onClick={()=>void openInstalledMapPack(pack.packId,actorId,catalog)
+        <Button size="small" loading={busy} onClick={()=>void offline.readSavedWorkspace().then(workspace=>openInstalledMapPack(pack.packId,actorId,catalog,workspace))
           .then(value=>{onMounted(value);setMounted(value);setPhotoProgress(undefined);setPhotoResult(undefined);})
           .catch(e=>setError(e instanceof Error?e.message:t("Could not open area")))}>{t("Open area")}</Button>
         <Button size="small" onClick={()=>void removeInstalledMapPack(pack.packId,actorId).then(()=>installedMapPacks(actorId)).then(setInstalled).catch(e=>setError(e instanceof Error?e.message:t("Could not remove area")))}>{t("Remove area")}</Button></Space>)}

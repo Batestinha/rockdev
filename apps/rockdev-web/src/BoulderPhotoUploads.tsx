@@ -11,10 +11,10 @@ export function BoulderPhotoUploads({ boulderId, canAdd, available, photos }: {
   const key = boulderPhotoKey(boulderId), { queue, draft } = usePhotoUploads(key), offline = useRockdevOffline();
   useEffect(() => { if (draft.placeId !== boulderId) queue.bind(key, boulderId); }, [queue, key, boulderId, draft.placeId]);
   useEffect(() => {
-    const receipts=offline.queue.flatMap(entry=>entry.batch.schemaVersion===9&&entry.batch.accountId===offline.actorId&&
-      entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?entry.receipt.results
+    const receipts=offline.queue.flatMap(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&entry.batch.accountId===offline.actorId&&
+      entry.receipt&&"schemaVersion" in entry.receipt&&(entry.receipt.schemaVersion===9||entry.receipt.schemaVersion===10)?entry.receipt.results
         .filter(result=>{
-          const photo=entry.batch.schemaVersion===9?entry.batch.operations.find(operation=>"operationId" in result&&operation.operationId===result.operationId):undefined;
+          const photo=(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)?entry.batch.operations.find(operation=>"operationId" in result&&operation.operationId===result.operationId):undefined;
           if(result.status!=="APPLIED"||!result.blobSha256||photo?.kind!=="PHOTO_ADD")return false;
           if(photo.boulder.referenceKind==="PLACE")return photo.boulder.placeId===boulderId;
           const localPlaceId=photo.boulder.localPlaceId;

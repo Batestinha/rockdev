@@ -20,6 +20,8 @@ import {
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {commitField,focusField,readField,releaseField} from "./collaboration-api.js";
 import {CharacteristicTags,characteristicStarOptions} from "./TopoProblemDetails.js";
+import {sharedApproachesEnabled} from './combined-features.js';
+import {SharedApproachPanel} from './SharedApproachPanel.js';
 
 type AccessData=Awaited<ReturnType<typeof loadPlaceAccess>>;
 type Parking=AccessData["parkings"][number];
@@ -100,14 +102,14 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   const [pointForm]=Form.useForm<PointFields>();
   const [routeForm]=Form.useForm<RouteFields>();
   const workspace=offline.snapshot?.workspace;
-  const offlineRevision=(workspace?.schemaVersion===11||workspace?.schemaVersion===12)?workspace.fieldRevisions.find(field=>
+  const offlineRevision=(workspace?.schemaVersion===11||(workspace?.schemaVersion===12||workspace?.schemaVersion===13))?workspace.fieldRevisions.find(field=>
     field.recordKind==="PLACE"&&field.recordId===place.placeId&&field.fieldKey==="CHARACTERISTIC_TIDE_DEPENDENT")?.revision:undefined;
   const canEditCharacteristics=(["AREA","SECTOR","BOULDER"] as string[]).includes(place.kind)&&
     (online?place.management.renameMode!=="NONE":Boolean(offline.unlocked&&offlineRevision));
   const supportsAccess=(["AREA","SECTOR","BOULDER"] as string[]).includes(place.kind);
 
   const reload=useCallback(async()=>{
-    if(!online||!supportsAccess){setData(undefined);return;}
+    if(!online||!supportsAccess||sharedApproachesEnabled){setData(undefined);return;}
     setLoading(true);setError(undefined);
     try{setData(await loadPlaceAccess(place.placeId,undefined,{characteristicFilters:routeFilters}));}
     catch(caught){setError(caught instanceof Error?caught.message:"Could not load parking and approaches");}
@@ -154,7 +156,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
         finally{await releaseField(target,lease.leaseId);}
         setCharacteristics(desired?[{...desired,resolution:"DIRECT",sourceSubject:{kind:"PLACE",subjectId:place.placeId},observedAt}]:[]);
       }else{
-        if((workspace?.schemaVersion!==11&&workspace?.schemaVersion!==12)||!offlineRevision)throw new Error("Refresh and unlock the saved workspace");
+        if((workspace?.schemaVersion!==11&&(workspace?.schemaVersion!==12&&workspace?.schemaVersion!==13))||!offlineRevision)throw new Error("Refresh and unlock the saved workspace");
         await offline.queueFieldOperation({recordKind:"PLACE",recordId:place.placeId,
           fieldKey:"CHARACTERISTIC_TIDE_DEPENDENT",mutationId:crypto.randomUUID(),
           expectedFieldRevision:offlineRevision,value:desired??null,observedAt});
@@ -263,8 +265,9 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
     </Card>
     {notice?<Alert type="success" showIcon message={notice}/>:null}
     {error?<Alert type="error" showIcon message="Access changes were not saved" description={error}/>:null}
-    {!online&&supportsAccess?<Alert type="info" showIcon message="Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline."/>:null}
-    {online&&supportsAccess?<>
+    {sharedApproachesEnabled&&supportsAccess?<SharedApproachPanel key={place.placeId} place={place} online={online} canEdit={canEdit} onChanged={onChanged}/>:null}
+    {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message="Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline."/>:null}
+    {!sharedApproachesEnabled&&online&&supportsAccess?<>
       <Space wrap>
         <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading}>Refresh access</Button>
         {canEdit&&(place.kind==="AREA"||place.kind==="SECTOR")?<Button icon={<ParkingCircle size={15}/>} onClick={()=>openParking()}>Add parking</Button>:null}

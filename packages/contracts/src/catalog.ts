@@ -1,5 +1,6 @@
 import {CatalogProposalEnvelopeV3Schema} from "./catalog-v3.js";
 import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
+import {CatalogProposalEnvelopeV5Schema} from "./catalog-v5.js";
 import { z } from "zod";
 import { CatalogProposalEnvelopeV2Schema } from "./catalog-v2.js";
 import {
@@ -255,6 +256,9 @@ export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1
 // proposal schema instead of widening this historical decoder.
 export const CatalogStoredProposalEnvelopeSchema = z.union([CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema,CatalogProposalEnvelopeV2Schema,CatalogProposalEnvelopeV1Schema]);
 export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
+// Keep the historical parser strict. Current providers additionally accept v5.
+export const CatalogStoredProposalEnvelopeV5Schema = z.union([CatalogProposalEnvelopeV5Schema, CatalogStoredProposalEnvelopeSchema]);
+export type CatalogStoredProposalEnvelopeV5 = z.infer<typeof CatalogStoredProposalEnvelopeV5Schema>;
 
 const RightsStatementSchema = z.string().trim().min(1).max(2_000);
 const CatalogObjectKeySchema = z

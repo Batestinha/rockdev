@@ -41,6 +41,22 @@ export class RockdevOfflineSyncV10Service{
     const results:RockdevOfflineOperationReceiptV10[]=[];
     for(const [ordinal,operation] of batch.operations.entries()){
       const dependencies=(operation.dependsOn??[]).map(id=>results.find(result=>result.operationId===id)!);
+      if(isRockdevOfflineApproachOperation(operation))for(const reference of operation.journalDependencies??[]){
+        const row=(await this.pool.query<{actor_user_id:string;device_id:string;request:unknown;receipt:unknown|null}>(`
+          SELECT batch.actor_user_id,batch.device_id,identity.request,receipt.receipt
+          FROM rockdev.offline_sync_batches_v9 batch
+          JOIN rockdev.offline_sync_operation_identities_v9 identity ON identity.batch_id=batch.batch_id
+          LEFT JOIN rockdev.offline_sync_operation_receipts_v9 receipt
+            ON receipt.batch_id=batch.batch_id AND receipt.operation_id=identity.operation_id
+          WHERE batch.batch_id=$1 AND identity.operation_id=$2 AND identity.actor_user_id=$3 AND batch.schema_version=10`,
+          [reference.batchId,reference.operationId,actorUserId])).rows[0];
+        if(!row){dependencies.push({operationId:reference.operationId,status:'DEFERRED',reason:'dependency_pending'});continue;}
+        if(row.actor_user_id!==actorUserId||row.device_id!==batch.deviceId||
+          !isRockdevOfflineApproachOperation(row.request as {kind:string})){
+          dependencies.push({operationId:reference.operationId,status:'REJECTED',reason:'invalid_journal_dependency'});continue;}
+        dependencies.push(row.receipt?RockdevOfflineOperationReceiptV10Schema.parse(row.receipt):
+          {operationId:reference.operationId,status:'DEFERRED',reason:'dependency_pending'});
+      }
       const blocked=dependencies.some(result=>result.status==="DEFERRED")?"DEFERRED":
         dependencies.some(result=>result.status!=="APPLIED")?"REJECTED":undefined;
       results.push(await this.process(actorUserId,batch.batchId,ordinal,operation,blocked,credential));

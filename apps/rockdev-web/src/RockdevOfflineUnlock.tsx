@@ -50,7 +50,7 @@ export function RockdevOfflineUnlock({
         if (!snapshot) throw new Error(t("No saved RockDev field workspace was found"));
         if (snapshot.deviceRevokedAt) throw new Error(t("This offline device has been revoked. Reconnect to recover your saved drafts."));
         if (!snapshot.permit) throw new Error(t("Reconnect to enroll this saved workspace for offline access. Your drafts remain saved."));
-        if (snapshot.workspace.schemaVersion === 12 && snapshot.workspace.snapshot.accountId !== snapshot.identity.id)
+        if ((snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13) && snapshot.workspace.snapshot.accountId !== snapshot.identity.id)
           throw new Error(t("The saved workspace belongs to another account"));
         await verifyRockdevOfflinePermit(snapshot.permit, snapshot.identity.id, await store.currentDeviceId(), "rockdev.view");
       } catch (error) { store.close(); throw error; }

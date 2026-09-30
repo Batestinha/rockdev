@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { canonicalJson, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
+import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema, canonicalJson, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
 import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
@@ -93,6 +93,20 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
           if(text!==canonicalJson(region)||canonicalJson(region.snapshot)!==canonicalJson(manifest!.plan.geographicSearch)||
             canonicalJson(region.bounds)!==canonicalJson(manifest!.plan.request.bounds))
             throw new Error("Offline place search differs from its frozen source or extent");
+        } else if(file.kind==='APPROACH_NETWORK_MANIFEST'||file.kind==='APPROACH_NETWORK_SHARD'){
+          if(entry.size>16_777_216||file.sha256!==file.sourceSha256||file.byteSize!==file.sourceByteSize)throw Error('Authoring network file differs from its pinned source');
+          const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
+          const value=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
+          const network=manifest!.plan.approachNetworks?.find(n=>n.binding.releaseId===file.sourceVersion);
+          if(!network)throw Error('Unbound authoring network release');
+          if(file.kind==='APPROACH_NETWORK_MANIFEST'){
+            const parsed=ApproachNetworkManifestSchema.parse(value);
+            if(canonicalJson(parsed)!==canonicalJson(network.manifest)||mapDigest(parsed)!==network.binding.manifestSha256)throw Error('Authoring network manifest changed');
+          }else{
+            const parsed=ApproachNetworkShardSchema.parse(value),descriptor=network.manifest.shards.find(s=>s.shardId===parsed.shardId);
+            if(parsed.releaseId!==network.binding.releaseId||!network.shardIds.includes(parsed.shardId)||descriptor?.sha256!==file.sha256||
+              canonicalJson(parsed.bounds)!==canonicalJson(descriptor.bounds))throw Error('Authoring network shard identity changed');
+          }
         } else if(file.kind!=="ROUTING") {
           const bytes=Buffer.alloc(127);await readFully(h,bytes,offset);
           const header=parsePmtilesHeader(bytes,entry.size);

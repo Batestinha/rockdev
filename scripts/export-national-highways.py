@@ -10,7 +10,7 @@ from pathlib import Path
 import osmium
 
 TAGS={"highway","name","ref","surface","tracktype","smoothness","width","incline","sac_scale","trail_visibility",
-      "access","foot","bicycle","horse","motor_vehicle","bridge","tunnel","seasonal","opening_hours","oneway:foot","area"}
+      "access","foot","foot:forward","foot:backward","bicycle","horse","motor_vehicle","bridge","tunnel","seasonal","opening_hours","oneway:foot","area"}
 class Highways(osmium.SimpleHandler):
     """Bounded 0.25-degree shards. Whole ways cross seams without losing nodes."""
     def __init__(self,directory):
@@ -23,7 +23,7 @@ class Highways(osmium.SimpleHandler):
             if not node.location.valid():raise ValueError("OSM extract omits a highway node")
             coordinates.append([node.lon,node.lat])
         if len(coordinates)<2:return
-        feature={"type":"Feature","properties":{"@id":f"way/{way.id}",**{tag.k:tag.v for tag in way.tags if tag.k in TAGS}},
+        feature={"type":"Feature","properties":{"@id":f"way/{way.id}","@nodes":[str(node.ref) for node in way.nodes],**{tag.k:tag.v for tag in way.tags if tag.k in TAGS}},
                  "geometry":{"type":"LineString","coordinates":coordinates}}
         data=(json.dumps(feature,separators=(",",":"),ensure_ascii=False)+"\n").encode()
         if len(data)>16*1024*1024:raise ValueError("highway feature exceeds bound")
@@ -63,7 +63,7 @@ if __name__=="__main__":
     finally:handler.close()
     with osmium.io.Reader(str(args.input)) as reader:timestamp=reader.header().get("osmosis_replication_timestamp")
     shards=[{**entry,"sha256":digest_file(args.output/entry["fileName"])} for key,entry in sorted(handler.shards.items())]
-    receipt={"schemaVersion":1,"inputSha256":digest_file(args.input),"inputByteSize":args.input.stat().st_size,"sourceSnapshot":timestamp,
+    receipt={"schemaVersion":2,"containsOriginalNodes":True,"inputSha256":digest_file(args.input),"inputByteSize":args.input.stat().st_size,"sourceSnapshot":timestamp,
              "features":handler.count,"outputByteSize":handler.bytes,"shards":shards,"license":"https://opendatacommons.org/licenses/odbl/1-0/"}
     (args.output/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
     print(json.dumps({"features":handler.count,"shards":len(shards),"byteSize":handler.bytes,"sourceSnapshot":timestamp}))

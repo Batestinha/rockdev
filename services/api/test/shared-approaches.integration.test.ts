@@ -82,6 +82,18 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
       expect((await restarted.status(actor,batch.batchId))?.results).toEqual(synced.results);
       expect(await legacySync.status(actor,batch.batchId)).toBeUndefined();
       expect(await sync.status(randomUUID(),batch.batchId)).toBeUndefined();
+      const dependent={...second,operationId:randomUUID(),dependsOn:undefined,
+        journalDependencies:[{batchId:batch.batchId,operationId:original.operationId}]};
+      const dependentBatch={...batch,batchId:randomUUID(),operations:[dependent]};
+      expect((await sync.submit(actor,dependentBatch)).results[0]!.status).toBe('REVOKED');
+      const failedDependency={...dependent,operationId:randomUUID(),journalDependencies:[{batchId:batch.batchId,operationId:second.operationId}]};
+      expect((await sync.submit(actor,{...dependentBatch,batchId:randomUUID(),operations:[failedDependency]})).results[0])
+        .toMatchObject({status:'REJECTED',reason:'dependency_failed'});
+      const missingDependency={...dependent,operationId:randomUUID(),journalDependencies:[{batchId:randomUUID(),operationId:randomUUID()}]};
+      expect((await sync.submit(actor,{...dependentBatch,batchId:randomUUID(),operations:[missingDependency]})))
+        .toMatchObject({stage:'RETRY_PENDING',results:[{status:'DEFERRED',reason:'dependency_pending'}]});
+      expect((await sync.submit(actor,{...dependentBatch,batchId:randomUUID(),deviceId:randomUUID(),operations:[{...dependent,operationId:randomUUID()}]})).results[0]!.status)
+        .toBe('REJECTED');
       await expect(sync.submit(actor,{...batch,batchId:randomUUID()})).rejects.toThrow('original journal');
       expect((await service.forPlace(actor,boulder)).approaches).toEqual([]);expect((await service.forPlace(actor,boulder)).preferenceRevision).toBeNull();
       const wrong=ApproachCreateRequestSchema.parse({...request,...common(),approachId:randomUUID(),owners:[{sectorId:boulder,pathId:pathA}],paths:[request.paths[0]]});

@@ -10,14 +10,7 @@ type Receipt=C.RockdevOfflineOperationReceiptV10;
 /** Reconstruct the exact normal mutation binding before recovering a lost acknowledgement. */
 function binding(op:Operation){
   const request=C.rockdevOfflineApproachRequest(op);
-  const target=op.kind==='APPROACH_PREFERENCES'?{resourceKind:'PREFERENCES',resourceId:op.sectorId}:
-    op.kind==='APPROACH_SEGMENT'?{resourceKind:'SEGMENT',resourceId:op.segmentId}:
-    op.kind==='APPROACH_PATH'?{resourceKind:'PATH',resourceId:op.pathId}:
-    op.kind==='APPROACH_OWNERS'?{resourceKind:'OWNERS',resourceId:op.approachId}:
-    op.kind==='APPROACH_PARKING_CREATE'||op.kind==='APPROACH_PARKING_UPDATE'?{resourceKind:'PARKING',resourceId:op.parkingId}:
-    op.kind==='APPROACH_ENTRY_CREATE'||op.kind==='APPROACH_ENTRY_UPDATE'?{resourceKind:'ENTRY_POINT',resourceId:op.entryPointId}:
-    op.kind==='APPROACH_ENDPOINT_RETIRE'?{resourceKind:op.endpointKind,resourceId:op.endpointId}:
-    {resourceKind:'APPROACH',resourceId:op.approachId};
+  const target=C.rockdevOfflineApproachTarget(op);
   return {...target,request:{...request,
     ...(op.kind==='APPROACH_SEGMENT'||op.kind==='APPROACH_PATH'?{approachId:op.approachId}:{}),
     ...(op.kind==='APPROACH_RETIRE'||op.kind==='APPROACH_ENDPOINT_RETIRE'?{action:'RETIRE'}:{}),

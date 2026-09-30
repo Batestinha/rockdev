@@ -58,7 +58,7 @@ export function RockdevOfflineQueue() {
           label: <Space wrap><Typography.Text>{title}</Typography.Text><Tag color={needsReview?"orange":label==="Saved in Rockdev"?"green":"blue"}>{t(label)}</Tag>
           <Typography.Text type="secondary">{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</Typography.Text></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
+            {entry.batch.schemaVersion!==8&&(entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
             {entry.receipt&&"results" in entry.receipt?entry.receipt.results.filter(result=>
               ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={"mutationId" in result?result.mutationId:result.operationId}
               type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`}
@@ -66,8 +66,8 @@ export function RockdevOfflineQueue() {
                 <div>{t("Device draft")}: {valueText(result.draftValue,t)}</div><div>{recovery(result.status,t)}</div>
                 {result.status==="STALE"&&
                   (result.fieldRevision&&((entry.batch.schemaVersion===8&&"mutationId" in result)||
-                    (entry.batch.schemaVersion===9&&"operationId" in result))||
-                    entry.batch.schemaVersion===9&&"operationId" in result&&entry.batch.operations.some(operation=>
+                    ((entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result))||
+                    (entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result&&entry.batch.operations.some(operation=>
                       operation.operationId===result.operationId&&["BOULDER_POSITION","PLACE_TRANSITION","ARCHIVE_STATE"].includes(operation.kind)))?
                   <Popconfirm title={t("Apply this saved change over the current value?")}
                     description={t("Rockdev will refresh the compared revision and check your current grants again. The earlier draft and receipt are retained.")}
@@ -81,7 +81,7 @@ export function RockdevOfflineQueue() {
               { key: "attempts", label: t("Submission attempts"), children: `${entry.attempts}${entry.earlierAttemptsUnknown ? t(" recorded; earlier attempts unknown") : ""}` },
               { key: "last", label: t("Last attempt"), children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString(dateLocale) : t("None recorded") },
               { key: "retry", label: t("Retry"), children: t(terminal ? "Review result above" :
-                entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9?"Retired batch":"Waiting for a connection or field lease") },
+                entry.batch.schemaVersion!==8&&(entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)?"Retired batch":"Waiting for a connection or field lease") },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
             {entry.receipt&&"failureCode" in entry.receipt&&entry.receipt.failureCode?

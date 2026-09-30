@@ -13,13 +13,16 @@ import { verifyAndMountNationalMapPack, openPersistentPmtiles } from "../src/off
 import {readOfflineGeology} from '../src/offline-geology.js';
 import {verifyPortableV5} from '../../../services/map-pack-worker/src/portable-v5.js';
 import { portableImagery, clearPortableImagery } from "../src/portable-map-registry.js";
+import {authoringNetworkFixture} from './approach-network-fixture.js';
+import {clearPortableApproachNetworks,savedApproachNetwork,requireSavedApproachShard} from '../src/approach-network-offline.js';
+import {runApproachWorker} from '../src/approach-network-worker-core.js';
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
   snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated test",territories:["MAINLAND","MADEIRA","AZORES"]});
 const digest=(bytes:Uint8Array)=>createHash("sha256").update(bytes).digest("hex");
 const legacy=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog);
 const catalog=nationalMapCatalog(legacy);
-afterEach(()=>{clearPortableImagery();vi.unstubAllGlobals();});
+afterEach(()=>{clearPortableImagery();clearPortableApproachNetworks();vi.unstubAllGlobals();});
 
 describe("verified national map bundle import",()=>{
   it("validates the complete catalog plan before publication and replaces the previously mounted layers",async()=>{
@@ -50,9 +53,12 @@ describe("verified national map bundle import",()=>{
     const packetV2=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',
       revision:'7',releaseId,manifestSha256:'d'.repeat(64),bounds:routeBounds,observedAt:'2026-09-24T12:00:00Z',features:[],maps:[]});
     const routingBytes=Buffer.from('route');
+    const network=authoringNetworkFixture();
     const bundle=async(frozen:NationalMapPackPlan)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
+        if(binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD'){
+          const path=join(root,randomUUID()+'.json');await writeFile(path,binding.kind==='APPROACH_NETWORK_MANIFEST'?canonicalJson(network.manifest):network.bytes);paths.push(path);continue;}
         if(binding.kind==='GEOLOGY_CONTEXT'){const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(frozen.schemaVersion>=7?packetV2:packet));paths.push(path);continue;}
         if(binding.kind==='ROUTING'){const path=join(root,randomUUID()+'.pbf');await writeFile(path,routingBytes);paths.push(path);continue;}
         if(binding.kind==="GEOGRAPHIC_SEARCH") {
@@ -111,6 +117,20 @@ describe("verified national map bundle import",()=>{
         catalogVersion:graphFree.catalogVersion},randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,binding);
       expect(v8.files.every(file=>file.kind!=='ROUTING')).toBe(true);
       expect((await verifyAndMountNationalMapPack(await bundle(v8),graphFree)).schemaVersion).toBe(8);
+      const v9=planNationalMapPack(graphFree,{...v8.request,schemaVersion:9,requestId:randomUUID(),savedSectorIds:[]},
+        randomUUID(),v8.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
+      expect(v9.files.filter(file=>file.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);
+      expect(v9.files.every(file=>file.kind!=='ROUTING')).toBe(true);
+      expect(v9.request).not.toHaveProperty('includeRouting');
+      expect((await verifyAndMountNationalMapPack(await bundle(v9),graphFree)).schemaVersion).toBe(9);
+      expect(savedApproachNetwork(network.selection.binding.manifestSha256)).toEqual(network.manifest);
+      const snapped=await runApproachWorker({requestId:randomUUID(),network:network.selection.binding,
+        manifest:network.manifest,anchors:network.shard.edges[0]!.coordinates,radiusMetres:25},
+        [{shardId:network.shard.shardId,blob:requireSavedApproachShard(network.selection.binding.manifestSha256,network.shard.shardId)}]);
+      expect(snapped.section.steps[0]?.edgeId).toBe('osm-way-123-0-1');
+      // Switching maps keeps saved releases available for queued authoring work.
+      await verifyAndMountNationalMapPack(await bundle(v8),graphFree);
+      expect(savedApproachNetwork(network.selection.binding.manifestSha256)).toEqual(network.manifest);
     } finally {await rm(root,{recursive:true,force:true});}
   });
 });

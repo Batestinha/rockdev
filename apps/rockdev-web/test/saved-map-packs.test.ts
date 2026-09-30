@@ -84,7 +84,7 @@ describe("device map pack installation",()=>{
     await installMapPackFromFile(new File([new Uint8Array(8)],'saved-v7.rockdev-map-pack'),actorId,catalog);
     const current={...catalog,catalogVersion:'catalog-without-routing'};
     expect(await reopenInstalledMapPacks(actorId,current,()=>undefined)).toBe(1);
-    expect(vi.mocked(verifyAndMountNationalMapPack)).toHaveBeenCalledWith(expect.any(File),current);
+    expect(vi.mocked(verifyAndMountNationalMapPack)).toHaveBeenCalledWith(expect.any(File),current,undefined,expect.any(Function));
   });
   it("removes only map files and leaves protected field media alone",async()=>{
     await installMapPackFromFile(new File([new Uint8Array(8)],"my-field-area.rockdev-map-pack"),actorId,catalog);

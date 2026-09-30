@@ -7,12 +7,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
 import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, RockdevMapCatalogV4Schema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
-import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import {readPinnedApproachShard, PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[5678]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[56789]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6|7|8=8;
+  private version:5|6|7|8|9=9;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -67,7 +67,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`)||name.startsWith(`v6-${id}-`)||name.startsWith(`v7-${id}-`)||name.startsWith(`v8-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   private async replanV7(client:PoolClient):Promise<boolean> {
     const candidate=(await client.query<{id:string;actor_user_id:string;plan:unknown;plan_sha256:string}>(`
@@ -138,7 +138,7 @@ export class NationalMapPackWorker {
       JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id
       JOIN rockdev.national_map_pack_requests r ON r.id=p.pack_id
       WHERE w.state='READY' AND p.expires_at>clock_timestamp()
-        AND r.plan->>'schemaVersion' IN ('5','6','7','8')
+        AND r.plan->>'schemaVersion' IN ('5','6','7','8','9')
         AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e
           WHERE e.pack_id=p.pack_id AND e.event='DELIVERY_READY')
       ORDER BY p.recorded_at,p.pack_id LIMIT 1`);
@@ -150,7 +150,7 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE (r.plan->>'schemaVersion'='8' OR EXISTS(
+      WHERE (r.plan->>'schemaVersion' IN ('8','9') OR EXISTS(
         SELECT 1 FROM rockdev.national_map_pack_publications p WHERE p.pack_id=r.id))
         AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
@@ -215,6 +215,20 @@ export class NationalMapPackWorker {
   }
   private async buildFile(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean> {
     const file=plan.files[index]!,b=plan.request.bounds,root=this.config.dataRoot,mapRoot=this.config.archiveRoot;
+    if(file.kind==='APPROACH_NETWORK_MANIFEST'||file.kind==='APPROACH_NETWORK_SHARD'){
+      const network=plan.approachNetworks?.find(n=>n.binding.releaseId===file.sourceVersion);
+      if(!network||mapDigest(network.manifest)!==network.binding.manifestSha256)throw Error('Frozen authoring network manifest changed');
+      let bytes:Buffer;
+      if(file.kind==='APPROACH_NETWORK_MANIFEST')bytes=Buffer.from(canonicalJson(network.manifest));
+      else{
+        const descriptor=network.manifest.shards.find(s=>s.sha256===file.sourceSha256&&network.shardIds.includes(s.shardId));
+        if(!descriptor)throw Error('Authoring shard is not in the selected geographic coverage');
+        bytes=(await readPinnedApproachShard(mapRoot,network.manifest,descriptor.shardId)).bytes;
+      }
+      if(bytes.length!==file.sourceByteSize||createHash('sha256').update(bytes).digest('hex')!==file.sourceSha256)
+        throw Error('Authoring network file changed from its exact source');
+      await admit(root,bytes.length);await writeFile(output,bytes,{flag:'wx',mode:0o600});return true;
+    }
     if(file.kind==='GEOLOGY_CONTEXT'){
       const row=(await client.query('SELECT packet,sha256 FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0];
       if(!row||row.sha256!==plan.geology?.contextSha256)throw Error('Frozen geology context is missing');

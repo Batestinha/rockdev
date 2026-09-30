@@ -11,6 +11,7 @@ export const RockdevOfflineFieldProblemV13Schema=RockdevOfflineFieldProblemV12Sc
   drawingStatus:RockdevProblemDrawingStatusSchema,complete:z.boolean(),
 }).strict().refine(p=>p.complete===rockdevProblemComplete(p.description,p.drawingStatus),
   'Completion requires text and verified visible drawing');
+export type RockdevOfflineFieldProblemV13=z.infer<typeof RockdevOfflineFieldProblemV13Schema>;
 export const RockdevOfflineApproachContextSchema=z.object({
   approaches:z.array(ApproachRecordSchema).max(10_000),
   parkings:z.array(RockdevParkingRecordSchema).max(10_000),
@@ -18,6 +19,7 @@ export const RockdevOfflineApproachContextSchema=z.object({
   ownerContext:z.array(ApproachOwnerContextSchema).max(50_000),
   sectorPreferences:z.array(z.object({sectorId:UuidSchema,revision:z.number().int().positive().safe()}).strict()).max(50_000),
   networkReleases:z.array(z.object({binding:ApproachNetworkBindingSchema,manifest:ApproachNetworkManifestSchema}).strict()).max(128),
+  currentNetwork:ApproachNetworkBindingSchema.nullable(),
   snapRadiusMetres:z.number().finite().min(1).max(100),
 }).strict().superRefine((access,ctx)=>{
   const unique=(ids:string[])=>new Set(ids).size===ids.length;
@@ -31,6 +33,9 @@ export const RockdevOfflineApproachContextSchema=z.object({
   const releases=new Map(access.networkReleases.map(r=>[r.binding.releaseId,r]));
   for(const r of access.networkReleases)if(r.binding.releaseId!==r.manifest.releaseId)
     ctx.addIssue({code:'custom',message:'Network manifest must bind its retained release'});
+  if(access.currentNetwork){const current=releases.get(access.currentNetwork.releaseId);
+    if(!current||current.binding.manifestSha256!==access.currentNetwork.manifestSha256)
+      ctx.addIssue({code:'custom',message:'Current authoring network must bind one retained immutable manifest'});}
   for(const a of access.approaches){
     const start=parking.get(a.parkingId)?.location.coordinates;
     for(const o of a.owners){

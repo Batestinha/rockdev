@@ -5,7 +5,7 @@ import {ApproachCreateRequestSchema,ApproachIdentityPatchSchema,ApproachMembersh
   RockdevAccessPlaceResponseV2Schema,SectorApproachPreferencesSchema,canonicalJson,matchesApproachPathFilters,
   RockdevParkingCreateRequestV2Schema,RockdevParkingUpdateRequestV2Schema,RockdevEntryCreateRequestV2Schema,
   RockdevEntryUpdateRequestV2Schema,RockdevAccessRetireRequestV2Schema,RockdevOfflineApproachContextSchema,
-  type ApproachRecord,type ApproachOwnerContextSchema,type ApproachSection} from '@topomare/rockdev-contracts';
+  approachComponentIdentity,type ApproachRecord,type ApproachOwnerContextSchema,type ApproachSection} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {RockdevAccessRouteService} from './access-route-service.js';
@@ -77,7 +77,7 @@ export class RockdevSharedApproachService{
     const networkReleases=[];
     for(const binding of bindings.values())networkReleases.push({binding,manifest:(await this.network.manifest(binding.releaseId,binding.manifestSha256,client)).manifest});
     const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
-    return RockdevOfflineApproachContextSchema.parse({approaches,parkings,entryPoints,ownerContext,networkReleases,snapRadiusMetres:radius,
+    return RockdevOfflineApproachContextSchema.parse({approaches,parkings,entryPoints,ownerContext,networkReleases,currentNetwork:current,snapRadiusMetres:radius,
       sectorPreferences:sectorIds.map(sectorId=>({sectorId,revision:Number(sectorPreferences.find(p=>p.sector_id===sectorId)?.revision??1)}))});
   }
   async create(actorUserId:string,input:z.infer<typeof ApproachCreateRequestSchema>){
@@ -94,7 +94,7 @@ export class RockdevSharedApproachService{
     return this.mutation(actorUserId,'APPROACH',approachId,r,async client=>{
       const current=await this.load(client,approachId),base=editApproachIdentity(current.record,r);
       const record=base.parkingId!==current.record.parkingId?connectApproachEndpoint(base,base.paths.map(p=>p.pathId),
-        await this.parkingCoordinate(client,base.parkingId),'PARKING'):base;
+        await this.parkingCoordinate(client,base.parkingId),'PARKING',pathId=>approachComponentIdentity(r.mutationId,`endpoint:${base.approachId}:${pathId}:PARKING`)):base;
       await this.validate(client,record);await this.persist(client,actorUserId,r,record,current.revision);
       return this.response(r.mutationId,'APPROACH',approachId,{identity:record.identityRevision,membership:record.membershipRevision});
     });
@@ -201,7 +201,8 @@ export class RockdevSharedApproachService{
       if(relinked){await client.query(`DELETE FROM rockdev.access_parking_place_links WHERE parking_id=$1`,[parkingId]);
         for(const placeId of r.placeIds)await client.query(`INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by) VALUES($1,$2,$3)`,[parkingId,placeId,actorUserId]);}
       if(moved||relinked)for(const current of records){
-        const record=moved?connectApproachEndpoint(current.record,current.record.paths.map(p=>p.pathId),r.location.coordinates,'PARKING'):current.record;
+        const record=moved?connectApproachEndpoint(current.record,current.record.paths.map(p=>p.pathId),r.location.coordinates,'PARKING',
+          pathId=>approachComponentIdentity(r.mutationId,`endpoint:${current.record.approachId}:${pathId}:PARKING`)):current.record;
         await this.validate(client,record);if(moved)await this.persist(client,actorUserId,r,record,current.revision);
       }
       await this.bumpSectors(client,[...links,...r.placeIds]);
@@ -227,7 +228,8 @@ export class RockdevSharedApproachService{
         notes=$4,provenance=$5::jsonb,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+$6 WHERE id=$1`,
         [entryPointId,r.name,canonicalJson(r.location),r.notes??null,canonicalJson(r.provenance),moved?1:0]);
       if(moved)for(const current of records){const paths=current.record.paths.filter(p=>p.entryPointId===entryPointId).map(p=>p.pathId);
-        const record=connectApproachEndpoint(current.record,paths,r.location.coordinates,'ENTRY');
+        const record=connectApproachEndpoint(current.record,paths,r.location.coordinates,'ENTRY',
+          pathId=>approachComponentIdentity(r.mutationId,`endpoint:${current.record.approachId}:${pathId}:ENTRY`));
         await this.validate(client,record);await this.persist(client,actorUserId,r,record,current.revision);}
       await this.bumpSectors(client,[old.sector_id]);return this.response(r.mutationId,'ENTRY_POINT',entryPointId,
         {entry:r.expectedRevision+1,geometry:Number(old.geometry_revision)+(moved?1:0)});

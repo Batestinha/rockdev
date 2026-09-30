@@ -47,6 +47,8 @@ function aggregate() {
       snapshot_sha256: "6".repeat(64),
       rendered_png_sha256: "7".repeat(64),
       revision_verified_at: observed,
+      verification_result:{activeLinePixelCounts:{[ids.line]:42}},
+      editing_pending:false,
     }],
     lines: [{
       id: ids.line,
@@ -86,6 +88,18 @@ function aggregate() {
 }
 
 describe("Rockdev promotion snapshot derivation", () => {
+  it('requires verified visible pixels on the problem layer and description, with optional metadata absent',()=>{
+    const complete=aggregate();Object.assign(complete.lines[0]!,{problem_name:null,grade_system:null,grade_value:null});
+    complete.characteristics=[];
+    expect(()=>derivePlacePromotionMedia(complete,'MEMBERS')).not.toThrow();
+    for(const mutate of [
+      (a:ReturnType<typeof aggregate>)=>{a.lines[0]!.description=' \n\t';},
+      (a:ReturnType<typeof aggregate>)=>{a.drawings[0]!.verification_result.activeLinePixelCounts[ids.line]=0;},
+      (a:ReturnType<typeof aggregate>)=>{a.drawings[0]!.verification_result={activeLinePixelCounts:{} as Record<typeof ids.line,number>};},
+      (a:ReturnType<typeof aggregate>)=>{a.drawings[0]!.editing_pending=true;},
+    ]){const unfinished=aggregate();mutate(unfinished);
+      expect(()=>derivePlacePromotionMedia(unfinished,'MEMBERS')).toThrowError(RockdevPromotionError);}
+  });
   it("refuses an export from a different verified drawing revision", () => {
     const fixture=aggregate(); fixture.exports[0]!.rendered_png_sha256="8".repeat(64);
     expect(()=>derivePlacePromotionMedia(fixture,"MEMBERS")).toThrowError(RockdevPromotionError);

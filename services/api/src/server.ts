@@ -17,7 +17,7 @@ import { GeographicSearchError } from "./rockdev/geographic-search-service.js";
 import { registerDiscoveryRoutes } from "./rockdev/discovery-routes.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  Google3DLoadRequestSchema,
+  Google3DLoadRequestSchema,canonicalJson,
   CharacteristicPatchSchema,
   RockdevAccessRetireRequestSchema,
   RockdevAccessPlaceQuerySchema,
@@ -62,6 +62,7 @@ import {
   RockdevPointPlaceProposalRequestSchema,
   RockdevFieldProjectionRetryRequestSchema,
   RockdevPlacePromotionV2RequestSchema,
+  RockdevPlacePromotionV5RequestSchema,
   RockdevPlacePromotionSubmitRequestSchema,
   RockdevDgtCredentialValidationRequestSchema,
   RockdevDgtCollectionPolicyCreateRequestSchema,
@@ -369,7 +370,7 @@ export function createServer(input: {
     input.access,
     input.mapCatalog,
   );
-  const nationalMapPacks = new NationalMapPackService(input.pool, input.mapCatalog);
+  const nationalMapPacks = new NationalMapPackService(input.pool, input.mapCatalog,approachNetwork);
 
   server.get("/v6/rockdev/browse/paths",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async()=>{
@@ -971,12 +972,15 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8]){
-  if(version===8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
+  for(const version of [5,6,7,8,9]){
+  if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
-        const result=await nationalMapPacks.create(actor.topomareUserId,NationalMapPackRequestSchema.parse(request.body));
+        if(version===9&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
+        const body=NationalMapPackRequestSchema.parse(request.body);
+        if(body.schemaVersion!==version)return reply.code(400).send({error:'map_pack_version_mismatch'});
+        const result=await nationalMapPacks.create(actor.topomareUserId,body);
         return reply.code(result.replayed?200:202).send(result.pack);
       } catch(error) {return domainError(error,reply);}
     }));
@@ -1475,6 +1479,35 @@ export function createServer(input: {
       const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
       try{return await promotions[action](actor.topomareUserId,placeId);}catch(error){return domainError(error,reply);}
     }));
+
+  for(const action of ['readiness','history'] as const)server.get(`/v5/rockdev/places/:placeId/catalog-${action}`,
+    async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+      if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
+      const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
+      try {
+        if(action==='history')return await promotions.history(actor.topomareUserId,placeId,5);
+        const {scope}=z.object({scope:z.enum(['ALL','APPROACHES']).default('ALL')}).strict().parse(request.query);
+        return await promotions.readiness(actor.topomareUserId,placeId,scope,5);
+      }catch(error){return domainError(error,reply);}
+    }));
+  server.post('/v5/rockdev/place-promotion-snapshots',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
+    try{return reply.code(201).send(await promotions.createPlaceSnapshot(actor.topomareUserId,RockdevPlacePromotionV5RequestSchema.parse(request.body),5));}
+    catch(error){return domainError(error,reply);}
+  }));
+  server.get('/v5/rockdev/place-promotion-snapshots/:snapshotId',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{return await promotions.readPlaceSnapshot(actor.topomareUserId,snapshotId,5);}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v5/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission',async(request,reply)=>authorized(request,reply,'rockdev.curate',async(actor,credential)=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{const result=await promotions.submitPlaceSnapshot(actor.topomareUserId,snapshotId,
+      RockdevPlacePromotionSubmitRequestSchema.parse(request.body),rockdbCredential(credential),5);
+      return reply.code(result.replayed?200:201).send(result);
+    }catch(error){return domainError(error,reply);}
+  }));
 
   {
   server.post(`/v3/rockdev/place-promotion-snapshots`, async (request, reply) =>
@@ -1986,7 +2019,8 @@ export function createServer(input: {
   server.get('/v2/rockdev/access/networks/:releaseId/manifest',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{
       const {releaseId}=z.object({releaseId:NetworkId}).strict().parse(request.params);
-      try{const result=await approachNetwork.manifest(releaseId);reply.header('etag',`"${result.sha256}"`);return result.manifest;}catch(e){return domainError(e,reply);}
+      try{const result=await approachNetwork.manifest(releaseId);return reply.header('etag',`"${result.sha256}"`)
+        .type('application/json').send(canonicalJson(result.manifest));}catch(e){return domainError(e,reply);}
     }));
   server.get('/v2/rockdev/access/networks/:releaseId/shards/:shardId',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{

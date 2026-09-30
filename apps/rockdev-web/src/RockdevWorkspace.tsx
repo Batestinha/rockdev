@@ -393,7 +393,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const offline = useRockdevOffline();
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
-    (storedOfflineWorkspace?.schemaVersion===11||storedOfflineWorkspace?.schemaVersion===12)
+    (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13))
     ? storedOfflineWorkspace:undefined;
   const offlineDrafts=useMemo(()=>offlinePlaceDrafts(offline.queue,offline.actorId),[offline.queue,offline.actorId]);
   const offlineBoulderDrafts=useMemo(()=>offlineBoulderDraftPlaces(offline.queue,offline.actorId),
@@ -900,7 +900,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     let cancelled = false;
     setSyncedPlaceError(undefined);
     void (async()=>{
-      const placeId=queuedReceipt&&"schemaVersion" in queuedReceipt&&queuedReceipt.schemaVersion===9?
+      const placeId=queuedReceipt&&"schemaVersion" in queuedReceipt&&(queuedReceipt.schemaVersion===9||queuedReceipt.schemaVersion===10)?
         queuedReceipt.results.find(result=>result.localPlaceId===queuedInline.featureId&&result.status==="APPLIED")?.recordId:
         (await loadOfflineWorkspace()).projectedPlaces.find(item=>item.sourceFeatureId===queuedInline.featureId)?.placeId;
       if(!placeId)throw new Error("The sync has finished, but the boulder is not available yet. Try again shortly.");
@@ -948,7 +948,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           featureKind:values.featureKind??"BOULDER",location,positionSource:photoPositionSource(photoGps,values.longitude,values.latitude)},...selected.operations],selected.objects);
         photoUploads.queued(manualPhotosKey,batch.batchId);
         setQueuedInline({batchId:batch.batchId,name:values.name,
-          featureId:batch.schemaVersion===9&&batch.operations[0]?.kind==="BOULDER_CREATE"?
+          featureId:(batch.schemaVersion===9||batch.schemaVersion===10)&&batch.operations[0]?.kind==="BOULDER_CREATE"?
             batch.operations[0].localPlaceId:""});
         setDraftMarker(undefined);setCanvasTool("BROWSE");createForm.resetFields();
         setActionStatus("Geotagged Boulder saved in your offline queue. Its original coordinates will sync on reconnect.");

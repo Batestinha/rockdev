@@ -1,19 +1,25 @@
-import {RockdevPlaceV5Schema,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,
+import {isRockdevOfflineApproachOperation,RockdevOfflineFieldProblemV13Schema,rockdevProblemComplete,type RockdevOfflineFieldProblemV13,type RockdevOfflineOperationV10,RockdevPlaceV5Schema,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,
   type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import {validateOfflineApproachCapture} from './offline-approach-journal.js';
 import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-storage.js";
 
-export function offlineOperationPermission(operation:RockdevOfflineOperationV9){
+export function offlineOperationPermission(operation:RockdevOfflineOperationV10){
+  if(isRockdevOfflineApproachOperation(operation))return "rockdev.curate" as const;
   if(operation.kind==="PHOTO_ADD")return "rockdev.photo.add" as const;
   if(operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION")return "rockdev.boulder.add" as const;
   if(operation.kind==="TOPO_MARKUP"||operation.kind==="PHOTO_REPLACEMENT"||operation.kind==="PHOTO_REPLACEMENT_CONFIRM"||operation.kind==="ARCHIVE_STATE"||operation.kind==="FIELD_PATCH"&&operation.recordKind==="PROBLEM")return "rockdev.topo.draw" as const;
   return "rockdev.location.transition" as const;
 }
 
-export function validateOfflineCapture(operation:RockdevOfflineOperationV9,workspace:RockdevOfflineWorkspace){
+export function validateOfflineCapture(operation:RockdevOfflineOperationV10,workspace:RockdevOfflineWorkspace,earlier:readonly RockdevOfflineOperationV10[]=[]){
+  if(isRockdevOfflineApproachOperation(operation)){
+    if(workspace.schemaVersion!==13)throw new Error("Refresh and unlock workspace v13 before editing shared approaches offline");
+    return validateOfflineApproachCapture(operation,workspace,earlier.filter(isRockdevOfflineApproachOperation));
+  }
   if(operation.kind==="BOULDER_CREATE")return;
   if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM")return;
   if(operation.kind==="PHOTO_REPLACEMENT"){
-    if(workspace.schemaVersion!==12)throw new Error("Refresh this photo's field workspace before replacing it offline");
+    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this photo's field workspace before replacing it offline");
     const drawing=workspace.drawingBases.find(item=>item.photoId===operation.sourcePhotoId);
     if((drawing?.drawingDocumentId??null)!==(operation.sourceDrawing?.drawingDocumentId??null)||
       drawing&&(drawing.archiveState!=="ACTIVE"||drawing.lifecycleRevision!==operation.sourceDrawing?.lifecycleRevision||
@@ -29,7 +35,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV9,works
   if(operation.kind==="TOPO_MARKUP"){
     if(operation.photo.referenceKind==="JOURNAL_PHOTO")return;
     const photoId=operation.photo.photoId;
-    if(workspace.schemaVersion!==12||workspace.drawingBases.some(drawing=>drawing.photoId===photoId&&drawing.archiveState==="ARCHIVED"))
+    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13)||workspace.drawingBases.some(drawing=>drawing.photoId===photoId&&drawing.archiveState==="ARCHIVED"))
       throw new Error("Refresh this photo's workspace before adding markup offline");
     return;
   }
@@ -40,7 +46,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV9,works
       throw new Error("Save this Boulder before attaching photos offline");
     return;
   }
-  if(workspace.schemaVersion!==11&&workspace.schemaVersion!==12)
+  if(workspace.schemaVersion!==11&&(workspace.schemaVersion!==12&&workspace.schemaVersion!==13))
     throw new Error("Refresh the saved workspace before saving field changes");
   if(operation.kind==="FIELD_PATCH"){
     const saved=workspace.fieldRevisions.find(field=>field.recordKind===operation.recordKind&&
@@ -50,7 +56,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV9,works
     return;
   }
   if(operation.kind==="ARCHIVE_STATE"){
-    if(workspace.schemaVersion!==12)throw new Error("Refresh the saved workspace before changing archive state");
+    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh the saved workspace before changing archive state");
     const target=operation.targetKind==="PROBLEM"?
       workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
       workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
@@ -73,7 +79,7 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
     throw new Error("This draft has no stale result to compare");
   const changed=()=>new Error("This record changed again. Compare the current value before retrying the saved draft.");
   if(operation.kind==="ARCHIVE_STATE"){
-    if(workspace.schemaVersion!==12)throw new Error("Refresh this account's field workspace before recovery");
+    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this account's field workspace before recovery");
     const target=operation.targetKind==="PROBLEM"?workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
       workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
     if(!target||!receipt.lifecycleRevision||target.lifecycleRevision!==receipt.lifecycleRevision)throw changed();
@@ -82,7 +88,7 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
   }
   if(operation.kind!=="BOULDER_POSITION"&&operation.kind!=="PLACE_TRANSITION")
     throw new Error("Open this draft online to review its dependencies before recovery");
-  if(workspace.schemaVersion!==11&&workspace.schemaVersion!==12)throw new Error("Refresh this account's field workspace before recovery");
+  if(workspace.schemaVersion!==11&&(workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this account's field workspace before recovery");
   const target=workspace.placeHierarchy.places.find(place=>place.placeId===operation.placeId);
   const current=receipt.currentValue as {aggregateRevision?:number;geometryRevision?:number}|undefined;
   const aggregate=receipt.aggregateRevision??current?.aggregateRevision,geometry=receipt.geometryRevision??current?.geometryRevision;
@@ -103,11 +109,11 @@ export function offlinePlaceDrafts(entries:readonly RockdevOfflineQueueEntry[],a
   };
   for(const entry of entries){
     const batch=entry.batch;
-    if(batch.schemaVersion===9&&batch.accountId!==accountId)continue;
-    if(batch.schemaVersion!==8&&batch.schemaVersion!==9)continue;
+    if((batch.schemaVersion===9||batch.schemaVersion===10)&&batch.accountId!==accountId)continue;
+    if(batch.schemaVersion!==8&&batch.schemaVersion!==9&&batch.schemaVersion!==10)continue;
     for(const operation of batch.operations){
       const receipt=entry.receipt;
-      const status=receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===9&&"operationId" in operation?
+      const status=receipt&&"schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10)&&"operationId" in operation?
         receipt.results.find(result=>result.operationId===operation.operationId)?.status:
         receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===8&&"mutationId" in operation?
           receipt.results.find(result=>result.mutationId===operation.mutationId)?.status:undefined;
@@ -138,28 +144,33 @@ export function offlinePlaceDrafts(entries:readonly RockdevOfflineQueueEntry[],a
   }};
 }
 
-export function offlineProblemDraft(baseline:RockdevOfflineFieldProblemV12,
-  entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevOfflineFieldProblemV12{
+export function offlineProblemDraft(baseline:RockdevOfflineFieldProblemV13,entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevOfflineFieldProblemV13;
+export function offlineProblemDraft(baseline:RockdevOfflineFieldProblemV12,entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevOfflineFieldProblemV12;
+export function offlineProblemDraft(baseline:RockdevOfflineFieldProblemV12|RockdevOfflineFieldProblemV13,
+  entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevOfflineFieldProblemV12|RockdevOfflineFieldProblemV13{
+  const parse=(value:RockdevOfflineFieldProblemV12|RockdevOfflineFieldProblemV13)=>'drawingStatus' in value?
+    RockdevOfflineFieldProblemV13Schema.parse({...value,complete:rockdevProblemComplete(value.description,value.drawingStatus)}):
+    RockdevOfflineFieldProblemV12Schema.parse(value);
   let problem=baseline;
   for(const entry of entries){
-    if(entry.batch.schemaVersion!==9||entry.batch.accountId!==accountId)continue;
+    if((entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)||entry.batch.accountId!==accountId)continue;
     for(const operation of entry.batch.operations){
       const receipt=entry.receipt;
-      if(receipt&&"schemaVersion" in receipt&&receipt.schemaVersion===9&&
+      if(receipt&&"schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10)&&
         receipt.results.some(result=>result.operationId===operation.operationId&&result.status==="APPLIED"))continue;
       if(operation.kind==="ARCHIVE_STATE"&&operation.targetKind==="PROBLEM"&&operation.targetId===baseline.problemId)
         problem={...problem,archiveState:operation.archiveState};
       if(operation.kind!=="FIELD_PATCH"||operation.recordKind!=="PROBLEM"||operation.recordId!==baseline.problemId)continue;
       const fields:Record<string,string>={PROBLEM_NAME:"name",GRADE_VALUE:"gradeValue",DESCRIPTION:"description"};
       const field=fields[operation.fieldKey];
-      if(field)problem=RockdevOfflineFieldProblemV12Schema.parse({...problem,[field]:operation.value});
+      if(field)problem=parse({...problem,[field]:operation.value});
       else if(operation.fieldKey.startsWith("CHARACTERISTIC_")){
         const key=operation.fieldKey.slice("CHARACTERISTIC_".length);
         const characteristics=problem.characteristics.filter(value=>value.key!==key);
         if(operation.value!==null)characteristics.push({...operation.value as object,
           resolution:"DIRECT",sourceSubject:{kind:"PROBLEM",subjectId:problem.problemId},
           observedAt:operation.observedAt} as typeof characteristics[number]);
-        problem=RockdevOfflineFieldProblemV12Schema.parse({...problem,characteristics});
+        problem=parse({...problem,characteristics});
       }
     }
   }

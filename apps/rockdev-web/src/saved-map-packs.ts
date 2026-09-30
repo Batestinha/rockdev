@@ -2,6 +2,9 @@ import { NationalMapPackStatusSchema, type NationalMapPackStatus, type RockdevMa
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { verifyAndMountNationalMapPack, type MountedNationalMapPack } from "./offline-pmtiles.js";
 
+import {verifySavedApproachContext} from './saved-approach-context.js';
+import type {RockdevOfflineWorkspace} from './offline-storage.js';
+
 const DIRECTORY = "rockdev-map-packs-v1";
 const CHUNK_BYTES = 8 * 1024 * 1024;
 const partName=(actorId:string,packId:string)=>`${actorId}-${packId}.part`;
@@ -75,20 +78,20 @@ export async function removeInstalledMapPack(packId: string, actorId: string): P
   await root.removeEntry(partName(actorId,packId)).catch(() => undefined);
 }
 
-export async function openInstalledMapPack(packId: string, actorId: string, catalog: RockdevMapCatalogV4): Promise<MountedNationalMapPack> {
+export async function openInstalledMapPack(packId: string, actorId: string, catalog: RockdevMapCatalogV4,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
   const pack = (await installedMapPacks(actorId)).find(item => item.packId === packId);
   if (!pack) throw new Error("This area is not installed");
   const file = await (await (await directory()).getFileHandle(partName(actorId,packId))).getFile();
   if (file.size !== pack.byteSize) throw new Error("The saved area is incomplete");
-  const mounted = await verifyAndMountNationalMapPack(new File([file], pack.fileName), catalog);
+  const mounted = await verifyAndMountNationalMapPack(new File([file], pack.fileName), catalog,undefined,manifest=>verifySavedApproachContext(manifest,actorId,workspace));
   if (mounted.outerSha256 !== pack.sha256 || mounted.manifest.plan.packId !== packId)
     throw new Error("The saved area failed integrity verification");
   return mounted;
 }
 
 export async function installMapPackFromFile(file: File, actorId: string, catalog: RockdevMapCatalogV4,
-  onProgress?: (done: number, total: number) => void): Promise<MountedNationalMapPack> {
-  const mounted = await verifyAndMountNationalMapPack(file, catalog, onProgress);
+  onProgress?: (done: number, total: number) => void,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
+  const mounted = await verifyAndMountNationalMapPack(file, catalog, onProgress,manifest=>verifySavedApproachContext(manifest,actorId,workspace));
   const root = await directory();
   const packId = mounted.manifest.plan.packId;
   const handle = await root.getFileHandle(partName(actorId,packId), { create: true });
@@ -113,10 +116,10 @@ async function publish(root: FileSystemDirectoryHandle, pack: InstalledPack): Pr
 }
 
 export async function downloadAndInstallMapPack(input: NationalMapPackStatus, actorId: string, catalog: RockdevMapCatalogV4,
-  onProgress?: (done: number, total: number) => void): Promise<MountedNationalMapPack> {
+  onProgress?: (done: number, total: number) => void,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
   const status = NationalMapPackStatusSchema.parse(input);
   if (status.state !== "READY" || !status.fileName || !status.sha256 ||
-      (status.schemaVersion===8 && status.catalogVersion !== catalog.catalogVersion))
+      (status.schemaVersion>=8 && status.catalogVersion !== catalog.catalogVersion))
     throw new Error("Refresh the ready area before saving it");
   const root = await directory();
   const handle = await root.getFileHandle(partName(actorId,status.packId), { create: true });
@@ -141,7 +144,7 @@ export async function downloadAndInstallMapPack(input: NationalMapPackStatus, ac
   }
   const file = await handle.getFile();
   const named = new File([file], status.fileName, { type: "application/vnd.topomare.rockdev-map-pack" });
-  const mounted = await verifyAndMountNationalMapPack(named, catalog, onProgress);
+  const mounted = await verifyAndMountNationalMapPack(named, catalog, onProgress,manifest=>verifySavedApproachContext(manifest,actorId,workspace));
   if (mounted.outerSha256 !== status.sha256 || mounted.byteSize !== status.byteSize ||
       mounted.manifest.plan.packId !== status.packId) throw new Error("Downloaded area differs from its publication");
   await publish(root, { actorId, packId: status.packId, fileName: status.fileName, byteSize: status.byteSize,
@@ -150,10 +153,10 @@ export async function downloadAndInstallMapPack(input: NationalMapPackStatus, ac
 }
 
 export async function reopenInstalledMapPacks(actorId: string, catalog: RockdevMapCatalogV4,
-  onMounted: (pack: MountedNationalMapPack) => void): Promise<number> {
+  onMounted: (pack: MountedNationalMapPack) => void,workspace?:RockdevOfflineWorkspace): Promise<number> {
   for (const pack of await installedMapPacks(actorId)) {
     try {
-      onMounted(await openInstalledMapPack(pack.packId,actorId,catalog));
+      onMounted(await openInstalledMapPack(pack.packId,actorId,catalog,workspace));
       return 1;
     } catch { /* Leave the installed record for repair or export. */ }
   }

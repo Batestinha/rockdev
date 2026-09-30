@@ -9,6 +9,9 @@ import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { CatalogStoredProposalEnvelopeSchema, CatalogVisibilitySchema } from "./catalog.js";
 import { CatalogCharacteristicV3Schema, CatalogProposalEnvelopeV3Schema } from "./catalog-v3.js";
 import { CatalogProposalEnvelopeV4Schema } from "./catalog-v4.js";
+import { CatalogProposalEnvelopeV5Schema } from "./catalog-v5.js";
+import { ApproachRecordSchema } from "./rockdev-access-v2.js";
+import { RockdevParkingRecordSchema, RockdevSectorAccessPointRecordSchema } from "./rockdev-access.js";
 import { CharacteristicFilterListSchema, CharacteristicFilterQuerySchema, CharacteristicReadValueSchema, PlaceCharacteristicFilterQuerySchema } from "./characteristics.js";
 import { RockdevPhotoRecordSchema } from "./rockdev.js";
 
@@ -667,6 +670,10 @@ export const RockdevPlacePromotionV2RequestSchema = z.object({
 export type RockdevPlacePromotionV2Request = z.infer<
   typeof RockdevPlacePromotionV2RequestSchema
 >;
+export const RockdevPlacePromotionV5RequestSchema = RockdevPlacePromotionV2RequestSchema.extend({
+  scope: z.enum(["ALL", "APPROACHES"]).default("ALL"),
+}).strict();
+export type RockdevPlacePromotionV5Request = z.infer<typeof RockdevPlacePromotionV5RequestSchema>;
 
 export const RockdevPlacePromotionSubmitRequestSchema = z.object({
   mutationId: UuidSchema,
@@ -807,12 +814,43 @@ export const RockdevPlacePromotionSnapshotV4Schema = z.object({
   sealedAt:IsoDateTimeSchema,
 }).strict();
 export type RockdevPlacePromotionSnapshotV4 = z.infer<typeof RockdevPlacePromotionSnapshotV4Schema>;
-export const RockdevRetainedPlacePromotionSnapshotSchema = z.union([
+export const RockdevPlacePromotionAccessV2Schema = z.object({
+  parkings: z.array(RockdevParkingRecordSchema).max(128),
+  accessPoints: z.array(RockdevSectorAccessPointRecordSchema).max(128),
+  approaches: z.array(ApproachRecordSchema).max(128),
+}).strict().superRefine((value, context) => {
+  for (const [path, ids] of [
+    ["parkings", value.parkings.map(p => p.parkingId)],
+    ["accessPoints", value.accessPoints.map(p => p.accessPointId)],
+    ["approaches", value.approaches.map(p => p.approachId)],
+  ] as const) if (new Set(ids).size !== ids.length) context.addIssue({
+    code: "custom", path: [path], message: "Publication access identities must be unique",
+  });
+});
+export type RockdevPlacePromotionAccessV2 = z.infer<typeof RockdevPlacePromotionAccessV2Schema>;
+export const RockdevPlacePromotionSnapshotV5Schema = RockdevPlacePromotionSnapshotV4Schema.extend({
+  schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.place-promotion.v5"),
+  scope: z.enum(["ALL", "APPROACHES"]), access: RockdevPlacePromotionAccessV2Schema,
+  envelope: CatalogProposalEnvelopeV5Schema,
+}).strict().superRefine((snapshot, context) => {
+  if (snapshot.scope === "APPROACHES" && (snapshot.media.photos.length || snapshot.media.exports.length ||
+      snapshot.envelope.changes.some(c => !["PLACE", "ACCESS_FEATURE"].includes(c.entityKind)))) {
+    context.addIssue({code: "custom", message: "An approach-only snapshot cannot include unrelated media or climbing problems"});
+  }
+});
+export type RockdevPlacePromotionSnapshotV5 = z.infer<typeof RockdevPlacePromotionSnapshotV5Schema>;
+export const RockdevCurrentPlacePromotionSnapshotSchema = z.union([
+  RockdevPlacePromotionSnapshotV4Schema, RockdevPlacePromotionSnapshotV5Schema,
+]);
+export type RockdevCurrentPlacePromotionSnapshot = z.infer<typeof RockdevCurrentPlacePromotionSnapshotSchema>;
+export type RockdevRetainedPlacePromotionSnapshot = RockdevPlacePromotionSnapshotV2 |
+  RockdevPlacePromotionSnapshotV3 | RockdevPlacePromotionSnapshotV4 | RockdevPlacePromotionSnapshotV5;
+export const RockdevRetainedPlacePromotionSnapshotSchema: z.ZodType<RockdevRetainedPlacePromotionSnapshot, z.ZodTypeDef, unknown> = z.union([
   RockdevPlacePromotionSnapshotV2Schema,
   RockdevPlacePromotionSnapshotV3Schema,
   RockdevPlacePromotionSnapshotV4Schema,
+  RockdevPlacePromotionSnapshotV5Schema,
 ]);
-export type RockdevRetainedPlacePromotionSnapshot = z.infer<typeof RockdevRetainedPlacePromotionSnapshotSchema>;
 
 export const RockdevPlacePromotionSubmissionResponseSchema = z.object({
   snapshotId: UuidSchema,

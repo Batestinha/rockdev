@@ -1,9 +1,10 @@
-import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevPlacePromotionSnapshotV4, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
+import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevCurrentPlacePromotionSnapshot, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { configuredCatalogReviewUrl } from "./config.js";
 import { loadPromotionHistory,loadPromotionReadiness,createPromotionSnapshot, loadPromotionSnapshot, submitPromotionSnapshot } from "./promotion-api.js";
+import {sharedApproachesEnabled} from './combined-features.js';
 import {PromotionMediaPreview} from './PromotionMediaPreview.js';
 
 export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewConfigurationError }: {
@@ -12,15 +13,16 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   catalogReviewConfigurationError?: string;
 }) {
   const [visibility, setVisibility] = useState<"PRIVATE" | "MEMBERS" | "PUBLIC">("MEMBERS");
-  const [snapshot, setSnapshot] = useState<RockdevPlacePromotionSnapshotV4>();
+  const [scope,setScope]=useState<"ALL"|"APPROACHES">("ALL");
+  const [snapshot, setSnapshot] = useState<RockdevCurrentPlacePromotionSnapshot>();
   const [receipt, setReceipt] = useState<RockdevPlacePromotionSubmissionResponse>();
   const [history,setHistory]=useState<PlacePromotionHistory>();
   const [readiness,setReadiness]=useState<PlacePromotionReadiness>();
   const [historyRevision,setHistoryRevision]=useState(0);
-  useEffect(()=>{let alive=true;void Promise.all([loadPromotionReadiness(place.placeId),loadPromotionHistory(place.placeId)])
+  useEffect(()=>{let alive=true;void Promise.all([loadPromotionReadiness(place.placeId,scope),loadPromotionHistory(place.placeId)])
     .then(([ready,items])=>{if(alive){setReadiness(ready);setHistory(items);}})
     .catch(e=>{if(alive)setError(e instanceof Error?e.message:'Catalog review information unavailable');});
-    return()=>{alive=false;};},[place.placeId,place.aggregateRevision,historyRevision]);
+    return()=>{alive=false;};},[place.placeId,place.aggregateRevision,historyRevision,scope]);
   const [reviewed, setReviewed] = useState(false);
   const [freezeId, setFreezeId] = useState(() => crypto.randomUUID());
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
@@ -42,7 +44,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     setBusy(true); setError(undefined);
     try {
       const next = await createPromotionSnapshot({ mutationId: freezeId, selectedPlaceId: place.placeId,
-        expectedAggregateRevision: place.aggregateRevision, visibility });
+        expectedAggregateRevision: place.aggregateRevision, visibility, ...(sharedApproachesEnabled?{scope}:{}) });
       if (snapshot?.snapshotId !== next.snapshotId) setSubmissionId(crypto.randomUUID());
       setSnapshot(next); setReviewed(false); setReceipt(undefined);
       setFreezeId(crypto.randomUUID());setHistoryRevision(n=>n+1);
@@ -54,14 +56,14 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     try {
       const next = await loadPromotionSnapshot(snapshotId);
       if (next.selectedPlaceId !== place.placeId) throw new Error("This snapshot belongs to another place");
-      setSnapshot(next); setVisibility(next.visibility); setReviewed(false); setReceipt(undefined);
+      setSnapshot(next); setVisibility(next.visibility); if(next.schemaVersion===5)setScope(next.scope); setReviewed(false); setReceipt(undefined);
       setFreezeId(crypto.randomUUID());
       setSubmissionId(crypto.randomUUID());
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load the retained snapshot"); }
     finally { setBusy(false); }
   };
   const submit = async () => {
-    if (!snapshot?.media || snapshot.envelope.schemaVersion !== 4 || !reviewed || stale || selectedRevision === undefined) return;
+    if (!snapshot?.media || ![4,5].includes(snapshot.envelope.schemaVersion) || !reviewed || stale || selectedRevision === undefined) return;
     setBusy(true); setError(undefined);
     try {
       setReceipt(await submitPromotionSnapshot(snapshot.snapshotId, { mutationId: submissionId,
@@ -74,6 +76,9 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
       <Typography.Paragraph>Freeze this place and its descendants, review the proposed content, then submit that snapshot to Catalog review.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       <Space wrap>
+        {sharedApproachesEnabled?<Select aria-label="Publication content" value={scope} disabled={busy || receipt!==undefined}
+          options={[{value:'ALL',label:'Places, approaches and completed topos'},{value:'APPROACHES',label:'Shared approaches only'}]}
+          onChange={value=>{setScope(value);setReadiness(undefined);setSnapshot(undefined);setReviewed(false);setReceipt(undefined);setFreezeId(crypto.randomUUID());setSubmissionId(crypto.randomUUID());}}/>:null}
         <Select aria-label="Catalog visibility" value={visibility} disabled={busy}
           options={["PRIVATE", "MEMBERS", "PUBLIC"].map((value) => ({ value, label: value.toLowerCase() }))}
           onChange={(value) => { setVisibility(value); setFreezeId(crypto.randomUUID()); setSnapshot(undefined); setReviewed(false); setReceipt(undefined); setSubmissionId(crypto.randomUUID()); }} />
@@ -101,16 +106,20 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         {[...snapshot.ancestorChain,...snapshot.subtree].map(item=><div key={item.placeId}><strong>{item.name}</strong> · {item.kind.toLowerCase()}<br/>
           {'location' in item&&item.location?`${item.location.coordinates[1].toFixed(6)}, ${item.location.coordinates[0].toFixed(6)}`:'Container boundary retained as source evidence'}
         </div>)}
+        {snapshot.schemaVersion===5?<><Typography.Title level={5}>Shared approaches</Typography.Title>
+          {snapshot.access.approaches.map(a=><div key={a.approachId}><strong>{a.name}</strong> · {a.owners.length} owning Sectors
+            {a.owners.map(o=><p key={o.sectorId}>{[...snapshot.ancestorChain,...snapshot.subtree].find(p=>p.placeId===o.sectorId)?.name??o.sectorId} · {Math.round(a.paths.find(p=>p.pathId===o.pathId)!.distanceMetres)} m · {o.preferenceTier===null?'Unranked':`Tier ${o.preferenceTier}`}</p>)}</div>)}
+          {snapshot.scope==='APPROACHES'?<Typography.Paragraph>This snapshot contains shared approach context and its place hierarchy.</Typography.Paragraph>:null}</>:null}
         <Typography.Title level={5}>Photos and verified topos</Typography.Title>
         <Typography.Paragraph>{snapshot.media.photos.length} protected photos and {snapshot.media.exports.length} verified topo exports are bound to this snapshot.</Typography.Paragraph>
         <PromotionMediaPreview key={snapshot.snapshotId} snapshot={snapshot}/>
         <Collapse items={[{key:'details',label:'Technical snapshot details',children:<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(snapshot.envelope.changes,null,2)}</pre>}]}/>
         {stale ? <Alert type="warning" showIcon message="This place changed after the snapshot. Freeze and review its current revision." /> : null}
-        {snapshot.envelope.schemaVersion !== 4 ? <Alert type="info" showIcon message="Historical proposal: create and review a new snapshot to submit current changes." /> : null}
+        {![4,5].includes(snapshot.envelope.schemaVersion) ? <Alert type="info" showIcon message="Historical proposal: create and review a new snapshot to submit current changes." /> : null}
         {!snapshot.media ? <Alert type="info" showIcon message="Create a new snapshot to include and review its protected media." /> : null}
-        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 4 || receipt !== undefined}
+        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
           onChange={(event) => setReviewed(event.target.checked)}>I have reviewed this snapshot for Catalog submission.</Checkbox>
-        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 4 || receipt !== undefined}
+        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
           onClick={() => void submit()}>Submit reviewed snapshot</Button>
       </> : null}
       {receipt ? <Alert type="success" showIcon message="Snapshot submitted to Catalog review"

@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
-import {lstat,readFile,realpath} from 'node:fs/promises';
-import {isAbsolute,join,relative} from 'node:path';
-import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema,ApproachSnapError,approachNetworkShardsForAnchors,
-  canonicalJson,snapApproach,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
+import {isAbsolute} from 'node:path';
+import {readPinnedApproachShard} from '@topomare/rockdev-map-delivery';
+import {ApproachNetworkManifestSchema,ApproachSnapError,approachNetworkShardsForAnchors,
+  ApproachRecordSchema,canonicalJson,snapApproach,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
   type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import type {PoolClient} from 'pg';
@@ -28,18 +28,7 @@ export class ApproachNetworkService{
     return {manifest,sha256:row.manifest_sha256};
   }
   async shard(manifest:ApproachNetworkManifest,shardId:string):Promise<{shard:ApproachNetworkShard;bytes:Buffer;sha256:string}>{
-    const descriptor=manifest.shards.find(s=>s.shardId===shardId);
-    if(!descriptor)throw new ApproachSnapError('MISSING_COVERAGE','This shard is absent from the pinned network release.');
-    const path=join(this.mapStoreRoot,descriptor.path),info=await lstat(path);
-    if(!info.isFile()||info.isSymbolicLink()||info.size!==descriptor.byteSize)throw Error('Network shard file differs from its immutable descriptor');
-    const root=await realpath(this.mapStoreRoot),resolved=await realpath(path),inside=relative(root,resolved);
-    if(inside.startsWith('..')||isAbsolute(inside))throw Error('Network shard is outside the immutable map store');
-    const bytes=await readFile(path);
-    if(bytes.length!==descriptor.byteSize||digest(bytes)!==descriptor.sha256)throw Error('Network shard checksum differs from the pinned manifest');
-    const shard=ApproachNetworkShardSchema.parse(JSON.parse(bytes.toString('utf8')));
-    if(shard.releaseId!==manifest.releaseId||shard.shardId!==descriptor.shardId||canonicalJson(shard.bounds)!==canonicalJson(descriptor.bounds))
-      throw Error('Network shard identity differs from its immutable descriptor');
-    return {shard,bytes,sha256:descriptor.sha256};
+    return readPinnedApproachShard(this.mapStoreRoot,manifest,shardId);
   }
   async snap(binding:{releaseId:string;manifestSha256:string},anchors:ApproachCoordinate[],radiusMetres:number){
     const {manifest}=await this.manifest(binding.releaseId,binding.manifestSha256),descriptors=approachNetworkShardsForAnchors(manifest,anchors);
@@ -56,5 +45,34 @@ export class ApproachNetworkService{
     const expected=await this.snap(section.network,section.anchors,section.radiusMetres);
     if(canonicalJson(expected.coordinates)!==canonicalJson(section.coordinates)||canonicalJson(expected.steps)!==canonicalJson(section.steps)||
       canonicalJson(expected.connectors)!==canonicalJson(section.connectors))throw Error('Follow section does not match the pinned pedestrian network and anchor evidence');
+  }
+  async freezePack(bounds:{west:number;south:number;east:number;north:number},sectorIds:string[],client:PoolClient):Promise<NationalPackApproachNetwork[]>{
+    const current=await this.current(client);
+    if(!current)throw new ApproachSnapError('MISSING_COVERAGE','The current pedestrian authoring network is unavailable');
+    if(sectorIds.length){
+      const sectors=await client.query(`SELECT id FROM rockdev.development_place_containers
+        WHERE id=ANY($1::uuid[]) AND kind='SECTOR' AND tombstoned_at IS NULL`,[sectorIds]);
+      if(sectors.rowCount!==sectorIds.length)throw Error('Saved approach owners must be active Sectors');
+    }
+    const selections=new Map<string,{binding:{releaseId:string;manifestSha256:string};anchors:ApproachCoordinate[][]}>();
+    selections.set(current.releaseId,{binding:current,anchors:[[[bounds.west,bounds.south],[bounds.east,bounds.north]]]});
+    const rows=(await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.shared_approaches approach
+      WHERE retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners owner WHERE owner.approach_id=approach.id
+        AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[])) ORDER BY id LIMIT 129`,[sectorIds])).rows;
+    if(rows.length>128)throw Error('Choose fewer Sectors to retain their complete approach coverage');
+    for(const row of rows){const approach=ApproachRecordSchema.parse(row.payload),used=new Set(approach.paths.flatMap(p=>p.segmentIds));
+      for(const segment of approach.segments.filter(s=>used.has(s.segmentId)))for(const section of segment.sections)if(section.mode==='FOLLOW'){
+        const saved=selections.get(section.network.releaseId);
+        if(saved&&saved.binding.manifestSha256!==section.network.manifestSha256)throw Error('Saved approach release has conflicting digest evidence');
+        if(saved)saved.anchors.push(section.anchors);else selections.set(section.network.releaseId,{binding:section.network,anchors:[section.anchors]});
+      }
+    }
+    const result:NationalPackApproachNetwork[]=[];
+    for(const {binding,anchors} of selections.values()){
+      const {manifest}=await this.manifest(binding.releaseId,binding.manifestSha256,client);
+      result.push({binding,manifest,role:binding.releaseId===current.releaseId?'CURRENT':'RETAINED',
+        shardIds:[...new Set(anchors.flatMap(a=>approachNetworkShardsForAnchors(manifest,a).map(s=>s.shardId)))].sort()});
+    }
+    return result;
   }
 }

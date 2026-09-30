@@ -29,6 +29,7 @@ import { z } from "zod";
 import type { DatabasePool } from "../database.js";
 import { RockdevPhotoPolicyError, RockdevPhotoService, type RockdevMediaGateway } from "./photo-service.js";
 import { reconcilePlaceGroups } from "./place-grouping.js";
+import {verifiedProblemPixelCounts} from './topo-completion.js';
 
 type ArchiveTarget = "PROBLEM" | "TOPO";
 type ArchiveOperation = "ARCHIVE" | "RESTORE";
@@ -57,6 +58,7 @@ interface DrawingPresentationRow {
 
 interface LinePresentationRow {
   topo_line_id: string;
+  description: string | null;
   archived_at: Date | null;
   archive_reason: string | null;
   active_lease_name: string | null;
@@ -74,15 +76,6 @@ function safeInteger(value: string | number, label: string): number {
   return parsed;
 }
 
-function verifiedLinePixels(result: unknown): Record<string, number> | undefined {
-  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
-  const counts = (result as { activeLinePixelCounts?: unknown }).activeLinePixelCounts;
-  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return undefined;
-  const entries = Object.entries(counts);
-  if (entries.some(([, count]) => typeof count !== "number" || !Number.isSafeInteger(count) || count < 0))
-    return undefined;
-  return Object.fromEntries(entries) as Record<string, number>;
-}
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
@@ -166,7 +159,7 @@ export class RockdevTopoWorkflowService {
         WHERE document.id=ANY($1::uuid[])
       `, [drawingIds]),
       lineIds.length === 0 ? { rows: [] as LinePresentationRow[] } : this.pool.query<LinePresentationRow>(`
-        SELECT line.id topo_line_id,line.archived_at,line.archive_reason,
+        SELECT line.id topo_line_id,line.description,line.archived_at,line.archive_reason,
           lease.actor_display_name active_lease_name,
           EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch
             WHERE launch.topo_line_id=line.id AND launch.consumed_at IS NULL
@@ -221,7 +214,7 @@ export class RockdevTopoWorkflowService {
             const drawing = photo.drawing;
             const presentation = drawing ? drawingById.get(drawing.id) : undefined;
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
-            const linePixels = revision ? verifiedLinePixels(revision.verification_result) : undefined;
+            const linePixels = revision ? verifiedProblemPixelCounts(revision.verification_result) : undefined;
             const anyHumanEditor = drawing?.lines.some((line) => lineById.get(line.id)?.active_lease_name) ?? false;
             const statusFor=(lineId:string)=>rockdevProblemDrawingStatus({pending:Boolean(presentation?.revision_pending||anyHumanEditor||lineById.get(lineId)?.launch_pending),
               ...(revision?{revision:{revisionId:revision.id,revisionNumber:safeInteger(revision.revision_number,'drawing revision'),
@@ -285,7 +278,7 @@ export class RockdevTopoWorkflowService {
                         presentationName: rockdevProblemPresentationName(line.problemName, line.stableCode),
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),
-                        description: line.description ?? "",
+                        description: version===5 ? state?.description ?? "" : line.description ?? "",
                         ...(version===5?{drawingStatus:statusFor(line.id),complete:rockdevProblemComplete(line.description??'',statusFor(line.id))}:
                           linePixels && Object.hasOwn(linePixels, line.id)
                           ? { lineDrawn: linePixels[line.id]! > 0 } : {}),

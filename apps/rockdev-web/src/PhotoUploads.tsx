@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, useSyncE
 import { Alert, Button, Image, Space, Tag, Typography } from "antd";
 import { Camera, ImagePlus, Trash2 } from "lucide-react";
 import { PhotoUploadQueue, pendingPhotos } from "./photo-upload-queue.js";
+import {useLanguage} from './language.js';
 
 const PhotoUploadsContext = createContext<PhotoUploadQueue | undefined>(undefined);
 
@@ -38,6 +39,7 @@ const stateLabels = {
 export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false, canAdd = true, online = true, uploadOnSelect = false, showIntroduction = true }: {
   draftKey: string; disabled?: boolean; selectDisabled?: boolean; canAdd?: boolean; online?: boolean; uploadOnSelect?: boolean; showIntroduction?: boolean;
 }) {
+  const {t}=useLanguage();
   const { queue, draft } = usePhotoUploads(draftKey);
   const input = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -52,7 +54,7 @@ export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false
   const blocked = disabled || selectDisabled || !canAdd || Boolean(draft.queuedBatchId);
   return <section className="photo-picker" aria-label="Photos and topos">
     {showIntroduction ? <>
-      <Typography.Title level={5}>Photos &amp; topos — optional</Typography.Title>
+      <Typography.Title level={5}>{t('Photos & Topos')}</Typography.Title>
       <Typography.Paragraph type="secondary">Add photos now or later. Use a saved photo to draw climbing routes.</Typography.Paragraph>
     </> : null}
     {canAdd ? <Space wrap>

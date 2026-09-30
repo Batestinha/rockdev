@@ -1,0 +1,32 @@
+import {describe,it,expect} from 'vitest';
+import {approachLength,type ApproachCoordinate} from '@topomare/rockdev-contracts';
+import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
+  redoApproachDrawing,undoApproachDrawing,approachSnapRadiusRing} from '../src/approach-drawing.js';
+import {runApproachWorker} from '../src/approach-network-worker-core.js';
+import {authoringNetworkFixture} from './approach-network-fixture.js';
+describe('mixed approach drawing',()=>{
+  it('commits Free and Follow sections in order, preserves exact endpoints, and restores undo/redo',async()=>{
+    const network=authoringNetworkFixture(),start:ApproachCoordinate=[-9.0851,38.445],anchor:ApproachCoordinate=[-9.085,38.445],end:ApproachCoordinate=[-9.084,38.445];
+    let h=approachDrawingHistory(start);h=addApproachAnchor(h,anchor);h=commitApproachSection(h,'FREE');h=addApproachAnchor(h,end);
+    expect(()=>completeApproachDrawing(h.present,start,end)).toThrow('Commit the current section');
+    const preview=await runApproachWorker({requestId:crypto.randomUUID(),network:network.selection.binding,manifest:network.manifest,
+      anchors:h.present.anchors,radiusMetres:25},[{shardId:network.shard.shardId,blob:new Blob([network.bytes])}]);
+    h=commitApproachSection(h,'FOLLOW',preview.section);
+    const complete=completeApproachDrawing(h.present,start,end);expect(complete.map(s=>s.mode)).toEqual(['FREE','FOLLOW']);
+    expect(complete[0]!.coordinates[0]).toEqual(start);expect(complete.at(-1)!.coordinates.at(-1)).toEqual(end);
+    expect(complete[1]!.mode==='FOLLOW'&&complete[1]!.network).toEqual(network.selection.binding);
+    const undone=undoApproachDrawing(h);expect(undone.present.sections).toHaveLength(1);expect(redoApproachDrawing(undone).present).toEqual(h.present);
+    expect(()=>dragFreeApproachVertex(h,1,1,[-9.0845,38.4451])).toThrow('Follow vertices stay fixed');
+  });
+  it('edits Free interior vertices while keeping exact endpoint anchors and metre-based radius',()=>{
+    const start:ApproachCoordinate=[-9,38],end:ApproachCoordinate=[-8.998,38];
+    let h=approachDrawingHistory(start);h=addApproachAnchor(h,[-8.999,38]);h=addApproachAnchor(h,end);h=commitApproachSection(h,'FREE');
+    const edited=dragFreeApproachVertex(h,0,1,[-8.999,38.0001]);
+    expect(completeApproachDrawing(edited.present,start,end)[0]!.coordinates).toEqual([start,[-8.999,38.0001],end]);
+    expect(()=>dragFreeApproachVertex(h,0,0,[-9.001,38])).toThrow('Shared endpoints');
+    expect(undoApproachDrawing(edited).present).toEqual(h.present);
+    for(const radius of [1,25,100]){const ring=approachSnapRadiusRing(start,radius);expect(ring).toHaveLength(49);
+      for(const point of ring)expect(approachLength([start,point])).toBeCloseTo(radius,3);}
+    expect(()=>approachSnapRadiusRing(start,101)).toThrow('1 to 100');
+  });
+});

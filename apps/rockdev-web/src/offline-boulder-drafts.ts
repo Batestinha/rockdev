@@ -5,10 +5,10 @@ import type {RockdevOfflineQueueEntry} from "./offline-storage.js";
 export function offlineBoulderDraftPlaces(entries:readonly RockdevOfflineQueueEntry[],accountId:string):RockdevPlaceV5[]{
   const places:RockdevPlaceV5[]=[];
   for(const entry of entries){
-    if(entry.batch.schemaVersion!==9||entry.batch.accountId!==accountId)continue;
+    if((entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)||entry.batch.accountId!==accountId)continue;
     for(const operation of entry.batch.operations){
       if(operation.kind!=="BOULDER_CREATE")continue;
-      const result=entry.receipt&&"schemaVersion" in entry.receipt&&entry.receipt.schemaVersion===9?
+      const result=entry.receipt&&"schemaVersion" in entry.receipt&&(entry.receipt.schemaVersion===9||entry.receipt.schemaVersion===10)?
         entry.receipt.results.find(item=>item.operationId===operation.operationId):undefined;
       if(result?.status==="APPLIED")continue;
       places.push(RockdevPlaceV5Schema.parse({placeId:operation.localPlaceId,

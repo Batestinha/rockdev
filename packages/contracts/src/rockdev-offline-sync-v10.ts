@@ -9,6 +9,7 @@ import {ApproachCreateRequestSchema,ApproachIdentityPatchSchema,ApproachSegmentP
 
 export const ROCKDEV_OFFLINE_SYNC_V10_CONTRACT='topomare.rockdev.offline-sync.v10' as const;
 const Common={operationId:UuidSchema,observedAt:IsoDateTimeSchema,dependsOn:z.array(UuidSchema).max(99).optional()};
+const ApproachCommon={...Common,journalDependencies:z.array(z.object({batchId:UuidSchema,operationId:UuidSchema}).strict()).max(99).optional()};
 const approachRequests={
   APPROACH_CREATE:ApproachCreateRequestSchema,
   APPROACH_IDENTITY:ApproachIdentityPatchSchema,
@@ -24,27 +25,37 @@ const approachRequests={
   APPROACH_ENDPOINT_RETIRE:RockdevAccessRetireRequestV2Schema,
 } as const;
 export const RockdevOfflineApproachOperationSchema=z.discriminatedUnion('kind',[
-  ApproachCreateRequestSchema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_CREATE')}).strict(),
-  ApproachIdentityPatchSchema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_IDENTITY'),approachId:UuidSchema}).strict(),
-  ApproachSegmentPatchSchema.omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_SEGMENT'),approachId:UuidSchema,segmentId:UuidSchema}).strict(),
-  ApproachPathPatchSchema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_PATH'),approachId:UuidSchema,pathId:UuidSchema}).strict(),
-  ApproachMembershipPatchSchema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_OWNERS'),approachId:UuidSchema}).strict(),
-  ApproachRetireSchema.omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_RETIRE'),approachId:UuidSchema}).strict(),
-  SectorApproachPreferencesSchema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_PREFERENCES'),sectorId:UuidSchema}).strict(),
-  RockdevParkingCreateRequestV2Schema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_PARKING_CREATE')}).strict(),
-  RockdevParkingUpdateRequestV2Schema.innerType().omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_PARKING_UPDATE'),parkingId:UuidSchema}).strict(),
-  RockdevEntryCreateRequestV2Schema.omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_ENTRY_CREATE')}).strict(),
-  RockdevEntryUpdateRequestV2Schema.omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_ENTRY_UPDATE'),entryPointId:UuidSchema}).strict(),
-  RockdevAccessRetireRequestV2Schema.omit({mutationId:true}).extend({...Common,kind:z.literal('APPROACH_ENDPOINT_RETIRE'),
+  ApproachCreateRequestSchema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_CREATE')}).strict(),
+  ApproachIdentityPatchSchema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_IDENTITY'),approachId:UuidSchema}).strict(),
+  ApproachSegmentPatchSchema.omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_SEGMENT'),approachId:UuidSchema,segmentId:UuidSchema}).strict(),
+  ApproachPathPatchSchema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_PATH'),approachId:UuidSchema,pathId:UuidSchema}).strict(),
+  ApproachMembershipPatchSchema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_OWNERS'),approachId:UuidSchema}).strict(),
+  ApproachRetireSchema.omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_RETIRE'),approachId:UuidSchema}).strict(),
+  SectorApproachPreferencesSchema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_PREFERENCES'),sectorId:UuidSchema}).strict(),
+  RockdevParkingCreateRequestV2Schema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_PARKING_CREATE')}).strict(),
+  RockdevParkingUpdateRequestV2Schema.innerType().omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_PARKING_UPDATE'),parkingId:UuidSchema}).strict(),
+  RockdevEntryCreateRequestV2Schema.omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_ENTRY_CREATE')}).strict(),
+  RockdevEntryUpdateRequestV2Schema.omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_ENTRY_UPDATE'),entryPointId:UuidSchema}).strict(),
+  RockdevAccessRetireRequestV2Schema.omit({mutationId:true}).extend({...ApproachCommon,kind:z.literal('APPROACH_ENDPOINT_RETIRE'),
     endpointId:UuidSchema,endpointKind:z.enum(['PARKING','ENTRY_POINT'])}).strict(),
 ]);
 export type RockdevOfflineApproachOperation=z.infer<typeof RockdevOfflineApproachOperationSchema>;
 export function isRockdevOfflineApproachOperation(operation:{kind:string}):operation is RockdevOfflineApproachOperation{
   return Object.hasOwn(approachRequests,operation.kind);
 }
+export function rockdevOfflineApproachTarget(op:RockdevOfflineApproachOperation){
+  return op.kind==='APPROACH_PREFERENCES'?{resourceKind:'PREFERENCES' as const,resourceId:op.sectorId}:
+    op.kind==='APPROACH_SEGMENT'?{resourceKind:'SEGMENT' as const,resourceId:op.segmentId}:
+    op.kind==='APPROACH_PATH'?{resourceKind:'PATH' as const,resourceId:op.pathId}:
+    op.kind==='APPROACH_OWNERS'?{resourceKind:'OWNERS' as const,resourceId:op.approachId}:
+    op.kind==='APPROACH_PARKING_CREATE'||op.kind==='APPROACH_PARKING_UPDATE'?{resourceKind:'PARKING' as const,resourceId:op.parkingId}:
+    op.kind==='APPROACH_ENTRY_CREATE'||op.kind==='APPROACH_ENTRY_UPDATE'?{resourceKind:'ENTRY_POINT' as const,resourceId:op.entryPointId}:
+    op.kind==='APPROACH_ENDPOINT_RETIRE'?{resourceKind:op.endpointKind,resourceId:op.endpointId}:
+    {resourceKind:'APPROACH' as const,resourceId:op.approachId};
+}
 /** Use the same strict wire request for online mutation and original journal replay. */
 export function rockdevOfflineApproachRequest(operation:RockdevOfflineApproachOperation){
-  const {operationId,kind,dependsOn:_d,...fields}=operation;
+  const {operationId,kind,dependsOn:_d,journalDependencies:_j,...fields}=operation;
   const extra=kind==='APPROACH_SEGMENT'?['approachId','segmentId']:kind==='APPROACH_PATH'?['approachId','pathId']:
     kind==='APPROACH_IDENTITY'||kind==='APPROACH_OWNERS'||kind==='APPROACH_RETIRE'?['approachId']:
     kind==='APPROACH_PREFERENCES'?['sectorId']:kind==='APPROACH_PARKING_UPDATE'?['parkingId']:
@@ -68,6 +79,10 @@ export const RockdevOfflineSyncBatchV10Schema=z.object({schemaVersion:z.literal(
       ctx.addIssue({code:'custom',path:['operations',index],message:'Operation identities must be unique and depend only on earlier operations'});
     seen.add(operation.operationId);
     if(isRockdevOfflineApproachOperation(operation)){
+      const references=operation.journalDependencies??[];
+      if(new Set(references.map(r=>`${r.batchId}:${r.operationId}`)).size!==references.length||
+        references.some(r=>r.batchId===batch.batchId||r.operationId===operation.operationId))
+        ctx.addIssue({code:'custom',path:['operations',index],message:'Retained approach dependencies must be unique original operations in other batches'});
       try{rockdevOfflineApproachRequest(operation);}catch(error){
         if(error instanceof z.ZodError)for(const issue of error.issues)ctx.addIssue({...issue,path:['operations',index,...issue.path]});
         else throw error;

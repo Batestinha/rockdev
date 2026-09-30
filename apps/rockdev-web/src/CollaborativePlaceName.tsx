@@ -71,7 +71,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
       if(pending.current?.id!==attempt.id)return;
       if(!offline.online){
         const workspace=offline.snapshot?.workspace;
-        const base=workspace&&(workspace.schemaVersion===11||workspace.schemaVersion===12)?
+        const base=workspace&&(workspace.schemaVersion===11||(workspace.schemaVersion===12||workspace.schemaVersion===13))?
           workspace.fieldRevisions.find(field=>field.recordKind==="PLACE"&&field.recordId===placeId&&field.fieldKey==="NAME")?.revision:undefined;
         if(!base)throw new Error("Refresh this place before saving its name offline");
         await offline.queueFieldOperation({...target,mutationId:attempt.id,value,expectedFieldRevision:base,
