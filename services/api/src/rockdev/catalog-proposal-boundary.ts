@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
+  CatalogPublicationReceiptV1Schema,type CatalogPublicationReceiptV1,
   CatalogProposalStateSchema,
   CatalogProposalEnvelopeV4Schema, CatalogProposalEnvelopeV5Schema,
   requireCatalogCapabilitiesV4, requireCatalogCapabilitiesV5,
@@ -29,6 +30,7 @@ export interface RockdbRequestCredential {
 }
 
 export interface RockdevCatalogProposalSubmitter {
+  loadPublicationReceipt(proposalId:string,credential:RockdbRequestCredential):Promise<CatalogPublicationReceiptV1>;
   submitSealedPlaceSnapshot(
     client: PoolClient,
     snapshotId: string,
@@ -89,14 +91,14 @@ function requestHeaders(credential: RockdbRequestCredential): Record<string, str
   return headers;
 }
 
-async function boundedJsonResponse(response: Response): Promise<unknown> {
+async function boundedJsonResponse(response: Response,maximumBytes=65536): Promise<unknown> {
   const reader = response.body?.getReader();
   try {
     if (response.headers.get("content-type")?.split(";",1)[0]?.trim() !== "application/json") {
       throw new RockdevCatalogProposalUnavailableError("RockDB response is not JSON");
     }
     const contentLength = response.headers.get("content-length");
-    if (contentLength !== null && (!/^[1-9][0-9]*$/u.test(contentLength) || Number(contentLength) > 65536)) {
+    if (contentLength !== null && (!/^[1-9][0-9]*$/u.test(contentLength) || Number(contentLength) > maximumBytes)) {
       throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
     }
     if (!reader) throw new RockdevCatalogProposalUnavailableError("RockDB response is empty");
@@ -106,7 +108,7 @@ async function boundedJsonResponse(response: Response): Promise<unknown> {
       const chunk = await reader.read();
       if (chunk.done) break;
       length += chunk.value.byteLength;
-      if (length > 65536) throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
+      if (length > maximumBytes) throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
       chunks.push(chunk.value);
     }
     if (length === 0) throw new RockdevCatalogProposalUnavailableError("RockDB response is empty");
@@ -131,6 +133,30 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     this.#origin = RockdbApiBaseUrlSchema.parse(origin);
     if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 30_000) {
       throw new Error("RockDB proposal timeout must be from 250 to 30000 milliseconds");
+    }
+  }
+
+  async loadPublicationReceipt(proposalIdInput:string,credential:RockdbRequestCredential):Promise<CatalogPublicationReceiptV1> {
+    const proposalId=UuidSchema.parse(proposalIdInput);
+    try {
+      const response=await this.fetchImplementation(`${this.#origin}/v5/catalog/proposals/${proposalId}/publication`,{
+        method:'GET',redirect:'error',headers:requestHeaders(credential),signal:AbortSignal.timeout(this.timeoutMs),
+      });
+      if(response.status===409){
+        await response.body?.cancel().catch(()=>undefined);
+        throw new RockdevCatalogProposalConflictError('Catalog has not supplied a verified accepted publication receipt. Finish Catalog review, then refresh accepted identities.');
+      }
+      if(!response.ok){
+        await response.body?.cancel().catch(()=>undefined);
+        throw new RockdevCatalogProposalUnavailableError(`Catalog publication receipt returned ${response.status}`);
+      }
+      const receipt=CatalogPublicationReceiptV1Schema.parse(await boundedJsonResponse(response,524288));
+      if(receipt.result.proposalId!==proposalId||digest(receipt.result)!==receipt.resultSha256)
+        throw new RockdevCatalogProposalConflictError('Catalog publication receipt failed its proposal and digest checks');
+      return receipt;
+    }catch(error){
+      if(error instanceof RockdevCatalogProposalConflictError||error instanceof RockdevCatalogProposalUnavailableError)throw error;
+      throw new RockdevCatalogProposalUnavailableError('Catalog publication receipt is unavailable or invalid');
     }
   }
 
@@ -192,6 +218,8 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     credential: RockdbRequestCredential,
   ): Promise<StoredProposal> {
     const headers = requestHeaders(credential);
+    const envelopeBytes=JSON.stringify(envelope);
+    if(Buffer.byteLength(envelopeBytes)>2_000_000)throw new RockdevCatalogProposalConflictError('Choose a smaller hierarchy or approach geometry; this proposal exceeds the Catalog HTTP limit.');
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
@@ -214,7 +242,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
         method: "POST",
         redirect: "error",
         headers,
-        body: JSON.stringify(envelope),
+        body: envelopeBytes,
         signal,
       });
     } catch (error) {

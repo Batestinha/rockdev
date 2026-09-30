@@ -1,12 +1,13 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
 import {canonicalJson,CATALOG_V5_FAMILY_CONTRACTS,CHARACTERISTIC_REGISTRY_CONTRACT,
-  CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256} from '@topomare/rockdev-contracts';
+  CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256,type CatalogPublicationReceiptV1} from '@topomare/rockdev-contracts';
 import type {AccessService} from '../src/access-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
 import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
 import {RockdevPromotionService} from '../src/rockdev/promotion-service.js';
+import {RockdevCatalogBindingService} from '../src/rockdev/catalog-binding-service.js';
 import {HttpRockdbCatalogProposalBoundary} from '../src/rockdev/catalog-proposal-boundary.js';
 import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from '../src/rockdev/topo-workflow-service.js';
@@ -56,9 +57,11 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
           {pathId:pathB,entryPointId:entryB,segmentIds:[trunk,branchB],notes:'',characteristics:[]}],owners:[{sectorId:sectorA,pathId:pathA},{sectorId:sectorB,pathId:pathB}]});
       await approaches.preferences(actor,sectorA,{...common(),expectedRevision:1,preferences:[{approachId,tier:2}]});
       const requests:Array<{url:string;body:unknown}>=[],proposalId=randomUUID();
+      let acceptedReceipt:CatalogPublicationReceiptV1|undefined;
       const http=new HttpRockdbCatalogProposalBoundary('http://rockdb-api:3000',10_000,(async(url,init)=>{
         requests.push({url:String(url),body:init?.body?JSON.parse(String(init.body)):null});
         expect(new Headers(init?.headers).get('authorization')).toBe('Bearer isolated-curator');
+        if(String(url).endsWith('/publication'))return acceptedReceipt?Response.json(acceptedReceipt):Response.json({error:'publication_pending'},{status:409});
         if(String(url).endsWith('/capabilities'))return Response.json({schemaVersion:5,contract:'topomare.rockdb.catalog-capabilities.v5',
           proposalContract:'topomare.rockdb.catalog-proposal.v5',characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,
             version:CHARACTERISTIC_REGISTRY_VERSION,sha256:CHARACTERISTIC_REGISTRY_SHA256},
@@ -86,17 +89,68 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       expect((await owner.query('SELECT rockdb_endpoint_version FROM rockdev.place_catalog_submissions_v2 WHERE snapshot_id=$1',[sealed.snapshotId])).rows[0].rockdb_endpoint_version).toBe('v5');
       const sectorFreeze={...freeze,mutationId:randomUUID(),selectedPlaceId:sectorA,expectedAggregateRevision:await revision(sectorA)};
       await expect(promotions.createPlaceSnapshot(actor,sectorFreeze,5)).rejects.toMatchObject({code:'snapshot_not_ready',message:expect.stringContaining(sectorB)});
-      const canonicalB=randomUUID();
-      await owner.query(`INSERT INTO rockdev.catalog_entity_bindings_v3(resource_kind,resource_id,catalog_entity_id,catalog_version,proposal_id,proposal_payload_sha256)
-        VALUES('CONTAINER_PLACE',$1,$2,3,$3,$4)`,[sectorB,canonicalB,proposalId,'d'.repeat(64)]);
+      const identities=new RockdevCatalogBindingService(pool,access,http);
+      const importRequest={mutationId:randomUUID(),expectedSnapshotSha256:sealed.snapshotSha256};
+      await expect(identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'}))
+        .rejects.toMatchObject({code:'snapshot_not_ready'});
+      const entities=sealed.envelope.changes.map(c=>({localRef:c.localRef,entityId:randomUUID(),version:c.localRef===`place:${sectorB}`?3:1}));
+      const canonicalB=entities.find(e=>e.localRef===`place:${sectorB}`)!.entityId;
+      const publishedResult={proposalId,entities};
+      acceptedReceipt={schemaVersion:1,contract:'topomare.rockdb.publication-receipt.v1',sourceSystem:'ROCKDEV',
+        sourceRecordId:sealed.envelope.sourceRecordId,sourceVersion:sealed.envelope.sourceVersion,submittedByUserId:actor,
+        payloadSha256:createHash('sha256').update(canonicalJson(sealed.envelope)).digest('hex'),requestSha256:'e'.repeat(64),
+        resultSha256:createHash('sha256').update(canonicalJson(publishedResult)).digest('hex'),result:publishedResult,publishedAt:new Date().toISOString()};
+      await expect(identities.reconcile(randomUUID(),sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'}))
+        .rejects.toMatchObject({code:'snapshot_not_found'});
+      await expect(identities.reconcile(actor,sealed.snapshotId,{...importRequest,expectedSnapshotSha256:'f'.repeat(64)},{authorization:'Bearer isolated-curator'}))
+        .rejects.toMatchObject({code:'snapshot_review_mismatch'});
+      const imported=await identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'});
+      expect(imported.bindings).toHaveLength(entities.length);expect(imported.replayed).toBe(false);
+      const requestCount=requests.length;
+      expect(await identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'})).toEqual({...imported,replayed:true});
+      expect(await identities.reconcile(actor,sealed.snapshotId,{...importRequest,mutationId:randomUUID()},{authorization:'Bearer isolated-curator'})).toEqual({...imported,replayed:true});
+      expect(requests).toHaveLength(requestCount);
+      expect((await owner.query('SELECT count(*)::int n FROM rockdev.catalog_entity_binding_history WHERE proposal_id=$1',[proposalId])).rows[0].n).toBe(entities.length);
+      await owner.query('SAVEPOINT identity_history_guard');
+      await expect(owner.query('UPDATE rockdev.catalog_publication_imports SET receipt=receipt WHERE snapshot_id=$1',[sealed.snapshotId])).rejects.toThrow(/permission denied/iu);
+      await owner.query('ROLLBACK TO SAVEPOINT identity_history_guard');
+      await owner.query('RESET ROLE');
+      await expect(owner.query('UPDATE rockdev.catalog_publication_imports SET receipt=receipt WHERE snapshot_id=$1',[sealed.snapshotId])).rejects.toThrow(/immutable/iu);
+      await owner.query('ROLLBACK TO SAVEPOINT identity_history_guard');
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      await expect(owner.query('UPDATE rockdev.catalog_entity_bindings_v3 SET catalog_version=catalog_version+1 WHERE resource_id=$1',[sectorB])).rejects.toThrow(/receipt/iu);
+      await owner.query('ROLLBACK TO SAVEPOINT identity_history_guard');
+      await owner.query('RELEASE SAVEPOINT identity_history_guard');
       const partial=await promotions.createPlaceSnapshot(actor,sectorFreeze,5);if(partial.schemaVersion!==5)throw Error('v5 expected');
       const partialApproach=partial.envelope.changes.find(c=>'paths' in c)!;if(!('owners' in partialApproach))throw Error('owners expected');
+      expect(partialApproach.targetCatalogEntityId).toBe(entities.find(e=>e.localRef===`access:approach:${approachId}`)!.entityId);
+      expect(partial.envelope.changes.filter(c=>c.entityKind==='PLACE').every(c=>c.targetCatalogEntityId!==undefined)).toBe(true);
       expect(partialApproach.owners.some(o=>o.sector.kind==='CATALOG'&&o.sector.catalogEntityId===canonicalB&&o.sector.catalogVersion===3)).toBe(true);
       const before=await approaches.forPlace(actor,sectorA);
       await approaches.path(actor,approachId,pathB,{...common(),ownerContext:before.ownerContext,notes:{expectedRevision:1,value:'Changed outside the selected Sector'}});
       await expect(promotions.submitPlaceSnapshot(actor,partial.snapshotId,{...submit,mutationId:randomUUID(),expectedSnapshotSha256:partial.snapshotSha256,
         expectedAggregateRevision:sectorFreeze.expectedAggregateRevision},{authorization:'Bearer isolated-curator'},5)).rejects.toMatchObject({code:'aggregate_revision_conflict'});
       expect((await promotions.createPlaceSnapshot(actor,sectorFreeze,5)).snapshotSha256).toBe(partial.snapshotSha256);
+      const fresh=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},5);
+      if(fresh.schemaVersion!==5)throw Error('v5 required');
+      // A subsequent accepted publication advances versions while retaining the
+      // same canonical identities and every earlier receipt and binding.
+      const nextProposalId=randomUUID();
+      const nextHttp={submitSealedPlaceSnapshot:async()=>({id:nextProposalId,state:'SUBMITTED',payloadSha256:createHash('sha256').update(canonicalJson(fresh.envelope)).digest('hex'),created:true}),
+        loadPublicationReceipt:async()=>{
+          const result={proposalId:nextProposalId,entities:fresh.envelope.changes.map(c=>({localRef:c.localRef,entityId:entities.find(e=>e.localRef===c.localRef)!.entityId,version:2}))};
+          return {...acceptedReceipt!,sourceRecordId:fresh.envelope.sourceRecordId,sourceVersion:fresh.envelope.sourceVersion,payloadSha256:createHash('sha256').update(canonicalJson(fresh.envelope)).digest('hex'),
+            result,resultSha256:createHash('sha256').update(canonicalJson(result)).digest('hex')};
+        }};
+      await new RockdevPromotionService(pool,access,nextHttp).submitPlaceSnapshot(actor,fresh.snapshotId,
+        {mutationId:randomUUID(),expectedSnapshotSha256:fresh.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},5);
+      const advanced=await new RockdevCatalogBindingService(pool,access,nextHttp).reconcile(actor,fresh.snapshotId,
+        {mutationId:randomUUID(),expectedSnapshotSha256:fresh.snapshotSha256},{});
+      expect(advanced.bindings.every(b=>b.catalogVersion===2)).toBe(true);
+      expect((await owner.query('SELECT catalog_version::int v FROM rockdev.catalog_entity_bindings_v3 WHERE resource_id=$1',[approachId])).rows[0].v).toBe(2);
+      expect((await owner.query('SELECT count(*)::int n FROM rockdev.catalog_entity_binding_history WHERE resource_id=$1',[approachId])).rows[0].n).toBe(2);
+      expect((await identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'})).bindings).toEqual(imported.bindings);
+      expect((await owner.query('SELECT snapshot_sha256 FROM rockdev.place_promotion_snapshots_v2 WHERE id=$1',[sealed.snapshotId])).rows[0].snapshot_sha256).toBe(sealed.snapshotSha256);
     });
   },30_000);
 });

@@ -91,3 +91,5 @@ export * from './rockdev-offline-sync-v10.js';
 export * from './rockdev-map-pack-network.js';
 export * from './sha256-incremental.js';
 export * from './shared-approach-model.js';
+export * from './catalog-publication-receipt.js';
+export * from './rockdev-catalog-bindings.js';

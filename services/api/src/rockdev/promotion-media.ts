@@ -52,6 +52,7 @@ interface LineRow {
   target_catalog_entity_id: string | null;
   base_catalog_version: number | null;
   state: "ACTIVE" | "WITHDRAWN";
+  binding_conflict?:boolean;
 }
 
 interface CharacteristicRow {
@@ -107,6 +108,7 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
   ) => blockers.push({ code, detail, ...(entityId ? { entityId } : {}) });
 
   for (const line of aggregate.lines.filter(item => item.state === "ACTIVE")) {
+    if(line.binding_conflict)add('CATALOG_IDENTITY_CONFLICT','Resolve this problem’s accepted Catalog identity before publishing',line.id);
     if ((line.grade_system === null) !== (line.grade_value === null)) {
       add("TOPO_METADATA_INCOMPLETE", "A climbing line must specify both the grade system and grade value, or neither", line.id);
     }
@@ -365,13 +367,17 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
       ? { rows: [] as LineRow[] }
       : await client.query<LineRow>(
           `
-            SELECT id, drawing_document_id, semantic_layer_id,
-                   drawpile_layer_id, label, stable_code, problem_name, grade_system,
-                   grade_value, description, metadata_revision, target_catalog_entity_id,
-                   base_catalog_version, state
-            FROM rockdev.topo_lines
-            WHERE drawing_document_id = ANY($1::uuid[])
-            ORDER BY id LIMIT 1001 FOR SHARE
+            SELECT line.id, line.drawing_document_id, line.semantic_layer_id,
+                   line.drawpile_layer_id, line.label, line.stable_code, line.problem_name, line.grade_system,
+                   line.grade_value, line.description, line.metadata_revision,
+                   coalesce(binding.catalog_entity_id,line.target_catalog_entity_id) target_catalog_entity_id,
+                   greatest(binding.catalog_version,line.base_catalog_version)::double precision base_catalog_version,
+                   (binding.catalog_entity_id IS NOT NULL AND line.target_catalog_entity_id IS NOT NULL
+                     AND binding.catalog_entity_id<>line.target_catalog_entity_id) binding_conflict,line.state
+            FROM rockdev.topo_lines line LEFT JOIN rockdev.catalog_entity_bindings_v3 binding
+              ON binding.resource_kind='TOPO_LINE' AND binding.resource_id=line.id
+            WHERE line.drawing_document_id = ANY($1::uuid[]) AND line.archived_at IS NULL
+            ORDER BY line.id LIMIT 1001 FOR SHARE OF line
           `,
           [drawingIds],
         );

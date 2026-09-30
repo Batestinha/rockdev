@@ -3,7 +3,7 @@ import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, S
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { configuredCatalogReviewUrl } from "./config.js";
-import { loadPromotionHistory,loadPromotionReadiness,createPromotionSnapshot, loadPromotionSnapshot, submitPromotionSnapshot } from "./promotion-api.js";
+import { loadPromotionHistory,loadPromotionReadiness,createPromotionSnapshot, loadPromotionSnapshot, submitPromotionSnapshot,refreshAcceptedCatalogBindings } from "./promotion-api.js";
 import {sharedApproachesEnabled} from './combined-features.js';
 import {PromotionMediaPreview} from './PromotionMediaPreview.js';
 
@@ -28,8 +28,9 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [identityMessage,setIdentityMessage]=useState<string>();
   useEffect(() => {
-    setSnapshot(undefined); setReceipt(undefined); setReviewed(false);
+    setSnapshot(undefined); setReceipt(undefined); setReviewed(false);setIdentityMessage(undefined);
     setFreezeId(crypto.randomUUID()); setSubmissionId(crypto.randomUUID()); setError(undefined);
   }, [place.placeId]);
   useEffect(() => { setFreezeId(crypto.randomUUID()); }, [place.aggregateRevision]);
@@ -71,10 +72,22 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     } catch (error) { setError(error instanceof Error ? error.message : "Could not submit this snapshot"); }
     finally { setBusy(false); }
   };
+  const refreshIdentities=async(snapshotId:string)=>{
+    setBusy(true);setError(undefined);setIdentityMessage(undefined);
+    try {
+      const retained=await loadPromotionSnapshot(snapshotId);
+      if(retained.selectedPlaceId!==place.placeId)throw new Error('This publication belongs to another place');
+      const imported=await refreshAcceptedCatalogBindings(snapshotId,{mutationId:crypto.randomUUID(),expectedSnapshotSha256:retained.snapshotSha256});
+      setIdentityMessage(`Accepted Catalog identities saved for ${imported.bindings.length} records.`);
+      setHistoryRevision(n=>n+1);
+    }catch(error){setError(error instanceof Error?error.message:'Could not refresh accepted Catalog identities');}
+    finally{setBusy(false);}
+  };
   return <Card size="small" title="Catalog promotion">
     <Space direction="vertical" style={{ width: "100%" }}>
       <Typography.Paragraph>Freeze this place and its descendants, review the proposed content, then submit that snapshot to Catalog review.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} /> : null}
+      {identityMessage?<Alert type="success" showIcon message={identityMessage}/>:null}
       <Space wrap>
         {sharedApproachesEnabled?<Select aria-label="Publication content" value={scope} disabled={busy || receipt!==undefined}
           options={[{value:'ALL',label:'Places, approaches and completed topos'},{value:'APPROACHES',label:'Shared approaches only'}]}
@@ -91,6 +104,8 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
           Revision {item.revision} · {item.visibility.toLowerCase()} · {item.catalogProposalId?'Submitted to Catalog':item.historical?'Historical evidence':'Awaiting review'}<br/>
           {item.places} places · {item.photos} photos · {item.verifiedTopos} verified topos<br/>
           {item.canResume?<Button size="small" disabled={busy} onClick={()=>void resume(item.snapshotId)}>Resume review</Button>:null}
+          {sharedApproachesEnabled&&item.catalogProposalId&&!item.historical?<Button size="small" disabled={busy}
+            onClick={()=>void refreshIdentities(item.snapshotId)}>Refresh accepted Catalog identities</Button>:null}
           {item.catalogProposalId&&catalogReviewUrlTemplate?<a target="_blank" rel="noreferrer" href={configuredCatalogReviewUrl(catalogReviewUrlTemplate,item.catalogProposalId)}>Open Catalog review</a>:null}
         </div>)}]}/>:null}
       {snapshot ? <>

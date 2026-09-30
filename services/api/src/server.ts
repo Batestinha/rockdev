@@ -163,6 +163,8 @@ import {
   RockdevPromotionError,
   RockdevPromotionService,
 } from "./rockdev/promotion-service.js";
+import {RockdevCatalogBindingService} from './rockdev/catalog-binding-service.js';
+import {RockdevCatalogBindingsRequestSchema} from '@topomare/rockdev-contracts';
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
 import {RockdevGroupingPolicyService,RockdevGroupingPolicyError} from './rockdev/grouping-policy-service.js';
 import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
@@ -360,6 +362,7 @@ export function createServer(input: {
     ? new RockdevManagedCatalogService(input.pool, input.managedCatalog)
     : undefined;
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
+  const catalogBindings=new RockdevCatalogBindingService(input.pool,input.access,input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
   const evidence = new RockdevCatalogEvidenceService(
     input.pool,
@@ -1499,6 +1502,12 @@ export function createServer(input: {
     if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
     const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
     try{return await promotions.readPlaceSnapshot(actor.topomareUserId,snapshotId,5);}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v5/rockdev/place-promotion-snapshots/:snapshotId/catalog-bindings',async(request,reply)=>authorized(request,reply,'rockdev.curate',async(actor,credential)=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{return await catalogBindings.reconcile(actor.topomareUserId,snapshotId,RockdevCatalogBindingsRequestSchema.parse(request.body),rockdbCredential(credential));}
+    catch(error){return domainError(error,reply);}
   }));
   server.post('/v5/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission',async(request,reply)=>authorized(request,reply,'rockdev.curate',async(actor,credential)=>{
     if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});

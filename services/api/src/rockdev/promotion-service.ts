@@ -275,6 +275,8 @@ export class RockdevPromotionService {
         })), ...media.provenance,...promotionAccess.provenance],
       });
       const sealedAt = new Date().toISOString();
+      if(Buffer.byteLength(JSON.stringify(envelope))>2_000_000)
+        throw new RockdevPromotionError('snapshot_not_ready','Choose a smaller hierarchy or approach geometry; this proposal exceeds the Catalog HTTP limit.');
       const canonicalPayload = {
         schemaVersion: version,
         contract: `topomare.rockdev.place-promotion.v${version}`,
