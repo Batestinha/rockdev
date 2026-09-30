@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
-import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute, type PrecacheEntry } from "workbox-precaching";
+import { addPlugins,cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute, type PrecacheEntry } from "workbox-precaching";
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST } from "./service-worker-policy.js";
+import {isolatedAppResponse} from './service-worker-isolation.js';
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<PrecacheEntry | string> };
 
@@ -18,16 +19,18 @@ registerRoute(new NavigationRoute(async (options) => {
       cache: "no-store", credentials: "same-origin", signal: controller.signal,
     });
     if (response.status >= 500) throw new Error("Application server unavailable");
-    return response;
+    return isolatedAppResponse(response);
   } catch {
     // Workbox selects this worker's exact revision, not an arbitrary cached HTML
     // response. API responses and the protected offline workspace are untouched.
-    return createHandlerBoundToURL("/index.html")(options);
+    return isolatedAppResponse(await createHandlerBoundToURL("/index.html")(options));
   } finally {
     clearTimeout(timeout);
   }
 }, { denylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST }));
 
+addPlugins([{cachedResponseWillBeUsed:async({cachedResponse})=>cachedResponse?isolatedAppResponse(cachedResponse):undefined,
+  fetchDidSucceed:async({response})=>isolatedAppResponse(response)}]);
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 

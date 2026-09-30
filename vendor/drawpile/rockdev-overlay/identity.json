@@ -48,6 +48,10 @@
     {
       "path": "cached-photo-presentation.patch",
       "sha256": "8b66c0832f133dcdfefffef7e62e6f68133809fbe1d23660b2451e4bf197dcb8"
+    },
+    {
+      "path": "retained-modal-workflow.patch",
+      "sha256": "85da117a673f71046e9674945787d650b26213fe0cfcbb64b8c5a678d2612324"
     }
   ],
   "ownership": "ROCKDEV",
@@ -65,6 +69,7 @@
     "automatic-route-presentation",
     "offline-contribution-presentation",
     "recoverable-operator-only-contribution-replay",
-    "cached-photo-presentation"
+    "cached-photo-presentation",
+    "retained-scoped-modal-workflow"
   ]
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const workbox = vi.hoisted(() => ({
   order: [] as string[],
   routes: [] as Array<{ handler: (options: unknown) => Promise<Response>; options: { denylist: RegExp[] } }>,
-  network: vi.fn(), fallback: vi.fn(), cleanup: vi.fn(),
+  network: vi.fn(), fallback: vi.fn(), cleanup: vi.fn(), addPlugins: vi.fn(),
 }));
 vi.mock("workbox-routing", () => ({
   registerRoute: (route: typeof workbox.routes[number]) => { workbox.order.push("navigation"); workbox.routes.push(route); },
@@ -12,6 +12,7 @@ vi.mock("workbox-routing", () => ({
   },
 }));
 vi.mock("workbox-precaching", () => ({
+  addPlugins: workbox.addPlugins,
   cleanupOutdatedCaches: workbox.cleanup,
   precacheAndRoute: () => { workbox.order.push("precache"); },
   createHandlerBoundToURL: (url: string) => {
@@ -42,7 +43,9 @@ describe("Rockdev service worker navigation and activation", () => {
     const { navigate } = await loadWorker();
     const current = new Response("new application, mapPack 4"); workbox.network.mockResolvedValue(current);
     expect(workbox.order).toEqual(["navigation", "precache"]);
-    expect(await navigate({ request: { mode: "navigate", url: "https://rockdev.example/" } })).toBe(current);
+    const result=await navigate({ request: { mode: "navigate", url: "https://rockdev.example/" } });
+    expect(await result.text()).toBe('new application, mapPack 4');
+    expect(result.headers.get('Cross-Origin-Embedder-Policy')).toBe('require-corp');
     expect(workbox.network).toHaveBeenCalledWith("https://rockdev.example/", {
       cache: "no-store", credentials: "same-origin", signal: expect.any(AbortSignal),
     });
@@ -54,13 +57,29 @@ describe("Rockdev service worker navigation and activation", () => {
     if (failure === "network") workbox.network.mockRejectedValue(new Error("offline"));
     else workbox.network.mockResolvedValue(new Response("unavailable", { status: 503 }));
     const retained = new Response("qualified offline shell"); workbox.fallback.mockResolvedValue(retained);
-    expect(await navigate({ request: { mode: "navigate", url: "https://rockdev.example/" } })).toBe(retained);
+    const result=await navigate({ request: { mode: "navigate", url: "https://rockdev.example/" } });
+    expect(await result.text()).toBe('qualified offline shell');
+    expect(result.headers.get('Cross-Origin-Opener-Policy')).toBe('same-origin');
+    expect(result.headers.get('Cross-Origin-Embedder-Policy')).toBe('require-corp');
   });
 
   it("does not intercept API, authentication, map archive or internal navigation", async () => {
     await loadWorker();
-    for (const path of ["/api", "/api?query=x", "/api/v1/rockdev/bootstrap", "/platform-api/v1/auth/callback", "/maps/a.pmtiles", "/internal/v1/x"]) {
+    for (const path of ["/api", "/api?query=x", "/api/v1/rockdev/bootstrap", "/platform-api/v1/auth/callback", "/drawpile-auth/", "/maps/a.pmtiles", "/internal/v1/x"]) {
       expect(workbox.routes[0]!.options.denylist.some((pattern) => pattern.test(path))).toBe(true);
+    }
+  });
+
+  it('adds isolation to the current precached document and worker responses',async()=>{
+    await loadWorker();
+    const [plugin]=workbox.addPlugins.mock.calls[0]![0];
+    expect(await plugin.cachedResponseWillBeUsed({cachedResponse:undefined})).toBeUndefined();
+    for(const callback of [plugin.cachedResponseWillBeUsed,plugin.fetchDidSucceed]){
+      const response=new Response('current artifact',{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
+      const result=await callback({cachedResponse:response,response});
+      expect(await result.text()).toBe('current artifact');
+      expect(result.headers.get('Cross-Origin-Embedder-Policy')).toBe('require-corp');
+      expect(result.headers.get('Cache-Control')).toBe('no-store');
     }
   });
 

@@ -67,6 +67,7 @@ export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
       }).catch(reject);
     };
     const script = document.createElement("script");
+    script.crossOrigin='anonymous';
     const parameters = new URLSearchParams({ key: apiKey, v: "quarterly", loading: "async", callback: "rockdevGoogleMapsReady" });
     script.src = `https://maps.googleapis.com/maps/api/js?${parameters}`;
     script.async = true;

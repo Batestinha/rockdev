@@ -30,6 +30,7 @@ import {sharedApproachesEnabled} from './combined-features.js';
 import {clearPortableApproachNetworks} from './approach-network-offline.js';
 import {approachJournalDrafts} from './offline-approach-drafts.js';
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
+import {DrawpileWorkflowProvider} from './DrawpileWorkflowContext.js';
 import {offlineOperationPermission,validateOfflineCapture,recoverOfflineStructuralDraft} from "./offline-field-journal.js";
 import {uploadProtectedPhotoParts} from "./protected-upload.js";
 import {IncrementalSha256} from "./sha256-incremental.js";
@@ -795,7 +796,7 @@ export function RockdevOfflineProvider({
     pendingCount, persistence, protectedObject,queueOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
-  return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;
+  return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;
 }
 
 export function useRockdevOffline(): RockdevOfflineController {

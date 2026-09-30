@@ -93,3 +93,4 @@ export * from './sha256-incremental.js';
 export * from './shared-approach-model.js';
 export * from './catalog-publication-receipt.js';
 export * from './rockdev-catalog-bindings.js';
+export * from './rockdev-drawpile-bridge.js';

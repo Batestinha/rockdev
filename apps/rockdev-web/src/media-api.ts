@@ -142,9 +142,10 @@ export async function updateProblem(problemId: string, input: RockdevProblemUpda
   return RockdevProblemMutationResponseV2Schema.parse(await response.json());
 }
 
-export async function launchProblemEditor(problemId: string) {
+export async function launchProblemEditor(problemId: string,options:{mutationId?:string;signal?:AbortSignal}={}) {
   const response = await apiRequest(`/v6/rockdev/topo-problems/${encodeURIComponent(problemId)}/editor-launches`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mutationId: crypto.randomUUID() }),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mutationId: options.mutationId??crypto.randomUUID() }),
+    ...(options.signal?{signal:options.signal}:{}),
   });
   if (!response.ok) throw await responseError(response);
   return RockdevEditorLaunchResponseSchema.parse(await response.json());

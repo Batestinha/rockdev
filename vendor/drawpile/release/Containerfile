@@ -27,6 +27,7 @@ COPY vendor/drawpile/rockdev-overlay/automatic-route-presentation.patch /tmp/roc
 COPY vendor/drawpile/rockdev-overlay/offline-contribution-presentation.patch /tmp/rockdev-offline-contribution-presentation.patch
 COPY vendor/drawpile/rockdev-overlay/contribution-acl-replay.patch /tmp/rockdev-contribution-acl-replay.patch
 COPY vendor/drawpile/rockdev-overlay/cached-photo-presentation.patch /tmp/rockdev-cached-photo-presentation.patch
+COPY vendor/drawpile/rockdev-overlay/retained-modal-workflow.patch /tmp/rockdev-retained-modal-workflow.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -61,6 +62,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-contribution-acl-replay.patch \
     && git apply --check /tmp/rockdev-cached-photo-presentation.patch \
     && git apply /tmp/rockdev-cached-photo-presentation.patch \
+    && git apply --check /tmp/rockdev-retained-modal-workflow.patch \
+    && git apply /tmp/rockdev-retained-modal-workflow.patch \
+    && rm /tmp/rockdev-retained-modal-workflow.patch \
     && rm /tmp/rockdev-cached-photo-presentation.patch /tmp/rockdev-contribution-acl-replay.patch /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-automatic-browser-auth.patch /tmp/rockdev-native-cli-argv.patch \
@@ -131,13 +135,12 @@ RUN --network=none cd src/desktop/wasm \
     && test -s /out/drawpile-web/drawpile.wasm \
     && test -s /out/drawpile-web/drawpile.worker.js
 
-# Keep automatic scoped editor startup in the normal release target. The
-# rebuilt loader already includes the current native canvas readiness checks.
+# The tracked overlay contains automatic startup. Publish content-addressed
+# application files and compressed bundles without modifying retained releases.
 FROM ${ROCKDEV_NODE_IMAGE} AS web-startup-assets
-COPY --from=web-build /out/drawpile-web/init.js /tmp/init.js
-COPY --from=web-build /out/drawpile-web/index.html /tmp/index.html
-COPY vendor/drawpile/release/auto-start-overlay-patch.mjs /tmp/auto-start-overlay-patch.mjs
-RUN node /tmp/auto-start-overlay-patch.mjs
+COPY --from=web-build /out/drawpile-web/ /out/drawpile-web/
+COPY vendor/drawpile/release/version-web-assets.mjs /tmp/version-web-assets.mjs
+RUN node /tmp/version-web-assets.mjs /out/drawpile-web
 
 FROM ${ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE} AS server
 ARG ROCKDEV_SOURCE_COMMIT
@@ -177,9 +180,7 @@ LABEL org.opencontainers.image.version="2.3.0" \
       de.topomare.rockdev.drawpile.upstream.commit="ff243e30e25f5ee08b6d5e750a00b33e114ef8b9" \
       de.topomare.rockdev.drawpile.upstream.tree="25669092bb5794e5226ab13fabdb6a0c48396a28"
 COPY vendor/drawpile/release/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=web-build /out/drawpile-web/ /usr/share/nginx/html/drawpile/
-COPY --from=web-startup-assets /tmp/init.js /usr/share/nginx/html/drawpile/init.js
-COPY --from=web-startup-assets /tmp/index.html /usr/share/nginx/html/drawpile/index.html
+COPY --from=web-startup-assets /out/drawpile-web/ /usr/share/nginx/html/drawpile/
 COPY vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 COPY vendor/drawpile/release/deployment-manifest.json /usr/share/nginx/html/drawpile/deployment-manifest.json
 COPY vendor/drawpile/release/refresh-web-cache.sh /opt/rockdev/refresh-web-cache.sh

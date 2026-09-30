@@ -1,0 +1,141 @@
+import {forwardRef,useCallback,useEffect,useImperativeHandle,useRef,useState} from 'react';
+import {Alert,Button,Modal,Space,Spin,Typography} from 'antd';
+import {ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,ROCKDEV_DRAWPILE_ORIGIN,RockdevDrawpileParentCommandSchema,
+  type RockdevEditorLaunchResponse} from '@topomare/rockdev-contracts';
+import {authorizePhotoRead,finishProblemEditor,launchProblemEditor,RockdevMediaRequestError} from './media-api.js';
+import {loadDrawpileWorkflowEntry,trustedDrawpileFrameEvent,validateDrawpileScopedLaunch} from './drawpile-workflow-bridge.js';
+import {useLanguage} from './language.js';
+
+export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>;close():void}
+type Target={problemId:string;photoId:string;abort:AbortController;launch?:RockdevEditorLaunchResponse;closing?:boolean;onChanged?:()=>void};
+
+function LoadingPhoto({photoId}:{photoId:string}){
+  const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),{t}=useLanguage();
+  useEffect(()=>{let active=true;setUrl(undefined);setError(undefined);
+    void authorizePhotoRead(photoId).then(auth=>{if(active)setUrl(auth.url);}).catch(()=>{if(active)setError(t('Photo preview is unavailable. The saved draft remains available.'));});
+    return()=>{active=false;};
+  },[photoId]);
+  return url?<img className="drawpile-loading-photo" src={url} referrerPolicy="no-referrer" crossOrigin="anonymous"
+    alt={t('Photo for the problem being edited')} onError={()=>{setUrl(undefined);setError(t('Photo preview is unavailable. The saved draft remains available.'));}}/>:
+    error?<Alert type="warning" message={error}/>:<Spin/>;
+}
+
+export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void}>(function DrawpileWorkflowEditor({readinessVersion,onChanged},ref){
+  const {t}=useLanguage(),frame=useRef<HTMLIFrameElement>(null),[workflowId,setWorkflowId]=useState(()=>crypto.randomUUID());
+  const currentWorkflow=useRef(workflowId);currentWorkflow.current=workflowId;
+  const [entry,setEntry]=useState<string>(),[initialError,setInitialError]=useState<string>(),[retry,setRetry]=useState(0);
+  const ready=useRef(false),target=useRef<Target|undefined>(undefined),[visible,setVisible]=useState<Target>();
+  const broken=useRef(false);
+  const [canvasReady,setCanvasReady]=useState(false),[error,setError]=useState<string>(),[phase,setPhase]=useState('Opening problem…');
+  const waiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]),wakeLayer=useRef<(()=>void)|undefined>(undefined);
+  const changed=useRef(onChanged);changed.current=onChanged;
+  const send=useCallback((command:{launchId:string;problemId:string}&({type:'OPEN';editorUrl:string}|{type:'DISCONNECT'}))=>{
+    const message=RockdevDrawpileParentCommandSchema.parse({...command,schemaVersion:1,contract:ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,workflowId:currentWorkflow.current});
+    frame.current?.contentWindow?.postMessage(message,ROCKDEV_DRAWPILE_ORIGIN);
+  },[]);
+  const reset=()=>{ready.current=false;broken.current=false;setEntry(undefined);setInitialError(undefined);setWorkflowId(crypto.randomUUID());setRetry(n=>n+1);};
+  useEffect(()=>{
+    const abort=new AbortController();ready.current=false;
+    if(!window.crossOriginIsolated){const message='The topo editor needs the current RockDev application. Refresh this page and try again.';
+      setInitialError(message);for(const waiter of waiters.current.splice(0))waiter.reject(Error(message));return;}
+    void loadDrawpileWorkflowEntry(abort.signal).then(url=>{if(!abort.signal.aborted)setEntry(url);}).catch(caught=>{
+      if(!abort.signal.aborted){const message=caught instanceof Error?caught.message:'Could not preload the topo editor.';setInitialError(message);
+        for(const waiter of waiters.current.splice(0))waiter.reject(Error(message));}
+    });
+    return()=>abort.abort();
+  },[workflowId,retry]);
+  useEffect(()=>{wakeLayer.current?.();},[readinessVersion]);
+  const close=useCallback(()=>{
+    const current=target.current;if(!current)return;current.abort.abort();wakeLayer.current?.();
+    for(const waiter of waiters.current.splice(0))waiter.reject(Error('Editor opening cancelled. The draft is retained.'));
+    if(current.launch&&broken.current){
+      target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();
+      void finishProblemEditor(current.problemId,current.launch.launchId).then(()=>(current.onChanged??changed.current)())
+        .catch(()=>{setError('Drawing verification is pending.');(current.onChanged??changed.current)();});
+    }else if(current.launch){current.closing=true;setVisible({...current});setPhase('Disconnecting drawing…');setCanvasReady(false);
+      send({type:'DISCONNECT',launchId:current.launch.launchId,problemId:current.problemId});
+    }else {target.current=undefined;setVisible(undefined);setError(undefined);if(initialError)reset();}
+  },[initialError,send]);
+  useEffect(()=>{
+    const receive=(event:MessageEvent)=>{
+      const current=target.current;
+      const message=trustedDrawpileFrameEvent(event,frame.current?.contentWindow,currentWorkflow.current,current?.launch);
+      if(!message)return;
+      if(message.type==='INITIALIZED'){ready.current=true;setInitialError(undefined);for(const waiter of waiters.current.splice(0))waiter.resolve();return;}
+      if(message.type==='ERROR'||message.type==='FATAL_ERROR'){
+        if(message.type==='FATAL_ERROR'){
+          broken.current=true;ready.current=false;setInitialError(message.message);
+          for(const waiter of waiters.current.splice(0))waiter.reject(Error(message.message));
+        }
+        if(message.launchId){setError(message.message);setCanvasReady(false);}
+        else {setInitialError(message.message);for(const waiter of waiters.current.splice(0))waiter.reject(Error(message.message));}
+        return;
+      }
+      if(!current?.launch)return;
+      if(message.type==='CANVAS_READY'){if(!current.closing){setCanvasReady(true);setPhase('Drawing');}}
+      else if(message.type==='REQUEST_CLOSE')close();
+      else if(message.type==='DISCONNECTED'){
+        const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);
+        void finishProblemEditor(current.problemId,launch.launchId).then(()=>(current.onChanged??changed.current)()).catch(caught=>{
+          setError(caught instanceof Error?caught.message:'Drawing verification is pending.');(current.onChanged??changed.current)();
+        });
+      }
+    };
+    window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);
+  },[close]);
+  useImperativeHandle(ref,()=>({close,open:async(problemId,photoId,onChanged)=>{
+    if(target.current)throw Error('Finish the current drawing before opening another problem.');
+    const current:Target={problemId,photoId,abort:new AbortController(),...(onChanged?{onChanged}:{})};target.current=current;setVisible(current);setCanvasReady(false);setError(undefined);setPhase('Opening problem…');
+    const signal=current.abort.signal,mutationId=crypto.randomUUID();
+    try{
+      if(initialError)throw Error(initialError);
+      if(!ready.current)await new Promise<void>((resolve,reject)=>waiters.current.push({resolve,reject}));
+      for(;;){
+        if(signal.aborted||target.current!==current)return;
+        try{
+          // Let an in-flight response finish after local cancellation so its
+          // newly issued lease can be cancelled by the original identity.
+          const launch=validateDrawpileScopedLaunch(await launchProblemEditor(problemId,{mutationId}));
+          if(signal.aborted||target.current!==current){void finishProblemEditor(problemId,launch.launchId).catch(()=>undefined);return;}
+          current.launch=launch;setVisible({...current});setPhase('Syncing drawing…');
+          send({type:'OPEN',launchId:launch.launchId,problemId,editorUrl:launch.editorUrl});return;
+        }catch(caught){
+          if(signal.aborted)return;
+          if(!(caught instanceof RockdevMediaRequestError)||caught.code!=='drawing_unavailable')throw caught;
+          setPhase('Preparing problem layer…');
+          await new Promise<void>(resolve=>{
+            const finish=()=>{clearTimeout(timer);signal.removeEventListener('abort',finish);if(wakeLayer.current===finish)wakeLayer.current=undefined;resolve();};
+            const timer=setTimeout(finish,2000);wakeLayer.current=finish;signal.addEventListener('abort',finish,{once:true});
+          });
+        }
+      }
+    }catch(caught){if(!signal.aborted)setError(caught instanceof Error?caught.message:'Could not open the topo editor.');}
+  }}),[initialError,send,close]);
+  useEffect(()=>()=>{
+    const current=target.current;current?.abort.abort();wakeLayer.current?.();
+    for(const waiter of waiters.current.splice(0))waiter.reject(Error('The topo workflow was closed.'));
+    if(current?.launch){send({type:'DISCONNECT',launchId:current.launch.launchId,problemId:current.problemId});
+      void finishProblemEditor(current.problemId,current.launch.launchId).catch(()=>undefined);}
+    target.current=undefined;ready.current=false;
+  },[send]);
+  return <>
+    {error&&!visible?<Alert type="warning" message={error}/>:null}
+    <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" className="drawpile-workflow-modal"
+      maskClosable={false} keyboard={!visible?.closing} onCancel={close} footer={null}>
+      <div className="drawpile-workflow-surface" aria-busy={!canvasReady}>
+        {entry?<iframe key={workflowId} ref={frame} title={t('Problem drawing canvas')} allow="cross-origin-isolated"
+          src={`${entry}?workflow=${encodeURIComponent(workflowId)}`} referrerPolicy="no-referrer"
+          className={canvasReady?'drawpile-workflow-canvas ready':'drawpile-workflow-canvas'}/>:null}
+        {!canvasReady&&visible?<div className="drawpile-workflow-loading"><LoadingPhoto photoId={visible.photoId}/>
+          <Space direction="vertical"><Typography.Text role="status">{t(phase)}</Typography.Text>
+            {error||initialError?<Alert type="warning" showIcon message={error??initialError} action={<Button onClick={close}>{t('Close')}</Button>}/>:<Spin/>}
+            {visible.closing?<Button onClick={()=>{
+              const current=target.current;if(!current?.launch)return;
+              const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();
+              void finishProblemEditor(current.problemId,launch.launchId).then(()=>(current.onChanged??changed.current)()).catch(()=>changed.current());
+            }}>{t('Close editor and verify drawing')}</Button>:null}
+          </Space></div>:null}
+      </div>
+    </Modal>
+  </>;
+});

@@ -1,0 +1,614 @@
+diff --git a/src/desktop/CMakeLists.txt b/src/desktop/CMakeLists.txt
+index 4b1ffbf..aef6858 100644
+--- a/src/desktop/CMakeLists.txt
++++ b/src/desktop/CMakeLists.txt
+@@ -1095,7 +1095,7 @@ elseif(EMSCRIPTEN)
+ 
+ 	target_link_options(drawpile PUBLIC
+ 		-sMAXIMUM_MEMORY=4294967296
+-		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareSelectLayer,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomarePresentation,_drawpileTopomareReady,_free,stringToNewUTF8,UTF8ToString
++		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareSelectLayer,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomarePresentation,_drawpileTopomareReady,_drawpileTopomareConnected,_drawpileTopomareRelease,_drawpileTopomareOpen,_free,stringToNewUTF8,UTF8ToString
+ 		--js-library "${CMAKE_CURRENT_SOURCE_DIR}/wasm/lib.js"
+ 		-lidbfs.js
+ 	)
+diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
+index 0ce0eb5..8c31e65 100644
+--- a/src/desktop/main.cpp
++++ b/src/desktop/main.cpp
+@@ -34,6 +34,7 @@
+ #include <QTabletEvent>
+ #include <QTranslator>
+ #include <QUrl>
++#include <QUrlQuery>
+ #include <QWidget>
+ #include <libclient/utils/cursors.h>
+ #include <memory>
+@@ -770,6 +771,9 @@ struct StartupOptions {
+ 	QStringList files;
+ 	QString startPage;
+ 	bool singleSession = false;
++#ifdef __EMSCRIPTEN__
++	bool topomareWorkflow = false;
++#endif
+ 	bool restoreWindowPosition = false;
+ 	bool playTestSound = false;
+ 	QString autoRecordPath;
+@@ -855,6 +859,11 @@ static StartupOptions initApp(DrawpileApp &app)
+ 			"Run in single-session mode, allowing only the joining of the "
+ 			"given session. Intended for the browser version of Drawpile."));
+ 	parser.addOption(singleSession);
++#ifdef __EMSCRIPTEN__
++	QCommandLineOption topomareWorkflow("topomare-workflow",
++		QStringLiteral("Initialize the retained Topomare editor without a session."));
++	parser.addOption(topomareWorkflow);
++#endif
+ 
+ 	QCommandLineOption noRestoreWindowPosition(
+ 		QStringLiteral("no-restore-window-position"),
+@@ -989,6 +998,9 @@ static StartupOptions initApp(DrawpileApp &app)
+ 	startupOptions.files = parser.positionalArguments();
+ 	startupOptions.startPage = parser.value(startPage);
+ 	startupOptions.singleSession = parser.isSet(singleSession);
++#ifdef __EMSCRIPTEN__
++	startupOptions.topomareWorkflow = parser.isSet(topomareWorkflow);
++#endif
+ 	startupOptions.restoreWindowPosition =
+ 		!parser.isSet(noRestoreWindowPosition);
+ 	startupOptions.autoRecordPath = parser.value(autoRecord);
+@@ -1114,6 +1126,41 @@ extern "C" int drawpileTopomareReady()
+ 	}
+ 	return 0;
+ }
++
++extern "C" int drawpileTopomareConnected()
++{
++	if(qApp) for(QWidget *widget : qApp->topLevelWidgets()) {
++		if(MainWindow *mw = qobject_cast<MainWindow *>(widget))
++			if(mw->isTopomareConnected()) return 1;
++	}
++	return 0;
++}
++
++extern "C" int drawpileTopomareRelease()
++{
++	if(!qApp || drawpileTopomareConnected()) return 0;
++	qApp->setQuitOnLastWindowClosed(false);
++	for(QWidget *widget : qApp->topLevelWidgets()) {
++		if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) delete mw;
++	}
++	return 1;
++}
++
++extern "C" int drawpileTopomareOpen(const char *websocketUrl)
++{
++	if(!websocketUrl || !qApp) return 0;
++	const QUrl url(QString::fromUtf8(websocketUrl));
++	const auto query = QUrlQuery(url).queryItems();
++	if(url.scheme()!=QStringLiteral("wss") || url.host()!=QStringLiteral("rockdevdraw.topomare.de") ||
++		url.path()!=QStringLiteral("/drawpile-web/ws") || url.port()!=-1 || !url.userInfo().isEmpty() ||
++		!url.fragment().isEmpty() || query.size()!=1 || query[0].first!=QStringLiteral("session") ||
++		!QRegularExpression(QStringLiteral("^[0-7][0-9a-hjkmnp-tv-z]{25}$")).match(query[0].second).hasMatch() ||
++		!drawpileTopomareRelease()) return 0;
++	auto *window = new MainWindow(false, true);
++	window->enableTopomareScopedMode();
++	window->autoJoin(url, QString(), 0);
++	return 1;
++}
+ #endif
+ 
+ static int applyRenderSettingsFrom(const QString &path)
+@@ -1216,6 +1263,12 @@ static QUrl buildJoinUrl(const QString &address)
+ static void startApplication(DrawpileApp *app)
+ {
+ 	StartupOptions startupOptions = initApp(*app);
++#ifdef __EMSCRIPTEN__
++	if(startupOptions.topomareWorkflow) {
++		app->setQuitOnLastWindowClosed(false);
++		return;
++	}
++#endif
+ 	if(!startupOptions.joinUrl.isEmpty()) {
+ 		app->joinUrl(
+ 			buildJoinUrl(startupOptions.joinUrl), startupOptions.autoRecordPath,
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index c50a4c0..87682c9 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -1193,10 +1193,12 @@ bool MainWindow::isTopomareReady() const
+ 	if(!m_topomareScopedMode || !m_doc->client()->isLoggedIn()) {
+ 		return false;
+ 	}
+-	return !m_initialCatchup ||
+-		(m_topomareLoginElapsed.isValid() &&
+-		 m_topomareLoginElapsed.elapsed() >= 45000 &&
+-		 m_doc->canvas());
++	return !m_initialCatchup && m_doc->canvas();
++}
++
++bool MainWindow::isTopomareConnected() const
++{
++	return m_doc && m_doc->client()->isConnected();
+ }
+ #endif
+ 
+diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
+index a60cab5..2474e4e 100644
+--- a/src/desktop/mainwindow.h
++++ b/src/desktop/mainwindow.h
+@@ -124,6 +124,7 @@ public:
+ 	void handleTopomareTranslation(int viewDx, int viewDy);
+ 	void setTopomarePresentation(const QByteArray &json);
+ 	bool isTopomareReady() const;
++	bool isTopomareConnected() const;
+ #endif
+ 
+ #ifndef __EMSCRIPTEN__
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index deab6b2..eabd530 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -7,6 +7,9 @@ import {
+   parseTopomareLaunch,
+   topomareAuthPageUrl,
+   trustedTopomareAuthResult,
++  parseTopomareWorkflow,
++  trustedTopomareWorkflowMessage,
++  TOPOMARE_EDITOR_BRIDGE_CONTRACT,
+ } from "./topomare-policy.mjs";
+ 
+ (function () {
+@@ -16,6 +19,18 @@ import {
+     ? `?cachebuster=${encodeURIComponent(cachebuster)}`
+     : "";
+   let uaParserInstance = null;
++  let workflowId;
++  let activeLaunch;
++  let editor;
++  let closing = false;
++  if (new URLSearchParams(window.location.search).has('workflow')) {
++    try { workflowId = parseTopomareWorkflow(window.location); } catch { /* checkHost presents invalid input. */ }
++  }
++  const notifyParent = (type, launch, message) => {
++    if (!workflowId || window.parent === window) return;
++    window.parent.postMessage({schemaVersion: 1, contract: TOPOMARE_EDITOR_BRIDGE_CONTRACT, type, workflowId,
++      ...(launch ? {launchId: launch.launchId, problemId: launch.problemId} : {}), ...(message ? {message} : {})}, TOPOMARE_AUTH_ORIGIN);
++  };
+   function locateFile(path, scriptDirectory) {
+     return (scriptDirectory || "") + path + cachebusterSuffix;
+   }
+@@ -198,7 +213,7 @@ import {
+     document.body.classList.add("fullscreen");
+   }
+ 
+-  function installTopomareEditor(config, launch) {
++  function installTopomareEditor(config, launch, disconnect) {
+     const screen = document.querySelector("#screen");
+     const problemLabel = `Problem ${launch.stableCode}`;
+     document.title = problemLabel;
+@@ -248,9 +263,10 @@ import {
+       const target = sorted.find((layer) => layer.problemId === launch.problemId);
+       document.querySelector("#topomare-problem-title").textContent = `${target.presentationName} · ${sorted.indexOf(target) + 1}`;
+       document.title = target.presentationName;
+-      config._drawpileTopomarePresentation(config.stringToNewUTF8(JSON.stringify(sorted.map((layer, index) => ({
++      const pointer = config.stringToNewUTF8(JSON.stringify(sorted.map((layer, index) => ({
+         layerId: layer.layerId, number: index + 1,
+-      })))));
++      }))));
++      try { config._drawpileTopomarePresentation(pointer); } finally { config._free(pointer); }
+       presentationReady = true;
+       return true;
+     };
+@@ -267,23 +283,20 @@ import {
+       if (mode !== 2 || !wasMove) config._drawpileTopomareCommand(mode);
+     };
+     header.addEventListener("click", (event) => {
++      if (closing) return;
+       const button = event.target.closest("button[data-command]");
+       if (!button) return;
+       const command = Number(button.dataset.command);
+       if (command <= 2) {
+         chooseMode(command);
+       } else {
+-        config._drawpileTopomareCommand(command);
+         if (command === 5) {
+           opening.textContent = "Finishing problem…";
+           opening.setAttribute("aria-busy", "true");
+           opening.hidden = false;
+-          window.setTimeout(() => {
+-            opening.textContent = "Done. You can close this tab.";
+-            opening.removeAttribute("aria-busy");
+-            window.close();
+-          }, 500);
+-        }
++          notifyParent('REQUEST_CLOSE', launch);
++          disconnect();
++        } else config._drawpileTopomareCommand(command);
+       }
+     });
+     moveCapture.addEventListener("pointerdown", (event) => {
+@@ -300,33 +313,49 @@ import {
+       }
+     });
+     moveCapture.addEventListener("pointercancel", () => { drag = undefined; });
+-    document.addEventListener("contextmenu", (event) => event.preventDefault());
++    const preventContext = (event) => event.preventDefault();
++    document.addEventListener("contextmenu", preventContext);
+     config._drawpileTopomareInitialize();
+     chooseMode(0);
+     const targetLayer = config.stringToNewUTF8(String(launch.layerId));
+     let selected = false;
+     let readyPoll;
+-    let openingTimeout;
++    let pointerFreed = false;
++    let canvasReady = false;
++    let seenConnected = false;
++    const freePointer = () => { if (!pointerFreed) { pointerFreed = true; config._free(targetLayer); } };
+     const finishOpening = (failed) => {
+-      window.clearInterval(readyPoll);
+-      window.clearTimeout(openingTimeout);
+-      config._free(targetLayer);
++      if (failed) window.clearInterval(readyPoll);
++      freePointer();
+       if (failed) {
+         opening.replaceChildren("Problem layer is unavailable. Return to RockDev and try again.");
+         opening.removeAttribute("aria-busy");
+       } else {
+         opening.remove();
++        canvasReady = true;
++        notifyParent('CANVAS_READY', launch);
+       }
+     };
+-    openingTimeout = window.setTimeout(() => finishOpening(!selected || !presentationReady), 45_000);
+     readyPoll = window.setInterval(() => {
++      if (closing) return;
++      if (config._drawpileTopomareConnected()) seenConnected = true;
++      else if (seenConnected) {
++        finishOpening(true);
++        notifyParent('ERROR', launch, 'The drawing connection ended. Close the editor and resume the retained draft.');
++        return;
++      }
++      if (canvasReady) return;
+       config._drawpileTopomareInitialize();
+       selected = !!config._drawpileTopomareSelectLayer(targetLayer);
+       if (selected && presentationReady && config._drawpileTopomareReady()) {
+         finishOpening(false);
+       }
+     }, 100);
+-    return setPresentation;
++    return {setPresentation, isReady: () => canvasReady, dispose: () => {
++      window.clearInterval(readyPoll); freePointer();
++      document.removeEventListener('contextmenu', preventContext);
++      header.remove(); opening.remove(); moveCapture.remove(); problemLayers.remove();
++    }};
+   }
+ 
+   function registerMessageHandler(
+@@ -334,17 +363,23 @@ import {
+     stringToNewUTF8,
+     UTF8ToString,
+     setPresentation,
++    getLaunch,
++    free,
+   ) {
++    const authenticate = (kind, value) => {
++      const pointer = stringToNewUTF8(value);
++      try { drawpileHandleBrowserAuth(kind, pointer); } finally { free(pointer); }
++    };
+     window.addEventListener("message", (event) => {
+       const loginModal = document.querySelector("#login-modal");
+       const iframe = loginModal?.querySelector("iframe");
+       if (iframe?.contentWindow) {
+         const message = trustedTopomareAuthResult(event, iframe.contentWindow);
+         if (message?.type === "auth-username-selected") {
+-          drawpileHandleBrowserAuth(1, stringToNewUTF8(message.username));
++          authenticate(1, message.username);
+         } else if (message?.type === "auth-identified") {
+           if (!setPresentation(message.presentation)) return;
+-          drawpileHandleBrowserAuth(2, stringToNewUTF8(message.token));
++          authenticate(2, message.token);
+           loginModal.remove();
+         }
+       }
+@@ -354,7 +389,7 @@ import {
+       if (!document.querySelector("#login-modal")) {
+         const suggestedUsername = data && len !== 0 ? UTF8ToString(data, len) : "";
+         const iframeSrc = topomareAuthPageUrl(
+-          new URLSearchParams(window.location.search).get("launch"), suggestedUsername);
++          getLaunch()?.launchId, suggestedUsername);
+ 
+         const modal = tag("div", { id: "login-modal", className: "modal" }, [
+           tag("div", { className: "modal-container" }, [
+@@ -374,6 +409,8 @@ import {
+               tag("iframe", {
+                 title: "Topomare Drawpile authorization",
+                 src: iframeSrc,
++                allow: "cross-origin-isolated",
++                referrerpolicy: "no-referrer",
+               }),
+             ]),
+           ]),
+@@ -382,7 +419,7 @@ import {
+           .querySelector(".modal-close-button")
+           .addEventListener("click", () => {
+             modal.remove();
+-            drawpileHandleBrowserAuth(-1, stringToNewUTF8(""));
++            authenticate(-1, "");
+           });
+         document.body.prepend(modal);
+       }
+@@ -513,7 +550,9 @@ import {
+     screen.style.display = "none";
+     document.body.appendChild(screen);
+ 
+-    const launch = parseTopomareLaunch(window.location);
++    const warm = new URLSearchParams(window.location.search).has('workflow');
++    if (warm) workflowId = parseTopomareWorkflow(window.location);
++    else activeLaunch = parseTopomareLaunch(window.location);
+     const config = {
+       qt: {
+         onExit: (exitData) => {
+@@ -524,18 +563,38 @@ import {
+           if (exitData.message !== undefined) {
+             message += `(${exitData.text})`;
+           }
+-          alert(message);
++          notifyParent('FATAL_ERROR', activeLaunch, 'The topo editor exited. Close it and resume the retained draft.');
++          if (!workflowId) alert(message);
+         },
+         entryFunction: window.drawpile_entry,
+         containerElements: [screen],
+       },
+     };
+ 
+-    config.arguments = ["--single-session", "--join", launch.websocketUrl];
++    config.arguments = warm ? ['--single-session', '--topomare-workflow'] : ["--single-session", "--join", activeLaunch.websocketUrl];
++
++    const disconnect = () => {
++      if (closing || !activeLaunch) return;
++      closing = true;
++      const closedLaunch = activeLaunch;
++      document.querySelector('#login-modal')?.remove();
++      config._drawpileTopomareCommand(5);
++      const disconnected = window.setInterval(() => {
++        if (config._drawpileTopomareConnected()) return;
++        window.clearInterval(disconnected);
++        editor?.dispose(); editor = undefined;
++        config._drawpileTopomareRelease();
++        activeLaunch = undefined; closing = false;
++        if (workflowId) {
++          history.replaceState(null, '', `?workflow=${encodeURIComponent(workflowId)}`);
++          notifyParent('DISCONNECTED', closedLaunch);
++        } else screen.replaceChildren(tag('p', {}, 'Disconnected. Return to RockDev to resume drawing.'));
++      }, 100);
++    };
+ 
+     config.qt.onLoaded = () => {
+       showScreen();
+-      const setPresentation = installTopomareEditor(config, launch);
++      if (activeLaunch) editor = installTopomareEditor(config, activeLaunch, disconnect);
+       registerEventHandlers(
+         config._drawpileShouldPreventUnload,
+         config._drawpileHandleMouseLeave,
+@@ -544,13 +603,64 @@ import {
+         config._drawpileHandleBrowserAuth,
+         config.stringToNewUTF8,
+         config.UTF8ToString,
+-        setPresentation,
++        presentation => editor?.setPresentation(presentation) ?? false,
++        () => activeLaunch,
++        config._free,
+       );
++      if (workflowId) {
++        window.addEventListener('message', event => {
++          const message = trustedTopomareWorkflowMessage(event, window.parent, workflowId);
++          if (!message) return;
++          if (message.type === 'DISCONNECT') {
++            if (activeLaunch?.launchId === message.launchId && activeLaunch.problemId === message.problemId) disconnect();
++          } else if (message.type === 'OPEN') {
++            if (activeLaunch?.launchId === message.launchId && activeLaunch.problemId === message.problemId) return;
++            if (activeLaunch || closing) {
++              notifyParent('ERROR', message.launch, 'Finish disconnecting the previous drawing before opening another target.'); return;
++            }
++            activeLaunch = message.launch;
++            history.replaceState(null, '', new URL(message.editorUrl).search);
++            editor = installTopomareEditor(config, activeLaunch, disconnect);
++            const pointer = config.stringToNewUTF8(activeLaunch.websocketUrl);
++            let opened;
++            try { opened = config._drawpileTopomareOpen(pointer); } finally { config._free(pointer); }
++            if (!opened) {
++              const failedLaunch = activeLaunch;
++              notifyParent('ERROR', activeLaunch, 'The previous drawing is still connected. Close the editor and resume the draft.');
++              editor.dispose(); editor = undefined; activeLaunch = undefined;
++              notifyParent('DISCONNECTED', failedLaunch);
++            }
++          }
++        });
++        notifyParent('INITIALIZED');
++      }
+     };
+ 
+     config.locateFile = locateFile;
+ 
++    // Start both downloads before awaiting either. The application binary is
++    // supplied to Emscripten so initialization does not fetch it again.
++    if (wasmSize < 1 || wasmSize > 128 * 1024 * 1024) throw new Error('Invalid application size');
++    const wasmDownload = fetch(locateFile('drawpile.wasm')).then(async response => {
++      if (!response.ok || !response.body) throw new Error('Application download failed');
++      const reader = response.body.getReader();
++      const bytes = new Uint8Array(wasmSize);
++      let offset = 0;
++      try {
++        for (;;) {
++          const next = await reader.read();
++          if (next.done) break;
++          if (offset + next.value.length > bytes.length) throw new Error('Application size changed');
++          bytes.set(next.value, offset); offset += next.value.length;
++        }
++        if (offset !== wasmSize) throw new Error('Application download is incomplete');
++        return bytes;
++      } finally { await reader.cancel().catch(() => undefined); }
++    });
++    // Keep the eager request's rejection observed while the asset stream loads.
++    wasmDownload.catch(() => undefined);
+     const response = await fetch(locateFile("assets.bundle"));
++    if (!response.ok || assetSize < 1 || assetSize > 256 * 1024 * 1024) throw new Error('Asset download failed');
+     const reader = response.body.getReader();
+     let accumulator = new Uint8Array(assetSize);
+     let done = 0;
+@@ -566,6 +676,7 @@ import {
+       } else {
+         const value = readResult.value;
+         const requiredLength = done + value.byteLength;
++        if (requiredLength > assetSize) throw new Error('Asset size changed');
+         if (requiredLength > accumulator.byteLength) {
+           let nextAccumulator = new Uint8Array(requiredLength);
+           nextAccumulator.set(accumulator, 0);
+@@ -576,6 +687,8 @@ import {
+       }
+     }
+     showProgressBar("Loading assets", assetSize, assetSize + wasmSize);
++    if (done !== assetSize) throw new Error('Asset download is incomplete');
++    config.wasmBinary = await wasmDownload;
+ 
+     const assets = parseAssets(accumulator.buffer, done);
+     config.preRun = [
+@@ -604,6 +717,8 @@ import {
+     // does to avoid some edge cases that happen at the full 4 GB.
+     config.DRAWPILE_HEAP_MAX = Math.min(4294901760, heapMax);
+     await window.qtLoad(config);
++    delete config.wasmBinary;
++    config.preRun = [];
+   }
+ 
+   async function startLoading() {
+@@ -619,6 +734,7 @@ import {
+     } catch (e) {
+       console.error(e);
+       showErrorStatus(`Failed to start Drawpile: ${e}`);
++      notifyParent('FATAL_ERROR', activeLaunch, 'Could not initialize the topo editor. Close it and try again.');
+       throw e;
+     }
+   }
+@@ -689,7 +805,10 @@ import {
+ 
+   function checkHost() {
+     try {
+-      parseTopomareLaunch(window.location);
++      if (new URLSearchParams(window.location.search).has('workflow')) {
++        if (window.parent === window) throw new Error('A workflow requires the RockDev parent');
++        parseTopomareWorkflow(window.location);
++      } else parseTopomareLaunch(window.location);
+       return true;
+     } catch {
+       const status = document.querySelector("#status");
+@@ -1037,12 +1156,9 @@ import {
+       };
+ 
+       startup.appendChild(makeLanguageSelector());
+-      startup.appendChild(makePressureTester());
+-      const button = tag("button", { class: upToDate ? "primary" : "danger" }, [
+-        upToDate ? "Start" : "Start Anyway",
+-      ]);
+-      button.addEventListener("click", doStart);
+-      startup.appendChild(button);
++      // This fixed, scoped deployment has no generic welcome step. Preloading
++      // initializes the application; opening a target still needs a new lease.
++      doStart();
+     }
+   }
+ 
+@@ -1054,5 +1170,5 @@ import {
+ 
+   if (checkSharedArrayBuffer() && checkHost()) {
+     showStartup();
+-  }
++  } else notifyParent('ERROR', undefined, 'The topo editor needs browser isolation. Refresh RockDev and try again.');
+ })();
+diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
+index cee1801..6711091 100644
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -12,6 +12,7 @@ const LAYER_ID_PATTERN = /^[1-9][0-9]{0,6}$/u;
+ const USERNAME_PATTERN = /^[a-z0-9_-]{22}$/u;
+ const NONCE_PATTERN = /^[1-9a-f][0-9a-f]{0,15}$/u;
+ const GROUP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
++export const TOPOMARE_EDITOR_BRIDGE_CONTRACT = 'topomare.rockdev.drawpile-bridge.v1';
+ 
+ function isExactObject(value, keys) {
+   return (
+@@ -69,6 +70,33 @@ export function parseTopomareLaunch(location) {
+   });
+ }
+ 
++export function parseTopomareWorkflow(location) {
++  if (!location || location.origin !== TOPOMARE_DRAWPILE_ORIGIN || location.hash !== '' || typeof location.search !== 'string')
++    throw new Error('Invalid Topomare editor workflow');
++  const entries = [...new URLSearchParams(location.search).entries()];
++  if (entries.length !== 1 || entries[0][0] !== 'workflow' || !UUID_PATTERN.test(entries[0][1]))
++    throw new Error('Invalid Topomare editor workflow');
++  return entries[0][1];
++}
++
++export function trustedTopomareWorkflowMessage(event, parentWindow, workflowId) {
++  if (!event || !parentWindow || event.source !== parentWindow || event.origin !== TOPOMARE_AUTH_ORIGIN) return undefined;
++  const value = event.data;
++  const keys = ['schemaVersion', 'contract', 'type', 'workflowId', 'launchId', 'problemId'];
++  if (!isExactObject(value, [...keys, ...(value?.type === 'OPEN' ? ['editorUrl'] : [])]) ||
++      value.schemaVersion !== 1 || value.contract !== TOPOMARE_EDITOR_BRIDGE_CONTRACT || value.workflowId !== workflowId ||
++      !UUID_PATTERN.test(value.launchId) || !UUID_PATTERN.test(value.problemId)) return undefined;
++  if (value.type === 'DISCONNECT') return Object.freeze(value);
++  if (value.type !== 'OPEN' || !isBoundedString(value.editorUrl, 1, 2000)) return undefined;
++  try {
++    const url = new URL(value.editorUrl);
++    if (url.username || url.password || !/^\/(?:drawpile\/(?:releases\/[a-f0-9]{64}\/index\.html)?)?$/u.test(url.pathname)) return undefined;
++    const launch = parseTopomareLaunch(url);
++    if (launch.launchId !== value.launchId || launch.problemId !== value.problemId) return undefined;
++    return Object.freeze({...value, launch});
++  } catch { return undefined; }
++}
++
+ export function topomareAuthPageUrl(launchId, suggestedUsername = "") {
+   if (
+     !UUID_PATTERN.test(launchId) ||
+diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
+index 2a48178..54c9e0d 100644
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -8,6 +8,9 @@ import {
+   parseTopomareLaunch,
+   topomareAuthPageUrl,
+   trustedTopomareAuthResult,
++  parseTopomareWorkflow,
++  trustedTopomareWorkflowMessage,
++  TOPOMARE_EDITOR_BRIDGE_CONTRACT,
+ } from "./topomare-policy.mjs";
+ 
+ const SESSION = "01j5a7b8c9d0e1f2g3h4jkmnpq";
+@@ -17,6 +20,27 @@ const PROBLEM = "22222222-2222-4222-8222-222222222222";
+ const CODE = "R014";
+ const LAYER = 257;
+ 
++test('retained workflow messages require the exact parent, workflow, launch and native target', () => {
++  const workflow = '33333333-3333-4333-8333-333333333333', parent = {};
++  const editorUrl = `${TOPOMARE_DRAWPILE_ORIGIN}/?session=${SESSION}&launch=${LAUNCH}&problem=${PROBLEM}&code=${CODE}&layer=${LAYER}`;
++  const data = {schemaVersion:1,contract:TOPOMARE_EDITOR_BRIDGE_CONTRACT,type:'OPEN',workflowId:workflow,launchId:LAUNCH,problemId:PROBLEM,editorUrl};
++  const event = {source:parent,origin:'https://rockdev.topomare.de',data};
++  assert.equal(parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?workflow=${workflow}`)), workflow);
++  assert.equal(trustedTopomareWorkflowMessage(event,parent,workflow)?.launch.websocketUrl,
++    `wss://rockdevdraw.topomare.de/drawpile-web/ws?session=${SESSION}`);
++  for (const invalid of [
++    {...event,source:{}}, {...event,origin:'https://rockdev.topomare.de.attacker.example'},
++    {...event,data:{...data,workflowId:LAUNCH}}, {...event,data:{...data,launchId:PROBLEM}},
++    {...event,data:{...data,problemId:LAUNCH}}, {...event,data:{...data,extra:true}},
++    {...event,data:{...data,editorUrl:editorUrl.replace('https://','https://user:pass@')}},
++    {...event,data:{...data,editorUrl:editorUrl.replace('/?','/other?')}},
++    {...event,data:{...data,editorUrl:`${editorUrl}&host=attacker.example`}},
++  ]) assert.equal(trustedTopomareWorkflowMessage(invalid,parent,workflow), undefined);
++  const {editorUrl:_url,...disconnect}=data;
++  assert.equal(trustedTopomareWorkflowMessage({...event,data:{...disconnect,type:'DISCONNECT'}},parent,workflow)?.type,'DISCONNECT');
++  assert.throws(()=>parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?workflow=${workflow}&launch=${LAUNCH}`)));
++});
++
+ test("launch accepts one native ULID and derives only the same-origin WebSocket", () => {
+   assert.deepEqual(
+     parseTopomareLaunch({

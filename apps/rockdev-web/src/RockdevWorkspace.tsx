@@ -1577,7 +1577,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setPlaceTab('media');selectMapPlace(createdInline.placeId);
               }}>{t("Open place")}</Button>}/>
-              <RockdevMediaPanel placeId={createdInline.placeId} compact
+              <RockdevMediaPanel placeId={createdInline.placeId} compact active={createOpen&&!offlinePanelOpen}
                 {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>
             </>:queuedInline?<>
               <Alert type="success" message={t("Geotagged Boulder queued for sync")} description={t("Your coordinates and notes are saved in the encrypted queue. Open Offline & Sync to review its receipt.")}/>
@@ -1868,6 +1868,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {placeTab==="media" && (selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER") ? (
               <RockdevMediaPanel
                 key={selectedPlace.placeId}
+                active={detailsOpen&&!offlinePanelOpen}
                 refreshVersion={reloadVersion}
                 placeId={selectedPlace.placeId}
                 includeArchived={includeArchived}

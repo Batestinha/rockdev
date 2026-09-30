@@ -10,3 +10,6 @@ sed -i -E \
     -e "s/(data-cachebuster=\")[^\"]*/\1$revision/" \
     -e "s/(\?cachebuster=)[^\"&]*/\1$revision/g" \
     "$index"
+# The mutable compatibility entry changes after asset versioning. Its compressed
+# response must contain those same bytes; immutable release directories are untouched.
+gzip -n -9 -c "$index" > "$index.gz"
