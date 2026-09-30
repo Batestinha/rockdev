@@ -15,13 +15,14 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
-  sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean(),
+  sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean().optional(),
   layerIds:z.array(z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u)).max(7),
   mapRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(), sourceSha256:Sha256Schema.optional(),
 }).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length &&
-  (r.schemaVersion!==7||r.layerIds.includes('lneg-geological-sheets')), "Map sources must be unique and v7 must include geology");
+  (r.schemaVersion<7||r.layerIds.includes('lneg-geological-sheets')) &&
+  (r.schemaVersion===8 ? r.includeRouting===undefined : typeof r.includeRouting==='boolean'), "Map sources must be unique and recent packs must include geology");
 export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
 
 export const NationalMapPackFilePlanSchema = z.object({
@@ -35,7 +36,7 @@ export const NationalMapPackFilePlanSchema = z.object({
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8"]),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
   geographicSearch: GeographicSearchSnapshotSchema,
   mapLayers:MapLayerCatalogSchema,scanCoverage:DiscoveryScanCoverageSchema,geology:OfflineGeologyBindingSchema.optional(),
@@ -43,11 +44,13 @@ export const NationalMapPackPlanSchema = z.object({
 }).strict().superRefine((p,ctx) => {
   if(p.schemaVersion!==p.request.schemaVersion||p.contract!==`topomare.rockdev.map-pack-plan.v${p.schemaVersion}`||
     (p.schemaVersion>=6)!==Boolean(p.geology))ctx.addIssue({code:'custom',message:'Map pack version must bind its frozen geology context'});
+  if(p.schemaVersion===8&&(p.files.some(f=>f.kind==='ROUTING')||p.catalog.trailRoutingGraph!==undefined))
+    ctx.addIssue({code:'custom',message:'Version 8 has no routing graph or files'});
   if(p.schemaVersion===5&&p.files.some(f=>f.kind==='GEOLOGY_CONTEXT'||f.kind==='GEOLOGY_ASSET'))ctx.addIssue({code:'custom',message:'Geology files require map pack v6'});
   if(p.schemaVersion===5&&p.files.length>128)ctx.addIssue({code:'custom',message:'Version 5 map packs allow at most 128 files'});
   const usage=p.files.filter(f=>f.kind==='GEOLOGY_USAGE');
-  if(p.schemaVersion===7?(usage.length!==1||usage[0]?.path!=='geology/usage.pmtiles'||usage[0]?.sourceSha256!==p.geology?.contextSha256):usage.length!==0)
-    ctx.addIssue({code:'custom',message:'Version 7 requires one frozen geological map usage archive'});
+  if(p.schemaVersion>=7?(usage.length!==1||usage[0]?.path!=='geology/usage.pmtiles'||usage[0]?.sourceSha256!==p.geology?.contextSha256):usage.length!==0)
+    ctx.addIssue({code:'custom',message:'Recent packs require one frozen geological map usage archive'});
   if(p.geology){
     const contexts=p.files.filter(f=>f.kind==='GEOLOGY_CONTEXT'),assets=p.files.filter(f=>f.kind==='GEOLOGY_ASSET');
     if(contexts.length!==1||contexts[0]?.sourceSha256!==p.geology.contextSha256||contexts[0]?.sourceByteSize!==p.geology.contextBytes||assets.length!==p.geology.assets.length||
@@ -75,7 +78,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8"]),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -96,7 +99,8 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8)]), packId: UuidSchema, requestId: UuidSchema,
+  replannedFromPackId: UuidSchema.optional(),
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
   completedFiles: z.number().int().min(0).max(384), totalFiles: z.number().int().min(2).max(384),
@@ -153,7 +157,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       files.push({ ...common, kind: "PMTILES", sourceSha256: source.archiveSha256, sourceByteSize: source.archiveByteSize });
     }
   }
-  if (request.includeRouting) {
+  if (request.schemaVersion<8 && request.includeRouting) {
     const graph = catalog.trailRoutingGraph;
     if (!graph) throw new Error("Trail routing data is unavailable");
     const shards = graph.contract === "topomare.rockdev.trail-routing-graph.v2"
@@ -171,7 +175,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
   for(const id of request.layerIds){
     const layer=mapLayers.layers.find(l=>l.id===id);
     if((layer?.kind==='GEOLOGY'&&(request.schemaVersion<6||layer.revision!==geology?.revision))||!layer||layer.availability!=='READY'||
-      (layer.delivery!=='IMMUTABLE'&&!(request.schemaVersion===7&&layer.kind==='GEOLOGY'))||!layer.offlineAllowed)
+      (layer.delivery!=='IMMUTABLE'&&!(request.schemaVersion>=7&&layer.kind==='GEOLOGY'))||!layer.offlineAllowed)
       throw Error('Selected raster is not available as a frozen offline layer');
     if(layer.sourcesTruncated)throw Error('Choose a smaller area to freeze complete raster provenance');
     const minimumZoom=layer.minimumZoom,maximumZoom=Math.min(request.maximumZoom,layer.maximumZoom);
@@ -180,7 +184,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       sourceVersion:layer.revision,kind:values?'DERIVED_VALUES':'DERIVED_RASTER',path:`layers/${files.filter(f=>f.layerId).length}.pmtiles`,
       sourceSha256:coverageDigest(layer),sourceByteSize:null,minimumZoom,maximumZoom,plannedTiles:nationalPackTiles(b,minimumZoom,maximumZoom).length});
   }
-  if(request.schemaVersion===7&&geology){
+  if(request.schemaVersion>=7&&geology){
     const layer=mapLayers.layers.find(l=>l.id==='lneg-geological-sheets')!;
     const minimumZoom=layer.minimumZoom,maximumZoom=Math.min(request.maximumZoom,layer.maximumZoom);
     files.push({sourceId:'geology-usage',sourceVersion:geology.revision,layerId:layer.id,kind:'GEOLOGY_USAGE',path:'geology/usage.pmtiles',

@@ -116,6 +116,18 @@ describe("selected national portable maps",()=>{
       }
       const bundle=join(root,'v7');await buildPortableV5(plan,paths,bundle,16*1024**2);
       expect((await verifyPortableV5(bundle)).manifest).toMatchObject({schemaVersion:7,plan:{geology:{revision:'7'}}});
+      const graphFree={...catalog,catalogVersion:'national-no-routing-test'};
+      delete graphFree.trailRoutingGraph;
+      const {includeRouting,...withoutRouting}=input;
+      void includeRouting;
+      const v8=planNationalMapPack(graphFree,{...withoutRouting,schemaVersion:8,catalogVersion:graphFree.catalogVersion},
+        randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,plan.geology);
+      expect(v8.files.every(file=>file.kind!=='ROUTING')).toBe(true);
+      expect(v8.files.map(file=>file.path)).toEqual(plan.files.map(file=>file.path));
+      const current=join(root,'v8');await buildPortableV5(v8,paths,current,16*1024**2);
+      expect((await verifyPortableV5(current)).manifest.schemaVersion).toBe(8);
+      expect(()=>planNationalMapPack(graphFree,{...input,schemaVersion:8,catalogVersion:graphFree.catalogVersion},
+        randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,plan.geology)).toThrow();
     }finally{await rm(root,{recursive:true,force:true});}
   });
 

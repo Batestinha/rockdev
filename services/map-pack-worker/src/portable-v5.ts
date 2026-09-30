@@ -77,7 +77,7 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
           if(entry.size>32*1024**2)throw Error('Offline geology exceeds its size bound');
           const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
           const packet=OfflineGeologyPacketSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
-          if(packet.schemaVersion!==(manifest!.schemaVersion===7?2:1))throw Error('Offline geology packet version differs from the bundle');
+          if(packet.schemaVersion!==(manifest!.schemaVersion>=7?2:1))throw Error('Offline geology packet version differs from the bundle');
           assertOfflineGeologyAssets(packet,manifest!.plan.geology!);
           if(canonicalJson(packet)!==bytes.toString('utf8')||mapDigest(packet)!==manifest!.plan.geology?.contextSha256||
             canonicalJson(packet.bounds)!==canonicalJson(manifest!.plan.request.bounds)||packet.revision!==manifest!.plan.geology?.revision||

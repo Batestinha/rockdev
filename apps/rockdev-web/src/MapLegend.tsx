@@ -53,16 +53,16 @@ function toggleValue<T extends string>(values:readonly T[],value:T,checked:boole
   return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);
 }
 
-export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,navigation=false,selection=false,controls}:{
+export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls}:{
   trails?:boolean;pois?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker["candidateKind"];places?:boolean;
-  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;navigation?:boolean;selection?:boolean;controls?:MapLegendControls;
+  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;
 }) {
   const {t,dateLocale}=useLanguage();
   const selectedKinds=controls?.vectorKinds??mapVectorKinds.filter(kind=>
     places||(candidates&&(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="CLIFF_TO_APRON")&&(!candidateKind||candidateKind===kind)));
   const selectedStages=controls?.vectorStages??mapVectorStages;
   const hasRockLayers=places||candidates||!!controls;
-  const hasAnyLayer=trails||pois||scanCoverage||candidates||places||rasters.length>0||draftMarker||navigation||selection;
+  const hasAnyLayer=trails||pois||scanCoverage||candidates||places||rasters.length>0||draftMarker||selection;
   const details=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(controls&&details.current&&details.current.open!==controls.open)details.current.open=controls.open;},[controls?.open]);
   return <details ref={details} className="rockdev-map-legend" aria-label={t("Map legend and controls")}
@@ -157,10 +157,9 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </>:null}
       </section>:null}
 
-      {controls?<details className="legend-control-group" open={draftMarker||navigation||undefined}><summary>{t("Map tools")}{draftMarker||navigation?` · ${t("active")}`:""}</summary>{controls.tools}</details>:null}
+      {controls?<details className="legend-control-group" open={draftMarker||undefined}><summary>{t("Map tools")}{draftMarker?` · ${t("active")}`:""}</summary>{controls.tools}</details>:null}
       {selection?<div className="legend-row"><span className="legend-outline" style={{borderColor:"#facc15"}}/>{t("Selected priority cells")}</div>:null}
       {draftMarker?<div className="legend-row"><span className="legend-symbol" style={{background:"#f97316"}}>⌖</span>{t("Draft marker")}</div>:null}
-      {navigation?<div className="legend-row"><span className="legend-line" style={{borderColor:"#0f766e"}}/>{t("Navigation route")}</div>:null}
       {!controls&&!hasAnyLayer?<p>{t("No map layers are displayed.")}</p>:null}
     </div>
   </details>;

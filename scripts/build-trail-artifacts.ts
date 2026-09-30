@@ -337,9 +337,9 @@ export async function buildTrailArtifacts(input: {
   landAreaPath: string;
   outputTrailsPath: string;
   outputJunctionsPath: string;
-  outputGraphPath: string;
+  outputGraphPath?: string;
   outputAccessWaysPath?: string;
-  graphVersion: string;
+  graphVersion?: string;
   sourceSnapshot: string;
 }): Promise<{ features: number; nodes: number; edges: number; lengthMetres: number;
   accessWays: number; accessHighwayClasses: string[] }> {
@@ -350,8 +350,8 @@ export async function buildTrailArtifacts(input: {
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   const junctions = await open(input.outputJunctionsPath,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  const graphOutput = await open(input.outputGraphPath,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const graphOutput = input.outputGraphPath ? await open(input.outputGraphPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600) : undefined;
   const accessWays = input.outputAccessWaysPath
     ? await open(input.outputAccessWaysPath,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
@@ -457,6 +457,7 @@ export async function buildTrailArtifacts(input: {
         geometry: { type: "Point", coordinates: [node.longitude, node.latitude] },
       })}\n`);
     }
+    if (graphOutput) {
     const graph = RockdevTrailRoutingGraphDocumentV1Schema.parse({
       contract: "topomare.rockdev.trail-routing-graph.v1",
       graphVersion: input.graphVersion,
@@ -467,7 +468,8 @@ export async function buildTrailArtifacts(input: {
     const encoded = encodeRockdevTrailRoutingGraph(graph);
     if (encoded.byteLength > 67_108_864) throw new Error("routing graph exceeds 64 MiB");
     await graphOutput.writeFile(encoded);
-    await Promise.all([trails.sync(), junctions.sync(), graphOutput.sync(), accessWays?.sync()]);
+    }
+    await Promise.all([trails.sync(), junctions.sync(), graphOutput?.sync(), accessWays?.sync()]);
     return {
       features, nodes: nodes.length, edges: edges.length, lengthMetres,
       accessWays: accessWayCount,
@@ -475,7 +477,7 @@ export async function buildTrailArtifacts(input: {
     };
   } finally {
     await Promise.all([
-      source.close(), trails.close(), junctions.close(), graphOutput.close(), accessWays?.close(),
+      source.close(), trails.close(), junctions.close(), graphOutput?.close(), accessWays?.close(),
     ]);
   }
 }

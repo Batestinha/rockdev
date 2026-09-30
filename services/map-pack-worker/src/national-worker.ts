@@ -1,18 +1,18 @@
 import sharp from "sharp";
 import { constants } from "node:fs";
-import { copyFile, lstat, open, readFile, readdir, rename, statfs, unlink, writeFile } from "node:fs/promises";
+import { copyFile, link, lstat, open, readFile, readdir, rename, statfs, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
-import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, RockdevMapCatalogV4Schema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[567]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[5678]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6|7=7;
+  private version:5|6|7|8=8;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -67,9 +67,62 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`)||name.startsWith(`v6-${id}-`)||name.startsWith(`v7-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`)||name.startsWith(`v6-${id}-`)||name.startsWith(`v7-${id}-`)||name.startsWith(`v8-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+  }
+  private async replanV7(client:PoolClient):Promise<boolean> {
+    const candidate=(await client.query<{id:string;actor_user_id:string;plan:unknown;plan_sha256:string}>(`
+      SELECT r.id,r.actor_user_id,r.plan,r.plan_sha256 FROM rockdev.national_map_pack_requests r
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
+      LEFT JOIN rockdev.national_map_pack_replans x ON x.old_pack_id=r.id
+      LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
+      WHERE r.plan->>'schemaVersion'='7' AND w.state IN ('QUEUED','BUILDING')
+        AND x.old_pack_id IS NULL AND p.pack_id IS NULL
+      ORDER BY r.requested_at,r.id LIMIT 1`)).rows[0];
+    if(!candidate)return false;
+    const catalog=RockdevMapCatalogV4Schema.parse(JSON.parse(await readFile(join(this.config.archiveRoot,'catalog.json'),'utf8')));
+    // The old work stays frozen until the published graph-free catalog exists.
+    if(catalog.trailRoutingGraph)return false;
+    const old=NationalMapPackPlanSchema.parse(candidate.plan);
+    if(old.schemaVersion!==7||mapDigest(old)!==candidate.plan_sha256)throw Error('Prior map plan integrity differs');
+    const id=randomUUID(),requestId=randomUUID();
+    const {includeRouting:retired,...selection}=old.request;
+    void retired;
+    const request={...selection,schemaVersion:8 as const,requestId,catalogVersion:catalog.catalogVersion};
+    const next=planNationalMapPack(catalog,request,id,old.createdAt,old.geographicSearch,old.mapLayers,old.scanCoverage,old.geology);
+    await client.query('BEGIN');
+    try{
+      await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,requestId,candidate.actor_user_id,mapDigest(request),JSON.stringify(next),mapDigest(next)]);
+      await client.query('INSERT INTO rockdev.national_map_pack_work(pack_id) VALUES($1)',[id]);
+      await client.query(`INSERT INTO rockdev.national_map_pack_replans(old_pack_id,new_pack_id,old_plan_sha256,new_plan_sha256)
+        VALUES($1,$2,$3,$4)`,[candidate.id,id,candidate.plan_sha256,mapDigest(next)]);
+      await client.query("UPDATE rockdev.national_map_pack_work SET state='FAILED',failure_code='replanned_v8' WHERE pack_id=$1",[candidate.id]);
+      await this.event(client,candidate.id,'REPLANNED',{newPackId:id,newPlanSha256:mapDigest(next),retainedOldPlanSha256:candidate.plan_sha256});
+      await this.event(client,id,'QUEUED',{replannedFromPackId:candidate.id});
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK');throw error;}
+    return true;
+  }
+  private async reuseVerifiedV7File(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean> {
+    const source=(await client.query<{old_pack_id:string;plan:unknown}>(`
+      SELECT x.old_pack_id,r.plan FROM rockdev.national_map_pack_replans x
+      JOIN rockdev.national_map_pack_requests r ON r.id=x.old_pack_id WHERE x.new_pack_id=$1`,[plan.packId])).rows[0];
+    if(!source)return false;
+    const old=NationalMapPackPlanSchema.parse(source.plan),binding=plan.files[index]!;
+    const oldIndex=old.files.findIndex(file=>file.kind!=='ROUTING'&&canonicalJson(file)===canonicalJson(binding));
+    if(oldIndex<0)return false;
+    const receipt=(await client.query<{sha256:string;byte_size:string}>(`
+      SELECT sha256,byte_size FROM rockdev.national_map_pack_file_receipts WHERE pack_id=$1 AND ordinal=$2`,[source.old_pack_id,oldIndex])).rows[0];
+    if(!receipt)return false;
+    const retained=join(this.config.dataRoot,`v7-${source.old_pack_id}-${oldIndex}.part`);
+    if(!await exists(retained))return false;
+    const actual=await digestNationalPackFile(retained);
+    if(actual.sha256!==receipt.sha256||actual.byteSize!==Number(receipt.byte_size))throw Error('Verified v7 map file changed before v8 reuse');
+    await link(retained,output);
+    return true;
   }
   async step(client:PoolClient):Promise<boolean> {
+    if(await this.replanV7(client))return true;
     const expiry=await client.query<{pack_id:string;file_name:string;state:string}>(`SELECT p.pack_id,p.file_name,w.state FROM rockdev.national_map_pack_publications p
       JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id WHERE w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp()
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=p.pack_id AND e.event='EXPIRED')
@@ -85,7 +138,7 @@ export class NationalMapPackWorker {
       JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id
       JOIN rockdev.national_map_pack_requests r ON r.id=p.pack_id
       WHERE w.state='READY' AND p.expires_at>clock_timestamp()
-        AND r.plan->>'schemaVersion' IN ('5','6','7')
+        AND r.plan->>'schemaVersion' IN ('5','6','7','8')
         AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e
           WHERE e.pack_id=p.pack_id AND e.event='DELIVERY_READY')
       ORDER BY p.recorded_at,p.pack_id LIMIT 1`);
@@ -97,7 +150,9 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE r.plan->>'schemaVersion' IN ('5','6','7') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
+      WHERE (r.plan->>'schemaVersion'='8' OR EXISTS(
+        SELECT 1 FROM rockdev.national_map_pack_publications p WHERE p.pack_id=r.id))
+        AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
     let plan:NationalMapPackPlan;
     try {
@@ -112,6 +167,9 @@ export class NationalMapPackWorker {
         await prepareVerifiedMapPackDelivery(await exists(final)?final:staged,{sha256:p.sha256,byteSize:Number(p.byte_size)});
         if(!await exists(final))await rename(staged,final);
         await this.cleanup(client,row.id);
+        const predecessor=(await client.query<{old_pack_id:string}>(
+          'SELECT old_pack_id FROM rockdev.national_map_pack_replans WHERE new_pack_id=$1',[row.id])).rows[0];
+        if(predecessor)await this.cleanup(client,predecessor.old_pack_id);
         await this.event(client,row.id,"DELIVERY_READY",{sha256:p.sha256,byteSize:Number(p.byte_size),mode:"0640"});
         await client.query("UPDATE rockdev.national_map_pack_work SET state='READY' WHERE pack_id=$1",[row.id]);
         await this.event(client,row.id,"READY");return true;
@@ -123,7 +181,7 @@ export class NationalMapPackWorker {
       if(index>=0) {
         const output=this.path(row.id,index);
         if(await exists(output))await this.remove(client,row.id,output);
-        if(!await this.buildFile(client,plan,index,output))return true;
+        if(!await this.reuseVerifiedV7File(client,plan,index,output) && !await this.buildFile(client,plan,index,output))return true;
         const digest=await digestNationalPackFile(output);
         await client.query("INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,$2,$3,$4)",[row.id,index,digest.sha256,digest.byteSize]);
         await client.query("UPDATE rockdev.national_map_pack_work SET completed_files=completed_files+1 WHERE pack_id=$1",[row.id]);
@@ -269,9 +327,8 @@ export class NationalMapPackWorker {
       await run(this.config.pmtilesExecutable,["verify",output],root);
       await this.remove(client,plan.packId,tilesPath);await this.remove(client,plan.packId,planPath);return true;
     }
-    const graph=plan.catalog.trailRoutingGraph;
-    const source=file.kind==="ROUTING"?(graph?.contract==="topomare.rockdev.trail-routing-graph.v2"?graph.shards.find(s=>s.shardId===file.sourceId):graph)
-      :plan.catalog.sources.find(s=>s.sourceId===file.sourceId);
+    if(file.kind==="ROUTING")throw new Error("Routing files are retired from new map downloads");
+    const source=plan.catalog.sources.find(s=>s.sourceId===file.sourceId);
     if(!source||!("archiveUrl" in source))throw new Error("Source archive binding is absent");
     const name=basename(new URL(source.archiveUrl).pathname);
     if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(pmtiles|pbf)$/u.test(name))throw new Error("Invalid source archive path");
@@ -279,8 +336,7 @@ export class NationalMapPackWorker {
     const input=join(mapRoot,name),digest=await digestNationalPackFile(input,undefined,2*1024**2);
     if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw new Error("Source archive digest differs from frozen plan");
     await admit(root,Math.min(8*GIB,digest.byteSize));
-    if(file.kind==="ROUTING")await copyFile(input,output,constants.COPYFILE_EXCL);
-    else {
+    {
       await run(this.config.pmtilesExecutable,["extract",input,output,`--bbox=${b.west},${b.south},${b.east},${b.north}`,
         `--minzoom=${file.minimumZoom}`,`--maxzoom=${file.maximumZoom}`,"--overfetch=0"],root,output);
       await run(this.config.pmtilesExecutable,["verify",output],root);

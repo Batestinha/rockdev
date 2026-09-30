@@ -6,7 +6,7 @@ import {
   type NationalMapPackManifest,
   type RockdevMapCatalogV4,
 } from "@topomare/rockdev-contracts";
-import { clearPortableImagery, mountPortableImagery, replacePortableRouting, replacePortableMapSources } from "./portable-map-registry.js";
+import { clearPortableImagery, mountPortableImagery, replacePortableMapSources } from "./portable-map-registry.js";
 import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
 import { storeGeographicSearchRegion } from "./geographic-search-offline.js";
 
@@ -264,7 +264,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5|6|7; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6|7|8; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
 }
 export async function verifyAndMountNationalMapPack(
@@ -292,14 +292,23 @@ export async function verifyAndMountNationalMapPack(
       const {manifestSha256,...unsigned}=manifest;
       if(text!==canonicalJson(manifest)||await digest(unsigned)!==manifestSha256||await digest(manifest.plan)!==manifest.planSha256)
         throw new Error("Map bundle manifest digest differs");
-      if(canonicalJson(manifest.plan.catalog)!==canonicalJson(catalog))
+      // Legacy bundles carry their frozen catalog. The graph-free revision may
+      // change its timestamp and identity, but must retain the same map sources,
+      // coverage and territory before an older bundle can mount them.
+      if(manifest.schemaVersion===8 && canonicalJson(manifest.plan.catalog)!==canonicalJson(catalog))
         throw new Error("Use the saved map catalog that belongs to this bundle before mounting it");
+      if(manifest.schemaVersion<8){
+        const stable=(value:RockdevMapCatalogV4)=>({schemaVersion:value.schemaVersion,contract:value.contract,
+          territory:value.territory,use:value.use,coverage:value.coverage,sources:value.sources});
+        if(canonicalJson(stable(manifest.plan.catalog))!==canonicalJson(stable(catalog)))
+          throw new Error('The saved map sources differ from the approved catalog');
+      }
       const b=manifest.plan.request.bounds;
-      const coverage=catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" &&
+      const coverage=manifest.plan.catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" &&
         polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
       const hashes=new Map<string,string>();
       for(const value of [coverage,...manifest.plan.mapLayers.layers])hashes.set(canonicalJson(value),await digest(value));
-      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound raster source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology);
+      const expected=createNationalMapPackPlan(manifest.plan.catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound raster source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology);
       if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map catalog and selection");
     } else {
       const binding=manifest!.files[index]!;
@@ -312,7 +321,7 @@ export async function verifyAndMountNationalMapPack(
         if(entry.byteSize>32*1024**2)throw Error('Offline geology exceeds its size bound');
         const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
         geology=OfflineGeologyPacketSchema.parse(JSON.parse(text));
-        if(geology.schemaVersion!==(manifest!.schemaVersion===7?2:1))throw Error('Offline geology packet version differs from the bundle');
+        if(geology.schemaVersion!==(manifest!.schemaVersion>=7?2:1))throw Error('Offline geology packet version differs from the bundle');
         assertOfflineGeologyAssets(geology,manifest!.plan.geology!);
         if(text!==canonicalJson(geology)||binding.sha256!==manifest!.plan.geology?.contextSha256||
           canonicalJson(geology.bounds)!==canonicalJson(manifest!.plan.request.bounds)||geology.revision!==manifest!.plan.geology?.revision||
@@ -340,17 +349,9 @@ export async function verifyAndMountNationalMapPack(
   if(!manifest||offset+1024!==file.size||new Uint8Array(await file.slice(offset).arrayBuffer()).some(b=>b!==0))
     throw new Error("Offline bundle has trailing or missing bytes");
   // Validate all bytes before publishing any source into the map protocol.
-  const graph=catalog.trailRoutingGraph;
-  const routingBindings=graph?.contract==="topomare.rockdev.trail-routing-graph.v2"?graph.shards:graph?[{...graph,shardId:"arrabida-trail-routing"}]:[];
-  const routing=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind!=="ROUTING")return [];
-    const source=routingBindings.find(s=>s.shardId===binding.sourceId);
-    if(!source||source.archiveSha256!==binding.sourceSha256||source.archiveByteSize!==binding.sourceByteSize)throw new Error("Offline routing source differs from the catalog");
-    return [{source,entry:entries[index]!}];
-  });
   const mapBindings=manifest.files.flatMap((binding,index)=>{
     if(binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES")return [];
-    const source=catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
+    const source=manifest.plan.catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the catalog");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
       :"archiveUrl" in source?source.archiveUrl:undefined;
@@ -367,13 +368,10 @@ export async function verifyAndMountNationalMapPack(
     const entry=entries[index]!,url=`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`;
     return [new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))];
   })[0];
-  if(manifest.schemaVersion===7&&!usageBinding)throw Error('Version 7 bundle lacks frozen map usage');
+  if(manifest.schemaVersion>=7&&!usageBinding)throw Error('Version 7 bundle lacks frozen map usage');
   if(manifest.schemaVersion>=6&&!geology)throw Error('Map bundle lacks frozen geology');
   if(!geographic)throw new Error("This map bundle lacks its frozen place search data");
   await storeGeographicSearchRegion(geographic);
-  await replacePortableRouting(outerSha256,routing.map(({source,entry})=>({
-    url:source.archiveUrl,body:file.slice(entry.offset,entry.offset+entry.size),
-  })));
   // All validation and fallible storage work is complete. Publish synchronously.
   for(const key of nationalArchiveKeys) {
     const url=key.slice(key.indexOf("\u0000")+1);

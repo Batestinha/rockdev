@@ -181,7 +181,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
-  if (manifest?.schemaVersion !== 4) fail("new geospatial releases require deployment schema 4");
+  if (![4,5].includes(manifest?.schemaVersion)) fail("new geospatial releases require deployment schema 4 or 5");
   validateGeospatialDeploymentManifest(manifest);
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()

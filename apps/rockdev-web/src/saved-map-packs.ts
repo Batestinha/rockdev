@@ -78,7 +78,6 @@ export async function removeInstalledMapPack(packId: string, actorId: string): P
 export async function openInstalledMapPack(packId: string, actorId: string, catalog: RockdevMapCatalogV4): Promise<MountedNationalMapPack> {
   const pack = (await installedMapPacks(actorId)).find(item => item.packId === packId);
   if (!pack) throw new Error("This area is not installed");
-  if (pack.catalogVersion !== catalog.catalogVersion) throw new Error("Use the map catalog saved with this area");
   const file = await (await (await directory()).getFileHandle(partName(actorId,packId))).getFile();
   if (file.size !== pack.byteSize) throw new Error("The saved area is incomplete");
   const mounted = await verifyAndMountNationalMapPack(new File([file], pack.fileName), catalog);
@@ -117,7 +116,8 @@ export async function downloadAndInstallMapPack(input: NationalMapPackStatus, ac
   onProgress?: (done: number, total: number) => void): Promise<MountedNationalMapPack> {
   const status = NationalMapPackStatusSchema.parse(input);
   if (status.state !== "READY" || !status.fileName || !status.sha256 ||
-      status.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the ready area before saving it");
+      (status.schemaVersion===8 && status.catalogVersion !== catalog.catalogVersion))
+    throw new Error("Refresh the ready area before saving it");
   const root = await directory();
   const handle = await root.getFileHandle(partName(actorId,status.packId), { create: true });
   let offset = (await handle.getFile()).size;
@@ -152,7 +152,6 @@ export async function downloadAndInstallMapPack(input: NationalMapPackStatus, ac
 export async function reopenInstalledMapPacks(actorId: string, catalog: RockdevMapCatalogV4,
   onMounted: (pack: MountedNationalMapPack) => void): Promise<number> {
   for (const pack of await installedMapPacks(actorId)) {
-    if (pack.catalogVersion !== catalog.catalogVersion) continue;
     try {
       onMounted(await openInstalledMapPack(pack.packId,actorId,catalog));
       return 1;

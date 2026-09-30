@@ -32,7 +32,6 @@ function Harness() {
       <DetectorReviewPanel online={online} status={status} candidate={candidate} embedded
         canReview canTransition canAddPhoto
         onInspect={coordinate => { fixture.located = coordinate; }}
-        onNavigate={coordinate => { fixture.navigated = coordinate; }}
         onPlaceSaved={() => { setRevision(value => value + 1); }}/>
       <h2>Learning history</h2>
       <DiscoveryLearningHistoryPanel revision={revision}/>
