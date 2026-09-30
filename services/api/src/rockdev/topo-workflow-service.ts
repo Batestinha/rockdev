@@ -10,6 +10,8 @@ import {
   RockdevEditorLeaseStatusSchema,
   RockdevEditorPresentationSchema,
   RockdevPlaceMediaResponseV4Schema,
+  RockdevPlaceMediaResponseV5Schema,type RockdevPlaceMediaResponseV5,
+  rockdevProblemDrawingStatus,rockdevProblemComplete,RockdevProblemCreateRequestV3Schema,
   RockdevTopoStartResponseV2Schema,
   RockdevPreviewAuthorizationResponseSchema,
   RockdevProblemCreateRequestV2Schema,
@@ -134,11 +136,14 @@ export class RockdevTopoWorkflowService {
     }
   }
 
+  async listPlaceMedia(actorUserId:string,placeId:string,query:RockdevPlaceMediaQueryV4,version?:4):Promise<RockdevPlaceMediaResponseV4>;
+  async listPlaceMedia(actorUserId:string,placeId:string,query:RockdevPlaceMediaQueryV4,version:5):Promise<RockdevPlaceMediaResponseV5>;
   async listPlaceMedia(
     actorUserIdInput: string,
     placeIdInput: string,
     query: RockdevPlaceMediaQueryV4,
-  ): Promise<RockdevPlaceMediaResponseV4> {
+    version:4|5=4,
+  ): Promise<RockdevPlaceMediaResponseV4|RockdevPlaceMediaResponseV5> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const placeId = UuidSchema.parse(placeIdInput);
     const legacy = await this.photos.listPlaceMedia(actorUserId, placeId, {
@@ -194,9 +199,9 @@ export class RockdevTopoWorkflowService {
       : row?.catalog_state === "DISCONNECTED" ? "DISCONNECTED" as const
         : row?.catalog_state === "ACTIVE" ? "LINKED" as const : "NOT_LINKED" as const;
 
-    return RockdevPlaceMediaResponseV4Schema.parse({
-      schemaVersion: 4,
-      contract: "topomare.rockdev.place-media.v4",
+    const body={
+      schemaVersion: version,
+      contract: `topomare.rockdev.place-media.v${version}`,
       placeId,
       scopeKind: legacy.scopeKind,
       acceptsNewBoulderMedia: legacy.acceptsNewBoulderMedia,
@@ -218,6 +223,10 @@ export class RockdevTopoWorkflowService {
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
             const linePixels = revision ? verifiedLinePixels(revision.verification_result) : undefined;
             const anyHumanEditor = drawing?.lines.some((line) => lineById.get(line.id)?.active_lease_name) ?? false;
+            const statusFor=(lineId:string)=>rockdevProblemDrawingStatus({pending:Boolean(presentation?.revision_pending||anyHumanEditor||lineById.get(lineId)?.launch_pending),
+              ...(revision?{revision:{revisionId:revision.id,revisionNumber:safeInteger(revision.revision_number,'drawing revision'),
+                renderedPngSha256:revision.rendered_png_sha256,verifiedAt:revision.verified_at.toISOString()}}:{}),
+              ...(linePixels&&Object.hasOwn(linePixels,lineId)?{visiblePixels:linePixels[lineId]!}:{})});
             const commonCapabilities = {
               canAddProblem: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" && !anyHumanEditor,
               canEditProblem: legacy.capabilities.canDrawTopo,
@@ -261,8 +270,12 @@ export class RockdevTopoWorkflowService {
                     createdAt: revision.created_at.toISOString(),
                   } } : {}),
                   archivedProblemCount: drawing.lines.filter((line) => lineById.get(line.id)?.archived_at).length,
+                  ...(version===5?{
+                    completedProblemCount:drawing.lines.filter(l=>l.state==='ACTIVE'&&!lineById.get(l.id)?.archived_at&&rockdevProblemComplete(l.description??'',statusFor(l.id))).length,
+                    draftProblemCount:drawing.lines.filter(l=>l.state==='ACTIVE'&&!lineById.get(l.id)?.archived_at&&!rockdevProblemComplete(l.description??'',statusFor(l.id))).length,
+                  }:{}),
                   catalogState: catalogState(presentation),
-                  problems: drawing.lines.filter((line) => line.state === "ACTIVE" && (query.includeArchived || !lineById.get(line.id)?.archived_at))
+                  problems: drawing.lines.filter((line) => line.state === "ACTIVE" && (version===5||Boolean(line.description?.trim())) && (query.includeArchived || !lineById.get(line.id)?.archived_at))
                     .map((line) => {
                       const state = lineById.get(line.id);
                       return {
@@ -273,7 +286,8 @@ export class RockdevTopoWorkflowService {
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),
                         description: line.description ?? "",
-                        ...(linePixels && Object.hasOwn(linePixels, line.id)
+                        ...(version===5?{drawingStatus:statusFor(line.id),complete:rockdevProblemComplete(line.description??'',statusFor(line.id))}:
+                          linePixels && Object.hasOwn(linePixels, line.id)
                           ? { lineDrawn: linePixels[line.id]! > 0 } : {}),
                         characteristics: line.characteristics,
                         metadataRevision: line.metadataRevision,
@@ -303,7 +317,8 @@ export class RockdevTopoWorkflowService {
         canDrawTopo: legacy.capabilities.canDrawTopo,
         canCurateCatalog: legacy.capabilities.isAdmin,
       },
-    });
+    };
+    return version===5?RockdevPlaceMediaResponseV5Schema.parse(body):RockdevPlaceMediaResponseV4Schema.parse(body);
   }
 
   async startTopo(actorUserIdInput: string, photoIdInput: string) {
@@ -318,9 +333,9 @@ export class RockdevTopoWorkflowService {
     }));
   }
 
-  async createProblem(actorUserId: string, drawingDocumentId: string, input: RockdevProblemCreateRequestV2) {
-    const request = RockdevProblemCreateRequestV2Schema.parse(input);
-    const result = await this.photos.createLine(actorUserId, drawingDocumentId, request);
+  async createProblem(actorUserId: string, drawingDocumentId: string, input: RockdevProblemCreateRequestV2,draft=false) {
+    const request = (draft?RockdevProblemCreateRequestV3Schema:RockdevProblemCreateRequestV2Schema).parse(input);
+    const result = await this.photos.createLine(actorUserId, drawingDocumentId, request,{draft});
     const metadata = (await this.pool.query<{ problem_name: string | null; metadata_revision: string }>(
       "SELECT problem_name,metadata_revision FROM rockdev.topo_lines WHERE id=$1",
       [result.lineId],
@@ -335,10 +350,10 @@ export class RockdevTopoWorkflowService {
     });
   }
 
-  async createProblemOnPhoto(actorUserId: string, photoId: string, input: RockdevProblemCreateRequestV2) {
-    const request = RockdevProblemCreateRequestV2Schema.parse(input);
+  async createProblemOnPhoto(actorUserId: string, photoId: string, input: RockdevProblemCreateRequestV2,draft=false) {
+    const request = (draft?RockdevProblemCreateRequestV3Schema:RockdevProblemCreateRequestV2Schema).parse(input);
     const drawing = await this.startTopo(actorUserId, photoId);
-    return this.createProblem(actorUserId, drawing.drawingDocumentId, request);
+    return this.createProblem(actorUserId, drawing.drawingDocumentId, request,draft);
   }
 
   async updateProblem(actorUserId: string, problemId: string, input: RockdevProblemUpdateRequestV2) {

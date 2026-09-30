@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import {canonicalJson,type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9,
-  RockdevProblemCreateRequestV2Schema,DrawingRevisionActiveLineSchema} from "@topomare/rockdev-contracts";
+  RockdevProblemCreateRequestV2Schema,RockdevProblemCreateRequestV3Schema,DrawingRevisionActiveLineSchema} from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
 import {RockdevPhotoPolicyError} from "./photo-service.js";
 import {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
@@ -86,6 +86,7 @@ export class RockdevOfflineMarkupSyncV9{
     const binding=await this.binding(client,actor,operation);
     if(!binding)throw new Error("Markup operation identity could not be retained");
     const originalBatchId=binding.batch_id;
+    const allowDraft=(await client.query<{schema_version:number}>('SELECT schema_version FROM rockdev.offline_sync_batches_v9 WHERE batch_id=$1',[originalBatchId])).rows[0]?.schema_version===10;
     const photoId=await this.photo(client,actor,operation);
     if(!photoId)return pending("source_photo_pending");
     const image=(await client.query<{sha256:string;width:number;height:number}>(`
@@ -117,8 +118,8 @@ export class RockdevOfflineMarkupSyncV9{
       if(canonicalJson({...operation.problem,characteristics:[...operation.problem.characteristics].sort((a,b)=>a.key.localeCompare(b.key))})!==canonicalJson(expected))
         return {operationId:operation.operationId,status:"STALE",reason:"carried_problem_metadata_changed",currentValue:expected,draftValue:operation.problem};
       problem={problemId:line.id};
-    }else problem=await this.topos.createProblemOnPhoto(actor,photoId,RockdevProblemCreateRequestV2Schema.parse({
-      ...operation.problem,mutationId:operation.operationId,observedAt:operation.observedAt}));
+    }else problem=await this.topos.createProblemOnPhoto(actor,photoId,(allowDraft?RockdevProblemCreateRequestV3Schema:RockdevProblemCreateRequestV2Schema).parse({
+      ...operation.problem,mutationId:operation.operationId,observedAt:operation.observedAt}),allowDraft);
     const drawing=(await client.query<{id:string;state:string;drawpile_session_ulid:string|null;background_pixel_sha256:string;
       line_state:string;line_archived:boolean;export_freeze_state:string;drawpile_layer_id:string|null;revision_id:string|null;cut_session_ulid:string|null;
       cut_reset_start_id:string|null;cut_history_position:string|null}>(`

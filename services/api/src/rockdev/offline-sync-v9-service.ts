@@ -73,7 +73,7 @@ export class RockdevOfflineSyncV9Service{
     const committed=await this.committed(actorUserId,batchId);
     if(committed)return committed;
     const row=(await this.pool.query<{actor_user_id:string;payload:unknown;accepted_at:Date}>(`
-      SELECT actor_user_id,payload,accepted_at FROM rockdev.offline_sync_batches_v9 WHERE batch_id=$1`,[batchId])).rows[0];
+      SELECT actor_user_id,payload,accepted_at FROM rockdev.offline_sync_batches_v9 WHERE batch_id=$1 AND schema_version=9`,[batchId])).rows[0];
     if(!row||row.actor_user_id!==actorUserId)return undefined;
     const batch=RockdevOfflineSyncBatchV9Schema.parse(row.payload);
     const retained=(await this.pool.query<ReceiptRow>(`
@@ -120,7 +120,7 @@ export class RockdevOfflineSyncV9Service{
     const row=(await this.pool.query<{actor_user_id:string;receipt:unknown}>(`
       SELECT batch.actor_user_id,commit.receipt FROM rockdev.offline_sync_commits_v9 commit
       JOIN rockdev.offline_sync_batches_v9 batch ON batch.batch_id=commit.batch_id
-      WHERE commit.batch_id=$1`,[batchId])).rows[0];
+      WHERE commit.batch_id=$1 AND batch.schema_version=9`,[batchId])).rows[0];
     if(!row)return undefined;
     if(row.actor_user_id!==actorUserId)return undefined;
     return RockdevOfflineSyncReceiptV9Schema.parse(row.receipt);
@@ -177,7 +177,7 @@ export class RockdevOfflineSyncV9Service{
 
   /** A domain commit can succeed even if the receipt insert loses its connection.
    * Recover that exact write before rechecking a grant, which may since be revoked. */
-  private async recoverApplied(client:PoolClient,actorUserId:string,operation:RockdevOfflineOperationV9):
+  async recoverApplied(client:PoolClient,actorUserId:string,operation:RockdevOfflineOperationV9):
     Promise<RockdevOfflineOperationReceiptV9|undefined>{
     if(operation.kind==="PHOTO_ADD")return this.photoSync?.recover(client,actorUserId,operation);
     if(operation.kind==="TOPO_MARKUP")return this.markupSync?.recover(client,actorUserId,operation);
@@ -227,7 +227,7 @@ export class RockdevOfflineSyncV9Service{
       ...(operation.kind==="BOULDER_CREATE"?{localPlaceId:operation.localPlaceId}:{})};
   }
 
-  private async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string,
+  async apply(actorUserId:string,operation:RockdevOfflineOperationV9,client:PoolClient,batchId:string,
     credential?:RockdbRequestCredential):Promise<RockdevOfflineOperationReceiptV9>{
     const permission=operation.kind==="PHOTO_ADD"?"rockdev.photo.add":
       operation.kind==="BOULDER_CREATE"||operation.kind==="BOULDER_POSITION"?"rockdev.boulder.add":

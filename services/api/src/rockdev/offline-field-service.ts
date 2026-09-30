@@ -49,11 +49,14 @@ import {
   type RockdevOfflineWorkspaceManifestV11,
   ROCKDEV_WORKSPACE_V12_CONTRACT,RockdevOfflineWorkspaceManifestV12Schema,
   type RockdevOfflineWorkspaceManifestV12,
+  RockdevOfflineWorkspaceManifestV13Schema,type RockdevOfflineWorkspaceManifestV13,
+  rockdevProblemDrawingStatus,rockdevProblemComplete,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
 import { RockdevPlaceService } from "./place-service.js";
+import {RockdevSharedApproachService} from './shared-approach-service.js';
 
 interface BatchRow {
   id: string;
@@ -142,11 +145,11 @@ export class RockdevOfflineFieldService {
     private readonly mapCatalog?: RockdevMapCatalog,
   ) {}
 
-  async nationalWorkspaceManifestV12(actorUserId:string):Promise<RockdevOfflineWorkspaceManifestV12>{
+  async nationalWorkspaceManifestV12(actorUserId:string,snapshotClient?:PoolClient):Promise<RockdevOfflineWorkspaceManifestV12>{
     await this.requirePermission(actorUserId,"rockdev.view");
-    const client=await this.pool.connect();
+    const client=snapshotClient??await this.pool.connect();
     try{
-      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      if(!snapshotClient)await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       await client.query("SET LOCAL statement_timeout='30s'");
       const base=await this.nationalWorkspaceManifestV11(actorUserId,client,true);
       if(base.placeHierarchy.truncated)throw new RockdevOfflineFieldError("project_unavailable",
@@ -200,10 +203,39 @@ export class RockdevOfflineFieldService {
         snapshotId:randomUUID(),accountId:actorUserId,
         stateSha256:createHash("sha256").update(canonicalJson(body)).digest("hex"),
       }});
-      await client.query("COMMIT");
+      if(!snapshotClient)await client.query("COMMIT");
       return result;
-    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
-    finally{client.release();}
+    }catch(error){if(!snapshotClient)await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally{if(!snapshotClient)client.release();}
+  }
+
+  async nationalWorkspaceManifestV13(actorUserId:string,approaches:RockdevSharedApproachService):Promise<RockdevOfflineWorkspaceManifestV13>{
+    await this.requirePermission(actorUserId,'rockdev.view');const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV12(actorUserId,client);
+      const access=await approaches.offlineContext(actorUserId,base.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>p.placeId),client);
+      const drawings=(await client.query<{id:string;pending:boolean;verification_result:unknown}>(`SELECT document.id,
+        EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
+        OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL) pending,
+        revision.verification_result FROM rockdev.drawing_documents document
+        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
+        WHERE document.id=ANY($1::uuid[])`,[base.drawingBases.map(b=>b.drawingDocumentId)])).rows;
+      const fieldProblems=base.fieldProblems.map(problem=>{
+        const drawing=drawings.find(d=>d.id===problem.drawingDocumentId),saved=base.drawingBases.find(d=>d.drawingDocumentId===problem.drawingDocumentId)!;
+        const counts=(drawing?.verification_result as {activeLinePixelCounts?:Record<string,unknown>}|null)?.activeLinePixelCounts;
+        const pixels=counts?.[problem.problemId];
+        const status=rockdevProblemDrawingStatus({pending:drawing?.pending??false,
+          ...(saved.revisionId&&saved.revisionNumber&&saved.renderedPngSha256&&saved.verifiedAt?{revision:{revisionId:saved.revisionId,
+            revisionNumber:saved.revisionNumber,renderedPngSha256:saved.renderedPngSha256,verifiedAt:saved.verifiedAt}}:{}),
+          ...(typeof pixels==='number'&&Number.isSafeInteger(pixels)&&pixels>=0?{visiblePixels:pixels}:{})});
+        return {...problem,drawingStatus:status,complete:rockdevProblemComplete(problem.description,status)};
+      });
+      const state={...base,schemaVersion:13,contract:'topomare.rockdev.offline.v13',fieldProblems,access};
+      const result=RockdevOfflineWorkspaceManifestV13Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
+        stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 
   async nationalWorkspaceManifestV11(actorUserId:string,snapshotClient?:PoolClient,includeArchived=false):Promise<RockdevOfflineWorkspaceManifestV11> {

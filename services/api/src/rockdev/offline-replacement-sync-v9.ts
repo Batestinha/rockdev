@@ -1,4 +1,4 @@
-import {RockdevOfflineSyncBatchV9Schema,type RockdevOfflineOperationV9,
+import {parseRockdevRetainedFieldJournal,type RockdevOfflineOperationV9,
   type RockdevOfflineOperationReceiptV9} from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
 import type {RockdbRequestCredential} from "./catalog-proposal-boundary.js";
@@ -24,7 +24,7 @@ export class RockdevOfflineReplacementSyncV9{
     const reference=operation.replacement;
     const row=(await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.offline_sync_batches_v9
       WHERE batch_id=$1 AND actor_user_id=$2`,[reference.batchId,actor])).rows[0];
-    const source=row?RockdevOfflineSyncBatchV9Schema.parse(row.payload).operations.find(item=>item.operationId===reference.operationId):undefined;
+    const source=row?parseRockdevRetainedFieldJournal(row.payload).operations.find(item=>item.operationId===reference.operationId):undefined;
     if(source?.kind!=="PHOTO_REPLACEMENT"||source.localReplacementId!==reference.localReplacementId)
       throw new RockdevPhotoPolicyError("idempotency_conflict","Confirmation must retain its original account replacement");
     return source;

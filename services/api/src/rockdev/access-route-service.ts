@@ -252,9 +252,9 @@ export class RockdevAccessRouteService {
     });
   }
 
-  async forPlace(placeId:string,rawQuery:unknown={}){
+  async forPlace(placeId:string,rawQuery:unknown={},snapshotClient?:PoolClient){
     const query=RockdevAccessPlaceQuerySchema.parse(rawQuery);
-    const client=await this.pool.connect();
+    const client=snapshotClient??await this.pool.connect();
     try{
       const place=(await client.query<{kind:string;container_start_id:string|null;sector_id:string|null}>(`
         SELECT place.kind::text,place.id container_start_id,CASE WHEN place.kind='SECTOR' THEN place.id END sector_id
@@ -299,7 +299,21 @@ export class RockdevAccessRouteService {
           aggregateRevision:Number(row.aggregate_revision),geometryRevision:Number(row.geometry_revision)})),
         routes:routeRecords,
       });
-    }finally{client.release();}
+    }finally{if(!snapshotClient)client.release();}
+  }
+
+  async snapshotEndpoints(client:PoolClient){
+    const parkings=(await client.query<ParkingRow>(this.parkingSql('WHERE parking.tombstoned_at IS NULL ORDER BY parking.id LIMIT 10001'))).rows;
+    const entries=(await client.query<AccessPointRow>(this.accessPointSql('WHERE point.tombstoned_at IS NULL ORDER BY point.id LIMIT 10001'))).rows;
+    if(parkings.length>10000||entries.length>10000)throw Error('Access endpoints exceed the bounded offline snapshot');
+    const links=(await client.query<{parking_id:string;place_id:string}>(`SELECT parking_id,place_id FROM rockdev.access_parking_place_links
+      WHERE parking_id=ANY($1::uuid[]) ORDER BY parking_id,place_id`,[parkings.map(p=>p.id)])).rows;
+    return {parkings:parkings.map(p=>RockdevParkingRecordSchema.parse({parkingId:p.id,name:p.name,location:p.location,
+      ...(p.capacity?{capacity:Number(p.capacity)}:{}),...(p.notes?{notes:p.notes}:{}),provenance:p.provenance,
+      placeIds:links.filter(l=>l.parking_id===p.id).map(l=>l.place_id),aggregateRevision:Number(p.aggregate_revision),geometryRevision:Number(p.geometry_revision)})),
+    entryPoints:entries.map(p=>RockdevSectorAccessPointRecordSchema.parse({accessPointId:p.id,sectorId:p.sector_id,name:p.name,
+      location:p.location,...(p.notes?{notes:p.notes}:{}),provenance:p.provenance,
+      aggregateRevision:Number(p.aggregate_revision),geometryRevision:Number(p.geometry_revision)}))};
   }
 
   private async transaction(actorUserId:string,mutationId:string,resourceKind:ResourceKind,resourceId:string|undefined,
@@ -454,10 +468,10 @@ export class RockdevAccessRouteService {
   private endpointIdentity(endpoint:RockdevApproachEndpoint){return endpoint.kind==="PARKING"?`PARKING:${endpoint.parkingId}`:
     endpoint.kind==="BOULDER"?`BOULDER:${endpoint.boulderId}`:`SECTOR_ACCESS_POINT:${endpoint.accessPointId}`;}
   private samePoint(left:readonly number[],right:readonly number[]){return left[0]===right[0]&&left[1]===right[1];}
-  private parkingSql(suffix:string){return `SELECT parking.id,parking.name,ST_AsGeoJSON(parking.location)::jsonb location,
+  private parkingSql(suffix:string){return `SELECT parking.id,parking.name,ST_AsGeoJSON(parking.location,15)::jsonb location,
     parking.capacity,parking.notes,parking.provenance,parking.aggregate_revision,parking.geometry_revision,parking.created_by,
     parking.created_at,parking.updated_at,parking.tombstoned_at FROM rockdev.access_parkings parking ${suffix}`;}
-  private accessPointSql(suffix:string){return `SELECT point.id,point.sector_id,point.name,ST_AsGeoJSON(point.location)::jsonb location,
+  private accessPointSql(suffix:string){return `SELECT point.id,point.sector_id,point.name,ST_AsGeoJSON(point.location,15)::jsonb location,
     point.notes,point.provenance,point.aggregate_revision,point.geometry_revision,point.created_by,point.created_at,point.updated_at,
     point.tombstoned_at FROM rockdev.sector_access_points point ${suffix}`;}
   private routeSql(suffix:string){return `SELECT route.id,route.name,route.parking_id,route.destination_access_point_id,

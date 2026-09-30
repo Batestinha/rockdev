@@ -4,6 +4,7 @@ import {
   canonicalJson,
   CharacteristicReadValueSchema,
   RockdevLineCreateRequestSchema,
+  RockdevDraftLineCreateRequestSchema,
   RockdevLineCreateResponseSchema,
   RockdevLineUpdateRequestSchema,
   RockdevLineUpdateResponseSchema,
@@ -1092,10 +1093,11 @@ export class RockdevPhotoService {
     actorUserIdInput: string,
     drawingDocumentIdInput: string,
     requestInput: RockdevLineCreateRequest,
+    options?:{draft:boolean},
   ): Promise<RockdevLineCreateResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const drawingDocumentId = UuidSchema.parse(drawingDocumentIdInput);
-    const request = RockdevLineCreateRequestSchema.parse(requestInput);
+    const request = (options?.draft?RockdevDraftLineCreateRequestSchema:RockdevLineCreateRequestSchema).parse(requestInput);
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,

@@ -120,7 +120,7 @@ export class RockdevBrowseV2Service{
         LEFT JOIN rockdev.boulders destination ON destination.id=route.destination_boulder_id
         LEFT JOIN rockdev.development_place_containers destination_parent ON destination_parent.id=destination.parent_place_id
         JOIN rockdev.subject_characteristics value ON value.approach_route_id=route.id AND value.status='ACTIVE'
-        WHERE lineage.kind='SECTOR' AND lineage.id=coalesce(access_point.sector_id,
+        WHERE NOT (SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton) AND lineage.kind='SECTOR' AND lineage.id=coalesce(access_point.sector_id,
           CASE WHEN destination_parent.kind='SECTOR' THEN destination_parent.id END)
         UNION ALL SELECT lineage.root_id,'APPROACH_ROUTE',route.id,'APPROACH_DISTANCE',
           jsonb_build_object('distanceMetres',route.distance_metres,'stars',CASE WHEN route.distance_metres<=500 THEN 3
@@ -129,8 +129,24 @@ export class RockdevBrowseV2Service{
         LEFT JOIN rockdev.sector_access_points access_point ON access_point.id=route.destination_access_point_id
         LEFT JOIN rockdev.boulders destination ON destination.id=route.destination_boulder_id
         LEFT JOIN rockdev.development_place_containers destination_parent ON destination_parent.id=destination.parent_place_id
-        WHERE lineage.kind='SECTOR' AND lineage.id=coalesce(access_point.sector_id,
+        WHERE NOT (SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton) AND lineage.kind='SECTOR' AND lineage.id=coalesce(access_point.sector_id,
           CASE WHEN destination_parent.kind='SECTOR' THEN destination_parent.id END)
+        UNION ALL SELECT roots.id,'APPROACH_ROUTE',(path->>'pathId')::uuid,value->>'key',value->'value','DIRECT',(value->>'observedAt')::timestamptz
+        FROM roots JOIN rockdev.shared_approach_owners owner ON owner.sector_id=roots.id AND owner.retired_at IS NULL
+        JOIN rockdev.shared_approaches approach ON approach.id=owner.approach_id AND approach.retired_at IS NULL
+        CROSS JOIN LATERAL jsonb_array_elements(approach.payload->'paths') paths(path)
+        CROSS JOIN LATERAL jsonb_array_elements(path->'characteristics') authored(value)
+        WHERE roots.kind='SECTOR' AND (SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton)
+          AND path->>'pathId'=owner.path_id::text AND value->>'status'='ACTIVE'
+          AND value->>'geometryRevision'=path->>'geometryRevision'
+        UNION ALL SELECT roots.id,'APPROACH_ROUTE',(path->>'pathId')::uuid,'APPROACH_DISTANCE',
+          jsonb_build_object('distanceMetres',(path->>'distanceMetres')::float8,'stars',CASE WHEN (path->>'distanceMetres')::float8<=500 THEN 3
+            WHEN (path->>'distanceMetres')::float8<=2000 THEN 2 ELSE 1 END),'DERIVED',NULL::timestamptz
+        FROM roots JOIN rockdev.shared_approach_owners owner ON owner.sector_id=roots.id AND owner.retired_at IS NULL
+        JOIN rockdev.shared_approaches approach ON approach.id=owner.approach_id AND approach.retired_at IS NULL
+        CROSS JOIN LATERAL jsonb_array_elements(approach.payload->'paths') paths(path)
+        WHERE roots.kind='SECTOR' AND (SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton)
+          AND path->>'pathId'=owner.path_id::text
       ) SELECT * FROM subjects`,[ids,includeArchived]);
     const grouped=new Map<string,{places:Map<string,ReturnType<typeof CharacteristicReadValueSchema.parse>[]>;
       problems:Map<string,ReturnType<typeof CharacteristicReadValueSchema.parse>[]>;
@@ -321,7 +337,7 @@ export class RockdevBrowseV2Service{
                 WHERE value.status='ACTIVE' AND value.key::text=f->>'key' AND value.topo_line_id=n.problem_id AND ${sameKeyValueMatch}))
             ))
           AND (NOT EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb) f WHERE f->>'scope'='APPROACH')
-            OR EXISTS(SELECT 1 FROM rockdev.approach_routes route
+            OR (NOT (SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton) AND EXISTS(SELECT 1 FROM rockdev.approach_routes route
               LEFT JOIN rockdev.sector_access_points access_point ON access_point.id=route.destination_access_point_id
               LEFT JOIN rockdev.boulders destination ON destination.id=route.destination_boulder_id
               LEFT JOIN rockdev.development_place_containers destination_parent ON destination_parent.id=destination.parent_place_id
@@ -334,6 +350,19 @@ export class RockdevBrowseV2Service{
                     UNION ALL SELECT 'APPROACH_DISTANCE',jsonb_build_object('distanceMetres',route.distance_metres,
                       'stars',CASE WHEN route.distance_metres<=500 THEN 3 WHEN route.distance_metres<=2000 THEN 2 ELSE 1 END)
                   ) value WHERE value.key=f->>'key' AND ${sameKeyValueMatch}))))
+            OR ((SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton) AND n.kind='SECTOR'
+              AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners owner
+                JOIN rockdev.shared_approaches approach ON approach.id=owner.approach_id AND approach.retired_at IS NULL
+                CROSS JOIN LATERAL jsonb_array_elements(approach.payload->'paths') paths(path)
+                WHERE owner.sector_id=n.place_id AND owner.retired_at IS NULL AND path->>'pathId'=owner.path_id::text
+                AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb) f WHERE f->>'scope'='APPROACH'
+                  AND NOT EXISTS(SELECT 1 FROM (
+                    SELECT characteristic->>'key' key,characteristic->'value' payload
+                      FROM jsonb_array_elements(path->'characteristics') authored(characteristic)
+                      WHERE characteristic->>'status'='ACTIVE' AND characteristic->>'geometryRevision'=path->>'geometryRevision'
+                    UNION ALL SELECT 'APPROACH_DISTANCE',jsonb_build_object('distanceMetres',(path->>'distanceMetres')::float8,
+                      'stars',CASE WHEN (path->>'distanceMetres')::float8<=500 THEN 3 WHEN (path->>'distanceMetres')::float8<=2000 THEN 2 ELSE 1 END)
+                  ) value WHERE value.key=f->>'key' AND ${sameKeyValueMatch})))))
       ) SELECT n.node_id,n.parent_node_id,n.kind,n.name,n.path,n.place_id,n.candidate_id,n.photo_id,n.problem_id,n.map_place_id,
         n.stage,n.archive_state,n.last_edited_at,n.grade,n.description,n.characteristics,n.has_children
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
