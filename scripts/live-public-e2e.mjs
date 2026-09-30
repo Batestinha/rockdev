@@ -80,6 +80,17 @@ async function changedCanvasPixels(before,after){
   }
   return changed;
 }
+async function exposedMapPoint(canvas,pan){
+  return canvas.evaluate((element,drag)=>{
+    const box=element.getBoundingClientRect();
+    for(const dy of [.1,.25,.5,.75])for(const dx of [.75,.5,.25]){
+      const x=box.x+box.width*dx,y=box.y+box.height*dy;
+      if(document.elementFromPoint(x,y)===element&&
+        (!drag||document.elementFromPoint(x+drag.x,y+drag.y)===element))return {x,y};
+    }
+    return null;
+  },pan);
+}
 
 async function run(role,mobile){
   const credential=await privateCredential(role);
@@ -164,9 +175,34 @@ async function run(role,mobile){
     await step('map',async()=>{
       await page.getByRole('tab',{name:'Map'}).click();
       await openDetail('Map & layers');
-      await openDetail('Raster maps');
+      await openDetail('Imagery & geology');
       await page.locator('[aria-label="Map layers"]').waitFor({timeout:20000});
       return {layers:await page.locator('.raster-layer-row').count()};
+    });
+    await step('navigation-removed-trails-retained',async()=>{
+      await page.goto(`${origin}/?view=map&map=-9.087,38.443,14,0`,{waitUntil:'domcontentloaded'});
+      const canvas=page.locator('.site-map .maplibregl-canvas').first();
+      await canvas.waitFor({state:'visible',timeout:45000});
+      await openDetail('Map & layers');
+      const trails=page.getByRole('switch',{name:'Show OSM trails',exact:true});
+      await trails.waitFor({state:'visible',timeout:30000});
+      await trails.scrollIntoViewIfNeeded();
+      if(!await trails.isEnabled())throw Error('OSM trails control is unavailable');
+      const search=page.getByRole('textbox',{name:'Search Rockdev places, towns, beaches and points of interest'});
+      if(!await search.isVisible()||!await page.locator('.maplibregl-ctrl-zoom-in').first().isVisible())
+        throw Error('Map search or zoom control is missing');
+      const legendText=await page.locator('.rockdev-map-legend').innerText();
+      await page.locator('.rockdev-map-legend > summary').click();
+      const point=await exposedMapPoint(canvas);
+      if(!point)throw Error('Map canvas has no exposed interaction point');
+      await page.mouse.click(point.x,point.y,{button:'right'});
+      const menu=page.getByRole('menu',{name:'Actions at map coordinates'});
+      await menu.waitFor({state:'visible',timeout:10000});
+      const retired=/\bNavigate\b|Set navigation start|Stop navigation|Navigation route|Routing unavailable/u;
+      if(retired.test(await menu.innerText())||retired.test(legendText))
+        throw Error('Retired route action or status is visible');
+      await page.keyboard.press('Escape');
+      return {trailControl:true,search:true,zoom:true,contextMenuWithoutRouting:true};
     });
     await step('raster-catalog',async()=>{
       const result=await page.evaluate(async(points)=>{
@@ -269,7 +305,7 @@ async function run(role,mobile){
         const canvas=page.locator('.site-map .maplibregl-canvas').first();
         await canvas.waitFor({state:'visible',timeout:30000});
         await openDetail('Map & layers');
-        await openDetail('Raster maps');
+        await openDetail('Imagery & geology');
         const row=page.locator('.raster-layer-row').filter({hasText:'LNEG · Cartas geológicas'}).first();
         await row.waitFor({state:'visible',timeout:30000});
         await page.waitForFunction(()=>{
@@ -298,10 +334,11 @@ async function run(role,mobile){
           const zoom=Number(new URL(location.href).searchParams.get('map')?.split(',')[2]);
           return Number.isFinite(zoom)&&zoom>oldZoom+.5;
         },oldCamera[2],{timeout:12000});
-        const box=await canvas.boundingBox();if(!box)throw Error('Map canvas has no visible bounds');
-        const from={x:box.x+box.width*.55,y:box.y+box.height*.55};
+        const pan={x:-120,y:mobile?0:65};
+        const from=await exposedMapPoint(canvas,pan);
+        if(!from)throw Error('Map canvas has no exposed pan gesture');
         await page.mouse.move(from.x,from.y);await page.mouse.down();
-        await page.mouse.move(from.x-120,from.y+65,{steps:12});await page.mouse.up();
+        await page.mouse.move(from.x+pan.x,from.y+pan.y,{steps:12});await page.mouse.up();
         // A 120px pan at zoom 14 spans about 0.005 degrees; allow animation
         // and camera rounding while still requiring a material map move.
         await page.waitForFunction(oldLon=>{
@@ -334,7 +371,7 @@ async function run(role,mobile){
         const canvas=page.locator('.site-map .maplibregl-canvas').first();
         await canvas.waitFor({state:'visible',timeout:30000});
         await openDetail('Map & layers');
-        await openDetail('Raster maps');
+        await openDetail('Imagery & geology');
         const row=page.locator('.raster-layer-row').filter({hasText:layer.title}).first();
         await row.waitFor({state:'visible',timeout:12000}).catch(async()=>{
           const diagnostic=await page.evaluate(()=>({map:new URL(location.href).searchParams.get('map'),
@@ -425,11 +462,12 @@ async function run(role,mobile){
       mask:page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')}).catch(()=>undefined);
   }finally{
     const resolved=await Promise.all(requests.map(async item=>({...item,status:await item.status})));
+    const routeGraphRequests=resolved.filter(item=>/(?:national-routing|trail-routing|\/routing\/)/u.test(item.url));
     const durations=resolved.filter(r=>r.url.includes('/api/v')&&r.method==='GET').map(r=>r.durationMs).sort((a,b)=>a-b);
     const p95=durations.length?durations[Math.ceil(durations.length*.95)-1]:null;
-    const report={variant,authenticated,events,requests:resolved,browserErrors,consoleDiagnostics,requestCancellations,gateFailures,expectedDenials,p95ReadMs:p95,
+    const report={variant,authenticated,events,requests:resolved,routeGraphRequests,browserErrors,consoleDiagnostics,requestCancellations,gateFailures,expectedDenials,p95ReadMs:p95,
       maxReadMs:durations.at(-1)??null,failed:events.some(e=>!e.passed)||browserErrors.length>0||
-      gateFailures.length>0||p95===null||p95>=5000||durations.some(ms=>ms>=30000)||
+      gateFailures.length>0||routeGraphRequests.length>0||p95===null||p95>=5000||durations.some(ms=>ms>=30000)||
       resolved.some(r=>r.status>=400&&r.url.startsWith(`${origin}/api/`)&&
         !expectedDenials.some(denial=>denial.method===r.method&&denial.url===r.url&&denial.status===r.status))};
     await writeFile(join(evidence,'trace.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});

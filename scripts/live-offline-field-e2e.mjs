@@ -240,11 +240,23 @@ try{
   await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Save protected photos separately with this area'}).check();
   let pack,previousTerminalPack;
   if(options['retry-area']){
-   previousTerminalPack=await page.evaluate(async id=>{const response=await fetch('/api/v7/rockdev/map-packs/'+id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)return null;const value=await response.json();return {packId:value.packId,state:value.state,failureCode:value.failureCode};},options.pack);
+   previousTerminalPack=await page.evaluate(async id=>{const response=await fetch('/api/v8/rockdev/map-packs/'+id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)return null;const value=await response.json();return {packId:value.packId,state:value.state,failureCode:value.failureCode};},options.pack);
    assert.equal(previousTerminalPack?.packId,options.pack);assert.ok(['FAILED','EXPIRED'].includes(previousTerminalPack.state));
   }
-  if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return {packId:value.packId,bounds:value.bounds};}}return null;},options.pack);assert.ok(pack);}else{
-  const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v7/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());pack=await response.json();}
+  if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return value;}}return null;},options.pack);assert.ok(pack);}else{
+  const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v8/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());
+  const selection=response.request().postDataJSON();assert.equal(selection.schemaVersion,8);
+  assert.equal(Object.hasOwn(selection,'includeRouting'),false,'Version 8 must omit includeRouting');
+  // Observe the status consumed by the native UI. Chromium can discard the
+  // response body before CDP reads it during large background map requests.
+  await page.waitForFunction(id=>Object.keys(localStorage).some(key=>{
+   if(!key.startsWith('rockdev-area-request:'))return false;
+   const value=JSON.parse(localStorage.getItem(key));return value.requestId===id&&!!value.packId;
+  }),selection.requestId,{timeout:30000});
+  pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){
+   if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.requestId===id)return value;}
+  }return null;},selection.requestId);}
+  assert.equal(pack.schemaVersion,8);
   if(previousTerminalPack){assert.notEqual(pack.packId,previousTerminalPack.packId);
    await area.getByText(previousTerminalPack.state,{exact:true}).waitFor({state:'hidden',timeout:30000});}
   // Real packs verify the national archive at a paced rate and yield the
@@ -256,7 +268,22 @@ try{
   await area.getByRole('button',{name:'Save on this device',exact:true}).click();
   await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
-  return {packId:pack.packId,bounds:pack.bounds,...(previousTerminalPack?{previousTerminalPack}: {})};
+  const manifest=await page.evaluate(async id=>{
+   const root=await navigator.storage.getDirectory(),directory=await root.getDirectoryHandle('rockdev-map-packs-v1');
+   let file;
+   for await(const [name,handle] of directory.entries())if(name.endsWith(`-${id}.part`)&&handle.kind==='file')file=await handle.getFile();
+   if(!file)throw Error('Saved v8 map bundle is absent');
+   const header=new Uint8Array(await file.slice(0,512).arrayBuffer());
+   const length=Number.parseInt(new TextDecoder().decode(header.slice(124,136)).replace(/\0.*$/u,'').trim(),8);
+   if(!Number.isSafeInteger(length)||length<2||length>8*1024**2)throw Error('Invalid map manifest size');
+   return JSON.parse(await file.slice(512,512+length).text());
+  },pack.packId);
+  assert.equal(manifest.schemaVersion,8);assert.equal(manifest.plan.request.schemaVersion,8);
+  assert.equal(Object.hasOwn(manifest.plan.request,'includeRouting'),false);
+  assert.equal(Object.hasOwn(manifest.plan.catalog,'trailRoutingGraph'),false);
+  assert.ok(manifest.files.length>0&&manifest.files.every(file=>file.kind!=='ROUTING'&&!/routing/iu.test(file.path)));
+  assert.ok(requests.every(request=>!/(?:national-routing|trail-routing|\/routing\/)/u.test(request.path)));
+  return {packId:pack.packId,bounds:pack.bounds,schemaVersion:manifest.schemaVersion,files:manifest.files.length,routingFiles:0,...(previousTerminalPack?{previousTerminalPack}: {})};
  });
  await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
  if(options.imagery)await step('saved-orthophotos-paint-offline',savedOrthophotosPaint);

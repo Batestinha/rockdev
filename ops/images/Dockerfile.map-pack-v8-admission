@@ -8,5 +8,6 @@ COPY --chown=0:0 --chmod=0444 ops/production/pending-heavy-work.mjs /app/ops/pro
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004

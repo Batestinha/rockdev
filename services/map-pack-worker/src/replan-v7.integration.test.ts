@@ -11,7 +11,7 @@ import {nationalMapCatalog} from '../../../scripts/tests/national-map-catalog-fi
 import {discoveryDatabaseFixture} from '../../api/test/discovery-database-fixture.js';
 import {digestNationalPackFile} from './portable-v5.js';
 import {NationalMapPackWorker} from './national-worker.js';
-import {pendingHeavyWork} from '../../../ops/production/pending-heavy-work.mjs';
+const {pendingHeavyWork}=await import(new URL('../../../ops/production/pending-heavy-work.mjs',import.meta.url).href);
 
 const databaseFile=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const legacy=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(

@@ -81,6 +81,7 @@ COPY --from=build --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-wor
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -92,6 +93,7 @@ COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist /app/services/m
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -103,6 +105,7 @@ COPY --from=build --chown=0:0 /src/services/media-gateway/dist /app/services/med
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -125,6 +128,7 @@ RUN chmod 0555 /app/services/drawpile-export-worker/dist/native-verifier-cli.js 
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -137,6 +141,7 @@ COPY --from=build --chown=0:0 /src/services/drawpile-command-agent/dist /app/ser
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -148,6 +153,7 @@ COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -159,6 +165,7 @@ COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -170,6 +177,7 @@ COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
 
@@ -182,6 +190,7 @@ ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 ARG VITE_ROCKDEV_MERGIN_URL
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL}
 USER 101:101
@@ -212,6 +221,7 @@ COPY ops/mergin-project-v5 /opt/rockdev/rockdev-field-v5
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
@@ -222,6 +232,7 @@ COPY --from=build / /
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     NODE_ENV=production
