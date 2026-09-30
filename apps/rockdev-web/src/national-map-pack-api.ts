@@ -36,9 +36,11 @@ export async function createNationalMapPack(input:NationalMapPackRequest):Promis
 export async function loadNationalMapPack(previous:NationalMapPackStatus,signal?:AbortSignal):Promise<NationalMapPackStatus> {
   const expected=NationalMapPackStatusSchema.parse(previous);
   const status=await readStatus(await apiRequest(`/v${expected.schemaVersion}/rockdev/map-packs/${expected.packId}`,signal?{signal}:undefined));
-  if(status.packId!==expected.packId||status.requestId!==expected.requestId||status.catalogVersion!==expected.catalogVersion||
-    canonicalJson(status.bounds)!==canonicalJson(expected.bounds)||status.totalFiles!==expected.totalFiles||
-    status.requestedAt!==expected.requestedAt||status.completedFiles<expected.completedFiles)
+  const replanned=status.schemaVersion===8&&expected.schemaVersion===7&&status.replannedFromPackId===expected.packId;
+  if((!replanned&&(status.packId!==expected.packId||status.requestId!==expected.requestId||
+    status.catalogVersion!==expected.catalogVersion||status.totalFiles!==expected.totalFiles||
+    status.requestedAt!==expected.requestedAt||status.completedFiles<expected.completedFiles))||
+    canonicalJson(status.bounds)!==canonicalJson(expected.bounds))
     throw new Error("Map download status belongs to a different request or older progress");
   return status;
 }

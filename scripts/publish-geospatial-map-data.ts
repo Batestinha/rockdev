@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
@@ -8,7 +9,9 @@ import {
   canonicalJson,
   RockdevMapCatalogV4Schema,
   RockdevGeospatialDeploymentV4Schema,
+  RockdevGeospatialDeploymentV5Schema,
   type RockdevGeospatialDeploymentV4,
+  type RockdevGeospatialDeploymentV5,
   type RockdevMapCatalogV4,
 } from "@topomare/rockdev-contracts";
 
@@ -20,8 +23,8 @@ export const ACQUISITION_RANGE_BYTES = 8 * 1024 * 1024;
 export const ACQUISITION_MAX_ATTEMPTS = 5;
 const ACQUISITION_ATTEMPT_TIMEOUT_MILLISECONDS = 120_000;
 
-export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4;
-export const RockdevGeospatialDeploymentManifestSchema = RockdevGeospatialDeploymentV4Schema;
+export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5;
+export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema]);
 
 export async function readGeospatialDeploymentManifest(
   path: string,
@@ -258,7 +261,7 @@ export async function reusableArtifactSourceIds(
   manifest: RockdevGeospatialDeploymentManifest,
   root: string,
 ): Promise<Set<string>> {
-  const currentManifest = RockdevGeospatialDeploymentV4Schema.parse(manifest);
+  const currentManifest = RockdevGeospatialDeploymentManifestSchema.parse(manifest);
   const current = await readCurrentCatalog(root);
   if (!current || current.catalogVersion !== currentManifest.previousCatalogVersion) return new Set();
   const changed = new Set(currentManifest.changedArtifactIds);
@@ -296,7 +299,7 @@ export async function publishGeospatialMapData(
   manifest: RockdevGeospatialDeploymentManifest,
   outputRoot: string,
 ): Promise<void> {
-  manifest = RockdevGeospatialDeploymentV4Schema.parse(manifest);
+  manifest = RockdevGeospatialDeploymentManifestSchema.parse(manifest);
   for (const derivation of manifest.nationalDerivations) {
     const digest = createHash("sha256").update(canonicalJson(derivation.receipt)).digest("hex");
     if (digest !== derivation.receiptSha256) {

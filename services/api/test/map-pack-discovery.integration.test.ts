@@ -11,13 +11,26 @@ import { NationalMapPackWorker } from "../../map-pack-worker/src/national-worker
 import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "../../map-pack-worker/src/portable-v5.js";
 import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 import { lnegCoverage } from "../src/rockdev/lneg-ogc-coverage.js";
+import { PublishedGeologyService } from "../src/rockdev/published-geology-service.js";
+import { MapLayerService } from "../src/rockdev/map-layer-service.js";
+import { MapLayerCatalogSchema } from '@topomare/rockdev-contracts';
+import { rasterMapLayers } from '../../../scripts/tests/map-layer-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
-const catalog=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog));
+const {trailRoutingGraph:retiredGraph,...catalog}=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(
+  JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog));
+void retiredGraph;
 describe.skipIf(!file)("current map pack SQL boundaries",()=>{
   it("freezes geographic source identity, enforces API ownership, and recovers publication and expiry acknowledgements",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-v4-pack-sql-"));
     const coverage=vi.spyOn(lnegCoverage,"forBounds").mockResolvedValue({observedAt:"2026-09-13T20:21:20.000Z",features:[]});
+    const geologyRelease=randomUUID();
+    const geological=vi.spyOn(PublishedGeologyService.prototype,'read').mockImplementation(async (work:any)=>
+      work({forBounds:async()=>({observedAt:'2026-09-13T20:21:20.000Z',features:[]})},
+        {revision:'1',packet:{id:geologyRelease,manifestSha256:'d'.repeat(64)}}));
+    const layers=vi.spyOn(MapLayerService.prototype,'catalog').mockResolvedValue(MapLayerCatalogSchema.parse({
+      ...rasterMapLayers,layers:rasterMapLayers.layers.filter(layer=>layer.kind==='GEOLOGY').map(layer=>({
+        ...layer,revision:'1',offlineAllowed:true,delivery:'LIVE',maximumZoom:15}))}));
     try {await discoveryDatabaseFixture(file!,async(client,pool)=>{
       const snapshot=GeographicSearchSnapshotSchema.parse({snapshotId:`isolated-${randomUUID()}`,sourceUrl:"https://example.test/portugal.pbf",sourceSha256:"c".repeat(64),
         snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated pack fixture",territories:["MAINLAND","MADEIRA","AZORES"]});
@@ -29,9 +42,9 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       await client.query("INSERT INTO rockdev.lneg_raster_releases(id,manifest_sha256,manifest) VALUES($1,$2,'{}')",[release,"d".repeat(64)]);
       await client.query("UPDATE rockdev.lneg_raster_control SET release_id=$1,activated_at=clock_timestamp() WHERE singleton",[release]);
       const service=new NationalMapPackService(pool,catalog),actor=randomUUID();
-      const request={schemaVersion:7 as const,layerIds:["lneg-geological-sheets"],requestId:randomUUID(),catalogVersion:catalog.catalogVersion,bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["portugal-vector"],includeRouting:false};
+      const request={schemaVersion:8 as const,layerIds:["lneg-geological-sheets"],requestId:randomUUID(),catalogVersion:catalog.catalogVersion,bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["portugal-vector"]};
       await client.query("SET LOCAL ROLE rockdev_api");
-      await expect(service.create(actor,{...request,schemaVersion:5,layerIds:[]})).rejects.toMatchObject({code:"source_unavailable"});
+      await expect(service.create(actor,{...request,schemaVersion:5,includeRouting:false,layerIds:[]})).rejects.toMatchObject({code:"source_unavailable"});
       const created=await service.create(actor,request);expect(created.pack.totalFiles).toBe(5);
       expect((await service.create(actor,request)).replayed).toBe(true);
       await expect(service.read(randomUUID(),created.pack.packId)).rejects.toMatchObject({code:"map_pack_not_found"});
@@ -49,7 +62,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       const geology=(await client.query("SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1",[id])).rows[0].packet;
       const paths=[];
       for(const [index,file] of plan.files.entries()){
-        const path=join(root,`v7-${id}-${index}.part`);paths.push(path);
+        const path=join(root,`v8-${id}-${index}.part`);paths.push(path);
         if(file.kind==='GEOGRAPHIC_SEARCH')await writeFile(path,canonicalJson(geographic));
         else if(file.kind==='GEOLOGY_CONTEXT')await writeFile(path,canonicalJson(geology));
         else if(['PMTILES','DERIVED_RASTER','DERIVED_VALUES','GEOLOGY_USAGE'].includes(file.kind)){
@@ -62,7 +75,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         const digest=await digestNationalPackFile(path);
         await client.query("INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,$2,$3,$4)",[id,index,digest.sha256,digest.byteSize]);
       }
-      const staged=join(root,`v7-${id}-bundle.part`);await buildPortableV5(plan,paths,staged,16*1024**2);
+      const staged=join(root,`v8-${id}-bundle.part`);await buildPortableV5(plan,paths,staged,16*1024**2);
       const verified=await verifyPortableV5(staged),name=`rockdev-portugal-${verified.sha256}.rockdev-map-pack`,final=join(root,name);
       await client.query(`INSERT INTO rockdev.national_map_pack_publications(pack_id,manifest,manifest_sha256,sha256,byte_size,file_name,recorded_at,expires_at)
         VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '8 days',clock_timestamp()-interval '1 day')`,
@@ -79,6 +92,6 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       expect((await client.query("SELECT detail FROM rockdev.national_map_pack_events WHERE pack_id=$1 AND event='FILE_REMOVED' AND detail->>'fileName'=$2",[id,name])).rows)
         .toEqual([{detail:{fileName:name,sha256:verified.sha256,byteSize:verified.byteSize,recoveredMissing:true}}]);
       await expect(worker.step(client)).resolves.toBe(false);
-    });}finally{coverage.mockRestore();await rm(root,{recursive:true,force:true});}
+    });}finally{layers.mockRestore();geological.mockRestore();coverage.mockRestore();await rm(root,{recursive:true,force:true});}
   },30000);
 });

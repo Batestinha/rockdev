@@ -1,10 +1,11 @@
-import {emptyMapLayers,emptyScanCoverage} from "../../../scripts/tests/map-layer-fixture.js";
+import {emptyMapLayers,emptyScanCoverage,rasterMapLayers} from "../../../scripts/tests/map-layer-fixture.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { canonicalJson, OfflineGeologyRegionSchema, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { canonicalJson, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema,
+  GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { buildPortableV5 } from "../../../services/map-pack-worker/src/portable-v5.js";
@@ -45,10 +46,15 @@ describe("verified national map bundle import",()=>{
       bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds,includeRouting:false,layerIds:[]},randomUUID(),new Date().toISOString(), geography,emptyMapLayers,emptyScanCoverage);
     const packet=OfflineGeologyRegionSchema.parse({schemaVersion:1,contract:'topomare.rockdev.offline-geology.v1',revision:'13',releaseId:null,manifestSha256:null,
       bounds:plan(['ortofotos']).request.bounds,units:[],sheets:[],sourceSnapshots:[]});
+    const routeBounds={west:-9.09,south:38.44,east:-9.08,north:38.45},releaseId=randomUUID();
+    const packetV2=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',
+      revision:'7',releaseId,manifestSha256:'d'.repeat(64),bounds:routeBounds,observedAt:'2026-09-24T12:00:00Z',features:[],maps:[]});
+    const routingBytes=Buffer.from('route');
     const bundle=async(frozen:NationalMapPackPlan)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
-        if(binding.kind==='GEOLOGY_CONTEXT'){const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(packet));paths.push(path);continue;}
+        if(binding.kind==='GEOLOGY_CONTEXT'){const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(frozen.schemaVersion>=7?packetV2:packet));paths.push(path);continue;}
+        if(binding.kind==='ROUTING'){const path=join(root,randomUUID()+'.pbf');await writeFile(path,routingBytes);paths.push(path);continue;}
         if(binding.kind==="GEOGRAPHIC_SEARCH") {
           const path=join(root,`${randomUUID()}-${i}.json`);
           await writeFile(path,canonicalJson({schemaVersion:5,contract:"topomare.rockdev.geographic-search-pack.v5",snapshot:geography,bounds:frozen.request.bounds,entries:[]}));paths.push(path);continue;
@@ -81,6 +87,30 @@ describe("verified national map bundle import",()=>{
       const vector=catalog.sources.find(s=>s.sourceId==="portugal-vector")!;
       if(!("archiveUrl" in vector))throw new Error("fixture vector archive absent");
       expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe("PortableBundleSource");
+      if(!catalog.trailRoutingGraph||catalog.trailRoutingGraph.contract!=='topomare.rockdev.trail-routing-graph.v1')
+        throw new Error('fixture routing graph absent');
+      const oldCatalog={...catalog,trailRoutingGraph:{...catalog.trailRoutingGraph,
+        archiveSha256:digest(routingBytes),archiveByteSize:routingBytes.length}};
+      const {trailRoutingGraph:retiredGraph,...unroutedCatalog}=oldCatalog;
+      void retiredGraph;
+      const graphFree={...unroutedCatalog,catalogVersion:'graph-free-v8'};
+      const layers=MapLayerCatalogSchema.parse({...rasterMapLayers,layers:rasterMapLayers.layers.map(layer=>
+        layer.kind==='GEOLOGY'?{...layer,offlineAllowed:true,delivery:'LIVE',maximumZoom:15}:layer)});
+      const contextV2=new TextEncoder().encode(canonicalJson(packetV2)),binding={revision:'7',releaseId,
+        manifestSha256:packetV2.manifestSha256,contextSha256:digest(contextV2),contextBytes:contextV2.length,assets:[]};
+      const request={schemaVersion:7 as const,requestId:randomUUID(),catalogVersion:oldCatalog.catalogVersion,
+        bounds:routeBounds,maximumZoom:14,sourceIds:['portugal-vector'],layerIds:['lneg-geological-sheets'],includeRouting:true};
+      const v7=planNationalMapPack(oldCatalog,request,randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,binding);
+      expect(v7.files.some(file=>file.kind==='ROUTING')).toBe(true);
+      expect((await verifyAndMountNationalMapPack(await bundle(v7),graphFree)).schemaVersion).toBe(7);
+      expect([...stores.keys()].some(name=>name.includes('routing'))).toBe(false);
+      expect([...stores.values()].flatMap(store=>[...store.keys()]).some(url=>url.includes('/routing/'))).toBe(false);
+      const {includeRouting:retired,...selection}=request;
+      void retired;
+      const v8=planNationalMapPack(graphFree,{...selection,schemaVersion:8,requestId:randomUUID(),
+        catalogVersion:graphFree.catalogVersion},randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,binding);
+      expect(v8.files.every(file=>file.kind!=='ROUTING')).toBe(true);
+      expect((await verifyAndMountNationalMapPack(await bundle(v8),graphFree)).schemaVersion).toBe(8);
     } finally {await rm(root,{recursive:true,force:true});}
   });
 });

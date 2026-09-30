@@ -1031,6 +1031,31 @@ export const RockdevGeospatialDeploymentV4Schema=RockdevGeospatialDeploymentV3Sc
 });
 export type RockdevGeospatialDeploymentV4=z.infer<typeof RockdevGeospatialDeploymentV4Schema>;
 
+// A retirement is a new deployment. The previous signed manifest remains
+// immutable, and each withdrawn graph archive keeps its exact identity here.
+export const RockdevGeospatialDeploymentV5Schema=RockdevGeospatialDeploymentV4Schema.innerType().extend({
+  schemaVersion:z.literal(5),contract:z.literal("topomare.rockdev.geospatial-deployment.v5"),
+  previousManifestSha256:Sha256Schema,
+  retiredArtifacts:RockdevGeospatialDeploymentV3Schema.innerType().shape.artifacts.element.array().min(1).max(4096),
+  changedArtifactIds:z.array(NonEmptyIdentifierSchema).min(1).max(8192),
+}).superRefine((deployment,context)=>{
+  if(deployment.catalog.trailRoutingGraph!==undefined)
+    context.addIssue({code:'custom',message:'Retirement catalog must omit trail routing graphs'});
+  const current=new Set(deployment.artifacts.map(a=>a.artifactId));
+  const retired=new Set(deployment.retiredArtifacts.map(a=>a.artifactId));
+  if(retired.size!==deployment.retiredArtifacts.length||deployment.retiredArtifacts.some(a=>
+    current.has(a.artifactId)||!a.fileName.endsWith('.pbf')||
+    a.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${a.fileName}`))
+    context.addIssue({code:'custom',message:'Retired graph artifacts must be unique, scoped and absent from the current inventory'});
+  if(deployment.changedArtifactIds.some(id=>!current.has(id)&&!retired.has(id))||
+    !deployment.retiredArtifacts.every(a=>deployment.changedArtifactIds.includes(a.artifactId)))
+    context.addIssue({code:'custom',message:'Every retired graph must be named as a changed artifact'});
+  const available=new Set([...current,...retired]);
+  for(const derivation of deployment.nationalDerivations)for(const output of derivation.outputs)
+    if(!available.has(output.artifactId))context.addIssue({code:'custom',message:'Derivation output lacks current or retired evidence'});
+});
+export type RockdevGeospatialDeploymentV5=z.infer<typeof RockdevGeospatialDeploymentV5Schema>;
+
 export const RockdevMapCatalogSchema = z.union([
   RockdevMapCatalogV4Schema,
   RockdevMapCatalogV3Schema,

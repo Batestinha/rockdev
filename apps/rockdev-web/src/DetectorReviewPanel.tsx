@@ -17,9 +17,9 @@ export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
     <Typography.Text type="secondary">Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.</Typography.Text>
   </Space>;
 }
-export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false}:{
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false}:{
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
-  onNavigate?:(coordinate:[number,number])=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
+onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
 }) {
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[error,setError]=useState<string>();
   const status=supplied??loaded;
@@ -39,7 +39,6 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       {candidate.rockfallFeedback?<Typography.Paragraph>{candidate.rockfallFeedback.boulderCount} boulders created within {candidate.rockfallFeedback.radiusMetres} m since this area was predicted.
         {candidate.rockfallFeedback.boulderCount>0?` Positive search feedback adds ${candidate.rockfallFeedback.scoreContribution.toFixed(2)} to its ranking.`:' No finds yet; the area remains untested.'}</Typography.Paragraph>:null}
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>Locate on map</Button>
-        {onNavigate?<Button onClick={()=>onNavigate(candidate.location.coordinates)}>Navigate</Button>:null}
 </Space>
       <table className="discovery-metrics"><tbody>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON"?"Source cliff height":"Exposed height"}</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null?"uncertainty unverified":`±${candidate.metrics.heightUncertaintyMetres.toFixed(1)} m`}</td></tr>

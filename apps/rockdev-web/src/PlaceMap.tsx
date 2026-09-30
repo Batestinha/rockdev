@@ -96,13 +96,6 @@ export type TerrainMeasurement = {
   sourceTitle?:string;
 };
 
-export interface MapNavigationOverlay {
-  route: [number, number][];
-  destination: [number, number];
-  currentPosition?: [number, number];
-  accuracyMetres?: number;
-}
-
 export interface TrailSegmentFacts {
   osmWayId?: string;
   trailClass?: string;
@@ -567,35 +560,7 @@ function addInteractiveLayers(
     filter:['==',['get','kind'],'point'],layout:{'text-field':['get','label'],
       'text-font':[MAP_FONT],'text-size':14,'text-allow-overlap':true,'text-ignore-placement':true},
     paint:{'text-color':'#102a43'}});
-  instance.addSource("rockdev-navigation", { type: "geojson", data: emptyLine() });
-  instance.addLayer({
-    id: "rockdev-navigation", type: "line", source: "rockdev-navigation",
-    paint: { "line-color": "#096dd9", "line-width": 5, "line-opacity": 0.9 },
-  });
-  instance.addSource("rockdev-navigation-destination", { type: "geojson", data: emptyLine() });
-  instance.addLayer({
-    id: "rockdev-navigation-destination-halo", type: "circle",
-    source: "rockdev-navigation-destination",
-    paint: { "circle-radius": 11, "circle-color": "#ffffff", "circle-opacity": 0.94 },
-  });
-  instance.addLayer({
-    id: "rockdev-navigation-destination", type: "circle",
-    source: "rockdev-navigation-destination",
-    paint: { "circle-radius": 7, "circle-color": "#096dd9", "circle-stroke-color": "#003a8c", "circle-stroke-width": 2 },
-  });
-  instance.addSource("rockdev-navigation-position", { type: "geojson", data: emptyLine() });
-  instance.addLayer({
-    id: "rockdev-navigation-accuracy", type: "circle", source: "rockdev-navigation-position",
-    paint: {
-      "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 4, 19, 18],
-      "circle-color": "#1677ff", "circle-opacity": 0.16,
-      "circle-stroke-color": "#1677ff", "circle-stroke-width": 1,
-    },
-  });
-  instance.addLayer({
-    id: "rockdev-navigation-position", type: "circle", source: "rockdev-navigation-position",
-    paint: { "circle-radius": 6, "circle-color": "#1677ff", "circle-stroke-color": "#fff", "circle-stroke-width": 2 },
-  });
+
 }
 
 function terrainSourceForMap(
@@ -648,7 +613,7 @@ export function PlaceMap({
   onNodeSelect, selectedNodeKey, selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS, exploreNode, fanNode,
   online = true,
   imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
-  markerPlacementEnabled = false, draftMarker, navigation,
+  markerPlacementEnabled = false, draftMarker,
   geometryDraft, geometryFrame,
   onDetectorCandidateSelect, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
@@ -700,7 +665,6 @@ export function PlaceMap({
   online?: boolean;
   markerPlacementEnabled?: boolean;
   draftMarker?: [number, number];
-  navigation?: MapNavigationOverlay;
   geometryDraft?: PlaceGeometryDraft;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
   onSelect: (placeId: string) => void;
@@ -1247,33 +1211,6 @@ export function PlaceMap({
       draftMarkerInstance.current = marker;
     } else marker.setLngLat(draftMarker);
   }, [draftMarker?.[0], draftMarker?.[1], mapRevision]);
-
-  useEffect(() => {
-    const instance = map.current;
-    if (!instance || !loaded.current) return;
-    const routeSource = instance.getSource("rockdev-navigation") as GeoJSONSource | undefined;
-    routeSource?.setData(navigation && navigation.route.length >= 2 ? {
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {}, geometry: {
-        type: "LineString", coordinates: navigation.route,
-      } }],
-    } : emptyLine());
-    const destinationSource = instance.getSource("rockdev-navigation-destination") as GeoJSONSource | undefined;
-    destinationSource?.setData(navigation ? {
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {}, geometry: {
-        type: "Point", coordinates: navigation.destination,
-      } }],
-    } : emptyLine());
-    const positionSource = instance.getSource("rockdev-navigation-position") as GeoJSONSource | undefined;
-    positionSource?.setData(navigation?.currentPosition ? {
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {
-        accuracyMetres: navigation.accuracyMetres ?? 0,
-      }, geometry: { type: "Point", coordinates: navigation.currentPosition } }],
-    } : emptyLine());
-  }, [navigation, mapRevision]);
-
 
   useEffect(() => {
     if (terrainTool !== "PROFILE") profileStart.current = undefined;

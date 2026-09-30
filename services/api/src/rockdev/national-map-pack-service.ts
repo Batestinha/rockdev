@@ -1,4 +1,4 @@
-import {freezeOfflineGeology,freezeOfflineLneg} from './geology-offline-service.js';
+import {freezeOfflineLneg} from './geology-offline-service.js';
 import {MapLayerService} from "./map-layer-service.js";
 import {discoveryScanCoverage} from "./discovery-progress-service.js";
 import { randomUUID } from "node:crypto";
@@ -12,7 +12,7 @@ export class NationalMapPackService {
   constructor(private readonly pool:DatabasePool,private readonly catalog?:RockdevMapCatalog) {}
   async create(actor:string,input:NationalMapPackRequest):Promise<{pack:NationalMapPackStatus;replayed:boolean}> {
     const request=NationalMapPackRequestSchema.parse(input),digest=mapDigest(request);
-    if(request.schemaVersion!==7)throw new RockdevMapPackError('source_unavailable','New map downloads require version 7');
+    if(request.schemaVersion!==8)throw new RockdevMapPackError('source_unavailable','New map downloads require version 8');
     const client=await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
@@ -29,8 +29,7 @@ export class NationalMapPackService {
         FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
       if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");
       const id=randomUUID();let plan;
-      const geology=request.schemaVersion===7?await freezeOfflineLneg(client,request.bounds):
-        request.schemaVersion===6?await freezeOfflineGeology(client,request.bounds):undefined;
+      const geology=await freezeOfflineLneg(client,request.bounds);
       try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
         await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
         await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client),geology?.binding);}
@@ -47,11 +46,16 @@ export class NationalMapPackService {
   }
   async read(actor:string,id:string):Promise<NationalMapPackStatus> { return this.readFrom(this.pool,actor,id); }
   private async readFrom(database: Pick<DatabasePool,"query">,actor:string,id:string):Promise<NationalMapPackStatus> {
+    const successor=await database.query<{new_pack_id:string}>(
+      'SELECT new_pack_id FROM rockdev.national_map_pack_replans WHERE old_pack_id=$1',[id]);
+    if(successor.rows[0])return NationalMapPackStatusSchema.parse({
+      ...await this.readFrom(database,actor,successor.rows[0].new_pack_id),replannedFromPackId:id,
+    });
     const result=await database.query(`SELECT r.id,r.request_id,r.plan->'request' request,r.requested_at,
       jsonb_array_length(r.plan->'files') total_files,w.state,w.completed_files,w.failure_code,
       p.file_name,p.sha256,p.byte_size,p.expires_at FROM rockdev.national_map_pack_requests r
       JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
-      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7')`,[id,actor]);
+      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7','8')`,[id,actor]);
     const row=result.rows[0];if(!row)throw new RockdevMapPackError("map_pack_not_found","This map download was not found");
     const expired=row.expires_at&&new Date(row.expires_at).getTime()<=Date.now();
     return NationalMapPackStatusSchema.parse({schemaVersion:row.request.schemaVersion,packId:id,requestId:row.request_id,

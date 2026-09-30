@@ -60,9 +60,8 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     if(!viewport)return;setBusy(true);setError(undefined);
     try {
       const {west,south,east,north}=viewport;
-      const selection={schemaVersion:7 as const,layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
-        sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds,
-        includeRouting:sourceIds.some(id=>catalog.sources.some(s=>s.sourceId===id&&s.kind==="VECTOR_TRAILS_PMTILES"))};
+      const selection={schemaVersion:8 as const,layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+        sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds};
       const previous=retainedRequest.current;
       const candidate=NationalMapPackRequestSchema.parse({...selection,requestId:previous?.requestId??crypto.randomUUID()});
       if(previous&&JSON.stringify({...previous,requestId:""})!==JSON.stringify({...candidate,requestId:""}))candidate.requestId=crypto.randomUUID();
@@ -102,7 +101,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   };
   return <Card size="small" title={t("Save this area")}>
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text type="secondary">{t("Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. A dated scan coverage snapshot is included. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.")}</Typography.Text>
+      <Typography.Text type="secondary">{t("Includes the visible extent, active layers, place names, POIs and geographic search. A dated scan coverage snapshot is included. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.")}</Typography.Text>
       <Space wrap>{catalog.sources.filter(source=>sourceIds.includes(source.sourceId)).map(source=><Tag key={source.sourceId} color="blue">{source.title}</Tag>)}</Space>
       {layers.map(layer=><Space key={layer.id} wrap><Typography.Text>{t(layer.title)}</Typography.Text>
         <Tag color={layerIds.includes(layer.id)?"green":"orange"}>{t(layerIds.includes(layer.id)?"Selected":"Unavailable offline")}</Tag>

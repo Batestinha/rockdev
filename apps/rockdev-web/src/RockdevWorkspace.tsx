@@ -77,13 +77,11 @@ import {
   ListTree,
   Map as MapIcon,
   MapPinPlus,
-  Navigation,
   Play,
   Pencil,
   RefreshCw,
   Replace,
   Search,
-  Square,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -96,7 +94,6 @@ import {
   mapAreaCoversPoint,
 } from "./map-catalog-api.js";
 import {
-  type MapNavigationOverlay,
   type TerrainMeasurement,
   type TrailSegmentFacts,
 } from "./PlaceMap.js";
@@ -121,11 +118,6 @@ import {offlineBoulderDraftPlaces} from "./offline-boulder-drafts.js";
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { RockdevOfflinePanel } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
-import { TrailRoutingClient } from "./trail-routing-client.js";
-import {
-  distanceFromPolylineMetres,
-  type TrailRouteResult,
-} from "./trail-navigation.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidate, loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 import {
@@ -180,7 +172,7 @@ function savedScanCoverageVisibility():boolean|undefined {
 }
 function initialLocation(){const location=readWorkspaceLocation(new URL(window.location.href));return {
   ...location,workspace:location.panel==='offline'?'places':(location.panel??'places') as TaskWorkspace};}
-type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "NAVIGATING" | "INSPECT" | "SCAN_CELLS";
+type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
   featureKind?:"BOULDER"|"LOW_CLIFF";
@@ -374,20 +366,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
 
   const [draftMarker, setDraftMarker] = useState<[number, number]>();
-  const [navigationStart, setNavigationStart] = useState<[number, number]>();
-  const [navigationDestination, setNavigationDestination] = useState<[number, number]>();
-  const [navigationPosition, setNavigationPosition] = useState<[number, number]>();
-  const [navigationAccuracy, setNavigationAccuracy] = useState<number>();
-  const [navigationRoute, setNavigationRoute] = useState<TrailRouteResult>();
-  const [navigationStatus, setNavigationStatus] = useState<string>();
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
   const [portablePackRevision, setPortablePackRevision] = useState<string>();
-  const [routingReady, setRoutingReady] = useState(false);
-  const routingClient = useRef<TrailRoutingClient | undefined>(undefined);
-  const geolocationWatch = useRef<number | undefined>(undefined);
-  const offRouteFixes = useRef<{ count: number; startedAt: number }>({ count: 0, startedAt: 0 });
-  const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
-  const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
@@ -426,7 +406,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     ...offlineBoulderDrafts,
   ]:EMPTY_OFFLINE_PLACES,[currentOfflineWorkspace,offlineDrafts,offlineBoulderDrafts]);
   const [scanCoveragePreference,setScanCoverageVisible]=useState(savedScanCoverageVisibility);
-  // Workspace defaults apply only until the user chooses. Navigation, selection
+  // Workspace defaults apply only until the user chooses. Selection
   // tools and incoming progress must never overwrite that choice.
   const scanCoverageVisible=scanCoveragePreference??(workspace==='discovery');
   useEffect(()=>{if(scanCoveragePreference===undefined)return;
@@ -502,8 +482,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const isUnlocatedCreation=createKind==="BOULDER"&&createUnlocated===true&&offline.online&&createParentContextId!==undefined;
   const createParentPlaceId = Form.useWatch("parentPlaceId", createForm);
 
-  navigationRouteRef.current = navigationRoute;
-  navigationDestinationRef.current = navigationDestination;
 
   useEffect(() => {
     if (!createOpen || createKind === undefined || createLongitude === undefined ||
@@ -665,38 +643,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, offline.snapshot
     ? offline.snapshot.workspace.mapCatalog?.catalogVersion : undefined,reloadVersion]);
-
-  useEffect(() => {
-    if (!mapCatalog) return;
-    if (!mapCatalog.trailRoutingGraph) {
-      setRoutingReady(false);
-      routingClient.current?.close();
-      routingClient.current = undefined;
-      return;
-    }
-    const client = new TrailRoutingClient();
-    routingClient.current?.close();
-    routingClient.current = client;
-    setRoutingReady(false);
-    void client.load(mapCatalog.trailRoutingGraph)
-      .then((loaded) => {
-        if (routingClient.current !== client) return;
-        setRoutingReady(true);
-        setNavigationStatus(
-          loaded.partitioned ? "National trail routing ready · nearby data loads when you choose a route" :
-            `Offline trail graph ready · ${loaded.nodes.toLocaleString(dateLocale)} nodes · ${loaded.edges.toLocaleString(dateLocale)} directed edges`,
-        );
-      })
-      .catch((caught) => {
-        if (routingClient.current !== client) return;
-        setRoutingReady(false);
-        setNavigationStatus(caught instanceof Error ? caught.message : "Trail graph could not be loaded");
-      });
-    return () => {
-      if (routingClient.current === client) routingClient.current = undefined;
-      client.close();
-    };
-  }, [mapCatalog]);
 
   useEffect(() => {
     if (!offline.online || (workspace!=='discovery'&&!detectorEnabled&&!legendOpen)) {
@@ -944,113 +890,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setLegendOpen(true);
     setCanvasTool("BROWSE");
   }, []);
-
-  const calculateNavigationRoute = useCallback(async (
-    start: [number, number],
-    destination: [number, number],
-  ) => {
-    const client = routingClient.current;
-    if (!client || !routingReady) throw new Error("The offline trail graph is not ready");
-    setNavigationStatus("Calculating an offline walking path…");
-    const route = await client.route({ start, destination });
-    setNavigationRoute(route);
-    setNavigationStart(start);
-    setNavigationDestination(destination);
-    setCanvasTool("NAVIGATING");
-    const total = route.trailDistanceMetres + route.offTrailDistanceMetres;
-    setNavigationStatus(
-      `${(total / 1_000).toFixed(2)} km · about ${Math.max(1, Math.round(total / 1.1 / 60))} min` +
-      (route.warnings.length > 0 ? ` · ${route.warnings.join(" ")}` : ""),
-    );
-  }, [routingReady]);
-
-  const stopNavigation = useCallback((reason?: string) => {
-    if (geolocationWatch.current !== undefined) {
-      navigator.geolocation.clearWatch(geolocationWatch.current);
-      geolocationWatch.current = undefined;
-    }
-    setNavigationRoute(undefined);
-    setNavigationDestination(undefined);
-    setNavigationPosition(undefined);
-    setNavigationAccuracy(undefined);
-    setCanvasTool("BROWSE");
-    offRouteFixes.current = { count: 0, startedAt: 0 };
-    setNavigationStatus(reason);
-  }, []);
-
-  const beginNavigation = useCallback((destination: [number, number]) => {
-    setMainView('map');
-    if (!routingReady) {
-      setNavigationStatus("The offline trail graph is not ready.");
-      return;
-    }
-    setNavigationDestination(destination);
-    if (navigationStart) {
-      void calculateNavigationRoute(navigationStart, destination).catch((caught) => {
-        setNavigationStatus(caught instanceof Error ? caught.message : "Could not calculate navigation");
-      });
-      return;
-    }
-    if (!("geolocation" in navigator)) {
-      setNavigationStatus("This browser does not provide geolocation; set a start marker manually.");
-      return;
-    }
-    if (geolocationWatch.current !== undefined) navigator.geolocation.clearWatch(geolocationWatch.current);
-    setNavigationStatus("Waiting for a GPS fix with 30 m accuracy…");
-    geolocationWatch.current = navigator.geolocation.watchPosition((position) => {
-      const coordinate: [number, number] = [position.coords.longitude, position.coords.latitude];
-      setNavigationPosition(coordinate);
-      setNavigationAccuracy(position.coords.accuracy);
-      const activeDestination = navigationDestinationRef.current ?? destination;
-      if (coordinateDistanceMetres(coordinate, activeDestination) <= 20 && position.coords.accuracy <= 25) {
-        stopNavigation("Destination reached.");
-        return;
-      }
-      const activeRoute = navigationRouteRef.current;
-      if (!activeRoute && position.coords.accuracy <= 30) {
-        void calculateNavigationRoute(coordinate, activeDestination).catch((caught) => {
-          setNavigationStatus(caught instanceof Error ? caught.message : "Could not calculate navigation");
-        });
-        return;
-      }
-      if (activeRoute && position.coords.accuracy <= 25 &&
-          distanceFromPolylineMetres(coordinate, activeRoute.coordinates) > 40) {
-        const now = Date.now();
-        if (offRouteFixes.current.count === 0) offRouteFixes.current.startedAt = now;
-        offRouteFixes.current.count += 1;
-        if (offRouteFixes.current.count >= 3 && now - offRouteFixes.current.startedAt >= 15_000) {
-          offRouteFixes.current = { count: 0, startedAt: 0 };
-          void calculateNavigationRoute(coordinate, activeDestination).catch((caught) => {
-            setNavigationStatus(caught instanceof Error ? caught.message : "Could not recalculate navigation");
-          });
-        }
-      } else offRouteFixes.current = { count: 0, startedAt: 0 };
-    }, (geolocationError) => {
-      setNavigationStatus(`GPS unavailable: ${geolocationError.message}. Set a start marker manually.`);
-    }, { enableHighAccuracy: true, maximumAge: 2_000, timeout: 20_000 });
-  }, [calculateNavigationRoute, navigationStart, routingReady, stopNavigation]);
-
-  useEffect(() => {
-    const visibility = () => {
-      if (document.hidden && geolocationWatch.current !== undefined) {
-        stopNavigation("Navigation stopped because Rockdev left the foreground.");
-      }
-    };
-    document.addEventListener("visibilitychange", visibility);
-    return () => {
-      document.removeEventListener("visibilitychange", visibility);
-      if (geolocationWatch.current !== undefined) navigator.geolocation.clearWatch(geolocationWatch.current);
-    };
-  }, [stopNavigation]);
-
-  const navigationOverlay = useMemo<MapNavigationOverlay | undefined>(() =>
-    navigationRoute && navigationDestination ? {
-      route: navigationRoute.coordinates,
-      destination: navigationDestination,
-      ...(navigationPosition ? { currentPosition: navigationPosition } : {}),
-      ...(navigationAccuracy !== undefined ? { accuracyMetres: navigationAccuracy } : {}),
-    } : undefined,
-  [navigationAccuracy, navigationDestination, navigationPosition, navigationRoute]);
 
   const queuedReceipt=offline.queue.find(entry=>entry.batch.batchId===queuedInline?.batchId)?.receipt;
   const queuedReceiptStage=queuedReceipt&&"stage" in queuedReceipt?queuedReceipt.stage:undefined;
@@ -1353,23 +1192,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <Button size="small" icon={<Crosshair size={15}/>} type={canvasTool==='PLACE_MARKER'?'primary':'default'} onClick={()=>{
         setTerrainTool('NONE');setCanvasTool(canvasTool==='PLACE_MARKER'?'BROWSE':'PLACE_MARKER');
       }}>{t("Place marker")}</Button>
-      {canvasTool==='NAVIGATING'?<Button size="small" danger icon={<Square size={14}/>} onClick={()=>stopNavigation(t('Navigation stopped.'))}>{t("Stop navigation")}</Button>:null}
-      <Tag color={routingReady?'green':'default'}>{t(routingReady?'Trail routing ready':'Routing unavailable')}</Tag>
     </Space>
     {draftMarker?<div className="draft-marker-sheet">
       <Typography.Text strong>{t("Draft marker")}</Typography.Text>
       <Typography.Text type="secondary">{draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}</Typography.Text>
       {nearbyDraftPlace?<Alert type="warning" showIcon message={t("Existing location within {distance} m",{distance:Math.round(nearbyDraftPlace.distance)})} description={t("Open it instead of creating a duplicate.")}/>:null}
       <Space wrap size="small">
-        <Button size="small" type="primary" icon={<Navigation size={15}/>} disabled={!routingReady} onClick={()=>beginNavigation(draftMarker)}>{t("Navigate")}</Button>
-        <Button size="small" onClick={()=>{setNavigationStart(draftMarker);setNavigationStatus(t('Manual navigation start set from the draft marker.'));}}>{t("Set start")}</Button>
         {nearbyDraftPlace?<Button size="small" onClick={()=>selectMapPlace(nearbyDraftPlace.place.placeId)}>{t("Open nearby")}</Button>:canCreate?<Button size="small" icon={<MapPinPlus size={15}/>} onClick={()=>openCreate()}>{t("Add place")}</Button>:null}
         <Button size="small" onClick={()=>setCanvasTool('PLACE_MARKER')}>{t("Move")}</Button>
         <Button size="small" danger onClick={()=>{setDraftMarker(undefined);setCanvasTool('BROWSE');}}>{t("Remove")}</Button>
       </Space>
     </div>:null}
-    {navigationStart&&canvasTool!=='NAVIGATING'?<Typography.Text type="secondary">{t("Start")} · {navigationStart[1].toFixed(6)}, {navigationStart[0].toFixed(6)}</Typography.Text>:null}
-    {navigationStatus&&(draftMarker||navigationStart||canvasTool==='NAVIGATING')?<Alert type="info" showIcon message={navigationStatus}/>:null}
     {trailFacts?<Alert type="info" closable onClose={()=>setTrailFacts(undefined)} message={trailFacts.name??trailFacts.ref??'Mapped trail segment'}
       description={[trailFacts.trailClass?.toLocaleLowerCase().replaceAll('_',' '),trailFacts.surface,
         trailFacts.accessClass?`access: ${trailFacts.accessClass.toLocaleLowerCase()}`:undefined,
@@ -1472,8 +1305,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           ...(geologyOutline?[{label:t('Clear geological unit outline'),run:()=>{outlineRequest.current++;setGeologyOutline(undefined);}}]:[]),
         ...(canCreate?[{label:t(createMutationId?'Use coordinates in place draft':'Propose a place here'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
         {label:t('Place a marker here'),run:()=>updateDraftMarker(mapContext.coordinate)},
-        {label:t('Navigate here'),disabled:!routingReady,run:()=>{setLegendOpen(true);void beginNavigation(mapContext.coordinate);}},
-        {label:t('Set navigation start'),run:()=>{setNavigationStart(mapContext.coordinate);setLegendOpen(true);}},
         {label:t('Copy coordinates'),run:()=>{void navigator.clipboard.writeText(`${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`)
           .then(()=>setActionStatus(t('Coordinates copied.'))).catch(()=>setActionStatus(`${t('Coordinates')}: ${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`));}},
       ]}/>:null}
@@ -1551,7 +1382,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   online={offline.online}
                   markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
                   {...(editorMap?.marker?{draftMarker:editorMap.marker}:draftMarker ? { draftMarker } : {})}
-                  {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
                   onSelect={selectMapPlace}
                   onDetectorCandidateSelect={(candidateId) => {
                     setPanelOpen(true);
@@ -1587,7 +1417,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 ) : null}
                 <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={detectorEnabled&&offline.online} places={placesVisible} rasters={visibleRasters}
-                  draftMarker={!!draftMarker} navigation={!!navigationOverlay} selection={selectedScanCells.length>0} {...(discoveryProgress.coverage?{scanCellSize:discoveryProgress.coverage.cellSizeMetres}:{})}
                   controls={{open:legendOpen,onOpenChange:setLegendOpen,view:mapLegendView,onPlacesVisible:setPlacesVisible,
                     candidatesAvailable:offline.online,onCandidatesVisible:enabled=>{setDetectorEnabled(enabled);if(!enabled){setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);}},
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
@@ -1697,7 +1526,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Typography.Text type="secondary">{geographicResultContext(geographicSelection,t)}</Typography.Text>
               <Typography.Text>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</Typography.Text>
               <Space wrap><Button size="small" icon={<Crosshair size={14}/>} onClick={() => setGeographicLocateRevision(value => value + 1)}>{t("Locate")}</Button>
-                <Button size="small" onClick={() => beginNavigation(geographicSelection.location.coordinates)} disabled={!routingReady}>{t("Navigate")}</Button>
                 <Button size="small" onClick={() => setGeographicSelection(undefined)}>{t("Close")}</Button></Space>
             </Space>
           </section> : null}
@@ -1740,8 +1568,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               </Typography.Text>
               <Space wrap size="small">
                 <Button size="small" type="primary" onClick={() => setDetectorDetailsOpen(true)}>{t("Open candidate review")}</Button>
-                <Button size="small" icon={<Navigation size={14} />} disabled={!routingReady}
-                  onClick={() => beginNavigation(selectedDetectorCandidate.location.coordinates)}>{t("Navigate")}</Button>
               </Space>
             </section>
           ) : null}
@@ -2087,7 +1913,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
-            onNavigate={(coordinate) => beginNavigation(coordinate)}
             canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind==='CLIFF_TO_APRON'||bootstrap?.capabilities.canAddBoulder===true)}
             canTransition={bootstrap?.capabilities.canTransition===true}
             canAddPhoto={bootstrap?.capabilities.canAddPhoto===true}

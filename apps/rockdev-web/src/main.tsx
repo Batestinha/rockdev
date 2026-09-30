@@ -11,6 +11,13 @@ import "./styles.css";
 
 if (import.meta.env.PROD) initializeRockdevApplicationUpdates();
 
+// Retire active routing caches after this application version starts. Saved
+// map bundles and their field records live in separate storage.
+if ("caches" in globalThis) void caches.keys().then(names => Promise.all(names
+  .filter(name => name.startsWith("topomare-rockdev-public-routing-v1") ||
+    name.startsWith("topomare-rockdev-portable-routing-v3"))
+  .map(name => caches.delete(name)))).catch(() => undefined);
+
 // Keep shell typography independent of fonts loaded by the map provider.
 function LocalizedApplication() {
   const { language } = useLanguage();

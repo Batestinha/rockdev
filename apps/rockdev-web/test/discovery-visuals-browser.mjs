@@ -40,7 +40,7 @@ function bootstrapLead(candidate = candidatePage.candidates[0]) {
 }
 
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "run-route"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -64,6 +64,10 @@ if (mode === "build") {
     bundle: true, format: "esm", platform: "browser", jsx: "automatic", target: "es2022", minify: false,
     outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
     alias: { "@topomare/rockdev-contracts": join(repository, "packages/contracts/src/index.ts") },
+    plugins:[{name:'unused-vite-inline-workers',setup(bundler){
+      bundler.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
+      bundler.onLoad({filter:/.*/,namespace:'unused-worker'},()=>({contents:'export default class UnusedWorker { constructor(){throw Error("Worker is outside this browser proof")} }',loader:'js'}));
+    }}],
   });
   const html = (await readFile(join(repository, "apps/rockdev-web", entry), "utf8"))
     .replace('/test/browser-workspace-discovery.tsx', '/test/browser-workspace-discovery.js')
@@ -71,7 +75,7 @@ if (mode === "build") {
   await writeFile(join(staticRoot, entry), html);
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "esbuild", entry, sources,
-    serviceWorker: false, unusedTrailAndPortableArchiveWorkers: true }, null, 2) + "\n");
+    serviceWorker: false, unusedAuxiliaryWorkers: true }, null, 2) + "\n");
   process.exit(0);
 }
 
@@ -147,6 +151,8 @@ async function intercept({ requestId, request }) {
     assert.equal(request.method, "GET", "This regression never writes field or account data");
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+    if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:1,
+      distances:{sectorMetres:100,areaMetres:1000,regionMetres:10000},updatedAt:'2026-09-15T00:00:00.000Z',updatedBy:null});
     if(path==='/api/health/live')return await fulfill(requestId,{status:'ok'});
     if(path==='/api/v6/rockdev/search'){
       const query=RockdevSearchQueryV6Schema.parse(Object.fromEntries(url.searchParams));
@@ -250,6 +256,26 @@ try {
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await cdp("Page.navigate", { url: `${base}/${entry}` });
   await settle(false, 0);
+  const routeFreeView=async()=>evaluate(`(() => {const map=window.workspaceDiscoveryFixture?.map;
+    const body=document.body.innerText;
+    return {routeSource:!!map?.getSource('rockdev-navigation'),trailSource:!!map&&Object.keys(map.getStyle()?.sources??{}).some(id=>id.includes('portugal-trails')),
+      zoomControls:!!document.querySelector('.maplibregl-ctrl-zoom-in'),search:!!document.querySelector('input[aria-label="Search Rockdev places, towns, beaches and points of interest"]'),
+      routeActions:/\\bNavigate\\b|Set navigation start|Routing unavailable|Navigation route|Stop navigation/.test(body)};})()`);
+  const desktop=await eventually(async()=>{const value=await routeFreeView();return value.trailSource?value:false;});
+  assert.deepEqual(desktop,{routeSource:false,trailSource:true,zoomControls:true,search:true,routeActions:false});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
+  await delay(300);
+  const mobile=await routeFreeView();
+  assert.deepEqual(mobile,{routeSource:false,trailSource:true,zoomControls:true,search:true,routeActions:false});
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
+  assert(requests.every(request=>!/national-routing|trail-routing|\\.pbf$/u.test(request.path)),
+    'Map browsing must not request a routing graph');
+  await record('desktop-and-mobile-map-retain-trails-controls-search-without-navigation',true);
+  if(mode==='run-route'){
+    assert.equal(errors.length,0,JSON.stringify(errors));
+    assert.equal((await facts()).mapErrors.length,0,JSON.stringify((await facts()).mapErrors));
+    succeeded=true;
+  }else{
   assert.equal(candidateRequests(), 0, "An unopened discovery layer must not load candidates");
   await click('.rockdev-map-legend > summary');
   await eventually(() => evaluate("document.querySelector('.rockdev-map-legend')?.open"));
@@ -411,6 +437,7 @@ try {
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.equal((await facts()).mapErrors.length, 0, JSON.stringify((await facts()).mapErrors));
   succeeded = true;
+  }
 } catch (error) {
   terminalError = String(error);
   try { await writeFile(join(runtime, "failure-state.json"), JSON.stringify({ facts: await facts(), body: await evaluate("document.body.innerText") }, null, 2)); } catch {}
