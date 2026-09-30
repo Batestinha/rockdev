@@ -393,7 +393,12 @@ rockdev_compose up --detach media-gateway api web
 ```
 
 The host scheduler admits the current discovery worker when source registration, scans, context
-refreshes, or learning work are due. Inspect Discovery status for registered source resolutions,
+refreshes, or learning work are due. The read-only pending-work v3 probe labels eligible scan
+jobs as terrain analysis and other discovery work as maintenance. It reports the mainland
+scanning pause separately, because
+maintenance can remain due while scans are paused. Activate the Platform host validator that
+accepts v3 before deploying this probe.
+Inspect Discovery status for registered source resolutions,
 all three candidate kinds, exclusions and per-modality learning state. An empty training set keeps
 the independently usable bootstrap detectors active. Do not create synthetic field truth to force
 training readiness. Inspect immutable v5 receipts for source, configuration, model, memory and wall

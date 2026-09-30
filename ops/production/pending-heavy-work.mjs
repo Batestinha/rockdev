@@ -28,6 +28,15 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     Boolean(discovery && await discovery.pending()) ||
     Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
   );
+  const scanningPaused = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.national_processing_control
+    WHERE territory='MAINLAND' AND paused`);
+  const terrainScanPending = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.discovery_jobs j
+    JOIN rockdev.national_processing_control p USING(territory)
+    WHERE j.kind='SCAN' AND rockdev.scanning_job_allowed(j)
+      AND ((j.state='RUNNING' AND j.lease_until>clock_timestamp()) OR
+        (NOT p.paused AND (j.territory<>'MAINLAND' OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j))
+          AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
+          AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())))`);
   const detectorClass = async (manual) => discoveryEnabled && await exists(`SELECT 1
     FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
     WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
@@ -81,7 +90,9 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     background: workClass(background), lastCompletedAt: null });
   return {
     "rockdev-acquisition": job(false, acquisition),
-    "rockdev-detector": job(foregroundDetector, backgroundDetector),
+    "rockdev-detector": { ...job(foregroundDetector, backgroundDetector),
+      activityKey: terrainScanPending ? "terrain-analysis" : "discovery-maintenance",
+      scanningPaused },
     "rockdev-export": job(exportWork, false),
     "rockdev-map-pack": job(mapPack, false),
   };
@@ -120,7 +131,7 @@ async function main() {
       nationalRawAssets: new NationalRawAssetsService(database),
       dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", discoveryEnabled,
     });
-    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v2", app: "rockdev", jobs }));
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v3", app: "rockdev", jobs }));
   } finally {
     await database.end();
   }
