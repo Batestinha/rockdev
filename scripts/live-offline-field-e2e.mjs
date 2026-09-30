@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 const run=promisify(execFile),origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
- if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','imagery','rock-types','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
+ if(!['browser','credentials','output','candidate-ui','place','problem','role','mobile','imagery','omit-imagery','rock-types','resume-area','retry-area','resume-draft','pack','read-only','import-pack','lose-commit-ack','duplicate-tabs'].includes(name)||!value||options[name])throw Error('Invalid option');options[name]=value;}
 assert.ok(['chromium','firefox'].includes(options.browser));assert.ok(['viewer','contributor_a','contributor_b'].includes(options.role));
 assert.ok(!options['read-only']||options['read-only']==='true');assert.equal(options.role==='viewer',!!options['read-only']);
 for(const name of ['credentials','output'])assert.ok(options[name]?.startsWith('/')&&options[name]===resolve(options[name]));
@@ -21,6 +21,8 @@ if(options['lose-commit-ack'])assert.ok(options['candidate-ui'],'Lost acknowledg
 for(const name of ['place','problem'])assert.match(options[name]??'',/^[a-f0-9-]{36}$/u);
 assert.ok(!options.mobile||options.mobile==='true');
 assert.ok(!options.imagery||options.imagery==='true');
+assert.ok(!options['omit-imagery']||options['omit-imagery']==='true');
+assert.ok(!(options.imagery&&options['omit-imagery']));
 assert.ok(!options['rock-types']||options['rock-types']==='true');
 for(const name of ['resume-area','retry-area']){assert.ok(!options[name]||options[name]==='true');if(options[name])assert.match(options.pack??'',/^[a-f0-9-]{36}$/u);}
 assert.ok(!(options['resume-area']&&options['retry-area']));assert.ok(!(options['retry-area']&&options['resume-draft']));process.umask(0o077);
@@ -105,7 +107,7 @@ async function savedOrthophotosPaint(){
  if(restorePanel)await hidePanel.click();
  const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor();
  if(!await summary.evaluate(e=>e.parentElement.open))await summary.click();
- const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Raster maps$/u});await rasters.waitFor();
+ const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Imagery & geology$/u});await rasters.waitFor();
  if(!await rasters.evaluate(e=>e.parentElement.open))await rasters.click();
  const control=page.getByRole('switch',{name:'Show DGT orthophotos',exact:true});await control.waitFor();assert.equal(await control.isEnabled(),true);
  if(await control.getAttribute('aria-checked')==='true')await control.click();await summary.click();await page.waitForTimeout(1000);
@@ -129,7 +131,7 @@ async function savedRockTypesPaint(){
  const restorePanel=!!options.mobile&&await hidePanel.isVisible();if(restorePanel)await hidePanel.click();
  const legend=page.locator('.rockdev-map-legend'),summary=legend.locator(':scope > summary');
  if(!await legend.evaluate(e=>e.open))await summary.click();
- const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Raster maps$/u});
+ const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Imagery & geology$/u});
  if(!await rasters.evaluate(e=>e.parentElement.open))await rasters.click();
  const control=page.getByRole('switch',{name:'Show Rock types',exact:true});assert.equal(await control.isEnabled(),true);
  if(await control.getAttribute('aria-checked')!=='true')await control.click();
@@ -180,6 +182,16 @@ try{
   if(await update.isVisible()){
    await update.click();await update.waitFor({state:'hidden',timeout:45000});
    await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
+  }
+  if(options['omit-imagery']){
+   const legend=page.locator('.rockdev-map-legend'),summary=legend.locator(':scope > summary');
+   if(!await legend.evaluate(e=>e.open))await summary.click();
+   const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Imagery & geology$/u});
+   if(!await rasters.evaluate(e=>e.parentElement.open))await rasters.click();
+   const imagery=page.getByRole('switch',{name:'Show DGT orthophotos',exact:true});
+   if(await imagery.getAttribute('aria-checked')==='true')await imagery.click();
+   assert.equal(await imagery.getAttribute('aria-checked'),'false');
+   await summary.click();
   }
   await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:45000});await page.waitForTimeout(400);
   const before=new URL(page.url());
@@ -247,6 +259,7 @@ try{
   const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v8/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());
   const selection=response.request().postDataJSON();assert.equal(selection.schemaVersion,8);
   assert.equal(Object.hasOwn(selection,'includeRouting'),false,'Version 8 must omit includeRouting');
+  if(options['omit-imagery'])assert.ok(!selection.sourceIds.includes('ortofotos'));
   // Observe the status consumed by the native UI. Chromium can discard the
   // response body before CDP reads it during large background map requests.
   await page.waitForFunction(id=>Object.keys(localStorage).some(key=>{
