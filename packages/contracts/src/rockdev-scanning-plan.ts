@@ -18,7 +18,7 @@ export const ScanningStageSchema=z.object({
 }).strict();
 export const ScanningPlanSchema=z.object({
   schemaVersion:z.literal(1),name:z.string().trim().min(1).max(120),
-  manual:z.object({pauseAfterCompletion:z.boolean().default(true)}).strict(),
+  manual:z.object({pauseAfterCompletion:z.boolean().default(true),afterStageId:UuidSchema.nullable().optional()}).strict(),
   origin:Point,bandMetres:z.number().int().min(512).max(100000).default(8000),
   stages:z.array(ScanningStageSchema).min(1).max(48),
   requiredModalities:z.array(z.enum(['LIDAR','VISUAL'])).min(1).max(2),
@@ -26,6 +26,8 @@ export const ScanningPlanSchema=z.object({
   const ids=new Map(plan.stages.map(s=>[s.id,s]));
   if(ids.size!==plan.stages.length)ctx.addIssue({code:'custom',message:'Stage IDs must be unique'});
   if(new Set(plan.requiredModalities).size!==plan.requiredModalities.length)ctx.addIssue({code:'custom',message:'Modalities must be unique'});
+  if(plan.manual.afterStageId&&!plan.stages.some(s=>s.id===plan.manual.afterStageId&&s.parentId===null))
+    ctx.addIssue({code:'custom',path:['manual','afterStageId'],message:'Place manual selections after a top level stage or group'});
   for(const [index,stage] of plan.stages.entries()){
     if((stage.kind==='STAGE')!==Boolean(stage.selector))
       ctx.addIssue({code:'custom',path:['stages',index,'selector'],message:'Leaf stages need a selector; groups only contain stages'});

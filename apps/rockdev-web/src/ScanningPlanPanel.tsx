@@ -43,10 +43,28 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     const batch=new URLSearchParams(window.location.search).get('manualRequest');
     if(batch)document.getElementById(`scanning-manual-${batch}`)?.scrollIntoView({block:'center'});
   },[Boolean(draft),status?.manualBatches.length]);
-  const change=(next:ScanningPlan)=>{dirty.current=true;setDraft(next);setNotice(undefined);onPreviewMap([]);};
+  const change=(next:ScanningPlan)=>{
+    if(next.manual.afterStageId&&!next.stages.some(s=>s.id===next.manual.afterStageId&&s.parentId===null)){
+      const roots=draft?.stages.filter(s=>s.parentId===null)??[],index=roots.findIndex(s=>s.id===next.manual.afterStageId);
+      const preceding=roots.slice(0,index).reverse().find(s=>next.stages.some(n=>n.id===s.id&&n.parentId===null));
+      next={...next,manual:{...next.manual,afterStageId:preceding?.id??null}};
+    }
+    dirty.current=true;setDraft(next);setNotice(undefined);onPreviewMap([]);
+  };
   const update=(stage:ScanningStage)=>draft&&change({...draft,stages:draft.stages.map(s=>s.id===stage.id?stage:s)});
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError(undefined);try{await work();}catch(e){setError(e instanceof Error&&e.name==='ZodError'?'Complete the stage conditions and choose valid boundaries before previewing.':e instanceof Error?e.message:'Could not update the scanning plan');}finally{setBusy(false);}};
+  const rootOrder: (string|null)[]=draft?draft.stages.filter(s=>s.parentId===null).map(s=>s.id):[];
+  rootOrder.splice(draft?.manual.afterStageId?rootOrder.indexOf(draft.manual.afterStageId)+1:0,0,null);
+  const moveRoot=(id:string|null,delta:number)=>{
+    if(!draft)return;const order=[...rootOrder],index=order.indexOf(id),target=index+delta;
+    if(index<0||target<0||target>=order.length)return;
+    [order[index],order[target]]=[order[target]!,order[index]!];
+    const roots=order.filter((id):id is string=>id!==null).map(id=>draft.stages.find(s=>s.id===id)!);
+    let at=0;change({...draft,manual:{...draft.manual,afterStageId:order[order.indexOf(null)-1]??null},
+      stages:draft.stages.map(s=>s.parentId===null?roots[at++]!:s)});
+  };
   const move=(stage:ScanningStage,delta:number)=>{
+    if(stage.parentId===null)return moveRoot(stage.id,delta);
     if(!draft)return;const siblings=draft.stages.filter(s=>s.parentId===stage.parentId),other=siblings[siblings.findIndex(s=>s.id===stage.id)+delta];if(!other)return;
     const stages=[...draft.stages],a=stages.findIndex(s=>s.id===stage.id),b=stages.findIndex(s=>s.id===other.id);[stages[a],stages[b]]=[stages[b]!,stages[a]!];change({...draft,stages});
   };
@@ -85,7 +103,16 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     setNotice('Area imported. Choose it in an imported-area condition.');
   });
   const editorProps={boundaries:status?.diagnostics??[],regions,drawnArea,point:referencePoint,onDraw:onDrawArea,onPoint:onPickPoint};
-  const render=(parent:string|null,depth=0):ReactNode=>draft?.stages.filter(s=>s.parentId===parent).map(stage=>{
+  const manualRow=()=>draft?<article className="priority-rule" key="manual" aria-label="Explicit manual selections">
+    <strong>Explicit manual selections</strong>
+    {canAdmin?<Space wrap>
+      <Button aria-label="Move explicit manual selections up" disabled={rootOrder.indexOf(null)===0} onClick={()=>moveRoot(null,-1)}>↑</Button>
+      <Button aria-label="Move explicit manual selections down" disabled={rootOrder.indexOf(null)===rootOrder.length-1} onClick={()=>moveRoot(null,1)}>↓</Button>
+      <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>Pause after each batch by default</Checkbox>
+    </Space>:null}
+  </article>:null;
+  const render=(parent:string|null,depth=0):ReactNode=>(parent===null?rootOrder.map(id=>id===null?null:draft?.stages.find(s=>s.id===id)):draft?.stages.filter(s=>s.parentId===parent))?.map(stage=>{
+    if(!stage)return manualRow();
     const progress=status?.stages.find(s=>s.id===stage.id);
     const updateRules=(rules:PriorityRule[])=>update({...stage,rules});
     return <article className="priority-rule" id={`scanning-stage-${stage.id}`} key={stage.id} style={{marginLeft:depth*12}}>
@@ -134,13 +161,12 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
   return <section className="discovery-progress-card priority-rules" aria-label="Scanning plan">
     <Typography.Title level={4}>Scanning plan</Typography.Title>
     {error?<Alert type="error" message={error}/>:null}{notice?<Alert type="info" message={notice}/>:null}
-    {status?.paused?<Alert type="warning" message="Automatic progression is paused. Manual batches can still run."
+    {status?.paused?<Alert type="warning" message="Automatic progression is paused. Manual batches can run when their queue position is reached."
       action={canAdmin?<Button disabled={!online||busy} onClick={()=>void action(async()=>{
         await scanningRequest('/v1/rockdev/scanning-plan/resume',{requestId:crypto.randomUUID(),expectedGeneration:status.pauseGeneration});setVersion(v=>v+1);onApplied();
       })}>Resume progression</Button>:null}/>:null}
-    <p>Manual selections run first. Each automatic stage finishes its downloads, scans and map publication before the next stage starts. Failed work keeps its stage open.</p>
-    {draft?<><article className="priority-rule"><strong>1. Explicit manual selections</strong>
-      {canAdmin?<Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{pauseAfterCompletion:e.target.checked}})}>Pause after each batch by default</Checkbox>:null}</article>
+    <p>Scanning follows the order below. Manual selections start first by default and can move between stages and groups. Each stage finishes its downloads, scans and map publication before the next stage starts. Failed work keeps its stage open.</p>
+    {draft?<>
       {canAdmin?<Space wrap><label>Band width (m) <InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
         <label>Center longitude <InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
         <label>Center latitude <InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>

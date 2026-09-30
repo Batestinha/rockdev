@@ -49,7 +49,7 @@ export async function reconcileScanningProgress(db:DiscoveryDatabase,limit=64){
       'partial',count(*) FILTER(WHERE (m.mask->>'excludedCoreSquareMetres')::float>0 AND NOT (m.mask->>'fullyExcluded')::boolean),
       'excludedSquareMetres',coalesce(sum((m.mask->>'excludedCoreSquareMetres')::float),0)) counts
     FROM rockdev.scanning_manual_batches b JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id
-    JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id WHERE p.completed_at IS NULL
+    JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id WHERE p.completed_at IS NULL AND rockdev.scanning_manual_ready()
     GROUP BY b.id HAVING bool_and(m.state IN ('SCANNED','SKIPPED','UNAVAILABLE')) ORDER BY min(b.created_at),b.id LIMIT 100`)).rows;
   for(const batch of manual){
     await db.query('UPDATE rockdev.scanning_manual_progress SET completed_at=clock_timestamp() WHERE request_id=$1',[batch.id]);
@@ -62,6 +62,7 @@ export async function reconcileScanningProgress(db:DiscoveryDatabase,limit=64){
     let completedAncestors:string[]=[];
     for(const stage of stages){
       if(stage.state==='COMPLETED')continue;
+      if(!(await db.query<{allowed:boolean}>('SELECT rockdev.scanning_stage_allowed($1) allowed',[stage.stage_id])).rows[0]!.allowed)break;
       const pausing=control.paused||events.some(e=>e.pause);
       if(stage.state==='WAITING'&&pausing&&!(stage.kind==='GROUP'&&completedAncestors.includes(stage.stage_id)&&stage.total===stage.resolved))break;
       if(stage.state==='WAITING'){

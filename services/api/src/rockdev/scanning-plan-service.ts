@@ -95,12 +95,12 @@ function unassignedPolicyMask(inputs:ScanningInputs):ScanPolicyMask{
 export async function scanningCellPreparations(db:DiscoveryDatabase,x:number,y:number,modality:'LIDAR'|'VISUAL',sourceSha256:string):Promise<{mask:ScanPolicyMask;inputs:ScanningInputs}[]>{
   const rows=(await db.query<{mask:unknown;inputs:unknown}>(`SELECT mask,inputs FROM (
     SELECT m.mask,b.inputs,0 precedence,b.created_at FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
-      WHERE m.cell_x=$1 AND m.cell_y=$2 AND m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
+      WHERE rockdev.scanning_manual_ready() AND m.cell_x=$1 AND m.cell_y=$2 AND m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
     UNION ALL SELECT p.mask,r.inputs,1,r.created_at FROM rockdev.scanning_control c
       JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision JOIN rockdev.scanning_plan_cells p ON p.revision=c.revision
       JOIN rockdev.scanning_cell_progress cp ON cp.execution_id=c.execution_id AND cp.cell_x=p.cell_x AND cp.cell_y=p.cell_y
       JOIN rockdev.scanning_stage_progress s ON s.execution_id=c.execution_id AND s.stage_id=p.stage_id
-      WHERE p.cell_x=$1 AND p.cell_y=$2 AND cp.state IN ('PENDING','BLOCKED') AND s.state='ACTIVE'
+      WHERE p.cell_x=$1 AND p.cell_y=$2 AND cp.state IN ('PENDING','BLOCKED') AND s.state='ACTIVE' AND rockdev.scanning_stage_allowed(s.stage_id)
         AND NOT c.paused AND rockdev.discovery_automatic_scanning() AND NOT (p.mask->>'fullyExcluded')::boolean
     ) options WHERE $3='LIDAR' AND rockdev.scanning_source_selected($4,inputs)
       AND rockdev.scanning_cell_allowed($1,$2) ORDER BY precedence,created_at LIMIT 101`,[x,y,modality,sourceSha256])).rows;

@@ -85,11 +85,17 @@ try{
   assert(await evaluate(`document.body.textContent.includes('Explicit manual selections')`));
   await evaluate(`document.querySelector('[aria-label="Move Remaining up"]').click()`);await button('Add group');
   await until(()=>evaluate(`document.querySelectorAll('input[aria-label="Stage name"]').length===4`));
+  await evaluate(`document.querySelector('[aria-label="Move explicit manual selections down"]').click()`);
+  await until(()=>evaluate(`document.querySelector('[aria-label="Explicit manual selections"]').getBoundingClientRect().top>document.getElementById('scanning-stage-${id(1)}').getBoundingClientRect().bottom-1`));
+  await evaluate(`document.querySelector('[aria-label="Move explicit manual selections down"]').click()`);
+  assert(await evaluate(`document.querySelector('[aria-label="Move explicit manual selections down"]').disabled`));
+  await evaluate(`document.querySelector('[aria-label="Move explicit manual selections up"]').click()`);
   await evaluate(`document.querySelector('[aria-label="Enable Protected"]').click()`);
   await button('Preview plan');await until(()=>requests.some(r=>r.path.endsWith('/preview')));
   assert.equal(preview.stages.find(s=>s.id===id(2)).enabled,false);assert.equal(preview.stages.find(s=>s.id===id(3)).parentId,id(1));
   assert(preview.stages.indexOf(preview.stages.find(s=>s.id===id(3)))<preview.stages.indexOf(preview.stages.find(s=>s.id===id(2))));
   assert.equal(preview.stages.at(-1).pauseAfterCompletion,true);checks.push('reordered nested stages, enable toggle, added group and default pause reach the validated preview');
+  assert.equal(preview.manual.afterStageId,id(1));checks.push('manual selections move between groups and their position reaches the validated preview');
   await until(()=>evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent==='Apply this preview'&&!b.disabled)`));
   await evaluate(`document.querySelector('[aria-label="Enable Protected"]').click()`);
   assert(await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Apply this preview').disabled`));checks.push('edits invalidate the previous preview');
