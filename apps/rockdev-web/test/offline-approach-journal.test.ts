@@ -44,4 +44,15 @@ describe('offline shared component capture',()=>{
     expect(()=>validateOfflineApproachCapture(op,f.workspace)).not.toThrow();
     expect(()=>validateOfflineApproachCapture({...op,location:{type:'Point',coordinates:[-9.0001,38]}} as typeof op,f.workspace)).toThrow('every selected Sector');
   });
+  it('changes one owner path while preserving unsaved unchanged owners, and requires the changed owner’s entry',()=>{
+    const f=fixture();f.workspace.placeHierarchy.places=f.workspace.placeHierarchy.places.filter(p=>p.placeId===id(10));
+    const op=RockdevOfflineApproachOperationSchema.parse({kind:'APPROACH_OWNERS',operationId:id(15),observedAt,approachId:id(3),
+      expectedMembershipRevision:1,owners:[{sectorId:id(10),pathId:id(16)},{sectorId:id(11),pathId:id(8)}],ownerContext:[f.context[0]!],
+      newSegments:[{segmentId:id(17),sections:[{mode:'FREE',coordinates:[start,[-8.999,38.0001],end]}]}],
+      newPaths:[{pathId:id(16),entryPointId:id(7),segmentIds:[id(17)],notes:'',characteristics:[]}]});
+    if(op.kind!=='APPROACH_OWNERS')throw Error('Owner fixture required');
+    expect(()=>validateOfflineApproachCapture(op,f.workspace)).not.toThrow();
+    expect(()=>validateOfflineApproachCapture({...op,newPaths:[{...op.newPaths[0]!,entryPointId:id(9)}]},f.workspace)).toThrow('saved named Sector entry');
+    expect(()=>validateOfflineApproachCapture({...op,ownerContext:[]},f.workspace)).toThrow('every selected Sector');
+  });
 });

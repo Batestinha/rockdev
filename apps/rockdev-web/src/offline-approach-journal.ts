@@ -78,14 +78,25 @@ export function validateOfflineApproachCapture(op:RockdevOfflineApproachOperatio
   if(op.kind==='APPROACH_PATH'){
     const path=a.paths.find(p=>p.pathId===op.pathId&&!p.retiredAt);if(!path)throw refresh();checkContext(a,[path.pathId],Boolean(op.geometry));
     if(op.geometry&&(path.geometryRevision!==op.geometry.expectedRevision||!entry(op.geometry.entryPointId)||op.geometry.segmentIds.some(id=>!a.segments.some(s=>s.segmentId===id&&!s.retiredAt)))||
-      op.notes&&path.notesRevision!==op.notes.expectedRevision||op.characteristics&&(path.characteristicsRevision!==op.characteristics.expectedRevision||path.geometryRevision!==op.characteristics.expectedGeometryRevision))throw refresh();return;
+      op.notes&&path.notesRevision!==op.notes.expectedRevision||op.characteristics&&(path.characteristicsRevision!==op.characteristics.expectedRevision||
+        path.geometryRevision+(op.geometry?1:0)!==op.characteristics.expectedGeometryRevision))throw refresh();return;
   }
   if(op.expectedMembershipRevision!==a.membershipRevision)throw refresh();
   if(op.kind==='APPROACH_RETIRE'){
     if(op.expectedIdentityRevision!==a.identityRevision)throw refresh();checkContext(a,a.paths.map(p=>p.pathId),false);return;
   }
   if(op.kind==='APPROACH_OWNERS'){
-    op.owners.forEach(o=>sector(o.sectorId));
+    const shared=[...new Set(op.newPaths.flatMap(p=>p.segmentIds).filter(id=>a.segments.some(s=>s.segmentId===id)))];
+    if(shared.length!==(op.sharedSegmentRevisions??[]).length||shared.some(id=>
+      op.sharedSegmentRevisions?.find(s=>s.segmentId===id)?.expectedRevision!==a.segments.find(s=>s.segmentId===id)?.revision))
+      throw new Error('Save and compare every reused shared segment revision before creating its owner branch.');
+    const changed=op.owners.filter(o=>!a.owners.some(old=>old.sectorId===o.sectorId&&old.pathId===o.pathId));
+    for(const owner of changed){
+      sector(owner.sectorId);
+      const path=op.newPaths.find(p=>p.pathId===owner.pathId)??a.paths.find(p=>p.pathId===owner.pathId),point=path&&entry(path.entryPointId);
+      if(!point||!('sectorId' in point)||point.sectorId!==owner.sectorId)
+        throw new Error('Each added or replaced owner needs its saved named Sector entry point.');
+    }
     checkContext(a,a.owners.filter(o=>!op.owners.some(n=>n.sectorId===o.sectorId&&n.pathId===o.pathId)).map(o=>o.pathId),false);
   }
 }

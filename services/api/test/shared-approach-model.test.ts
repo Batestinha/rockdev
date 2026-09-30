@@ -72,4 +72,15 @@ describe('shared approach independent revisions',()=>{
     expect(changed.paths[0]!.coordinates[1]).toEqual(start);expect(changed.paths[1]).toEqual(current.paths[1]);
     expect(changed.paths[0]!.characteristics[0]!.status).toBe('NEEDS_REVIEW');
   });
+  it('pins every reused prefix revision while creating an owner branch',()=>{
+    const current=fixture(),request={...common,expectedMembershipRevision:1,owners:[...current.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId})),
+      {sectorId:id(42),pathId:id(22)}],ownerContext:[],newSegments:[{segmentId:id(13),sections:[{mode:'FREE' as const,coordinates:[fork,[-8.997,38] as [number,number]]}]}],
+      newPaths:[{pathId:id(22),entryPointId:id(32),segmentIds:[id(10),id(13)],notes:'',characteristics:[]}],
+      sharedSegmentRevisions:[{segmentId:id(10),expectedRevision:1}]};
+    const branched=editApproachMembership(current,actor,request);expect(branched.paths[2]!.segmentIds).toEqual([id(10),id(13)]);
+    expect(branched.paths.slice(0,2)).toEqual(current.paths);expect(branched.owners[2]!.preferenceTier).toBeNull();
+    expect(()=>editApproachMembership(current,actor,{...request,sharedSegmentRevisions:[]})).toThrow('every shared segment');
+    const changed=structuredClone(current);changed.segments[0]!.revision=2;
+    expect(()=>editApproachMembership(changed,actor,request)).toThrow('Shared prefix segment changed');
+  });
 });

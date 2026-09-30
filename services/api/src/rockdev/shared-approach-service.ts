@@ -2,7 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {ApproachCreateRequestSchema,ApproachIdentityPatchSchema,ApproachMembershipPatchSchema,ApproachMutationResponseSchema,
   ApproachPathPatchSchema,ApproachQueryV2Schema,ApproachRecordSchema,ApproachRetireSchema,ApproachSegmentPatchSchema,
-  RockdevAccessPlaceResponseV2Schema,SectorApproachPreferencesSchema,canonicalJson,matchesApproachPathFilters,
+  RockdevAccessPlaceResponseV2Schema,RockdevAccessEndpointContextV2Schema,UuidSchema,SectorApproachPreferencesSchema,canonicalJson,matchesApproachPathFilters,
   RockdevParkingCreateRequestV2Schema,RockdevParkingUpdateRequestV2Schema,RockdevEntryCreateRequestV2Schema,
   RockdevEntryUpdateRequestV2Schema,RockdevAccessRetireRequestV2Schema,RockdevOfflineApproachContextSchema,
   approachComponentIdentity,type ApproachRecord,type ApproachOwnerContextSchema,type ApproachSection} from '@topomare/rockdev-contracts';
@@ -48,6 +48,32 @@ export class RockdevSharedApproachService{
           geometryRevision:a.paths.find(p=>p.pathId===o.pathId)!.geometryRevision,membershipRevision:o.membershipRevision,preferenceRevision:o.preferenceRevision}))),
         network:await this.network.current(),snapRadiusMetres:radius,preferenceRevision:pref===null?null:Number(pref)});
     }finally{client.release();}
+  }
+  async endpointContext(endpointId:string,kind:'PARKING'|'ENTRY_POINT'){
+    UuidSchema.parse(endpointId);const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
+      const table=kind==='PARKING'?'access_parkings':'sector_access_points';
+      const endpoint=(await client.query(`SELECT aggregate_revision::text FROM rockdev.${table} WHERE id=$1 AND tombstoned_at IS NULL`,[endpointId])).rows[0];
+      if(!endpoint)throw new RockdevSharedApproachError('resource_not_found','The active endpoint was not found');
+      const rows=(await client.query(`SELECT o.sector_id,o.approach_id,o.path_id,o.membership_revision::text,
+        coalesce(preference.revision,1)::text preference_revision,path->>'geometryRevision' geometry_revision,sector.name
+        FROM rockdev.shared_approaches a JOIN rockdev.shared_approach_owners o ON o.approach_id=a.id AND o.retired_at IS NULL
+        JOIN rockdev.development_place_containers sector ON sector.id=o.sector_id
+        LEFT JOIN rockdev.sector_approach_preferences preference ON preference.sector_id=o.sector_id
+        CROSS JOIN LATERAL jsonb_array_elements(a.payload->'paths') path
+        WHERE a.retired_at IS NULL AND path->>'pathId'=o.path_id::text AND
+          ($2::text='PARKING' AND a.parking_id=$1::uuid OR $2::text='ENTRY_POINT' AND path->>'entryPointId'=$1::text)
+        ORDER BY a.id,o.sector_id LIMIT 129`,[endpointId,kind])).rows;
+      if(rows.length>128)throw new RockdevSharedApproachError('missing_owner_context','This endpoint affects more than 128 Sector paths. Narrow shared ownership before moving it.');
+      const names=new Map(rows.map(r=>[r.sector_id,r.name]));
+      const response=RockdevAccessEndpointContextV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.access.v2',endpointKind:kind,
+        endpointId,endpointRevision:Number(endpoint.aggregate_revision),sectorNames:[...names].map(([sectorId,name])=>({sectorId,name})),
+        ownerContext:rows.map(r=>({sectorId:r.sector_id,approachId:r.approach_id,pathId:r.path_id,
+          geometryRevision:Number(r.geometry_revision),membershipRevision:Number(r.membership_revision),preferenceRevision:Number(r.preference_revision)}))});
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally{client.release();}
   }
   async radius(actorUserId:string,radiusMetres:number){
     const radius=z.number().finite().min(1).max(100).parse(radiusMetres);
@@ -369,7 +395,9 @@ export class RockdevSharedApproachService{
       AND ($3 OR NOT(sector_id=ANY($2::uuid[])))`,[record.approachId,record.owners.map(o=>o.sectorId),Boolean(record.retiredAt)]);
     if(!record.retiredAt)for(const o of record.owners)await client.query(`INSERT INTO rockdev.shared_approach_owners
       (approach_id,sector_id,path_id,membership_revision) VALUES($1,$2,$3,$4) ON CONFLICT(approach_id,sector_id)
-      DO UPDATE SET path_id=$3,membership_revision=$4,retired_at=NULL`,[record.approachId,o.sectorId,o.pathId,o.membershipRevision]);
+      DO UPDATE SET path_id=$3,membership_revision=$4,
+        preference_tier=CASE WHEN rockdev.shared_approach_owners.retired_at IS NULL THEN rockdev.shared_approach_owners.preference_tier ELSE NULL END,
+        retired_at=NULL`,[record.approachId,o.sectorId,o.pathId,o.membershipRevision]);
     const current=record.retiredAt?record:await this.hydrate(client,record),bytes=canonicalJson(current);
     await client.query(`INSERT INTO rockdev.shared_approach_revisions(approach_id,record_revision,actor_user_id,mutation_id,payload,payload_sha256)
       VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[record.approachId,revision,actorUserId,mutation.mutationId,bytes,digest(current)]);

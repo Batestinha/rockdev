@@ -99,13 +99,18 @@ export function editApproachMembership(current:ApproachRecord,actorUserId:string
   equalRevision(current.membershipRevision,r.expectedMembershipRevision,'Approach owner membership');
   const changed=current.owners.filter(o=>!r.owners.some(n=>n.sectorId===o.sectorId&&n.pathId===o.pathId));
   requireApproachOwnerContext(current,changed.map(o=>o.pathId),r.ownerContext,false);
+  const shared=[...new Set(r.newPaths.flatMap(p=>p.segmentIds).filter(id=>current.segments.some(s=>s.segmentId===id)))];
+  if(shared.length!==(r.sharedSegmentRevisions??[]).length||(r.sharedSegmentRevisions??[]).some(s=>!shared.includes(s.segmentId)))
+    throw new RockdevSharedApproachError('missing_owner_context','Review the revision of every shared segment before reusing its geometry');
+  for(const id of shared)equalRevision(current.segments.find(s=>s.segmentId===id)!.revision,
+    r.sharedSegmentRevisions!.find(s=>s.segmentId===id)!.expectedRevision,'Shared prefix segment');
   if(r.newSegments.some(s=>next.segments.some(o=>o.segmentId===s.segmentId))||r.newPaths.some(p=>next.paths.some(o=>o.pathId===p.pathId)))
     throw new RockdevSharedApproachError('invalid_membership','New component identities must not replace existing components');
   next.segments.push(...r.newSegments.map(s=>({...s,revision:1})));
   next.paths.push(...r.newPaths.map(p=>({...p,geometryRevision:1,notesRevision:1,characteristicsRevision:1,...resolveApproachPath(next,p),
     characteristics:p.characteristics.map(c=>({...c,geometryRevision:1,status:'ACTIVE' as const,observedAt:r.observedAt,actorUserId}))})));
   next.owners=r.owners.map(o=>{const old=current.owners.find(n=>n.sectorId===o.sectorId);
-    return old&&old.pathId===o.pathId?old:{...o,approachId:current.approachId,membershipRevision:(old?.membershipRevision??0)+1,
+    return old&&old.pathId===o.pathId?old:{...o,approachId:current.approachId,membershipRevision:(old?.membershipRevision??current.membershipRevision)+1,
       preferenceTier:old?.preferenceTier??null,preferenceRevision:old?.preferenceRevision??1,preferred:old?.preferred??false};});
   next.paths=next.paths.filter(p=>next.owners.some(o=>o.pathId===p.pathId));next.membershipRevision++;
   return ApproachRecordSchema.parse(next);

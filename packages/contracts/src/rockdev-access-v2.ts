@@ -84,6 +84,8 @@ export const ApproachPathPatchSchema=z.object({...Common,ownerContext:Contexts,
 export const ApproachMembershipPatchSchema=z.object({...Common,expectedMembershipRevision:Revision,
   owners:z.array(z.object({sectorId:UuidSchema,pathId:UuidSchema}).strict()).min(1).max(128),ownerContext:Contexts,
   newSegments:z.array(ApproachSegmentInputSchema).max(2048).default([]),newPaths:z.array(ApproachPathInputSchema).max(128).default([]),
+  sharedSegmentRevisions:z.array(z.object({segmentId:UuidSchema,expectedRevision:Revision}).strict()).max(128)
+    .refine(rows=>new Set(rows.map(r=>r.segmentId)).size===rows.length,'Shared segment revisions must be unique').optional(),
 }).strict().refine(p=>new Set(p.owners.map(o=>o.sectorId)).size===p.owners.length&&new Set(p.owners.map(o=>o.pathId)).size===p.owners.length,'Sector owners must be unique');
 export const SectorApproachPreferencesSchema=z.object({...Common,expectedRevision:Revision,
   preferences:z.array(z.object({approachId:UuidSchema,tier:z.number().int().positive().safe().nullable()}).strict()).max(128)
@@ -105,6 +107,11 @@ export const RockdevAccessPlaceResponseV2Schema=z.object({schemaVersion:z.litera
   .refine(p=>p.placeKind==='SECTOR'?p.preferenceRevision!==null:p.preferenceRevision===null,
     'Only Sectors have preference revisions');
 export type RockdevAccessPlaceResponseV2=z.infer<typeof RockdevAccessPlaceResponseV2Schema>;
+export const RockdevAccessEndpointContextV2Schema=z.object({schemaVersion:z.literal(2),contract:z.literal(ROCKDEV_ACCESS_V2_CONTRACT),
+  endpointKind:z.enum(['PARKING','ENTRY_POINT']),endpointId:UuidSchema,endpointRevision:Revision,
+  ownerContext:Contexts,sectorNames:z.array(z.object({sectorId:UuidSchema,name:Name}).strict()).max(128),
+}).strict().refine(c=>new Set(c.sectorNames.map(s=>s.sectorId)).size===c.sectorNames.length&&
+  c.ownerContext.every(o=>c.sectorNames.some(s=>s.sectorId===o.sectorId)), 'Every affected owner needs a Sector label');
 export const ApproachQueryV2Schema=z.object({characteristicFilters:CharacteristicFilterQuerySchema}).strict()
   .refine(q=>q.characteristicFilters.every(f=>['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'].includes(f.key)),
     'Only complete approach path characteristics apply to this query');

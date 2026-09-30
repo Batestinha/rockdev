@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ApproachMutationResponseSchema,ApproachQueryV2Schema,RockdevAccessPlaceResponseV2Schema,RockdevOfflineApproachOperationSchema,
-  rockdevOfflineApproachRequest,UuidSchema,type RockdevOfflineApproachOperation} from '@topomare/rockdev-contracts';
+  rockdevOfflineApproachRequest,UuidSchema,RockdevAccessEndpointContextV2Schema,type RockdevOfflineApproachOperation} from '@topomare/rockdev-contracts';
 
 async function boundedJson(response:Response,maximum:number){
   const reader=response.body?.getReader();if(!reader)throw Error('The approach response is empty.');
@@ -23,6 +23,13 @@ export async function loadSharedPlaceAccess(placeId:string,signal?:AbortSignal,i
   const value=RockdevAccessPlaceResponseV2Schema.parse(await boundedJson(await request(`/v2/rockdev/places/${encodeURIComponent(placeId)}/access?${parameters}`,
     signal?{signal}:{}),16*1024**2));
   if(value.placeId!==placeId)throw Error('Approach response belongs to a different place.');return value;
+}
+export async function loadSharedEndpointContext(id:string,kind:'PARKING'|'ENTRY_POINT',signal?:AbortSignal){
+  UuidSchema.parse(id);
+  const response=RockdevAccessEndpointContextV2Schema.parse(await boundedJson(await request(
+    `/v2/rockdev/access/${kind==='PARKING'?'parkings':'sector-points'}/${id}/context`,signal?{signal}:{}),131072));
+  if(response.endpointId!==id||response.endpointKind!==kind)throw Error('Shared endpoint context belongs to a different point.');
+  return response;
 }
 export function approachOperationEndpoint(op:RockdevOfflineApproachOperation):{path:string;method:'POST'|'PATCH'|'DELETE'}{
   const root='/v2/rockdev/access',id=(value:string)=>encodeURIComponent(UuidSchema.parse(value));

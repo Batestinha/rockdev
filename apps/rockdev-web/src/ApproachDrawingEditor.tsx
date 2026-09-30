@@ -5,7 +5,7 @@ import type {z} from 'zod';
 import {ApproachMap} from './ApproachMap.js';
 import {ApproachNetworkClient} from './approach-network-client.js';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
-  redoApproachDrawing,undoApproachDrawing,type ApproachDrawingHistory} from './approach-drawing.js';
+  redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,type ApproachDrawingHistory} from './approach-drawing.js';
 import {saveApproachSnapRadius} from './shared-access-api.js';
 
 export function ApproachDrawingEditor({catalog,online,network,start,end,initialSections=[],initialRadius=25,initialHistory,onHistory,onRadiusSave,onSave}:{
@@ -58,7 +58,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
       {mode==='FOLLOW'?<Button disabled={history.present.anchors.length<2||!network} loading={busy} onClick={()=>void preview()}>Preview Follow section</Button>:null}
       <Button disabled={busy||history.present.anchors.length<2||mode==='FOLLOW'&&!candidate}
         onClick={()=>{const shown=candidate;change(h=>commitApproachSection(h,mode,shown));}}>Commit section</Button>
-      <Button disabled={busy} onClick={()=>change(()=>approachDrawingHistory(start))}>Redraw this segment</Button>
+      <Button disabled={busy} onClick={()=>change(h=>changeApproachDrawing(h,draft=>{draft.sections=[];draft.anchors=[start];}))}>Redraw this segment</Button>
       <Button type="primary" loading={busy} onClick={()=>void save()}>Save complete path</Button>
     </Space>
     <Typography.Text type="secondary">{history.present.sections.length} committed sections. Saved Follow geometry stays pinned to its source release.</Typography.Text>

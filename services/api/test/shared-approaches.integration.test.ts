@@ -55,6 +55,10 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
       expect((await service.create(actor,request)).replayed).toBe(true);
       await expect(service.create(actor,{...request,name:'Changed receipt'})).rejects.toThrow('Original mutation identity');
       const read=()=>service.forPlace(actor,sectorA),initial=await read();expect(initial.approaches).toHaveLength(1);
+      const allParking=await service.endpointContext(parkingId,'PARKING');expect(allParking.ownerContext).toHaveLength(initial.ownerContext.length);
+      expect(allParking.ownerContext).toEqual(expect.arrayContaining(initial.ownerContext));
+      expect(allParking.sectorNames.map(s=>s.sectorId).sort()).toEqual([sectorA,sectorB].sort());
+      expect((await service.endpointContext(entryA,'ENTRY_POINT')).ownerContext.map(c=>c.pathId)).toEqual([pathA]);
       const access={check:async()=>({allowed:true})} as unknown as AccessService;
       const catalog=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(
         new URL('../../../scripts/tests/current-geospatial-fixture.json',import.meta.url),'utf8')).catalog));
@@ -135,6 +139,27 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
       await expect(service.retireEndpoint(actor,parkingId,'PARKING',{...common(),expectedRevision:2,reason:'Retire',ownerContext:moved.ownerContext})).rejects.toThrow('every active approach');
       await service.preferences(actor,sectorA,{...common(),expectedRevision:2,preferences:[{approachId,tier:null}]});
       expect((await read()).approaches[0]!.owners.find(o=>o.sectorId===sectorA)!.preferred).toBe(false);
+      const outsideApproach=randomUUID(),outsidePath=randomUUID(),outsideSegment=randomUUID();
+      await service.create(actor,ApproachCreateRequestSchema.parse({...common(),approachId:outsideApproach,name:'Other Sector parking use',parkingId,
+        segments:[{segmentId:outsideSegment,sections:[{mode:'FREE',coordinates:[move.location.coordinates,b]}]}],
+        paths:[{pathId:outsidePath,entryPointId:entryB,segmentIds:[outsideSegment]}],owners:[{sectorId:sectorB,pathId:outsidePath}]}));
+      expect((await read()).approaches).toHaveLength(1);
+      expect((await service.endpointContext(parkingId,'PARKING')).ownerContext).toHaveLength(3);
+      const beforeOwners=await read(),savedPathA=structuredClone(beforeOwners.approaches[0]!.paths.find(p=>p.pathId===pathA)!);
+      await service.owners(actor,approachId,{...common(),expectedMembershipRevision:1,owners:[{sectorId:sectorA,pathId:pathA}],
+        ownerContext:beforeOwners.ownerContext.filter(c=>c.pathId===pathB),newSegments:[],newPaths:[]});
+      const newBranch=randomUUID(),newPath=randomUUID(),prefix=beforeOwners.approaches[0]!.paths.find(p=>p.pathId===pathB)!.segmentIds.slice(0,-1);
+      const restoredRequest={...common(),expectedMembershipRevision:2,owners:[{sectorId:sectorA,pathId:pathA},{sectorId:sectorB,pathId:newPath}],
+        sharedSegmentRevisions:beforeOwners.approaches[0]!.segments.filter(s=>prefix.includes(s.segmentId)).map(s=>({segmentId:s.segmentId,expectedRevision:s.revision})),
+        ownerContext:[],newSegments:[{segmentId:newBranch,sections:[{mode:'FREE' as const,coordinates:[fork,[-8.501,40.0002] as [number,number],b]}]}],
+        newPaths:[{pathId:newPath,entryPointId:entryB,segmentIds:[...prefix,newBranch],notes:'New shared branch',characteristics:[]}]};
+      await service.owners(actor,approachId,restoredRequest);expect((await service.owners(actor,approachId,restoredRequest)).replayed).toBe(true);
+      const restored=(await read()).approaches[0]!;expect(restored.membershipRevision).toBe(3);
+      expect(restored.owners.find(o=>o.sectorId===sectorB)!.membershipRevision).toBe(3);
+      expect(restored.paths.find(p=>p.pathId===pathA)).toEqual(savedPathA);
+      expect(restored.paths.find(p=>p.pathId===newPath)!.segmentIds).toEqual([...prefix,newBranch]);
+      expect((await owner.query(`SELECT count(*)::int n FROM rockdev.shared_approach_component_revisions
+        WHERE approach_id=$1 AND component_kind='GEOMETRY' AND component_id=$2`,[approachId,pathB])).rows[0].n).toBeGreaterThan(0);
       await owner.query('RESET ROLE');await owner.query(`UPDATE rockdev.shared_approach_runtime_state SET enabled=false WHERE singleton`);await owner.query('SET LOCAL ROLE rockdev_api');
       expect((await service.create(actor,request)).replayed).toBe(true);
       await expect(service.create(actor,{...request,...common(),approachId:randomUUID()})).rejects.toThrow('not enabled');
@@ -142,7 +167,7 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
         (SELECT count(*)::int FROM rockdev.shared_approach_revisions WHERE approach_id=$1) revisions,
         (SELECT count(*)::int FROM rockdev.shared_approach_component_revisions WHERE approach_id=$1) components,
         (SELECT count(*)::int FROM rockdev.shared_approach_mutations WHERE actor_user_id=$2) mutations`,[approachId,actor])).rows[0]!;
-      expect(counts.revisions).toBe(5);expect(counts.components).toBeGreaterThan(12);expect(counts.mutations).toBe(10);
+      expect(counts.revisions).toBe(7);expect(counts.components).toBeGreaterThan(12);expect(counts.mutations).toBe(13);
     });
   },30_000);
 });

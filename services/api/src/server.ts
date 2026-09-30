@@ -2081,6 +2081,16 @@ export function createServer(input: {
       const {sectorId}=z.object({sectorId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproaches.preferences(actor.topomareUserId,sectorId,SectorApproachPreferencesSchema.parse(request.body));}catch(e){return domainError(e,reply);}
     }));
+  server.get('/v2/rockdev/access/parkings/:parkingId/context',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async()=>{
+      const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
+      try{return await sharedApproaches.endpointContext(parkingId,'PARKING');}catch(e){return domainError(e,reply);}
+    }));
+  server.get('/v2/rockdev/access/sector-points/:accessPointId/context',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async()=>{
+      const {accessPointId}=z.object({accessPointId:UuidSchema}).strict().parse(request.params);
+      try{return await sharedApproaches.endpointContext(accessPointId,'ENTRY_POINT');}catch(e){return domainError(e,reply);}
+    }));
   server.post('/v2/rockdev/access/parkings',{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{
       try{return reply.code(201).send(await sharedApproaches.createParking(actor.topomareUserId,RockdevParkingCreateRequestV2Schema.parse(request.body)));}catch(e){return domainError(e,reply);}

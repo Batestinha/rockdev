@@ -1,15 +1,18 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Empty,Input,InputNumber,Modal,Popconfirm,Select,Space,Tag,Typography} from 'antd';
 import {ArrowDownToLine,MapPin,ParkingCircle,Pencil,RefreshCw,Share2,Trash2} from 'lucide-react';
-import {RockdevOfflineApproachOperationSchema,approachLength,approachDistanceCharacteristic,type ApproachRecord,type ApproachCoordinate,
+import {RockdevOfflineApproachOperationSchema,approachLength,approachDistanceCharacteristic,matchesApproachPathFilters,type ApproachRecord,type ApproachCoordinate,
+  type RockdevAccessEndpointContextV2Schema,
   type ApproachSection,type CharacteristicStars,type RockdevPlaceV5,type RockdevAccessPlaceResponseV2,type RockdevMapCatalog,
   type RockdevOfflineApproachOperation} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {approachJournalDrafts} from './offline-approach-drafts.js';
 import {ApproachMap} from './ApproachMap.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
+import {ApproachOwnersEditor} from './ApproachOwnersEditor.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
-import {loadSharedPlaceAccess,submitSharedApproachOperation} from './shared-access-api.js';
+import {loadSharedPlaceAccess,loadSharedEndpointContext,submitSharedApproachOperation} from './shared-access-api.js';
+import type {z} from 'zod';
 import {loadMapCatalog} from './map-catalog-api.js';
 import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproachFile} from './approach-export.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
@@ -24,6 +27,9 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
   const [openDrawing,setOpenDrawing]=useState(false),[openPoint,setOpenPoint]=useState(false),[rankOpen,setRankOpen]=useState(false),[tiers,setTiers]=useState<Record<string,number|null>>({});
   const [details,setDetails]=useState<{approachId:string;pathId:string;name:string;notes:string;steepness?:CharacteristicStars|undefined;safety?:CharacteristicStars|undefined}>();
   const [retry,setRetry]=useState<RockdevOfflineApproachOperation>();
+  const [membership,setMembership]=useState<ApproachRecord>(),[membershipOpen,setMembershipOpen]=useState(false);
+  const [pointContext,setPointContext]=useState<z.infer<typeof RockdevAccessEndpointContextV2Schema>>(),[pointLoading,setPointLoading]=useState(false);
+  const [pathFilters,setPathFilters]=useState<Partial<Record<'APPROACH_DISTANCE'|'APPROACH_STEEPNESS'|'APPROACH_SAFETY',CharacteristicStars[]>>>({});
   const workspace=offline.snapshot?.workspace,saved=workspace?.schemaVersion===13?workspace:undefined;
   const drafts=useMemo(()=>saved?approachJournalDrafts(saved.access,offline.queue,offline.actorId):undefined,[saved,offline.queue,offline.actorId]);
   const relatedDrafts=drafts?.retained.filter(r=>{const op=r.operation;return op.kind==='APPROACH_CREATE'?op.owners.some(o=>o.sectorId===place.placeId):
@@ -32,6 +38,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
   const local=!online||relatedDrafts.length>0;
   const access=local?drafts?.access:undefined;
   const approaches=(access?.approaches??server?.approaches??[]).filter(a=>!a.retiredAt&&a.owners.some(o=>o.sectorId===place.placeId&&!o.retiredAt));
+  const visibleApproaches=approaches.filter(a=>matchesApproachPathFilters(a.paths.find(p=>p.pathId===a.owners.find(o=>o.sectorId===place.placeId)!.pathId)!,
+    (['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).flatMap(key=>pathFilters[key]?.length?[{key,acceptedStars:pathFilters[key]!}]:[])));
   const parkings=(access?.parkings??server?.parkings??[]).filter(p=>!p.tombstonedAt);
   const entries=(access?.entryPoints??server?.accessPoints??[]).filter(e=>e.sectorId===place.placeId&&!e.tombstonedAt);
   const contexts=access?.ownerContext??server?.ownerContext??[];
@@ -39,13 +47,25 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
   const network=online&&server?server.network:saved?.access.currentNetwork??null;
   const mapCatalog=catalog??saved?.mapCatalog??undefined;
   const editable=online?canEdit:offline.canCapture('rockdev.curate');
-  const alive=useRef(true);useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const alive=useRef(true),reloadGeneration=useRef(0),reloadAbort=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;reloadAbort.current?.abort();};},[]);
   const reload=useCallback(async()=>{
-    if(!online)return;setLoading(true);
-    try{const value=await loadSharedPlaceAccess(place.placeId);if(alive.current)setServer(value);}
-    catch(e){if(alive.current)setError(e instanceof Error?e.message:String(e));}finally{if(alive.current)setLoading(false);}
+    reloadAbort.current?.abort();const generation=++reloadGeneration.current;
+    if(!online)return;const controller=new AbortController();reloadAbort.current=controller;setLoading(true);
+    try{const value=await loadSharedPlaceAccess(place.placeId,controller.signal);if(alive.current&&generation===reloadGeneration.current)setServer(value);}
+    catch(e){if(alive.current&&!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));}
+    finally{if(alive.current&&generation===reloadGeneration.current)setLoading(false);}
   },[online,place.placeId]);
   useEffect(()=>{void reload();},[reload]);
+  useEffect(()=>{
+    setPointContext(undefined);setPointLoading(false);
+    if(!online||!openPoint||!point?.revision)return;
+    const controller=new AbortController();setPointLoading(true);
+    void loadSharedEndpointContext(point.id,point.kind,controller.signal).then(context=>{if(!controller.signal.aborted)setPointContext(context);})
+      .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));})
+      .finally(()=>{if(!controller.signal.aborted)setPointLoading(false);});
+    return()=>controller.abort();
+  },[online,openPoint,point?.id,point?.revision]);
   useEffect(()=>{if(!online)return;const controller=new AbortController();void loadMapCatalog(controller.signal).then(setCatalog).catch(()=>undefined);
     return()=>controller.abort();},[online]);
   const common=()=>({operationId:crypto.randomUUID(),observedAt:new Date().toISOString()});
@@ -81,13 +101,20 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
   const savePoint=async()=>{
     if(!point?.coordinate||!point.name.trim())throw Error('Choose a map position and name for this point.');
     const fields={...common(),name:point.name,notes:point.notes,location:{type:'Point' as const,coordinates:point.coordinate},provenance:{source:'MANUAL' as const}};
-    const ownerContext=contexts;
+    if(online&&point.revision&&pointContext?.endpointRevision!==point.revision)
+      throw Error('Refresh this endpoint before saving; its revision or shared editing context is unavailable.');
+    const ownerContext=online&&point.revision?pointContext!.ownerContext:contexts;
     if(point.kind==='PARKING')await submit(point.revision?{...fields,kind:'APPROACH_PARKING_UPDATE',parkingId:point.id,
       expectedRevision:point.revision,placeIds:parkings.find(p=>p.parkingId===point.id)!.placeIds,ownerContext}:
       {...fields,kind:'APPROACH_PARKING_CREATE',parkingId:point.id,placeIds:[place.placeId]});
     else await submit(point.revision?{...fields,kind:'APPROACH_ENTRY_UPDATE',entryPointId:point.id,expectedRevision:point.revision,ownerContext}:
       {...fields,kind:'APPROACH_ENTRY_CREATE',entryPointId:point.id,sectorId:place.placeId});
     setOpenPoint(false);setPoint(undefined);
+  };
+  const retirePoint=async(id:string,kind:'PARKING'|'ENTRY_POINT',revision:number)=>{
+    const ownerContext=online?(await loadSharedEndpointContext(id,kind)).ownerContext:contexts;
+    await submit({...common(),kind:'APPROACH_ENDPOINT_RETIRE',endpointId:id,endpointKind:kind,expectedRevision:revision,
+      reason:'Retired unused endpoint from Sector approach editor',ownerContext});
   };
   const drawingSegment=editing?.approach.segments.find(s=>s.segmentId===editing.segmentId);
   const start=drawingSegment?.sections[0]?.coordinates[0]??parkings.find(p=>p.parkingId===newPath?.parkingId)?.location.coordinates;
@@ -112,15 +139,25 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
     {place.kind!=='SECTOR'?<Typography.Paragraph type="secondary">Approaches belong directly to Sectors. Parking records remain available here.</Typography.Paragraph>:null}
     {!online&&!saved?<Alert type="info" message="Unlock a saved workspace with these Sector approaches before editing offline."/>:null}
     {parkings.map(p=>{const links=parkingDrivingLinks(p.location.coordinates);return <Card size="small" key={p.parkingId} title={p.name}
-      extra={editable?<Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({kind:'PARKING',id:p.parkingId,name:p.name,notes:p.notes??'',coordinate:p.location.coordinates,revision:p.aggregateRevision});setOpenPoint(true);}}>Edit</Button>:null}>
+      extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({kind:'PARKING',id:p.parkingId,name:p.name,notes:p.notes??'',coordinate:p.location.coordinates,revision:p.aggregateRevision});setOpenPoint(true);}}>Edit</Button>
+        <Popconfirm title="Retire this parking? Every approach that uses it must be reassigned or retired first." onConfirm={()=>attempt(()=>retirePoint(p.parkingId,'PARKING',p.aggregateRevision))}>
+          <Button size="small" danger icon={<Trash2 size={14}/>} disabled={busy}>Retire parking</Button></Popconfirm></Space>:null}>
       {p.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{p.notes}</Typography.Paragraph>:null}
       <Space wrap><Typography.Text type="secondary">Drive to parking:</Typography.Text><a href={links.google} target="_blank" rel="noopener noreferrer">Google Maps</a><a href={links.apple} target="_blank" rel="noopener noreferrer">Apple Maps</a></Space>
     </Card>;})}
-    {entries.map(e=><Card size="small" key={e.accessPointId} title={e.name} extra={editable?<Button size="small" icon={<Pencil size={14}/>}
-      onClick={()=>{setPoint({kind:'ENTRY_POINT',id:e.accessPointId,name:e.name,notes:e.notes??'',coordinate:e.location.coordinates,revision:e.aggregateRevision});setOpenPoint(true);}}>Edit entry</Button>:null}>
+    {entries.map(e=><Card size="small" key={e.accessPointId} title={e.name} extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>}
+      onClick={()=>{setPoint({kind:'ENTRY_POINT',id:e.accessPointId,name:e.name,notes:e.notes??'',coordinate:e.location.coordinates,revision:e.aggregateRevision});setOpenPoint(true);}}>Edit entry</Button>
+      <Popconfirm title="Retire this entry? Every approach that uses it must be reassigned or retired first." onConfirm={()=>attempt(()=>retirePoint(e.accessPointId,'ENTRY_POINT',e.aggregateRevision))}>
+        <Button size="small" danger disabled={busy}>Retire entry</Button></Popconfirm></Space>:null}>
       {e.notes?<Typography.Text>{e.notes}</Typography.Text>:null}</Card>)}
     {place.kind==='SECTOR'&&!loading&&!approaches.length?<Empty description="No complete approaches saved for this Sector."/>:null}
-    {approaches.map(a=>{const owner=a.owners.find(o=>o.sectorId===place.placeId)!,path=a.paths.find(p=>p.pathId===owner.pathId)!;
+    {place.kind==='SECTOR'&&approaches.length?<Space wrap>{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=>
+      <label key={key}>{key==='APPROACH_DISTANCE'?'Distance':key==='APPROACH_SAFETY'?'Safety':'Steepness'}
+        <Select mode="multiple" aria-label={`Filter ${key==='APPROACH_DISTANCE'?'distance':key==='APPROACH_SAFETY'?'safety':'steepness'}`} style={{minWidth:170}}
+          placeholder="Any" allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)}
+          onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</Space>:null}
+    {approaches.length&&!visibleApproaches.length?<Empty description="No complete Sector path matches these characteristics."/>:null}
+    {visibleApproaches.map(a=>{const owner=a.owners.find(o=>o.sectorId===place.placeId)!,path=a.paths.find(p=>p.pathId===owner.pathId)!;
       return <Card size="small" key={a.approachId} title={<Space wrap>{a.name}{owner.preferred?<Tag color="green">Preferred</Tag>:null}<Tag>{owner.preferenceTier===null?'Unranked':`Tier ${owner.preferenceTier}`}</Tag></Space>}>
         <Space wrap><Typography.Text>{Math.round(path.distanceMetres)} metres</Typography.Text><Tag>Distance: {approachDistanceCharacteristic(path.distanceMetres).stars}</Tag>
           {path.characteristics.map(c=><Tag key={c.key} {...(c.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>{c.key==='APPROACH_SAFETY'?'Safety':'Steepness'}: {c.value.stars}{c.status==='NEEDS_REVIEW'?' · review geometry':''}</Tag>)}</Space>
@@ -131,12 +168,17 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
             <Button onClick={()=>setDetails({approachId:a.approachId,pathId:path.pathId,name:a.name,notes:path.notes,
               ...(path.characteristics.find(c=>c.key==='APPROACH_STEEPNESS')?{steepness:path.characteristics.find(c=>c.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
               ...(path.characteristics.find(c=>c.key==='APPROACH_SAFETY')?{safety:path.characteristics.find(c=>c.key==='APPROACH_SAFETY')!.value.stars}:{})})}>Edit details</Button>
-            <Popconfirm title="Retire this shared approach for every owner?" onConfirm={()=>submit({...common(),kind:'APPROACH_RETIRE',approachId:a.approachId,
-              expectedIdentityRevision:a.identityRevision,expectedMembershipRevision:a.membershipRevision,reason:'Retired from Sector approach editor',ownerContext:contexts.filter(c=>c.approachId===a.approachId)})}>
+            <Button onClick={()=>{if(membership?.approachId!==a.approachId||membership.membershipRevision!==a.membershipRevision)setMembership(a);setMembershipOpen(true);}}>Edit owning Sectors</Button>
+            <Popconfirm title="Retire this shared approach for every owner?" onConfirm={()=>attempt(()=>submit({...common(),kind:'APPROACH_RETIRE',approachId:a.approachId,
+              expectedIdentityRevision:a.identityRevision,expectedMembershipRevision:a.membershipRevision,reason:'Retired from Sector approach editor',ownerContext:contexts.filter(c=>c.approachId===a.approachId)}))}>
               <Button danger icon={<Trash2 size={14}/>}>Retire</Button></Popconfirm></>:null}
         </Space>
       </Card>;
     })}
+    {membership?<ApproachOwnersEditor key={`${membership.approachId}:${membership.membershipRevision}`} open={membershipOpen} approach={membership}
+      contexts={contexts} online={online} network={network} {...(saved?{workspace:saved}:{})} {...(mapCatalog?{catalog:mapCatalog}:{})}
+      radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??25} onRadiusSave={offline.rememberApproachSnapRadius}
+      onSubmit={async op=>{await submit(op);setMembership(undefined);}} onClose={()=>setMembershipOpen(false)}/>:null}
     <Modal open={openDrawing} title={editing?'Edit shared approach geometry':'Draw a complete Sector approach'} width="min(1100px, 96vw)" footer={null} onCancel={()=>setOpenDrawing(false)}>
       {editing?<>
         <Select aria-label="Shared segment" value={editing.segmentId} style={{width:'100%'}} options={editing.approach.segments.filter(s=>editing.approach.paths.some(p=>p.segmentIds.includes(s.segmentId))).map((s,i)=>({value:s.segmentId,label:`Segment ${i+1} · ${Math.round(approachLength(s.sections.flatMap(s=>s.coordinates)))} m`}))}
@@ -159,9 +201,12 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
         onHistory={editHistory} onRadiusSave={offline.rememberApproachSnapRadius} onSave={saveDrawing}/>:null}
     </Modal>
     <Modal open={openPoint} title={point?.revision?'Edit saved point':point?.kind==='PARKING'?'Place parking':'Place named Sector entry'} width="min(900px, 96vw)"
-      onCancel={()=>setOpenPoint(false)} onOk={()=>attempt(savePoint)} confirmLoading={busy}>
+      onCancel={()=>setOpenPoint(false)} onOk={()=>attempt(savePoint)} confirmLoading={busy}
+      okButtonProps={{disabled:pointLoading||online&&Boolean(point?.revision)&&!pointContext}}>
       {point?<Space direction="vertical" style={{width:'100%'}}><label>Name<Input value={point.name} maxLength={240} onChange={e=>setPoint(p=>p?{...p,name:e.target.value}:p)}/></label>
         <Typography.Text>Select its exact position on the map.</Typography.Text>
+        {pointContext?.ownerContext.length?<Alert type="info" message={`Moving this point affects ${pointContext.ownerContext.length} complete Sector paths.`}
+          description={pointContext.sectorNames.map(s=>s.name).join(', ')}/>:null}
         <ApproachMap {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter}
           endpoints={point.coordinate?[{id:point.id,name:point.name||'Selected position',coordinate:point.coordinate}]:[]}
           {...(place.kind==='SECTOR'&&place.footprint?{footprint:place.footprint as GeoJSON.Polygon}:{})} onPick={coordinate=>setPoint(p=>p?{...p,coordinate}:p)}/>
