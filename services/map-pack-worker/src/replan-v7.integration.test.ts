@@ -11,6 +11,7 @@ import {nationalMapCatalog} from '../../../scripts/tests/national-map-catalog-fi
 import {discoveryDatabaseFixture} from '../../api/test/discovery-database-fixture.js';
 import {digestNationalPackFile} from './portable-v5.js';
 import {NationalMapPackWorker} from './national-worker.js';
+import {pendingHeavyWork} from '../../../ops/production/pending-heavy-work.mjs';
 
 const databaseFile=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const legacy=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(
@@ -66,6 +67,10 @@ describe.skipIf(!databaseFile)('interrupted v7 map download',()=>{
       expect(next.schemaVersion).toBe(8);
       expect(next.files.every((file:{kind:string})=>file.kind!=='ROUTING')).toBe(true);
       expect((await client.query('SELECT state FROM rockdev.national_map_pack_work WHERE pack_id=$1',[id])).rows[0].state).toBe('FAILED');
+      // Exercise the real scheduler SQL against the successor, with its legacy
+      // predecessor terminal. The native worker cannot be admitted without it.
+      const pending=await pendingHeavyWork(pool,{dgtEnabled:false,discoveryEnabled:false});
+      expect(pending['rockdev-map-pack'].foreground.queued).toBe(1);
       await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
       expect(await worker.step(scoped)).toBe(true);
       await client.query('SET LOCAL ROLE NONE');

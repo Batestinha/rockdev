@@ -1,0 +1,12 @@
+# syntax=docker/dockerfile:1.7
+# The API owns the read-only native scheduler probe. Retain its qualified
+# runtime and replace the probe from the committed release source.
+ARG ROCKDEV_API_BASE_IMAGE
+FROM ${ROCKDEV_API_BASE_IMAGE}
+USER 0:0
+COPY --chown=0:0 --chmod=0444 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004

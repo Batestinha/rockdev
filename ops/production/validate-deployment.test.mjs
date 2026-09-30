@@ -733,8 +733,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     assert.doesNotMatch(sql, /drawpile_export_worker_claims/u);
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
     if (sql.includes('national_map_pack_work')) {
-      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7'\)/u);
-      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8'\)/u);
       assert.match(sql, /w\.state='READY'.*p\.expires_at>clock_timestamp\(\)/u);
       assert.match(sql, /e\.event='DELIVERY_READY'/u);
       assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);
