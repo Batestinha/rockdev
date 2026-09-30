@@ -52,6 +52,13 @@ describe.skipIf(!file)("stable-code Drawpile layers against PostgreSQL",()=>{
         recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.document.provision"});
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.route_layer.create"});
+      const readyEvents=(await owner.query(`SELECT event_kind,record_id,actor_user_id FROM rockdev.collaboration_events
+        WHERE place_id=$1 AND record_id=$2 AND event_kind='TOPO_STATUS' ORDER BY sequence`,[boulder,created.lineId])).rows;
+      expect(readyEvents).toEqual([
+        {event_kind:'TOPO_STATUS',record_id:created.lineId,actor_user_id:actor},
+        {event_kind:'TOPO_STATUS',record_id:created.lineId,actor_user_id:actor},
+      ]);
+      expect(await worker.runOnce()).toEqual({status:'IDLE'});
 
       const line=(await owner.query("SELECT label,problem_name,pending_rename_id,drawpile_layer_id FROM rockdev.topo_lines WHERE id=$1",[created.lineId])).rows[0];
       expect(line).toEqual({label:created.stableCode,problem_name:"New title",pending_rename_id:null,drawpile_layer_id:"257"});

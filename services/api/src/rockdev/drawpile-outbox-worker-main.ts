@@ -9,6 +9,7 @@ import {
 import { loadDrawpileOutboxWorkerConfig } from "./drawpile-outbox-worker-config.js";
 import { DrawpileOutboxWorker } from "./drawpile-outbox-worker.js";
 import { assertDrawpileWorkerDatabaseContract } from "./drawpile-worker-database-contract.js";
+import {DrawpileWorkerWake} from './drawpile-worker-wake.js';
 
 const READINESS_PATH = "/tmp/rockdev-drawpile-worker-ready";
 let startupPhase: "CONFIGURATION" | "DEPENDENCIES" | "DATABASE_CONTRACT" | "AGENT_CONTRACT" | "READINESS" = "CONFIGURATION";
@@ -17,6 +18,8 @@ async function main(): Promise<void> {
   const config = await loadDrawpileOutboxWorkerConfig();
   startupPhase = "DEPENDENCIES";
   const pool = createDatabasePool(config.databaseUrl);
+  const wake=new DrawpileWorkerWake(pool,config.pollIntervalMs,error=>process.stderr.write(
+    `${JSON.stringify({event:'topomare.drawpile.worker.listener_unavailable',errorKind:errorKind(error)})}\n`));
   try {
     const agent = new HttpDrawpileCommandAgent(
       config.commandAgentOrigin,
@@ -61,19 +64,22 @@ async function main(): Promise<void> {
     );
 
     let stopping = false;
-    let wake: (() => void) | undefined;
     const requestStop = (): void => {
       stopping = true;
-      wake?.();
+      wake.close();
     };
     process.once("SIGINT", requestStop);
     process.once("SIGTERM", requestStop);
+    await wake.listen();
 
     while (!stopping) {
+      wake.beginCycle();
+      let drained=false;
       try {
         const result = await worker.runOnce();
         await markReady();
         if (result.status !== "IDLE") {
+          drained=true;
           process.stdout.write(
             `${JSON.stringify({
               event: "topomare.drawpile.command.finalized",
@@ -90,16 +96,10 @@ async function main(): Promise<void> {
         );
       }
       if (stopping) break;
-      await new Promise<void>((resolve) => {
-        const timeout = setTimeout(resolve, config.pollIntervalMs);
-        wake = () => {
-          clearTimeout(timeout);
-          resolve();
-        };
-      });
-      wake = undefined;
+      if(!drained)await wake.wait();
     }
   } finally {
+    wake.close();
     await clearReady();
     await closePool(pool);
   }
