@@ -77,6 +77,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

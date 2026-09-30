@@ -1,0 +1,10 @@
+# The activity change leaves frontend code unchanged. Retain its deployed image
+# and bind it to the same reviewed source as the API release cohort.
+ARG ROCKDEV_WEB_BASE_IMAGE
+FROM ${ROCKDEV_WEB_BASE_IMAGE}
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}

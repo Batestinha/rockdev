@@ -720,6 +720,9 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
   const job = (foreground, background) => ({ foreground: workClass(foreground),
     background: workClass(background), lastCompletedAt: null });
+  const detectorJob = (foreground, background, scanningPaused = false) => ({
+    ...job(foreground, background), activityKey: "discovery-maintenance", scanningPaused,
+  });
   let dgtCalls = 0, detectorCalls = 0;
   const options = {
     dgtEnabled: false, discoveryEnabled: false,
@@ -742,17 +745,27 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     return { rows: [{ pending: false }] };
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {
-    "rockdev-acquisition": job(false, false), "rockdev-detector": job(false, false),
+    "rockdev-acquisition": job(false, false), "rockdev-detector": detectorJob(false, false),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls + detectorCalls, 0);
   assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, discoveryEnabled: true }), {
-    "rockdev-acquisition": job(false, true), "rockdev-detector": job(false, true),
+    "rockdev-acquisition": job(false, true), "rockdev-detector": detectorJob(false, true),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
+  const pausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("FROM rockdev.national_processing_control") && sql.includes("AND paused"),
+  }] }) }, { ...options, discoveryEnabled: true });
+  assert.equal(pausedMaintenance["rockdev-detector"].background.queued, 1);
+  assert.equal(pausedMaintenance["rockdev-detector"].activityKey, "discovery-maintenance");
+  assert.equal(pausedMaintenance["rockdev-detector"].scanningPaused, true);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
   assert.equal(due["rockdev-acquisition"].background.queued, 1);
   assert.equal(due["rockdev-detector"].foreground.queued, 0);
+  const scanningDue = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
+    { ...options, discoveryEnabled: true });
+  assert.equal(scanningDue["rockdev-detector"].activityKey, "terrain-analysis");
+  assert.equal(scanningDue["rockdev-detector"].scanningPaused, true);
   assert.equal(due["rockdev-export"].foreground.queued, 1);
 });
 

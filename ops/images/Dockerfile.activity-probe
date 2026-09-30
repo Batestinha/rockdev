@@ -1,0 +1,10 @@
+# Retain the deployed API runtime and replace its read-only work admission probe.
+ARG ROCKDEV_API_BASE_IMAGE
+FROM ${ROCKDEV_API_BASE_IMAGE}
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+COPY --chown=0:0 --chmod=0444 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
