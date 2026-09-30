@@ -48,6 +48,9 @@ const server = createServer((request, response) => {
   if (request.url === '/test.js') { response.writeHead(200, { 'content-type': 'text/javascript' }); response.end(code); return; }
   const send = (status, data) => { response.writeHead(status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(data)); };
+  if (request.url === '/api/health/live') return send(200, { status: 'ok' });
+  if (request.url === '/platform-api/v1/auth/session') return send(200, { authenticated: true,
+    user: { id: actorId, displayName: 'Synthetic operator' } });
   if (request.url === fieldPath && request.method === 'GET') return send(200, { placeId: problemId,
     fieldRevision, value: serverValue, projection: 'VERIFIED' });
   if (request.url === `${fieldPath}/lease` && request.method === 'POST') return send(200, {

@@ -1,4 +1,4 @@
-import type {RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
+import {canonicalJson,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
 import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
@@ -11,7 +11,7 @@ type State={value:unknown;status:"idle"|"focused"|"saving"|"saved"|"locked"|"sta
   message?:string|undefined;current?:unknown;currentRevision?:number|undefined};
 type Slot={lease?:LeaseState|undefined;recoveryLeaseId?:string|undefined;focused:boolean;timer?:number|undefined;pendingId?:string|undefined;pendingValue?:unknown;
   saving:boolean;inFlight?:Promise<void>|undefined;saveDone?:Promise<void>|undefined;blocked:boolean;revision?:number|undefined;
-  durable?:Promise<boolean>|undefined};
+  durable?:Promise<boolean>|undefined;focusDone?:Promise<void>|undefined;ready:boolean};
 const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","CHARACTERISTIC_LANDING",
   "CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"];
 const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",
@@ -33,9 +33,12 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   const [fields,setFields]=useState<Record<Key,State>>(()=>Object.fromEntries(keys.map(key=>[key,
     {value:initial(problem,key),status:"idle"}])) as Record<Key,State>);
   const slots=useRef<Record<Key,Slot>>(Object.fromEntries(keys.map(key=>[key,
-    {focused:false,saving:false,blocked:false}])) as Record<Key,Slot>);
+    {focused:false,saving:false,blocked:false,ready:false}])) as Record<Key,Slot>);
   const alive=useRef(true);
-  const update=(key:Key,change:Partial<State>)=>setFields(current=>({...current,[key]:{...current[key],...change}}));
+  const displayed=useRef(fields);displayed.current=fields;
+  const update=(key:Key,change:Partial<State>)=>{
+    if(alive.current)setFields(current=>({...current,[key]:{...current[key],...change}}));
+  };
   const target=useCallback((key:Key)=>({recordKind:"PROBLEM" as const,recordId:problem.id,fieldKey:key}),[problem.id]);
   const journalTarget=useCallback((key:Key)=>({...target(key),actorId:offline.actorId}),[offline.actorId,target]);
 
@@ -85,7 +88,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
 
   const save=useCallback(async(key:Key)=>{
     const slot=slots.current[key];
-    if(slot.saving||slot.blocked||!slot.lease||slot.pendingValue===undefined)return;
+    if(slot.saving||slot.blocked||!slot.ready||!slot.lease||slot.pendingValue===undefined)return;
     const value=slot.pendingValue,mutationId=slot.pendingId;
     if(!mutationId)return;
     let finishSave:()=>void=()=>{};
@@ -132,16 +135,27 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     }
   },[journalTarget,onActivity,target]);
 
-  const focus=useCallback(async(key:Key)=>{
+  const focus=useCallback((key:Key):Promise<void>=>{
     const slot=slots.current[key];slot.focused=true;
-    if(!offline.online){update(key,{status:"offline",message:"Connection required; your draft stays on this device"});return;}
-    try{
+    if(slot.focusDone)return slot.focusDone;
+    if(!offline.online){update(key,{status:"offline",message:"Connection required; your draft stays on this device"});return Promise.resolve();}
+    // A checkbox changes immediately after focus, before the lease/read returns.
+    // Bind that fresh edit to the displayed baseline, while recovered drafts
+    // still require their original revision or explicit conflict resolution.
+    const baseline=displayed.current[key].value,hadDraft=slot.pendingValue!==undefined;
+    slot.ready=false;
+    const done=(async()=>{try{
       const lease=await focusField(target(key),slot.lease?.leaseId??slot.recoveryLeaseId);
-      if(!slot.focused){void releaseField(target(key),lease.leaseId).catch(()=>undefined);return;}
+      if(!slot.focused&&slot.pendingValue===undefined){void releaseField(target(key),lease.leaseId).catch(()=>undefined);return;}
       slot.lease=lease;
       slot.recoveryLeaseId=lease.leaseId;
       const current=await readField(target(key));
-      if(!slot.focused)return;
+      slot.ready=true;
+      if(slot.pendingValue!==undefined&&slot.revision===undefined&&!hadDraft&&
+        canonicalJson(baseline)===canonicalJson(current.value)){
+        slot.revision=current.fieldRevision;
+        if(slot.pendingId)await persist(key,slot.pendingValue,current.fieldRevision,slot.pendingId);
+      }
       if(slot.pendingValue!==undefined && slot.revision!==current.fieldRevision){
         slot.blocked=true;
         update(key,{status:"stale",message:"Resolve the saved value before syncing this draft",
@@ -152,30 +166,42 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
       slot.revision=current.fieldRevision;
       if(slot.pendingValue===undefined)update(key,{value:current.value,status:"focused",message:undefined});
       else {update(key,{status:"focused",message:undefined});
-        slot.timer=window.setTimeout(()=>void save(key),750);}
+        if(slot.focused)slot.timer=window.setTimeout(()=>void save(key),750);}
     }catch(caught){const error=caught as Error&{status?:number};
+      slot.ready=false;
       update(key,{status:error.status===423?"locked":error.status===403?"revoked":"offline",message:error.message});}
-  },[offline.online,save,target]);
+    })();
+    slot.focusDone=done;
+    void done.finally(()=>{if(slot.focusDone===done)slot.focusDone=undefined;});
+    return done;
+  },[offline.online,persist,save,target]);
   const change=useCallback((key:Key,value:unknown)=>{
+    // Some pointer interactions toggle a checkbox without focusing its input.
+    // Acquire before recording the edit so the original displayed value is held.
+    if(!slots.current[key].focused&&!slots.current[key].focusDone)void focus(key);
     const slot=slots.current[key];slot.pendingValue=value;slot.pendingId=crypto.randomUUID();
     if(slot.timer)window.clearTimeout(slot.timer);
     void persist(key,value,slot.revision??slot.lease?.fieldRevision,slot.pendingId);
     update(key,{value,status:slot.blocked?"stale":slot.lease?"focused":"offline",
       ...(slot.blocked?{}:{message:"Protecting draft on this device…"})});
-    if(slot.lease&&!slot.blocked)slot.timer=window.setTimeout(()=>void save(key),750);
-  },[persist,save]);
+    if(slot.lease&&slot.ready&&!slot.blocked)slot.timer=window.setTimeout(()=>void save(key),750);
+  },[focus,persist,save]);
   const blur=useCallback(async(key:Key)=>{
     const slot=slots.current[key];slot.focused=false;
     if(slot.timer)window.clearTimeout(slot.timer);
+    if(slot.focusDone)await slot.focusDone;
+    if(slot.focused)return;
     if(!offline.online){
       if(slot.durable)await slot.durable;
-      if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
+      if(slot.lease){const lease=slot.lease;slot.lease=undefined;slot.ready=false;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
       return;
     }
     if(slot.saveDone)await slot.saveDone;
+    if(slot.focused)return;
     if(slot.pendingValue!==undefined&&slot.lease)await save(key);
-    if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
+    if(slot.lease&&!slot.focused){const lease=slot.lease;slot.lease=undefined;slot.ready=false;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
   },[offline.online,save,target]);
+  const finishOnClose=useRef(blur);finishOnClose.current=blur;
   useEffect(()=>{
     alive.current=true;
     const timer=window.setInterval(()=>{
@@ -185,10 +211,9 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
         }).catch(()=>update(key,{status:"offline",message:"Connection lost; draft retained locally"}));
       }
     },15_000);
-    return()=>{alive.current=false;window.clearInterval(timer);for(const key of keys){const slot=slots.current[key];
-      if(slot.timer)window.clearTimeout(slot.timer);
-      if(slot.lease)void releaseField(target(key),slot.lease.leaseId).catch(()=>undefined);
-    }};
+    return()=>{alive.current=false;window.clearInterval(timer);
+      for(const key of keys)void finishOnClose.current(key);
+    };
   },[target]);
   useEffect(()=>{
     if(!offline.online)return;
@@ -220,7 +245,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
       slot.pendingId=crypto.randomUUID();slot.pendingValue=state.value;
       void persist(key,state.value,state.currentRevision,slot.pendingId);
       update(key,{status:"focused",message:undefined});
-      if(slot.lease)void save(key);else if(slot.focused)void focus(key);
+      if(slot.lease&&slot.ready)void save(key);else void focus(key).then(()=>blur(key));
       return;}
     const previousId=slot.pendingId;
     slot.pendingValue=undefined;slot.pendingId=undefined;slot.blocked=false;
