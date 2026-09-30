@@ -28,6 +28,7 @@ import {
   type RockdevOfflinePermitEnrollmentResponseV1,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
+import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
 const DATABASE_VERSION = 1;
@@ -469,11 +470,32 @@ export class RockdevEncryptedOfflineStore {
       RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
     const sourceRecords:EncryptedRecord[]=[];
+    let recoveryView:{records:Array<{id:string;record:EncryptedRecord|undefined}>;indexes:QueueIndex[]}|undefined;
+    if(batch.schemaVersion===10&&batch.recoveryOf&&batch.operations.some(isRockdevOfflineApproachOperation)){
+      if(batch.operations.length!==1||!batch.recoveryOf.revisionKey)throw Error('An approach recovery requires one explicitly compared draft.');
+      // Capture the encrypted comparison inputs before reading them. The final
+      // write checks every record and queue identity in one IDB transaction.
+      const read=this.database.transaction(['queue','records'],'readonly'),readDone=transactionPromise(read);
+      const indexes=await requestPromise(read.objectStore('queue').getAll()) as QueueIndex[];
+      const ids=['snapshot',...indexes.flatMap(i=>[`queue:${i.id}`,`queue-state:${i.id}`])];
+      const encrypted=await Promise.all(ids.map(id=>requestPromise(read.objectStore('records').get(id)) as Promise<EncryptedRecord|undefined>));
+      await readDone;recoveryView={indexes,records:ids.map((id,i)=>({id,record:encrypted[i]}))};
+      const snapshot=await this.loadSnapshot(),entries=await this.queueEntries(),op=batch.operations[0]!;
+      if(!snapshot||snapshot.identity.id!==batch.accountId||snapshot.workspace.schemaVersion!==13||snapshot.deviceRevokedAt)
+        throw Error('Refresh this account’s current workspace before approach recovery.');
+      if(!isRockdevOfflineApproachOperation(op))throw Error('An approach recovery requires its original action.');
+      const compared=prepareOfflineApproachRecovery(batch.recoveryOf.batchId,batch.recoveryOf.operationId,snapshot.workspace,entries,
+        op.kind==='APPROACH_SEGMENT'?op.selectedPathIds:undefined);
+      if(compared.deviceId!==batch.deviceId||compared.revisionKey!==batch.recoveryOf.revisionKey||
+        canonicalJson(op)!==canonicalJson({...compared.operation,operationId:op.operationId,observedAt:op.observedAt})||
+        op.operationId===compared.original.operationId||entries.some(e=>e.batch.sequence>=batch.sequence))
+        throw Error('The workspace or draft changed. Refresh and compare this approach again.');
+    }
     if(batch.schemaVersion===9||batch.schemaVersion===10)for(const operation of batch.operations){
       if(isRockdevOfflineApproachOperation(operation))for(const reference of operation.journalDependencies??[]){
         const source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
         if(sourceBatch.schemaVersion!==10||sourceBatch.accountId!==batch.accountId||sourceBatch.deviceId!==batch.deviceId||
-          sourceBatch.sequence>=batch.sequence||!sourceBatch.operations.some(o=>o.operationId===reference.operationId&&isRockdevOfflineApproachOperation(o)))
+          sourceBatch.sequence>=batch.sequence||!sourceBatch.operations.some(o=>o.operationId===reference.operationId))
           throw new Error('An approach draft requires its original account and device journal dependency.');
         sourceRecords.push(source.batchRecord);
       }
@@ -500,10 +522,16 @@ export class RockdevEncryptedOfflineStore {
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
     const done=transactionPromise(transaction);
     const records=transaction.objectStore("records");
-    const retained=await Promise.all(sourceRecords.map(source=>requestPromise(records.get(source.id)) as Promise<EncryptedRecord|undefined>));
-    if(retained.some((source,index)=>!sameRecord(source,sourceRecords[index]))){
+    const [retained,recoveryRecords,indexes]=await Promise.all([
+      Promise.all(sourceRecords.map(source=>requestPromise(records.get(source.id)) as Promise<EncryptedRecord|undefined>)),
+      Promise.all((recoveryView?.records??[]).map(source=>requestPromise(records.get(source.id)) as Promise<EncryptedRecord|undefined>)),
+      recoveryView?requestPromise(transaction.objectStore('queue').getAll()) as Promise<QueueIndex[]>:Promise.resolve([]),
+    ]);
+    if(retained.some((source,index)=>!sameRecord(source,sourceRecords[index]))||recoveryView&&(
+      recoveryRecords.some((record,i)=>!sameRecord(record,recoveryView.records[i]?.record))||
+      canonicalJson([...indexes].sort((a,b)=>a.id.localeCompare(b.id)))!==canonicalJson([...recoveryView.indexes].sort((a,b)=>a.id.localeCompare(b.id))))){
       transaction.abort();await done.catch(()=>undefined);
-      throw new Error("The source photo journal changed before saving this drawing");
+      throw new Error("The saved workspace or source journal changed. Compare the draft again before saving.");
     }
     transaction.objectStore("records").add(record);
     transaction.objectStore("queue").add({

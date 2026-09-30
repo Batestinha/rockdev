@@ -9,6 +9,7 @@ import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import {RockdevOfflineWorkspaceManifestV13Schema,RockdevOfflineSyncBatchV10Schema} from '@topomare/rockdev-contracts';
+import {prepareOfflineApproachRecovery} from '../src/offline-approach-recovery.js';
 
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: vi.fn() }));
 
@@ -112,6 +113,47 @@ beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
 afterEach(() => { for (const store of stores.splice(0)) store.close(); vi.unstubAllGlobals(); });
 
 describe("encrypted current offline workspace", () => {
+  it('retains a compared approach recovery, its original receipt and mixed dependencies across restart',async()=>{
+    const store=await createStore(),w=workspaceV13(),parkingId=crypto.randomUUID();
+    w.access.parkings.push({parkingId,name:'Parking',location:{type:'Point',coordinates:[-9,38]},provenance:{source:'MANUAL'},
+      placeIds:[id],notes:'Current server note',aggregateRevision:3,geometryRevision:1});
+    const {snapshot:binding,...state}=w;w.snapshot={...binding,stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')};
+    await store.saveSnapshot({identity:{id,displayName:'Tester'},workspace:w,mediaByPlace:{},cachedAt:timestamp});
+    const fieldId=crypto.randomUUID(),operationId=crypto.randomUUID();
+    const source={...RockdevOfflineSyncBatchV10Schema.parse({schemaVersion:10,contract:'topomare.rockdev.offline-sync.v10',
+      batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[
+        {kind:'FIELD_PATCH',operationId:fieldId,observedAt:timestamp,recordKind:'PLACE',recordId:id,fieldKey:'NAME',expectedFieldRevision:1,value:'Name'},
+        {kind:'APPROACH_PARKING_UPDATE',operationId,observedAt:timestamp,parkingId,expectedRevision:1,name:'Parking',notes:'Device note',
+          location:{type:'Point',coordinates:[-9,38]},placeIds:[id],provenance:{source:'MANUAL'},ownerContext:[],dependsOn:[fieldId]},
+      ]}),accountId:id,submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:1};
+    await store.enqueue(source);await store.markBatchSubmissionAttempted(source.batchId);
+    await store.recordBatchReceipt(source.batchId,{schemaVersion:10,contract:'topomare.rockdev.offline-sync.v10',batchId:source.batchId,
+      acceptedAt:timestamp,replayed:false,stage:'NEEDS_REVIEW',results:[{operationId:fieldId,status:'APPLIED',recordId:id,fieldRevision:2},
+        {operationId,status:'STALE',reason:'component_changed'}]});
+    const entries=await store.queueEntries(),compared=prepareOfflineApproachRecovery(source.batchId,operationId,w,entries);
+    const recovery={...RockdevOfflineSyncBatchV10Schema.parse({schemaVersion:10,contract:'topomare.rockdev.offline-sync.v10',batchId:crypto.randomUUID(),
+      deviceId:id,createdAt:timestamp,operations:[{...compared.operation,operationId:crypto.randomUUID()}]}),accountId:id,
+      submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:2,recoveryOf:{batchId:source.batchId,operationId,revisionKey:compared.revisionKey}};
+    const originalBytes=await record(`queue:${source.batchId}`),receiptBytes=await record(`queue-state:${source.batchId}`);
+    await expect(store.enqueue({...recovery,recoveryOf:{...recovery.recoveryOf,revisionKey:'b'.repeat(64)}})).rejects.toThrow('Refresh and compare');
+    const internal=store as unknown as {encryptRecord:(key:string,value:unknown)=>Promise<unknown>},encrypt=internal.encryptRecord.bind(store);
+    const race=vi.spyOn(internal,'encryptRecord').mockImplementation(async(key,value)=>{
+      const encrypted=await encrypt(key,value);
+      if(key===`queue:${recovery.batchId}`)await store.updateSnapshot(current=>({...current,cachedAt:'2026-09-12T10:01:00.000Z'}));
+      return encrypted;
+    });
+    await expect(store.enqueue(recovery)).rejects.toThrow('source journal changed');race.mockRestore();
+    expect((await store.queueEntries()).map(e=>e.batch.batchId)).toEqual([source.batchId]);
+    await store.enqueue(recovery);
+    expect(await record(`queue:${source.batchId}`)).toEqual(originalBytes);expect(await record(`queue-state:${source.batchId}`)).toEqual(receiptBytes);
+    expect(JSON.stringify(await record(`queue:${recovery.batchId}`))).not.toContain('Device note');
+    store.close();const reopened=await RockdevEncryptedOfflineStore.unlock('123456');stores.push(reopened);
+    expect((await reopened.queueEntries()).find(e=>e.batch.batchId===recovery.batchId)?.batch).toEqual(recovery);
+    expect((await reopened.pendingBatches()).map(b=>b.batchId)).toEqual([recovery.batchId]);
+    const recoveredOperation=recovery.operations[0]!;
+    expect(recoveredOperation).toMatchObject({expectedRevision:3,journalDependencies:[{batchId:source.batchId,operationId:fieldId}]});
+    expect((await reopened.loadSnapshot())?.workspace).toEqual(w);
+  });
   it('retains cross-batch approach dependencies across restart and prevents orphaning a dependent draft',async()=>{
     const store=await createStore(),source={...approachBatch(),accountId:id,sequence:1,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};
     const operation=source.operations[0]!;

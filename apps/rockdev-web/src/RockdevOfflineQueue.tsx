@@ -6,6 +6,8 @@ import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {SavedPhotoDrafts} from "./SavedPhotoDrafts.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
+import {isRockdevOfflineApproachOperation} from '@topomare/rockdev-contracts';
+import {ApproachRecoveryReview} from './ApproachRecoveryReview.js';
 
 function valueText(value:unknown,t:(english:string)=>string):string{
   if(value===null)return t("Cleared");
@@ -33,6 +35,7 @@ export function RockdevOfflineQueue() {
   const {t,dateLocale}=useLanguage();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
+  const [approachReview,setApproachReview]=useState<{batchId:string;operationId:string}>();
   return <>
     <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>{t("Queue and receipts")}</Button>
     <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={() => setOpen(false)}>
@@ -64,6 +67,11 @@ export function RockdevOfflineQueue() {
               type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`}
               description={<><div>{t("Current")}: {valueText(result.currentValue,t)}</div>
                 <div>{t("Device draft")}: {valueText(result.draftValue,t)}</div><div>{recovery(result.status,t)}</div>
+                {entry.batch.schemaVersion===10&&'operationId' in result&&entry.batch.operations.some(op=>
+                  op.operationId===result.operationId&&isRockdevOfflineApproachOperation(op))?
+                  <Button size="small" disabled={!offline.online||!offline.unlocked} onClick={()=>setApproachReview({
+                    batchId:entry.batch.batchId,operationId:result.operationId,
+                  })}>{t('Compare approach draft')}</Button>:null}
                 {result.status==="STALE"&&
                   (result.fieldRevision&&((entry.batch.schemaVersion===8&&"mutationId" in result)||
                     ((entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result))||
@@ -105,5 +113,6 @@ export function RockdevOfflineQueue() {
         };
       })} />}
     </WorkspacePanel>
+    {approachReview?<ApproachRecoveryReview {...approachReview} onClose={()=>setApproachReview(undefined)}/>:null}
   </>;
 }

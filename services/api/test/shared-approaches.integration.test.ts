@@ -98,6 +98,14 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
         .toMatchObject({stage:'RETRY_PENDING',results:[{status:'DEFERRED',reason:'dependency_pending'}]});
       expect((await sync.submit(actor,{...dependentBatch,batchId:randomUUID(),deviceId:randomUUID(),operations:[{...dependent,operationId:randomUUID()}]})).results[0]!.status)
         .toBe('REJECTED');
+      const fieldOperation={kind:'FIELD_PATCH',operationId:randomUUID(),observedAt:request.observedAt,recordKind:'PLACE',recordId:sectorA,
+        fieldKey:'NAME',expectedFieldRevision:workspace.fieldRevisions.find(f=>f.recordId===sectorA&&f.fieldKey==='NAME')?.revision??1,value:'Renamed Sector'};
+      const fieldBatch={...dependentBatch,batchId:randomUUID(),operations:[fieldOperation]};
+      const grantedLegacy=new RockdevOfflineSyncV9Service(pool,access,new RockdevPlaceService(pool,access),new CollaborationService(pool));
+      const grantedSync=new RockdevOfflineSyncV10Service(pool,grantedLegacy,new RockdevOfflineApproachSyncV10(access,service));
+      expect((await grantedSync.submit(actor,fieldBatch)).results[0]!.status).toBe('APPLIED');
+      expect((await sync.submit(actor,{...dependentBatch,batchId:randomUUID(),operations:[{...dependent,operationId:randomUUID(),
+        journalDependencies:[{batchId:fieldBatch.batchId,operationId:fieldOperation.operationId}]}]})).results[0]!.status).toBe('REVOKED');
       await expect(sync.submit(actor,{...batch,batchId:randomUUID()})).rejects.toThrow('original journal');
       expect((await service.forPlace(actor,boulder)).approaches).toEqual([]);expect((await service.forPlace(actor,boulder)).preferenceRevision).toBeNull();
       const wrong=ApproachCreateRequestSchema.parse({...request,...common(),approachId:randomUUID(),owners:[{sectorId:boulder,pathId:pathA}],paths:[request.paths[0]]});

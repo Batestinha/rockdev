@@ -5,14 +5,15 @@ import {type ApproachCoordinate,type ApproachSection,type RockdevMapCatalog} fro
 import {catalogStyle} from './PlaceMap.js';
 import {approachSnapRadiusRing,type ApproachDrawing} from './approach-drawing.js';
 
-export function ApproachMap({catalog,online,center,drawing,candidate,free,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
+export function ApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
   catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   free?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
+  comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;
   footprint?:GeoJSON.Polygon;onPick:(coordinate:ApproachCoordinate)=>void;
   onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;onError?:(message:string)=>void;
 }){
   const container=useRef<HTMLDivElement>(null),map=useRef<MapLibreMap|undefined>(undefined),markers=useRef<Marker[]>([]),[ready,setReady]=useState(0);
-  const callbacks=useRef({onPick,onDrag,onError});callbacks.current={onPick,onDrag,onError};
+  const callbacks=useRef({onPick,onDrag,onError,readOnly});callbacks.current={onPick,onDrag,onError,readOnly};
   const initialCenter=useRef(center);
   useEffect(()=>{
     if(!container.current)return;
@@ -33,7 +34,7 @@ export function ApproachMap({catalog,online,center,drawing,candidate,free,radius
     instance.on('click',event=>{
       const target=event.originalEvent.target;
       if(target instanceof Element&&target.closest('[data-approach-vertex]'))return;
-      callbacks.current.onPick([event.lngLat.lng,event.lngLat.lat]);
+      if(!callbacks.current.readOnly)callbacks.current.onPick([event.lngLat.lng,event.lngLat.lat]);
     });
     instance.on('error',event=>callbacks.current.onError?.(event.error.message));
     const resize=new ResizeObserver(()=>instance.resize());resize.observe(container.current);map.current=instance;
@@ -46,6 +47,7 @@ export function ApproachMap({catalog,online,center,drawing,candidate,free,radius
     drawing?.sections.forEach(s=>line('section',s.coordinates,s.mode));
     if(drawing&&drawing.anchors.length>=2)line('anchors',drawing.anchors,'FREE');
     if(candidate)line('candidate',candidate.coordinates,candidate.mode);
+    for(const coordinates of comparisonPaths)line('candidate',coordinates,'FREE');
     if(footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:footprint});
     if(radiusMetres&&drawing?.anchors.length)for(const anchor of drawing.anchors)features.push({type:'Feature',properties:{kind:'radius'},
       geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,radiusMetres)]}});
@@ -62,17 +64,17 @@ export function ApproachMap({catalog,online,center,drawing,candidate,free,radius
     };
     for(const endpoint of endpoints)vertex(endpoint.coordinate,endpoint.name);
     drawing?.sections.forEach((s,section)=>s.coordinates.forEach((point,index)=>{
-      if(s.mode==='FREE'&&index>0&&index<s.coordinates.length-1)vertex(point,`Free vertex ${index+1}: drag or use arrow keys`,{section,index});
+      if(!readOnly&&onDrag&&s.mode==='FREE'&&index>0&&index<s.coordinates.length-1)vertex(point,`Free vertex ${index+1}: drag or use arrow keys`,{section,index});
     }));
-    drawing?.anchors.forEach((point,index)=>vertex(point,`Path anchor ${index+1}`,free&&index>0?{section:-1,index}:undefined));
-  },[drawing,candidate,free,radiusMetres,endpoints,footprint,ready]);
+    drawing?.anchors.forEach((point,index)=>vertex(point,`Path anchor ${index+1}`,!readOnly&&onDrag&&free&&index>0?{section:-1,index}:undefined));
+  },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,radiusMetres,endpoints,footprint,ready]);
   const [locationError,setLocationError]=useState<string>();
   return <div className="approach-map-group">
     <div ref={container} className="approach-map" role="region" aria-label="Approach drawing map"/>
     <Space wrap><Button onClick={()=>map.current?.easeTo({center,zoom:16})}>Locate path</Button>
       <Button onClick={()=>{if(!navigator.geolocation){setLocationError('GPS positioning is unavailable.');return;}
         navigator.geolocation.getCurrentPosition(position=>{setLocationError(undefined);const point:ApproachCoordinate=[position.coords.longitude,position.coords.latitude];
-          map.current?.easeTo({center:point,zoom:17});callbacks.current.onPick(point);},error=>setLocationError(error.message),{enableHighAccuracy:true,timeout:15000});}}>Use my location</Button></Space>
+          map.current?.easeTo({center:point,zoom:17});if(!callbacks.current.readOnly)callbacks.current.onPick(point);},error=>setLocationError(error.message),{enableHighAccuracy:true,timeout:15000});}}>Use my location</Button></Space>
     {locationError?<Alert type="warning" message={locationError}/>:null}
   </div>;
 }

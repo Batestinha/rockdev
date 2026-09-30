@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {canonicalJson,ROCKDEV_OFFLINE_SYNC_V10_CONTRACT,isRockdevOfflineApproachOperation,
-  RockdevOfflineOperationReceiptV10Schema,RockdevOfflineSyncBatchV10Schema,RockdevOfflineSyncReceiptV10Schema,
+  RockdevOfflineOperationReceiptV10Schema,RockdevOfflineOperationV10Schema,RockdevOfflineSyncBatchV10Schema,RockdevOfflineSyncReceiptV10Schema,
   type RockdevOfflineOperationV10,type RockdevOfflineOperationReceiptV10,type RockdevOfflineSyncBatchV10,
   type RockdevOfflineSyncReceiptV10} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
@@ -52,7 +52,7 @@ export class RockdevOfflineSyncV10Service{
           [reference.batchId,reference.operationId,actorUserId])).rows[0];
         if(!row){dependencies.push({operationId:reference.operationId,status:'DEFERRED',reason:'dependency_pending'});continue;}
         if(row.actor_user_id!==actorUserId||row.device_id!==batch.deviceId||
-          !isRockdevOfflineApproachOperation(row.request as {kind:string})){
+          !RockdevOfflineOperationV10Schema.safeParse(row.request).success){
           dependencies.push({operationId:reference.operationId,status:'REJECTED',reason:'invalid_journal_dependency'});continue;}
         dependencies.push(row.receipt?RockdevOfflineOperationReceiptV10Schema.parse(row.receipt):
           {operationId:reference.operationId,status:'DEFERRED',reason:'dependency_pending'});
