@@ -4,6 +4,7 @@ import {lstat,mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {z} from 'zod';
+import {MAX_APPROACH_NETWORK_ARTIFACT_BYTES,MAX_APPROACH_NETWORK_SHARDS} from './approach-network-bounds.js';
 import {ApproachCoordinateSchema,ApproachNetworkManifestSchema,ApproachNetworkShardSchema,approachEdgesFromWay,canonicalJson,
   type ApproachNetworkEdge,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
@@ -59,7 +60,7 @@ export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;map
     }
     ApproachNetworkShardSchema.parse(raw);
     const sha256=digest(serialized),fileName=`${shardId}-${sha256}.json`;
-    totalBytes+=byteSize;if(descriptors.length>=20_000||totalBytes>2_147_483_648)throw Error('Authoring network exceeds the national artifact bounds');
+    totalBytes+=byteSize;if(descriptors.length>=MAX_APPROACH_NETWORK_SHARDS||totalBytes>MAX_APPROACH_NETWORK_ARTIFACT_BYTES)throw Error('Authoring network exceeds the national artifact bounds');
     await writeFile(join(directory,fileName),serialized,{flag:'wx',mode:0o440});
     descriptors.push({shardId,bounds,sha256,byteSize,path:`approach-network/${releaseId}/${fileName}`});
   }

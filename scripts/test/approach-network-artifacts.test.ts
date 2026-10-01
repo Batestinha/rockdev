@@ -5,9 +5,17 @@ import {join} from 'node:path';
 import {describe,expect,it} from 'vitest';
 import {ApproachNetworkShardSchema,canonicalJson,snapApproach,type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import {buildApproachNetworkArtifacts} from '../approach-network-artifacts.js';
-import {verifyApproachNetworkRegistration} from '../register-approach-network.js';
+import {BuildReceiptSchema,verifyApproachNetworkRegistration} from '../register-approach-network.js';
 const sha=(bytes:string)=>createHash('sha256').update(bytes).digest('hex');
 describe('immutable original-node pedestrian network artifacts',()=>{
+  it('accepts a bounded national receipt above 2 GiB and rejects oversized inventories',()=>{
+    const receipt={schemaVersion:1,algorithm:'ORIGINAL_OSM_NODE_PEDESTRIAN_V1',releaseId:'national-test',
+      manifestSha256:'a'.repeat(64),sourceSha256:'b'.repeat(64),sourceExportReceiptSha256:'c'.repeat(64),
+      shardCount:4000,totalByteSize:3*1024**3};
+    expect(BuildReceiptSchema.parse(receipt)).toEqual(receipt);
+    expect(()=>BuildReceiptSchema.parse({...receipt,totalByteSize:8*1024**3+1})).toThrow();
+    expect(()=>BuildReceiptSchema.parse({...receipt,shardCount:20_001})).toThrow();
+  });
   it('pins source and shard bytes, retains paved-road junctions across geographic seams, and rejects replacement',async()=>{
     const root=await mkdtemp(join(tmpdir(),'rockdev-network-test-')),sourceRoot=join(root,'source'),mapStoreRoot=join(root,'maps');
     try{

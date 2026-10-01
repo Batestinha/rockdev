@@ -7,6 +7,7 @@ import pg from 'pg';
 import {z} from 'zod';
 import {ApproachNetworkManifestSchema,canonicalJson,Sha256Schema,UuidSchema} from '@topomare/rockdev-contracts';
 import {readPinnedApproachShard} from '@topomare/rockdev-map-delivery';
+import {MAX_APPROACH_NETWORK_ARTIFACT_BYTES,MAX_APPROACH_NETWORK_SHARDS} from './approach-network-bounds.js';
 export const ApproachNetworkRegistrationSchema=z.object({schemaVersion:z.literal(1),
   contract:z.literal('topomare.rockdev.approach-network-registration.v1'),id:UuidSchema,actorUserId:UuidSchema,
   sourceCommit:z.string().regex(/^[a-f0-9]{40}$/u),sourceTree:z.string().regex(/^[a-f0-9]{40}$/u),
@@ -16,9 +17,9 @@ export const ApproachNetworkRegistrationSchema=z.object({schemaVersion:z.literal
   activateSharedApproaches:z.boolean().default(false),compatibilityReceiptSha256:Sha256Schema.optional(),
 }).strict().refine(op=>!op.activateSharedApproaches||op.selectForAuthoring&&op.compatibilityReceiptSha256!==undefined,
   'Activation requires the selected network and the reviewed compatibility receipt');
-const BuildReceiptSchema=z.object({schemaVersion:z.literal(1),algorithm:z.literal('ORIGINAL_OSM_NODE_PEDESTRIAN_V1'),
+export const BuildReceiptSchema=z.object({schemaVersion:z.literal(1),algorithm:z.literal('ORIGINAL_OSM_NODE_PEDESTRIAN_V1'),
   releaseId:z.string(),manifestSha256:Sha256Schema,sourceSha256:Sha256Schema,sourceExportReceiptSha256:Sha256Schema,
-  shardCount:z.number().int().positive().max(20_000),totalByteSize:z.number().int().positive().max(2_147_483_648),
+  shardCount:z.number().int().positive().max(MAX_APPROACH_NETWORK_SHARDS),totalByteSize:z.number().int().positive().max(MAX_APPROACH_NETWORK_ARTIFACT_BYTES),
 }).strict();
 const hash=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex');
 async function boundedFile(path:string,maximum:number,privateFile=false){

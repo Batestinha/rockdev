@@ -18,6 +18,10 @@ remain immutable. Historical map packs never mount routing files.
    `scripts/build-approach-network.ts` in the operator image with the absolute
    export root, map store root and reviewed PBF SHA-256. Trail rendering remains
    independent of these authoring artifacts.
+   National network storage is bounded at 8 GiB and 20,000 shards. Each shard
+   remains bounded at 16 MiB and registration reads one shard at a time. The
+   original-node mainland/island export exceeds the former 2 GiB total limit;
+   browser search and per-shard memory limits remain unchanged.
 4. Review a registration operation matching
    `ApproachNetworkRegistrationSchema`. It identifies the source commit/tree,
    manifest, build receipt and PBF digests. Keep `activateSharedApproaches` false
