@@ -30,7 +30,8 @@ describe("spatial-epoch migration-phase boundary", () => {
     });
 
     const requests = [
-      { method: "POST", url: "/v7/rockdev/map-packs", payload: {} },
+      { method: "POST", url: "/v8/rockdev/map-packs", payload: {} },
+      { method: "POST", url: "/v9/rockdev/map-packs", payload: {} },
       { method: "GET", url: "/v4/rockdev/places" },
       { method: "GET", url: "/v4/rockdev/places/viewport" },
       { method: "GET", url: "/v4/rockdev/places/search" },
@@ -134,6 +135,9 @@ describe("spatial-epoch migration-phase boundary", () => {
       expect((await server.inject({ method: "GET", url: "/v1/rockdev/map-catalog", headers: authorization })).statusCode).toBe(404);
       for (const version of [1,2,3]) for (const [method, suffix] of [["POST", ""], ["GET", `/${resourceId}`], ["GET", `/${resourceId}/file`]] as const) {
         expect((await server.inject({ method, url: `/v${version}/rockdev/map-packs${suffix}`, headers: authorization })).statusCode).toBe(404);
+      }
+      for (const version of [5,6,7]) {
+        expect((await server.inject({method:"POST",url:`/v${version}/rockdev/map-packs`,headers:authorization,payload:{}})).statusCode).toBe(404);
       }
       for (const version of [1, 2]) {
         for (const [method, suffix] of [["GET", "workspace"], ["POST", "batches"],

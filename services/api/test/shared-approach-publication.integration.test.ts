@@ -35,7 +35,7 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       const upload=await photos.createUploadIntent(actor,boulder,{mutationId:randomUUID(),fileName:'draft.jpg',byteSize:2048,
         mimeType:'image/jpeg',sha256:sha,width:100,height:100,capturedAt:new Date().toISOString()});
       const photo=await photos.completeUpload(actor,upload.uploadId,{}),drawing=await topos.startTopo(actor,photo.photoId);
-      await topos.createProblem(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),description:'',observedAt:new Date().toISOString(),characteristics:[]},true);
+      await topos.createProblem(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:null,description:'',observedAt:new Date().toISOString(),characteristics:[]},true);
       for(const [id,parent,kind,depth] of [[region,null,'REGION',0],[area,region,'AREA',1],[sectorA,area,'SECTOR',2],[sectorB,area,'SECTOR',2]])
         await owner.query(`INSERT INTO rockdev.development_place_containers
           (id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,grouping_mode,source_kind,created_by)

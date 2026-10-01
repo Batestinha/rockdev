@@ -1,10 +1,11 @@
 import { DiscoveryCandidateSchema, type DiscoveryCandidate } from "@topomare/rockdev-contracts";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DetectorReviewPanel } from "../src/DetectorReviewPanel.js";
 import { PhotoUploadsProvider } from "../src/PhotoUploads.js";
 import { MapLegend } from "../src/MapLegend.js";
+import { LanguageProvider } from "../src/language.js";
 
 function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candidateKind:DiscoveryCandidate["candidateKind"]="BOULDER") {
   return DiscoveryCandidateSchema.parse({
@@ -20,8 +21,11 @@ function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candida
   });
 }
 
+function renderLocalized(children:ReactNode) {
+  return renderToStaticMarkup(createElement(LanguageProvider,{children}));
+}
 function render(value:DiscoveryCandidate) {
-  return renderToStaticMarkup(createElement(PhotoUploadsProvider, {children: createElement(DetectorReviewPanel,{online:false,candidate:value})}));
+  return renderLocalized(createElement(PhotoUploadsProvider, {children: createElement(DetectorReviewPanel,{online:false,candidate:value})}));
 }
 
 describe("discovery height review presentation",()=>{
@@ -49,7 +53,7 @@ describe("discovery height review presentation",()=>{
     expect(render(candidate(21,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–10 m");
   });
   it("groups possible objects separately from plausible search locations in the rendered legend",()=>{
-    const html=renderToStaticMarkup(createElement(MapLegend,{candidates:true}));
+    const html=renderLocalized(createElement(MapLegend,{candidates:true}));
     const direct=html.match(/role="group" aria-label="Direct boulder detection">([\s\S]*?)<\/div>/)?.[1];
     const location=html.match(/role="group" aria-label="Plausible location to find boulders">([\s\S]*?)<\/div>/)?.[1];
     expect(direct).toContain("Boulder candidate");
@@ -62,7 +66,7 @@ describe("discovery height review presentation",()=>{
     expect(location).not.toContain("Short cliff · gentle base");
   });
   it('explains feature icons and lifecycle badges once when both map layers are visible',()=>{
-    const html=renderToStaticMarkup(createElement(MapLegend,{candidates:true,places:true}));
+    const html=renderLocalized(createElement(MapLegend,{candidates:true,places:true}));
     expect(html).toContain('Rock features');
     expect(html).toContain('Shape and main colour identify the object');
     expect(html).toContain('Container marker behavior');

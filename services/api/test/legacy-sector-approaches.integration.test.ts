@@ -1,10 +1,14 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
-import {ApproachRecordSchema,approachLength} from '@topomare/rockdev-contracts';
+import {ApproachRecordSchema,approachLength,canonicalJson,type CatalogPublicationReceiptV1} from '@topomare/rockdev-contracts';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevAccessRouteService} from '../src/rockdev/access-route-service.js';
 import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
 import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
+import type {AccessService} from '../src/access-service.js';
+import {RockdevPromotionService} from '../src/rockdev/promotion-service.js';
+import {RockdevCatalogBindingService} from '../src/rockdev/catalog-binding-service.js';
+import type {RockdevCatalogProposalSubmitter} from '../src/rockdev/catalog-proposal-boundary.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
   it('keeps route bytes and receipts, converts valid Sector geometry, retains Boulder history and permits independent edits',async()=>{
@@ -14,7 +18,7 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-legacy-approach-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
       await owner.query(`INSERT INTO rockdev.development_place_containers
         (id,kind,depth,name,lifecycle,label_point,footprint,footprint_mode,grouping_mode,source_kind,created_by)
-        VALUES($1,'SECTOR',0,'Historical Sector','POTENTIAL_UNVISITED',ST_SetSRID(ST_Point(-8.5,40),4326),
+        VALUES($1,'SECTOR',0,'Historical Sector','DEVELOPMENT_STARTED',ST_SetSRID(ST_Point(-8.5,40),4326),
           ST_MakeEnvelope(-8.51,39.99,-8.49,40.01,4326),'AUTOMATIC','AUTOMATIC','DIRECT',$2)`,[sector,actor]);
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
@@ -36,6 +40,34 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       }
       const before=(await owner.query(`SELECT to_jsonb(r) payload FROM rockdev.approach_routes r ORDER BY id`)).rows;
       const receipts=(await owner.query('SELECT to_jsonb(m) payload FROM rockdev.access_mutations m ORDER BY mutation_id')).rows;
+      // Issue and import a real sealed v4 publication before conversion. Later
+      // v5 refresh must keep this globally unique historical binding namespace.
+      const hash=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
+      const grants={check:async()=>({allowed:true})} as unknown as AccessService;
+      let accepted:CatalogPublicationReceiptV1|undefined,proposalId=randomUUID();
+      const boundary:RockdevCatalogProposalSubmitter={submitSealedPlaceSnapshot:async(_client,_snapshotId,payloadSha256)=>({id:proposalId,state:'SUBMITTED',
+        payloadSha256,created:true}),loadPublicationReceipt:async()=>{
+        if(!accepted)throw Error('Synthetic curator acceptance required');return accepted;
+      }};
+      const promotions=new RockdevPromotionService(pool,grants,boundary),identities=new RockdevCatalogBindingService(pool,grants,boundary);
+      const revision=async()=>Number((await owner.query('SELECT aggregate_revision FROM rockdev.development_place_containers WHERE id=$1',[sector])).rows[0]!.aggregate_revision);
+      const old=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
+        expectedAggregateRevision:await revision(),visibility:'MEMBERS'},4);
+      if(old.schemaVersion!==4)throw Error('Historical v4 snapshot required');
+      await promotions.submitPlaceSnapshot(actor,old.snapshotId,{mutationId:randomUUID(),expectedSnapshotSha256:old.snapshotSha256,
+        expectedAggregateRevision:await revision()}, {},4);
+      const canonicalIds=new Map(old.envelope.changes.map(c=>[c.localRef,randomUUID()]));
+      const oldResult={proposalId,entities:old.envelope.changes.map(c=>({localRef:c.localRef,entityId:canonicalIds.get(c.localRef)!,version:1}))};
+      accepted={schemaVersion:1,contract:'topomare.rockdb.publication-receipt.v1',sourceSystem:'ROCKDEV',
+        submittedByUserId:actor,sourceRecordId:old.envelope.sourceRecordId,sourceVersion:old.envelope.sourceVersion,
+        payloadSha256:hash(old.envelope),requestSha256:hash({proposalId,reason:'Synthetic acceptance of the historical route'}),
+        publishedAt:'2026-09-30T12:00:00Z',result:oldResult,resultSha256:hash(oldResult)};
+      const oldRefresh={mutationId:randomUUID(),expectedSnapshotSha256:old.snapshotSha256};
+      const oldImported=await identities.reconcile(actor,old.snapshotId,oldRefresh,{});
+      const convertedId=routes[0]!.response.resourceId,canonicalApproach=canonicalIds.get(`access:approach:${convertedId}`)!;
+      expect(oldImported.bindings.find(b=>b.resourceId===convertedId)).toMatchObject({resourceKind:'APPROACH_ROUTE',
+        catalogEntityId:canonicalApproach,catalogVersion:1});
+      const oldHistory=(await owner.query('SELECT to_jsonb(h) payload FROM rockdev.catalog_entity_binding_history h WHERE resource_id=$1',[convertedId])).rows;
       expect((await owner.query('SELECT rockdev.convert_historical_sector_approaches() result')).rows[0]!.result).toEqual({converted:1,historical:1});
       expect((await owner.query('SELECT rockdev.convert_historical_sector_approaches() result')).rows[0]!.result).toEqual({converted:0,historical:0});
       expect((await owner.query(`SELECT to_jsonb(r) payload FROM rockdev.approach_routes r ORDER BY id`)).rows).toEqual(before);
@@ -52,6 +84,30 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       const access=await service.forPlace(actor,sector),pathId=converted.paths[0]!.pathId;
       await service.path(actor,converted.approachId,pathId,{...common(),ownerContext:access.ownerContext,notes:{expectedRevision:1,value:'Independent new note'}});
       expect((await service.forPlace(actor,sector)).approaches[0]!.paths[0]!.notes).toBe('Independent new note');
+      const shared=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
+        expectedAggregateRevision:await revision(),visibility:'MEMBERS',scope:'APPROACHES'},5);
+      if(shared.schemaVersion!==5)throw Error('Shared v5 snapshot required');
+      expect(shared.envelope.changes.find(c=>'paths' in c)).toMatchObject({approachId:convertedId,
+        targetCatalogEntityId:canonicalApproach,baseCatalogVersion:1});
+      proposalId=randomUUID();
+      await promotions.submitPlaceSnapshot(actor,shared.snapshotId,{mutationId:randomUUID(),expectedSnapshotSha256:shared.snapshotSha256,
+        expectedAggregateRevision:await revision()}, {},5);
+      const nextResult={proposalId,entities:shared.envelope.changes.map(c=>({localRef:c.localRef,entityId:canonicalIds.get(c.localRef)!,version:2}))};
+      accepted={...accepted,sourceRecordId:shared.envelope.sourceRecordId,sourceVersion:shared.envelope.sourceVersion,
+        payloadSha256:hash(shared.envelope),requestSha256:hash({proposalId,reason:'Synthetic acceptance of the converted approach'}),
+        result:nextResult,resultSha256:hash(nextResult)};
+      const sharedRefresh={mutationId:randomUUID(),expectedSnapshotSha256:shared.snapshotSha256};
+      const sharedImported=await identities.reconcile(actor,shared.snapshotId,sharedRefresh,{});
+      expect(sharedImported.bindings.find(b=>b.resourceId===convertedId)).toMatchObject({resourceKind:'APPROACH_ROUTE',
+        catalogEntityId:canonicalApproach,catalogVersion:2});
+      expect((await identities.reconcile(actor,shared.snapshotId,sharedRefresh,{})).replayed).toBe(true);
+      expect((await owner.query('SELECT resource_kind,catalog_entity_id,catalog_version::int FROM rockdev.catalog_entity_bindings_v3 WHERE resource_id=$1',[convertedId])).rows)
+        .toEqual([{resource_kind:'APPROACH_ROUTE',catalog_entity_id:canonicalApproach,catalog_version:2}]);
+      expect((await owner.query('SELECT to_jsonb(h) payload FROM rockdev.catalog_entity_binding_history h WHERE resource_id=$1 AND proposal_id=$2',[convertedId,oldResult.proposalId])).rows)
+        .toEqual(oldHistory);
+      expect((await identities.reconcile(actor,old.snapshotId,oldRefresh,{})).bindings).toEqual(oldImported.bindings);
+      expect((await owner.query('SELECT snapshot_sha256 FROM rockdev.place_promotion_snapshots_v2 WHERE id=$1',[old.snapshotId])).rows[0]!.snapshot_sha256)
+        .toBe(old.snapshotSha256);
       const historical=(await service.forPlace(actor,boulder)).historicalRoutes!;
       expect(historical).toHaveLength(1);expect(historical[0]!.disposition).toBe('SECTOR_REASSIGNMENT_REQUIRED');
       expect((await service.forPlace(actor,boulder)).approaches).toEqual([]);

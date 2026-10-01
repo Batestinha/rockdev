@@ -215,7 +215,7 @@ describe("development location map points", () => {
     expect(mapPointsGeoJson([area], undefined, 14).features.map(feature=>feature.id)).toEqual(["place:park-area"]);
   });
 
-  it("keeps a small Sector inspectable until its child can be distinguished", () => {
+  it("keeps a small Sector inspectable through the shared Sector zoom boundary", () => {
     const sector = {
       placeId: "sector", parentPlaceId: null, name: "Sector", kind: "SECTOR",
       lifecycle: "DEVELOPMENT_STARTED", revealChildrenAtZoom: 17,
@@ -227,7 +227,8 @@ describe("development location map points", () => {
       lifecycle: "DEVELOPMENT_STARTED", location: { type: "Point", coordinates: [-8.5001, 40] },
     } as RockdevPlaceV4;
     expect(mapPointsGeoJson([sector,boulder],undefined,16).features.map(feature=>feature.id)).toEqual(["place:sector"]);
-    expect(mapPointsGeoJson([sector,boulder],undefined,17).features.map(feature=>feature.id)).toEqual(["place:sector"]);
+    expect(mapPointsGeoJson([sector,boulder],undefined,16.85221).features.map(feature=>feature.id)).toEqual(["place:sector"]);
+    expect(mapPointsGeoJson([sector,boulder],undefined,17).features.map(feature=>feature.id)).toEqual(["place:boulder"]);
     expect(mapPointsGeoJson([sector,boulder],undefined,22).features.map(feature=>feature.id)).toEqual(["place:boulder"]);
   });
 

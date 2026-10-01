@@ -632,6 +632,23 @@ const portuguese: Record<string, string> = {
   "Mixed": "Mista",
   "Secure": "Segura",
   "Discovery candidates need an online connection.": "Os candidatos da descoberta requerem uma ligação à Internet.",
+  "Name": "Nome",
+  "Unnamed": "Sem nome",
+  "Position": "Posição",
+  "Notes": "Notas",
+  "Places": "Locais",
+  "Status": "Estado",
+  "Parking": "Estacionamento",
+  "Retired": "Retirado",
+  "Sector": "Setor",
+  "Entry point": "Ponto de entrada",
+  "Distance": "Distância",
+  "Unranked": "Sem preferência atribuída",
+  "Revisions": "Revisões",
+  "Back": "Voltar",
+  "Change": "Alteração",
+  "Description": "Descrição",
+  "Includes the visible extent, active layers, place names, POIs and geographic search. A dated scan coverage snapshot is included. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.": "Inclui a área visível, as camadas ativas, os nomes dos locais, os pontos de interesse e a pesquisa geográfica. Inclui um registo datado da cobertura de análise. As cartas LNEG guardadas localmente, as legendas impressas e o contexto geológico cartografado são incluídos para a área descarregada.",
 };
 
 export function initialLanguage(storage?: Pick<Storage, "getItem">, browserLanguage?: string): RockdevLanguage {
