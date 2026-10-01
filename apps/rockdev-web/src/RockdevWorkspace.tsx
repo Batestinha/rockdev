@@ -79,6 +79,8 @@ import {
   MapPinPlus,
   Play,
   Pencil,
+  PanelBottomClose,
+  PanelBottomOpen,
   RefreshCw,
   Replace,
   Search,
@@ -323,6 +325,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [mapCatalog, setMapCatalog] = useState<RockdevCurrentMapCatalog>();
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [panelOpen,setPanelOpen]=useState(true);
+  const [filtersOpen,setFiltersOpen]=useState(false);
   const mapWorkspace=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const element=mapWorkspace.current;if(!element)return;
@@ -1229,7 +1232,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
           }}
         />
-        <Button aria-label={t(panelOpen?"Hide side panel":"Show side panel")} aria-expanded={panelOpen} onClick={()=>setPanelOpen(open=>!open)}>{t(panelOpen?"Hide panel":"Show panel")}</Button>
+        <Button className="workspace-panel-toggle" icon={panelOpen?<PanelBottomClose size={17}/>:<PanelBottomOpen size={17}/>}
+          title={t(panelOpen?"Hide panel":"Show panel")} aria-label={t(panelOpen?"Hide side panel":"Show side panel")} aria-expanded={panelOpen}
+          onClick={()=>setPanelOpen(open=>!open)}><span className="workspace-panel-toggle-label">{t(panelOpen?"Hide panel":"Show panel")}</span></Button>
         {canvasTool!=='BROWSE'?<Button type="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t("Done")}</Button>:null}
         <Button
           aria-label={t("Refresh locations")}
@@ -1237,6 +1242,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           loading={loading}
           onClick={() => setReloadVersion((current) => current + 1)}
         />
+        <Button className="workspace-filter-toggle" aria-expanded={filtersOpen} aria-controls="workspace-filters" onClick={()=>setFiltersOpen(open=>!open)}>
+          {t("Filters")}{inventoryKind||inventoryLifecycle||includeArchived||characteristicFilters.length?' •':''}</Button>
+        <div id="workspace-filters" className="workspace-command-filters" data-open={filtersOpen}>
         <Select allowClear aria-label={t("Filter record type")} placeholder={t("All types")} value={inventoryKind??null} style={{width:170}}
           onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']
             .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
@@ -1245,6 +1253,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
         <Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);setBrowseArchive(event.target.checked?'ALL':'ACTIVE');}}>{t("Archived")}</Checkbox>
         <CharacteristicFilterControl value={characteristicFilters} onChange={setCharacteristicFilters}/>
+        </div>
         <Space wrap size="small" className="rockdev-command-actions">
           {canCreate ? (
             offlineFieldEnabled?<Dropdown trigger={['click']} menu={{items:[{key:'coordinates',label:t('From coordinates')},

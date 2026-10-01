@@ -9,7 +9,13 @@ export async function versionDrawpileWebAssets(directory){
   let html=(await readFile(index,'utf8')).replace(/data-cachebuster="[^"]*"/u,'data-cachebuster=""').replace(/\?cachebuster=[^"&]*/gu,'');
   if(!html.includes('<meta name="rockdev-workflow" content="v1">'))
     html=html.replace('<title>Drawpile</title>','<title>Drawpile</title><meta name="rockdev-workflow" content="v1">');
+  if(!html.includes('<meta name="rockdev-phone-layout" content="v1">'))
+    html=html.replace('<title>Drawpile</title>','<title>Drawpile</title><meta name="rockdev-phone-layout" content="v1">');
   await writeFile(index,html);
+  const stylesheet=join(root,'drawpile.css');
+  const css=await readFile(stylesheet,'utf8');
+  if(!css.includes('/* RockDev phone editor controls v1 */'))
+    await writeFile(stylesheet,css+'\n'+await readFile(new URL('./phone-editor.css',import.meta.url),'utf8'));
   const files=[];
   for(const name of names){
     const metadata=await stat(join(root,name));

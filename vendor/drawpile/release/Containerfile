@@ -140,6 +140,7 @@ RUN --network=none cd src/desktop/wasm \
 FROM ${ROCKDEV_NODE_IMAGE} AS web-startup-assets
 COPY --from=web-build /out/drawpile-web/ /out/drawpile-web/
 COPY vendor/drawpile/release/version-web-assets.mjs /tmp/version-web-assets.mjs
+COPY vendor/drawpile/release/phone-editor.css /tmp/phone-editor.css
 RUN node /tmp/version-web-assets.mjs /out/drawpile-web
 
 FROM ${ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE} AS server

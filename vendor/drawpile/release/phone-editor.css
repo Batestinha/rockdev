@@ -1,0 +1,12 @@
+/* RockDev phone editor controls v1 */
+@media (max-width: 700px) {
+  #topomare-editor-header { flex-wrap: wrap; gap: 8px; padding: 8px; }
+  #topomare-problem-title { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+  #topomare-editor-header nav { flex: 1 1 370px; flex-wrap: wrap; min-width: 0; }
+  #topomare-editor-header button { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  #topomare-problem-title { flex-basis: 100%; }
+  #topomare-editor-header nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #topomare-editor-header button { min-width: 0; }
+}

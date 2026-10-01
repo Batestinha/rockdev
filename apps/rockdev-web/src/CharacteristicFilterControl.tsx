@@ -10,7 +10,7 @@ export function CharacteristicFilterControl({value,onChange}:{value:Characterist
     const item=next===undefined?[]:[{key,...(facetId?{facetId,value:next}:{})}];
     onChange(CharacteristicFilterQueryV2Schema.parse([...rest,...item]));
   };
-  return <Popover trigger="click" placement="bottomLeft" content={<div className="characteristic-filter-list" aria-label={t("Characteristic filters")}>
+  return <Popover trigger="click" placement="bottom" classNames={{root:'characteristic-filter-popover'}} content={<div className="characteristic-filter-list" aria-label={t("Characteristic filters")}>
     {CHARACTERISTIC_FILTER_CATALOG.entries.map(entry=>{
       const selected=value.some(filter=>filter.key===entry.key);
       return <section key={entry.key} className="characteristic-filter-entry">

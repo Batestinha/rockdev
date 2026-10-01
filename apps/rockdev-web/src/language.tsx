@@ -18,6 +18,7 @@ const portuguese: Record<string, string> = {
   "Map": "Mapa",
   "Browse": "Explorar",
   "Views": "Vistas",
+  "Filters": "Filtros",
   "Search Rockdev places, towns, beaches and points of interest": "Pesquisar locais RockDev, localidades, praias e pontos de interesse",
   "Search Rockdev places, towns, beaches and POIs": "Pesquisar locais RockDev, localidades, praias e POI",
   "Hide side panel": "Ocultar painel lateral",

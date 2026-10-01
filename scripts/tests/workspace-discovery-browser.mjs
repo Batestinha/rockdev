@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { reviewCandidate, reviewedPlace, candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
+import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
 import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1} from '@topomare/rockdev-contracts';
 
 const fixtureRole=process.env.ROCKDEV_FIXTURE_ROLE??"full";
@@ -29,14 +30,15 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role", "coverage", "layout"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage", "layout", "phone"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 await mkdir(output, { recursive: true, mode: 0o700 });
 if (mode === "build") {
-  const { build } = await import("esbuild");
+  const { build } = await import("vite");
+  const {default:react}=await import('@vitejs/plugin-react');
   assert(!(await stat(staticRoot).catch(() => undefined)), "Keep every earlier build attempt");
   const sourceFiles = ["scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
@@ -48,19 +50,19 @@ if (mode === "build") {
     "apps/rockdev-web/src/priority-selection.ts", "apps/rockdev-web/src/use-priority-selection.ts", "apps/rockdev-web/src/DiscoveryScanControls.tsx", "apps/rockdev-web/src/PriorityRulesPanel.tsx",
     "apps/rockdev-web/src/LiveDetectionActivity.tsx", "apps/rockdev-web/src/DiscoveryProgressPanel.tsx", "apps/rockdev-web/src/DownloadLifecycle.tsx", "apps/rockdev-web/src/MapLegend.tsx", "apps/rockdev-web/src/map-vector-filter.ts", "apps/rockdev-web/src/styles.css"];
   const sources = await Promise.all(sourceFiles.map(async path => ({ path, sha256: hash(await readFile(join(repository, path))) })));
-  await build({ absWorkingDir: repository, entryPoints: [join(repository, "apps/rockdev-web/test/browser-workspace-discovery.tsx")],
-    bundle: true, format: "esm", platform: "browser", jsx: "automatic", target: "es2022", minify: false,
-    outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"', "import.meta.env": '{}' },
-    alias: { "@topomare/rockdev-contracts": join(repository, "packages/contracts/src/index.ts") },
-  });
-  const html = (await readFile(join(repository, "apps/rockdev-web", entry), "utf8"))
-    .replace('/test/browser-workspace-discovery.tsx', '/test/browser-workspace-discovery.js')
-    .replace('</head>', '<link rel="stylesheet" href="/test/browser-workspace-discovery.css"></head>');
-  await writeFile(join(staticRoot, entry), html);
+  for(const path of ['scripts/tests/workspace-phone-checks.mjs','scripts/tests/workspace-phone-fixtures.mjs',
+    'apps/rockdev-web/src/MobilePanelResizeHandle.tsx','apps/rockdev-web/src/CharacteristicFilterControl.tsx',
+    'apps/rockdev-web/src/SharedApproachPanel.tsx','apps/rockdev-web/src/ApproachMap.tsx','apps/rockdev-web/src/ApproachDrawingEditor.tsx',
+    'apps/rockdev-web/src/RockdevOfflinePanel.tsx','apps/rockdev-web/src/NationalMapPackPanel.tsx','apps/rockdev-web/src/language.tsx'])
+    sources.push({path,sha256:hash(await readFile(join(repository,path)))});
+  // Use the application bundler so inline workers have the real browser entry.
+  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[react()],
+    resolve:{alias:{'@topomare/rockdev-contracts':join(repository,'packages/contracts/src/index.ts')}},
+    build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
-  await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "esbuild", entry, sources,
-    serviceWorker: false, unusedTrailAndPortableArchiveWorkers: true }, null, 2) + "\n");
+  await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "vite", entry, sources,
+    serviceWorker: false, inlineWorkersBundled: true }, null, 2) + "\n");
   process.exit(0);
 }
 
@@ -86,13 +88,13 @@ const server = createServer(async (request, response) => {
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = spawn("/usr/lib64/chromium-browser/chromium-browser", ["--headless=new", "--no-sandbox",
+const browser = spawn(process.env.ROCKDEV_TEST_CHROMIUM ?? "/usr/lib64/chromium-browser/chromium-browser", ["--headless=new", "--no-sandbox",
   "--disable-dev-shm-usage", "--enable-unsafe-swiftshader", "--enable-webgl", "--disable-gpu-sandbox",
   "--use-gl=angle", "--use-angle=swiftshader", "--disable-background-networking", "--renderer-process-limit=1",
   "--num-raster-threads=1", "--disable-component-update", "--disable-sync", "--no-first-run",
   `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"],
   { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent-rockdev-test-bus" } });
-let browserLog = "", socket, sequence = 0, online = true, summary = "503", mismatch, succeeded = false, terminalError;
+let browserLog = "", socket, sequence = 0, online = true, summary = "503", mismatch, succeeded = false, terminalError,phoneAutomation,phonePage;
 const requests = [], errors = [], checks = [], pending = new Map();
 let automaticScanning=true, paused=false, manualCells=[], gridScenario=false, downloadScenario=false;
 let linkedPlace,manualPlace,reviewAttempts=0;
@@ -170,6 +172,7 @@ const photoFixture = photoTopoFixture(fulfill,base,raster);
 async function intercept({ requestId, request }) {
   try {
     const url = new URL(request.url), path = url.pathname;
+    if(mode==='phone'&&await phoneRequestFixture(requestId,request,fulfill))return;
     if (url.origin === "https://browser-fixture.invalid" && /^\/tiles\/\d+\/\d+\/\d+\.png$/u.test(path)) {
       return await fulfill(requestId, raster, 200, "image/png");
     }
@@ -334,8 +337,8 @@ async function settle(expected, count) {
   return eventually(async () => { const value = await facts();
     return value.checked === String(expected) && value.disabled === false && value.rendered.length === count && value; });
 }
-async function record(name, screenshot = false) {
-  const value = await facts(); checks.push({ name, facts: value, candidateRequests: candidateRequests(), statusRequests: statusRequests() });
+async function record(name, screenshot = false, detail) {
+  const value = await facts(); checks.push({ name, facts: value, candidateRequests: candidateRequests(), statusRequests: statusRequests(),...(detail?{detail}:{}) });
   if (screenshot) {
     const image = await cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
     await writeFile(join(runtime, `${name}.png`), Buffer.from(image.data, "base64"));
@@ -354,7 +357,15 @@ async function disconnect() {
 }
 try {
   const debugPort = await eventually(async () => Number((await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]));
-  const target = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(r => r.json()).then(targets => targets.find(t => t.type === "page"));
+  let phoneTarget;
+  if(mode==='phone'){
+    const {chromium}=await import('playwright-core');
+    phoneAutomation=await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
+    const context=await phoneAutomation.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+    const page=await context.newPage(),session=await context.newCDPSession(page);phonePage=page;
+    phoneTarget=(await session.send('Target.getTargetInfo')).targetInfo.targetId;
+  }
+  const target = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(r => r.json()).then(targets => targets.find(t => t.type === "page"&&(!phoneTarget||t.id===phoneTarget)));
   assert.equal(await readFile(`/proc/${browser.pid}/cgroup`, "utf8"), await readFile(`/proc/${process.pid}/cgroup`, "utf8"), "Browser escaped runner resource scope");
   socket = new WebSocket(target.webSocketDebuggerUrl); await once(socket, "open");
   socket.onmessage = event => {
@@ -366,9 +377,14 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='layout'?'?map=-9.09066,38.44043,17,0':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
-  if(mode==='role'){
+  if(mode==='phone'){
+    const {runPhoneWorkspaceChecks}=await import('./workspace-phone-checks.mjs');
+    await runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,
+      tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
+    assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
+  }else if(mode==='role'){
     await eventually(()=>evaluate("!!document.querySelector('.workspace-panel-launcher button')"));
     const visible=await evaluate(`(()=>({
       admin:[...document.querySelectorAll('.workspace-panel-launcher button')].some(b=>b.textContent==='Administration'),
@@ -890,18 +906,20 @@ try {
   succeeded = true;
   }
 } catch (error) {
+  if(mode==='phone')await writeFile(join(runtime,'phone-input.json'),JSON.stringify(await evaluate('window.phoneInput').catch(()=>null),null,2)+'\n');
   try {const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(runtime,'failure.png'),Buffer.from(shot.data,'base64'));} catch {}
   terminalError = error instanceof Error?error.stack:String(error);
   try { await writeFile(join(runtime, "failure-state.json"), JSON.stringify({ facts: await facts(), body: await evaluate("document.body.innerText"), legend:await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend'),r=e.getBoundingClientRect(),s=getComputedStyle(e);return{x:r.x,width:r.width,declaredWidth:s.width,display:s.display,overflow:s.overflow,classes:e.className,expanded:e.open};})()"), grid: await evaluate("(async()=>{const m=window.workspaceDiscoveryFixture.map;return {data:await m.getSource('rockdev-scan-coverage').getData(),rendered:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).map(f=>f.properties),center:m.getCenter(),zoom:m.getZoom()};})()") }, null, 2)); } catch {}
 } finally {
   socket?.close(); for (const waiter of pending.values()) waiter.reject(new Error("Browser regression ended")); pending.clear();
+  await phoneAutomation?.close();
   browser.kill("SIGTERM"); await Promise.race([once(browser, "exit"), delay(3000)]);
   if (browser.exitCode === null && browser.signalCode === null) { browser.kill("SIGKILL"); await once(browser, "exit"); }
   await new Promise(done => server.close(done));
   await writeFile(join(runtime, "chromium.log"), browserLog);
   const report = { passed: succeeded, terminalError, checks, requests, errors, build, runtime,
     fixtureRole,
-    syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, browserCleanedUp: true,
+    syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, syntheticMediaWrites: photoFixture.writes, browserCleanedUp: true,
     scope: "Real connected Workspace controls and MapLibre candidate rendering; mocked API and synthetic raster. Browser draft durability and backend persistence are separately verified." };
   await writeFile(join(runtime, "report.json"), JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify({ passed: succeeded, report: join(runtime, "report.json"), terminalError }));

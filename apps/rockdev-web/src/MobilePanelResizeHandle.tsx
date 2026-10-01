@@ -1,8 +1,8 @@
-import {useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
+import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
 
 const MIN_HEIGHT=18;
 const MAX_HEIGHT=90;
-const INITIAL_HEIGHT=36;
+const INITIAL_HEIGHT=28;
 
 function clampHeight(value:number){return Math.max(MIN_HEIGHT,Math.min(MAX_HEIGHT,value));}
 
@@ -12,9 +12,16 @@ export function MobilePanelResizeHandle(){
   const drag=useRef<{pointerId:number;startY:number;startHeight:number;currentHeight:number}|null>(null);
   const panel=useRef<HTMLElement|null>(null);
   const frame=useRef<number|undefined>(undefined);
+  const handle=useRef<HTMLDivElement|null>(null);
+  useEffect(()=>{
+    const rail=handle.current?.closest<HTMLElement>('.rockdev-tool-rail');if(!rail)return;
+    const measure=()=>{const rect=rail.getBoundingClientRect();if(getComputedStyle(rail).position==='fixed'&&rect.height>0)setHeight(rect.height/window.innerHeight*100);};
+    const observer=new ResizeObserver(measure);observer.observe(rail);measure();
+    return()=>{observer.disconnect();if(frame.current!==undefined)cancelAnimationFrame(frame.current);};
+  },[]);
   const apply=(next:number)=>{
     const value=clampHeight(next);
-    panel.current?.style.setProperty('--rockdev-mobile-panel-height',`${value}dvh`);
+    panel.current?.closest<HTMLElement>('.rockdev-map-workspace')?.style.setProperty('--rockdev-mobile-panel-height',`${value}dvh`);
     return value;
   };
   const finish=()=>{
@@ -31,7 +38,8 @@ export function MobilePanelResizeHandle(){
     drag.current={pointerId:event.pointerId,startY:event.clientY,
       startHeight:rail.getBoundingClientRect().height/window.innerHeight*100,currentHeight:height};
     event.currentTarget.setPointerCapture(event.pointerId);
-    event.preventDefault();
+    // touch-action handles touch scrolling without suppressing later taps.
+    if(event.pointerType==='mouse')event.preventDefault();
   };
   const onPointerMove=(event:PointerEvent<HTMLDivElement>)=>{
     const current=drag.current;
@@ -50,7 +58,7 @@ export function MobilePanelResizeHandle(){
     panel.current=event.currentTarget.closest<HTMLElement>('.rockdev-tool-rail');
     setHeight(apply(event.key==='Home'?MIN_HEIGHT:event.key==='End'?MAX_HEIGHT:height+delta));
   };
-  return <div className="mobile-panel-resize-handle" role="separator" tabIndex={0}
+  return <div ref={handle} className="mobile-panel-resize-handle" role="separator" tabIndex={0}
     aria-label="Resize bottom panel" aria-orientation="horizontal"
     aria-valuemin={MIN_HEIGHT} aria-valuemax={MAX_HEIGHT} aria-valuenow={Math.round(height)}
     aria-valuetext={`${Math.round(height)} percent of screen height`}

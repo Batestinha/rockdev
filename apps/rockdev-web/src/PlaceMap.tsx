@@ -1247,7 +1247,7 @@ export function PlaceMap({
     const instance=map.current,node=exploreNode?.node;
     if(!active||!instance||!node||node.nextExpansionZoom===null)return;
     const [[west,south],[east,north]]=node.bounds;
-    const mobile=window.matchMedia('(max-width: 800px)').matches;
+    const mobile=window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches;
     if(west===east&&south===north){
       const canvas=instance.getCanvas();
       const offset: [number,number]=mobile?[0,-Math.min(160,canvas.clientHeight*.2)]:

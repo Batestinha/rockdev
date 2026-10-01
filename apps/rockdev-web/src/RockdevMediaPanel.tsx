@@ -465,10 +465,10 @@ export function RockdevMediaPanel({
     {recentActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
       {recentActivity.join(" · ")}</Typography.Text>:null}
     <Modal title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
-      footer={problemTarget?.problem?<Space><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
+      footer={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
         <Button icon={<ExternalLink size={15}/>} onClick={()=>{
           const tab=reserveEditorTab();void launchEditor(problemTarget.problem!.id,tab,problemTarget.photoId);setProblemTarget(undefined);
-        }}>{t("Open topo editor")}</Button></Space>:<Space><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>{t("Cancel")}</Button>
+        }}>{t("Open topo editor")}</Button></Space>:<Space wrap><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>{t("Cancel")}</Button>
         <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
         <Button type="primary" icon={<ExternalLink size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>

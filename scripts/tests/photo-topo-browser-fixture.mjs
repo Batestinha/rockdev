@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMediaResponseV4Schema,
   RockdevProblemCreateRequestV2Schema, RockdevProblemMutationResponseV2Schema, RockdevEditorLaunchResponseSchema,
   RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
+import {RockdevPlaceMediaResponseV5Schema,RockdevProblemCreateRequestV3Schema} from '@topomare/rockdev-contracts';
 export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
 const time = '2026-09-18T12:00:00.000Z';
 export function photoTopoFixture(fulfill, base, raster) {
@@ -15,7 +16,7 @@ export function photoTopoFixture(fulfill, base, raster) {
     const path = new URL(request.url).pathname;
     if (path === '/__photo_fixture__/image') { await fulfill(requestId, raster, 200, 'image/png'); return true; }
     if (path === '/drawpile/') { await fulfill(requestId, Buffer.from('<p>Local Drawpile boundary</p>'), 200, 'text/html'); return true; }
-    let match = path.match(/^\/api\/v6\/rockdev\/places\/([^/]+)\/media$/u);
+    let match = path.match(/^\/api\/v[67]\/rockdev\/places\/([^/]+)\/media$/u);
     if (match && places.has(match[1])) {
       const place = places.get(match[1]);
       for (const doc of documents.values()) {
@@ -24,7 +25,7 @@ export function photoTopoFixture(fulfill, base, raster) {
         if (doc.reads > 3) for (const line of doc.record.lines) line.drawpileLayerId = 42;
         if (doc.record.latestExport && doc.reads > 5) Object.assign(doc.record.latestExport, {state:'SUCCEEDED',publicationState:'RECEIPTED'});
       }
-      await fulfill(requestId, RockdevPlaceMediaResponseV4Schema.parse({schemaVersion:4,contract:'topomare.rockdev.place-media.v4',
+      const media=RockdevPlaceMediaResponseV4Schema.parse({schemaVersion:4,contract:'topomare.rockdev.place-media.v4',
         placeId:place.placeId,scopeKind:'BOULDER',acceptsNewBoulderMedia:place.lifecycle !== 'BUSTED',
         capabilities:{canAddBoulder:false,canAddPhoto:true,canDrawTopo:true,canCurateCatalog:false},
         boulders:[{id:place.placeId,parentPlaceId:null,name:place.name,source:'DIRECT',createdAt:time,
@@ -39,7 +40,12 @@ export function photoTopoFixture(fulfill, base, raster) {
                 presentationName:line.problemName??`Problem ${line.stableCode}`,problemName:line.problemName,
                 description:line.description,lineDrawn:false,characteristics:[],metadataRevision:1,
                 archiveState:'ACTIVE',layerReady:true,editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}))}}:{}),
-          }))}]})); return true;
+          }))}]});
+      const current=path.startsWith('/api/v7/')?RockdevPlaceMediaResponseV5Schema.parse({...media,schemaVersion:5,contract:'topomare.rockdev.place-media.v5',
+        boulders:media.boulders.map(boulder=>({...boulder,photos:boulder.photos.map(photo=>({...photo,...(photo.drawing?{drawing:{...photo.drawing,
+          completedProblemCount:0,draftProblemCount:photo.drawing.problems.length,
+          problems:photo.drawing.problems.map(({lineDrawn:_lineDrawn,...problem})=>({...problem,description:problem.description??'',complete:false,drawingStatus:{state:'UNKNOWN',revision:null}}))}}:{}),}))}))}):media;
+      await fulfill(requestId,current);return true;
     }
     match = path.match(/^\/api\/v1\/rockdev\/boulders\/([^/]+)\/photo-uploads$/u);
     if (match && request.method === 'POST') {
@@ -66,9 +72,9 @@ export function photoTopoFixture(fulfill, base, raster) {
     match = path.match(/^\/api\/v6\/rockdev\/photos\/([^/]+)\/preview-authorization$/u);
     if (match) { await fulfill(requestId,{photoId:match[1],previewKind:'PHOTO',sha256:photos.get(match[1]).record.blobSha256,
       url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
-    match = path.match(/^\/api\/v6\/rockdev\/photos\/([^/]+)\/problems$/u);
+    match = path.match(/^\/api\/v[67]\/rockdev\/photos\/([^/]+)\/problems$/u);
     if (match && request.method === 'POST') {
-      const body=RockdevProblemCreateRequestV2Schema.parse(JSON.parse(request.postData));writes.push({path,body});
+      const body=(path.startsWith('/api/v7/')?RockdevProblemCreateRequestV3Schema:RockdevProblemCreateRequestV2Schema).parse(JSON.parse(request.postData));writes.push({path,body});
       const photo=photos.get(match[1]).record,id=randomUUID(),drawingId=randomUUID();
       if(!photo.drawing){photo.drawing={id:drawingId,state:'PENDING_PROVISION',lines:[]};
         documents.set(drawingId,{record:photo.drawing,reads:0});}
