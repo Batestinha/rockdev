@@ -9,6 +9,7 @@ ARG ROCKDEV_WEB_BASE_IMAGE
 ARG ROCKDEV_MEDIA_GATEWAY_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_EXPORT_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE
+ARG ROCKDEV_DRAWPILE_WORKER_BASE_IMAGE
 ARG ROCKDEV_OPERATOR_BASE_IMAGE
 ARG ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE
 ARG ROCKDEV_MERGIN_SERVER_BASE_IMAGE
@@ -78,8 +79,9 @@ RUN npm run build && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
-RUN rm -rf /app/packages/contracts /app/services/api/dist
+RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 ARG ROCKDEV_SOURCE_COMMIT
@@ -91,9 +93,22 @@ USER 62004:62004
 
 FROM ${ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE} AS map-pack-worker
 USER 0:0
-RUN rm -rf /app/packages/contracts /app/services/map-pack-worker/dist
+RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/map-pack-worker/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
 COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist /app/services/map-pack-worker/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_DRAWPILE_WORKER_BASE_IMAGE} AS drawpile-outbox-worker
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -188,6 +203,7 @@ USER 62004:62004
 FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
 USER 0:0
 RUN rm -rf /usr/share/nginx/html/*
+COPY --chown=0:0 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 ARG ROCKDEV_SOURCE_COMMIT
