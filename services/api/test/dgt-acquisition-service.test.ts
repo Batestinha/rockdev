@@ -127,6 +127,7 @@ describe("DGT catalog mainland review", () => {
       contract: "topomare.rockdev.dgt-cdd-agent.v1",
       mutationId,
       observedAt: checkedAt,
+      agentImageDigest: `sha256:${"d".repeat(64)}`,
       catalogSha256,
       collections: [collection],
     })).resolves.toMatchObject({ replayed: false });

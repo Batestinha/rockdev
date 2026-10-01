@@ -53,6 +53,8 @@ export class DgtAcquisitionAgent {
   #lastCatalogRefresh = 0;
   #ready = false;
 
+  static readonly catalogFallbackMilliseconds = 24 * 60 * 60 * 1_000;
+
   constructor(
     private readonly config: DgtAgentConfig,
     dependencies: {
@@ -76,7 +78,7 @@ export class DgtAcquisitionAgent {
   async tick(): Promise<boolean> {
     if (!this.#ready) throw new Error("DGT agent is not initialized");
     if (!this.config.enabled) return false;
-    if (Date.now() - this.#lastCatalogRefresh >= 900_000) {
+    if (Date.now() - this.#lastCatalogRefresh >= DgtAcquisitionAgent.catalogFallbackMilliseconds) {
       await this.refreshCatalog();
       return true;
     }
@@ -185,7 +187,7 @@ export class DgtAcquisitionAgent {
     const provider = this.#providerFactory();
     const result = await provider.authenticate(lease.login, lease.password);
     if (result !== "VALID") throw new DgtProviderError("authentication", `catalog authentication result: ${result}`);
-    await this.#api.submitSnapshot(await provider.catalogSnapshot());
+    await this.#api.submitSnapshot(await provider.catalogSnapshot(this.config.imageDigest));
   }
 
   async #credentialValidation(validationId: string): Promise<void> {

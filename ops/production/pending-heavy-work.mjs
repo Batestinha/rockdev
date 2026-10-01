@@ -5,15 +5,17 @@ import { pathToFileURL } from "node:url";
 
 // App-owned, read-only admission hints. No claims, commands, subjects, paths or
 // credentials cross the host boundary; the normal workers retain final checks.
-export async function pendingHeavyWork(database, { dgt, discovery, nationalAcquisition, nationalRawAssets, dgtEnabled, discoveryEnabled }) {
-  const exists = async (sql) => (await database.query(`SELECT EXISTS (${sql}) AS pending`)).rows[0].pending;
+export async function pendingHeavyWork(database, { dgt, discovery, nationalAcquisition, nationalRawAssets,
+  dgtEnabled, discoveryEnabled, dgtAgentImageDigest }) {
+  const exists = async (sql, parameters = []) =>
+    (await database.query(`SELECT EXISTS (${sql}) AS pending`, parameters)).rows[0].pending;
+  if (dgtEnabled && !/^sha256:[a-f0-9]{64}$/u.test(dgtAgentImageDigest ?? "")) {
+    throw new Error("DGT pending work requires the deployed agent image digest");
+  }
   const acquisition = dgtEnabled && (
     Boolean(discoveryEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
     Boolean(nationalRawAssets && await nationalRawAssets.pending()) ||
-    await exists(`SELECT 1 WHERE NOT EXISTS (
-      SELECT 1 FROM rockdev.dgt_catalog_snapshots
-      WHERE submitted_at > clock_timestamp() - interval '15 minutes')`)
-    || Boolean(await dgt.nextCredentialValidation())
+    Boolean(await dgt.nextCredentialValidation())
     || Boolean(await dgt.nextPreviewRequest())
     || await exists(`SELECT 1 FROM rockdev.dgt_acquisition_jobs job
       JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
@@ -24,6 +26,22 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
           JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))`)
     || Boolean(await dgt.nextRetentionWork())
   );
+  const sourceRefresh = dgtEnabled && !acquisition && await exists(`
+    WITH latest AS (
+      SELECT submitted_at, normalized_catalog
+      FROM rockdev.dgt_catalog_snapshots
+      ORDER BY submitted_at DESC, observed_at DESC, id DESC
+      LIMIT 1
+    )
+    SELECT 1 WHERE NOT EXISTS (
+      SELECT 1 FROM latest
+      WHERE submitted_at > clock_timestamp() - interval '1 day'
+        AND normalized_catalog->>'agentImageDigest' = $1
+        AND NOT EXISTS (
+          SELECT 1 FROM rockdev.dgt_collection_policies
+          WHERE approved_at > latest.submitted_at
+        )
+    )`, [dgtAgentImageDigest]);
   const detector = discoveryEnabled && (
     Boolean(discovery && await discovery.pending()) ||
     Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
@@ -90,6 +108,7 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     background: workClass(background), lastCompletedAt: null });
   return {
     "rockdev-acquisition": job(false, acquisition),
+    "rockdev-source-refresh": job(false, sourceRefresh),
     "rockdev-detector": { ...job(foregroundDetector, backgroundDetector),
       activityKey: terrainScanPending ? "terrain-analysis" : "discovery-maintenance",
       scanningPaused },
@@ -130,8 +149,9 @@ async function main() {
       nationalAcquisition: new NationalAcquisitionService(database),
       nationalRawAssets: new NationalRawAssetsService(database),
       dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", discoveryEnabled,
+      dgtAgentImageDigest: process.env.ROCKDEV_DGT_AGENT_IMAGE_DIGEST,
     });
-    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v3", app: "rockdev", jobs }));
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v4", app: "rockdev", jobs }));
   } finally {
     await database.end();
   }

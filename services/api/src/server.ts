@@ -317,7 +317,7 @@ export function createServer(input: {
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
-  const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);
+  const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool, input.dgtAgentImageDigest);
   const discovery = new DiscoveryService(input.pool,input.discoveryWorker?{imageDigest:input.discoveryWorker.imageDigest}:{});
   const nationalAcquisition = new NationalAcquisitionService(input.pool);
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);

@@ -503,6 +503,7 @@ export const RockdevDgtAgentSnapshotSubmissionSchema = z.object({
   contract: z.literal(ROCKDEV_DGT_AGENT_CONTRACT),
   mutationId: UuidSchema,
   observedAt: IsoDateTimeSchema,
+  agentImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   catalogSha256: Sha256Schema,
   collections: z.array(RockdevDgtCollectionSnapshotSchema).max(1_000),
 }).strict();

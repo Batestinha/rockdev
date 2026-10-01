@@ -239,6 +239,14 @@ only the long-running `core` profile. DGT acquisition is a bounded, one-shot job
 the Platform heavy-work queue with `ops/production/compose.heavy.yaml`; do not add it to the
 always-on application unit.
 
+The host profile classifies `rockdev-source-refresh` as light work. It authenticates with DGT,
+normalizes the provider catalog, and appends one immutable snapshot without claiming acquisition
+work. Queue it when the reviewed provider policy or deployed acquisition-agent image changes. A
+daily fallback refresh covers external catalog drift. Every `rockdev-acquisition` run refreshes the
+catalog before claiming user work, so catalog freshness does not depend on the fallback interval.
+Do not restore the former 15-minute source polling cadence or classify catalog-only refreshes as
+heavy work.
+
 `map-data-init` runs the image-contained geospatial publisher against the strict current
 schema4 deployment manifest. The release builder verifies and embeds its hosted artifacts in the
 separate map-acquisition image. The bootstrap service and steady web proxy expose those bytes at

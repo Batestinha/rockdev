@@ -121,7 +121,7 @@ interface PolicyDbRow {
 }
 
 export class RockdevDgtAcquisitionService {
-  constructor(private readonly pool: DatabasePool) {}
+  constructor(private readonly pool: DatabasePool, private readonly agentImageDigest?: string) {}
 
   async retainedPolicy(id:string,client:Pick<DatabasePool,'query'>=this.pool) {
     const row=(await client.query<PolicyDbRow>('SELECT * FROM rockdev.dgt_collection_policies WHERE id=$1',[id])).rows[0];
@@ -1024,6 +1024,12 @@ export class RockdevDgtAcquisitionService {
 
   async submitCatalogSnapshot(input: RockdevDgtAgentSnapshotSubmission) {
     const submission = RockdevDgtAgentSnapshotSubmissionSchema.parse(input);
+    if (this.agentImageDigest && submission.agentImageDigest !== this.agentImageDigest) {
+      throw new RockdevDgtAcquisitionError(
+        "agent_submission_mismatch",
+        "DGT catalog snapshot targets another deployed agent image",
+      );
+    }
     const requestSha256 = this.digest(submission);
     const normalizedCollections = submission.collections.map((collection) => ({
       providerCollectionId: collection.providerCollectionId,
@@ -1097,7 +1103,10 @@ export class RockdevDgtAcquisitionService {
         ON CONFLICT (mutation_id) DO NOTHING
         RETURNING id
       `, [snapshotId, submission.mutationId, requestSha256, submission.observedAt,
-        submission.catalogSha256, JSON.stringify({ collections: retainedCollections })]);
+        submission.catalogSha256, JSON.stringify({
+          agentImageDigest: submission.agentImageDigest,
+          collections: retainedCollections,
+        })]);
       const retained = inserted.rows[0] ? undefined : (await client.query<{
         id: string; request_sha256: string;
       }>(

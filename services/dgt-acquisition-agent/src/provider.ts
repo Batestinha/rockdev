@@ -378,7 +378,7 @@ export class DgtProviderSession {
     }
   }
 
-  async catalogSnapshot(): Promise<RockdevDgtAgentSnapshotSubmission> {
+  async catalogSnapshot(agentImageDigest: string): Promise<RockdevDgtAgentSnapshotSubmission> {
     this.#assertAuthenticated();
     const response = await this.#json(DGT_COLLECTIONS_URL, "GET");
     const collections = parseCollectionList(response);
@@ -410,6 +410,7 @@ export class DgtProviderSession {
       contract: "topomare.rockdev.dgt-cdd-agent.v1",
       mutationId: randomUUID(),
       observedAt,
+      agentImageDigest,
       catalogSha256,
       collections: normalized.map((entry) => ({
         snapshotId: randomUUID(), observedAt,

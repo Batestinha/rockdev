@@ -169,7 +169,8 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", body);
 
-  async function scenario({ enabled = true, runOnce = "true", failAt, signalDuring } = {}) {
+  async function scenario({ enabled = true, runOnce = "true", failAt, signalDuring,
+    workJob = "rockdev-acquisition" } = {}) {
     const events = [];
     const listeners = new Map();
     const config = { enabled };
@@ -196,7 +197,7 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
       }
     }
     const processFixture = {
-      env: { ROCKDEV_HEAVY_RUN_ONCE: runOnce },
+      env: { ROCKDEV_HEAVY_RUN_ONCE: runOnce, TOPOMARE_WORK_JOB: workJob },
       once(signal, callback) { listeners.set(signal, callback); },
     };
     let rejection;
@@ -224,6 +225,11 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
     const result = await scenario();
     assert.equal(result.rejection, undefined);
     assert.deepEqual(result.events, ["initialize", "ready", "refresh", "claim-one", "ready"]);
+  });
+  await t.test("catalog-only light work records one snapshot without claiming acquisition", async () => {
+    const result = await scenario({ workJob: "rockdev-source-refresh" });
+    assert.equal(result.rejection, undefined);
+    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "ready"]);
   });
   await t.test("disabled one-shot makes no provider or queue call", async () => {
     const result = await scenario({ enabled: false });
@@ -726,15 +732,17 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   let dgtCalls = 0, detectorCalls = 0;
   const options = {
     dgtEnabled: false, discoveryEnabled: false,
+    dgtAgentImageDigest: `sha256:${"d".repeat(64)}`,
     dgt: { nextCredentialValidation: async () => { dgtCalls += 1; return {}; },
       nextPreviewRequest: async () => null, nextRetentionWork: async () => null },
     discovery: { pending: async () => { detectorCalls += 1; return true; } },
   };
-  const database = { query: async (sql) => {
+  const database = { query: async (sql, parameters = []) => {
     assert.match(sql, /^SELECT EXISTS /u);
     assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE|SKIP LOCKED)\b/u);
     assert.doesNotMatch(sql, /drawpile_export_worker_claims/u);
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
+    if (sql.includes("agentImageDigest")) assert.deepEqual(parameters, [options.dgtAgentImageDigest]);
     if (sql.includes('national_map_pack_work')) {
       assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9'\)/u);
       assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9'\)/u);
@@ -746,10 +754,12 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {
     "rockdev-acquisition": job(false, false), "rockdev-detector": detectorJob(false, false),
+    "rockdev-source-refresh": job(false, false),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls + detectorCalls, 0);
   assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, discoveryEnabled: true }), {
     "rockdev-acquisition": job(false, true), "rockdev-detector": detectorJob(false, true),
+    "rockdev-source-refresh": job(false, false),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
   const pausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
@@ -761,6 +771,14 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
   assert.equal(due["rockdev-acquisition"].background.queued, 1);
+  assert.equal(due["rockdev-source-refresh"].background.queued, 0);
+  const refreshDue = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("normalized_catalog->>'agentImageDigest'"),
+  }] }) }, { ...options, dgtEnabled: true,
+    dgt: { nextCredentialValidation: async () => null, nextPreviewRequest: async () => null,
+      nextRetentionWork: async () => null } });
+  assert.equal(refreshDue["rockdev-acquisition"].background.queued, 0);
+  assert.equal(refreshDue["rockdev-source-refresh"].background.queued, 1);
   assert.equal(due["rockdev-detector"].foreground.queued, 0);
   const scanningDue = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, discoveryEnabled: true });
