@@ -296,14 +296,26 @@ export async function verifyAndMountNationalMapPack(
       const {manifestSha256,...unsigned}=manifest;
       if(text!==canonicalJson(manifest)||await digest(unsigned)!==manifestSha256||await digest(manifest.plan)!==manifest.planSha256)
         throw new Error("Map bundle manifest digest differs");
-      // Legacy bundles carry their frozen catalog. The graph-free revision may
-      // change its timestamp and identity, but must retain the same map sources,
-      // coverage and territory before an older bundle can mount them.
+      // Legacy bundles retain their frozen catalog, including retired sources
+      // that were never selected. Compare only the maps this bundle will mount;
+      // their complete source and coverage bindings must still be approved.
       if(manifest.schemaVersion>=8 && canonicalJson(manifest.plan.catalog)!==canonicalJson(catalog))
         throw new Error("Use the saved map catalog that belongs to this bundle before mounting it");
       if(manifest.schemaVersion<8){
+        const sourceIds=new Set(manifest.files.filter(file=>file.kind==='PMTILES'||file.kind==='ORTHOPHOTO_MOSAIC')
+          .map(file=>file.sourceId));
+        const products=new Set(manifest.plan.catalog.sources.filter(source=>sourceIds.has(source.sourceId)).flatMap(source=>
+          source.role==='IMAGERY_BASEMAP'?['ORTHOPHOTO']:source.role==='VECTOR_BASEMAP'?['VECTOR']:
+          source.role==='TRAIL_OVERLAY'?['TRAILS']:source.role==='GEOLOGY_OVERLAY'?['GEOLOGY']:
+          source.role==='LIDAR_DEM'?['terrainModel' in source?source.terrainModel:'DTM']:[]));
+        const archiveUrls=new Set(manifest.plan.catalog.sources.filter(source=>sourceIds.has(source.sourceId))
+          .flatMap(source=>'archiveUrl' in source?[source.archiveUrl]:[]));
         const stable=(value:RockdevMapCatalogV4)=>({schemaVersion:value.schemaVersion,contract:value.contract,
-          territory:value.territory,use:value.use,coverage:value.coverage,sources:value.sources});
+          territory:value.territory,use:value.use,
+          coverage:value.coverage.filter(coverage=>products.has(coverage.product)||
+            [...sourceIds].some(id=>coverage.sourceId===id||coverage.sourceId.startsWith(`${id}:`))||
+            coverage.hosted.some(archive=>archiveUrls.has(archive.archiveUrl))).sort((a,b)=>a.sourceId.localeCompare(b.sourceId)),
+          sources:value.sources.filter(source=>sourceIds.has(source.sourceId)).sort((a,b)=>a.sourceId.localeCompare(b.sourceId))});
         if(canonicalJson(stable(manifest.plan.catalog))!==canonicalJson(stable(catalog)))
           throw new Error('The saved map sources differ from the approved catalog');
       }

@@ -108,7 +108,28 @@ describe("verified national map bundle import",()=>{
         bounds:routeBounds,maximumZoom:14,sourceIds:['portugal-vector'],layerIds:['lneg-geological-sheets'],includeRouting:true};
       const v7=planNationalMapPack(oldCatalog,request,randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,binding);
       expect(v7.files.some(file=>file.kind==='ROUTING')).toBe(true);
-      expect((await verifyAndMountNationalMapPack(await bundle(v7),graphFree)).schemaVersion).toBe(7);
+      const completedV7=await bundle(v7);
+      expect((await verifyAndMountNationalMapPack(completedV7,graphFree)).schemaVersion).toBe(7);
+      // A completed pack remains readable after unused terrain is retired.
+      // Its mounted vector source and coverage must retain their exact pins.
+      expect(graphFree.sources.some(source=>source.role==='LIDAR_DEM')).toBe(true);
+      const terrainRetired={...graphFree,catalogVersion:'unused-terrain-retired',
+        sources:graphFree.sources.filter(source=>source.role!=='LIDAR_DEM'),
+        coverage:graphFree.coverage.filter(coverage=>coverage.product!=='DTM'&&coverage.product!=='DSM')};
+      expect((await verifyAndMountNationalMapPack(completedV7,terrainRetired)).schemaVersion).toBe(7);
+      expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('PortableBundleSource');
+      const legacyWrites=writes;
+      for(const incompatible of [
+        {...terrainRetired,sources:terrainRetired.sources.filter(source=>source.sourceId!=='portugal-vector')},
+        {...terrainRetired,sources:terrainRetired.sources.map(source=>source.sourceId==='portugal-vector'
+          ?{...source,sourceVersion:'changed-vector'}:source)},
+        {...terrainRetired,coverage:terrainRetired.coverage.map(coverage=>coverage.product==='VECTOR'
+          ?{...coverage,stateReason:'Changed source coverage'}:coverage)},
+      ]) {
+        await expect(verifyAndMountNationalMapPack(completedV7,incompatible)).rejects.toThrow(/saved map sources differ/);
+        expect(writes).toBe(legacyWrites);
+        expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('PortableBundleSource');
+      }
       expect([...stores.keys()].some(name=>name.includes('routing'))).toBe(false);
       expect([...stores.values()].flatMap(store=>[...store.keys()]).some(url=>url.includes('/routing/'))).toBe(false);
       const {includeRouting:retired,...selection}=request;
@@ -116,7 +137,9 @@ describe("verified national map bundle import",()=>{
       const v8=planNationalMapPack(graphFree,{...selection,schemaVersion:8,requestId:randomUUID(),
         catalogVersion:graphFree.catalogVersion},randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,binding);
       expect(v8.files.every(file=>file.kind!=='ROUTING')).toBe(true);
-      expect((await verifyAndMountNationalMapPack(await bundle(v8),graphFree)).schemaVersion).toBe(8);
+      const completedV8=await bundle(v8);
+      expect((await verifyAndMountNationalMapPack(completedV8,graphFree)).schemaVersion).toBe(8);
+      await expect(verifyAndMountNationalMapPack(completedV8,terrainRetired)).rejects.toThrow(/saved map catalog/);
       const v9=planNationalMapPack(graphFree,{...v8.request,schemaVersion:9,requestId:randomUUID(),savedSectorIds:[]},
         randomUUID(),v8.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
       expect(v9.files.filter(file=>file.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);
