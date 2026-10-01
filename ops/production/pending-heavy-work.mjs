@@ -63,12 +63,12 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   const mapPack = await exists(`SELECT 1 FROM rockdev.national_map_pack_work w
     JOIN rockdev.national_map_pack_requests r ON r.id=w.pack_id
     LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=w.pack_id
-    WHERE (r.plan->>'schemaVersion' IN ('5','6','7','8') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
-      OR (r.plan->>'schemaVersion' IN ('5','6','7','8') AND w.state='READY' AND p.expires_at>clock_timestamp() AND NOT EXISTS (
+    WHERE (r.plan->>'schemaVersion' IN ('5','6','7','8','9') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
+      OR (r.plan->>'schemaVersion' IN ('5','6','7','8','9') AND w.state='READY' AND p.expires_at>clock_timestamp() AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='DELIVERY_READY'))
       OR (w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp() AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='EXPIRED'))
-      OR (r.plan->>'schemaVersion' NOT IN ('5','6','7','8') AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
+      OR (r.plan->>'schemaVersion' NOT IN ('5','6','7','8','9') AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.detail->>'retirementStageComplete'='true'))`)
     || await exists(`SELECT 1 FROM rockdev.map_pack_requests_v2 r
       JOIN LATERAL (SELECT state FROM rockdev.map_pack_status_events_v2 WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) latest ON true

@@ -8,6 +8,7 @@ import { loadGeographicRegion } from "@topomare/rockdev-map-delivery";
 import { NationalMapPackService } from "../src/rockdev/national-map-pack-service.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { NationalMapPackWorker } from "../../map-pack-worker/src/national-worker.js";
+import { RetiredMapPackRetention } from "../../map-pack-worker/src/retired-map-pack-retention.js";
 import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "../../map-pack-worker/src/portable-v5.js";
 import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 import { lnegCoverage } from "../src/rockdev/lneg-ogc-coverage.js";
@@ -106,6 +107,9 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       const next={...request,schemaVersion:9 as const,requestId:randomUUID(),savedSectorIds:[],
         bounds:{west:-9.09,south:38.44,east:-9.08,north:38.45}};
       const packed=await sharedPacks.create(actor,next);
+      const {pendingHeavyWork}=await import(new URL('../../../ops/production/pending-heavy-work.mjs',import.meta.url).href);
+      const admission=await pendingHeavyWork(client,{dgtEnabled:false,discoveryEnabled:false,dgt:{},discovery:{}});
+      expect(admission['rockdev-map-pack'].foreground.queued).toBe(1);
       const frozen=NationalMapPackPlanSchema.parse((await client.query('SELECT plan FROM rockdev.national_map_pack_requests WHERE id=$1',[packed.pack.packId])).rows[0].plan);
       expect(frozen.approachNetworks).toEqual([network.selection]);
       expect(frozen.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v13',sectorIds:[]});
@@ -122,6 +126,12 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         VALUES($1,$2,$3,$4,$5,$6)`,[forged.packId,forged.request.requestId,actor,mapDigest(forged.request),forged,mapDigest(forged)]))
         .rejects.toThrow(/immutable registered source/);
       await client.query('ROLLBACK TO SAVEPOINT forged_network');
+      await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
+      await client.query("UPDATE rockdev.national_map_pack_work SET state='FAILED',failure_code='test_failure' WHERE pack_id=$1",[packed.pack.packId]);
+      // A current v9 failure uses the current worker's retention path. Treating
+      // it as retired v3/v4 staging would reject it as an unknown version.
+      const retention=new RetiredMapPackRetention({dataRoot:root});
+      await expect(retention.runOnce(client)).resolves.toBe(false);
     });}finally{layers.mockRestore();geological.mockRestore();coverage.mockRestore();await rm(root,{recursive:true,force:true});}
   },30000);
 });
