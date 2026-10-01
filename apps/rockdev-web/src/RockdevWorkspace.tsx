@@ -1212,6 +1212,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')}/>:null}
   </div>;
   const candidateLayerMessage=!offline.online?'Discovery candidates need an online connection.':detectorError??detectorStatusError;
+  const connectivityAlert=!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
+    message={t("Connection required for live Rockdev actions")}
+    description={offlineFieldEnabled&&offline.unlocked?
+      t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
+      t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
+    action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
 
   return (
     <>
@@ -1278,12 +1284,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {offlineFieldEnabled?<Space wrap size="small"><Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
         {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
       </Tag><Button size="small" aria-expanded={offlinePanelOpen} onClick={()=>{setOfflinePanelOpen(true);setPanelOpen(true);}}>{t("Offline & Sync")}</Button></Space>:null}
-      {!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
-        message={t("Connection required for live Rockdev actions")}
-        description={offlineFieldEnabled&&offline.unlocked?
-          t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
-          t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
-        action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null}
+      {mainView==='browse'?connectivityAlert:null}
       {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline ? t("A saved boulder photo workspace is available") : queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline ? t("Resume photos and topos") : queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
       {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={t("Position draft for {value1}", {value1: positionTarget.name})}
         action={<Button onClick={showPositionDraft}>{t("Resume position")}</Button>}/>:null}
@@ -1437,6 +1438,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     groupingDistances:<GroupingDistances canEdit={bootstrap?.capabilities.canAdmin===true} online={offline.online}
                       onApplied={()=>setReloadVersion(value=>value+1)}/>}}/>
                 <div className="workspace-map-notices">
+                  {connectivityAlert}
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
                   {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}
                   {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?

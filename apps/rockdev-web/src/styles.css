@@ -782,6 +782,17 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-command-filters { display: none; }
   .workspace-command-filters[data-open="true"] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; order: 10; }
   .workspace-command-filters > .ant-select { flex: 1 1 130px; min-width: 0; }
+  .priority-rules,
+  .priority-rules .priority-rule,
+  .priority-rules .priority-condition { box-sizing: border-box; min-width: 0; max-width: 100%; }
+  .priority-rules .priority-rule .priority-rule { max-width: calc(100% - 12px); }
+  .priority-rules .priority-rule > .ant-space,
+  .priority-rules .priority-condition > .ant-space { width: 100%; min-width: 0; max-width: 100%; }
+  .priority-rules .priority-condition > .ant-space { flex-wrap: wrap; }
+  .priority-rules .ant-select { width: 100%; min-width: 0; }
+  .priority-rules .ant-space-item { min-width: 0; max-width: 100%; }
+  .priority-rules .priority-condition > .ant-space-item { width: 100%; }
+  .priority-rules .priority-condition > .ant-space-item > .ant-space { width: 100%; min-width: 0; max-width: 100%; flex-wrap: wrap; }
   .rockdev-map-workspace { padding-bottom: 0; }
   .rockdev-map-workspace .site-map { height: max(120px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); min-height: 0; }
   .rockdev-tool-rail { max-height: 90dvh; }

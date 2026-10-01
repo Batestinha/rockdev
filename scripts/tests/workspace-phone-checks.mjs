@@ -23,7 +23,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     assert(bounds.panel.bottom<=height+1,'Phone panel extends below viewport');
   }
   if(survey)return;
-  await evaluate(`window.phoneInput=[];for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
+  await evaluate(`window.phoneInput=[];window.phoneClickCount=0;for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
+    if(type==='click')window.phoneClickCount+=1;
     if(window.phoneInput.length<200){const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}},true)`);
   const resize=async(width,height)=>{
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
@@ -33,7 +34,11 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     const point=await eventually(()=>evaluate(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!e||e.disabled)throw Error('Missing touch control: '+${JSON.stringify(selector)});
       e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
       const top=document.elementFromPoint(x,y);if(!e.contains(top))throw Error('Touch control is covered: '+${JSON.stringify(selector)}+' by '+top?.outerHTML.slice(0,300));return {x,y};})()`),5000);
+    const clicksBefore=await evaluate('window.phoneClickCount');
     await tapPoint(point);await delay(350);
+    // Chromium can suppress the first synthesized click after a raw CDP touch
+    // gesture. Retry only when the browser emitted no click at all.
+    if(await evaluate('window.phoneClickCount')===clicksBefore){await tapPoint(point);await delay(350);}
   };
   const named=async(text,tag='button')=>{
     await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
@@ -97,6 +102,11 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Scanning plan\"]')"));
   if(fixtureRole==='viewer')assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Scanning plan\"] button')].some(e=>e.textContent.trim()==='Add stage')"),false,'Viewer can modify scanning stages');
   await fit('phone-scanning-plan');
+  const panelCanScroll=()=>evaluate("(()=>{const p=document.querySelector('#workspace-context');return p.scrollHeight>p.clientHeight;})()");
+  if(!await panelCanScroll()){
+    const expanded=await handle();await gesture(expanded,{x:expanded.x,y:300});
+  }
+  assert(await panelCanScroll(),'Phone panel could not be sized to exercise touch scrolling');
   const scrollBefore=await evaluate("document.querySelector('#workspace-context').scrollTop");
   await gesture({x:350,y:700},{x:350,y:350});
   assert(await evaluate(`document.querySelector('#workspace-context').scrollTop>${scrollBefore}`),'Phone panel did not scroll with touch');
