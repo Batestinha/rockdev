@@ -55,7 +55,7 @@ index 0ce0eb5..8c31e65 100644
  	startupOptions.restoreWindowPosition =
  		!parser.isSet(noRestoreWindowPosition);
  	startupOptions.autoRecordPath = parser.value(autoRecord);
-@@ -1114,6 +1126,41 @@ extern "C" int drawpileTopomareReady()
+@@ -1114,6 +1126,45 @@ extern "C" int drawpileTopomareReady()
  	}
  	return 0;
  }
@@ -73,9 +73,13 @@ index 0ce0eb5..8c31e65 100644
 +{
 +	if(!qApp || drawpileTopomareConnected()) return 0;
 +	qApp->setQuitOnLastWindowClosed(false);
++	// Deleting a MainWindow also deletes its dialogs and menus. Classify the
++	// snapshot before deletion so no later cast touches a freed child widget.
++	QList<MainWindow *> windows;
 +	for(QWidget *widget : qApp->topLevelWidgets()) {
-+		if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) delete mw;
++		if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) windows.append(mw);
 +	}
++	for(MainWindow *window : windows) delete window;
 +	return 1;
 +}
 +
