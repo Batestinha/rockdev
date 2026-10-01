@@ -1,0 +1,349 @@
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -103,6 +103,13 @@
+ #include <QIcon>
+ #include <QImageReader>
+ #include <QImageWriter>
++#include <QCache>
++#include <QSet>
++#include <memory>
++#include "topomare/routepresentation.h"
++extern "C" {
++#include <dpengine/layer_content.h>
++}
+ #include <QPainterPath>
+ #include <QJsonArray>
+ #include <QJsonObject>
+@@ -891,16 +897,27 @@
+ 		setAutoFillBackground(false);
+ 		setGeometry(parent->rect());
+ 		QTimer *timer = new QTimer(this);
+-		timer->setInterval(350);
++		timer->setInterval(16);
+ 		connect(timer, &QTimer::timeout, this, [this]() {
+-			if(parentWidget()) setGeometry(parentWidget()->rect());
+-			update();
++			if(!parentWidget() || !m_canvas->canvas()) return;
++			const auto state = m_canvas->canvas()->paintEngine()->viewCanvasState();
++			const QPointF origin = m_canvas->mapViewPointToCanvas(QPointF(0,0));
++			const QPointF axisX = m_canvas->mapViewPointToCanvas(QPointF(1,0));
++			const QPointF axisY = m_canvas->mapViewPointToCanvas(QPointF(0,1));
++			const QRect geometry = parentWidget()->rect();
++			if(state.get() != m_lastState.get() || origin != m_lastOrigin || axisX != m_lastAxisX || axisY != m_lastAxisY || geometry != this->geometry()) {
++				m_lastState = state; m_lastOrigin = origin; m_lastAxisX = axisX; m_lastAxisY = axisY;
++				setGeometry(geometry); update();
++			}
+ 		});
+ 		timer->start();
+ 	}
+ 
+ 	void setLayers(const QVector<QPair<int, int>> &layers) {
+ 		m_layers = layers;
++		QSet<int> retained;
++		for(const auto &entry : layers) retained.insert(entry.first);
++		for(int id : m_routes.keys()) if(!retained.contains(id)) m_routes.remove(id);
+ 		update();
+ 	}
+ 
+@@ -918,6 +934,9 @@
+ 		if(m_photoContent.get() != content->get()) {
+ 			m_photoContent = *content;
+ 			m_photo = engine->getLayerImage(1).convertToFormat(QImage::Format_ARGB32);
++			m_routes.clear();
++			if(!m_photo.isNull() && qint64(m_photo.width())*m_photo.height() <= 20000000)
++				m_preferred = topomare::RoutePresentation::photoColor(m_photo);
+ 		}
+ 		const QImage &photo = m_photo;
+ 		if(photo.isNull() || qint64(photo.width()) * photo.height() > 20000000) return;
+@@ -928,12 +947,7 @@
+ 		const QTransform canvasToView = QTransform(xAxis.x(), xAxis.y(), yAxis.x(), yAxis.y(),
+ 			origin.x(), origin.y()).inverted(&invertible);
+ 		if(!invertible) return;
+-		const QVector<QColor> palette = {Qt::white, Qt::black, QColor(255,230,0), Qt::cyan, Qt::magenta};
+-		QVector<QRgb> globalSamples;
+-		const int stride = qMax(1, photo.width() * photo.height() / 3000);
+-		for(int pixel = 0; pixel < photo.width() * photo.height(); pixel += stride)
+-			globalSamples.append(photo.pixel(pixel % photo.width(), pixel / photo.width()));
+-		const QColor preferred = strongest(palette, globalSamples);
++		const QColor preferred = m_preferred;
+ 		if(m_toolSettings->foregroundColor() != preferred)
+ 			QTimer::singleShot(0, m_toolSettings, [settings = m_toolSettings, preferred]() {
+ 				settings->setForegroundColor(preferred);
+@@ -959,57 +973,55 @@
+ 				for(const auto &item : items) if(item.id != layerId && !item.hidden && !item.censoredAny()
+ 					&& branch.match(item.title).hasMatch()) routeLayerIds.append(item.id);
+ 			}
+-			QRect bounds;
+-			for(int routeLayerId : routeLayerIds) bounds = bounds.united(
+-				engine->viewCanvasState().layerBounds(routeLayerId, false).intersected(photo.rect()));
+-			if(bounds.isEmpty()) continue;
+-			QImage route(bounds.size(), QImage::Format_ARGB32);
+-			route.fill(Qt::transparent);
+-			{
+-				QPainter maskPainter(&route);
+-				for(int routeLayerId : routeLayerIds) {
+-					QImage branch = engine->getLayerImage(routeLayerId, bounds).convertToFormat(QImage::Format_ARGB32);
+-					if(branch.size() == bounds.size()) maskPainter.drawImage(QPoint(0,0), branch);
+-				}
++			std::unique_ptr<CachedRoute> cached(m_routes.take(layerId));
++			if(!cached) cached = std::make_unique<CachedRoute>();
++			QVector<drawdance::LayerContent> contents;
++			topomare::RoutePresentation::Identity revision;
++			for(int id : routeLayerIds) {
++				const auto layer = state.searchLayer(id, true);
++				const auto *content = std::get_if<drawdance::LayerContent>(&layer.data);
++				if(!content || content->isNull()) continue;
++				contents.append(*content);
++				revision.append(quintptr(id)); revision.append(quintptr(content->get()));
+ 			}
+-			QVector<QRgb> samples;
+-			int lastY = -1, lastX = 0;
+-			for(int y = 0; y < route.height(); ++y) {
+-				int sumX = 0, countX = 0;
+-				for(int x = 0; x < route.width(); ++x) {
+-					if(qAlpha(route.pixel(x,y)) == 0) continue;
+-					sumX += x; ++countX;
+-					if(samples.size() < 3000) samples.append(photo.pixel(bounds.x()+x,bounds.y()+y));
+-				}
+-				if(countX) {lastY = y; lastX = sumX / countX;}
+-			}
+-			if(lastY < 0) continue;
+-			const QColor color = score(preferred,samples) >= 3 ? preferred : strongest(palette,samples);
+-			QImage overlay(route.size(), QImage::Format_ARGB32_Premultiplied);
+-			overlay.fill(Qt::transparent);
+-			for(int y = 0; y < route.height(); ++y) {
+-				const QRgb *source = reinterpret_cast<const QRgb *>(route.constScanLine(y));
+-				QRgb *target = reinterpret_cast<QRgb *>(overlay.scanLine(y));
+-				for(int x = 0; x < route.width(); ++x) {
+-					const int alpha = qAlpha(source[x]);
+-					target[x] = qRgba(color.red()*alpha/255,color.green()*alpha/255,
+-						color.blue()*alpha/255,alpha);
+-				}
+-			}
+-			painter.drawImage(bounds.topLeft(),overlay);
++			cached->presentation.refresh(photo, preferred, revision,
++				[&contents](int x, int y) {
++					topomare::RoutePresentation::Identity result;
++					for(const auto &content : contents) {
++						DP_LayerContent *lc = content.get();
++						const bool inside = x*64 < DP_layer_content_width(lc) && y*64 < DP_layer_content_height(lc);
++						result.append(inside ? quintptr(DP_layer_content_tile_at_noinc(lc,x,y)) : 0);
++					}
++					return result;
++				}, [&engine,&routeLayerIds](const QRect &rect) {
++					QImage mask(rect.size(), QImage::Format_ARGB32); mask.fill(Qt::transparent);
++					QPainter painter(&mask);
++					for(int id : routeLayerIds) painter.drawImage(QPoint(0,0), engine->getLayerImage(id,rect));
++					return mask;
++				});
++			// Retain old contents until refresh has compared their native tile
++			// identities; their references also protect the next comparison.
++			cached->contents = contents;
++			const bool visible = cached->presentation.visible();
++			const QColor color = cached->presentation.color();
++			const QPointF routeAnchor = cached->presentation.anchor();
++			if(visible) cached->presentation.paint(painter);
++			const int cost = cached->presentation.costKiB();
++			m_routes.insert(layerId,cached.release(),cost);
++			if(!visible) continue;
+ 			// Number labels use view pixels. Their readability must not depend
+ 			// on photo dimensions, aspect ratio, or the current canvas zoom.
+ 			painter.save();
+ 			painter.resetTransform();
+ 			QFont font = painter.font(); font.setBold(true); font.setPixelSize(22);
+-			const QPointF anchor = canvasToView.map(QPointF(bounds.x()+lastX,bounds.y()+lastY));
++			const QPointF anchor = canvasToView.map(routeAnchor);
+ 			const QString value = QString::number(number);
+ 			const qreal textWidth = QFontMetricsF(font).horizontalAdvance(value);
+ 			const qreal labelX = qBound(qreal(2), anchor.x()+3,
+ 				qMax(qreal(2),qreal(width())-textWidth-2));
+ 			const qreal labelY = qBound(qreal(24), anchor.y(), qMax(qreal(24),qreal(height()-2)));
+ 			QPainterPath path; path.addText(QPointF(labelX,labelY),font,value);
+-			const QColor outline = luminance(color) > 0.45 ? Qt::black : Qt::white;
++			const QColor outline = topomare::RoutePresentation::luminance(color.rgb()) > 0.45 ? Qt::black : Qt::white;
+ 			painter.setPen(QPen(outline,3.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+ 			painter.setBrush(color); painter.drawPath(path);
+ 			painter.restore();
+@@ -1017,25 +1029,16 @@
+ 	}
+ 
+ private:
+-	static double luminance(const QColor &color) {
+-		auto channel=[](int value) {const double n=value/255.0; return n<=0.04045 ? n/12.92 : qPow((n+0.055)/1.055,2.4);};
+-		return 0.2126*channel(color.red())+0.7152*channel(color.green())+0.0722*channel(color.blue());
+-	}
+-	static double score(const QColor &color,const QVector<QRgb> &samples) {
+-		if(samples.isEmpty()) return 0;
+-		QVector<double> ratios; ratios.reserve(samples.size());
+-		const double foreground=luminance(color);
+-		for(QRgb pixel:samples) {const double background=luminance(QColor::fromRgb(pixel));
+-			ratios.append((qMax(foreground,background)+0.05)/(qMin(foreground,background)+0.05));}
+-		std::sort(ratios.begin(),ratios.end());
+-		return 0.8*ratios[(ratios.size()-1)/10]+0.2*ratios[(ratios.size()-1)/2];
+-	}
+-	static QColor strongest(const QVector<QColor> &palette,const QVector<QRgb> &samples) {
+-		QColor best=palette.first(); double bestScore=-1;
+-		for(const QColor &color:palette) {const double value=score(color,samples);
+-			if(value>bestScore) {best=color;bestScore=value;}}
+-		return best;
+-	}
++	struct CachedRoute {
++		topomare::RoutePresentation presentation;
++		QVector<drawdance::LayerContent> contents;
++	};
++	QCache<int,CachedRoute> m_routes{96*1024};
++	QColor m_preferred;
++	// Polling only compares immutable state and the view transform. Static
++	// canvases no longer repaint or repeatedly scan their photo and routes.
++	drawdance::CanvasState m_lastState = drawdance::CanvasState::null();
++	QPointF m_lastOrigin, m_lastAxisX, m_lastAxisY;
+ 	view::CanvasWrapper *m_canvas;
+ 	docks::ToolSettings *m_toolSettings;
+ 	drawdance::LayerContent m_photoContent = drawdance::LayerContent::null();
+--- /dev/null
++++ b/src/desktop/topomare/routepresentation.h
+@@ -0,0 +1,144 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#ifndef TOPOMARE_ROUTEPRESENTATION_H
++#define TOPOMARE_ROUTEPRESENTATION_H
++#include <QColor>
++#include <QImage>
++#include <QMap>
++#include <QPainter>
++#include <QVector>
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <functional>
++
++namespace topomare {
++// Presentation only: the canonical server drawing remains the source of alpha.
++// Callers retain the immutable native contents while their tile identities are
++// cached, preventing recycled native pointers from matching an old snapshot.
++class RoutePresentation {
++public:
++    static constexpr int TileSize = 64;
++    using Identity = QVector<quintptr>;
++    static double luminance(QRgb pixel) {
++        static const std::array<double, 256> channels = [] {
++            std::array<double, 256> values{};
++            for(int i = 0; i < 256; ++i) {
++                const double n = i / 255.0;
++                values[i] = n <= 0.04045 ? n / 12.92 : std::pow((n + 0.055) / 1.055, 2.4);
++            }
++            return values;
++        }();
++        return .2126 * channels[qRed(pixel)] + .7152 * channels[qGreen(pixel)] + .0722 * channels[qBlue(pixel)];
++    }
++    static double score(const QColor &color, const QVector<double> &samples) {
++        if(samples.isEmpty()) return 0;
++        QVector<double> ratios; ratios.reserve(samples.size());
++        const double foreground = luminance(color.rgb());
++        for(double background : samples)
++            ratios.append((std::max(foreground, background) + .05) / (std::min(foreground, background) + .05));
++        const int low = (ratios.size() - 1) / 10, middle = (ratios.size() - 1) / 2;
++        std::nth_element(ratios.begin(), ratios.begin() + low, ratios.end());
++        const double lowValue = ratios[low];
++        std::nth_element(ratios.begin(), ratios.begin() + middle, ratios.end());
++        return .8 * lowValue + .2 * ratios[middle];
++    }
++    static QColor strongest(const QVector<double> &samples) {
++        const QVector<QColor> palette{Qt::white, Qt::black, QColor(255,230,0), Qt::cyan, Qt::magenta};
++        QColor best = palette.first(); double bestScore = -1;
++        for(const QColor &color : palette) { const double value = score(color, samples);
++            if(value > bestScore) {best = color; bestScore = value;} }
++        return best;
++    }
++    static QColor photoColor(const QImage &photo) {
++        QVector<double> samples;
++        const int pixels = photo.width() * photo.height(), stride = std::max(1, pixels / 3000);
++        for(int pixel = 0; pixel < pixels; pixel += stride)
++            samples.append(luminance(photo.pixel(pixel % photo.width(), pixel / photo.width())));
++        return strongest(samples);
++    }
++    // Return the number of canonical tiles rebuilt. An unchanged revision has
++    // no image reads, pixel scans, contrast calculations, or image allocations.
++    int refresh(const QImage &photo, const QColor &preferred, const Identity &revision,
++        const std::function<Identity(int,int)> &identities,
++        const std::function<QImage(const QRect &)> &render) {
++        if(m_revision == revision && m_size == photo.size()) return 0;
++        if(m_size != photo.size()) m_tiles.clear();
++        m_size = photo.size();
++        const int columns = (photo.width() + TileSize - 1) / TileSize;
++        const int rows = (photo.height() + TileSize - 1) / TileSize;
++        int rebuilt = 0;
++        for(int y = 0; y < rows; ++y) for(int x = 0; x < columns; ++x) {
++            const int key = y * columns + x;
++            const Identity current = identities(x,y);
++            auto old = m_tiles.find(key);
++            if(old != m_tiles.end() && old->identity == current) continue;
++            if(std::all_of(current.cbegin(), current.cend(), [](quintptr p) {return p == 0;})) {
++                if(old != m_tiles.end()) m_tiles.erase(old);
++                continue;
++            }
++            Tile tile; tile.identity = current;
++            tile.rect = QRect(x * TileSize, y * TileSize, TileSize, TileSize).intersected(photo.rect());
++            tile.mask = render(tile.rect).convertToFormat(QImage::Format_ARGB32);
++            ++rebuilt;
++            if(tile.mask.size() != tile.rect.size()) {m_tiles.remove(key); continue;}
++            for(int py = 0; py < tile.mask.height(); ++py) {
++                const QRgb *line = reinterpret_cast<const QRgb *>(tile.mask.constScanLine(py));
++                int sum = 0, count = 0;
++                for(int px = 0; px < tile.mask.width(); ++px) if(qAlpha(line[px])) {
++                    sum += tile.rect.x() + px; ++count;
++                    if(tile.samples.size() < 32)
++                        tile.samples.append(luminance(photo.pixel(tile.rect.x() + px, tile.rect.y() + py)));
++                }
++                if(count) {tile.lastY = tile.rect.y() + py; tile.sumX = sum; tile.countX = count;}
++            }
++            m_tiles.insert(key, tile);
++        }
++        QVector<double> samples;
++        int lastY = -1; qint64 sumX = 0, countX = 0;
++        for(const Tile &tile : m_tiles) {
++            for(double sample : tile.samples) if(samples.size() < 3000) samples.append(sample);
++            if(tile.lastY > lastY) {lastY = tile.lastY; sumX = tile.sumX; countX = tile.countX;}
++            else if(tile.lastY == lastY) {sumX += tile.sumX; countX += tile.countX;}
++        }
++        if(samples != m_samples || !m_color.isValid()) {
++            m_samples = samples;
++            m_color = score(preferred, samples) >= 3 ? preferred : strongest(samples);
++        }
++        for(Tile &tile : m_tiles) if(tile.color != m_color) {
++            tile.overlay = QImage(tile.mask.size(), QImage::Format_ARGB32_Premultiplied);
++            for(int y = 0; y < tile.mask.height(); ++y) {
++                const QRgb *source = reinterpret_cast<const QRgb *>(tile.mask.constScanLine(y));
++                QRgb *target = reinterpret_cast<QRgb *>(tile.overlay.scanLine(y));
++                for(int x = 0; x < tile.mask.width(); ++x) {
++                    const int alpha = qAlpha(source[x]);
++                    target[x] = qRgba(m_color.red()*alpha/255, m_color.green()*alpha/255, m_color.blue()*alpha/255, alpha);
++                }
++            }
++            tile.color = m_color;
++        }
++        m_visible = countX > 0;
++        m_anchor = QPointF(countX ? double(sumX)/countX : 0, lastY);
++        m_revision = revision;
++        return rebuilt;
++    }
++    void paint(QPainter &painter) const {for(const Tile &tile : m_tiles) painter.drawImage(tile.rect.topLeft(), tile.overlay);}
++    bool visible() const {return m_visible;}
++    QPointF anchor() const {return m_anchor;}
++    QColor color() const {return m_color;}
++    int costKiB() const {
++        qint64 bytes = sizeof(*this) + m_revision.size()*sizeof(quintptr) + m_samples.size()*sizeof(double);
++        for(const Tile &tile : m_tiles) bytes += sizeof(tile) + tile.mask.sizeInBytes() + tile.overlay.sizeInBytes() + tile.identity.size()*sizeof(quintptr) + tile.samples.size()*sizeof(double);
++        return int((bytes + 1023)/1024);
++    }
++private:
++    struct Tile {
++        Identity identity; QRect rect; QImage mask, overlay;
++        QVector<double> samples; QColor color;
++        int lastY = -1, sumX = 0, countX = 0;
++    };
++    QMap<int,Tile> m_tiles;
++    Identity m_revision; QSize m_size; QVector<double> m_samples;
++    QColor m_color; QPointF m_anchor; bool m_visible = false;
++};
++}
++#endif

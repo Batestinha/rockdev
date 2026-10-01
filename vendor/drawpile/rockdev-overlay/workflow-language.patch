@@ -1,0 +1,56 @@
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -951,7 +951,12 @@
+   }
+ 
+   function getSelectedLocale(languages) {
+-    const selectedLocale = localStorage.getItem("drawpile_last_locale")?.trim();
++    const parameters = new URLSearchParams(window.location.search);
++    const workflowLocale = parameters.has("workflow")
++      ? parameters.get("locale")?.trim()
++      : undefined;
++    const selectedLocale =
++      workflowLocale || localStorage.getItem("drawpile_last_locale")?.trim();
+     if (selectedLocale) {
+       for (const l of languages) {
+         if (l.locale === selectedLocale) {
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -74,9 +74,14 @@
+   if (!location || location.origin !== TOPOMARE_DRAWPILE_ORIGIN || location.hash !== '' || typeof location.search !== 'string')
+     throw new Error('Invalid Topomare editor workflow');
+   const entries = [...new URLSearchParams(location.search).entries()];
+-  if (entries.length !== 1 || entries[0][0] !== 'workflow' || !UUID_PATTERN.test(entries[0][1]))
++  const workflow = entries.find(([key]) => key === 'workflow')?.[1];
++  const locale = entries.find(([key]) => key === 'locale')?.[1];
++  if ((entries.length !== 1 && entries.length !== 2) ||
++      new Set(entries.map(([key]) => key)).size !== entries.length ||
++      entries.some(([key]) => key !== 'workflow' && key !== 'locale') ||
++      !UUID_PATTERN.test(workflow) || (locale !== undefined && locale !== 'en_US' && locale !== 'pt_PT'))
+     throw new Error('Invalid Topomare editor workflow');
+-  return entries[0][1];
++  return workflow;
+ }
+ 
+ export function trustedTopomareWorkflowMessage(event, parentWindow, workflowId) {
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -26,6 +26,7 @@
+   const data = {schemaVersion:1,contract:TOPOMARE_EDITOR_BRIDGE_CONTRACT,type:'OPEN',workflowId:workflow,launchId:LAUNCH,problemId:PROBLEM,editorUrl};
+   const event = {source:parent,origin:'https://rockdev.topomare.de',data};
+   assert.equal(parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?workflow=${workflow}`)), workflow);
++  assert.equal(parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?workflow=${workflow}&locale=pt_PT`)), workflow);
+   assert.equal(trustedTopomareWorkflowMessage(event,parent,workflow)?.launch.websocketUrl,
+     `wss://rockdevdraw.topomare.de/drawpile-web/ws?session=${SESSION}`);
+   for (const invalid of [
+@@ -38,7 +39,9 @@
+   ]) assert.equal(trustedTopomareWorkflowMessage(invalid,parent,workflow), undefined);
+   const {editorUrl:_url,...disconnect}=data;
+   assert.equal(trustedTopomareWorkflowMessage({...event,data:{...disconnect,type:'DISCONNECT'}},parent,workflow)?.type,'DISCONNECT');
+-  assert.throws(()=>parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?workflow=${workflow}&launch=${LAUNCH}`)));
++  for(const query of [`workflow=${workflow}&launch=${LAUNCH}`,`workflow=${workflow}&locale=es_CO`,
++    `workflow=${workflow}&locale=pt_PT&locale=en_US`,`workflow=${workflow}&locale=pt_PT&extra=1`])
++    assert.throws(()=>parseTopomareWorkflow(new URL(`${TOPOMARE_DRAWPILE_ORIGIN}/drawpile/?${query}`)));
+ });
+ 
+ test("launch accepts one native ULID and derives only the same-origin WebSocket", () => {

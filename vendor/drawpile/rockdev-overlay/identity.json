@@ -51,7 +51,15 @@
     },
     {
       "path": "retained-modal-workflow.patch",
-      "sha256": "85da117a673f71046e9674945787d650b26213fe0cfcbb64b8c5a678d2612324"
+      "sha256": "626e8e21671969e4ab5ae6c4f35d4471988512943c379077722bbcc9105989bb"
+    },
+    {
+      "path": "workflow-language.patch",
+      "sha256": "35bea78f8f8ee734547ee0a339fffc22a79f092435e4a0c3d172b5dc43072d2b"
+    },
+    {
+      "path": "tiled-route-presentation.patch",
+      "sha256": "8fc6563c4c5613d4e158ec44b3ea8dd548ca0e9a5c6810458e8439c5e70321f1"
     }
   ],
   "ownership": "ROCKDEV",
@@ -70,6 +78,8 @@
     "offline-contribution-presentation",
     "recoverable-operator-only-contribution-replay",
     "cached-photo-presentation",
-    "retained-scoped-modal-workflow"
+    "retained-scoped-modal-workflow",
+    "rockdev-language-bound-workflow",
+    "tiled-route-presentation"
   ]
 }
