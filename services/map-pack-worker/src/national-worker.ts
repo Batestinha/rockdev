@@ -157,7 +157,7 @@ export class NationalMapPackWorker {
     let plan:NationalMapPackPlan;
     try {
       plan=NationalMapPackPlanSchema.parse(row.plan);this.version=plan.schemaVersion;
-      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch,plan.mapLayers,plan.scanCoverage,plan.geology))!==row.plan_sha256)
+      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch,plan.mapLayers,plan.scanCoverage,plan.geology,plan.approachNetworks))!==row.plan_sha256)
         throw new Error("Map work differs from its immutable plan");
       await client.query("UPDATE rockdev.national_map_pack_work SET state='BUILDING',failure_code=NULL WHERE pack_id=$1",[row.id]);
       await this.event(client,row.id,"BUILDING",{completedFiles:row.completed_files});

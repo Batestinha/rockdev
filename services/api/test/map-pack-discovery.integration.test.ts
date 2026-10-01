@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile, unlink, access } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile, unlink, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
@@ -27,6 +27,7 @@ void retiredGraph;
 describe.skipIf(!file)("current map pack SQL boundaries",()=>{
   it("freezes geographic source identity, enforces API ownership, and recovers publication and expiry acknowledgements",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-v4-pack-sql-"));
+    const archiveRoot=await mkdtemp(join(tmpdir(),"rockdev-v9-network-source-"));
     const coverage=vi.spyOn(lnegCoverage,"forBounds").mockResolvedValue({observedAt:"2026-09-13T20:21:20.000Z",features:[]});
     const geologyRelease=randomUUID();
     const geological=vi.spyOn(PublishedGeologyService.prototype,'read').mockImplementation(async (work:any)=>
@@ -127,11 +128,45 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         .rejects.toThrow(/immutable registered source/);
       await client.query('ROLLBACK TO SAVEPOINT forged_network');
       await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
-      await client.query("UPDATE rockdev.national_map_pack_work SET state='FAILED',failure_code='test_failure' WHERE pack_id=$1",[packed.pack.packId]);
+      // Resume a v9 bundle from verified map checkpoints and build its frozen
+      // network files through the actual worker. The replayed plan must retain
+      // those source bindings before assembly, publication, and cleanup.
+      await mkdir(join(archiveRoot,'approach-network',network.manifest.releaseId),{recursive:true});
+      await writeFile(join(archiveRoot,network.manifest.shards[0]!.path),network.bytes);
+      const frozenGeography=await loadGeographicRegion(client,frozen.request.bounds,frozen.geographicSearch);
+      const frozenGeology=(await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[packed.pack.packId])).rows[0].packet;
+      for(const [index,file] of frozen.files.entries()){
+        if(file.kind.startsWith('APPROACH_NETWORK_'))continue;
+        const path=join(root,`v9-${packed.pack.packId}-${index}.part`);
+        if(file.kind==='GEOGRAPHIC_SEARCH')await writeFile(path,canonicalJson(frozenGeography));
+        else if(file.kind==='GEOLOGY_CONTEXT')await writeFile(path,canonicalJson(frozenGeology));
+        else if(['PMTILES','DERIVED_RASTER','DERIVED_VALUES','GEOLOGY_USAGE'].includes(file.kind)){
+          const tile=Buffer.alloc(256);tile.write('PMTiles');tile[7]=3;tile.writeBigUInt64LE(127n,8);tile.writeBigUInt64LE(1n,16);
+          tile.writeBigUInt64LE(128n,56);tile.writeBigUInt64LE(128n,64);tile[100]=file.minimumZoom!;tile[101]=file.maximumZoom!;
+          await writeFile(path,tile);
+        }else throw Error(`Unexpected fixture file ${file.kind}`);
+        const digest=await digestNationalPackFile(path);
+        await client.query('INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,$2,$3,$4)',
+          [packed.pack.packId,index,digest.sha256,digest.byteSize]);
+      }
+      const networkWorker=new NationalMapPackWorker({databaseUrl:'postgresql://unused',archiveRoot,dataRoot:root,pmtilesExecutable:'/unused',pollMilliseconds:1000});
+      for(let step=0;step<4;step++)await expect(networkWorker.step(client)).resolves.toBe(true);
+      expect((await client.query('SELECT state,failure_code FROM rockdev.national_map_pack_work WHERE pack_id=$1',[packed.pack.packId])).rows)
+        .toEqual([{state:'READY',failure_code:null}]);
+      const published=(await client.query('SELECT file_name FROM rockdev.national_map_pack_publications WHERE pack_id=$1',[packed.pack.packId])).rows[0];
+      const verifiedNetworkPack=await verifyPortableV5(join(root,published.file_name));
+      expect(verifiedNetworkPack.manifest.schemaVersion).toBe(9);
+      expect(verifiedNetworkPack.manifest.plan.approachNetworks).toEqual([network.selection]);
+      expect(verifiedNetworkPack.manifest.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_')).map(f=>f.sha256))
+        .toEqual(frozen.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_')).map(f=>f.sourceSha256));
+      await client.query('SET LOCAL ROLE rockdev_api');
+      const failedPack=await sharedPacks.create(actor,{...next,requestId:randomUUID()});
+      await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
+      await client.query("UPDATE rockdev.national_map_pack_work SET state='FAILED',failure_code='test_failure' WHERE pack_id=$1",[failedPack.pack.packId]);
       // A current v9 failure uses the current worker's retention path. Treating
       // it as retired v3/v4 staging would reject it as an unknown version.
       const retention=new RetiredMapPackRetention({dataRoot:root});
       await expect(retention.runOnce(client)).resolves.toBe(false);
-    });}finally{layers.mockRestore();geological.mockRestore();coverage.mockRestore();await rm(root,{recursive:true,force:true});}
+    });}finally{layers.mockRestore();geological.mockRestore();coverage.mockRestore();await rm(root,{recursive:true,force:true});await rm(archiveRoot,{recursive:true,force:true});}
   },30000);
 });
