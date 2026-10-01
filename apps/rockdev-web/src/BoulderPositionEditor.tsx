@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {WorkspacePanel} from "./WorkspacePanel.js";
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {
@@ -20,6 +21,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
   onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose: () => void; onDone: (notice?: string) => void;
 }) {
+  const {t,dateLocale}=useLanguage();
   const offline = useRockdevOffline();
   const [longitude, setLongitude] = useState<number | null>(place.location?.coordinates[0] ?? null);
   const [latitude, setLatitude] = useState<number | null>(place.location?.coordinates[1] ?? null);
@@ -129,44 +131,42 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
   useEffect(()=>{onMapChange(open?{coordinatePicking:!reviewed&&!busy&&!locating,onCoordinatePick:pick,
     ...(longitude!==null&&latitude!==null?{marker:[longitude,latitude] as [number,number]}:{})}:undefined);return()=>onMapChange(undefined);
   },[open,reviewed,busy,locating,pick,longitude,latitude,onMapChange]);
-  return <WorkspacePanel title={`Position ${place.name}`} open={open} onClose={()=>{if(!busy)onClose();}}>
+  return <WorkspacePanel title={t("Position {value1}", {value1: place.name})} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      {error ? <Alert type="error" message={error} /> : null}
+      {error ? <Alert type="error" message={t(error)} /> : null}
       {!reviewed ? <>
-        <Typography.Paragraph>Click the map, enter coordinates, or capture a GPS fix. Review the position before saving it.</Typography.Paragraph>
+        <Typography.Paragraph>{t("Click the map, enter coordinates, or capture a GPS fix. Review the position before saving it.")}</Typography.Paragraph>
         <Space wrap>
-          <label>Latitude<InputNumber aria-label="Boulder latitude" min={-90} max={90} value={latitude} disabled={busy || locating}
+          <label>{t("Latitude")}<InputNumber aria-label={t("Boulder latitude")} min={-90} max={90} value={latitude} disabled={busy || locating}
             onChange={value => { setLatitude(value); setGps(undefined); }} /></label>
-          <label>Longitude<InputNumber aria-label="Boulder longitude" min={-180} max={180} value={longitude} disabled={busy || locating}
+          <label>{t("Longitude")}<InputNumber aria-label={t("Boulder longitude")} min={-180} max={180} value={longitude} disabled={busy || locating}
             onChange={value => { setLongitude(value); setGps(undefined); }} /></label>
         </Space>
         <Space wrap>
-          <Button icon={<Crosshair size={16} />} loading={locating} disabled={busy} onClick={locate}>Capture GPS position</Button>
+          <Button icon={<Crosshair size={16} />} loading={locating} disabled={busy} onClick={locate}>{t("Capture GPS position")}</Button>
           <Button icon={<MapPin size={16} />} disabled={!mapMarker || busy || locating} onClick={() => {
             if (mapMarker) { setLongitude(mapMarker[0]); setLatitude(mapMarker[1]); setGps(undefined); }
-          }}>Use map marker</Button>
+          }}>{t("Use map marker")}</Button>
         </Space>
-        {gps ? <Typography.Text type="secondary">GPS accuracy {gps.accuracyMetres.toFixed(1)} m · observed {new Date(gps.observedAt).toLocaleString()}</Typography.Text> : null}
-        {offline.online ? <Input.TextArea aria-label="Position reason" placeholder="Reason for this position (required for a Mergin change)" maxLength={2000}
+        {gps ? <Typography.Text type="secondary">{t("GPS accuracy {value1} m · observed {value2}", {value1: gps.accuracyMetres.toFixed(1), value2: new Date(gps.observedAt).toLocaleString(dateLocale)})}</Typography.Text> : null}
+        {offline.online ? <Input.TextArea aria-label={t("Position reason")} placeholder={t("Reason for this position (required for a Mergin change)")} maxLength={2000}
           value={reason} disabled={busy || locating} onChange={event => setReason(event.target.value)} /> : null}
-        <Button type="primary" loading={busy} disabled={locating} onClick={() => void review()}>Review position</Button>
+        <Button type="primary" loading={busy} disabled={locating} onClick={() => void review()}>{t("Review position")}</Button>
       </> : <>
         <Descriptions size="small" column={1} items={[
-          { key: "position", label: "Latitude, longitude", children: `${reviewed.request.location.coordinates[1]}, ${reviewed.request.location.coordinates[0]}` },
-          { key: "source", label: "Position source", children: reviewed.request.positionSource === "GPS" ? `GPS · ${reviewed.request.accuracyMetres?.toFixed(1)} m accuracy` : "Manual" },
-          { key: "observed", label: "Observed", children: new Date(reviewed.request.observedAt!).toLocaleString() },
-          ...(reviewed.request.reason ? [{ key: "reason", label: "Reason", children: reviewed.request.reason }] : []),
+          { key: "position", label: t("Latitude, longitude"), children: `${reviewed.request.location.coordinates[1]}, ${reviewed.request.location.coordinates[0]}` },
+          { key: "source", label: t("Position source"), children: reviewed.request.positionSource === "GPS" ? t("GPS · {value1} m accuracy",{value1:reviewed.request.accuracyMetres?.toFixed(1)??t("Unknown")}) : t("Manual") },
+          { key: "observed", label: t("Observed"), children: new Date(reviewed.request.observedAt!).toLocaleString(dateLocale) },
+          ...(reviewed.request.reason ? [{ key: "reason", label: t("Reason"), children: reviewed.request.reason }] : []),
         ]} />
-        <Typography.Paragraph>{reviewed.transport === "DIRECT" ? "Saving updates this Boulder and its derived parent boundaries."
-          : reviewed.transport==="DEVICE"?"Saving keeps this position on your device until Rockdev checks it when connected."
-          : "Mergin will publish and reconcile this position before it appears in Rockdev."}</Typography.Paragraph>
-        {attempted && !canRevise ? <Alert type="info" message="Retry uses the same reviewed position. You can close this panel and resume from the draft notice." /> : null}
+        <Typography.Paragraph>{reviewed.transport === "DIRECT" ? t("Saving updates this Boulder and its derived parent boundaries.") : reviewed.transport==="DEVICE" ? t("Saving keeps this position on your device until Rockdev checks it when connected.") : t("Mergin will publish and reconcile this position before it appears in Rockdev.")}</Typography.Paragraph>
+        {attempted && !canRevise ? <Alert type="info" message={t("Retry uses the same reviewed position. You can close this panel and resume from the draft notice.")} /> : null}
         <Space wrap>
-          <Button type="primary" loading={busy} onClick={() => void submit()}>{attempted ? "Retry reviewed position" : "Save reviewed position"}</Button>
-          <Button disabled={busy || !canRevise} onClick={() => { setReviewed(undefined); setAttempted(false); setError(undefined); }}>Edit and review again</Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>{attempted ? t("Retry reviewed position") : t("Save reviewed position")}</Button>
+          <Button disabled={busy || !canRevise} onClick={() => { setReviewed(undefined); setAttempted(false); setError(undefined); }}>{t("Edit and review again")}</Button>
         </Space>
       </>}
-      {!attempted?<Button disabled={busy} onClick={()=>onDone()}>Discard draft</Button>:null}
+      {!attempted?<Button disabled={busy} onClick={()=>onDone()}>{t("Discard draft")}</Button>:null}
     </Space>
   </WorkspacePanel>;
 }

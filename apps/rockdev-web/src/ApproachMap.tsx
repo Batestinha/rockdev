@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Button,Space,Alert} from 'antd';
 import maplibregl,{type GeoJSONSource,type Map as MapLibreMap,type Marker} from 'maplibre-gl';
@@ -12,6 +13,7 @@ export function ApproachMap({catalog,online,center,drawing,candidate,comparisonP
   footprint?:GeoJSON.Polygon;onPick:(coordinate:ApproachCoordinate)=>void;
   onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;onError?:(message:string)=>void;
 }){
+  const {t}=useLanguage();
   const container=useRef<HTMLDivElement>(null),map=useRef<MapLibreMap|undefined>(undefined),markers=useRef<Marker[]>([]),[ready,setReady]=useState(0);
   const callbacks=useRef({onPick,onDrag,onError,readOnly});callbacks.current={onPick,onDrag,onError,readOnly};
   const initialCenter=useRef(center);
@@ -70,11 +72,11 @@ export function ApproachMap({catalog,online,center,drawing,candidate,comparisonP
   },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,radiusMetres,endpoints,footprint,ready]);
   const [locationError,setLocationError]=useState<string>();
   return <div className="approach-map-group">
-    <div ref={container} className="approach-map" role="region" aria-label="Approach drawing map"/>
-    <Space wrap><Button onClick={()=>map.current?.easeTo({center,zoom:16})}>Locate path</Button>
+    <div ref={container} className="approach-map" role="region" aria-label={t("Approach drawing map")}/>
+    <Space wrap><Button onClick={()=>map.current?.easeTo({center,zoom:16})}>{t("Locate path")}</Button>
       <Button onClick={()=>{if(!navigator.geolocation){setLocationError('GPS positioning is unavailable.');return;}
         navigator.geolocation.getCurrentPosition(position=>{setLocationError(undefined);const point:ApproachCoordinate=[position.coords.longitude,position.coords.latitude];
-          map.current?.easeTo({center:point,zoom:17});if(!callbacks.current.readOnly)callbacks.current.onPick(point);},error=>setLocationError(error.message),{enableHighAccuracy:true,timeout:15000});}}>Use my location</Button></Space>
+          map.current?.easeTo({center:point,zoom:17});if(!callbacks.current.readOnly)callbacks.current.onPick(point);},error=>setLocationError(error.message),{enableHighAccuracy:true,timeout:15000});}}>{t("Use my location")}</Button></Space>
     {locationError?<Alert type="warning" message={locationError}/>:null}
   </div>;
 }

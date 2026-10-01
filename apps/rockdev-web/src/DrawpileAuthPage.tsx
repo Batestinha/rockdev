@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {
   DrawpileExternalAuthResponseSchema,
   DrawpileIdentifiedMessageSchema,
@@ -31,6 +32,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
+  const {t}=useLanguage();
   const parent = window.parent;
   const parentOrigin = ROCKDEV_DRAWPILE_CANONICAL_ORIGIN;
   const [state, setState] = useState<HandoffState>({ kind: "LOADING" });
@@ -145,7 +147,7 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
         <Alert
           type="error"
           showIcon
-          message="Drawpile handoff is unavailable"
+          message={t("Drawpile handoff is unavailable")}
           description={configuration.message}
         />
       </main>
@@ -154,19 +156,16 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
 
   return (
     <main className="handoff-page">
-      <Typography.Title level={3}>Authorizing Rockdev drawing</Typography.Title>
-      <Typography.Paragraph type="secondary">
-        Signed in as {session.user.displayName}. No Keycloak or Drawpile password is sent to the
-        drawing server.
-      </Typography.Paragraph>
-      {state.kind === "LOADING" ? <Spin tip="Loading Drawpile identity…" /> : null}
-      {state.kind === "READY" ? <Alert type="info" showIcon message="Waiting for Drawpile…" /> : null}
-      {state.kind === "WORKING" ? <Spin tip="Checking Rockdev permission…" /> : null}
+      <Typography.Title level={3}>{t("Authorizing Rockdev drawing")}</Typography.Title>
+      <Typography.Paragraph type="secondary">{t("Signed in as {value1}. No Keycloak or Drawpile password is sent to the drawing server.", {value1: session.user.displayName})}</Typography.Paragraph>
+      {state.kind === "LOADING" ? <Spin tip={t("Loading Drawpile identity…")} /> : null}
+      {state.kind === "READY" ? <Alert type="info" showIcon message={t("Waiting for Drawpile…")} /> : null}
+      {state.kind === "WORKING" ? <Spin tip={t("Checking Rockdev permission…")} /> : null}
       {state.kind === "COMPLETE" ? (
-        <Alert type="success" showIcon message="Authorized. Returning to the drawing…" />
+        <Alert type="success" showIcon message={t("Authorized. Returning to the drawing…")} />
       ) : null}
       {state.kind === "DENIED" || state.kind === "ERROR" ? (
-        <Alert type="error" showIcon message="Drawpile access denied" description={state.message} />
+        <Alert type="error" showIcon message={t("Drawpile access denied")} description={state.message} />
       ) : null}
     </main>
   );

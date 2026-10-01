@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {Alert,Button,Input,Space,Typography} from "antd";
 import {useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
@@ -5,6 +6,7 @@ import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {clearConnectedDraft,readConnectedDraft,saveConnectedDraft} from "./connected-draft-store.js";
 
 export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:string;initialName:string;onSaved:()=>void}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline();
   const target={recordKind:"PLACE" as const,recordId:placeId,fieldKey:"NAME"};
   const journalTarget={...target,actorId:offline.actorId};
@@ -169,29 +171,29 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     return()=>window.clearInterval(poll);
   },[offline.online,placeId,status]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Input aria-label="Place name" autoFocus disabled={!hydrated} maxLength={240} value={name}
+    <Input aria-label={t("Place name")} autoFocus disabled={!hydrated} maxLength={240} value={name}
       onFocus={()=>void onFocus()} onBlur={()=>void onBlur()}
       onChange={event=>{const value=event.target.value;setName(value);latest.current=value;
         const id=crypto.randomUUID();pending.current={id,value};
         persist(value,revision.current??lease.current?.fieldRevision,id);
         if(timer.current)clearTimeout(timer.current);
         if(offline.online)timer.current=window.setTimeout(()=>void save(),750);}}/>
-    {!offline.online?<Button disabled={!offline.canCapture("rockdev.location.transition")} onClick={()=>void save()}>Save name on device</Button>:null}
+    {!offline.online?<Button disabled={!offline.canCapture("rockdev.location.transition")} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
     <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
       status.includes("projection failed")?"danger":"secondary"}>
-      {status}</Typography.Text>
-    {current?<Alert type="warning" message="Resolve name conflict" description={<Space direction="vertical">
-      <span>Current: {current.value}</span><span>Your draft: {name}</span><Space>
+      {t(status)}</Typography.Text>
+    {current?<Alert type="warning" message={t("Resolve name conflict")} description={<Space direction="vertical">
+      <span>{t("Current: {value1}", {value1: current.value})}</span><span>{t("Your draft: {value1}", {value1: name})}</span><Space>
         <Button size="small" onClick={()=>{setName(current.value);latest.current=current.value;
           const previousId=pending.current?.id;
           revision.current=current.revision;pending.current=undefined;blocked.current=false;
           savedValue.current=current.value;setCurrent(undefined);
           if(previousId)void clearConnectedDraft(journalTarget,previousId).catch(error=>
-            setStatus(`Could not discard device draft: ${error instanceof Error?error.message:String(error)}`));}}>Use current</Button>
+            setStatus(`Could not discard device draft: ${error instanceof Error?error.message:String(error)}`));}}>{t("Use current")}</Button>
         <Button size="small" onClick={()=>{revision.current=current.revision;blocked.current=false;
           pending.current={id:crypto.randomUUID(),value:latest.current.trim()};
           persist(latest.current,current.revision,pending.current.id);
-          setCurrent(undefined);if(lease.current)void save();else if(focused.current)void onFocus();}}>Save my draft</Button>
+          setCurrent(undefined);if(lease.current)void save();else if(focused.current)void onFocus();}}>{t("Save my draft")}</Button>
       </Space></Space>}/>:null}
   </Space>;
 }

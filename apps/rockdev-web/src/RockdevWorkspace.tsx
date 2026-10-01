@@ -1206,10 +1206,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Button size="small" danger onClick={()=>{setDraftMarker(undefined);setCanvasTool('BROWSE');}}>{t("Remove")}</Button>
       </Space>
     </div>:null}
-    {trailFacts?<Alert type="info" closable onClose={()=>setTrailFacts(undefined)} message={trailFacts.name??trailFacts.ref??'Mapped trail segment'}
-      description={[trailFacts.trailClass?.toLocaleLowerCase().replaceAll('_',' '),trailFacts.surface,
-        trailFacts.accessClass?`access: ${trailFacts.accessClass.toLocaleLowerCase()}`:undefined,
-        'Mapped trail segment—not a route recommendation. Unknown access does not imply permission.'].filter(Boolean).join(' · ')}/>:null}
+    {trailFacts?<Alert type="info" closable onClose={()=>setTrailFacts(undefined)} message={trailFacts.name??trailFacts.ref??t('Mapped trail segment')}
+      description={[trailFacts.trailClass?t(trailFacts.trailClass.toLocaleLowerCase().replaceAll('_',' ')):undefined,trailFacts.surface?t(trailFacts.surface):undefined,
+        trailFacts.accessClass?t('access: {value1}',{value1:t(trailFacts.accessClass.toLocaleLowerCase())}):undefined,
+        t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')}/>:null}
   </div>;
   const candidateLayerMessage=!offline.online?'Discovery candidates need an online connection.':detectorError??detectorStatusError;
 
@@ -1274,7 +1274,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           aria-label={t("Choose geotagged proposal photo")} onChange={event=>{const file=event.target.files?.[0],replace=replaceProposalPhoto.current;replaceProposalPhoto.current=false;event.target.value='';if(file)void importPhotoProposal(file,replace);}}/>
       </Card>
 
-      {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
+      {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
       {offlineFieldEnabled?<Space wrap size="small"><Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
         {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
       </Tag><Button size="small" aria-expanded={offlinePanelOpen} onClick={()=>{setOfflinePanelOpen(true);setPanelOpen(true);}}>{t("Offline & Sync")}</Button></Space>:null}
@@ -1284,24 +1284,24 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
           t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
         action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null}
-      {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline?"A saved boulder photo workspace is available":queuedInline?"Boulder creation is queued for sync":"A proposed place draft is retained"} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline?"Resume photos and topos":queuedInline?"View queued boulder":"Resume place draft"}</Button>}/>:null}
-      {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={`Position draft for ${positionTarget.name}`}
-        action={<Button onClick={showPositionDraft}>Resume position</Button>}/>:null}
-      {geometryIntent&&!geometryOpen?<Alert className="rockdev-alert" type="info" message="A boundary draft is retained"
-        action={<Button onClick={showGeometryDraft}>Resume boundary</Button>}/>:null}
+      {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline ? t("A saved boulder photo workspace is available") : queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline ? t("Resume photos and topos") : queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
+      {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={t("Position draft for {value1}", {value1: positionTarget.name})}
+        action={<Button onClick={showPositionDraft}>{t("Resume position")}</Button>}/>:null}
+      {geometryIntent&&!geometryOpen?<Alert className="rockdev-alert" type="info" message={t("A boundary draft is retained")}
+        action={<Button onClick={showGeometryDraft}>{t("Resume boundary")}</Button>}/>:null}
       {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
-        ? <Alert className="rockdev-alert" type="info" showIcon message="Workspace update in progress"
-            description="Editing will become available when the update finishes." /> : null}
+        ? <Alert className="rockdev-alert" type="info" showIcon message={t("Workspace update in progress")}
+            description={t("Editing will become available when the update finishes.")} /> : null}
       {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message="Update Rockdev"
-          description={applicationUpdateError ?? (offline.online
-            ? `${applicationUpdateAvailable ? "An update is ready for this page." : "This page cannot read the current Rockdev data."} Save any unfinished edits, then update. Protected field drafts will be kept.`
-            : "Go online to update this page. Protected field drafts will be kept.")}
+        <Alert className="rockdev-alert" type="warning" showIcon message={t("Update Rockdev")}
+          description={applicationUpdateError ? t(applicationUpdateError) : offline.online
+            ? t(applicationUpdateAvailable ? "An update is ready for this page. Save any unfinished edits, then update. Protected field drafts will be kept." : "This page cannot read the current Rockdev data. Save any unfinished edits, then update. Protected field drafts will be kept.")
+            : t("Go online to update this page. Protected field drafts will be kept.")}
           action={<Button disabled={!offline.online} loading={applicationUpdating}
-            onClick={() => void applyApplicationUpdate()}>Update Rockdev</Button>} />
+            onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
       ) : null}
-      {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={error} /> : null}
-      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={bootstrapError}
+      {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={t(error)} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={t(bootstrapError)}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
@@ -1330,7 +1330,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onOpenCandidate={candidateId=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidateId);
             setOfflinePanelOpen(false);setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');setPanelOpen(true);}}/>:null}
-        {mainView==='map'?<section className="rockdev-results" aria-label="Development locations" aria-busy={loading}>
+        {mainView==='map'?<section className="rockdev-results" aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
@@ -1511,7 +1511,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             online={offline.online} manualBatches={scanningStatus?.manualBatches??[]} {...(scanningStatus?.executionId?{executionId:scanningStatus.executionId}:{})} scanningPlanActive={!!scanningStatus?.executionId} manualPauseDefault={scanningStatus?.manualPauseAfterCompletion??true} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={discoveryProgress.refresh}
             onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}/>:null}
           {workspace==='discovery'?<>
-            {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA'?'Drag a rectangle for the rule area, then use the drawn area in its condition.':priorityMapIntent==='SCANNING_ORIGIN'?'Click the new scanning center, then use the picked center.':'Click the reference point, then use the picked point in its condition.'}
+            {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA' ? t("Drag a rectangle for the rule area, then use the drawn area in its condition.") : priorityMapIntent==='SCANNING_ORIGIN' ? t("Click the new scanning center, then use the picked center.") : t("Click the reference point, then use the picked point in its condition.")}
               action={<Button onClick={()=>{setPriorityMapIntent(undefined);setPriorityAreaDraft(undefined);setSelectingScanCells(false);}}>{t("Cancel")}</Button>}/>:null}
             <ScanningPlanPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} viewport={viewport} drawnArea={priorityDrawnArea} referencePoint={priorityReference}
               onDrawArea={()=>{setPriorityMapIntent('AREA');setSelectingScanCells(true);}} onPickPoint={()=>{setPriorityReference(undefined);setPriorityMapIntent('POINT');setSelectingScanCells(true);}}
@@ -1704,12 +1704,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                         online={offline.online}
                         {...(detectorStatus ? { status: detectorStatus } : {})}
                       />
-                      <Typography.Text strong>Candidate map filters</Typography.Text>
-                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Show candidates needing review / exclusions</Checkbox>
+                      <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
+                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show candidates needing review / exclusions")}</Checkbox>
                       <label className="detector-field-label">
-                        <Typography.Text>Minimum ranking score</Typography.Text>
+                        <Typography.Text>{t("Minimum ranking score")}</Typography.Text>
                         <InputNumber
-                          aria-label="Minimum discovery ranking score"
+                          aria-label={t("Minimum discovery ranking score")}
                           min={0}
                           max={1}
                           step={0.05}
@@ -1719,13 +1719,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                         />
                       </label>
                       <Typography.Text type="secondary">
-                        {detectorEnabled
-                          ? `${detectorCandidates.length.toLocaleString(dateLocale)} candidates loaded.${detectorLoading?" Loading more…":""}`
-                          : detectorStatus?.candidateCount
-                            ? "Enable discovery candidates in Map tools to show them on the map."
-                            : "No discovery candidates are available to display."}
+                        {detectorEnabled ? t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""}) : detectorStatus?.candidateCount ? t("Enable discovery candidates in Map tools to show them on the map.") : t("No discovery candidates are available to display.")}
                       </Typography.Text>
-                      {detectorTruncated?<Alert type="info" message="Showing up to 5,000 candidates. Zoom in to see the rest."/>:null}
+                      {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
                     </Space></>:null}
         </aside>
@@ -1801,7 +1797,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {t(lifecyclePresentation[selectedPlace.lifecycle].label)}
               </Tag>
               <Tag>{t(selectedPlace.kind==="BOULDER"?(selectedPlace.featureKind==="LOW_CLIFF"?"Short cliff":"Boulder"):selectedPlace.kind)}</Tag>
-              {selectedPlace.kind!=="BOULDER"&&selectedPlace.groupCounts?<Typography.Text type="secondary">{selectedPlace.groupCounts.advanced} of {selectedPlace.groupCounts.eligible} eligible objects advanced</Typography.Text>:null}
+              {selectedPlace.kind!=="BOULDER"&&selectedPlace.groupCounts?<Typography.Text type="secondary">{t("{value1} of {value2} eligible objects advanced", {value1: selectedPlace.groupCounts.advanced, value2: selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
               <Tag>{t(selectedPlace.source === "DIRECT" ? "Web entry" :
                 selectedPlace.source === "MERGIN" ? "Mergin synchronized" : "Detector created")}</Tag>
             </Space>
@@ -1939,18 +1935,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
 
       <Modal
-        title={renamePlaceRecord ? `Rename ${renamePlaceRecord.kind.toLowerCase()}` : "Rename place"}
+        title={renamePlaceRecord ? t("Rename {value1}", {value1: renamePlaceRecord.kind.toLowerCase()}) : t("Rename place")}
         open={renamePlaceRecord !== undefined}
-        okText="Close"
+        okText={t("Close")}
         onOk={() => setRenamePlaceRecord(undefined)}
         onCancel={() => setRenamePlaceRecord(undefined)}
         destroyOnHidden
       >
         <Space direction="vertical" className="site-detail-stack">
           <Typography.Text type="secondary">
-            {renamePlaceRecord?.kind === "BOULDER"
-              ? "Use the name climbers use for this individual Boulder."
-              : "Use a geographic container name; do not use an individual Boulder name."}
+            {renamePlaceRecord?.kind === "BOULDER" ? t("Use the name climbers use for this individual Boulder.") : t("Use a geographic container name; do not use an individual Boulder name.")}
           </Typography.Text>
           {renamePlaceRecord?<CollaborativePlaceName key={renamePlaceRecord.placeId}
             placeId={renamePlaceRecord.placeId} initialName={renamePlaceRecord.name}
@@ -1959,23 +1953,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </Modal>
 
       <Modal
-        title="Delete mistaken place?"
+        title={t("Delete mistaken place?")}
         open={deletePlaceRecord !== undefined}
-        okText="Delete permanently"
+        okText={t("Delete permanently")}
         okButtonProps={{ danger: true }}
         confirmLoading={placeCorrectionBusy}
         onOk={() => void submitPlaceDelete()}
         onCancel={() => { setDeletePlaceRecord(undefined); setDeleteMutationId(undefined); }}
         destroyOnHidden
       >
-        <Alert type="warning" showIcon message="Confirm permanent deletion"
-          description={`This marks ${deletePlaceRecord?.name ?? "the place"} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.`} />
+        <Alert type="warning" showIcon message={t("Confirm permanent deletion")}
+          description={t("This marks {value1} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.", {value1: deletePlaceRecord?.name ?? "the place"})} />
       </Modal>
 
       <Modal
-        title={transitionPlaceRecord ? `Change stage · ${transitionPlaceRecord.name}` : "Change place stage"}
+        title={transitionPlaceRecord ? t("Change stage · {value1}", {value1: transitionPlaceRecord.name}) : t("Change place stage")}
         open={transitionPlaceRecord !== undefined}
-        okText="Apply transition"
+        okText={t("Apply transition")}
         okButtonProps={{ disabled: offline.online && (!transitionCapability || transitionCapability.transport === "BLOCKED") }}
         confirmLoading={submitting}
         onOk={() => void submitTransition()}
@@ -1988,7 +1982,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       >
         {transitionCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={transitionCapability.reason} /> : null}
         <Form<TransitionFields> form={transitionForm} layout="vertical">
-          <Form.Item name="state" label="New stage" rules={[{ required: true }]}>
+          <Form.Item name="state" label={t("New stage")} rules={[{ required: true }]}>
             <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && (transitionPlaceRecord?.kind!=="SEARCH_AREA"||["POTENTIAL_UNVISITED","BUSTED"].includes(option.value)))} />
           </Form.Item>
 

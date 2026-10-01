@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
@@ -44,6 +45,7 @@ type GoogleMarkerItem = {
 };
 
 export function GooglePlaceMap(props: Props) {
+  const {t}=useLanguage();
   const container = useRef<HTMLDivElement>(null);
   const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
@@ -410,7 +412,7 @@ export function GooglePlaceMap(props: Props) {
     if (!instance || !sdk || !props.active) return;
     const bounds:GeoJSON.BBox=osmViewport?[osmViewport.west,osmViewport.south,osmViewport.east,osmViewport.north]:[-180,-85,180,85];
     const items:GoogleMarkerItem[]=[];
-    if(props.scanningOrigin)items.push({id:'scanning-origin',coordinate:props.scanningOrigin,selected:true,title:'Scanning plan expansion center',
+    if(props.scanningOrigin)items.push({id:'scanning-origin',coordinate:props.scanningOrigin,selected:true,title:t('Scanning plan expansion center'),
       icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
@@ -513,21 +515,21 @@ export function GooglePlaceMap(props: Props) {
       image.src=icon.href;image.alt='';image.width=item.size;image.height=item.size;
       template.content.append(image);marker.element.replaceChildren(template);
     }
-  },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,
+  },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,t,
     candidateClusterIndex,candidatesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
-  return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"
+  return <div ref={container} className="site-map google-place-map" role="region" aria-label={t("Google 3D locations map")}
     onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
     onPointerUp={touchContext.onPointerUp} onPointerCancel={touchContext.onPointerCancel}
     onContextMenu={openContextMenu}>
     <div ref={mapHost} className="google-map-host"/>
-    <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label="Map navigation">
-      <button type="button" aria-label="Zoom in" title="Zoom in" onClick={()=>changeZoom(1)}>+</button>
-      <button type="button" aria-label="Zoom out" title="Zoom out" onClick={()=>changeZoom(-1)}>−</button>
-      <button type="button" aria-label="Reset bearing to north" title="Reset bearing to north"
+    <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label={t("Map navigation")}>
+      <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>changeZoom(1)}>+</button>
+      <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>changeZoom(-1)}>−</button>
+      <button type="button" aria-label={t("Reset bearing to north")} title={t("Reset bearing to north")}
         onClick={()=>moveCamera({...camera.current,bearing:0})}><span aria-hidden="true">▲</span></button>
     </div>
-    {osmMessage||coverageMessage?<div className="google-map-error" role="status">{[osmMessage,coverageMessage].filter(Boolean).join(' ')}</div>:null}
+    {osmMessage||coverageMessage?<div className="google-map-error" role="status">{[osmMessage,coverageMessage].filter((value):value is string=>Boolean(value)).map(value=>t(value)).join(' ')}</div>:null}
     {candidateChoices?<DiscoveryCandidateChoices choice={candidateChoices} candidates={currentCandidates}
       onClose={()=>setCandidateChoices(undefined)}
       onZoom={(coordinate,nextZoom)=>{moveCamera({...camera.current,center:coordinate,zoom:nextZoom});setCandidateChoices(undefined);}}

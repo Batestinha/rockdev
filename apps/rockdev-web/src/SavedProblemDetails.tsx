@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
 import {useState} from "react";
 import {canonicalJson,type CharacteristicMutationValue,type RockdevOfflineFieldProblemV12,
@@ -12,6 +13,7 @@ const mutation=(problem:RockdevOfflineFieldProblemV12,key:string):Characteristic
 };
 
 export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFieldProblemV12}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline();
   const problem=offlineProblemDraft(baseline,offline.queue,offline.actorId);
   const [editing,setEditing]=useState(false),[archiveOpen,setArchiveOpen]=useState(false);
@@ -62,33 +64,33 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
     }catch(caught){setError(caught instanceof Error?caught.message:"Could not save archive change");}
     finally{setBusy(false);}
   };
-  return <Card size="small" title={name} aria-label={`Saved problem ${name}`}>
+  return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
-      <Space wrap>{problem.gradeValue?<Tag>Font {problem.gradeValue}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE"?"Active":"Archived"}</Tag></Space>
+      <Space wrap>{problem.gradeValue?<Tag>{t("Font {value1}", {value1: problem.gradeValue})}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
       <Typography.Paragraph>{problem.description}</Typography.Paragraph>
-      <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>Edit saved problem details</Button>
+      <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
-          {problem.archiveState==="ACTIVE"?"Archive saved problem":"Restore saved problem"}</Button></Space>
+          {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
       {notice?<Typography.Text>{notice}</Typography.Text>:null}
-      {error?<Alert type="error" message={error}/>:null}
+      {error?<Alert type="error" message={t(error)}/>:null}
     </Space>
-    <Modal title={`Edit ${name}`} open={editing} confirmLoading={busy} okText="Save on device" onOk={()=>void save()}
+    <Modal title={t("Edit {value1}", {value1: name})} open={editing} confirmLoading={busy} okText={t("Save on device")} onOk={()=>void save()}
       onCancel={()=>{if(!busy)setEditing(false);}}>
       <Form form={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
-        <Form.Item name="name" label="Problem name"><Input maxLength={240}/></Form.Item>
-        <Form.Item name="grade" label="Font grade"><Input maxLength={50}/></Form.Item>
-        <Form.Item name="description" label="Description" rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={10_000}/></Form.Item>
-        <Form.Item name="landing" label="Landing"><Select allowClear options={[1,2,3].map(value=>({value,label:`${value} stars`}))}/></Form.Item>
-        <Form.Item name="highball" label="Highball" valuePropName="checked"><Switch/></Form.Item>
-        <Form.Item name="tide" label="Tide dependent" valuePropName="checked"><Switch/></Form.Item>
+        <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
+        <Form.Item name="grade" label={t("Font grade")}><Input maxLength={50}/></Form.Item>
+        <Form.Item name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={10_000}/></Form.Item>
+        <Form.Item name="landing" label={t("Landing")}><Select allowClear options={[1,2,3].map(value=>({value,label:t("{value1} stars", {value1: value})}))}/></Form.Item>
+        <Form.Item name="highball" label={t("Highball")} valuePropName="checked"><Switch/></Form.Item>
+        <Form.Item name="tide" label={t("Tide dependent")} valuePropName="checked"><Switch/></Form.Item>
       </Form>
-      {error?<Alert type="error" message={error}/>:null}
+      {error?<Alert type="error" message={t(error)}/>:null}
     </Modal>
-    <Modal title={problem.archiveState==="ACTIVE"?`Archive ${name}`:`Restore ${name}`} open={archiveOpen}
-      confirmLoading={busy} okText="Save on device" onOk={()=>void archive()} onCancel={()=>{if(!busy)setArchiveOpen(false);}}>
-      <Form form={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Form.Item name="reason" label="Reason" rules={[{required:true,whitespace:true}]}>
+    <Modal title={problem.archiveState==="ACTIVE" ? t("Archive {value1}", {value1: name}) : t("Restore {value1}", {value1: name})} open={archiveOpen}
+      confirmLoading={busy} okText={t("Save on device")} onOk={()=>void archive()} onCancel={()=>{if(!busy)setArchiveOpen(false);}}>
+      <Form form={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Form.Item name="reason" label={t("Reason")} rules={[{required:true,whitespace:true}]}>
         <Input.TextArea maxLength={2000}/></Form.Item></Form>
-      {error?<Alert type="error" message={error}/>:null}
+      {error?<Alert type="error" message={t(error)}/>:null}
     </Modal>
   </Card>;
 }

@@ -140,7 +140,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
         t("Protected photos: {done} / {total} saved",{done:photoProgress.saved,total:photoProgress.total})}</Typography.Text>:null}
       {photoResult?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:photoResult.photos,size:(photoResult.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
       {storage?<Typography.Text type="secondary">{t("Available browser storage: {size} MB.",{size:(storage.available/1024**2).toFixed(0)})}</Typography.Text>:null}
-      {installed.map(pack=><Space key={pack.packId} wrap><Tag color="green">{t("Saved on device")}</Tag><Typography.Text>{(pack.byteSize/1024**2).toFixed(0)} MB · {new Date(pack.installedAt).toLocaleDateString(dateLocale)}</Typography.Text>
+      {installed.map(pack=><Space key={pack.packId} wrap><Tag color="green">{t("Saved on device")}</Tag><Typography.Text>{t("{value1} MB · {value2}", {value1: (pack.byteSize/1024**2).toFixed(0), value2: new Date(pack.installedAt).toLocaleDateString(dateLocale)})}</Typography.Text>
         <Button size="small" loading={busy} onClick={()=>void offline.readSavedWorkspace().then(workspace=>openInstalledMapPack(pack.packId,actorId,catalog,workspace))
           .then(value=>{onMounted(value);setMounted(value);setPhotoProgress(undefined);setPhotoResult(undefined);})
           .catch(e=>setError(e instanceof Error?e.message:t("Could not open area")))}>{t("Open area")}</Button>
@@ -149,7 +149,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       <Typography.Text type="secondary">{t("Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.")}</Typography.Text>
       <Button size="small" disabled={busy} onClick={()=>{void removeGeographicSearchRegions().catch(e=>setError(e instanceof Error?e.message:t("Could not remove downloaded search")));}}>{t("Remove downloaded place search")}</Button>
       {mounted?<Typography.Text type="secondary">{t("The open bundle covers {south}–{north}° N, {east}–{west}° W. Downloaded layers are available within this extent.",{south:mounted.manifest.plan.request.bounds.south.toFixed(3),north:mounted.manifest.plan.request.bounds.north.toFixed(3),east:Math.abs(mounted.manifest.plan.request.bounds.east).toFixed(3),west:Math.abs(mounted.manifest.plan.request.bounds.west).toFixed(3)})}</Typography.Text>:null}
-      {error?<Alert type="error" showIcon message={error}/>:null}
+      {error?<Alert type="error" showIcon message={t(error)}/>:null}
     </Space>
   </Card>;
 }

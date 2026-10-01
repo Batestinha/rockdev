@@ -69,10 +69,10 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   };
   return <Card size="small" aria-label={t("Saved photo for {name}",{name:boulderName})}>
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text>{new Date(photo.capturedAt).toLocaleDateString(dateLocale)} · {photo.width} × {photo.height} px</Typography.Text>
+      <Typography.Text>{t("{value1} · {value2} × {value3} px", {value1: new Date(photo.capturedAt).toLocaleDateString(dateLocale), value2: photo.width, value3: photo.height})}</Typography.Text>
       {url?<Image src={url} alt={t("Saved photo for {name}",{name:boulderName})} className="boulder-photo"/>:
         <Button loading={busy} onClick={()=>void open()}>{t("Open saved photo")}</Button>}
-      {error?<Alert type="warning" message={error}/>:null}
+      {error?<Alert type="warning" message={t(error)}/>:null}
       {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
         reference={{referenceKind:"PHOTO",photoId:photo.id}} url={url}/>:null}
       <OfflinePhotoReplacementCapture photoId={photo.id} boulderId={boulderId}/>
@@ -387,7 +387,7 @@ export function RockdevMediaPanel({
 
   return <Space direction="vertical" size="middle" className="site-detail-stack">
     {!compact ? <Typography.Title level={4}>{t("Photos & Topos")}</Typography.Title> : null}
-    {error ? <Alert type="error" showIcon message={t("Photo and topo request failed")} description={error}
+    {error ? <Alert type="error" showIcon message={t("Photo and topo request failed")} description={t(error)}
       action={<Button onClick={reload} disabled={!offline.online} loading={loading}>{t("Retry")}</Button>} /> : null}
     {editorError ? <Alert type="error" showIcon message={t("Problem editor could not open")} description={editorError}
       closable onClose={() => setEditorError(undefined)} /> : null}

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useLayoutEffect,useRef,useState,type PointerEvent,type ReactNode} from "react";
 import {Alert,Button,Form,Input,Select,Space,Tag,Typography} from "antd";
 import {CharacteristicMutationValueSchema,ROCKDEV_MARKUP_COLOURS,ROCKDEV_OFFLINE_MARKUP_CONTRACT,ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,
@@ -51,6 +52,7 @@ function MarkupImage({url,markup,number,label,children}:{url:string;markup:Rockd
  * journal even after the map area is removed or the application restarts. */
 export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNumber}:{image:{sha256:string;width:number;height:number};reference:PhotoReference;url:string;
   carriedProblem?:RockdevOfflineFieldProblemV12;carriedNumber?:number}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline(),[editing,setEditing]=useState(false),[strokes,setStrokes]=useState<RockdevOfflineMarkupStrokeV1[]>([]);
   const [colour,setColour]=useState<RockdevOfflineMarkupStrokeV1["colour"]>("RED"),[cursor,setCursor]=useState<Point>({x:0.5,y:0.5});
   const [error,setError]=useState<string>(),[saving,setSaving]=useState(false),[form]=Form.useForm();
@@ -109,20 +111,19 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
   };
   return <Space direction="vertical" className="site-detail-stack">
     {entries.map(({operation,receipt})=><div key={operation.operationId}>
-      <Typography.Text>{operation.problem.problemName??"Device problem"} · {receipt?.stableCode??`~${operation.provisionalNumber}`}</Typography.Text>
-      <Tag color={receipt?.status==="APPLIED"?"green":"blue"}>{receipt?.status==="APPLIED"?"Verified drawing":
-        receipt&&["REJECTED","REVOKED","STALE"].includes(receipt.status)?"Drawing needs review":"Drawing saved on device"}</Tag>
+      <Typography.Text>{operation.problem.problemName??t("Device problem")} · {receipt?.stableCode??`~${operation.provisionalNumber}`}</Typography.Text>
+      <Tag color={receipt?.status==="APPLIED"?"green":"blue"}>{receipt?.status==="APPLIED" ? t("Verified drawing") : receipt&&["REJECTED","REVOKED","STALE"].includes(receipt.status) ? t("Drawing needs review") : t("Drawing saved on device")}</Tag>
       <MarkupImage url={url} markup={operation.markup} number={receipt?.assignedNumber??operation.provisionalNumber}
-        label={receipt?.status==="APPLIED"?"Assigned problem drawing":"Provisional problem drawing"}/>
+        label={receipt?.status==="APPLIED" ? t("Assigned problem drawing") : t("Provisional problem drawing")}/>
     </div>)}
-    {!supportedImage?<Alert type="info" message="Drawings require a photo of at most 20 megapixels. The original photo remains saved."/>:null}
+    {!supportedImage?<Alert type="info" message={t("Drawings require a photo of at most 20 megapixels. The original photo remains saved.")}/>:null}
     {!editing?<Button disabled={!supportedImage||!offline.canCapture("rockdev.topo.draw")||provisionalNumber>9999||Boolean(carriedProblem&&entries.length)}
-      onClick={()=>{setEditing(true);setError(undefined);}}>{carriedProblem?"Redraw carried problem on device":"Draw a problem on device"}</Button>:<>
-      <Typography.Text>Problem ~{provisionalNumber}. Draw with a finger or mouse. With the drawing focused, use arrow keys to move and Enter to add points; Escape ends a stroke.</Typography.Text>
-      <Select aria-label="Drawing colour" value={colour} onChange={setColour} options={Object.keys(ROCKDEV_MARKUP_COLOURS)
+      onClick={()=>{setEditing(true);setError(undefined);}}>{carriedProblem ? t("Redraw carried problem on device") : t("Draw a problem on device")}</Button>:<>
+      <Typography.Text>{t("Problem ~{value1}. Draw with a finger or mouse. With the drawing focused, use arrow keys to move and Enter to add points; Escape ends a stroke.", {value1: provisionalNumber})}</Typography.Text>
+      <Select aria-label={t("Drawing colour")} value={colour} onChange={setColour} options={Object.keys(ROCKDEV_MARKUP_COLOURS)
         .map(value=>({value,label:value.charAt(0)+value.slice(1).toLowerCase()}))}/>
-      <MarkupImage url={url} markup={markup} number={provisionalNumber} label="Provisional problem drawing">
-        <svg viewBox="0 0 1 1" preserveAspectRatio="none" tabIndex={0} role="application" aria-label="Photo markup drawing surface"
+      <MarkupImage url={url} markup={markup} number={provisionalNumber} label={t("Provisional problem drawing")}>
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none" tabIndex={0} role="application" aria-label={t("Photo markup drawing surface")}
           style={{position:"absolute",inset:0,width:"100%",height:"100%",touchAction:"none",cursor:"crosshair"}}
           onPointerDown={event=>{if(saving||event.button!==0||pointer.current!==undefined)return;
             keyboardStroke.current=false;pointer.current=event.pointerId;event.currentTarget.setPointerCapture(event.pointerId);start(point(event));}}
@@ -143,17 +144,17 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
           <circle cx={cursor.x} cy={cursor.y} r="0.012" fill="none" stroke="white" strokeWidth="0.004"/>
         </svg>
       </MarkupImage>
-      <Space><Button disabled={saving||!strokes.length} onClick={()=>{setStrokes(current=>current.slice(0,-1));drawing.current=undefined;keyboardStroke.current=false;}}>Undo stroke</Button>
-        <Button disabled={saving||!strokes.length} onClick={()=>{setStrokes([]);drawing.current=undefined;keyboardStroke.current=false;}}>Clear drawing</Button></Space>
-      {carriedProblem?<Typography.Text>Carried details: {carriedProblem.name??carriedProblem.stableCode} · {carriedProblem.gradeValue??"No grade"} · {carriedProblem.description}</Typography.Text>:<Form form={form} layout="vertical"
+      <Space><Button disabled={saving||!strokes.length} onClick={()=>{setStrokes(current=>current.slice(0,-1));drawing.current=undefined;keyboardStroke.current=false;}}>{t("Undo stroke")}</Button>
+        <Button disabled={saving||!strokes.length} onClick={()=>{setStrokes([]);drawing.current=undefined;keyboardStroke.current=false;}}>{t("Clear drawing")}</Button></Space>
+      {carriedProblem?<Typography.Text>{t("Carried details: {value1} · {value2} · {value3}", {value1: carriedProblem.name??carriedProblem.stableCode, value2: carriedProblem.gradeValue??"No grade", value3: carriedProblem.description})}</Typography.Text>:<Form form={form} layout="vertical"
         name={`offline-markup-${reference.referenceKind==="PHOTO"?reference.photoId:reference.localPhotoId}`}>
-        <Form.Item name="name" label="Problem name"><Input maxLength={240}/></Form.Item>
-        <Form.Item name="grade" label="Font grade"><Input maxLength={50}/></Form.Item>
-        <Form.Item name="description" label="Problem description" rules={[{required:true,whitespace:true,message:"Describe the start and finish"}]}>
+        <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
+        <Form.Item name="grade" label={t("Font grade")}><Input maxLength={50}/></Form.Item>
+        <Form.Item name="description" label={t("Problem description")} rules={[{required:true,whitespace:true,message:t("Describe the start and finish")}]}>
           <Input.TextArea maxLength={10000} rows={3}/></Form.Item>
       </Form>}
-      <Button type="primary" loading={saving} disabled={!strokes.length} onClick={()=>void save()}>Save drawing on device</Button>
+      <Button type="primary" loading={saving} disabled={!strokes.length} onClick={()=>void save()}>{t("Save drawing on device")}</Button>
     </>}
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert type="warning" message={t(error)}/>:null}
   </Space>;
 }

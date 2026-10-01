@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import { UuidSchema, type RockdevDrawpileIdentityAdminView } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Collapse, Descriptions, Input, List, Space, Typography } from "antd";
 import { RefreshCw, UserPlus, Users } from "lucide-react";
@@ -7,6 +8,7 @@ import { listDrawpileIdentities, provisionDrawpileIdentity } from "./drawpile-id
 const message = (error: unknown) => error instanceof Error ? error.message : "Drawpile identities are unavailable.";
 
 function IdentityAdministration() {
+  const {t,dateLocale}=useLanguage();
   const [rows, setRows] = useState<RockdevDrawpileIdentityAdminView[]>([]);
   const [filter, setFilter] = useState("");
   const [pages, setPages] = useState<(string | undefined)[]>([undefined]);
@@ -46,34 +48,35 @@ function IdentityAdministration() {
     finally { setBusy(false); }
   };
   return <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-    <Typography.Paragraph>Provision a permanent Drawpile alias using a Platform user UUID. Platform controls that user’s access to Drawpile.</Typography.Paragraph>
-    <Space wrap><Input aria-label="Platform user UUID for Drawpile" placeholder="Platform user UUID" value={input} maxLength={36}
+    <Typography.Paragraph>{t("Provision a permanent Drawpile alias using a Platform user UUID. Platform controls that user’s access to Drawpile.")}</Typography.Paragraph>
+    <Space wrap><Input aria-label={t("Platform user UUID for Drawpile")} placeholder={t("Platform user UUID")} value={input} maxLength={36}
       disabled={reviewed !== undefined} onChange={event => setInput(event.target.value)} style={{ width: 340 }} />
-      <Button icon={<UserPlus size={16} />} disabled={!input.trim() || reviewed !== undefined} onClick={review}>Review identity</Button></Space>
-    {reviewed ? <Card size="small" title="Provision Drawpile alias">
-      <Typography.Paragraph>Platform user: <Typography.Text code>{reviewed}</Typography.Text></Typography.Paragraph>
-      <Typography.Paragraph>A new alias is permanent. If this user already has an alias, the existing alias is returned.</Typography.Paragraph>
-      <Space><Button type="primary" loading={busy} onClick={() => { void provision(); }}>{attempted ? "Retry provisioning" : "Provision alias"}</Button>
-        <Button disabled={busy} onClick={() => setReviewed(undefined)}>{attempted ? "Close" : "Cancel"}</Button></Space>
+      <Button icon={<UserPlus size={16} />} disabled={!input.trim() || reviewed !== undefined} onClick={review}>{t("Review identity")}</Button></Space>
+    {reviewed ? <Card size="small" title={t("Provision Drawpile alias")}>
+      <Typography.Paragraph>{t("Platform user: ")}<Typography.Text code>{reviewed}</Typography.Text></Typography.Paragraph>
+      <Typography.Paragraph>{t("A new alias is permanent. If this user already has an alias, the existing alias is returned.")}</Typography.Paragraph>
+      <Space><Button type="primary" loading={busy} onClick={() => { void provision(); }}>{attempted ? t("Retry provisioning") : t("Provision alias")}</Button>
+        <Button disabled={busy} onClick={() => setReviewed(undefined)}>{attempted ? t("Close") : t("Cancel")}</Button></Space>
     </Card> : null}
-    {actionError ? <Alert type="error" message={actionError} description={reviewed && attempted ? "Retry keeps the reviewed user and recovers any alias already created." : undefined} /> : null}
-    {notice ? <Alert type="success" message={notice} /> : null}
-    <Space wrap><Input.Search aria-label="Filter Drawpile identities" placeholder="Platform UUID or Drawpile alias" maxLength={36} allowClear
+    {actionError ? <Alert type="error" message={t(actionError)} description={reviewed && attempted ? t("Retry keeps the reviewed user and recovers any alias already created.") : undefined} /> : null}
+    {notice ? <Alert type="success" message={t(notice)} /> : null}
+    <Space wrap><Input.Search aria-label={t("Filter Drawpile identities")} placeholder={t("Platform UUID or Drawpile alias")} maxLength={36} allowClear
       onSearch={value => { setFilter(value.trim().toLowerCase()); setPages([undefined]); }} style={{ width: 340 }} />
-      <Button icon={<RefreshCw size={16} />} onClick={refresh}>Refresh identities</Button></Space>
-    {error ? <Alert type="error" message={error} /> : null}
-    <List loading={loading} dataSource={rows} locale={{ emptyText: "No provisioned identities match this filter." }} renderItem={row =>
+      <Button icon={<RefreshCw size={16} />} onClick={refresh}>{t("Refresh identities")}</Button></Space>
+    {error ? <Alert type="error" message={t(error)} /> : null}
+    <List loading={loading} dataSource={rows} locale={{ emptyText: t("No provisioned identities match this filter.") }} renderItem={row =>
       <List.Item key={row.userId} style={{ display: "block" }}><Descriptions title={row.alias} column={{ xs: 1, md: 2 }} size="small" items={[
-        { key: "user", label: "Platform user", children: <Typography.Text copyable>{row.userId}</Typography.Text> },
-        { key: "actor", label: "Provisioned by", children: row.provisionedByUserId },
-        { key: "time", label: "Provisioned at", children: new Date(row.provisionedAt).toLocaleString() },
-        { key: "audit", label: "Audit record", children: row.provisioningAuditEventId },
+        { key: "user", label: t("Platform user"), children: <Typography.Text copyable>{row.userId}</Typography.Text> },
+        { key: "actor", label: t("Provisioned by"), children: row.provisionedByUserId },
+        { key: "time", label: t("Provisioned at"), children: new Date(row.provisionedAt).toLocaleString(dateLocale) },
+        { key: "audit", label: t("Audit record"), children: row.provisioningAuditEventId },
       ]} /></List.Item>} />
-    <Space><Button disabled={loading || pages.length === 1} onClick={() => setPages(values => values.slice(0, -1))}>Previous identities</Button>
-      <Button disabled={loading || !next} onClick={() => { if (next) setPages(values => [...values, next]); }}>Next identities</Button></Space>
+    <Space><Button disabled={loading || pages.length === 1} onClick={() => setPages(values => values.slice(0, -1))}>{t("Previous identities")}</Button>
+      <Button disabled={loading || !next} onClick={() => { if (next) setPages(values => [...values, next]); }}>{t("Next identities")}</Button></Space>
   </Space>;
 }
 
 export function DrawpileIdentitiesPanel() {
-  return <Collapse style={{ marginTop: 16 }} items={[{ key: "identities", label: <Space><Users size={18} />Drawpile identities</Space>, children: <IdentityAdministration /> }]} />;
+  const {t}=useLanguage();
+  return <Collapse style={{ marginTop: 16 }} items={[{ key: "identities", label: <Space><Users size={18} />{t("Drawpile identities")}</Space>, children: <IdentityAdministration /> }]} />;
 }

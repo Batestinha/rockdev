@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
 import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV4 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
@@ -12,6 +13,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
   online:boolean;offlinePlaces:RockdevPlaceV4[]|undefined;includeArchived:boolean;refreshVersion:number;active:boolean;
   selectedPlaceId?:string;onSelectPlace:(placeId:string)=>void;
 }) {
+  const {t}=useLanguage();
   const [branches,setBranches]=useState(new Map<string,Branch>()),[expanded,setExpanded]=useState<string[]>([]);
   const generation=useRef(0),requests=useRef(new Map<string,{controller:AbortController;promise:Promise<void>}>());
   const load=useCallback((parentPlaceId?:string,cursor?:string):Promise<void>=>{
@@ -46,22 +48,22 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label}</Tag><Typography.Text strong>{place.name}</Typography.Text>
+          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF" ? t("Short cliff") : placeKindPresentation[place.kind].label}</Tag><Typography.Text strong>{place.name}</Typography.Text>
           <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });
       if(branch?.nextCursor||branch?.error)result.push({key:`page:${parent}`,isLeaf:true,selectable:false,title:<Space direction="vertical">
         {branch.error?<Typography.Text type="danger">{branch.error}</Typography.Text>:null}
         <Button size="small" loading={branch.loading} onClick={event=>{event.stopPropagation();void load(parent===root?undefined:parent,branch.error?undefined:branch.nextCursor??undefined);}}>
-          {branch.error?"Reload branch":"Load more places"}</Button></Space>});
+          {branch.error ? t("Reload branch") : t("Load more places")}</Button></Space>});
       return result;
     };return nodes(root);
   },[branches,load]);
   const first=branches.get(root);
   return <div hidden={!active}>
-    {!online?<Alert type="info" message="Showing places included in the downloaded field workspace."/>:null}
+    {!online?<Alert type="info" message={t("Showing places included in the downloaded field workspace.")}/>:null}
     {!first||first.loading&&first.places.length===0?<Spin/>:null}
-    {first&&!first.loading&&!first.error&&first.places.length===0?<Empty description="No places are visible in this hierarchy."/>:null}
+    {first&&!first.loading&&!first.error&&first.places.length===0?<Empty description={t("No places are visible in this hierarchy.")}/>:null}
     <Tree showLine blockNode virtual height={640} treeData={tree} expandedKeys={expanded} onExpand={keys=>setExpanded(keys.map(String))}
       loadedKeys={[...branches].filter(([,branch])=>!branch.loading).map(([key])=>key)}
       loadData={node=>load(String(node.key))} selectedKeys={selectedPlaceId?[selectedPlaceId]:[]}

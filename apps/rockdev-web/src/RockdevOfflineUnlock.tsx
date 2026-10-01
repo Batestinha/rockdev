@@ -75,7 +75,7 @@ export function RockdevOfflineUnlock({
           <Typography.Paragraph type="secondary">
             {t("Platform is unreachable. Unlock the encrypted field workspace saved on this device.")}
           </Typography.Paragraph>
-          {error ? <Alert type="error" showIcon message={error} /> : null}
+          {error ? <Alert type="error" showIcon message={t(error)} /> : null}
           <Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
             <Form.Item name="pin" label={t("Offline PIN")} rules={[{
               required: true,

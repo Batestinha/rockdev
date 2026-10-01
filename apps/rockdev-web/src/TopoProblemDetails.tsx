@@ -64,24 +64,24 @@ export function TopoProblemFields({metadataDisabled=false,draft=false}:{metadata
   const tide=Form.useWatch("tideDependent",form);
   const tideHeight=Form.useWatch("tideMaximumHeightMetres",form);
   return <>
-    <Form.Item name="problemName" label="Problem name (optional)" rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
-    <Form.Item name="gradeValue" label="Grade (Font)" rules={[{max:50}]}><Input placeholder="6B" disabled={metadataDisabled}/></Form.Item>
+    <Form.Item name="problemName" label={t("Problem name (optional)")} rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
+    <Form.Item name="gradeValue" label={t("Grade (Font)")} rules={[{max:50}]}><Input placeholder={t("6B")} disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
       <Input.TextArea rows={3} disabled={metadataDisabled} aria-required="true" required={!draft}/></Form.Item>
-    <Typography.Title level={5}>Characteristics</Typography.Title>
-    <Form.Item name="landing" label="Landing">
-      <Select allowClear options={starOptions.map(option=>({...option}))} placeholder="Not recorded"
-        aria-label="Landing quality" popupMatchSelectWidth={false}/>
+    <Typography.Title level={5}>{t("Characteristics")}</Typography.Title>
+    <Form.Item name="landing" label={t("Landing")}>
+      <Select allowClear options={starOptions.map(option=>({...option}))} placeholder={t("Not recorded")}
+        aria-label={t("Landing quality")} popupMatchSelectWidth={false}/>
     </Form.Item>
-    <Form.Item name="highball" valuePropName="checked"><Checkbox>Highball</Checkbox></Form.Item>
-    {highball?<Form.Item name="highballHeightMetres" label="Known height (metres)"
+    <Form.Item name="highball" valuePropName="checked"><Checkbox>{t("Highball")}</Checkbox></Form.Item>
+    {highball?<Form.Item name="highballHeightMetres" label={t("Known height (metres)")}
       rules={[{type:"number",min:0.01,max:100}]}><InputNumber min={0.01} max={100} step={0.1}/></Form.Item>:null}
-    <Form.Item name="tideDependent" valuePropName="checked"><Checkbox>Tide dependent</Checkbox></Form.Item>
+    <Form.Item name="tideDependent" valuePropName="checked"><Checkbox>{t("Tide dependent")}</Checkbox></Form.Item>
     {tide?<>
-      <Form.Item name="tideMaximumHeightMetres" label="Maximum usable tide height (metres)"
+      <Form.Item name="tideMaximumHeightMetres" label={t("Maximum usable tide height (metres)")}
         rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1}/></Form.Item>
-      {tideHeight?<Form.Item name="tideReferenceStation" label="Reference station"
-        rules={[{required:true,whitespace:true,max:240}]}><Input placeholder="Cascais" suffix="chart datum"/></Form.Item>:null}
+      {tideHeight?<Form.Item name="tideReferenceStation" label={t("Reference station")}
+        rules={[{required:true,whitespace:true,max:240}]}><Input placeholder={t("Cascais")} suffix={t("chart datum")}/></Form.Item>:null}
     </>:null}
   </>;
 }
@@ -97,19 +97,21 @@ function characteristicLabel(value:CharacteristicReadValue):string{
   return `${stars(value.value.stars)} · ${label.toLowerCase()} · ${value.value.stars} of 3 stars`;
 }
 export function CharacteristicTags({values}:{values:readonly CharacteristicReadValue[]}){
-  if(values.length===0)return <Typography.Text type="secondary">No characteristics recorded</Typography.Text>;
+  const {t}=useLanguage();
+  if(values.length===0)return <Typography.Text type="secondary">{t("No characteristics recorded")}</Typography.Text>;
   return <Space wrap>{values.map(value=><Tag key={value.key} aria-label={characteristicLabel(value)}>{characteristicLabel(value)}</Tag>)}</Space>;
 }
 
 export function TopoProblemDetails({line,onEdit}:{line:RockdevTopoLineRecord;onEdit?:(()=>void)|undefined}){
+  const {t}=useLanguage();
   const presentationName=line.problemName?.trim()||`Problem ${line.stableCode}`;
   return <section className="topo-problem-details" aria-label={presentationName}>
-    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<Tag color="blue">Font {line.gradeValue}</Tag>:null}</Space>
-    <Typography.Paragraph className="problem-constraints">{line.description||"Not recorded"}</Typography.Paragraph>
-    <Typography.Text strong>Characteristics</Typography.Text>
+    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<Tag color="blue">{t("Font {value1}", {value1: line.gradeValue})}</Tag>:null}</Space>
+    <Typography.Paragraph className="problem-constraints">{line.description||t("Not recorded")}</Typography.Paragraph>
+    <Typography.Text strong>{t("Characteristics")}</Typography.Text>
     <CharacteristicTags values={line.characteristics}/>
-    {line.renamePending?<Typography.Text type="secondary">Updating the layer name in Drawpile…</Typography.Text>:null}
-    {!line.drawpileLayerId?<Typography.Text type="secondary">Preparing the drawing layer…</Typography.Text>:null}
-    {onEdit?<Button icon={<PenLine size={15}/>} onClick={onEdit}>Edit problem</Button>:null}
+    {line.renamePending?<Typography.Text type="secondary">{t("Updating the layer name in Drawpile…")}</Typography.Text>:null}
+    {!line.drawpileLayerId?<Typography.Text type="secondary">{t("Preparing the drawing layer…")}</Typography.Text>:null}
+    {onEdit?<Button icon={<PenLine size={15}/>} onClick={onEdit}>{t("Edit problem")}</Button>:null}
   </section>;
 }

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useState,useRef} from "react";
 import {Alert,Button,Collapse,InputNumber,Space,Tag,Typography} from "antd";
 import {RockdevCoverageResponseV4Schema,RockdevCoverageStatusV4Schema,type DiscoveryStatus,type RockdevCoverageStatusV4,type RockdevCoverageResponseV4} from "@topomare/rockdev-contracts";
@@ -6,6 +7,7 @@ const names={MAINLAND:"Portugal continental",MADEIRA:"Madeira",AZORES:"Açores"}
 export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus,imageryVisible=false}:{online:boolean;canAdmin:boolean;imageryVisible?:boolean;
   discoveryStatus?:DiscoveryStatus;
   viewport?:{west:number;south:number;east:number;north:number;zoom?:number};onImageryRetry?:()=>void}) {
+  const {t}=useLanguage();
   const [data,setData]=useState<RockdevCoverageResponseV4>();const [error,setError]=useState<string>();
   const [status,setStatus]=useState<RockdevCoverageStatusV4>();
   const retries=useRef(new Map<string,string>());
@@ -54,41 +56,40 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
   const detail=data?.coverage.find(source=>source.sourceId==='dgt-ortofotos-2025');
   const detailFailure=status?.health.find(item=>item.source_id==='dgt-ortofotos-2025')?.failure_code;
   const mainlandView=viewport&&viewport.east>-9.6&&viewport.west<-6.1&&viewport.north>36.9&&viewport.south<42.2;
-  return <section aria-label="Map sources">
+  return <section aria-label={t("Map sources")}>
     {imageryVisible&&mainlandView&&overview?<div className="imagery-source-status" role="status">
-      <Typography.Text strong>{(viewport.zoom??0)<(detail?.online?.minimumZoom??14)?'DGT 2018 overview':'DGT 2025 detail · DGT 2018 overview fallback'}</Typography.Text>
-      <Typography.Text type={detailFailure?'warning':'secondary'}>{detailFailure?'2025 imagery service is unavailable. The map uses the 2018 imagery service where available.':
-        'Both sources are delivered on demand. The overview uses older photography; zoom in for 2025 detail where available.'}</Typography.Text>
+      <Typography.Text strong>{(viewport.zoom??0)<(detail?.online?.minimumZoom??14) ? t("DGT 2018 overview") : t("DGT 2025 detail · DGT 2018 overview fallback")}</Typography.Text>
+      <Typography.Text type={detailFailure?'warning':'secondary'}>{detailFailure ? t("2025 imagery service is unavailable. The map uses the 2018 imagery service where available.") : t("Both sources are delivered on demand. The overview uses older photography; zoom in for 2025 detail where available.")}</Typography.Text>
     </div>:null}
-    <Collapse size="small" items={[{key:"coverage",label:"Map sources & provider health",children:<Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Mainland discovery expands in stages as DGT LiDAR elevation data is acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>
-    {discoveryStatus?<Typography.Text>{discoveryStatus.sources.length} registered discovery sources · {discoveryStatus.queued} discovery jobs queued.</Typography.Text>:null}
-    {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}
-    {error?<Alert type="warning" message={error}/>:null}
-    <Typography.Text type="secondary">The base map fills gaps in national imagery.</Typography.Text>
-    {status?.acquisition.total?<Typography.Text type="secondary">Mainland acquisition: {status.acquisition.completed} of {status.acquisition.total} areas registered for discovery · {status.acquisition.active} acquiring · {status.acquisition.unavailable} without provider coverage{status.acquisition.failed?` · ${status.acquisition.failed} need acquisition retry`:""}.</Typography.Text>:null}
+    <Collapse size="small" items={[{key:"coverage",label:t("Map sources & provider health"),children:<Space direction="vertical" style={{width:"100%"}}>
+    <Typography.Text type="secondary">{t("Mainland discovery expands in stages as DGT LiDAR elevation data is acquired and scanned. Areas awaiting scans may have no candidates yet.")}</Typography.Text>
+    {discoveryStatus?<Typography.Text>{t("{value1} registered discovery sources · {value2} discovery jobs queued.", {value1: discoveryStatus.sources.length, value2: discoveryStatus.queued})}</Typography.Text>:null}
+    {!online?<Alert type="info" message={t("Connect to refresh coverage and processing status.")}/>:null}
+    {error?<Alert type="warning" message={t(error)}/>:null}
+    <Typography.Text type="secondary">{t("The base map fills gaps in national imagery.")}</Typography.Text>
+    {status?.acquisition.total?<Typography.Text type="secondary">{t("Mainland acquisition: {value1} of {value2} areas registered for discovery · {value3} acquiring · {value4} without provider coverage{value5}.", {value1: status.acquisition.completed, value2: status.acquisition.total, value3: status.acquisition.active, value4: status.acquisition.unavailable, value5: status.acquisition.failed ? t(" · {value1} need acquisition retry", {value1: status.acquisition.failed}) : ""})}</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
-      <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused?"Processing paused":"Gradual processing enabled"}</Tag>
+      <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused ? t("Processing paused") : t("Gradual processing enabled")}</Tag>
       {status?.territories.filter(p=>p.territory===control.territory).map(p=><div key={p.territory}><Typography.Text type="secondary">
-        {p.total===0?"No discovery scan jobs registered.":`${p.completed} of ${p.total} registered scan jobs completed · ${p.active} running${p.failed?` · ${p.failed} waiting to retry`:""}`}
+        {p.total===0 ? t("No discovery scan jobs registered.") : t("{value1} of {value2} registered scan jobs completed · {value3} running{value4}", {value1: p.completed, value2: p.total, value3: p.active, value4: p.failed?t(" · {value1} waiting to retry",{value1:p.failed}):""})}
       </Typography.Text></div>)}
       {canAdmin&&online?<Space wrap>
-        <Button size="small" disabled={busy} onClick={()=>void update({...control,paused:!control.paused})}>{control.paused?"Resume":"Pause"}</Button>
-        <InputNumber key={`${control.territory}:${control.priority}`} size="small" aria-label={`${names[control.territory]} priority`} min={0} max={100} defaultValue={control.priority}
+        <Button size="small" disabled={busy} onClick={()=>void update({...control,paused:!control.paused})}>{control.paused ? t("Resume") : t("Pause")}</Button>
+        <InputNumber key={`${control.territory}:${control.priority}`} size="small" aria-label={t("{value1} priority", {value1: names[control.territory]})} min={0} max={100} defaultValue={control.priority}
           disabled={busy} onBlur={event=>{const priority=Number(event.target.value);if(Number.isInteger(priority)&&priority>=0&&priority<=100&&priority!==control.priority)void update({...control,priority});}}/>
-        <Typography.Text type="secondary">Priority</Typography.Text>
+        <Typography.Text type="secondary">{t("Priority")}</Typography.Text>
       </Space>:null}
       {data?.coverage.filter(source=>source.territory===control.territory).map(source=>{
         const failure=(status?.health??data.health).find(item=>item.source_id===source.sourceId)?.failure_code;
         return <div key={source.sourceId} style={{marginTop:8}}><Typography.Text>{source.title}</Typography.Text>{" "}
-          <Tag color={failure||source.state==="FAILED"?"red":source.state==="READY"?"green":source.state==="PROCESSING"?"blue":"default"}>{failure?"Source unavailable":`Source ${source.state.toLowerCase()}`}</Tag>
-          <div><Typography.Text type="secondary">{source.acquiredAt?.slice(0,source.datePrecision==="YEAR"?4:10)??"Acquisition date unknown"}{source.resolutionMetres!==null?` · ${source.resolutionMetres} m`:""} · {source.horizontalCrs}{source.verticalDatum?` · ${source.verticalDatum}`:""}</Typography.Text></div>
-          {source.product==="DSM"?<div><Typography.Text type="secondary">Surface model for visualization; not LiDAR.</Typography.Text></div>:null}
-          {failure||source.stateReason?<div><Typography.Text type="secondary">{failure?"Imagery provider unavailable. Local imagery and the base map remain available; retrying automatically.":source.stateReason}</Typography.Text></div>:null}
+          <Tag color={failure||source.state==="FAILED"?"red":source.state==="READY"?"green":source.state==="PROCESSING"?"blue":"default"}>{failure ? t("Source unavailable") : t("Source {value1}", {value1: source.state.toLowerCase()})}</Tag>
+          <div><Typography.Text type="secondary">{source.acquiredAt?.slice(0,source.datePrecision==="YEAR"?4:10)??t("Acquisition date unknown")}{source.resolutionMetres!==null ? t(" · {value1} m", {value1: source.resolutionMetres}) : ""} · {source.horizontalCrs}{source.verticalDatum?` · ${source.verticalDatum}`:""}</Typography.Text></div>
+          {source.product==="DSM"?<div><Typography.Text type="secondary">{t("Surface model for visualization; not LiDAR.")}</Typography.Text></div>:null}
+          {failure||source.stateReason?<div><Typography.Text type="secondary">{failure ? t("Imagery provider unavailable. Local imagery and the base map remain available; retrying automatically.") : t(source.stateReason!)}</Typography.Text></div>:null}
           <Typography.Link href={source.metadataUrl} target="_blank" rel="noreferrer">{source.attribution.text}</Typography.Link>
         </div>;
       })}
     </div>)}
-    <Button size="small" disabled={!online} onClick={()=>setRevision(n=>n+1)}>Refresh coverage</Button>
+    <Button size="small" disabled={!online} onClick={()=>setRevision(n=>n+1)}>{t("Refresh coverage")}</Button>
   </Space>}]} /></section>;
 }

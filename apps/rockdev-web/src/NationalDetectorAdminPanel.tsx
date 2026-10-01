@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Alert,Button,Card,Collapse,Input,Space,Table,Tag,Typography} from "antd";
 import {ROCKDEV_LITHOLOGY_REFERENCE,ROCKDEV_DEPOSIT_CONTEXT_REFERENCE,RockBehaviorAttributeSchema,type DiscoveryStatus} from "@topomare/rockdev-contracts";
@@ -10,6 +11,7 @@ const Acquisitions=z.object({plans:z.array(z.object({planId:z.string().uuid(),cr
   unavailable:z.number().int(),active:z.number().int(),failed:z.number().int()}).strict()).max(10)}).strict();
 const human=(value:string)=>value.toLowerCase().replaceAll("_"," ");
 export function NationalDetectorAdminPanel() {
+  const {t}=useLanguage();
   const [status,setStatus]=useState<DiscoveryStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[query,setQuery]=useState("");
   const [acquisitions,setAcquisitions]=useState<ReturnType<typeof Acquisitions.parse>>();
   useEffect(()=>{const c=new AbortController();const load=async()=>{
@@ -19,43 +21,43 @@ export function NationalDetectorAdminPanel() {
   };void load();const timer=setInterval(()=>void load(),30000);return()=>{c.abort();clearInterval(timer);};},[revision]);
   const action=async(path:string,body:unknown)=>{setBusy(true);try{await discoveryPost(`/v5/rockdev/detector/${path}`,body);setRevision(n=>n+1);}
     catch(e){setError(e instanceof Error?e.message:"Discovery action failed");}finally{setBusy(false);}};
-  return <Card title="Boulder discovery" extra={<Button onClick={()=>setRevision(n=>n+1)}>Refresh</Button>} style={{marginBottom:16}}>
+  return <Card title={t("Boulder discovery")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
-      <Typography.Paragraph>Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.</Typography.Paragraph>
-      {error?<Alert type="warning" message={error}/>:null}
+      <Typography.Paragraph>{t("Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.")}</Typography.Paragraph>
+      {error?<Alert type="warning" message={t(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status}/>:null}
-      {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR"?"LiDAR learning":"Visual learning"}>
+      {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}>
         <Space direction="vertical" style={{width:"100%"}}>
-          {item.classes.map(c=><Typography.Text key={c.kind}>{human(c.kind)}: {c.positives} positives · {c.negatives} negatives · {c.trainingAreas} training areas · {c.ready?"ready for training":"collecting evidence"}</Typography.Text>)}
-          <Typography.Text type="secondary">{item.changedExamples} changed examples since {item.lastTrainingAt?new Date(item.lastTrainingAt).toLocaleString():"the first snapshot"}. {item.pendingJobs} training/evaluation jobs pending.</Typography.Text>
+          {item.classes.map(c=><Typography.Text key={c.kind}>{t("{value1}: {value2} positives · {value3} negatives · {value4} training areas · {value5}", {value1: human(c.kind), value2: c.positives, value3: c.negatives, value4: c.trainingAreas, value5: c.ready ? t("ready for training") : t("collecting evidence")})}</Typography.Text>)}
+          <Typography.Text type="secondary">{t("{value1} changed examples since {value2}. {value3} training/evaluation jobs pending.", {value1: item.changedExamples, value2: item.lastTrainingAt ? new Date(item.lastTrainingAt).toLocaleString() : t("the first snapshot"), value3: item.pendingJobs})}</Typography.Text>
           <Space wrap>
-            <Button disabled={busy} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused?"Resume automatic learning":"Pause automatic learning"}</Button>
-            <Button disabled={busy||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>Roll back and pause</Button></Space>
-          <Typography.Text type="secondary">Activation requires at least 100 positive and 50 negative held-out objects from 5 areas per class, 85% recall, 60% precision at reviewed locations, correct rejection of 80% of busted objects, improved F2 and no recall regression. Human corrections invalidate affected models.</Typography.Text>
+            <Button disabled={busy} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused ? t("Resume automatic learning") : t("Pause automatic learning")}</Button>
+            <Button disabled={busy||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>{t("Roll back and pause")}</Button></Space>
+          <Typography.Text type="secondary">{t("Activation requires at least 100 positive and 50 negative held-out objects from 5 areas per class, 85% recall, 60% precision at reviewed locations, correct rejection of 80% of busted objects, improved F2 and no recall regression. Human corrections invalidate affected models.")}</Typography.Text>
           {item.activeModel?<Typography.Text code copyable>{item.activeModel}</Typography.Text>:null}
         </Space>
       </Card>)}
       <DiscoveryFeedbackSettings/>
       <DiscoveryLearningHistoryPanel revision={revision}/>
-      {acquisitions?.plans.map(p=><Card key={p.planId} size="small" title="Native source acquisition">
-        <Typography.Paragraph>{p.completed} of {p.cells} areas acquired · {p.active} active · {p.unavailable} without source coverage · {p.failed} awaiting retry</Typography.Paragraph>
-        <Typography.Text type="secondary">Use National coverage in Work to pause or prioritize a territory. Scanning acquires native LiDAR terrain data.</Typography.Text>
-        {p.failed>0?<Button disabled={busy} onClick={()=>void action("acquisition/retry",{planId:p.planId})}>Retry failed areas</Button>:null}
+      {acquisitions?.plans.map(p=><Card key={p.planId} size="small" title={t("Native source acquisition")}>
+        <Typography.Paragraph>{t("{value1} of {value2} areas acquired · {value3} active · {value4} without source coverage · {value5} awaiting retry", {value1: p.completed, value2: p.cells, value3: p.active, value4: p.unavailable, value5: p.failed})}</Typography.Paragraph>
+        <Typography.Text type="secondary">{t("Use National coverage in Work to pause or prioritize a territory. Scanning acquires native LiDAR terrain data.")}</Typography.Text>
+        {p.failed>0?<Button disabled={busy} onClick={()=>void action("acquisition/retry",{planId:p.planId})}>{t("Retry failed areas")}</Button>:null}
       </Card>)}
-      <Collapse style={{width:"100%"}} items={[{key:"sources",label:`Analysis sources (${status?.sources.length??0})`,children:<Space direction="vertical">
-        {status?.sources.filter(source=>source.modality==='LIDAR').map((source,i)=><Typography.Text key={`${source.sourceId}:${i}`}>{source.sourceId} · {source.modality} · {source.territory} · {source.resolutionMetres} m</Typography.Text>)}
-      </Space>},{key:"geology",label:"Geological reference and filtering rules",children:<Space direction="vertical" style={{width:"100%"}}>
-        <Alert type="info" message="Only a strongly evidenced unsuitable geological context vetoes a prediction." description="Unknown, mixed or coarse geology does not veto and contributes no confidence. Transported blocks may occur on beaches, alluvium and other deposits. Artificial structures are separate detector exclusions."/>
-        <Typography.Text>{status?.geology.sources??0} active geological sources · {status?.geology.units??0} mapped units.</Typography.Text>
-        <Typography.Title level={5}>Rock types potentially suitable for bouldering</Typography.Title>
-        <Typography.Text type="secondary">Generally viable means this lithology is not filtered out. It is not an assessment of climbing safety or the condition of a particular block.</Typography.Text>
-        <Input aria-label="Filter rock types" placeholder="Search English or Portuguese rock names" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <Collapse style={{width:"100%"}} items={[{key:"sources",label:t("Analysis sources ({value1})", {value1: status?.sources.length??0}),children:<Space direction="vertical">
+        {status?.sources.filter(source=>source.modality==='LIDAR').map((source,i)=><Typography.Text key={`${source.sourceId}:${i}`}>{t("{value1} · {value2} · {value3} · {value4} m", {value1: source.sourceId, value2: source.modality, value3: source.territory, value4: source.resolutionMetres})}</Typography.Text>)}
+      </Space>},{key:"geology",label:t("Geological reference and filtering rules"),children:<Space direction="vertical" style={{width:"100%"}}>
+        <Alert type="info" message={t("Only a strongly evidenced unsuitable geological context vetoes a prediction.")} description={t("Unknown, mixed or coarse geology does not veto and contributes no confidence. Transported blocks may occur on beaches, alluvium and other deposits. Artificial structures are separate detector exclusions.")}/>
+        <Typography.Text>{t("{value1} active geological sources · {value2} mapped units.", {value1: status?.geology.sources??0, value2: status?.geology.units??0})}</Typography.Text>
+        <Typography.Title level={5}>{t("Rock types potentially suitable for bouldering")}</Typography.Title>
+        <Typography.Text type="secondary">{t("Generally viable means this lithology is not filtered out. It is not an assessment of climbing safety or the condition of a particular block.")}</Typography.Text>
+        <Input aria-label={t("Filter rock types")} placeholder={t("Search English or Portuguese rock names")} value={query} onChange={e=>setQuery(e.target.value)}/>
         <Table size="small" rowKey="id" pagination={{pageSize:12}} dataSource={ROCKDEV_LITHOLOGY_REFERENCE.filter(r=>`${r.name} ${r.portuguese} ${r.aliases.join(" ")}`.toLowerCase().includes(query.toLowerCase()))}
-          columns={[{title:"Rock type",dataIndex:"name"},{title:"Portuguese",dataIndex:"portuguese"},{title:"Discovery treatment",dataIndex:"treatment",render:(v:string)=>human(v)},
-            {title:"Behaviour to assess",dataIndex:"considerations"}]}/>
-        <Typography.Title level={5}>Boulder-bearing deposits / geomorphic contexts</Typography.Title>
-        <Table size="small" rowKey="kind" pagination={false} dataSource={[...ROCKDEV_DEPOSIT_CONTEXT_REFERENCE]} columns={[{title:"Context",dataIndex:"name"},{title:"Interpretation",dataIndex:"interpretation"}]}/>
-        <Typography.Text>Rock behaviour is recorded separately: {RockBehaviorAttributeSchema.options.map(human).join(", ")}. Unknown composition and artificial origin are control states.</Typography.Text>
+          columns={[{title:t("Rock type"),dataIndex:"name"},{title:t("Portuguese"),dataIndex:"portuguese"},{title:t("Discovery treatment"),dataIndex:"treatment",render:(v:string)=>human(v)},
+            {title:t("Behaviour to assess"),dataIndex:"considerations"}]}/>
+        <Typography.Title level={5}>{t("Boulder-bearing deposits / geomorphic contexts")}</Typography.Title>
+        <Table size="small" rowKey="kind" pagination={false} dataSource={[...ROCKDEV_DEPOSIT_CONTEXT_REFERENCE]} columns={[{title:t("Context"),dataIndex:"name"},{title:t("Interpretation"),dataIndex:"interpretation"}]}/>
+        <Typography.Text>{t("Rock behaviour is recorded separately: {value1}. Unknown composition and artificial origin are control states.", {value1: RockBehaviorAttributeSchema.options.map(human).join(", ")})}</Typography.Text>
       </Space>}]}/>
     </Space>
   </Card>;

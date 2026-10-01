@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import { useEffect,useState } from "react";
 import { Alert, Button } from "antd";
 import { PhotoPicker, usePhotoUploads } from "./PhotoUploads.js";
@@ -8,6 +9,7 @@ import { useRockdevOffline } from "./RockdevOfflineContext.js";
 export function BoulderPhotoUploads({ boulderId, canAdd, available, photos }: {
   boulderId: string; canAdd: boolean; available: boolean; photos: readonly { blobSha256: string }[];
 }) {
+  const {t}=useLanguage();
   const key = boulderPhotoKey(boulderId), { queue, draft } = usePhotoUploads(key), offline = useRockdevOffline();
   useEffect(() => { if (draft.placeId !== boulderId) queue.bind(key, boulderId); }, [queue, key, boulderId, draft.placeId]);
   useEffect(() => {
@@ -37,10 +39,10 @@ export function BoulderPhotoUploads({ boulderId, canAdd, available, photos }: {
   return <>
     <PhotoPicker draftKey={key} canAdd={allowed} disabled={!available||saving} online={offline.online} uploadOnSelect />
     {!offline.online && allowed && available && pendingPhotos(draft).length > 0 ?
-      <Button loading={saving||draft.running} onClick={()=>void save()}>Save photos on device</Button> : null}
-    {error?<Alert type="error" message={error}/>:null}
+      <Button loading={saving||draft.running} onClick={()=>void save()}>{t("Save photos on device")}</Button> : null}
+    {error?<Alert type="error" message={t(error)}/>:null}
     <SavedPhotoDrafts boulderId={boulderId}/>
     {offline.online && canAdd && available && pendingPhotos(draft).some(photo => photo.state === "SELECTED") ?
-      <Button loading={draft.running} onClick={() => void queue.upload(key)}>Upload selected photos</Button> : null}
+      <Button loading={draft.running} onClick={() => void queue.upload(key)}>{t("Upload selected photos")}</Button> : null}
   </>;
 }

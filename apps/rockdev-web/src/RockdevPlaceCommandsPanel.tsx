@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import type { RockdevPlaceMerginCommand } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Space, Tag, Typography } from "antd";
 import { RefreshCw } from "lucide-react";
@@ -12,6 +13,7 @@ const operationLabels = {
 export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onSettled }: {
   placeId: string; online: boolean; refreshVersion: number; onSettled: () => void;
 }) {
+  const {t,dateLocale}=useLanguage();
   const [page, setPage] = useState<Awaited<ReturnType<typeof loadPlaceCommands>>>();
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const [revision, setRevision] = useState(0);
@@ -57,34 +59,34 @@ export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onS
     return () => { controller.abort(); clearTimeout(timer); };
   }, [placeId, online, cursor, revision, refreshVersion, onSettled]);
 
-  if (!online) return <Typography.Text type="secondary">Mergin command status is available when online.</Typography.Text>;
-  return <section aria-label="Mergin commands">
+  if (!online) return <Typography.Text type="secondary">{t("Mergin command status is available when online.")}</Typography.Text>;
+  return <section aria-label={t("Mergin commands")}>
     <Space wrap>
-      <Typography.Text strong>Mergin changes</Typography.Text>
+      <Typography.Text strong>{t("Mergin changes")}</Typography.Text>
       <Button size="small" icon={<RefreshCw size={14} />} loading={loading}
-        onClick={() => { setCursors([undefined]); setRevision(value => value + 1); }}>Refresh changes</Button>
+        onClick={() => { setCursors([undefined]); setRevision(value => value + 1); }}>{t("Refresh changes")}</Button>
     </Space>
-    <Typography.Paragraph type="secondary">Changes appear in the place after Mergin confirms and reconciles them. Pending changes update automatically.</Typography.Paragraph>
-    {error ? <Alert type="warning" message="Could not refresh Mergin changes" description={error} /> : null}
-    <List loading={loading} dataSource={page?.commands ?? []} locale={{ emptyText: error ? "Command history is unavailable." : "No Mergin changes recorded." }}
+    <Typography.Paragraph type="secondary">{t("Changes appear in the place after Mergin confirms and reconciles them. Pending changes update automatically.")}</Typography.Paragraph>
+    {error ? <Alert type="warning" message={t("Could not refresh Mergin changes")} description={t(error)} /> : null}
+    <List loading={loading} dataSource={page?.commands ?? []} locale={{ emptyText: t(error ? "Command history is unavailable." : "No Mergin changes recorded.") }}
       renderItem={command => <List.Item key={command.commandId}>
         <Space direction="vertical" size={4}>
-          <Space wrap><Typography.Text strong>{operationLabels[command.request.operation]}</Typography.Text>
-            <Tag color={command.status === "applied" ? "green" : terminal.has(command.status) ? "red" : "blue"}>{command.status}</Tag></Space>
+          <Space wrap><Typography.Text strong>{t(operationLabels[command.request.operation])}</Typography.Text>
+            <Tag color={command.status === "applied" ? "green" : terminal.has(command.status) ? "red" : "blue"}>{t(command.status)}</Tag></Space>
           {command.request.operation === "RENAME" ? <Typography.Text>{command.request.name}</Typography.Text> : null}
-          {command.request.operation === "LIFECYCLE" ? <Typography.Text>{command.request.lifecycle.toLowerCase().replaceAll("_", " ")}</Typography.Text> : null}
+          {command.request.operation === "LIFECYCLE" ? <Typography.Text>{t(command.request.lifecycle.toLowerCase().replaceAll("_", " "))}</Typography.Text> : null}
           <Typography.Text>{command.request.reason}</Typography.Text>
-          <Typography.Text type="secondary">Requested {new Date(command.createdAt).toLocaleString()} · updated {new Date(command.statusAt).toLocaleString()}</Typography.Text>
-          <Typography.Text type="secondary">{command.source.projectId}{command.sourceProjectVersion !== undefined ? ` · version ${command.sourceProjectVersion}` : ""}</Typography.Text>
-          {command.failureCode ? <Alert type="warning" message="This change needs attention" description={command.failureCode} /> : null}
-          <Typography.Text type="secondary" copyable={{ text: command.commandId }}>Command {command.commandId}</Typography.Text>
-          <Typography.Text type="secondary">Requested by {command.actor.subject}</Typography.Text>
+          <Typography.Text type="secondary">{t("Requested {value1} · updated {value2}", {value1: new Date(command.createdAt).toLocaleString(dateLocale), value2: new Date(command.statusAt).toLocaleString(dateLocale)})}</Typography.Text>
+          <Typography.Text type="secondary">{command.source.projectId}{command.sourceProjectVersion !== undefined ? t(" · version {value1}", {value1: command.sourceProjectVersion}) : ""}</Typography.Text>
+          {command.failureCode ? <Alert type="warning" message={t("This change needs attention")} description={command.failureCode} /> : null}
+          <Typography.Text type="secondary" copyable={{ text: command.commandId }}>{t("Command {value1}", {value1: command.commandId})}</Typography.Text>
+          <Typography.Text type="secondary">{t("Requested by {value1}", {value1: command.actor.subject})}</Typography.Text>
         </Space>
       </List.Item>} />
     <Space>
-      <Button size="small" disabled={loading || cursors.length === 1} onClick={() => setCursors(values => values.slice(0, -1))}>Newer changes</Button>
+      <Button size="small" disabled={loading || cursors.length === 1} onClick={() => setCursors(values => values.slice(0, -1))}>{t("Newer changes")}</Button>
       <Button size="small" disabled={loading || !page?.nextCursor}
-        onClick={() => { if (page?.nextCursor) setCursors(values => [...values, page.nextCursor!]); }}>Older changes</Button>
+        onClick={() => { if (page?.nextCursor) setCursors(values => [...values, page.nextCursor!]); }}>{t("Older changes")}</Button>
     </Space>
   </section>;
 }

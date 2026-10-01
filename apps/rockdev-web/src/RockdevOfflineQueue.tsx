@@ -40,7 +40,7 @@ export function RockdevOfflineQueue() {
     <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>{t("Queue and receipts")}</Button>
     <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={() => setOpen(false)}>
       <Typography.Paragraph>{t("Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.")}</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message={error} /> : null}
+      {error ? <Alert type="error" showIcon message={t(error)} /> : null}
       <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
         loading={offline.syncing} onClick={() => void offline.sync()}>{t("Retry pending work")}</Button>
       {offline.queue.length === 0 ? <Empty description={t("No local batches or receipts.")} /> : <Collapse items={offline.queue.map((entry) => {

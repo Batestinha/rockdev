@@ -61,7 +61,7 @@ function RockdevHome({
       {...(offlineBootstrap ? {initialStore: offlineBootstrap.store, initialSnapshot: offlineBootstrap.snapshot} : {})}
       {...(onOfflineLocked ? {onLocked: onOfflineLocked} : {})}>
       <AppShell
-        title="RockDev"
+        title={t("RockDev")}
         subtitle={t("Discover · Develop · Publish")}
         userName={session.user.displayName}
         showSignOut

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,InputNumber,Typography} from 'antd';
 import {RockdevGroupingDistancesV1Schema,RockdevGroupingPolicyV1Schema,type RockdevGroupingDistancesV1,
@@ -11,6 +12,7 @@ function cachedPolicy(){try{return RockdevGroupingPolicyV1Schema.parse(JSON.pars
 function retainPolicy(policy:RockdevGroupingPolicyV1){try{localStorage.setItem(cacheKey,JSON.stringify(policy));}catch{/* The connected control still works without a cache. */}}
 
 export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;online:boolean;onApplied:()=>void}){
+  const {t}=useLanguage();
   const [policy,setPolicy]=useState< RockdevGroupingPolicyV1|undefined>(cachedPolicy);
   const [values,setValues]=useState<Partial<Record<keyof RockdevGroupingDistancesV1,number|null>>>(policy?.distances??{});
   const [preview,setPreview]=useState<RockdevGroupingPolicyPreviewV1>();
@@ -26,18 +28,18 @@ export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;on
   },[online,reload]);
   const valid=RockdevGroupingDistancesV1Schema.safeParse(values);
   const editable=canEdit&&online;
-  return <section className="grouping-distances" aria-label="Geographic container distances">
-    <Typography.Text strong>Geographic grouping distances</Typography.Text>
-    <p>Nearby Boulders join a Sector. Sector footprints join an Area, and Area footprints join a Region. Chains of neighbours can make a container wider than its distance.</p>
-    {!online?<Typography.Text type="secondary">Last loaded distances. Connect to preview or apply changes.</Typography.Text>:null}
+  return <section className="grouping-distances" aria-label={t("Geographic container distances")}>
+    <Typography.Text strong>{t("Geographic grouping distances")}</Typography.Text>
+    <p>{t("Nearby Boulders join a Sector. Sector footprints join an Area, and Area footprints join a Region. Chains of neighbours can make a container wider than its distance.")}</p>
+    {!online?<Typography.Text type="secondary">{t("Last loaded distances. Connect to preview or apply changes.")}</Typography.Text>:null}
     {policy?fields.map(field=><label className="map-tool-toggle" key={field.key}>
-      <span>{field.label}</span>{editable?<InputNumber<number> aria-label={`${field.label} distance in metres`} min={1} max={field.maximum} precision={0}
+      <span>{field.label}</span>{editable?<InputNumber<number> aria-label={t("{value1} distance in metres", {value1: field.label})} min={1} max={field.maximum} precision={0}
         value={values[field.key]??null} disabled={busy} addonAfter="m" onChange={value=>{
           setValues(current=>({...current,[field.key]:value}));setPreview(undefined);attempt.current=undefined;setSaved(false);setError(undefined);
-        }}/>:<span>{policy.distances[field.key].toLocaleString()} m</span>}
-    </label>):<Typography.Text type="secondary">{busy?'Loading distances…':'Grouping distances are unavailable.'}</Typography.Text>}
+        }}/>:<span>{t("{value1} m", {value1: policy.distances[field.key].toLocaleString()})}</span>}
+    </label>):<Typography.Text type="secondary">{busy ? t("Loading distances…") : t("Grouping distances are unavailable.")}</Typography.Text>}
     {editable&&policy?<>
-      <p>Changes apply to automatic containers for everyone. Preview shows how existing memberships will change.</p>
+      <p>{t("Changes apply to automatic containers for everyone. Preview shows how existing memberships will change.")}</p>
       {!valid.success?<Alert type="error" message={valid.error.issues[0]?.message}/>:null}
       <Button size="small" disabled={busy||!valid.success} onClick={async()=>{
         if(!valid.success)return;setBusy(true);setError(undefined);setSaved(false);
@@ -45,10 +47,10 @@ export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;on
           setPreview(result);attempt.current=crypto.randomUUID();}
         catch(error){setPreview(undefined);attempt.current=undefined;setError(error instanceof Error?error.message:'Grouping preview failed');}
         finally{setBusy(false);}
-      }}>Preview grouping changes</Button>
-      {preview?<div role="region" aria-label="Grouping change preview">
-        <table><thead><tr><th>Container</th><th>Create</th><th>Retire</th><th>Move members</th></tr></thead>
-          <tbody>{(['SECTOR','AREA','REGION'] as const).map(kind=><tr key={kind}><th>{kind==='SECTOR'?'Sector':kind==='AREA'?'Area':'Region'}</th>
+      }}>{t("Preview grouping changes")}</Button>
+      {preview?<div role="region" aria-label={t("Grouping change preview")}>
+        <table><thead><tr><th>{t("Container")}</th><th>{t("Create")}</th><th>{t("Retire")}</th><th>{t("Move members")}</th></tr></thead>
+          <tbody>{(['SECTOR','AREA','REGION'] as const).map(kind=><tr key={kind}><th>{kind==='SECTOR' ? t("Sector") : kind==='AREA' ? t("Area") : t("Region")}</th>
             <td>{preview.changes[kind].created}</td><td>{preview.changes[kind].retired}</td><td>{preview.changes[kind].movedMembers}</td></tr>)}</tbody></table>
         <Button size="small" type="primary" disabled={busy||!online} onClick={async()=>{
           if(!attempt.current)return;setBusy(true);setError(undefined);
@@ -58,10 +60,10 @@ export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;on
             attempt.current=undefined;setSaved(true);onApplied();}
           catch(error){setError(error instanceof Error?error.message:'Grouping update failed');}
           finally{setBusy(false);}
-        }}>Apply grouping distances</Button>
+        }}>{t("Apply grouping distances")}</Button>
       </div>:null}
     </>:null}
-    {saved?<Typography.Text role="status">Grouping distances saved.</Typography.Text>:null}
-    {error?<Alert type="error" message={error} action={online?<Button size="small" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload distances</Button>:undefined}/>:null}
+    {saved?<Typography.Text role="status">{t("Grouping distances saved.")}</Typography.Text>:null}
+    {error?<Alert type="error" message={t(error)} action={online?<Button size="small" disabled={busy} onClick={()=>setReload(value=>value+1)}>{t("Reload distances")}</Button>:undefined}/>:null}
   </section>;
 }

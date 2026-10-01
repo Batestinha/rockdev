@@ -52,36 +52,36 @@ export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not select photos."); }
   };
   const blocked = disabled || selectDisabled || !canAdd || Boolean(draft.queuedBatchId);
-  return <section className="photo-picker" aria-label="Photos and topos">
+  return <section className="photo-picker" aria-label={t("Photos and topos")}>
     {showIntroduction ? <>
       <Typography.Title level={5}>{t('Photos & Topos')}</Typography.Title>
-      <Typography.Paragraph type="secondary">Add photos now or later. Use a saved photo to draw climbing routes.</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t("Add photos now or later. Use a saved photo to draw climbing routes.")}</Typography.Paragraph>
     </> : null}
     {canAdd ? <Space wrap>
-      <Button icon={<ImagePlus size={16} />} disabled={blocked} onClick={() => input.current?.click()}>Add photos</Button>
-      <Button icon={<Camera size={16} />} disabled={blocked} onClick={() => camera.current?.click()}>Take photo</Button>
+      <Button icon={<ImagePlus size={16} />} disabled={blocked} onClick={() => input.current?.click()}>{t("Add photos")}</Button>
+      <Button icon={<Camera size={16} />} disabled={blocked} onClick={() => camera.current?.click()}>{t("Take photo")}</Button>
       <input ref={input} id={`${id}-files`} className="photo-file-input" type="file" multiple
-        accept="image/jpeg,image/png,image/webp" aria-label="Choose boulder photos" disabled={blocked}
+        accept="image/jpeg,image/png,image/webp" aria-label={t("Choose boulder photos")} disabled={blocked}
         onChange={event => { add(event.target.files); event.target.value = ""; }} />
       <input ref={camera} id={`${id}-camera`} className="photo-file-input" type="file" capture="environment"
-        accept="image/jpeg,image/png,image/webp" aria-label="Take boulder photo" disabled={blocked}
+        accept="image/jpeg,image/png,image/webp" aria-label={t("Take boulder photo")} disabled={blocked}
         onChange={event => { add(event.target.files); event.target.value = ""; }} />
-    </Space> : <Typography.Text type="secondary">Photo upload permission is required to add photos. You can still save the place.</Typography.Text>}
-    {error ? <Alert type="error" message={error} /> : null}
+    </Space> : <Typography.Text type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</Typography.Text>}
+    {error ? <Alert type="error" message={t(error)} /> : null}
     <div className="photo-upload-list" aria-live="polite">
       {draft.photos.filter(photo => photo.state !== "UPLOADED").map(photo => <div key={photo.id} className="photo-upload-item">
         {photo.previewUrl ? <Image src={photo.previewUrl} width={72} height={72} style={{ objectFit: "cover" }} alt={photo.name} /> : null}
         <div className="photo-upload-detail"><Typography.Text>{photo.name}</Typography.Text><br />
-          <Tag color={photo.state === "FAILED" ? "red" : photo.state === "QUEUED" ? "green" : "blue"}>{stateLabels[photo.state]}</Tag>
+          <Tag color={photo.state === "FAILED" ? "red" : photo.state === "QUEUED" ? "green" : "blue"}>{t(stateLabels[photo.state])}</Tag>
           {photo.error ? <Typography.Paragraph type="danger">{photo.error}</Typography.Paragraph> : null}
           {photo.state === "FAILED" && draft.placeId && online ? <Button size="small" disabled={disabled || !canAdd || draft.running}
-            onClick={() => void queue.retry(draftKey, photo.id)}>Retry</Button> : null}
+            onClick={() => void queue.retry(draftKey, photo.id)}>{t("Retry")}</Button> : null}
         </div>
-        {photo.state !== "QUEUED" ? <Button size="small" icon={<Trash2 size={14} />} aria-label={`Remove ${photo.name}`}
-          disabled={disabled || draft.running} onClick={() => queue.remove(draftKey, photo.id)}>Remove</Button> : null}
+        {photo.state !== "QUEUED" ? <Button size="small" icon={<Trash2 size={14} />} aria-label={t("Remove {value1}", {value1: photo.name})}
+          disabled={disabled || draft.running} onClick={() => queue.remove(draftKey, photo.id)}>{t("Remove")}</Button> : null}
       </div>)}
     </div>
     {pendingPhotos(draft).some(photo => photo.state === "FAILED") && draft.placeId ?
-      <Typography.Paragraph type="secondary">The boulder and any uploaded photos are saved. Retry the remaining photos or add them later.</Typography.Paragraph> : null}
+      <Typography.Paragraph type="secondary">{t("The boulder and any uploaded photos are saved. Retry the remaining photos or add them later.")}</Typography.Paragraph> : null}
   </section>;
 }

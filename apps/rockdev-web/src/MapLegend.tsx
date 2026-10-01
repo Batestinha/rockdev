@@ -74,7 +74,7 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
       </section>:null}
 
       {controls?<details className="legend-control-group" open><summary>{t("Imagery & geology")}</summary>{controls.rasters}</details>:
-        rasters.map(layer=><section key={layer.id} aria-label={`${layer.title} key`}><Typography.Text strong>{layer.title}</Typography.Text>
+        rasters.map(layer=><section key={layer.id} aria-label={t("{value1} key", {value1: layer.title})}><Typography.Text strong>{layer.title}</Typography.Text>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
           <p>{t(layer.kind==="GEOLOGY"?"Colours and symbols vary by sheet. Scale 1:50 000.":"Aerial imagery.")}</p>
         </section>)}
@@ -144,7 +144,7 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         <div className="map-tool-toggle"><Typography.Text strong>{t("LiDAR scan coverage")}</Typography.Text>{controls?<Switch size="small" aria-label={t("Show scan coverage")} checked={scanCoverage} onChange={controls.onCoverageVisible}/>:null}</div>
         {scanCoverage?<>
           {controls?<div className="legend-coverage-controls"><Segmented aria-label={t("Coverage source")} value={controls.coverageMode} onChange={controls.onCoverageMode}
-            options={[{value:"LIDAR",label:"LiDAR"}]}/>
+            options={[{value:"LIDAR",label:t("LiDAR")}]}/>
             <label>{t("Opacity")} <Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t("Scan coverage opacity")} onChange={value=>controls.onCoverageOpacity(value/100)}/></label>
           </div>:null}
           <div className="legend-scan-stages">{(["READY","PUBLISHING","WAITING_PUBLICATION","SCANNING","DOWNLOADING","QUEUED","PARTIAL","AWAITING_DATA"] as const).map(stage=><span className="legend-row" key={stage}>

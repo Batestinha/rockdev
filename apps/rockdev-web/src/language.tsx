@@ -1,9 +1,11 @@
+import {portugueseInterface} from "./language-pt-interface.js";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  ...portugueseInterface,
   "Discover · Develop · Publish": "Descobrir · Desenvolver · Publicar",
   "Language": "Idioma",
   "Sign in to Topomare": "Iniciar sessão no Topomare",

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import type {
   CharacteristicFilter,
   CharacteristicMutationValue,
@@ -73,6 +74,7 @@ function routeFields(route:RockdevApproachRouteRecord):RouteFields{
 export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;
 }){
+  const {t}=useLanguage();
   const offline=useRockdevOffline();
   const [data,setData]=useState<AccessData>();
   const [loading,setLoading]=useState(false);
@@ -259,93 +261,94 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   };
 
   return <Space direction="vertical" size="middle" className="site-detail-stack">
-    <Card size="small" title="Characteristics" extra={canEditCharacteristics&&!characteristicQueued?<Button size="small" icon={<Pencil size={14}/>} onClick={openTide}>Edit</Button>:null}>
+    <Card size="small" title={t("Characteristics")} extra={canEditCharacteristics&&!characteristicQueued?<Button size="small" icon={<Pencil size={14}/>} onClick={openTide}>{t("Edit")}</Button>:null}>
       <CharacteristicTags values={characteristics}/>
-      <Typography.Paragraph type="secondary">Absence means not recorded. Place characteristics do not automatically apply to descendants.</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t("Absence means not recorded. Place characteristics do not automatically apply to descendants.")}</Typography.Paragraph>
     </Card>
-    {notice?<Alert type="success" showIcon message={notice}/>:null}
-    {error?<Alert type="error" showIcon message="Access changes were not saved" description={error}/>:null}
+    {notice?<Alert type="success" showIcon message={t(notice)}/>:null}
+    {error?<Alert type="error" showIcon message={t("Access changes were not saved")} description={t(error)}/>:null}
     {sharedApproachesEnabled&&supportsAccess?<SharedApproachPanel key={place.placeId} place={place} online={online} canEdit={canEdit} onChanged={onChanged}/>:null}
-    {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message="Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline."/>:null}
+    {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message={t("Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline.")}/>:null}
     {!sharedApproachesEnabled&&online&&supportsAccess?<>
       <Space wrap>
-        <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading}>Refresh access</Button>
-        {canEdit&&(place.kind==="AREA"||place.kind==="SECTOR")?<Button icon={<ParkingCircle size={15}/>} onClick={()=>openParking()}>Add parking</Button>:null}
-        {canEdit&&place.kind==="SECTOR"?<Button icon={<MapPinPlus size={15}/>} onClick={()=>openPoint()}>Add sector access point</Button>:null}
-        {canEdit&&data?.parkings.length&&destinations.length?<Button type="primary" ghost icon={<Navigation size={15}/>} onClick={()=>openRoute()}>Add approach</Button>:null}
+        <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading}>{t("Refresh access")}</Button>
+        {canEdit&&(place.kind==="AREA"||place.kind==="SECTOR")?<Button icon={<ParkingCircle size={15}/>} onClick={()=>openParking()}>{t("Add parking")}</Button>:null}
+        {canEdit&&place.kind==="SECTOR"?<Button icon={<MapPinPlus size={15}/>} onClick={()=>openPoint()}>{t("Add sector access point")}</Button>:null}
+        {canEdit&&data?.parkings.length&&destinations.length?<Button type="primary" ghost icon={<Navigation size={15}/>} onClick={()=>openRoute()}>{t("Add approach")}</Button>:null}
       </Space>
       {loading?<Spin/>:null}
-      <Typography.Title level={5}>Parking</Typography.Title>
+      <Typography.Title level={5}>{t("Parking")}</Typography.Title>
       {data?.parkings.length?data.parkings.map(parking=><Card size="small" key={parking.parkingId} title={parking.name}
-        extra={canEdit&&parking.placeIds.includes(place.placeId)?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openParking(parking)}>Edit</Button>
-          <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("parkings",parking.parkingId,parking.aggregateRevision,"parking")}>Retire</Button></Space>:null}>
+        extra={canEdit&&parking.placeIds.includes(place.placeId)?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openParking(parking)}>{t("Edit")}</Button>
+          <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("parkings",parking.parkingId,parking.aggregateRevision,"parking")}>{t("Retire")}</Button></Space>:null}>
         <Space wrap><Tag>{parking.location.coordinates[1].toFixed(6)}, {parking.location.coordinates[0].toFixed(6)}</Tag>
-          {parking.capacity?<Tag>{parking.capacity} spaces</Tag>:null}{parking.placeIds.length>1?<Tag>Shared by {parking.placeIds.length} places</Tag>:null}</Space>
+          {parking.capacity?<Tag>{t("{value1} spaces", {value1: parking.capacity})}</Tag>:null}{parking.placeIds.length>1?<Tag>{t("Shared by {value1} places", {value1: parking.placeIds.length})}</Tag>:null}</Space>
         {parking.notes?<Typography.Paragraph>{parking.notes}</Typography.Paragraph>:null}
-      </Card>):<Typography.Text type="secondary">No applicable parking recorded.</Typography.Text>}
-      {place.kind==="SECTOR"?<><Typography.Title level={5}>Sector access points</Typography.Title>
+      </Card>):<Typography.Text type="secondary">{t("No applicable parking recorded.")}</Typography.Text>}
+      {place.kind==="SECTOR"?<><Typography.Title level={5}>{t("Sector access points")}</Typography.Title>
         {data?.accessPoints.length?data.accessPoints.map(point=><Card size="small" key={point.accessPointId} title={point.name}
-          extra={canEdit?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openPoint(point)}>Edit</Button>
-            <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("sector-points",point.accessPointId,point.aggregateRevision,"access point")}>Retire</Button></Space>:null}>
+          extra={canEdit?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openPoint(point)}>{t("Edit")}</Button>
+            <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("sector-points",point.accessPointId,point.aggregateRevision,"access point")}>{t("Retire")}</Button></Space>:null}>
           <Tag>{point.location.coordinates[1].toFixed(6)}, {point.location.coordinates[0].toFixed(6)}</Tag>
           {point.notes?<Typography.Paragraph>{point.notes}</Typography.Paragraph>:null}
-        </Card>):<Typography.Text type="secondary">No sector access points recorded.</Typography.Text>}</>:null}
-      {(place.kind==="SECTOR"||place.kind==="BOULDER")?<><Typography.Title level={5}>Saved approaches</Typography.Title>
+        </Card>):<Typography.Text type="secondary">{t("No sector access points recorded.")}</Typography.Text>}</>:null}
+      {(place.kind==="SECTOR"||place.kind==="BOULDER")?<><Typography.Title level={5}>{t("Saved approaches")}</Typography.Title>
         <Space wrap align="start">
-          <Select mode="multiple" aria-label="Filter approaches by distance stars" placeholder="Any distance"
+          <Select mode="multiple" aria-label={t("Filter approaches by distance stars")} placeholder={t("Any distance")}
             style={{minWidth:180}} value={distanceStars} onChange={values=>setDistanceStars(values)} options={distanceStarOptions}/>
-          <Select mode="multiple" aria-label="Filter approaches by steepness stars" placeholder="Any steepness"
+          <Select mode="multiple" aria-label={t("Filter approaches by steepness stars")} placeholder={t("Any steepness")}
             style={{minWidth:180}} value={steepnessStars} onChange={values=>setSteepnessStars(values)} options={steepnessStarOptions}/>
-          <Select mode="multiple" aria-label="Filter approaches by safety stars" placeholder="Any safety"
+          <Select mode="multiple" aria-label={t("Filter approaches by safety stars")} placeholder={t("Any safety")}
             style={{minWidth:180}} value={safetyStars} onChange={values=>setSafetyStars(values)} options={safetyStarOptions}/>
         </Space>
         {data?.routes.length?data.routes.map(route=><Card size="small" key={route.routeId} title={route.name}
-          extra={canEdit?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openRoute(route)}>Edit</Button>
-            <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("routes",route.routeId,route.aggregateRevision,"approach route")}>Retire</Button></Space>:null}>
+          extra={canEdit?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openRoute(route)}>{t("Edit")}</Button>
+            <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("routes",route.routeId,route.aggregateRevision,"approach route")}>{t("Retire")}</Button></Space>:null}>
           <CharacteristicTags values={route.characteristics}/>
-          <Space wrap><Tag>{Math.round(route.distanceMetres)} m</Tag>{route.estimatedMinutes?<Tag>{route.estimatedMinutes} min</Tag>:null}
-            {route.availability==="NEEDS_REPAIR"?<Tag color="warning">Needs geometry review</Tag>:null}</Space>
+          <Space wrap><Tag>{t("{value1} m", {value1: Math.round(route.distanceMetres)})}</Tag>{route.estimatedMinutes?<Tag>{t("{value1} min", {value1: route.estimatedMinutes})}</Tag>:null}
+            {route.availability==="NEEDS_REPAIR"?<Tag color="warning">{t("Needs geometry review")}</Tag>:null}</Space>
           {route.notes?<Typography.Paragraph>{route.notes}</Typography.Paragraph>:null}
-          {route.staleCharacteristics.length?<Alert type="warning" message="Ratings need review after a geometry or endpoint change"/>:null}
-        </Card>):<Typography.Text type="secondary">No saved approach routes.</Typography.Text>}</>:null}
+          {route.staleCharacteristics.length?<Alert type="warning" message={t("Ratings need review after a geometry or endpoint change")}/>:null}
+        </Card>):<Typography.Text type="secondary">{t("No saved approach routes.")}</Typography.Text>}</>:null}
     </>:null}
 
-    <Modal title="Tide characteristic" open={tideOpen} confirmLoading={busy} onOk={()=>void saveTide()} onCancel={()=>setTideOpen(false)} destroyOnHidden>
-      <Form<TideFields> form={tideForm} layout="vertical"><Form.Item name="enabled" label="Recorded value"><Select options={[{value:true,label:"Tide dependent"},{value:false,label:"Not recorded"}]}/></Form.Item>
+    <Modal title={t("Tide characteristic")} open={tideOpen} confirmLoading={busy} onOk={()=>void saveTide()} onCancel={()=>setTideOpen(false)} destroyOnHidden>
+      <Form<TideFields> form={tideForm} layout="vertical"><Form.Item name="enabled" label={t("Recorded value")}><Select options={[{value:true,label:t("Tide dependent")},{value:false,label:t("Not recorded")}]}/></Form.Item>
         <Form.Item noStyle shouldUpdate>{({getFieldValue})=>getFieldValue("enabled")?<>
-          <Form.Item name="heightMetres" label="Maximum usable tide height (metres)" rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1}/></Form.Item>
-          <Form.Item noStyle shouldUpdate>{({getFieldValue:read})=>read("heightMetres")?<Form.Item name="referenceStation" label="Reference station" rules={[{required:true,whitespace:true,max:240}]}><Input suffix="chart datum" placeholder="Cascais"/></Form.Item>:null}</Form.Item>
+          <Form.Item name="heightMetres" label={t("Maximum usable tide height (metres)")} rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1}/></Form.Item>
+          <Form.Item noStyle shouldUpdate>{({getFieldValue:read})=>read("heightMetres")?<Form.Item name="referenceStation" label={t("Reference station")} rules={[{required:true,whitespace:true,max:240}]}><Input suffix={t("chart datum")} placeholder={t("Cascais")}/></Form.Item>:null}</Form.Item>
         </>:null}</Form.Item>
       </Form>
     </Modal>
-    <Modal title={editingParking?"Edit parking":"Add parking"} open={parkingOpen} confirmLoading={busy} onOk={()=>void saveParking()} onCancel={()=>setParkingOpen(false)} destroyOnHidden>
+    <Modal title={editingParking ? t("Edit parking") : t("Add parking")} open={parkingOpen} confirmLoading={busy} onOk={()=>void saveParking()} onCancel={()=>setParkingOpen(false)} destroyOnHidden>
       <PointForm form={parkingForm} capacity/>
     </Modal>
-    <Modal title={editingPoint?"Edit sector access point":"Add sector access point"} open={pointOpen} confirmLoading={busy} onOk={()=>void savePoint()} onCancel={()=>setPointOpen(false)} destroyOnHidden>
+    <Modal title={editingPoint ? t("Edit sector access point") : t("Add sector access point")} open={pointOpen} confirmLoading={busy} onOk={()=>void savePoint()} onCancel={()=>setPointOpen(false)} destroyOnHidden>
       <PointForm form={pointForm}/>
     </Modal>
-    <Modal title={editingRoute?"Edit saved approach":"Add saved approach"} open={routeOpen} width={640} confirmLoading={busy} onOk={()=>void saveRoute()} onCancel={()=>setRouteOpen(false)} destroyOnHidden>
+    <Modal title={editingRoute ? t("Edit saved approach") : t("Add saved approach")} open={routeOpen} width={640} confirmLoading={busy} onOk={()=>void saveRoute()} onCancel={()=>setRouteOpen(false)} destroyOnHidden>
       <Form<RouteFields> form={routeForm} layout="vertical">
-        <Form.Item name="name" label="Route name" rules={[{required:true,whitespace:true,max:240}]}><Input/></Form.Item>
-        <Form.Item name="parkingId" label="Parking" rules={[{required:true}]}><Select options={(data?.parkings??[]).map(item=>({value:item.parkingId,label:item.name}))}/></Form.Item>
-        <Form.Item name="destinationId" label="Destination" rules={[{required:true}]}><Select options={destinations.map(item=>({value:item.id,label:item.label}))}/></Form.Item>
-        <Form.Item name="viaCoordinates" label="Route points between start and destination" extra="Optional: one longitude, latitude pair per line. Start and destination are added exactly from their saved points.">
+        <Form.Item name="name" label={t("Route name")} rules={[{required:true,whitespace:true,max:240}]}><Input/></Form.Item>
+        <Form.Item name="parkingId" label={t("Parking")} rules={[{required:true}]}><Select options={(data?.parkings??[]).map(item=>({value:item.parkingId,label:item.name}))}/></Form.Item>
+        <Form.Item name="destinationId" label={t("Destination")} rules={[{required:true}]}><Select options={destinations.map(item=>({value:item.id,label:item.label}))}/></Form.Item>
+        <Form.Item name="viaCoordinates" label={t("Route points between start and destination")} extra="Optional: one longitude, latitude pair per line. Start and destination are added exactly from their saved points.">
           <Input.TextArea rows={4} placeholder={"-9.42010, 38.69520\n-9.41960, 38.69580"}/></Form.Item>
-        <Form.Item name="estimatedMinutes" label="Estimated walking time (minutes)" rules={[{type:"number",min:1,max:1440}]}><InputNumber min={1} max={1440}/></Form.Item>
-        <Form.Item name="steepness" label="Approach steepness"><Select allowClear options={steepnessStarOptions} placeholder="Not recorded"/></Form.Item>
-        <Form.Item name="safety" label="Approach safety"><Select allowClear options={safetyStarOptions} placeholder="Not recorded"/></Form.Item>
-        <Form.Item name="notes" label="Approach notes" rules={[{max:10000}]}><Input.TextArea rows={3}/></Form.Item>
+        <Form.Item name="estimatedMinutes" label={t("Estimated walking time (minutes)")} rules={[{type:"number",min:1,max:1440}]}><InputNumber min={1} max={1440}/></Form.Item>
+        <Form.Item name="steepness" label={t("Approach steepness")}><Select allowClear options={steepnessStarOptions} placeholder={t("Not recorded")}/></Form.Item>
+        <Form.Item name="safety" label={t("Approach safety")}><Select allowClear options={safetyStarOptions} placeholder={t("Not recorded")}/></Form.Item>
+        <Form.Item name="notes" label={t("Approach notes")} rules={[{max:10000}]}><Input.TextArea rows={3}/></Form.Item>
       </Form>
     </Modal>
   </Space>;
 }
 
 function PointForm({form,capacity=false}:{form:FormInstance<PointFields>;capacity?:boolean}){
+  const {t}=useLanguage();
   return <Form<PointFields> form={form} layout="vertical">
-    <Form.Item name="name" label="Name" rules={[{required:true,whitespace:true,max:240}]}><Input autoFocus/></Form.Item>
-    <Space align="start"><Form.Item name="longitude" label="Longitude" rules={[{required:true,type:"number",min:-180,max:180}]}><InputNumber min={-180} max={180} precision={7}/></Form.Item>
-      <Form.Item name="latitude" label="Latitude" rules={[{required:true,type:"number",min:-90,max:90}]}><InputNumber min={-90} max={90} precision={7}/></Form.Item></Space>
-    {capacity?<Form.Item name="capacity" label="Approximate capacity" rules={[{type:"number",min:1}]}><InputNumber min={1}/></Form.Item>:null}
-    <Form.Item name="notes" label="Notes" rules={[{max:10000}]}><Input.TextArea rows={3}/></Form.Item>
+    <Form.Item name="name" label={t("Name")} rules={[{required:true,whitespace:true,max:240}]}><Input autoFocus/></Form.Item>
+    <Space align="start"><Form.Item name="longitude" label={t("Longitude")} rules={[{required:true,type:"number",min:-180,max:180}]}><InputNumber min={-180} max={180} precision={7}/></Form.Item>
+      <Form.Item name="latitude" label={t("Latitude")} rules={[{required:true,type:"number",min:-90,max:90}]}><InputNumber min={-90} max={90} precision={7}/></Form.Item></Space>
+    {capacity?<Form.Item name="capacity" label={t("Approximate capacity")} rules={[{type:"number",min:1}]}><InputNumber min={1}/></Form.Item>:null}
+    <Form.Item name="notes" label={t("Notes")} rules={[{max:10000}]}><Input.TextArea rows={3}/></Form.Item>
   </Form>;
 }

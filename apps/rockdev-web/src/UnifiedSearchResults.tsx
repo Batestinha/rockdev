@@ -28,7 +28,7 @@ export function UnifiedSearchResults({q,kind,stage,archive,filters,online,offlin
     <Typography.Text strong>{t("Matching records")}</Typography.Text>
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing matching downloaded places. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={error} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    {error?<Alert type="error" message={t(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
     <List loading={loading} dataSource={results??[]} size="small" locale={{emptyText:t("No matching records")}}
       renderItem={node=><List.Item><Space direction="vertical" size={0}>
         <Button type="link" onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>

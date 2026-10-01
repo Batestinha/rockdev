@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {Button,Input,InputNumber,Select,Space} from 'antd';
 import type {ScanningCondition,RockdevGeoJsonArea} from '@topomare/rockdev-contracts';
 const names={BOUNDARY:'Named boundary dataset',AREA:'Drawn or imported area',ADMIN_AREA:'Imported administrative area',GEOLOGY:'Geological units',
@@ -18,27 +19,28 @@ export function ScanningConditionEditor({value,onChange,boundaries,regions,drawn
   {value:ScanningCondition;onChange:(v:ScanningCondition)=>void;boundaries:{id:string;dataset:string;status:string}[];
     regions:{id:string;name:string}[];drawnArea:RockdevGeoJsonArea|undefined;point:[number,number]|undefined;
     onDraw:()=>void;onPoint:()=>void;allowBoundary?:boolean}){
+  const {t}=useLanguage();
   return <Space direction="vertical" className="priority-condition" style={{width:'100%'}}>
-    <Select aria-label="Condition type" value={value.kind} options={Object.entries(names).filter(([key])=>allowBoundary||key!=='BOUNDARY').map(([key,label])=>({value:key,label}))}
+    <Select aria-label={t("Condition type")} value={value.kind} options={Object.entries(names).filter(([key])=>allowBoundary||key!=='BOUNDARY').map(([key,label])=>({value:key,label:t(label)}))}
       onChange={kind=>onChange(newScanningCondition(kind))}/>
-    {value.kind==='BOUNDARY'?<Select aria-label="Boundary dataset" value={value.snapshotId} options={boundaries.map(b=>({value:b.id,label:`${b.dataset} · ${b.status.toLowerCase()}`}))}
+    {value.kind==='BOUNDARY'?<Select aria-label={t("Boundary dataset")} value={value.snapshotId} options={boundaries.map(b=>({value:b.id,label:`${b.dataset} · ${b.status.toLowerCase()}`}))}
       onChange={id=>onChange({...value,snapshotId:id,name:boundaries.find(b=>b.id===id)?.dataset??'Boundary'})}/>:null}
-    {value.kind==='ADMIN_AREA'?<Select aria-label="Imported area" value={value.snapshotId} options={regions.map(r=>({value:r.id,label:r.name}))}
+    {value.kind==='ADMIN_AREA'?<Select aria-label={t("Imported area")} value={value.snapshotId} options={regions.map(r=>({value:r.id,label:r.name}))}
       onChange={id=>onChange({...value,snapshotId:id,featureId:id,name:regions.find(r=>r.id===id)?.name??'Imported area'})}/>:null}
-    {value.kind==='AREA'?<><Input aria-label="Area name" value={value.name} onChange={e=>onChange({...value,name:e.target.value})}/>
-      <Space><Button onClick={onDraw}>Draw area</Button><Button disabled={!drawnArea} onClick={()=>drawnArea&&onChange({...value,geometry:drawnArea})}>Use drawn area</Button></Space>
-      <small>{value.geometry.coordinates.length?'Area selected':'Draw or import an area before previewing.'}</small></>:null}
-    {value.kind==='GEOLOGY'?<><Select aria-label="Geological field" value={value.field} options={[{value:'LITHOLOGY',label:'Lithology'},{value:'UNIT',label:'Unit name'}]} onChange={field=>onChange({...value,field})}/>
-      <Input aria-label="Geological value" value={value.value} onChange={e=>onChange({...value,value:e.target.value})}/>
-      <label>Minimum coverage (%) <InputNumber min={0.001} max={100} value={value.minimumPercent} onChange={n=>onChange({...value,minimumPercent:n??50})}/></label></>:null}
-    {value.kind==='DISTANCE'?<><Select aria-label="Distance reference" value={value.reference} options={[{value:'BOULDERS',label:'Recorded boulders'},{value:'POINT',label:'Chosen point'}]} onChange={reference=>onChange({...value,reference})}/>
-      <label>Within metres <InputNumber min={0} max={100000} value={value.metres} onChange={n=>onChange({...value,metres:n??0})}/></label>
-      {value.reference==='POINT'?<><Space><Button onClick={onPoint}>Pick point</Button><Button disabled={!point} onClick={()=>point&&onChange({...value,point})}>Use picked point</Button></Space>
-        <small>{value.point?.map(v=>v.toFixed(5)).join(', ')??'Choose a point.'}</small></>:null}</>:null}
-    {value.kind==='DATA_READY'?<Select aria-label="Registered source condition" value={String(value.value)} options={[{value:'true',label:'Registered'},{value:'false',label:'Not yet registered'}]} onChange={v=>onChange({...value,value:v==='true'})}/>:null}
-    {value.kind==='COVERAGE'?<Select aria-label="Coverage condition" value={value.value} options={[{value:'MISSING',label:'Missing usable coverage'},{value:'OUTDATED',label:'Updated scans pending'},{value:'READY',label:'Scans and publication ready'}]} onChange={v=>onChange({...value,value:v})}/>:null}
-    {value.kind==='TERRAIN'?<><Select aria-label="Terrain measurement" value={value.metric} options={[{value:'SLOPE',label:'Mean slope (degrees)'},{value:'ROUGHNESS',label:'Roughness (metres)'}]} onChange={metric=>onChange({...value,metric})}/>
-      <Space><label>Minimum <InputNumber min={0} max={10000} value={value.minimum} onChange={n=>onChange({...value,minimum:n??0})}/></label>
-        <label>Maximum <InputNumber min={0} max={10000} value={value.maximum} onChange={n=>onChange({...value,maximum:n??0})}/></label></Space></>:null}
+    {value.kind==='AREA'?<><Input aria-label={t("Area name")} value={value.name} onChange={e=>onChange({...value,name:e.target.value})}/>
+      <Space><Button onClick={onDraw}>{t("Draw area")}</Button><Button disabled={!drawnArea} onClick={()=>drawnArea&&onChange({...value,geometry:drawnArea})}>{t("Use drawn area")}</Button></Space>
+      <small>{value.geometry.coordinates.length ? t("Area selected") : t("Draw or import an area before previewing.")}</small></>:null}
+    {value.kind==='GEOLOGY'?<><Select aria-label={t("Geological field")} value={value.field} options={[{value:'LITHOLOGY',label:t("Lithology")},{value:'UNIT',label:t("Unit name")}]} onChange={field=>onChange({...value,field})}/>
+      <Input aria-label={t("Geological value")} value={value.value} onChange={e=>onChange({...value,value:e.target.value})}/>
+      <label>{t("Minimum coverage (%) ")}<InputNumber min={0.001} max={100} value={value.minimumPercent} onChange={n=>onChange({...value,minimumPercent:n??50})}/></label></>:null}
+    {value.kind==='DISTANCE'?<><Select aria-label={t("Distance reference")} value={value.reference} options={[{value:'BOULDERS',label:t("Recorded boulders")},{value:'POINT',label:t("Chosen point")}]} onChange={reference=>onChange({...value,reference})}/>
+      <label>{t("Within metres ")}<InputNumber min={0} max={100000} value={value.metres} onChange={n=>onChange({...value,metres:n??0})}/></label>
+      {value.reference==='POINT'?<><Space><Button onClick={onPoint}>{t("Pick point")}</Button><Button disabled={!point} onClick={()=>point&&onChange({...value,point})}>{t("Use picked point")}</Button></Space>
+        <small>{value.point?.map(v=>v.toFixed(5)).join(', ')??t('Choose a point.')}</small></>:null}</>:null}
+    {value.kind==='DATA_READY'?<Select aria-label={t("Registered source condition")} value={String(value.value)} options={[{value:'true',label:t("Registered")},{value:'false',label:t("Not yet registered")}]} onChange={v=>onChange({...value,value:v==='true'})}/>:null}
+    {value.kind==='COVERAGE'?<Select aria-label={t("Coverage condition")} value={value.value} options={[{value:'MISSING',label:t("Missing usable coverage")},{value:'OUTDATED',label:t("Updated scans pending")},{value:'READY',label:t("Scans and publication ready")}]} onChange={v=>onChange({...value,value:v})}/>:null}
+    {value.kind==='TERRAIN'?<><Select aria-label={t("Terrain measurement")} value={value.metric} options={[{value:'SLOPE',label:t("Mean slope (degrees)")},{value:'ROUGHNESS',label:t("Roughness (metres)")}]} onChange={metric=>onChange({...value,metric})}/>
+      <Space><label>{t("Minimum ")}<InputNumber min={0} max={10000} value={value.minimum} onChange={n=>onChange({...value,minimum:n??0})}/></label>
+        <label>{t("Maximum ")}<InputNumber min={0} max={10000} value={value.maximum} onChange={n=>onChange({...value,maximum:n??0})}/></label></Space></>:null}
   </Space>;
 }

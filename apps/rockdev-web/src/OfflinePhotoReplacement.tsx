@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {ZodError} from "zod";
 import {useState} from "react";
 import {Alert,Button,Popconfirm,Space,Typography} from "antd";
@@ -8,6 +9,7 @@ import {photoDeclaration} from "./media-api.js";
 type Replacement=Extract<RockdevOfflineOperationV9,{kind:"PHOTO_REPLACEMENT"}>;
 
 export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:string;boulderId:string}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline(),[selecting,setSelecting]=useState(false),[file,setFile]=useState<File>();
   const [saving,setSaving]=useState(false),[error,setError]=useState<string>();
   const workspace=offline.snapshot?.workspace;
@@ -39,18 +41,19 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
     finally{setSaving(false);}
   };
   return <Space direction="vertical" className="site-detail-stack">
-    {!selecting?<Button onClick={()=>setSelecting(true)}>Replace saved photo on device</Button>:<>
-      <Typography.Text>The original photo and problem details remain available. Redraw each carried problem before confirming the replacement.</Typography.Text>
-      <label>Replacement photo <input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
+    {!selecting?<Button onClick={()=>setSelecting(true)}>{t("Replace saved photo on device")}</Button>:<>
+      <Typography.Text>{t("The original photo and problem details remain available. Redraw each carried problem before confirming the replacement.")}</Typography.Text>
+      <label>{t("Replacement photo ")}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
         onChange={event=>setFile(event.currentTarget.files?.[0])}/></label>
-      <Space><Button loading={saving} disabled={!file} onClick={()=>void save()}>Save replacement on device</Button>
-        <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>Cancel</Button></Space>
+      <Space><Button loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
+        <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>{t("Cancel")}</Button></Space>
     </>}
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert type="warning" message={t(error)}/>:null}
   </Space>;
 }
 
 export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operation:Replacement;batchId:string}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline(),[saving,setSaving]=useState(false),[error,setError]=useState<string>();
   const entries=offline.queue.filter(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&entry.batch.accountId===offline.actorId);
   const confirmation=entries.flatMap(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)?entry.batch.operations.filter(item=>
@@ -66,20 +69,16 @@ export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operati
       replacement:{batchId,operationId:operation.operationId,localReplacementId:operation.localReplacementId}}]);
   }catch(caught){setError(caught instanceof ZodError?caught.issues[0]?.message:caught instanceof Error?caught.message:"Confirmation could not be retained");}finally{setSaving(false);}};
   return <Space direction="vertical" className="site-detail-stack">
-    <Typography.Text>{drawn.size} of {operation.sourceProblems.length} carried problems drawn on device</Typography.Text>
+    <Typography.Text>{t("{value1} of {value2} carried problems drawn on device", {value1: drawn.size, value2: operation.sourceProblems.length})}</Typography.Text>
     {confirmation?<Alert type={confirmation.receipt?.status==="APPLIED"?"success":
         ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"")?"warning":"info"}
-      message={confirmation.receipt?.status==="APPLIED"?"Replacement confirmed in Rockdev":
-        ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"")?"Replacement needs review":"Confirmation saved on device"}
-      description={["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"")?
-        "Review the original photo's replacement when connected. The device photo and drawings remain available here.":
-        "Rockdev verifies the native drawing and current grants before publishing. Original photo and problem versions are retained."}/>:
-      <Popconfirm title="Confirm this replacement when connected?" okText="Save confirmation" cancelText="Keep draft"
-        description="Rockdev will verify every carried drawing before replacing the active photo. Original versions remain in history."
+      message={confirmation.receipt?.status==="APPLIED" ? t("Replacement confirmed in Rockdev") : ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Replacement needs review") : t("Confirmation saved on device")}
+      description={["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Review the original photo's replacement when connected. The device photo and drawings remain available here.") : t("Rockdev verifies the native drawing and current grants before publishing. Original photo and problem versions are retained.")}/>:
+      <Popconfirm title={t("Confirm this replacement when connected?")} okText={t("Save confirmation")} cancelText={t("Keep draft")}
+        description={t("Rockdev will verify every carried drawing before replacing the active photo. Original versions remain in history.")}
         onConfirm={()=>void confirm()}>
-        <Button loading={saving} disabled={!complete||!offline.canCapture("rockdev.photo.add")||!offline.canCapture("rockdev.topo.draw")}>
-          Confirm replacement when connected</Button>
+        <Button loading={saving} disabled={!complete||!offline.canCapture("rockdev.photo.add")||!offline.canCapture("rockdev.topo.draw")}>{t("Confirm replacement when connected")}</Button>
       </Popconfirm>}
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert type="warning" message={t(error)}/>:null}
   </Space>;
 }

@@ -101,15 +101,15 @@ export function RockdevOfflinePanel({
             ) : null}
           </>
         )}
-        {offline.status ? <Typography.Text type="secondary">{offline.status}</Typography.Text> : null}
-        {error ? <Alert type="error" showIcon message={error} /> : null}
+        {offline.status ? <Typography.Text type="secondary">{t(offline.status)}</Typography.Text> : null}
+        {error ? <Alert type="error" showIcon message={t(error)} /> : null}
       </Space>
       <Modal title={t(modal === "SETUP" ? "Enable RockDev offline access" : "Unlock offline workspace")}
         open={modal !== undefined} confirmLoading={busy} onOk={() => void submit()}
         onCancel={() => { setModal(undefined); setError(undefined); form.resetFields(); }}
         okText={t(modal === "SETUP" ? "Encrypt workspace" : "Unlock")} destroyOnHidden>
         <Alert type="info" showIcon message={t("The PIN encrypts field records and protected media stored on this device.")} />
-        {error ? <Alert className="rockdev-alert" type="error" showIcon message={error} /> : null}
+        {error ? <Alert className="rockdev-alert" type="error" showIcon message={t(error)} /> : null}
         <Form form={form} layout="vertical" className="line-form">
           <Form.Item name="pin" label={t("6–12 digit PIN")} rules={[{ required: true, pattern: /^[0-9]{6,12}$/u }]}>
             <Input.Password inputMode="numeric" autoComplete="new-password" />

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {
   RockdevContainerGeometryPreviewRequestSchema, RockdevPlaceGeometryUpdateRequestSchema, RockdevRegionCreateV2RequestSchema,
   type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevCurrentMapCatalog,
@@ -19,6 +20,7 @@ type Prepared = {mode:"REGION";body:RockdevRegionCreateV2Request} |
   {mode:"EDIT";placeId:string;body:RockdevPlaceGeometryUpdateRequest;transport:"DIRECT"|"MERGIN_COMMAND"};
 
 function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
+  const {t}=useLanguage();
   const [page,setPage]=useState(0),[names,setNames]=useState(new Map<string,{name:string;kind:string;changed:boolean}>());
   const [error,setError]=useState<string>();
   const members=preview.childRevisionBindings.slice(page*10,page*10+10);
@@ -32,15 +34,15 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
     return()=>controller.abort();
   },[page,preview]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    {error?<Alert type="warning" message="Could not refresh member names" description={error}/>:null}
-    {[...names.values()].some(row=>row.changed)?<Alert type="warning" message="A member changed after this preview. Generate a new preview before confirming."/>:null}
+    {error?<Alert type="warning" message={t("Could not refresh member names")} description={t(error)}/>:null}
+    {[...names.values()].some(row=>row.changed)?<Alert type="warning" message={t("A member changed after this preview. Generate a new preview before confirming.")}/>:null}
     <List size="small" dataSource={members} renderItem={binding=><List.Item>
       <Space direction="vertical" size={0}><Typography.Text>{names.get(binding.placeId)?.name??binding.placeId}</Typography.Text>
-        <Space><Tag>{preview.directSiblingSubtreeIds.includes(binding.placeId)?"Move this subtree":"Included Boulder"}</Tag>
-          {names.get(binding.placeId)?.changed?<Tag color="orange">Changed</Tag>:null}</Space></Space>
+        <Space><Tag>{preview.directSiblingSubtreeIds.includes(binding.placeId) ? t("Move this subtree") : t("Included Boulder")}</Tag>
+          {names.get(binding.placeId)?.changed?<Tag color="orange">{t("Changed")}</Tag>:null}</Space></Space>
     </List.Item>}/>
-    <Space><Button disabled={page===0} onClick={()=>setPage(value=>value-1)}>Previous members</Button>
-      <Button disabled={(page+1)*10>=preview.childRevisionBindings.length} onClick={()=>setPage(value=>value+1)}>Next members</Button></Space>
+    <Space><Button disabled={page===0} onClick={()=>setPage(value=>value-1)}>{t("Previous members")}</Button>
+      <Button disabled={(page+1)*10>=preview.childRevisionBindings.length} onClick={()=>setPage(value=>value+1)}>{t("Next members")}</Button></Space>
   </Space>;
 }
 
@@ -49,6 +51,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   onClose:()=>void;
   onDone:(result?:{notice:string;place?:RockdevPlaceV4})=>void;
 }) {
+  const {t}=useLanguage();
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");
   const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">("KNOWN_BOULDERS");
@@ -152,25 +155,25 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   useEffect(()=>{onMapChange(open?{coordinatePicking:drawing&&tool!=="PAN"&&!busy,onCoordinatePick:pick,geometryDraft:draft,geometryFrame:frame}:undefined);
     return()=>onMapChange(undefined);},[open,drawing,tool,busy,pick,draft,frame,onMapChange]);
 
-  return <WorkspacePanel title={intent.mode==="EDIT"?`Edit ${name} boundary`:`Create ${kind} with a boundary`} open={open} onClose={()=>{if(!busy)onClose();}}>
+  return <WorkspacePanel title={intent.mode==="EDIT" ? t("Edit {value1} boundary", {value1: name}) : t("Create {value1} with a boundary", {value1: kind})} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
-      {error?<Alert type="error" message={error}/>:null}
+      {error?<Alert type="error" message={t(error)}/>:null}
       {latestPlace&&!prepared?<Button onClick={()=>{
         setEditBase(latestPlace);setVertices(latestPlace.footprint.coordinates[0]!.slice(0,-1));setLabelPoint(latestPlace.labelPoint.coordinates);
         setName(latestPlace.name);setSelectedVertex(undefined);setLatestPlace(undefined);setError(undefined);setFrameKey(value=>value+1);
-      }}>Load current boundary and replace this draft</Button>:null}
-      {intent.mode==="CREATE"?<Typography.Text>Parent: {intent.parent.name} · {intent.parent.kind}</Typography.Text>:null}
-      {intent.mode!=="EDIT"?<Input aria-label="New place name" placeholder={`${kind} name`} maxLength={240} value={name} disabled={!!prepared||busy} onChange={event=>setName(event.target.value)}/>:null}
-      {intent.mode==="CREATE"?<Segmented options={[{value:"KNOWN_BOULDERS",label:"From known Boulders"},{value:"PROVISIONAL",label:"Draw provisional boundary"}]}
+      }}>{t("Load current boundary and replace this draft")}</Button>:null}
+      {intent.mode==="CREATE"?<Typography.Text>{t("Parent: {value1} · {value2}", {value1: intent.parent.name, value2: intent.parent.kind})}</Typography.Text>:null}
+      {intent.mode!=="EDIT"?<Input aria-label={t("New place name")} placeholder={t("{value1} name", {value1: kind})} maxLength={240} value={name} disabled={!!prepared||busy} onChange={event=>setName(event.target.value)}/>:null}
+      {intent.mode==="CREATE"?<Segmented options={[{value:"KNOWN_BOULDERS",label:t("From known Boulders")},{value:"PROVISIONAL",label:t("Draw provisional boundary")}]}
         value={basis} disabled={!!prepared||busy} onChange={value=>setBasis(value as typeof basis)}/>:null}
       {!prepared&&intent.mode==="CREATE"&&basis==="KNOWN_BOULDERS"?<>
-        <Alert type="info" message="Review the complete group before creating the place" description="The preview includes nearby connected Boulders and may move their sibling subtrees into the new place."/>
-        <Select mode="multiple" aria-label="Selected Boulders" placeholder="Choose Boulders below" maxTagCount={6} style={{width:"100%"}}
+        <Alert type="info" message={t("Review the complete group before creating the place")} description={t("The preview includes nearby connected Boulders and may move their sibling subtrees into the new place.")}/>
+        <Select mode="multiple" aria-label={t("Selected Boulders")} placeholder={t("Choose Boulders below")} maxTagCount={6} style={{width:"100%"}}
           value={seeds.map(seed=>seed.placeId)} options={seeds.map(seed=>({value:seed.placeId,label:seed.name}))} onChange={ids=>setSeeds(rows=>rows.filter(row=>ids.includes(row.placeId)))}/>
-        <Input allowClear aria-label="Search Boulders for boundary" placeholder="Search Boulders within this parent" maxLength={240} value={query} onChange={event=>setQuery(event.target.value)}/>
+        <Input allowClear aria-label={t("Search Boulders for boundary")} placeholder={t("Search Boulders within this parent")} maxLength={240} value={query} onChange={event=>setQuery(event.target.value)}/>
         <div style={{maxHeight:300,overflowY:"auto",width:"100%"}}><PlaceSearchResults q={query} kind="BOULDER" lifecycle={undefined}
           ancestorPlaceId={intent.parent.placeId} includeArchived={false} online={online} offlinePlaces={undefined} refreshVersion={0} limit={25}
-          description="Select located Boulders to seed the group. The preview shows its full extent and hierarchy changes."
+          description={t("Select located Boulders to seed the group. The preview shows its full extent and hierarchy changes.")}
           onSelectPlace={(_,entry)=>{
             if(!entry.location){setError("Only located Boulders can define a boundary");return;}
             if(seeds.some(seed=>seed.placeId===entry.placeId))return;
@@ -179,39 +182,39 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
           }}/></div>
       </>:null}
       {drawing?<>
-        <Typography.Text>Click to add vertices, choose a vertex to move, or place the purple label point. The label must lie inside the boundary.</Typography.Text>
-        <Space wrap><Segmented value={tool} disabled={busy} options={[{value:"ADD",label:"Add vertices"},{value:"MOVE",label:"Move vertex"},{value:"LABEL",label:"Set label point"},{value:"PAN",label:"Pan map"}]} onChange={value=>setTool(value as typeof tool)}/>
-          <Button disabled={!vertices.length||busy} onClick={()=>{setVertices(rows=>rows.slice(0,-1));setSelectedVertex(undefined);}}>Remove last vertex</Button>
-          <Button disabled={!vertices.length||busy} onClick={()=>{setVertices([]);setSelectedVertex(undefined);}}>Clear boundary</Button></Space>
-        <Space wrap><Select aria-label="Boundary vertex" placeholder="Select a vertex" value={selectedVertex} style={{minWidth:180}} disabled={busy}
-          options={vertices.map((point,index)=>({value:index,label:`Vertex ${index+1}: ${point[1].toFixed(6)}, ${point[0].toFixed(6)}`}))}
+        <Typography.Text>{t("Click to add vertices, choose a vertex to move, or place the purple label point. The label must lie inside the boundary.")}</Typography.Text>
+        <Space wrap><Segmented value={tool} disabled={busy} options={[{value:"ADD",label:t("Add vertices")},{value:"MOVE",label:t("Move vertex")},{value:"LABEL",label:t("Set label point")},{value:"PAN",label:t("Pan map")}]} onChange={value=>setTool(value as typeof tool)}/>
+          <Button disabled={!vertices.length||busy} onClick={()=>{setVertices(rows=>rows.slice(0,-1));setSelectedVertex(undefined);}}>{t("Remove last vertex")}</Button>
+          <Button disabled={!vertices.length||busy} onClick={()=>{setVertices([]);setSelectedVertex(undefined);}}>{t("Clear boundary")}</Button></Space>
+        <Space wrap><Select aria-label={t("Boundary vertex")} placeholder={t("Select a vertex")} value={selectedVertex} style={{minWidth:180}} disabled={busy}
+          options={vertices.map((point,index)=>({value:index,label:t("Vertex {value1}: {value2}, {value3}", {value1: index+1, value2: point[1].toFixed(6), value3: point[0].toFixed(6)})}))}
           onChange={index=>{setSelectedVertex(index);setTool("MOVE");}}/>
-          <Button disabled={selectedVertex===undefined||busy} onClick={()=>{setVertices(rows=>rows.filter((_,index)=>index!==selectedVertex));setSelectedVertex(undefined);}}>Remove selected vertex</Button>
-          <Typography.Text>{vertices.length} vertices</Typography.Text></Space>
-        <Space wrap><label>Label latitude<InputNumber aria-label="Boundary label latitude" min={-90} max={90} value={labelFields.latitude} disabled={busy}
+          <Button disabled={selectedVertex===undefined||busy} onClick={()=>{setVertices(rows=>rows.filter((_,index)=>index!==selectedVertex));setSelectedVertex(undefined);}}>{t("Remove selected vertex")}</Button>
+          <Typography.Text>{t("{value1} vertices", {value1: vertices.length})}</Typography.Text></Space>
+        <Space wrap><label>{t("Label latitude")}<InputNumber aria-label={t("Boundary label latitude")} min={-90} max={90} value={labelFields.latitude} disabled={busy}
           onChange={value=>setLabelFields(fields=>({...fields,latitude:value}))}/></label>
-          <label>Label longitude<InputNumber aria-label="Boundary label longitude" min={-180} max={180} value={labelFields.longitude} disabled={busy}
+          <label>{t("Label longitude")}<InputNumber aria-label={t("Boundary label longitude")} min={-180} max={180} value={labelFields.longitude} disabled={busy}
             onChange={value=>setLabelFields(fields=>({...fields,longitude:value}))}/></label></Space>
       </>:null}
-      <Button size="small" onClick={()=>setFrameKey(value=>value+1)}>Fit boundary on map</Button>
-      {intent.mode==="EDIT"?<Input.TextArea aria-label="Boundary change reason" placeholder="Why is the boundary changing?" maxLength={2000} value={reason} disabled={!!prepared||busy} onChange={event=>setReason(event.target.value)}/>:null}
+      <Button size="small" onClick={()=>setFrameKey(value=>value+1)}>{t("Fit boundary on map")}</Button>
+      {intent.mode==="EDIT"?<Input.TextArea aria-label={t("Boundary change reason")} placeholder={t("Why is the boundary changing?")} maxLength={2000} value={reason} disabled={!!prepared||busy} onChange={event=>setReason(event.target.value)}/>:null}
       {preview?<>
         <Descriptions size="small" column={1} items={[
-          {key:"members",label:"Included members",children:preview.childRevisionBindings.length},
-          {key:"subtrees",label:"Sibling subtrees to move",children:preview.directSiblingSubtreeIds.length},
-          {key:"expires",label:"Preview valid until",children:new Date(preview.expiresAt).toLocaleString()},
+          {key:"members",label:t("Included members"),children:preview.childRevisionBindings.length},
+          {key:"subtrees",label:t("Sibling subtrees to move"),children:preview.directSiblingSubtreeIds.length},
+          {key:"expires",label:t("Preview valid until"),children:new Date(preview.expiresAt).toLocaleString()},
         ]}/>
-        {preview.childRevisionBindings.length?<Collapse items={[{key:"members",label:"Inspect affected members",children:<PreviewMembers key={preview.previewId} preview={preview}/>}]}/>:null}
-        {expired&&!attempted?<Alert type="warning" message="This preview expired. Edit and generate a new preview."/>:null}
+        {preview.childRevisionBindings.length?<Collapse items={[{key:"members",label:t("Inspect affected members"),children:<PreviewMembers key={preview.previewId} preview={preview}/>}]}/>:null}
+        {expired&&!attempted?<Alert type="warning" message={t("This preview expired. Edit and generate a new preview.")}/>:null}
       </>:null}
-      {prepared?.mode==="EDIT"?<Typography.Text>{prepared.transport==="MERGIN_COMMAND"?"Mergin will publish and reconcile this boundary before it appears in Rockdev.":"Saving updates the curated boundary. It must cover every active located descendant Boulder."}</Typography.Text>:null}
-      {prepared?.mode==="REGION"?<Typography.Text>Confirm the name, boundary and label point to create this Region.</Typography.Text>:null}
-      {attempted&&!canRevise?<Alert type="info" message="Retry keeps the exact reviewed request. Close this panel to retain it in the draft notice."/>:null}
+      {prepared?.mode==="EDIT"?<Typography.Text>{prepared.transport==="MERGIN_COMMAND" ? t("Mergin will publish and reconcile this boundary before it appears in Rockdev.") : t("Saving updates the curated boundary. It must cover every active located descendant Boulder.")}</Typography.Text>:null}
+      {prepared?.mode==="REGION"?<Typography.Text>{t("Confirm the name, boundary and label point to create this Region.")}</Typography.Text>:null}
+      {attempted&&!canRevise?<Alert type="info" message={t("Retry keeps the exact reviewed request. Close this panel to retain it in the draft notice.")}/>:null}
       <Space wrap>
-        {!attempted?<Button disabled={busy} onClick={()=>onDone()}>Discard draft</Button>:null}
-        {!prepared||prepared.mode==="CREATE"&&!preview?<Button type="primary" loading={busy} disabled={!online} onClick={()=>void prepare()}>{prepared?"Retry preview":intent.mode==="CREATE"?"Preview hierarchy change":"Review boundary"}</Button>
-          :<Button type="primary" loading={busy} disabled={!online||expired&&!attempted} onClick={()=>void submit()}>{attempted?"Retry reviewed change":prepared.mode==="CREATE"?"Confirm hierarchy change":prepared.mode==="REGION"?"Create reviewed Region":"Save reviewed boundary"}</Button>}
-        {prepared?<Button disabled={busy||!canRevise} onClick={()=>{setPrepared(undefined);setPreview(undefined);setAttempted(false);setError(undefined);}}>Edit and review again</Button>:null}
+        {!attempted?<Button disabled={busy} onClick={()=>onDone()}>{t("Discard draft")}</Button>:null}
+        {!prepared||prepared.mode==="CREATE"&&!preview?<Button type="primary" loading={busy} disabled={!online} onClick={()=>void prepare()}>{prepared ? t("Retry preview") : intent.mode==="CREATE" ? t("Preview hierarchy change") : t("Review boundary")}</Button>
+          :<Button type="primary" loading={busy} disabled={!online||expired&&!attempted} onClick={()=>void submit()}>{attempted ? t("Retry reviewed change") : prepared.mode==="CREATE" ? t("Confirm hierarchy change") : prepared.mode==="REGION" ? t("Create reviewed Region") : t("Save reviewed boundary")}</Button>}
+        {prepared?<Button disabled={busy||!canRevise} onClick={()=>{setPrepared(undefined);setPreview(undefined);setAttempted(false);setError(undefined);}}>{t("Edit and review again")}</Button>:null}
       </Space>
     </Space>
   </WorkspacePanel>;

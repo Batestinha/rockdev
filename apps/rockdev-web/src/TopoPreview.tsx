@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Alert,Button,Image,Skeleton,Typography} from "antd";
 import {authorizeTopoPreview} from "./media-api.js";
@@ -5,6 +6,7 @@ import {authorizeTopoPreview} from "./media-api.js";
 export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }: {
   photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
 }) {
+  const {t}=useLanguage();
   const [image, setImage] = useState<{photoId:string;url:string}>();
   const url=image?.photoId===photoId?image.url:undefined;
   const [error, setError] = useState<string>();
@@ -39,10 +41,10 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }:
   return <div className="topo-preview">
     {url ? <Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer"
       preview={{ mask: "Open large viewer" }} /> : !error ? <Skeleton.Image active /> : null}
-    {error ? <Alert type="warning" message="Preview unavailable" description={error}
-        action={<Button onClick={() => setRetry(value => value + 1)}>Retry preview</Button>} /> : null}
-    {updating ? <Typography.Text type="secondary">Updating preview…</Typography.Text> : null}
-    {lineMissing ? <Typography.Text type="secondary">No route line is visible yet. Open topo editor to draw it.</Typography.Text> : null}
+    {error ? <Alert type="warning" message={t("Preview unavailable")} description={t(error)}
+        action={<Button onClick={() => setRetry(value => value + 1)}>{t("Retry preview")}</Button>} /> : null}
+    {updating ? <Typography.Text type="secondary">{t("Updating preview…")}</Typography.Text> : null}
+    {lineMissing ? <Typography.Text type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</Typography.Text> : null}
   </div>;
 }
 

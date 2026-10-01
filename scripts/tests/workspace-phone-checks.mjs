@@ -103,6 +103,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const sticky=await evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect(),p=document.querySelector('#workspace-context').getBoundingClientRect();return Math.abs(r.top-p.top)<2;})()");
   assert(sticky,'Scrolled panel lost its resize handle');await record('phone-touch-panel-scroll-and-sticky-handle',true);
   if(fixtureRole==='admin'){
+    const rootOrder=()=>evaluate(`[...document.querySelectorAll('[aria-label="Scanning plan"] > article.priority-rule')]
+      .map(e=>e.getAttribute('aria-label')??e.id)`);
+    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections do not start first by default');
+    await tap('[aria-label="Move explicit manual selections down"]');
+    assert.equal((await rootOrder())[1],'Explicit manual selections','Manual selections could not move between scanning stages');
+    await tap('[aria-label="Move explicit manual selections up"]');
+    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections could not return to the default queue position');
     await named('Add group');await named('Add stage');await fit('phone-scanning-stage-and-group-controls');
   }
   const folded=await handle();await gesture(folded,{x:folded.x,y:650});

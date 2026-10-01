@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Card,Modal,Select,Space,Tag,Typography} from 'antd';
 import {type ApproachCoordinate,type ApproachSection,type RockdevHistoricalApproach,type RockdevAccessPlaceResponseV2,
@@ -11,6 +12,7 @@ import {loadSharedPlaceAccess,submitSharedApproachOperation} from './shared-acce
  * the Sector and its named entry explicitly before creating its shared path. */
 export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:{records:RockdevHistoricalApproach[];
   online:boolean;canEdit:boolean;catalog?:RockdevMapCatalog;onChanged:()=>void}){
+  const {t}=useLanguage();
   const [selected,setSelected]=useState<RockdevHistoricalApproach>(),[sector,setSector]=useState<string>(),
     [sectorName,setSectorName]=useState(''),[access,setAccess]=useState<RockdevAccessPlaceResponseV2>(),
     [entryId,setEntryId]=useState<string>(),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
@@ -54,26 +56,26 @@ export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:
   };
   if(!records.length)return null;
   return <Space direction="vertical" style={{width:'100%'}}>
-    <Typography.Title level={5}>Historical approaches</Typography.Title>
-    <Typography.Paragraph type="secondary">These saved records retain their original destination. Sector reassignment requires an explicit choice.</Typography.Paragraph>
+    <Typography.Title level={5}>{t("Historical approaches")}</Typography.Title>
+    <Typography.Paragraph type="secondary">{t("These saved records retain their original destination. Sector reassignment requires an explicit choice.")}</Typography.Paragraph>
     {records.map(record=><Card size="small" key={record.route.routeId} title={record.route.name}>
-      <Space wrap><Tag>{record.reassignedApproachId?'Reassigned to a Sector':record.disposition==='SECTOR_REASSIGNMENT_REQUIRED'?'Sector reassignment required':'Historical record requires repair'}</Tag>
-        <Typography.Text>{Math.round(record.route.distanceMetres)} metres</Typography.Text></Space>
+      <Space wrap><Tag>{record.reassignedApproachId ? t("Reassigned to a Sector") : record.disposition==='SECTOR_REASSIGNMENT_REQUIRED' ? t("Sector reassignment required") : t("Historical record requires repair")}</Tag>
+        <Typography.Text>{t("{value1} metres", {value1: Math.round(record.route.distanceMetres)})}</Typography.Text></Space>
       {record.route.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{record.route.notes}</Typography.Paragraph>:null}
       <CharacteristicTags values={record.route.characteristics}/>
       {canEdit&&!record.reassignedApproachId&&record.disposition==='SECTOR_REASSIGNMENT_REQUIRED'?<Button disabled={!online}
-        onClick={()=>{setSelected(record);setSector(undefined);setEntryId(undefined);setError(undefined);pending.current=undefined;}}>Reassign to a Sector</Button>:null}
+        onClick={()=>{setSelected(record);setSector(undefined);setEntryId(undefined);setError(undefined);pending.current=undefined;}}>{t("Reassign to a Sector")}</Button>:null}
     </Card>)}
-    <Modal open={Boolean(selected)} title="Reassign historical approach to a Sector" width="min(1100px, 96vw)"
-      onCancel={()=>{if(!busy)setSelected(undefined);}} onOk={()=>void save()} confirmLoading={busy} okText="Save Sector reassignment"
+    <Modal open={Boolean(selected)} title={t("Reassign historical approach to a Sector")} width="min(1100px, 96vw)"
+      onCancel={()=>{if(!busy)setSelected(undefined);}} onOk={()=>void save()} confirmLoading={busy} okText={t("Save Sector reassignment")}
       okButtonProps={{disabled:!online||!parking||!entry||loading}} cancelButtonProps={{disabled:busy}} closable={!busy} maskClosable={!busy}>
       <Space direction="vertical" style={{width:'100%'}}>
-        {error?<Alert type="error" showIcon message={error}/>:null}
-        <Typography.Paragraph>The complete saved path and its parking are retained. Any additional endpoint connection is shown as a Free section. Existing characteristics will require review for the Sector path.</Typography.Paragraph>
+        {error?<Alert type="error" showIcon message={t(error)}/>:null}
+        <Typography.Paragraph>{t("The complete saved path and its parking are retained. Any additional endpoint connection is shown as a Free section. Existing characteristics will require review for the Sector path.")}</Typography.Paragraph>
         {!busy?<SectorPicker online={online} excluded={[]} onChange={(id,name)=>{setSector(id);setSectorName(name);}}/>:null}
-        {sector?<Typography.Text>Selected Sector: {sectorName}</Typography.Text>:null}
-        {access&&!parking?<Alert type="info" message="The original parking must serve this Sector before reassignment. Choose a served Sector or update the parking’s Sector associations."/>:null}
-        <Select aria-label="Historical approach’s named Sector entry" placeholder="Choose the Sector’s named entry" value={entryId??null}
+        {sector?<Typography.Text>{t("Selected Sector: {value1}", {value1: sectorName})}</Typography.Text>:null}
+        {access&&!parking?<Alert type="info" message={t("The original parking must serve this Sector before reassignment. Choose a served Sector or update the parking’s Sector associations.")}/>:null}
+        <Select aria-label={t("Historical approach’s named Sector entry")} placeholder={t("Choose the Sector’s named entry")} value={entryId??null}
           disabled={!parking||busy} loading={loading} style={{width:'100%'}} options={access?.accessPoints.filter(e=>!e.tombstonedAt).map(e=>({value:e.accessPointId,label:e.name}))??[]}
           onChange={id=>{setEntryId(id);pending.current=undefined;}}/>
         {selected&&coordinates.length?<ApproachMap {...(catalog?{catalog}:{})} online={online} readOnly center={coordinates[0]!}

@@ -39,7 +39,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
     {!compact?<Typography.Title level={5}>{t("Layers")}</Typography.Title>:null}
     {children}
     <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert type="warning" message={t(error)}/>:null}
     {threeD?<Typography.Paragraph type="secondary">{t("Raster settings are retained for 2D.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>
       <Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>
@@ -71,9 +71,9 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
             {lnegMaps&&lnegMaps.total>20?<Space><Button size="small" disabled={lnegPage===1} onClick={()=>setLnegPage(p=>p-1)}>{t("Previous")}</Button>
               <span>{lnegPage} / {Math.ceil(lnegMaps.total/20)}</span><Button size="small" disabled={lnegPage>=Math.ceil(lnegMaps.total/20)} onClick={()=>setLnegPage(p=>p+1)}>{t("Next")}</Button></Space>:null}
             <p>{t("Scale follows LNEG polygon coverage. Open a map for its printed legend and retained originals.")}</p></>:null}
-          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.id==='lneg-geological-sheets'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
+          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.id==='lneg-geological-sheets' ? t("sheet legends & notes") : t("source & attribution")}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
           {layer.id==='discovery-imagery'?<p>{t("Available within downloaded coverage, independently of the national imagery service.")}</p>:null}
-          {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres} m native<br/>
+          {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres}{t(" m native")}<br/>
             {s.acquiredAt?new Date(s.acquiredAt).toLocaleDateString(dateLocale):t('Acquisition date unavailable')} · {s.verticalDatum??t('Vertical datum unavailable')}<br/>
             {s.attribution} · {s.license}<br/><small>{t("Version")} {s.sourceVersion} · {s.sourceSha256.slice(0,12)}</small></p>)}
           {layer.sourcesTruncated?<p>{t("More sources in this view; inspect a point for the exact source.")}</p>:null}
@@ -87,7 +87,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
       <strong>{sample.status==='UNAVAILABLE'?t('No published value here'):sample.value===null?t('Source at this point'):`${sample.value.toFixed(2)} ${sample.units??''}`}</strong>
       <p>{sample.coordinate[1].toFixed(6)}, {sample.coordinate[0].toFixed(6)}</p>
       {sample.source?<p>{sample.source.sourceId} · {sample.source.sourceVersion}<br/>
-        {sample.source.nativeResolutionMetres} m native · {sample.samplingResolutionMetres?.toFixed(2)} m sampled<br/>
+        {sample.source.nativeResolutionMetres}{t(" m native · ")}{sample.samplingResolutionMetres?.toFixed(2)}{t(" m sampled")}<br/>
         {sample.source.verticalDatum??t('Vertical datum unavailable')} · {sample.source.acquiredAt?new Date(sample.source.acquiredAt).toLocaleDateString(dateLocale):t('Acquisition date unavailable')}</p>:null}
       {sample.note?<p>{sample.note}</p>:null}
     </div>)}</div>:null}

@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent} from 'react';
 
 const MIN_HEIGHT=18;
@@ -8,6 +9,7 @@ function clampHeight(value:number){return Math.max(MIN_HEIGHT,Math.min(MAX_HEIGH
 
 /** Resize only the fixed mobile sheet. The map frame keeps its dimensions while dragging. */
 export function MobilePanelResizeHandle(){
+  const {t}=useLanguage();
   const [height,setHeight]=useState(INITIAL_HEIGHT);
   const drag=useRef<{pointerId:number;startY:number;startHeight:number;currentHeight:number}|null>(null);
   const panel=useRef<HTMLElement|null>(null);
@@ -59,7 +61,7 @@ export function MobilePanelResizeHandle(){
     setHeight(apply(event.key==='Home'?MIN_HEIGHT:event.key==='End'?MAX_HEIGHT:height+delta));
   };
   return <div ref={handle} className="mobile-panel-resize-handle" role="separator" tabIndex={0}
-    aria-label="Resize bottom panel" aria-orientation="horizontal"
+    aria-label={t("Resize bottom panel")} aria-orientation="horizontal"
     aria-valuemin={MIN_HEIGHT} aria-valuemax={MAX_HEIGHT} aria-valuenow={Math.round(height)}
     aria-valuetext={`${Math.round(height)} percent of screen height`}
     onPointerDown={onPointerDown} onPointerMove={onPointerMove}

@@ -129,7 +129,7 @@ export function PlaceInventory(props:Props){
           {value:"ACTIVE",label:t("Active")},{value:"ARCHIVED",label:t("Archived")},{value:"ALL",label:t("Active and archived")}]}/></Space></div>
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={t("Browse unavailable")} description={error} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    {error?<Alert type="error" message={t("Browse unavailable")} description={t(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}

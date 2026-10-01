@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {z} from 'zod';
 import {Alert,Button,Checkbox,Input,InputNumber,Progress,Select,Space,Switch,Tag,Typography} from 'antd';
@@ -12,6 +13,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
   {online:boolean;canAdmin:boolean;drawnArea:RockdevGeoJsonArea|undefined;referencePoint:[number,number]|undefined;viewport:Bounds|undefined;
     onDrawArea:()=>void;onPickPoint:()=>void;onPickOrigin:()=>void;onPreviewMap:(cells:Cells)=>void;onOrigin:(point:[number,number])=>void;
     onLocate:(point:[number,number])=>void;onApplied:()=>void;onStatus:(status:ScanningPlanStatus)=>void}){
+  const {t,dateLocale}=useLanguage();
   const [status,setStatus]=useState<ScanningPlanStatus>(),[draft,setDraft]=useState<ScanningPlan>(),[preview,setPreview]=useState<number>();
   const [previewKey,setPreviewKey]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [shownCells,setShownCells]=useState<Cells>([]);
@@ -73,7 +75,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     while(at?.parentId&&!seen.has(at.id)){seen.add(at.id);if(at.parentId===parent)return true;at=draft?.stages.find(s=>s.id===at!.parentId);}return false;
   };
   const add=(kind:'GROUP'|'STAGE')=>{if(!draft)return;change({...draft,stages:[...draft.stages,{
-    id:crypto.randomUUID(),parentId:null,name:kind==='GROUP'?'New group':'New stage',kind,enabled:true,pauseAfterCompletion:true,outward:false,rules:[],
+    id:crypto.randomUUID(),parentId:null,name:t(kind==='GROUP'?'New group':'New stage'),kind,enabled:true,pauseAfterCompletion:true,outward:false,rules:[],
     ...(kind==='STAGE'?{selector:{kind:'CONDITIONS' as const,match:'ALL' as const,conditions:[newScanningCondition('AREA')]}}:{}),
   }]});};
   const previewPlan=()=>action(async()=>{
@@ -103,12 +105,12 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     setNotice('Area imported. Choose it in an imported-area condition.');
   });
   const editorProps={boundaries:status?.diagnostics??[],regions,drawnArea,point:referencePoint,onDraw:onDrawArea,onPoint:onPickPoint};
-  const manualRow=()=>draft?<article className="priority-rule" key="manual" aria-label="Explicit manual selections">
-    <strong>Explicit manual selections</strong>
+  const manualRow=()=>draft?<article className="priority-rule" key="manual" aria-label={t("Explicit manual selections")}>
+    <strong>{t("Explicit manual selections")}</strong>
     {canAdmin?<Space wrap>
-      <Button aria-label="Move explicit manual selections up" disabled={rootOrder.indexOf(null)===0} onClick={()=>moveRoot(null,-1)}>↑</Button>
-      <Button aria-label="Move explicit manual selections down" disabled={rootOrder.indexOf(null)===rootOrder.length-1} onClick={()=>moveRoot(null,1)}>↓</Button>
-      <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>Pause after each batch by default</Checkbox>
+      <Button aria-label={t("Move explicit manual selections up")} disabled={rootOrder.indexOf(null)===0} onClick={()=>moveRoot(null,-1)}>↑</Button>
+      <Button aria-label={t("Move explicit manual selections down")} disabled={rootOrder.indexOf(null)===rootOrder.length-1} onClick={()=>moveRoot(null,1)}>↓</Button>
+      <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>{t("Pause after each batch by default")}</Checkbox>
     </Space>:null}
   </article>:null;
   const render=(parent:string|null,depth=0):ReactNode=>(parent===null?rootOrder.map(id=>id===null?null:draft?.stages.find(s=>s.id===id)):draft?.stages.filter(s=>s.parentId===parent))?.map(stage=>{
@@ -116,84 +118,84 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     const progress=status?.stages.find(s=>s.id===stage.id);
     const updateRules=(rules:PriorityRule[])=>update({...stage,rules});
     return <article className="priority-rule" id={`scanning-stage-${stage.id}`} key={stage.id} style={{marginLeft:depth*12}}>
-      <Space wrap><Input aria-label="Stage name" value={stage.name} maxLength={120} onChange={e=>update({...stage,name:e.target.value})} disabled={!canAdmin}/>
-        <Tag>{stage.kind==='GROUP'?'Group':progress?.state.toLowerCase()??'Stage'}</Tag>
-        {canAdmin?<><Switch aria-label={`Enable ${stage.name}`} checked={stage.enabled} onChange={enabled=>update({...stage,enabled})}/>
-          <Button aria-label={`Move ${stage.name} up`} onClick={()=>move(stage,-1)}>↑</Button><Button aria-label={`Move ${stage.name} down`} onClick={()=>move(stage,1)}>↓</Button>
-          <Button danger onClick={()=>draft&&change({...draft,stages:draft.stages.filter(s=>s.id!==stage.id).map(s=>s.parentId===stage.id?{...s,parentId:stage.parentId}:s)})}>Remove</Button></>:null}</Space>
+      <Space wrap><Input aria-label={t("Stage name")} value={stage.name} maxLength={120} onChange={e=>update({...stage,name:e.target.value})} disabled={!canAdmin}/>
+        <Tag>{stage.kind==='GROUP' ? t("Group") : progress ? t(progress.state.toLowerCase()) : t('Stage')}</Tag>
+        {canAdmin?<><Switch aria-label={t("Enable {value1}", {value1: stage.name})} checked={stage.enabled} onChange={enabled=>update({...stage,enabled})}/>
+          <Button aria-label={t("Move {value1} up", {value1: stage.name})} onClick={()=>move(stage,-1)}>↑</Button><Button aria-label={t("Move {value1} down", {value1: stage.name})} onClick={()=>move(stage,1)}>↓</Button>
+          <Button danger onClick={()=>draft&&change({...draft,stages:draft.stages.filter(s=>s.id!==stage.id).map(s=>s.parentId===stage.id?{...s,parentId:stage.parentId}:s)})}>{t("Remove")}</Button></>:null}</Space>
       {progress?<><Progress percent={progress.total?Math.round(progress.resolved/progress.total*100):progress.state==='COMPLETED'?100:0} size="small"/>
-        <p>{progress.resolved} / {progress.total} resolved · {progress.skipped} skipped · {progress.unavailable} unavailable · {progress.blocked} blocked</p>
-        {progress.unresolved?<Alert type="warning" message={`${progress.unresolved} cells have unresolved stage inputs. Correct the inputs and apply a new preview to complete this stage.`}/>:null}
-        <p>{progress.partial} partly masked · {(progress.excludedSquareMetres/1e6).toFixed(2)} km² excluded</p></>:null}
-      {canAdmin?<><Space wrap><label>Group <Select aria-label={`Group for ${stage.name}`} value={stage.parentId??''}
-        options={[{value:'',label:'Top level'},...(draft?.stages??[]).filter(s=>s.kind==='GROUP'&&s.id!==stage.id&&!descendant(s.id,stage.id)).map(s=>({value:s.id,label:s.name}))]}
+        <p>{t("{value1} / {value2} resolved · {value3} skipped · {value4} unavailable · {value5} blocked", {value1: progress.resolved, value2: progress.total, value3: progress.skipped, value4: progress.unavailable, value5: progress.blocked})}</p>
+        {progress.unresolved?<Alert type="warning" message={t("{value1} cells have unresolved stage inputs. Correct the inputs and apply a new preview to complete this stage.", {value1: progress.unresolved})}/>:null}
+        <p>{t("{value1} partly masked · {value2} km² excluded", {value1: progress.partial, value2: (progress.excludedSquareMetres/1e6).toFixed(2)})}</p></>:null}
+      {canAdmin?<><Space wrap><label>{t("Group ")}<Select aria-label={t("Group for {value1}", {value1: stage.name})} value={stage.parentId??''}
+        options={[{value:'',label:t("Top level")},...(draft?.stages??[]).filter(s=>s.kind==='GROUP'&&s.id!==stage.id&&!descendant(s.id,stage.id)).map(s=>({value:s.id,label:s.name}))]}
         onChange={id=>update({...stage,parentId:id||null})}/></label>
-        <Checkbox checked={stage.pauseAfterCompletion} onChange={e=>update({...stage,pauseAfterCompletion:e.target.checked})}>Pause after completion</Checkbox>
-        <Checkbox checked={stage.outward} onChange={e=>update({...stage,outward:e.target.checked})}>Outward distance bands</Checkbox></Space>
-        {stage.kind==='STAGE'&&stage.selector?<><Select aria-label="Stage selection" value={stage.selector.kind} options={[{value:'CONDITIONS',label:'Matching cells'},{value:'REMAINING',label:'Remaining mainland cells'}]}
+        <Checkbox checked={stage.pauseAfterCompletion} onChange={e=>update({...stage,pauseAfterCompletion:e.target.checked})}>{t("Pause after completion")}</Checkbox>
+        <Checkbox checked={stage.outward} onChange={e=>update({...stage,outward:e.target.checked})}>{t("Outward distance bands")}</Checkbox></Space>
+        {stage.kind==='STAGE'&&stage.selector?<><Select aria-label={t("Stage selection")} value={stage.selector.kind} options={[{value:'CONDITIONS',label:t("Matching cells")},{value:'REMAINING',label:t("Remaining mainland cells")}]}
           onChange={kind=>update({...stage,selector:kind==='REMAINING'?{kind}:{kind,match:'ALL',conditions:[newScanningCondition('AREA')]}})}/>
-          {stage.selector.kind==='CONDITIONS'?<><Select aria-label="Stage condition matching" value={stage.selector.match} options={[{value:'ALL',label:'All conditions'},{value:'ANY',label:'Any condition'}]}
+          {stage.selector.kind==='CONDITIONS'?<><Select aria-label={t("Stage condition matching")} value={stage.selector.match} options={[{value:'ALL',label:t("All conditions")},{value:'ANY',label:t("Any condition")}]}
             onChange={match=>stage.selector?.kind==='CONDITIONS'&&update({...stage,selector:{...stage.selector,match}})}/>
             {stage.selector.conditions.map((condition,index)=><div key={index}><ScanningConditionEditor {...editorProps} value={condition} onChange={value=>{
               if(stage.selector?.kind==='CONDITIONS')update({...stage,selector:{...stage.selector,conditions:stage.selector.conditions.map((c,i)=>i===index?value:c)}});
             }}/><Button disabled={stage.selector?.kind==='CONDITIONS'&&stage.selector.conditions.length===1} onClick={()=>{
               if(stage.selector?.kind==='CONDITIONS')update({...stage,selector:{...stage.selector,conditions:stage.selector.conditions.filter((_,i)=>i!==index)}});
-            }}>Remove condition</Button></div>)}
-            <Button disabled={stage.selector.conditions.length>=16} onClick={()=>stage.selector?.kind==='CONDITIONS'&&update({...stage,selector:{...stage.selector,conditions:[...stage.selector.conditions,newScanningCondition('AREA')]}})}>Add condition</Button>
+            }}>{t("Remove condition")}</Button></div>)}
+            <Button disabled={stage.selector.conditions.length>=16} onClick={()=>stage.selector?.kind==='CONDITIONS'&&update({...stage,selector:{...stage.selector,conditions:[...stage.selector.conditions,newScanningCondition('AREA')]}})}>{t("Add condition")}</Button>
           </>:null}
-          <details><summary>Priority adjustments within this stage ({stage.rules.length})</summary>
+          <details><summary>{t("Priority adjustments within this stage ({value1})", {value1: stage.rules.length})}</summary>
             {stage.rules.map((rule,ri)=><div className="priority-rule" key={rule.id}><Space wrap>
-              <Input aria-label="Rule name" value={rule.name} onChange={e=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,name:e.target.value}:r))}/>
-              <Switch aria-label="Enable rule" checked={rule.enabled} onChange={enabled=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,enabled}:r))}/>
-              <InputNumber aria-label="Priority adjustment" min={-100} max={100} value={rule.adjustment} onChange={n=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,adjustment:n??0}:r))}/>
-              <Select aria-label="Rule matching" value={rule.match} options={[{value:'ALL',label:'All conditions'},{value:'ANY',label:'Any condition'}]} onChange={match=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,match}:r))}/>
-              <Button danger onClick={()=>updateRules(stage.rules.filter((_,i)=>i!==ri))}>Remove rule</Button></Space>
+              <Input aria-label={t("Rule name")} value={rule.name} onChange={e=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,name:e.target.value}:r))}/>
+              <Switch aria-label={t("Enable rule")} checked={rule.enabled} onChange={enabled=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,enabled}:r))}/>
+              <InputNumber aria-label={t("Priority adjustment")} min={-100} max={100} value={rule.adjustment} onChange={n=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,adjustment:n??0}:r))}/>
+              <Select aria-label={t("Rule matching")} value={rule.match} options={[{value:'ALL',label:t("All conditions")},{value:'ANY',label:t("Any condition")}]} onChange={match=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,match}:r))}/>
+              <Button danger onClick={()=>updateRules(stage.rules.filter((_,i)=>i!==ri))}>{t("Remove rule")}</Button></Space>
               {rule.conditions.map((condition,ci)=><div key={ci}><ScanningConditionEditor {...editorProps} allowBoundary={false} value={condition} onChange={value=>{
                 if(value.kind!=='BOUNDARY')updateRules(stage.rules.map((r,i)=>i===ri?{...r,conditions:r.conditions.map((c,j)=>j===ci?value:c)}:r));
-              }}/><Button disabled={rule.conditions.length===1} onClick={()=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,conditions:r.conditions.filter((_,j)=>j!==ci)}:r))}>Remove condition</Button></div>)}
-              <Button disabled={rule.conditions.length>=8} onClick={()=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,conditions:[...r.conditions,{kind:'DATA_READY',value:true}]}:r))}>Add rule condition</Button>
+              }}/><Button disabled={rule.conditions.length===1} onClick={()=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,conditions:r.conditions.filter((_,j)=>j!==ci)}:r))}>{t("Remove condition")}</Button></div>)}
+              <Button disabled={rule.conditions.length>=8} onClick={()=>updateRules(stage.rules.map((r,i)=>i===ri?{...r,conditions:[...r.conditions,{kind:'DATA_READY',value:true}]}:r))}>{t("Add rule condition")}</Button>
             </div>)}
-            <Button disabled={stage.rules.length>=24} onClick={()=>updateRules([...stage.rules,{id:crypto.randomUUID(),name:'New rule',enabled:true,adjustment:10,match:'ALL',conditions:[{kind:'DATA_READY',value:true}]}])}>Add priority adjustment</Button>
+            <Button disabled={stage.rules.length>=24} onClick={()=>updateRules([...stage.rules,{id:crypto.randomUUID(),name:t('New rule'),enabled:true,adjustment:10,match:'ALL',conditions:[{kind:'DATA_READY',value:true}]}])}>{t("Add priority adjustment")}</Button>
           </details></>:null}</>:null}
       {render(stage.id,depth+1)}
     </article>;
   });
-  return <section className="discovery-progress-card priority-rules" aria-label="Scanning plan">
-    <Typography.Title level={4}>Scanning plan</Typography.Title>
-    {error?<Alert type="error" message={error}/>:null}{notice?<Alert type="info" message={notice}/>:null}
-    {status?.paused?<Alert type="warning" message="Automatic progression is paused. Manual batches can run when their queue position is reached."
+  return <section className="discovery-progress-card priority-rules" aria-label={t("Scanning plan")}>
+    <Typography.Title level={4}>{t("Scanning plan")}</Typography.Title>
+    {error?<Alert type="error" message={t(error)}/>:null}{notice?<Alert type="info" message={t(notice)}/>:null}
+    {status?.paused?<Alert type="warning" message={t("Automatic progression is paused. Manual batches can run when their queue position is reached.")}
       action={canAdmin?<Button disabled={!online||busy} onClick={()=>void action(async()=>{
         await scanningRequest('/v1/rockdev/scanning-plan/resume',{requestId:crypto.randomUUID(),expectedGeneration:status.pauseGeneration});setVersion(v=>v+1);onApplied();
-      })}>Resume progression</Button>:null}/>:null}
-    <p>Scanning follows the order below. Manual selections start first by default and can move between stages and groups. Each stage finishes its downloads, scans and map publication before the next stage starts. Failed work keeps its stage open.</p>
+      })}>{t("Resume progression")}</Button>:null}/>:null}
+    <p>{t("Scanning follows the order below. Manual selections start first by default and can move between stages and groups. Each stage finishes its downloads, scans and map publication before the next stage starts. Failed work keeps its stage open.")}</p>
     {draft?<>
-      {canAdmin?<Space wrap><label>Band width (m) <InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
-        <label>Center longitude <InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
-        <label>Center latitude <InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>
-        <Button onClick={onPickOrigin}>Pick center on map</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>Use picked center</Button>
-        <Button onClick={()=>onLocate(draft.origin)}>Locate center</Button>
+      {canAdmin?<Space wrap><label>{t("Band width (m) ")}<InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
+        <label>{t("Center longitude ")}<InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
+        <label>{t("Center latitude ")}<InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>
+        <Button onClick={onPickOrigin}>{t("Pick center on map")}</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>{t("Use picked center")}</Button>
+        <Button onClick={()=>onLocate(draft.origin)}>{t("Locate center")}</Button>
       </Space>:null}
-      <small>The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.</small>
-      <Typography.Text>Scanner: LiDAR terrain</Typography.Text>
+      <small>{t("The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.")}</small>
+      <Typography.Text>{t("Scanner: LiDAR terrain")}</Typography.Text>
       {render(null)}
-      {canAdmin?<Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>Add stage</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>Add group</Button>
-        <Button onClick={()=>file.current?.click()}>Import GeoJSON area</Button><input ref={file} type="file" accept=".geojson,.json" hidden onChange={e=>{const selected=e.target.files?.[0];if(selected)void importArea(selected);e.target.value='';}}/>
-        <Button type="primary" disabled={!online||busy} loading={busy} onClick={()=>void previewPlan()}>Preview plan</Button></Space>:null}
+      {canAdmin?<Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>{t("Add stage")}</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>{t("Add group")}</Button>
+        <Button onClick={()=>file.current?.click()}>{t("Import GeoJSON area")}</Button><input ref={file} type="file" accept=".geojson,.json" hidden onChange={e=>{const selected=e.target.files?.[0];if(selected)void importArea(selected);e.target.value='';}}/>
+        <Button type="primary" disabled={!online||busy} loading={busy} onClick={()=>void previewPlan()}>{t("Preview plan")}</Button></Space>:null}
     </>:null}
-    {status?.preview?<article aria-label="Scanning plan preview"><Progress percent={status.preview.total?Math.floor(status.preview.evaluated/status.preview.total*100):0}/>
-      <p>{status.preview.assigned} assigned · {status.preview.overlaps} overlaps · {status.preview.unresolved} unresolved · {status.preview.evaluated-status.preview.assigned} uncovered</p>
-      <p>{status.preview.partial} partly masked · {status.preview.fullyExcluded} fully excluded · {(status.preview.excludedSquareMetres/1e6).toFixed(2)} km² excluded</p>
-      <small>Overlaps belong to the first matching enabled leaf. Unknown earlier selections leave cells unassigned. Counts use the frozen snapshots.</small>
-      {status.preview.failure?<Alert type="error" message={status.preview.failure}/>:null}
-      <Space wrap><Button disabled={!viewport||busy} onClick={()=>void showCells()}>Preview cells and masks in map view</Button>
-        {canAdmin?<Button type="primary" disabled={!online||busy||!preview||status.preview.state!=='READY'||canonicalJson(draft)!==previewKey} onClick={()=>void apply()}>Apply this preview</Button>:null}</Space>
+    {status?.preview?<article aria-label={t("Scanning plan preview")}><Progress percent={status.preview.total?Math.floor(status.preview.evaluated/status.preview.total*100):0}/>
+      <p>{t("{value1} assigned · {value2} overlaps · {value3} unresolved · {value4} uncovered", {value1: status.preview.assigned, value2: status.preview.overlaps, value3: status.preview.unresolved, value4: status.preview.evaluated-status.preview.assigned})}</p>
+      <p>{t("{value1} partly masked · {value2} fully excluded · {value3} km² excluded", {value1: status.preview.partial, value2: status.preview.fullyExcluded, value3: (status.preview.excludedSquareMetres/1e6).toFixed(2)})}</p>
+      <small>{t("Overlaps belong to the first matching enabled leaf. Unknown earlier selections leave cells unassigned. Counts use the frozen snapshots.")}</small>
+      {status.preview.failure?<Alert type="error" message={t(status.preview.failure)}/>:null}
+      <Space wrap><Button disabled={!viewport||busy} onClick={()=>void showCells()}>{t("Preview cells and masks in map view")}</Button>
+        {canAdmin?<Button type="primary" disabled={!online||busy||!preview||status.preview.state!=='READY'||canonicalJson(draft)!==previewKey} onClick={()=>void apply()}>{t("Apply this preview")}</Button>:null}</Space>
     </article>:null}
-    {shownCells.length?<details><summary>Cell ownership and mask evidence</summary>{shownCells.map(cell=><div key={cell.x+':'+cell.y}>
-      <Button size="small" onClick={()=>onLocate(cell.center)}>Cell {cell.x}, {cell.y}</Button> · {status?.stages.find(s=>s.id===cell.stageId)?.name??'Unassigned'} · band {cell.band}
-      {cell.mask.components.filter(c=>c.coreSquareMetres>0).map(c=><p key={c.kind}>{c.kind==='URBAN'?'Urban footprint':'Unsuitable geology interior'}: {Math.round(c.coreSquareMetres)} m² · sources {c.sourceIds.join(', ')}</p>)}
-      {cell.mask.diagnostics.length?<p>{cell.mask.diagnostics.join(' · ')}</p>:null}{cell.unknown.length?<p>Unresolved selection or priority conditions: {cell.unknown.length}</p>:null}
+    {shownCells.length?<details><summary>{t("Cell ownership and mask evidence")}</summary>{shownCells.map(cell=><div key={cell.x+':'+cell.y}>
+      <Button size="small" onClick={()=>onLocate(cell.center)}>{t("Cell {value1}, {value2}", {value1: cell.x, value2: cell.y})}</Button> · {status?.stages.find(s=>s.id===cell.stageId)?.name??t('Unassigned')}{t(" · band ")}{cell.band}
+      {cell.mask.components.filter(c=>c.coreSquareMetres>0).map(c=><p key={c.kind}>{t("{value1}: {value2} m² · sources {value3}", {value1: c.kind==='URBAN' ? t("Urban footprint") : t("Unsuitable geology interior"), value2: Math.round(c.coreSquareMetres), value3: c.sourceIds.join(', ')})}</p>)}
+      {cell.mask.diagnostics.length?<p>{cell.mask.diagnostics.join(' · ')}</p>:null}{cell.unknown.length?<p>{t("Unresolved selection or priority conditions: {value1}", {value1: cell.unknown.length})}</p>:null}
     </div>)}</details>:null}
-    {status?.manualBatches.length?<details open={new URLSearchParams(window.location.search).has('manualRequest')}><summary>Manual batches</summary>{status.manualBatches.map(b=><p id={`scanning-manual-${b.id}`} key={b.id}>{new Date(b.createdAt).toLocaleString()} · {b.resolved}/{b.total} resolved · {b.blocked} blocked · {b.completedAt?'Completed':'Open'} · {b.pauseAfterCompletion?'Pauses on completion':'Continues on completion'}</p>)}</details>:null}
-    <details><summary>Boundary source diagnostics</summary>{status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {s.status.toLowerCase()} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`} features · {s.required?'Required':'Omitted'}{s.reason?` · ${s.reason}`:''}</p>)}</details>
+    {status?.manualBatches.length?<details open={new URLSearchParams(window.location.search).has('manualRequest')}><summary>{t("Manual batches")}</summary>{status.manualBatches.map(b=><p id={`scanning-manual-${b.id}`} key={b.id}>{t("{value1} · {value2}/{value3} resolved · {value4} blocked · {value5} · {value6}", {value1: new Date(b.createdAt).toLocaleString(dateLocale), value2: b.resolved, value3: b.total, value4: b.blocked, value5: b.completedAt ? t("Completed") : t("Open"), value6: b.pauseAfterCompletion ? t("Pauses on completion") : t("Continues on completion")})}</p>)}</details>:null}
+    <details><summary>{t("Boundary source diagnostics")}</summary>{status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {t(s.status.toLowerCase())} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`}{t(" features · ")}{s.required ? t("Required") : t("Omitted")}{s.reason?` · ${t(s.reason)}`:''}</p>)}</details>
   </section>;
 }

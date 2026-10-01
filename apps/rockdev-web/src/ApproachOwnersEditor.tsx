@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Modal,Select,Space,Typography} from 'antd';
 import {approachLength,joinApproachCoordinates,type ApproachRecord,type ApproachSection,type ApproachOwnerContextSchema,
@@ -19,6 +20,7 @@ type Entry=z.infer<typeof RockdevSectorAccessPointRecordSchema>;
 
 export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
+  const {t}=useLanguage();
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
     [loading,setLoading]=useState(false),[error,setError]=useState<string>();
   const generation=useRef(0),request=useRef<AbortController|undefined>(undefined);
@@ -40,12 +42,12 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
   },[online,q]);
   const options=online?choices:(workspace?.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>({value:p.placeId,label:p.name}))??[]);
   return <Space direction="vertical" style={{width:'100%'}}>
-    {error?<Alert type="error" message={error}/>:null}
-    <Select<string|null> aria-label="Add owning Sector" placeholder="Choose a Sector to add or replace" showSearch filterOption={!online}
+    {error?<Alert type="error" message={t(error)}/>:null}
+    <Select<string|null> aria-label={t("Add owning Sector")} placeholder={t("Choose a Sector to add or replace")} showSearch filterOption={!online}
       optionFilterProp="label" value={null} loading={loading} style={{width:'100%'}} onSearch={setQuery}
       options={options.filter(c=>!excluded.includes(c.value))} onChange={value=>{if(value!==null)onChange(value,options.find(c=>c.value===value)!.label);}}/>
     {online&&cursor?<Button disabled={loading||choices.length>=500} onClick={()=>void load(true)}>
-      {choices.length>=500?'Narrow the Sector search':'More Sectors'}</Button>:null}
+      {choices.length>=500 ? t("Narrow the Sector search") : t("More Sectors")}</Button>:null}
   </Space>;
 }
 
@@ -56,6 +58,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   catalog?:RockdevMapCatalog;network:z.infer<typeof ApproachNetworkBindingSchema>|null;radius:number;
   onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperation)=>Promise<unknown>;onClose:()=>void;
 }) {
+  const {t}=useLanguage();
   const [owners,setOwners]=useState<Owner[]>(()=>approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId}))),
     [segments,setSegments]=useState<Segment[]>([]),[paths,setPaths]=useState<Path[]>([]),[labels,setLabels]=useState<Record<string,string>>({});
   const [sector,setSector]=useState<string>(),[entries,setEntries]=useState<Entry[]>([]),[entryId,setEntryId]=useState<string>(),
@@ -100,30 +103,30 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
     finally{setBusy(false);}
   };
   const unchanged=JSON.stringify(owners)===JSON.stringify(approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId})));
-  return <Modal open={open} title={`Owning Sectors · ${approach.name}`} width="min(1100px, 96vw)" onCancel={onClose}
-    onOk={()=>void save()} confirmLoading={busy} okText="Save owner membership" okButtonProps={{disabled:unchanged||Boolean(sector)}}>
+  return <Modal open={open} title={t("Owning Sectors · {value1}", {value1: approach.name})} width="min(1100px, 96vw)" onCancel={onClose}
+    onOk={()=>void save()} confirmLoading={busy} okText={t("Save owner membership")} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
-      {error?<Alert type="error" showIcon message={error}/>:null}
-      <Typography.Paragraph>Every owner has one complete path from the same parking to its named entry. Existing paths and preference tiers are retained.</Typography.Paragraph>
+      {error?<Alert type="error" showIcon message={t(error)}/>:null}
+      <Typography.Paragraph>{t("Every owner has one complete path from the same parking to its named entry. Existing paths and preference tiers are retained.")}</Typography.Paragraph>
       {allOwners.map(o=><Checkbox key={o.sectorId} checked={owners.some(n=>n.sectorId===o.sectorId)} disabled={busy}
         onChange={e=>{setOwners(current=>e.target.checked?[...current.filter(n=>n.sectorId!==o.sectorId),o]:current.filter(n=>n.sectorId!==o.sectorId));}}>
         {ownerLabel(o.sectorId)}</Checkbox>)}
       <SectorPicker online={online} {...(workspace?{workspace}:{})} excluded={owners.map(o=>o.sectorId)}
         onChange={(id,label)=>{setSector(id);setLabels(current=>({...current,[id]:label}));setReuseCount(0);setHistory(undefined);}}/>
       {sector?<>
-        <Typography.Title level={5}>Complete path for {ownerLabel(sector)}</Typography.Title>
-        <Button onClick={()=>setSector(undefined)}>Cancel added path</Button>
-        <Select aria-label="New owner’s named entry" placeholder="Choose a named entry" loading={loading} value={entryId??null}
+        <Typography.Title level={5}>{t("Complete path for {value1}", {value1: ownerLabel(sector)})}</Typography.Title>
+        <Button onClick={()=>setSector(undefined)}>{t("Cancel added path")}</Button>
+        <Select aria-label={t("New owner’s named entry")} placeholder={t("Choose a named entry")} loading={loading} value={entryId??null}
           style={{width:'100%'}} options={entries.map(e=>({value:e.accessPointId,label:e.name}))} onChange={value=>{setEntryId(value);setHistory(undefined);}}/>
-        {!loading&&!entries.length?<Alert type="info" message="Create a named entry covered by this Sector, then return to add its path."/>:null}
-        <Select aria-label="Path to reuse from parking" value={reusePath} style={{width:'100%'}} options={approach.paths.map(p=>({value:p.pathId,
-          label:`Reuse ${ownerLabel(approach.owners.find(o=>o.pathId===p.pathId)!.sectorId)} path`}))} onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
-        <Select aria-label="Reuse path through segment" value={reuseCount} style={{width:'100%'}} options={[
-          {value:0,label:'Draw from parking'},...approach.paths.find(p=>p.pathId===reusePath)!.segmentIds.map((id,i)=>({value:i+1,
-            label:`Reuse through segment ${i+1} · ${Math.round(approachLength(joinApproachCoordinates(approach.segments.find(s=>s.segmentId===id)!.sections.map(s=>s.coordinates))))} m`}))]}
+        {!loading&&!entries.length?<Alert type="info" message={t("Create a named entry covered by this Sector, then return to add its path.")}/>:null}
+        <Select aria-label={t("Path to reuse from parking")} value={reusePath} style={{width:'100%'}} options={approach.paths.map(p=>({value:p.pathId,
+          label:t("Reuse {value1} path", {value1: ownerLabel(approach.owners.find(o=>o.pathId===p.pathId)!.sectorId)})}))} onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
+        <Select aria-label={t("Reuse path through segment")} value={reuseCount} style={{width:'100%'}} options={[
+          {value:0,label:t("Draw from parking")},...approach.paths.find(p=>p.pathId===reusePath)!.segmentIds.map((id,i)=>({value:i+1,
+            label:t("Reuse through segment {value1} · {value2} m", {value1: i+1, value2: Math.round(approachLength(joinApproachCoordinates(approach.segments.find(s=>s.segmentId===id)!.sections.map(s=>s.coordinates))))})}))]}
           onChange={value=>{setReuseCount(value);setHistory(undefined);}}/>
         {selectedEntry&&start[0]===selectedEntry.location.coordinates[0]&&start[1]===selectedEntry.location.coordinates[1]&&prefix.length?
-          <Button onClick={()=>addPath([])}>Use complete shared path</Button>:selectedEntry?
+          <Button onClick={()=>addPath([])}>{t("Use complete shared path")}</Button>:selectedEntry?
           <ApproachDrawingEditor key={`${sector}:${entryId}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})}
             start={start} end={selectedEntry.location.coordinates} initialRadius={radius} {...(history?{initialHistory:history}:{})}
             onHistory={setHistory} onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>:null}

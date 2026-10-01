@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import {canonicalJson,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
 import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -28,6 +29,7 @@ function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown)
   return value===null?null:{key,valueSchemaVersion:1,value};
 }
 export function CollaborativeProblemEditor({problem,onActivity}:{problem:RockdevProblemRecordV2;onActivity:()=>void}){
+  const {t}=useLanguage();
   const offline=useRockdevOffline();
   const [hydrated,setHydrated]=useState(false);
   const [fields,setFields]=useState<Record<Key,State>>(()=>Object.fromEntries(keys.map(key=>[key,
@@ -236,8 +238,8 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   const status=(key:Key)=>fields[key].status==="idle"?null:<Typography.Text type={
     ["stale","locked","revoked","offline"].includes(fields[key].status)||
       fields[key].message?.includes("projection failed")?"danger":"secondary"}>
-    {fields[key].message??({focused:"Editing",saving:"Saving…",saved:"Saved · Mergin projection pending",
-      locked:"Locked by another editor",stale:"Newer saved value",revoked:"Access revoked",offline:"Offline draft retained"} as Record<string,string>)[fields[key].status]}
+    {t(fields[key].message??({focused:"Editing",saving:"Saving…",saved:"Saved · Mergin projection pending",
+      locked:"Locked by another editor",stale:"Newer saved value",revoked:"Access revoked",offline:"Offline draft retained"} as Record<string,string>)[fields[key].status]??fields[key].status)}
   </Typography.Text>;
   const resolve=(key:Key,useDraft:boolean)=>{
     const state=fields[key],slot=slots.current[key];
@@ -255,11 +257,11 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     update(key,{value:state.current,status:"idle",message:undefined});
   };
   const conflict=(key:Key)=>fields[key].status==="stale"?<Alert type="warning" showIcon
-    message={`${labels[key]} changed while you were editing`}
-    description={<Space direction="vertical"><span>Current: {JSON.stringify(fields[key].current)}</span>
-      <span>Your draft: {JSON.stringify(fields[key].value)}</span><Space>
-        <Button size="small" onClick={()=>resolve(key,false)}>Use current</Button>
-        <Button size="small" onClick={()=>resolve(key,true)}>Save my draft</Button>
+    message={t("{value1} changed while you were editing", {value1: labels[key]})}
+    description={<Space direction="vertical"><span>{t("Current: {value1}", {value1: JSON.stringify(fields[key].current)})}</span>
+      <span>{t("Your draft: {value1}", {value1: JSON.stringify(fields[key].value)})}</span><Space>
+        <Button size="small" onClick={()=>resolve(key,false)}>{t("Use current")}</Button>
+        <Button size="small" onClick={()=>resolve(key,true)}>{t("Save my draft")}</Button>
       </Space></Space>}/>:null;
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
     <label htmlFor={`${problem.id}-${key}`}>{labels[key]}</label>
@@ -272,34 +274,34 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   const highball=fields.CHARACTERISTIC_HIGHBALL.value as {value?:{heightMetres?:number}}|null;
   const tide=fields.CHARACTERISTIC_TIDE_DEPENDENT.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null;
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.</Typography.Text>
+    <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
     {scalar("PROBLEM_NAME")}{scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
-    <div className="collaboration-field"><label>Landing</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
-      options={[1,2,3].map(value=>({value,label:`${"★".repeat(value)} · ${value} of 3 stars`}))}
+    <div className="collaboration-field"><label>{t("Landing")}</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
+      options={[1,2,3].map(value=>({value,label:t("{value1} · {value2} of 3 stars", {value1: "★".repeat(value), value2: value})}))}
       onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}
       onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)}/>
       {status("CHARACTERISTIC_LANDING")}{conflict("CHARACTERISTIC_LANDING")}</div>
     <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
-      onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>Highball</Checkbox>
-      {highball?<InputNumber aria-label="Known height in metres" disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null}
+      onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>{t("Highball")}</Checkbox>
+      {highball?<InputNumber aria-label={t("Known height in metres")} disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null}
         onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
         onChange={value=>change("CHARACTERISTIC_HIGHBALL",characteristic("HIGHBALL",value?{heightMetres:value}:{}))}/>:null}
       {status("CHARACTERISTIC_HIGHBALL")}{conflict("CHARACTERISTIC_HIGHBALL")}</div>
     <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
-      onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>Tide dependent</Checkbox>
-      {tide?<Space><InputNumber aria-label="Maximum tide height in metres" disabled={!hydrated} min={0.01} max={20}
+      onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>{t("Tide dependent")}</Checkbox>
+      {tide?<Space><InputNumber aria-label={t("Maximum tide height in metres")} disabled={!hydrated} min={0.01} max={20}
         value={tide.value?.maximumUsableHeightMetres??null}
         onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
         onChange={value=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
           value?{maximumUsableHeightMetres:value,referenceStation:tide.value?.referenceStation??"Cascais",datum:"CHART_DATUM"}:{}))}/>
-        <Input aria-label="Tide reference station" disabled={!hydrated} value={tide.value?.referenceStation??""}
+        <Input aria-label={t("Tide reference station")} disabled={!hydrated} value={tide.value?.referenceStation??""}
           onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
           onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
             tide.value?.maximumUsableHeightMetres?{maximumUsableHeightMetres:tide.value.maximumUsableHeightMetres,
               referenceStation:event.target.value,datum:"CHART_DATUM"}:{}))}/></Space>:null}
       {status("CHARACTERISTIC_TIDE_DEPENDENT")}{conflict("CHARACTERISTIC_TIDE_DEPENDENT")}</div>
-    <Tag color="blue">Drawpile keeps its own drawing lease</Tag>
+    <Tag color="blue">{t("Drawpile keeps its own drawing lease")}</Tag>
   </Space>;
 }

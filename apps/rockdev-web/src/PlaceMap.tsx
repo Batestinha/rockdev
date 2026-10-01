@@ -1,3 +1,4 @@
+import {useLanguage} from './language.js';
 import type {ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
 import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
@@ -687,6 +688,7 @@ export function PlaceMap({
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
+  const {t}=useLanguage();
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
@@ -1302,14 +1304,10 @@ export function PlaceMap({
         coordinatePicking || markerPlacementEnabled || terrainTool !== "NONE",
       )}
       role="region"
-      aria-label={markerPlacementEnabled ? "Place a draft marker on the map"
-        : coordinatePicking ? "Choose coordinates for the new location"
-        : terrainTool === "PROFILE" ? "Choose two points for a LiDAR elevation profile"
-          : terrainTool === "ELEVATION" ? "Choose a point to sample LiDAR elevation"
-            : "RockDev locations map"}
+      aria-label={markerPlacementEnabled ? t("Place a draft marker on the map") : coordinatePicking ? t("Choose coordinates for the new location") : terrainTool === "PROFILE" ? t("Choose two points for a LiDAR elevation profile") : terrainTool === "ELEVATION" ? t("Choose a point to sample LiDAR elevation") : t("RockDev locations map")}
     />
       <button type="button" className="map-mainland-overview" onClick={() => map.current?.fitBounds(MAINLAND_MAP_BOUNDS,
-        { padding: 36, bearing: 0, pitch: 0, duration: 500 })}>Portugal mainland</button>
+        { padding: 36, bearing: 0, pitch: 0, duration: 500 })}>{t("Portugal mainland")}</button>
       {candidateChoices ? <DiscoveryCandidateChoices choice={candidateChoices} candidates={detectorCandidates}
         onClose={() => setCandidateChoices(undefined)}
         onZoom={(coordinate, nextZoom) => { map.current?.easeTo({ center: coordinate, zoom: nextZoom }); setCandidateChoices(undefined); }}
