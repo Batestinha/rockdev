@@ -72,6 +72,8 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
         created.lineId,{mutationId:randomUUID()})).rejects.toMatchObject({code:"editor_conflict"});
       expect(await workflows.done(actor,created.lineId,{launchId:launch.launchId}))
         .toMatchObject({released:true,revisionRequested:true});
+      expect(await workflows.done(actor,created.lineId,{launchId:launch.launchId}))
+        .toMatchObject({released:true,revisionRequested:false});
       expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"RECONCILING"});
       const authenticatedBeforeSnapshot=await workflows.launchEditor(editor,created.lineId,
         {mutationId:randomUUID()});
@@ -102,6 +104,18 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
         .toMatchObject({released:false,revisionRequested:false});
       expect(await workflows.reconcileEditorActivity([])).toMatchObject({connected:0,released:1});
       expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"RECONCILING"});
+      const revisionsBeforeDone=(await pool.query("SELECT count(*)::int n FROM rockdev.outbox WHERE aggregate_id=$1 AND topic='drawing.revision.reconcile'",
+        [drawing.drawingDocumentId])).rows[0]!.n;
+      expect(await workflows.done(actor,created.lineId,{launchId:connected.launchId}))
+        .toMatchObject({released:true,revisionRequested:false});
+      expect(await workflows.done(actor,created.lineId,{launchId:connected.launchId}))
+        .toMatchObject({released:true,revisionRequested:false});
+      expect((await pool.query("SELECT count(*)::int n FROM rockdev.outbox WHERE aggregate_id=$1 AND topic='drawing.revision.reconcile'",
+        [drawing.drawingDocumentId])).rows[0]!.n).toBe(revisionsBeforeDone);
+      await expect(workflows.done(randomUUID(),created.lineId,{launchId:connected.launchId}))
+        .rejects.toMatchObject({code:'editor_launch_expired'});
+      await expect(workflows.done(actor,randomUUID(),{launchId:connected.launchId}))
+        .rejects.toMatchObject({code:'editor_launch_expired'});
     });
   },30_000);
   it("keeps export labels and creation identity when current metadata changes after freezing starts",async()=>{

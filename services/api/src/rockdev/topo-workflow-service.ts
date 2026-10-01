@@ -505,15 +505,25 @@ export class RockdevTopoWorkflowService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const lease = (await client.query<{ drawing_document_id: string; connected_at: Date | null }>(`
-        SELECT lease.drawing_document_id,lease.connected_at
+      const lease = (await client.query<{ drawing_document_id: string; connected_at: Date | null;
+        released_at: Date | null; release_reason: string | null }>(`
+        SELECT lease.drawing_document_id,lease.connected_at,lease.released_at,lease.release_reason
         FROM rockdev.topo_editor_leases lease
         JOIN rockdev.topo_editor_launches launch ON launch.id=lease.launch_id
         WHERE launch.id=$1 AND lease.topo_line_id=$2
-          AND lease.actor_user_id=$3 AND lease.released_at IS NULL
+          AND lease.actor_user_id=$3
         FOR UPDATE OF lease,launch
       `, [request.launchId, problemId, actorUserId])).rows[0];
       if (!lease) throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
+      if (lease.released_at) {
+        if (!['DONE','DISCONNECT'].includes(lease.release_reason??''))
+          throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
+        // The native disconnect snapshot can release the exact lease before
+        // the modal's acknowledgement reaches us. Its revision is already
+        // queued; acknowledging that release must not enqueue it again.
+        await client.query("COMMIT");
+        return RockdevEditorDoneResponseSchema.parse({problemId,released:true,revisionRequested:false});
+      }
       if (lease.connected_at) {
         // Done is a close request. Only an authoritative socket snapshot (or
         // the watchdog) may release a connected human editor.
