@@ -76,10 +76,12 @@ export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitA
       const extension=file?.slice(file.lastIndexOf('.'))??'.html';staticRequests++;
       const handoff=path.startsWith('/drawpile-auth/');
       res.writeHead(200,{'content-type':mime[extension]??'application/octet-stream','content-length':bytes.length,
+        'cross-origin-opener-policy':'same-origin','cross-origin-embedder-policy':'require-corp',
+        'cross-origin-resource-policy':'same-site',
         'cache-control':extension==='.html'||path==='/sw.js'?'no-cache':'public, max-age=31536000, immutable',
         ...(handoff?{'cache-control':'no-store','cross-origin-embedder-policy':'require-corp',
           'cross-origin-resource-policy':'same-site','referrer-policy':'no-referrer','x-content-type-options':'nosniff',
-          'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors https://rockdevdraw.topomare.de; base-uri 'none'; form-action 'none'"}:{}),
+          'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors https://rockdevdraw.topomare.de https://rockdev.topomare.de; base-uri 'none'; form-action 'none'"}:{}),
         ...(path==='/sw.js'?{'service-worker-allowed':'/'}:{})});res.end(req.method==='HEAD'?undefined:bytes);
     }catch{if(!res.headersSent)res.writeHead(404);res.end();}
   });
