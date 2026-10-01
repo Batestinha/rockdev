@@ -10,6 +10,7 @@ import {approachJournalDrafts} from './offline-approach-drafts.js';
 import {ApproachMap} from './ApproachMap.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
 import {ApproachOwnersEditor} from './ApproachOwnersEditor.js';
+import {HistoricalApproaches} from './HistoricalApproaches.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {loadSharedPlaceAccess,loadSharedEndpointContext,submitSharedApproachOperation} from './shared-access-api.js';
 import type {z} from 'zod';
@@ -175,6 +176,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
         </Space>
       </Card>;
     })}
+    {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
+      {...(mapCatalog?{catalog:mapCatalog}:{})} onChanged={()=>{void reload();onChanged();}}/>:null}
     {membership?<ApproachOwnersEditor key={`${membership.approachId}:${membership.membershipRevision}`} open={membershipOpen} approach={membership}
       contexts={contexts} online={online} network={network} {...(saved?{workspace:saved}:{})} {...(mapCatalog?{catalog:mapCatalog}:{})}
       radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??25} onRadiusSave={offline.rememberApproachSnapRadius}

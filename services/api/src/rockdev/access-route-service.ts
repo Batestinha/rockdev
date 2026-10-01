@@ -330,6 +330,10 @@ export class RockdevAccessRouteService {
         const response=RockdevAccessMutationResponseSchema.parse(replay.response_snapshot);
         await client.query("COMMIT");return {...response,replayed:true};
       }
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('shared-approach-write.v2',0))`);
+      if((await client.query(`SELECT 1 FROM rockdev.shared_approach_runtime_state WHERE singleton AND enabled`)).rowCount)
+        throw new RockdevAccessRouteError("resource_unavailable",
+          "Historical approach routes and endpoints are retained; use the Sector shared approach editor for new changes");
       const result=await operation(client,resourceId??randomUUID());
       const response=RockdevAccessMutationResponseSchema.parse({resourceKind,resourceId:result.resourceId,
         resultingRevision:result.resultingRevision,replayed:false});

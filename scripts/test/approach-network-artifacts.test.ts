@@ -1,10 +1,11 @@
 import {createHash} from 'node:crypto';
-import {mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
+import {chmod,mkdtemp,mkdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe,expect,it} from 'vitest';
 import {ApproachNetworkShardSchema,canonicalJson,snapApproach,type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import {buildApproachNetworkArtifacts} from '../approach-network-artifacts.js';
+import {verifyApproachNetworkRegistration} from '../register-approach-network.js';
 const sha=(bytes:string)=>createHash('sha256').update(bytes).digest('hex');
 describe('immutable original-node pedestrian network artifacts',()=>{
   it('pins source and shard bytes, retains paved-road junctions across geographic seams, and rejects replacement',async()=>{
@@ -25,6 +26,15 @@ describe('immutable original-node pedestrian network artifacts',()=>{
       await writeFile(join(sourceRoot,'receipt.json'),JSON.stringify(sourceReceipt));
       const {manifest,receipt}=await buildApproachNetworkArtifacts({sourceRoot,mapStoreRoot,expectedSourceSha256});
       expect(receipt.manifestSha256).toBe(sha(canonicalJson(manifest)));
+      const reviewed={schemaVersion:1,contract:'topomare.rockdev.approach-network-registration.v1',
+        id:'00000000-0000-4000-8000-000000000001',actorUserId:'00000000-0000-4000-8000-000000000002',
+        sourceCommit:'b'.repeat(40),sourceTree:'c'.repeat(40),releaseId:manifest.releaseId,manifestSha256:receipt.manifestSha256,
+        sourceSha256:expectedSourceSha256,buildReceiptSha256:sha(await readFile(join(mapStoreRoot,'approach-network',manifest.releaseId,'build-receipt.json'),'utf8')),
+        selectForAuthoring:false,expectedPreviousReleaseId:null,reason:'Review original-node network without enabling the editor'};
+      expect((await verifyApproachNetworkRegistration(mapStoreRoot,reviewed)).manifest).toEqual(manifest);
+      await expect(verifyApproachNetworkRegistration(mapStoreRoot,{...reviewed,activateSharedApproaches:true})).rejects.toThrow('reviewed compatibility receipt');
+      await expect(verifyApproachNetworkRegistration(mapStoreRoot,{...reviewed,sourceSha256:'d'.repeat(64)})).rejects.toThrow('reviewed source');
+      await expect(verifyApproachNetworkRegistration(mapStoreRoot,{...reviewed,buildReceiptSha256:'e'.repeat(64)})).rejects.toThrow('build receipt');
       expect(manifest.source.license).toBe('ODbL-1.0');
       const shards:ApproachNetworkShard[]=[];
       for(const descriptor of manifest.shards){
@@ -37,6 +47,12 @@ describe('immutable original-node pedestrian network artifacts',()=>{
       const result=snapApproach(shards,[[-8.6,40.01],[-8.5625,40.03]],1);
       expect(result.steps.map(e=>e.edgeId)).toEqual(['osm-way-1-0-1','osm-way-2-0-1']);
       expect(()=>snapApproach(shards,[[-8.59,40],[-8.6,40.01]],1)).toThrow('connected');
+      const lastShard=manifest.shards.at(-1)!,lastPath=join(mapStoreRoot,lastShard.path),retained=await readFile(lastPath,'utf8');
+      await chmod(lastPath,0o640);
+      await writeFile(lastPath,retained.replace('residential','residentialx'));
+      await expect(verifyApproachNetworkRegistration(mapStoreRoot,reviewed)).rejects.toThrow('immutable size');
+      await writeFile(lastPath,retained);
+      await chmod(lastPath,0o440);
       await expect(buildApproachNetworkArtifacts({sourceRoot,mapStoreRoot,expectedSourceSha256})).rejects.toMatchObject({code:'EEXIST'});
       await expect(buildApproachNetworkArtifacts({sourceRoot,mapStoreRoot,expectedSourceSha256:'b'.repeat(64)})).rejects.toThrow('reviewed source');
       await writeFile(join(sourceRoot,'receipt.json'),JSON.stringify({...sourceReceipt,schemaVersion:1}));

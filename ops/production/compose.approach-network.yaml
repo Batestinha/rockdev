@@ -1,0 +1,31 @@
+# Overlay for the reviewed, image-contained registration operation. Registration
+# preserves the editor gate by default and retains every older pinned release.
+services:
+  approach-network-register:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
+    pull_policy: always
+    profiles: [operator]
+    mem_limit: 512m
+    command: ["scripts/register-approach-network.ts", "/operation/registration.json", "${ROCKDEV_APPROACH_NETWORK_OPERATION_SHA256:?set reviewed operation file SHA-256}"]
+    environment:
+      ROCKDEV_DEPLOYMENT_MODE: production
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_APPROACH_MAP_STORE_ROOT: /map-data
+    secrets:
+      - source: owner_database_url
+        target: database-url
+        uid: "0"
+        gid: "0"
+        mode: 0400
+    volumes:
+      - {type: volume, source: map-data, target: /map-data, read_only: true, volume: {nocopy: true}}
+      - {type: bind, source: "${ROCKDEV_APPROACH_NETWORK_OPERATION_FILE:?set reviewed registration file}", target: /operation/registration.json, read_only: true}
+    networks: [backend]
+    depends_on:
+      database: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"

@@ -34,6 +34,7 @@ export function projectApproachOperation(saved:RockdevOfflineApproachContext,op:
   switch(op.kind){
     case 'APPROACH_CREATE':{
       const r=ApproachCreateRequestSchema.parse(request);
+      if(r.legacyRoute)throw Error('Historical Sector reassignment requires current online source evidence.');
       if(access.approaches.some(a=>a.approachId===r.approachId))throw Error('This original approach identity already exists.');
       access.approaches.push(createApproachRecord(actorId,r));
       for(const owner of r.owners)if(!access.sectorPreferences.some(p=>p.sectorId===owner.sectorId))access.sectorPreferences.push({sectorId:owner.sectorId,revision:1});break;

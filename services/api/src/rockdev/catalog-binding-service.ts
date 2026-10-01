@@ -69,10 +69,23 @@ export class RockdevCatalogBindingService {
         throw new RockdevPromotionError('snapshot_integrity_failed','Catalog receipt does not match all original sealed changes');
       const bindings:Binding[]=[],sources=new Map<string,string>();
       for(const change of envelope.changes){
-        const target=resource(change),entity=receipt.result.entities.find(e=>e.localRef===change.localRef)!;
+        let target=resource(change);const entity=receipt.result.entities.find(e=>e.localRef===change.localRef)!;
         if(change.targetCatalogEntityId&&entity.entityId!==change.targetCatalogEntityId)
           throw new RockdevPromotionError('snapshot_integrity_failed','Accepted Catalog identity differs from its sealed target');
         if(!target)continue;
+        if(target.resourceKind==='APPROACH'){
+          const legacy=(await client.query(`SELECT b.catalog_entity_id,
+            EXISTS(SELECT 1 FROM rockdev.legacy_approach_migrations m WHERE m.approach_id=b.resource_id AND m.disposition='CONVERTED')
+              OR EXISTS(SELECT 1 FROM rockdev.legacy_approach_reassignments r WHERE r.approach_id=b.resource_id) retained
+            FROM rockdev.catalog_entity_bindings_v3 b WHERE b.resource_kind='APPROACH_ROUTE' AND b.resource_id=$1 FOR SHARE OF b`,[target.resourceId])).rows[0];
+          if(legacy){
+            if(!legacy.retained||legacy.catalog_entity_id!==entity.entityId)
+              throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical Catalog identity');
+            // The original globally unique binding remains authoritative. Its
+            // namespace is retained for older readers and receipts.
+            target={...target,resourceKind:'APPROACH_ROUTE'};
+          }
+        }
         bindings.push({...target,catalogEntityId:entity.entityId,catalogVersion:entity.version});sources.set(`${target.resourceKind}:${target.resourceId}`,change.localRef);
       }
       if(new Set(bindings.map(b=>b.catalogEntityId)).size!==bindings.length)
@@ -88,6 +101,12 @@ export class RockdevCatalogBindingService {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))',[`rockdev-catalog-binding:${b.resourceKind}:${b.resourceId}`]);
         const current=(await client.query(`SELECT catalog_entity_id,catalog_version::text FROM rockdev.catalog_entity_bindings_v3
           WHERE resource_kind=$1 AND resource_id=$2 FOR UPDATE`,[b.resourceKind,b.resourceId])).rows[0];
+        if(b.resourceKind==='APPROACH'){
+          const legacy=(await client.query(`SELECT catalog_entity_id FROM rockdev.catalog_entity_bindings_v3
+            WHERE resource_kind='APPROACH_ROUTE' AND resource_id=$1 FOR SHARE`,[b.resourceId])).rows[0];
+          if(legacy&&legacy.catalog_entity_id!==b.catalogEntityId)
+            throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical Catalog identity');
+        }
         if(current&&current.catalog_entity_id!==b.catalogEntityId)
           throw new RockdevPromotionError('idempotency_conflict','A resource already has a different accepted Catalog identity; resolve it in Catalog review');
         await client.query(`INSERT INTO rockdev.catalog_entity_binding_history(resource_kind,resource_id,catalog_entity_id,catalog_version,

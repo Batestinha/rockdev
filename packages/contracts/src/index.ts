@@ -8,6 +8,7 @@ export * from "./catalog-v3.js";
 export * from "./catalog-v4.js";
 export * from "./catalog-v5.js";
 export * from "./catalog-access-v4.js";
+export * from "./catalog-sector-access-v4.js";
 export * from "./catalog-managed.js";
 export * from "./catalog-photo-replacement.js";
 export * from "./photo-replacement-draft.js";

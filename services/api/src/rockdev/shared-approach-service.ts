@@ -1,11 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {ApproachCreateRequestSchema,ApproachIdentityPatchSchema,ApproachMembershipPatchSchema,ApproachMutationResponseSchema,
-  ApproachPathPatchSchema,ApproachQueryV2Schema,ApproachRecordSchema,ApproachRetireSchema,ApproachSegmentPatchSchema,
+  ApproachPathPatchSchema,ApproachQueryV2Schema,ApproachRecordSchema,ApproachRetireSchema,ApproachSegmentPatchSchema,RockdevHistoricalApproachSchema,
   RockdevAccessPlaceResponseV2Schema,RockdevAccessEndpointContextV2Schema,UuidSchema,SectorApproachPreferencesSchema,canonicalJson,matchesApproachPathFilters,
   RockdevParkingCreateRequestV2Schema,RockdevParkingUpdateRequestV2Schema,RockdevEntryCreateRequestV2Schema,
   RockdevEntryUpdateRequestV2Schema,RockdevAccessRetireRequestV2Schema,RockdevOfflineApproachContextSchema,
-  approachComponentIdentity,type ApproachRecord,type ApproachOwnerContextSchema,type ApproachSection} from '@topomare/rockdev-contracts';
+  approachComponentIdentity,requireHistoricalApproachGeometry,type ApproachRecord,type ApproachOwnerContextSchema,type ApproachSection} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {RockdevAccessRouteService} from './access-route-service.js';
@@ -26,11 +26,15 @@ export class RockdevSharedApproachService{
   async forPlace(actorUserId:string,placeId:string,rawQuery:unknown={}){
     const q=ApproachQueryV2Schema.parse({characteristicFilters:[],...rawQuery as object}),client=await this.pool.connect();
     try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
       const place=(await client.query<{kind:string}>(`SELECT kind::text FROM rockdev.development_place_containers
         WHERE id=$1 AND tombstoned_at IS NULL UNION ALL SELECT 'BOULDER' FROM rockdev.boulders
         WHERE id=$1 AND place_epoch=2 AND tombstoned_at IS NULL`,[placeId])).rows[0];
       if(!place)throw new RockdevSharedApproachError('resource_not_found','Place was not found');
-      const legacy=await this.legacy.forPlace(placeId),approaches:ApproachRecord[]=[];
+      const legacy=await this.legacy.forPlace(placeId,{},client),approaches:ApproachRecord[]=[];
+      const history=legacy.routes.length?(await client.query(`SELECT m.route_id,m.disposition,r.approach_id
+        FROM rockdev.legacy_approach_migrations m LEFT JOIN rockdev.legacy_approach_reassignments r ON r.route_id=m.route_id
+        WHERE m.route_id=ANY($1::uuid[]) AND m.disposition<>'CONVERTED' ORDER BY m.route_id`,[legacy.routes.map(r=>r.routeId)])).rows:[];
       if(place.kind==='SECTOR'){
         const rows=(await client.query<{payload:unknown}>(`SELECT approach.payload FROM rockdev.shared_approaches approach
           JOIN rockdev.shared_approach_owners owner ON owner.approach_id=approach.id
@@ -42,12 +46,15 @@ export class RockdevSharedApproachService{
       }
       const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
       const pref=place.kind==='SECTOR'?(await client.query<{revision:string}>(`SELECT revision::text FROM rockdev.sector_approach_preferences WHERE sector_id=$1`,[placeId])).rows[0]?.revision??'1':null;
-      return RockdevAccessPlaceResponseV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.access.v2',placeId,placeKind:place.kind,
+      const response=RockdevAccessPlaceResponseV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.access.v2',placeId,placeKind:place.kind,
         parkings:legacy.parkings,accessPoints:place.kind==='SECTOR'?legacy.accessPoints:[],approaches,
+        historicalRoutes:history.map(h=>RockdevHistoricalApproachSchema.parse({route:legacy.routes.find(r=>r.routeId===h.route_id),
+          disposition:h.disposition,...(h.approach_id?{reassignedApproachId:h.approach_id}:{})})),
         ownerContext:approaches.flatMap(a=>a.owners.map(o=>({sectorId:o.sectorId,approachId:a.approachId,pathId:o.pathId,
           geometryRevision:a.paths.find(p=>p.pathId===o.pathId)!.geometryRevision,membershipRevision:o.membershipRevision,preferenceRevision:o.preferenceRevision}))),
-        network:await this.network.current(),snapRadiusMetres:radius,preferenceRevision:pref===null?null:Number(pref)});
-    }finally{client.release();}
+        network:await this.network.current(client),snapRadiusMetres:radius,preferenceRevision:pref===null?null:Number(pref)});
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
   async endpointContext(endpointId:string,kind:'PARKING'|'ENTRY_POINT'){
     UuidSchema.parse(endpointId);const client=await this.pool.connect();
@@ -111,7 +118,33 @@ export class RockdevSharedApproachService{
     return this.mutation(actorUserId,'APPROACH',r.approachId,r,async client=>{
       if((await client.query(`SELECT id FROM rockdev.shared_approaches WHERE id=$1`,[r.approachId])).rowCount)
         throw new RockdevSharedApproachError('idempotency_conflict','Approach identity already exists');
-      const record=createApproachRecord(actorUserId,r);await this.validate(client,record);await this.persist(client,actorUserId,r,record);
+      if(!r.legacyRoute&&(await client.query(`SELECT 1 FROM rockdev.approach_routes WHERE id=$1`,[r.approachId])).rowCount)
+        throw new RockdevSharedApproachError('idempotency_conflict','A historical approach identity requires explicit Sector reassignment');
+      const record=createApproachRecord(actorUserId,r);
+      if(r.legacyRoute){
+        const source=(await client.query(`SELECT route.parking_id,route.aggregate_revision::text,route.geometry_revision::text,
+          ST_AsGeoJSON(route.geometry,15)::jsonb geometry,m.disposition,m.original_payload,m.original_sha256
+          FROM rockdev.approach_routes route JOIN rockdev.legacy_approach_migrations m ON m.route_id=route.id
+          WHERE route.id=$1 AND route.tombstoned_at IS NULL FOR SHARE OF route`,[r.legacyRoute.routeId])).rows[0];
+        if(!source||source.disposition!=='SECTOR_REASSIGNMENT_REQUIRED')
+          throw new RockdevSharedApproachError('resource_unavailable','Only a retained Boulder approach can be explicitly reassigned to a Sector');
+        if(Number(source.aggregate_revision)!==r.legacyRoute.expectedRevision)approachConflict('The historical approach revision changed');
+        if(source.parking_id!==record.parkingId)
+          throw new RockdevSharedApproachError('invalid_endpoint','Historical reassignment retains its original parking');
+        requireHistoricalApproachGeometry(record,source.geometry.coordinates);
+        const path=record.paths[0]!;path.geometryRevision=Number(source.geometry_revision)+1;
+        path.characteristics=source.original_payload.characteristics.map((c:{key:string;value_schema_version:number;payload:unknown;
+          basis_geometry_revision:number;observed_at:string;observer_user_id:string})=>({key:c.key,valueSchemaVersion:c.value_schema_version,
+          value:c.payload,geometryRevision:Number(c.basis_geometry_revision),status:'NEEDS_REVIEW',observedAt:new Date(c.observed_at).toISOString(),actorUserId:c.observer_user_id}));
+        if(r.paths[0]!.characteristics.length)
+          throw new RockdevSharedApproachError('invalid_geometry','Review retained historical characteristics after the Sector reassignment is saved');
+        ApproachRecordSchema.parse(record);
+      }
+      await this.validate(client,record);await this.persist(client,actorUserId,r,record);
+      if(r.legacyRoute)await client.query(`INSERT INTO rockdev.legacy_approach_reassignments
+        (route_id,approach_id,sector_id,actor_user_id,mutation_id,original_sha256)
+        SELECT route_id,$2,$3,$4,$5,original_sha256 FROM rockdev.legacy_approach_migrations WHERE route_id=$1`,
+        [r.legacyRoute.routeId,record.approachId,record.owners[0]!.sectorId,actorUserId,r.mutationId]);
       return this.response(r.mutationId,'APPROACH',r.approachId,{identity:1,membership:1});
     });
   }

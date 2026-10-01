@@ -5,7 +5,7 @@ import {ApproachCoordinateSchema,ApproachNetworkBindingSchema,ApproachSectionSch
 import {CharacteristicFilterQuerySchema,CharacteristicStarsSchema,approachDistanceCharacteristic} from './characteristics.js';
 import {RockdevParkingRecordSchema,RockdevSectorAccessPointRecordSchema,RockdevParkingCreateRequestSchema,
   RockdevParkingUpdateRequestSchema,RockdevSectorAccessPointCreateRequestSchema,RockdevSectorAccessPointUpdateRequestSchema,
-  RockdevAccessRetireRequestSchema} from './rockdev-access.js';
+  RockdevAccessRetireRequestSchema,RockdevApproachRouteRecordSchema} from './rockdev-access.js';
 
 export const ROCKDEV_ACCESS_V2_CONTRACT='topomare.rockdev.access.v2' as const;
 const Revision=z.number().int().positive().safe();
@@ -64,12 +64,15 @@ export const RockdevParkingUpdateRequestV2Schema=RockdevParkingUpdateRequestSche
 export const RockdevEntryUpdateRequestV2Schema=RockdevSectorAccessPointUpdateRequestSchema.extend({ownerContext:Contexts}).strict();
 export const RockdevAccessRetireRequestV2Schema=RockdevAccessRetireRequestSchema.extend({ownerContext:Contexts}).strict();
 export const ApproachCreateRequestSchema=z.object({...Common,approachId:UuidSchema,name:Name,parkingId:UuidSchema,
+  legacyRoute:z.object({routeId:UuidSchema,expectedRevision:Revision}).strict().optional(),
   segments:z.array(ApproachSegmentInputSchema).min(1).max(2048),paths:z.array(ApproachPathInputSchema).min(1).max(128),
   owners:z.array(z.object({sectorId:UuidSchema,pathId:UuidSchema}).strict()).min(1).max(128)}).strict().superRefine((a,ctx)=>{
     if(new Set(a.owners.map(o=>o.sectorId)).size!==a.owners.length||new Set(a.owners.map(o=>o.pathId)).size!==a.owners.length||
       new Set(a.segments.map(s=>s.segmentId)).size!==a.segments.length||new Set(a.paths.map(p=>p.pathId)).size!==a.paths.length||a.paths.length!==a.owners.length||
       a.owners.some(o=>!a.paths.some(p=>p.pathId===o.pathId))||a.paths.some(p=>p.segmentIds.some(id=>!a.segments.some(s=>s.segmentId===id))))
       ctx.addIssue({code:'custom',message:'Creation requires unique references and a complete path for every sector owner'});
+    if(a.legacyRoute&&(a.approachId!==a.legacyRoute.routeId||a.owners.length!==1))
+      ctx.addIssue({code:'custom',message:'Historical reassignment retains its approach identity and requires one explicit Sector'});
   });
 export const ApproachIdentityPatchSchema=z.object({...Common,expectedIdentityRevision:Revision,
   name:Name.optional(),parkingId:UuidSchema.optional(),ownerContext:Contexts}).strict()
@@ -96,10 +99,15 @@ export const ApproachMutationResponseSchema=z.object({schemaVersion:z.literal(2)
   mutationId:UuidSchema,resourceKind:z.enum(['APPROACH','SEGMENT','PATH','OWNERS','PREFERENCES','PARKING','ENTRY_POINT']),
   resourceId:UuidSchema,revisions:z.record(z.string().min(1).max(100),Revision),replayed:z.boolean(),
   forkedSegmentId:UuidSchema.optional()}).strict();
+export const RockdevHistoricalApproachSchema=z.object({route:RockdevApproachRouteRecordSchema,
+  disposition:z.enum(['SECTOR_REASSIGNMENT_REQUIRED','NEEDS_REPAIR','RETIRED_HISTORY']),
+  reassignedApproachId:UuidSchema.optional()}).strict();
+export type RockdevHistoricalApproach=z.infer<typeof RockdevHistoricalApproachSchema>;
 export const RockdevAccessPlaceResponseV2Schema=z.object({schemaVersion:z.literal(2),contract:z.literal(ROCKDEV_ACCESS_V2_CONTRACT),
   placeId:UuidSchema,placeKind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA']),
   parkings:z.array(RockdevParkingRecordSchema).max(1000),accessPoints:z.array(RockdevSectorAccessPointRecordSchema).max(1000),
   approaches:z.array(ApproachRecordSchema).max(1000),ownerContext:Contexts,
+  historicalRoutes:z.array(RockdevHistoricalApproachSchema).max(2000).optional(),
   network:ApproachNetworkBindingSchema.nullable(),snapRadiusMetres:z.number().finite().min(1).max(100),
   preferenceRevision:Revision.nullable(),
 }).strict().refine(p=>p.placeKind==='SECTOR'||p.approaches.length===0&&p.ownerContext.length===0,

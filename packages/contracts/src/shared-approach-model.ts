@@ -52,6 +52,19 @@ export function createApproachRecord(actorUserId:string,input:z.infer<typeof App
   return ApproachRecordSchema.parse({approachId:r.approachId,name:r.name,parkingId:r.parkingId,identityRevision:1,membershipRevision:1,
     segments,paths,owners:r.owners.map(o=>({...o,approachId:r.approachId,membershipRevision:1,preferenceTier:null,preferenceRevision:1,preferred:false}))});
 }
+/** Reassignment retains every saved vertex in its original order. The only
+ * added geometry is an explicit connector at either endpoint. */
+export function requireHistoricalApproachGeometry(record:ApproachRecord,original:readonly [number,number][]){
+  if(original.length<2)throw new RockdevSharedApproachError('invalid_geometry','The historical approach needs its complete saved geometry');
+  const path=record.paths[0]!;
+  const same=(a:readonly number[],b:readonly number[])=>a[0]===b[0]&&a[1]===b[1];
+  const offset=same(path.coordinates[0]!,original[0]!)?0:1;
+  const suffix=path.coordinates.length-offset-original.length;
+  if(record.paths.length!==1||suffix<0||suffix>1||
+    original.some((p,i)=>!path.coordinates[offset+i]||!same(p,path.coordinates[offset+i]!))||
+    record.segments.some(s=>s.sections.some(section=>section.mode!=='FREE')))
+    throw new RockdevSharedApproachError('invalid_geometry','Reassignment must preserve the exact historical path with explicit Free endpoint connectors');
+}
 export function editApproachIdentity(current:ApproachRecord,input:z.infer<typeof ApproachIdentityPatchSchema>):ApproachRecord{
   active(current);const r=ApproachIdentityPatchSchema.parse(input),next=structuredClone(current);
   equalRevision(next.identityRevision,r.expectedIdentityRevision,'Approach identity');

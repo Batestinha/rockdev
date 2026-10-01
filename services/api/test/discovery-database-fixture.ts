@@ -8,7 +8,9 @@ export async function discoveryDatabaseFixture(file: string, run: (client: PoolC
   const url = new URL((await readFile(file, "utf8")).trim());
   const fixturePort = process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_PORT;
   const ports = ["55487", "55488", ...(fixturePort && /^(?:[1-9][0-9]{3,4})$/.test(fixturePort) ? [fixturePort] : [])];
-  if (url.hostname !== "127.0.0.1" || !(ports.includes(url.port)) || url.pathname !== "/rockdev")
+  const dedicatedLocal = url.hostname === "127.0.0.1" && ports.includes(url.port);
+  const dedicatedContainer = process.env.ROCKDEV_DISCOVERY_TEST_CONTAINER === "1" && url.hostname === "database-test" && url.port === "5432";
+  if ((!dedicatedLocal && !dedicatedContainer) || url.pathname !== "/rockdev")
     throw new Error("dedicated discovery PostgreSQL fixture required");
   const pool = new pg.Pool({ connectionString: url.toString(), max: 1 });
   const client = await pool.connect();
@@ -20,7 +22,11 @@ export async function discoveryDatabaseFixture(file: string, run: (client: PoolC
         const name = `discovery_test_${++sequence}`; savepoints.push(name);
         return client.query(`SAVEPOINT ${name}`);
       }
-      if (sql === "COMMIT") return client.query(`RELEASE SAVEPOINT ${savepoints.pop()!}`);
+      if (sql === "COMMIT") {
+        await client.query("SET CONSTRAINTS ALL IMMEDIATE");
+        await client.query("SET CONSTRAINTS ALL DEFERRED");
+        return client.query(`RELEASE SAVEPOINT ${savepoints.pop()!}`);
+      }
       if (sql === "ROLLBACK") return client.query(`ROLLBACK TO SAVEPOINT ${savepoints.pop()!}`);
       return client.query(sql, values);
     },

@@ -1,5 +1,5 @@
 import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevCurrentPlacePromotionSnapshot, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
-import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Tag, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { configuredCatalogReviewUrl } from "./config.js";
@@ -123,6 +123,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         </div>)}
         {snapshot.schemaVersion===5?<><Typography.Title level={5}>Shared approaches</Typography.Title>
           {snapshot.access.approaches.map(a=><div key={a.approachId}><strong>{a.name}</strong> · {a.owners.length} owning Sectors
+            {a.retiredAt?<Tag color="orange">Retire for every owning Sector</Tag>:null}
             {a.owners.map(o=><p key={o.sectorId}>{[...snapshot.ancestorChain,...snapshot.subtree].find(p=>p.placeId===o.sectorId)?.name??o.sectorId} · {Math.round(a.paths.find(p=>p.pathId===o.pathId)!.distanceMetres)} m · {o.preferenceTier===null?'Unranked':`Tier ${o.preferenceTier}`}</p>)}</div>)}
           {snapshot.scope==='APPROACHES'?<Typography.Paragraph>This snapshot contains shared approach context and its place hierarchy.</Typography.Paragraph>:null}</>:null}
         <Typography.Title level={5}>Photos and verified topos</Typography.Title>

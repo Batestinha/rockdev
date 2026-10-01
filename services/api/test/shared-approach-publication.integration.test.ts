@@ -11,6 +11,7 @@ import {RockdevCatalogBindingService} from '../src/rockdev/catalog-binding-servi
 import {HttpRockdbCatalogProposalBoundary} from '../src/rockdev/catalog-proposal-boundary.js';
 import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from '../src/rockdev/topo-workflow-service.js';
+import {loadPlacePromotionSharedAccess} from '../src/rockdev/promotion-shared-access.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('shared approach Catalog publication with real PostGIS guards',()=>{
@@ -151,6 +152,31 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       expect((await owner.query('SELECT count(*)::int n FROM rockdev.catalog_entity_binding_history WHERE resource_id=$1',[approachId])).rows[0].n).toBe(2);
       expect((await identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'})).bindings).toEqual(imported.bindings);
       expect((await owner.query('SELECT snapshot_sha256 FROM rockdev.place_promotion_snapshots_v2 WHERE id=$1',[sealed.snapshotId])).rows[0].snapshot_sha256).toBe(sealed.snapshotSha256);
+      const retiringAccess=await approaches.forPlace(actor,sectorA),retiring=retiringAccess.approaches[0]!;
+      await approaches.retire(actor,approachId,{...common(),expectedIdentityRevision:retiring.identityRevision,
+        expectedMembershipRevision:retiring.membershipRevision,ownerContext:retiringAccess.ownerContext,reason:'Access closed for every owner'});
+      await approaches.retireEndpoint(actor,entryA,'ENTRY_POINT',{...common(),expectedRevision:1,ownerContext:[],reason:'Arrival no longer available'});
+      const retirementSnapshot=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},5);
+      if(retirementSnapshot.schemaVersion!==5)throw Error('v5 retirement required');
+      const retirementChange=retirementSnapshot.envelope.changes.find(c=>'paths' in c)!;
+      if(!('retirement' in retirementChange))throw Error('Shared retirement evidence required');
+      expect(retirementChange.retirement!.reason).toBe('Access closed for every owner');
+      expect(retirementSnapshot.envelope.changes.some(c=>c.entityKind==='ACCESS_FEATURE'&&c.featureKind==='SECTOR_MARKER')).toBe(false);
+      const retirementProposalId=randomUUID(),retirementHttp={
+        submitSealedPlaceSnapshot:async()=>({id:retirementProposalId,state:'SUBMITTED',created:true,
+          payloadSha256:createHash('sha256').update(canonicalJson(retirementSnapshot.envelope)).digest('hex')}),
+        loadPublicationReceipt:async()=>{
+          const result={proposalId:retirementProposalId,entities:retirementSnapshot.envelope.changes.map(c=>({localRef:c.localRef,
+            entityId:entities.find(e=>e.localRef===c.localRef)!.entityId,version:3}))};
+          return {...acceptedReceipt!,sourceRecordId:retirementSnapshot.envelope.sourceRecordId,sourceVersion:retirementSnapshot.envelope.sourceVersion,
+            payloadSha256:createHash('sha256').update(canonicalJson(retirementSnapshot.envelope)).digest('hex'),result,
+            resultSha256:createHash('sha256').update(canonicalJson(result)).digest('hex')};
+        }};
+      await new RockdevPromotionService(pool,access,retirementHttp).submitPlaceSnapshot(actor,retirementSnapshot.snapshotId,
+        {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},5);
+      await new RockdevCatalogBindingService(pool,access,retirementHttp).reconcile(actor,retirementSnapshot.snapshotId,
+        {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256},{});
+      expect((await loadPlacePromotionSharedAccess(owner,retirementSnapshot.subtree)).access.approaches).toEqual([]);
     });
   },30_000);
 });

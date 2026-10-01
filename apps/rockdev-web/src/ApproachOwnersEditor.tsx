@@ -17,7 +17,7 @@ type Path=z.infer<typeof ApproachPathInputSchema>;
 type Context=z.infer<typeof ApproachOwnerContextSchema>;
 type Entry=z.infer<typeof RockdevSectorAccessPointRecordSchema>;
 
-function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
+export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
     [loading,setLoading]=useState(false),[error,setError]=useState<string>();
