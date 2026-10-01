@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
-import {ApproachRecordSchema,approachLength,canonicalJson,type CatalogPublicationReceiptV1} from '@topomare/rockdev-contracts';
+import {ApproachRecordSchema,approachLength,canonicalJson,CatalogProposalEnvelopeV4Schema,RockdevPlacePromotionSnapshotV4Schema,type CatalogPublicationReceiptV1} from '@topomare/rockdev-contracts';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevAccessRouteService} from '../src/rockdev/access-route-service.js';
 import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
@@ -8,6 +8,7 @@ import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js
 import type {AccessService} from '../src/access-service.js';
 import {RockdevPromotionService} from '../src/rockdev/promotion-service.js';
 import {RockdevCatalogBindingService} from '../src/rockdev/catalog-binding-service.js';
+import {loadPlacePromotionAccess} from '../src/rockdev/promotion-access.js';
 import type {RockdevCatalogProposalSubmitter} from '../src/rockdev/catalog-proposal-boundary.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
@@ -40,8 +41,10 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       }
       const before=(await owner.query(`SELECT to_jsonb(r) payload FROM rockdev.approach_routes r ORDER BY id`)).rows;
       const receipts=(await owner.query('SELECT to_jsonb(m) payload FROM rockdev.access_mutations m ORDER BY mutation_id')).rows;
-      // Issue and import a real sealed v4 publication before conversion. Later
-      // v5 refresh must keep this globally unique historical binding namespace.
+      // Seed an already-issued historical v4 publication with its strict contract
+      // and real legacy access records. Current ALL readiness is independently
+      // tested; it must not be bypassed to fabricate an Advanced Boulder here.
+      // Import and v5 refresh use the real services and SQL evidence guards.
       const hash=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
       const grants={check:async()=>({allowed:true})} as unknown as AccessService;
       let accepted:CatalogPublicationReceiptV1|undefined,proposalId=randomUUID();
@@ -51,11 +54,31 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       }};
       const promotions=new RockdevPromotionService(pool,grants,boundary),identities=new RockdevCatalogBindingService(pool,grants,boundary);
       const revision=async()=>Number((await owner.query('SELECT aggregate_revision FROM rockdev.development_place_containers WHERE id=$1',[sector])).rows[0]!.aggregate_revision);
-      const old=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
-        expectedAggregateRevision:await revision(),visibility:'MEMBERS'},4);
-      if(old.schemaVersion!==4)throw Error('Historical v4 snapshot required');
-      await promotions.submitPlaceSnapshot(actor,old.snapshotId,{mutationId:randomUUID(),expectedSnapshotSha256:old.snapshotSha256,
-        expectedAggregateRevision:await revision()}, {},4);
+      const current=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
+        expectedAggregateRevision:await revision(),visibility:'MEMBERS',scope:'APPROACHES'},5);
+      const access=await loadPlacePromotionAccess(owner,[sector]);
+      const {scope:_scope,envelope:currentEnvelope,access:_access,snapshotSha256:_sha,...base}=current;
+      const snapshotId=randomUUID();
+      const envelope=CatalogProposalEnvelopeV4Schema.parse({...currentEnvelope,schemaVersion:4,
+        contract:'topomare.rockdb.catalog-proposal.v4',sourceVersion:`aggregate:${await revision()}:snapshot:${snapshotId}`,
+        idempotencyKey:`rockdev-place-promotion:${snapshotId}`,
+        changes:[...currentEnvelope.changes.filter(c=>c.entityKind==='PLACE'),...access.changes],
+        provenance:[...currentEnvelope.provenance,...access.provenance]});
+      const payload={...base,schemaVersion:4,contract:'topomare.rockdev.place-promotion.v4',snapshotId,access:access.access,envelope};
+      const old=RockdevPlacePromotionSnapshotV4Schema.parse({...payload,snapshotSha256:hash(payload)});
+      await owner.query(`INSERT INTO rockdev.place_promotion_snapshots_v2
+        (id,mutation_id,selected_container_place_id,actor_user_id,request_sha256,selected_aggregate_revision,
+          canonical_payload,snapshot_sha256,sealed_at) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`,
+        [snapshotId,randomUUID(),sector,actor,hash({fixture:'already-issued-v4'}),await revision(),
+          canonicalJson(payload),old.snapshotSha256,old.sealedAt]);
+      const member=old.subtree[0]!;
+      await owner.query(`INSERT INTO rockdev.place_promotion_snapshot_members_v2
+        (snapshot_id,ordinal,member_kind,container_place_id,aggregate_revision,geometry_revision,member_sha256)
+        VALUES($1,0,'SELECTED',$2,$3,$4,$5)`,[snapshotId,sector,member.aggregateRevision,member.geometryRevision,hash(member)]);
+      await owner.query(`INSERT INTO rockdev.place_catalog_submissions_v2
+        (id,snapshot_id,request_id,proposal_id,request_sha256,response_sha256,rockdb_endpoint_version,submitted_by)
+        VALUES($1,$2,$3,$4,$5,$6,'v4',$7)`,[randomUUID(),snapshotId,randomUUID(),proposalId,
+          hash({fixture:'historical-v4-submit'}),hash({proposalId}),actor]);
       const canonicalIds=new Map(old.envelope.changes.map(c=>[c.localRef,randomUUID()]));
       const oldResult={proposalId,entities:old.envelope.changes.map(c=>({localRef:c.localRef,entityId:canonicalIds.get(c.localRef)!,version:1}))};
       accepted={schemaVersion:1,contract:'topomare.rockdb.publication-receipt.v1',sourceSystem:'ROCKDEV',
@@ -81,8 +104,8 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       await owner.query('UPDATE rockdev.shared_approach_runtime_state SET enabled=true,activated_at=clock_timestamp() WHERE singleton');
       await owner.query('SET LOCAL ROLE rockdev_api');
       const service=new RockdevSharedApproachService(pool,new ApproachNetworkService(pool,'/tmp/unused-legacy-network'));
-      const access=await service.forPlace(actor,sector),pathId=converted.paths[0]!.pathId;
-      await service.path(actor,converted.approachId,pathId,{...common(),ownerContext:access.ownerContext,notes:{expectedRevision:1,value:'Independent new note'}});
+      const sharedAccess=await service.forPlace(actor,sector),pathId=converted.paths[0]!.pathId;
+      await service.path(actor,converted.approachId,pathId,{...common(),ownerContext:sharedAccess.ownerContext,notes:{expectedRevision:1,value:'Independent new note'}});
       expect((await service.forPlace(actor,sector)).approaches[0]!.paths[0]!.notes).toBe('Independent new note');
       const shared=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
         expectedAggregateRevision:await revision(),visibility:'MEMBERS',scope:'APPROACHES'},5);
