@@ -24,6 +24,9 @@ const buildKeys = [
   "VITE_DRAWPILE_EXTAUTH_GROUP",
   "VITE_ROCKDEV_MERGIN_URL",
   "VITE_ROCKDEV_DRAWPILE_CLIENT_URL",
+  "VITE_ROCKDEV_OFFLINE_FIELD_ENABLED",
+  "VITE_ROCKDEV_SHARED_APPROACHES_ENABLED",
+  "VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED",
   "VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE",
   "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE",
   "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION",
@@ -110,6 +113,11 @@ export function validateBuildEnvironment(environment) {
       `https://rockdevmap.topomare.de/projects/topomare/${project}`), "Mergin URL is invalid");
   invariant(environment.get("VITE_ROCKDEV_DRAWPILE_CLIENT_URL") ===
     "https://rockdevdraw.topomare.de", "Drawpile URL is invalid");
+  for (const key of ["VITE_ROCKDEV_OFFLINE_FIELD_ENABLED",
+    "VITE_ROCKDEV_SHARED_APPROACHES_ENABLED",
+    "VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED"]) {
+    invariant(["true", "false"].includes(environment.get(key)), `${key} must be true or false`);
+  }
   invariant(environment.get("VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE")?.includes("{proposalId}"),
     "Catalog review URL template is invalid");
   const tile = environment.get("VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE") ?? "";

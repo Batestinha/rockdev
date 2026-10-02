@@ -56,6 +56,9 @@ test("optional Google configuration preserves disabled releases and validates ex
     ["VITE_DRAWPILE_EXTAUTH_GROUP", "rockdev-drawers"],
     ["VITE_ROCKDEV_MERGIN_URL", "https://rockdevmap.topomare.de/projects/topomare/rockdev-field-v3"],
     ["VITE_ROCKDEV_DRAWPILE_CLIENT_URL", "https://rockdevdraw.topomare.de"],
+    ["VITE_ROCKDEV_OFFLINE_FIELD_ENABLED", "true"],
+    ["VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "false"],
+    ["VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED", "false"],
     ["VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE", "https://rockdb.topomare.de/review/{proposalId}"],
     ["VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE", "https://tiles.example/{z}/{x}/{y}"],
     ["VITE_ROCKDEV_MAP_TILE_ATTRIBUTION", "Map attribution"],
@@ -74,6 +77,12 @@ test("optional Google configuration preserves disabled releases and validates ex
   assert.doesNotThrow(() => validateBuildEnvironment(environment));
   environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "unlimited");
   assert.throws(() => validateBuildEnvironment(environment), /Invalid Google usage control/u);
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "ROCKDEV_LIMIT");
+  environment.set("VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "yes");
+  assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
+  environment.set("VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "false");
+  environment.set("VITE_ROCKDEV_OFFLINE_FIELD_ENABLED", "disabled");
+  assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
 });
 
 test("the recorded release build-image set includes the geospatial tool boundary", () => {
@@ -113,8 +122,9 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.doesNotMatch(compose, /ROCKDEV_MAP_IMAGERY_FILE_NAME|arrabida-/u);
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
-  assert.match(releaseBuilder, /ROCKDEV_DISCOVERY_ENABLED=false/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=196_topo_worker_legacy_function_privileges\.sql/u);
+  assert.doesNotMatch(releaseBuilder,
+    /ROCKDEV_(?:DGT_ACQUISITION|SPATIAL_EPOCH|DISCOVERY)_ENABLED=/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=239_order_manual_scanning\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);

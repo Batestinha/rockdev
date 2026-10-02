@@ -497,10 +497,8 @@ async function main() {
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
-    "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
-    "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
-    "ROCKDEV_DISCOVERY_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=196_topo_worker_legacy_function_privileges.sql",
+    "# Activation flags remain in the reviewed production runtime environment.",
+    "ROCKDEV_MIGRATION_TARGET=239_order_manual_scanning.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

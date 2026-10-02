@@ -25,9 +25,12 @@ and revalidates its upstream identity, base images, artifact hashes, and registr
 selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the current release
 images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
-checkout, and copy the generated `runtime-images.env`, `runtime-integrity.env`, and
-`geospatial-runtime.env` values into the owner-private production environment. The last file binds
-the map-acquisition imagery and terrain filenames to the validated deployment manifest.
+checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
+owner-private production environment. Apply the migration target from `geospatial-runtime.env`
+without replacing the reviewed DGT acquisition, spatial epoch, or Discovery activation flags.
+The image-contained map acquisition service remains bound to the validated deployment manifest.
+Keep offline field support and the other reviewed web feature flags explicit in `release-build.env`;
+the strict release contract rejects missing or non-boolean selections.
 
 Boulder discovery uses one v5 worker for native terrain, independent imagery, training and evaluation.
 Initialize `detector-data` with `detector-data-init`; sources live under
