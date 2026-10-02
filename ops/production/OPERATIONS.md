@@ -7,6 +7,12 @@ only public gateway and RockDB remains the only canonical Catalog. Keep all four
 closed, or restricted to the deployment runner, until the staged cutover section. No production
 container mounts repository source and no production operator script runs directly on the host.
 
+Host maintenance must leave `topomare-storage-monitor.timer` active. Every application unit has a
+`Requires=topomare-storage-monitor.timer` dependency, so stopping that timer propagates a stop to the
+application stacks. To hold storage checks during a bounded maintenance operation, runtime-mask only
+`topomare-storage-monitor.service`, leave the timer active, and remove the runtime mask when the hold
+ends. Verify the timer remains active and the service inactive before starting an application unit.
+
 ## 1. Assemble one immutable release
 
 Use a reviewed source snapshot. Publication tags bind both the commit and exact source tree, so a

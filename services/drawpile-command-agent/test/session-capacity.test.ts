@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { DrawpileSessionCapacitySchema, ensureDrawpileSessionCapacity } from "../src/session-capacity.js";
+import { DrawpileSessionCapacitySchema, ensureDrawpileSessionCapacity,
+  waitForDrawpileSessionCapacity } from "../src/session-capacity.js";
 
 const config = { adminOrigin: "http://drawpile-server:27780", adminAuthorization: "Basic test", timeoutMs: 2_500 };
 describe("retained Drawpile session capacity", () => {
@@ -32,5 +33,49 @@ describe("retained Drawpile session capacity", () => {
     expect(DrawpileSessionCapacitySchema.parse(undefined)).toBe(128);
     await expect(ensureDrawpileSessionCapacity(config, 128, async () => new Response("x".repeat(65_537))))
       .rejects.toThrow("exceeds its limit");
+  });
+  it("retries connection refusal and an unready response before succeeding", async () => {
+    const fetcher = vi.fn()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ sessionCountLimit: 128 }));
+    const pause = vi.fn(async () => undefined);
+    await expect(waitForDrawpileSessionCapacity(config, 128, fetcher, {
+      pause, now: () => 0,
+    })).resolves.toEqual({ previous: 128, current: 128, changed: false });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(pause.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([250, 500]);
+  });
+  it("stops at the retry deadline", async () => {
+    let clock = 0;
+    const fetcher = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    const pause = vi.fn(async (milliseconds: number) => { clock += milliseconds; });
+    await expect(waitForDrawpileSessionCapacity(config, 128, fetcher, {
+      timeoutMs: 1_000, initialDelayMs: 250, maximumDelayMs: 500,
+      now: () => clock, pause,
+    })).rejects.toThrow("unavailable after the bounded startup wait");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(pause.mock.calls.map(([milliseconds]) => milliseconds)).toEqual([250, 500, 250]);
+  });
+  it("fails immediately on a non-transient response", async () => {
+    const fetcher = vi.fn(async () => new Response(null, { status: 401 }));
+    const pause = vi.fn(async () => undefined);
+    await expect(waitForDrawpileSessionCapacity(config, 128, fetcher, { pause }))
+      .rejects.toThrow("rejected (401)");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+  });
+  it("can be interrupted during startup backoff", async () => {
+    const controller = new AbortController();
+    const stopped = new Error("operator stopped startup");
+    const fetcher = vi.fn(async () => { throw new TypeError("fetch failed"); });
+    const pause = vi.fn(async (_milliseconds: number, signal?: AbortSignal) => {
+      controller.abort(stopped);
+      if (signal?.aborted) throw signal.reason;
+    });
+    await expect(waitForDrawpileSessionCapacity(config, 128, fetcher, {
+      signal: controller.signal, pause,
+    })).rejects.toBe(stopped);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
