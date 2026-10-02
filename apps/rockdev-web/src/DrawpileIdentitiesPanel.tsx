@@ -8,7 +8,7 @@ import { listDrawpileIdentities, provisionDrawpileIdentity } from "./drawpile-id
 const message = (error: unknown) => error instanceof Error ? error.message : "Drawpile identities are unavailable.";
 
 function IdentityAdministration() {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [rows, setRows] = useState<RockdevDrawpileIdentityAdminView[]>([]);
   const [filter, setFilter] = useState("");
   const [pages, setPages] = useState<(string | undefined)[]>([undefined]);
@@ -59,12 +59,12 @@ function IdentityAdministration() {
       <Space><Button type="primary" loading={busy} onClick={() => { void provision(); }}>{attempted ? t("Retry provisioning") : t("Provision alias")}</Button>
         <Button disabled={busy} onClick={() => setReviewed(undefined)}>{attempted ? t("Close") : t("Cancel")}</Button></Space>
     </Card> : null}
-    {actionError ? <Alert type="error" message={t(actionError)} description={reviewed && attempted ? t("Retry keeps the reviewed user and recovers any alias already created.") : undefined} /> : null}
-    {notice ? <Alert type="success" message={t(notice)} /> : null}
+    {actionError ? <Alert type="error" message={tm(actionError)} description={reviewed && attempted ? t("Retry keeps the reviewed user and recovers any alias already created.") : undefined} /> : null}
+    {notice ? <Alert type="success" message={tm(notice)} /> : null}
     <Space wrap><Input.Search aria-label={t("Filter Drawpile identities")} placeholder={t("Platform UUID or Drawpile alias")} maxLength={36} allowClear
       onSearch={value => { setFilter(value.trim().toLowerCase()); setPages([undefined]); }} style={{ width: 340 }} />
       <Button icon={<RefreshCw size={16} />} onClick={refresh}>{t("Refresh identities")}</Button></Space>
-    {error ? <Alert type="error" message={t(error)} /> : null}
+    {error ? <Alert type="error" message={tm(error)} /> : null}
     <List loading={loading} dataSource={rows} locale={{ emptyText: t("No provisioned identities match this filter.") }} renderItem={row =>
       <List.Item key={row.userId} style={{ display: "block" }}><Descriptions title={row.alias} column={{ xs: 1, md: 2 }} size="small" items={[
         { key: "user", label: t("Platform user"), children: <Typography.Text copyable>{row.userId}</Typography.Text> },
@@ -78,6 +78,6 @@ function IdentityAdministration() {
 }
 
 export function DrawpileIdentitiesPanel() {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <Collapse style={{ marginTop: 16 }} items={[{ key: "identities", label: <Space><Users size={18} />{t("Drawpile identities")}</Space>, children: <IdentityAdministration /> }]} />;
 }

@@ -15,7 +15,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
   onHistory?:(history:ApproachDrawingHistory)=>void;onSave:(sections:ApproachSection[])=>Promise<void>;
   onRadiusSave?:(radiusMetres:number)=>Promise<void>;
 }){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [history,setHistory]=useState(()=>initialHistory??approachDrawingHistory(start,initialSections)),[mode,setMode]=useState<'FREE'|'FOLLOW'>('FREE');
   const [radius,setRadius]=useState(initialRadius),[candidate,setCandidate]=useState<z.infer<typeof ApproachFollowSectionSchema>>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const client=useRef<ApproachNetworkClient|undefined>(undefined),abort=useRef<AbortController|undefined>(undefined),generation=useRef(0),mounted=useRef(true);
@@ -40,7 +40,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
     finally{if(mounted.current)setBusy(false);}
   };
   return <Space direction="vertical" className="approach-drawing-editor" style={{width:'100%'}}>
-    {error?<Alert type="warning" showIcon message={t(error)}/>:null}
+    {error?<Alert type="warning" showIcon message={tm(error)}/>:null}
     <Space wrap><Segmented value={mode} options={[{value:'FREE',label:t("Free")},{value:'FOLLOW',label:t("Follow paths/roads")}]}
       onChange={value=>{invalidate();setMode(value as typeof mode);}}/>
       <label>{t("Snap radius (metres) ")}<InputNumber aria-label={t("Snap radius in metres")} min={1} max={100} value={radius}

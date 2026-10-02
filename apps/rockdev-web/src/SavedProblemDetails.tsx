@@ -13,7 +13,7 @@ const mutation=(problem:RockdevOfflineFieldProblemV12,key:string):Characteristic
 };
 
 export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFieldProblemV12}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline();
   const problem=offlineProblemDraft(baseline,offline.queue,offline.actorId);
   const [editing,setEditing]=useState(false),[archiveOpen,setArchiveOpen]=useState(false);
@@ -72,7 +72,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
       {notice?<Typography.Text>{notice}</Typography.Text>:null}
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
     </Space>
     <Modal title={t("Edit {value1}", {value1: name})} open={editing} confirmLoading={busy} okText={t("Save on device")} onOk={()=>void save()}
       onCancel={()=>{if(!busy)setEditing(false);}}>
@@ -84,13 +84,13 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
         <Form.Item name="highball" label={t("Highball")} valuePropName="checked"><Switch/></Form.Item>
         <Form.Item name="tide" label={t("Tide dependent")} valuePropName="checked"><Switch/></Form.Item>
       </Form>
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
     </Modal>
     <Modal title={problem.archiveState==="ACTIVE" ? t("Archive {value1}", {value1: name}) : t("Restore {value1}", {value1: name})} open={archiveOpen}
       confirmLoading={busy} okText={t("Save on device")} onOk={()=>void archive()} onCancel={()=>{if(!busy)setArchiveOpen(false);}}>
       <Form form={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Form.Item name="reason" label={t("Reason")} rules={[{required:true,whitespace:true}]}>
         <Input.TextArea maxLength={2000}/></Form.Item></Form>
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
     </Modal>
   </Card>;
 }

@@ -17,7 +17,7 @@ type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<
   onShowMap:(id:string)=>void;};
 
 function GeologyCell({placeId}:{placeId:string}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [value,setValue]=useState<string>();
   const [loading,setLoading]=useState(false);
   const controller=useRef<AbortController|undefined>(undefined);
@@ -82,7 +82,7 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
 function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
   onMedia:(id:string)=>void;onShowMap:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;draftIds?:ReadonlySet<string>|undefined;depth?:number}){
   const [expanded,setExpanded]=useState(depth<2);
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const hasChildren=item.children.length>0||item.record?.hasChildren;
   return <div className="unified-browse-tree-row" style={{paddingLeft:depth*18}}>
     <div><Button type="text" size="small" aria-label={`${t(expanded?"Collapse":"Expand")} ${item.name}`} disabled={!hasChildren}
@@ -101,7 +101,7 @@ function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,
 }
 
 export function PlaceInventory(props:Props){
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const {online,query,kind,stage,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
@@ -129,7 +129,7 @@ export function PlaceInventory(props:Props){
           {value:"ACTIVE",label:t("Active")},{value:"ARCHIVED",label:t("Archived")},{value:"ALL",label:t("Active and archived")}]}/></Space></div>
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={t("Browse unavailable")} description={t(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    {error?<Alert type="error" message={t("Browse unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}

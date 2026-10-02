@@ -13,7 +13,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [visibility, setVisibility] = useState<"PRIVATE" | "MEMBERS" | "PUBLIC">("MEMBERS");
   const [scope,setScope]=useState<"ALL"|"APPROACHES">("ALL");
   const [snapshot, setSnapshot] = useState<RockdevCurrentPlacePromotionSnapshot>();
@@ -88,7 +88,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   return <Card size="small" title={t("Catalog promotion")}>
     <Space direction="vertical" style={{ width: "100%" }}>
       <Typography.Paragraph>{t("Freeze this place and its descendants, review the proposed content, then submit that snapshot to Catalog review.")}</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message={t(error)} /> : null}
+      {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
       {identityMessage?<Alert type="success" showIcon message={identityMessage}/>:null}
       <Space wrap>
         {sharedApproachesEnabled?<Select aria-label={t("Publication content")} value={scope} disabled={busy || receipt!==undefined}

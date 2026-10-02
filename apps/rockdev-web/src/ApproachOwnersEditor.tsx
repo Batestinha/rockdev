@@ -20,7 +20,7 @@ type Entry=z.infer<typeof RockdevSectorAccessPointRecordSchema>;
 
 export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
     [loading,setLoading]=useState(false),[error,setError]=useState<string>();
   const generation=useRef(0),request=useRef<AbortController|undefined>(undefined);
@@ -42,7 +42,7 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
   },[online,q]);
   const options=online?choices:(workspace?.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>({value:p.placeId,label:p.name}))??[]);
   return <Space direction="vertical" style={{width:'100%'}}>
-    {error?<Alert type="error" message={t(error)}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}
     <Select<string|null> aria-label={t("Add owning Sector")} placeholder={t("Choose a Sector to add or replace")} showSearch filterOption={!online}
       optionFilterProp="label" value={null} loading={loading} style={{width:'100%'}} onSearch={setQuery}
       options={options.filter(c=>!excluded.includes(c.value))} onChange={value=>{if(value!==null)onChange(value,options.find(c=>c.value===value)!.label);}}/>
@@ -58,7 +58,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   catalog?:RockdevMapCatalog;network:z.infer<typeof ApproachNetworkBindingSchema>|null;radius:number;
   onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperation)=>Promise<unknown>;onClose:()=>void;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [owners,setOwners]=useState<Owner[]>(()=>approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId}))),
     [segments,setSegments]=useState<Segment[]>([]),[paths,setPaths]=useState<Path[]>([]),[labels,setLabels]=useState<Record<string,string>>({});
   const [sector,setSector]=useState<string>(),[entries,setEntries]=useState<Entry[]>([]),[entryId,setEntryId]=useState<string>(),
@@ -106,7 +106,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   return <Modal open={open} title={t("Owning Sectors · {value1}", {value1: approach.name})} width="min(1100px, 96vw)" onCancel={onClose}
     onOk={()=>void save()} confirmLoading={busy} okText={t("Save owner membership")} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
-      {error?<Alert type="error" showIcon message={t(error)}/>:null}
+      {error?<Alert type="error" showIcon message={tm(error)}/>:null}
       <Typography.Paragraph>{t("Every owner has one complete path from the same parking to its named entry. Existing paths and preference tiers are retained.")}</Typography.Paragraph>
       {allOwners.map(o=><Checkbox key={o.sectorId} checked={owners.some(n=>n.sectorId===o.sectorId)} disabled={busy}
         onChange={e=>{setOwners(current=>e.target.checked?[...current.filter(n=>n.sectorId!==o.sectorId),o]:current.filter(n=>n.sectorId!==o.sectorId));}}>

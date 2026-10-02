@@ -20,7 +20,7 @@ type Prepared = {mode:"REGION";body:RockdevRegionCreateV2Request} |
   {mode:"EDIT";placeId:string;body:RockdevPlaceGeometryUpdateRequest;transport:"DIRECT"|"MERGIN_COMMAND"};
 
 function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [page,setPage]=useState(0),[names,setNames]=useState(new Map<string,{name:string;kind:string;changed:boolean}>());
   const [error,setError]=useState<string>();
   const members=preview.childRevisionBindings.slice(page*10,page*10+10);
@@ -34,7 +34,7 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
     return()=>controller.abort();
   },[page,preview]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    {error?<Alert type="warning" message={t("Could not refresh member names")} description={t(error)}/>:null}
+    {error?<Alert type="warning" message={t("Could not refresh member names")} description={tm(error)}/>:null}
     {[...names.values()].some(row=>row.changed)?<Alert type="warning" message={t("A member changed after this preview. Generate a new preview before confirming.")}/>:null}
     <List size="small" dataSource={members} renderItem={binding=><List.Item>
       <Space direction="vertical" size={0}><Typography.Text>{names.get(binding.placeId)?.name??binding.placeId}</Typography.Text>
@@ -51,7 +51,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   onClose:()=>void;
   onDone:(result?:{notice:string;place?:RockdevPlaceV4})=>void;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");
   const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">("KNOWN_BOULDERS");
@@ -157,7 +157,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
 
   return <WorkspacePanel title={intent.mode==="EDIT" ? t("Edit {value1} boundary", {value1: name}) : t("Create {value1} with a boundary", {value1: kind})} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
       {latestPlace&&!prepared?<Button onClick={()=>{
         setEditBase(latestPlace);setVertices(latestPlace.footprint.coordinates[0]!.slice(0,-1));setLabelPoint(latestPlace.labelPoint.coordinates);
         setName(latestPlace.name);setSelectedVertex(undefined);setLatestPlace(undefined);setError(undefined);setFrameKey(value=>value+1);

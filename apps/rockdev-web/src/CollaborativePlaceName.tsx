@@ -6,7 +6,7 @@ import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {clearConnectedDraft,readConnectedDraft,saveConnectedDraft} from "./connected-draft-store.js";
 
 export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:string;initialName:string;onSaved:()=>void}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline();
   const target={recordKind:"PLACE" as const,recordId:placeId,fieldKey:"NAME"};
   const journalTarget={...target,actorId:offline.actorId};
@@ -181,7 +181,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     {!offline.online?<Button disabled={!offline.canCapture("rockdev.location.transition")} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
     <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
       status.includes("projection failed")?"danger":"secondary"}>
-      {t(status)}</Typography.Text>
+      {tm(status)}</Typography.Text>
     {current?<Alert type="warning" message={t("Resolve name conflict")} description={<Space direction="vertical">
       <span>{t("Current: {value1}", {value1: current.value})}</span><span>{t("Your draft: {value1}", {value1: name})}</span><Space>
         <Button size="small" onClick={()=>{setName(current.value);latest.current=current.value;

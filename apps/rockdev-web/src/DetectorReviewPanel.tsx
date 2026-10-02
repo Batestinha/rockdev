@@ -9,7 +9,7 @@ import { candidateGroupPresentation, candidatePresentation, candidateStatusPrese
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <Space direction="vertical" size="small" style={{width:"100%"}}>
     <Typography.Text>{t("{value1} discovery candidates · {value2} completed jobs · {value3} queued", {value1: status.candidateCount.toLocaleString(), value2: status.completed.toLocaleString(), value3: status.queued.toLocaleString()})}</Typography.Text>
     {status.failed?<Alert type="warning" message={t("{value1} jobs awaiting retry", {value1: status.failed})}/>:null}
@@ -23,14 +23,14 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
 onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[error,setError]=useState<string>();
   const status=supplied??loaded;
   useEffect(()=>{if(!online||supplied)return;const c=new AbortController();void loadDetectorStatus(c.signal).then(setLoaded).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[online,supplied]);
   const metric=(value:number|null,suffix:string)=>value===null?"Unverified":`${value.toFixed(1)}${suffix}`;
   return <Space direction="vertical" className="site-detail-stack" size="middle" style={{width:"100%"}}>
     {status&&(embedded||!candidate)?<DiscoveryStatusSummary status={status}/>:null}
-    {error?<Alert type="warning" showIcon message={t(error)}/>:null}
+    {error?<Alert type="warning" showIcon message={tm(error)}/>:null}
     {!online?<Alert type="info" message={t("Connect to review this candidate and save a development place.")}/>:null}
     {candidate?<>
       <Typography.Text strong>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</Typography.Text>

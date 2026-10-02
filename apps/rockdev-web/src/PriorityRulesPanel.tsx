@@ -20,7 +20,7 @@ const defaultCondition=(kind:PriorityRuleCondition['kind']):PriorityRuleConditio
 export function PriorityRulesPanel({online,drawnArea,referencePoint,onDrawArea,onPickPoint,onPreviewMap,onLocate,onApplied}:
   {online:boolean;drawnArea:Area|undefined;referencePoint:[number,number]|undefined;onDrawArea:()=>void;onPickPoint:()=>void;
     onPreviewMap:(cells:PriorityRulesStatus['examples'])=>void;onLocate:(point:[number,number])=>void;onApplied:()=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [open,setOpen]=useState(false),[rules,setRules]=useState<PriorityRule[]>([]),[status,setStatus]=useState<PriorityRulesStatus>(),[regions,setRegions]=useState<Region[]>([]);
   const [revision,setRevision]=useState(0),[previewRevision,setPreviewRevision]=useState<number>(),[previewKey,setPreviewKey]=useState<string>();
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[message,setMessage]=useState<string>();
@@ -115,7 +115,7 @@ export function PriorityRulesPanel({online,drawnArea,referencePoint,onDrawArea,o
           <Button type="link" onClick={()=>onLocate(c.center)}>{t("Cell {value1}, {value2}", {value1: c.x, value2: c.y})}</Button> {c.score>0?'+':''}{c.score} · {c.reasons.join(' · ')||'No matching boost'}{c.unknownRules.length ? t(" · Unknown inputs") : ''}</div>)}</details>
       </div>:null}
       <Typography.Text type="secondary">{t("Rule boosts are bounded to −100…+100. They change order, not scan eligibility. Edits take effect only after preview and apply.")}</Typography.Text>
-      {message?<Alert type="info" message={message}/>:null}{error?<Alert type="error" message={t(error)}/>:null}
+      {message?<Alert type="info" message={message}/>:null}{error?<Alert type="error" message={tm(error)}/>:null}
     </>:null}
   </section>;
 }

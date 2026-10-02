@@ -9,7 +9,7 @@ import {loadLnegSheetLegend} from './lneg-sheet-legend-api.js';
 
 const categoryLabels={UNIT:'Geological units',STRUCTURE:'Structures',CARTOGRAPHIC:'Map symbols'} as const;
 export function LnegSheetLegendDrawer({code,onClose}:{code:string|undefined;onClose:()=>void}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const {online}=useRockdevOffline();
   const [local,setLocal]=useState<Awaited<ReturnType<typeof loadLocalCarta>>>();
   const [sheet,setSheet]=useState<LnegSheetLegendResponse>(),[error,setError]=useState<string>();
@@ -24,7 +24,7 @@ export function LnegSheetLegendDrawer({code,onClose}:{code:string|undefined;onCl
   },[code,online]);
   return <Drawer title={local?.sheet.title??sheet?.title??(code?t("LNEG sheet {value1}",{value1:code}):t('LNEG sheet'))} open={!!code} onClose={onClose}
     width="min(1020px, 94vw)" destroyOnHidden className="lneg-sheet-drawer">
-    {error?<Alert type="error" showIcon message={t(error)}/>:null}
+    {error?<Alert type="error" showIcon message={tm(error)}/>:null}
     {local?<LocalCartaLegend value={local}/>:sheet?<div className="lneg-sheet-view">
       <div className="lneg-sheet-explanation">
         <Typography.Text type="secondary">{t("LNEG · Carta Geológica de Portugal · 1:50,000 · {value1}", {value1: sheet.year??t('year unavailable')})}</Typography.Text>

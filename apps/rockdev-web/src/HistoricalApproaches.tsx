@@ -12,7 +12,7 @@ import {loadSharedPlaceAccess,submitSharedApproachOperation} from './shared-acce
  * the Sector and its named entry explicitly before creating its shared path. */
 export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:{records:RockdevHistoricalApproach[];
   online:boolean;canEdit:boolean;catalog?:RockdevMapCatalog;onChanged:()=>void}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [selected,setSelected]=useState<RockdevHistoricalApproach>(),[sector,setSector]=useState<string>(),
     [sectorName,setSectorName]=useState(''),[access,setAccess]=useState<RockdevAccessPlaceResponseV2>(),
     [entryId,setEntryId]=useState<string>(),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
@@ -70,7 +70,7 @@ export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:
       onCancel={()=>{if(!busy)setSelected(undefined);}} onOk={()=>void save()} confirmLoading={busy} okText={t("Save Sector reassignment")}
       okButtonProps={{disabled:!online||!parking||!entry||loading}} cancelButtonProps={{disabled:busy}} closable={!busy} maskClosable={!busy}>
       <Space direction="vertical" style={{width:'100%'}}>
-        {error?<Alert type="error" showIcon message={t(error)}/>:null}
+        {error?<Alert type="error" showIcon message={tm(error)}/>:null}
         <Typography.Paragraph>{t("The complete saved path and its parking are retained. Any additional endpoint connection is shown as a Free section. Existing characteristics will require review for the Sector path.")}</Typography.Paragraph>
         {!busy?<SectorPicker online={online} excluded={[]} onChange={(id,name)=>{setSector(id);setSectorName(name);}}/>:null}
         {sector?<Typography.Text>{t("Selected Sector: {value1}", {value1: sectorName})}</Typography.Text>:null}

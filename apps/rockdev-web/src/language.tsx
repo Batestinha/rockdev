@@ -704,10 +704,17 @@ export function hasPortugueseTranslation(english:string):boolean {
   return Object.hasOwn(portuguese,english);
 }
 
+export function translateMessage(language:RockdevLanguage,english:string):string {
+  const translated=translate(language,english);
+  if(language==="en"||translated!==english||Object.hasOwn(portuguese,english))return translated;
+  return "Não foi possível concluir esta ação.";
+}
+
 interface LanguageContextValue {
   language: RockdevLanguage;
   setLanguage: (next: RockdevLanguage) => void;
   t: (english: string, values?: Record<string, string | number>) => string;
+  tm: (english:string) => string;
   dateLocale: string;
 }
 
@@ -724,6 +731,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const value = useMemo<LanguageContextValue>(() => ({
     language, setLanguage,
     t: (english, values) => translate(language, english, values),
+    tm: english=>translateMessage(language,english),
     dateLocale: language === "pt" ? "pt-PT" : "en-GB",
   }), [language]);
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;

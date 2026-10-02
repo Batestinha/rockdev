@@ -17,11 +17,11 @@ function LoadingPhoto({photoId}:{photoId:string}){
   },[photoId]);
   return url?<img className="drawpile-loading-photo" src={url} referrerPolicy="no-referrer" crossOrigin="anonymous"
     alt={t('Photo for the problem being edited')} onError={()=>{setUrl(undefined);setError(t('Photo preview is unavailable. The saved draft remains available.'));}}/>:
-    error?<Alert type="warning" message={t(error)}/>:<Spin/>;
+    error?<Alert type="warning" message={tm(error)}/>:<Spin/>;
 }
 
 export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void}>(function DrawpileWorkflowEditor({readinessVersion,onChanged},ref){
-  const {t,language}=useLanguage(),frame=useRef<HTMLIFrameElement>(null),[workflowId,setWorkflowId]=useState(()=>crypto.randomUUID());
+  const {t,language,tm}=useLanguage(),frame=useRef<HTMLIFrameElement>(null),[workflowId,setWorkflowId]=useState(()=>crypto.randomUUID());
   const currentWorkflow=useRef(workflowId);currentWorkflow.current=workflowId;
   const [entry,setEntry]=useState<string>(),[initialError,setInitialError]=useState<string>(),[retry,setRetry]=useState(0);
   const ready=useRef(false),target=useRef<Target|undefined>(undefined),[visible,setVisible]=useState<Target>();
@@ -119,7 +119,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
     target.current=undefined;ready.current=false;
   },[send]);
   return <>
-    {error&&!visible?<Alert type="warning" message={t(error)}/>:null}
+    {error&&!visible?<Alert type="warning" message={tm(error)}/>:null}
     <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" className="drawpile-workflow-modal"
       maskClosable={false} keyboard={!visible?.closing} onCancel={close} footer={null}>
       <div className="drawpile-workflow-surface" aria-busy={!canvasReady}>
@@ -128,7 +128,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
           className={canvasReady?'drawpile-workflow-canvas ready':'drawpile-workflow-canvas'}/>:null}
         {!canvasReady&&visible?<div className="drawpile-workflow-loading"><LoadingPhoto photoId={visible.photoId}/>
           <Space direction="vertical"><Typography.Text role="status">{t(phase)}</Typography.Text>
-            {error||initialError?<Alert type="warning" showIcon message={t((error??initialError)!)} action={<Button onClick={close}>{t('Close')}</Button>}/>:<Spin/>}
+            {error||initialError?<Alert type="warning" showIcon message={tm((error??initialError)!)} action={<Button onClick={close}>{t('Close')}</Button>}/>:<Spin/>}
             {visible.closing?<Button onClick={()=>{
               const current=target.current;if(!current?.launch)return;
               const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();

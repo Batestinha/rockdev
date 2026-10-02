@@ -11,7 +11,7 @@ const fields:{key:keyof DiscoveryFeedbackPolicy;label:string;min:number;max:numb
   {key:'trainingCooldownMinutes',label:'Minimum time between training runs (minutes)',min:1,max:10080},
 ];
 export function DiscoveryFeedbackSettings() {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [settings,setSettings]=useState<ReturnType<typeof DiscoveryFeedbackSettingsSchema.parse>>(),[policy,setPolicy]=useState<DiscoveryFeedbackPolicy>();
   const [error,setError]=useState<string>(),[busy,setBusy]=useState(false);
   useEffect(()=>{const controller=new AbortController();
@@ -25,7 +25,7 @@ export function DiscoveryFeedbackSettings() {
   return <Card size="small" title={t("Learning from ordinary use")}><Space direction="vertical" style={{width:'100%'}}>
     <Typography.Paragraph>{t("Accepting or busting a physical candidate supplies positive or negative feedback where usable source evidence exists. A manual boulder can match one containing candidate footprint; ambiguous nearby objects supply no duplicate training label. Manual finds farther away supply new positive locations.")}</Typography.Paragraph>
     <Typography.Paragraph>{t("Rockfall predictions describe places to search. Boulders created afterward within the feedback radius strengthen that area's ranking. No finds means unknown, not a negative example.")}</Typography.Paragraph>
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
     {policy?fields.map(field=><label key={field.key}><Space wrap>{t(field.label)}<InputNumber aria-label={t(field.label)} disabled={busy} min={field.min} max={field.max}
       value={policy[field.key]} precision={field.key==='trainingCooldownMinutes'?0:1} onChange={value=>{if(value!==null)setPolicy({...policy,[field.key]:value});}}/></Space></label>):null}
     {settings?<Typography.Text type="secondary">{t("{value1} objects supplied source feedback · {value2} waiting for sources · {value3} need a candidate association · {value4} need a spatial identity correction", {value1: settings.feedback.APPLIED??0, value2: settings.feedback.WAITING_SOURCE??0, value3: settings.feedback.NEAR_CANDIDATE??0, value4: settings.feedback.HELD_OUT??0})}</Typography.Text>:null}

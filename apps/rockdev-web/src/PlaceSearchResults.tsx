@@ -31,7 +31,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   initialScope?:RockdevSearchQueryV6["scope"];proximity?:{longitude:number;latitude:number};
   geographicOnly?:boolean;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const canSearchGeography = !!onSelectGeographic && !ancestorPlaceId;
   const searchId = useId();
   const [scope,setScope]=useState<RockdevSearchQueryV6["scope"]>(initialScope??(canSearchGeography?"ALL":"ROCKDEV"));
@@ -79,7 +79,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
       ? t("Search Rockdev records and places across Portugal. Select a result to locate it.")
       : t("Search the downloaded field workspace and map regions."))}</Typography.Paragraph>
     {canSearchGeography ? <Typography.Paragraph type="secondary">{t("Kind and state filters apply to Rockdev results.")}</Typography.Paragraph> : null}
-    {error ? <Alert type="error" message={t(error)} action={<Button onClick={refresh}>{t("Refresh search")}</Button>}/> : null}
+    {error ? <Alert type="error" message={tm(error)} action={<Button onClick={refresh}>{t("Refresh search")}</Button>}/> : null}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16 }}>
     {actualScope !== "GEOGRAPHIC" ? <section aria-labelledby={`${searchId}-rockdev-heading`} style={{ minWidth: 0 }}>
       <Typography.Title id={`${searchId}-rockdev-heading`} level={5}><Mountain size={16}/> {t("Rockdev places")}</Typography.Title>

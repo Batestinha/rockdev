@@ -11,7 +11,7 @@ const Acquisitions=z.object({plans:z.array(z.object({planId:z.string().uuid(),cr
   unavailable:z.number().int(),active:z.number().int(),failed:z.number().int()}).strict()).max(10)}).strict();
 const human=(value:string)=>value.toLowerCase().replaceAll("_"," ");
 export function NationalDetectorAdminPanel() {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [status,setStatus]=useState<DiscoveryStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[query,setQuery]=useState("");
   const [acquisitions,setAcquisitions]=useState<ReturnType<typeof Acquisitions.parse>>();
   useEffect(()=>{const c=new AbortController();const load=async()=>{
@@ -24,7 +24,7 @@ export function NationalDetectorAdminPanel() {
   return <Card title={t("Boulder discovery")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
       <Typography.Paragraph>{t("Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.")}</Typography.Paragraph>
-      {error?<Alert type="warning" message={t(error)}/>:null}
+      {error?<Alert type="warning" message={tm(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status}/>:null}
       {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}>
         <Space direction="vertical" style={{width:"100%"}}>

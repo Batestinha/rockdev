@@ -11,7 +11,7 @@ import type {usePrioritySelection} from './use-priority-selection.js';
 export function DiscoveryScanControls({progress,online,selecting,cells,selection,onSelecting,onClear,onRefresh,onLocate,scanningPlanActive=false,manualPauseDefault=true,executionId,manualBatches=[]}:
   {executionId?:string;manualBatches?:ScanningPlanStatus['manualBatches'];scanningPlanActive?:boolean;manualPauseDefault?:boolean;progress:DiscoveryProgress;online:boolean;selecting:boolean;cells:PrioritySelectedCell[];selection:ReturnType<typeof usePrioritySelection>;onSelecting:(value:boolean)=>void;
     onClear:()=>void;onRefresh:()=>void;onLocate:(center:[number,number])=>void}) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [pauseAfterCompletion,setPauseAfterCompletion]=useState(manualPauseDefault);
   const [skipReason,setSkipReason]=useState('');
@@ -37,7 +37,7 @@ export function DiscoveryScanControls({progress,online,selecting,cells,selection
     {selecting?<><Segmented aria-label={t("Selection operation")} options={[{label:t("Replace"),value:'REPLACE'},{label:t("Add"),value:'ADD'},{label:t("Remove"),value:'REMOVE'}]} value={selection.mode} onChange={v=>selection.setMode(v as 'REPLACE'|'ADD'|'REMOVE')}/>
       <div role="status">{t("{value1}{value2} selected · maximum 100 pending cells{value3}", {value1: selection.count!==undefined ? t("{value1} cells in rectangle · ", {value1: selection.count}) : '', value2: cells.length, value3: selection.busy ? t(" · Resolving grid…") : ''})}</div>
       <Button disabled={!selection.canUndo||busy} onClick={selection.undo}>{t("Undo selection")}</Button></>:null}
-    {selection.error?<Alert type="error" message={t(selection.error)}/>:null}
+    {selection.error?<Alert type="error" message={tm(selection.error)}/>:null}
     {cells.length&&!selection.preview?<div>{t("Checking source data and publication readiness…")}</div>:null}
     {selection.preview?<div className="priority-selection-summary">{(['DOWNLOAD','SCAN','PUBLICATION','READY','EXCLUDED','ATTENTION'] as const).map(need=>{
       const label={DOWNLOAD:'Need downloads',SCAN:'Need scans',PUBLICATION:'Need publication',READY:'Already ready',EXCLUDED:'Skipped / no usable data',ATTENTION:'Need attention'}[need];
@@ -47,7 +47,7 @@ export function DiscoveryScanControls({progress,online,selecting,cells,selection
     {cells.length&&scanningPlanActive?<label>{t("Pause automatic progression after this batch ")}<Switch aria-label={t("Pause after manual batch")} checked={pauseAfterCompletion} onChange={setPauseAfterCompletion}/></label>:null}
     {cells.length?<Space wrap><Button type="primary" disabled={!online||busy||selection.busy||!selection.preview?.canSubmit} loading={busy} onClick={()=>void send(scanningPlanActive?'/v1/rockdev/scanning-plan/manual':'/v5/rockdev/detector/scanning/cells',
       {requestId,cells:cells.map(({x,y})=>({x,y})),...(scanningPlanActive?{pauseAfterCompletion}:{})},()=>{onClear();onSelecting(false);setNotice('Selection submitted. Priority follows these cells through downloads, scanning and publication. Existing outputs are reused.');})}>{t("Prioritise {value1} selected {value2}", {value1: cells.length, value2: cells.length===1 ? t("cell") : t("cells")})}</Button><Button disabled={busy} onClick={onClear}>{t("Clear selection")}</Button></Space>:null}
-    {notice?<Alert type="success" message={t(notice)} closable onClose={()=>setNotice(undefined)}/>:null}
+    {notice?<Alert type="success" message={tm(notice)} closable onClose={()=>setNotice(undefined)}/>:null}
     {executionId&&cells.length?<details><summary>{t("Administrative skip of selected cells")}</summary>
       <p>{t("Choose the automatic plan or an open manual batch containing these cells, and record the reason for resolving them.")}</p>
       <Select aria-label={t("Skip in plan or manual batch")} value={skipTarget} onChange={setSkipTarget} options={[
@@ -57,7 +57,7 @@ export function DiscoveryScanControls({progress,online,selecting,cells,selection
         requestId:crypto.randomUUID(),...(skipTarget==='automatic'?{executionId}:{manualRequestId:skipTarget}),cells:cells.map(({x,y})=>({x,y})),reason:skipReason,
       },()=>{setSkipReason('');onClear();setNotice('Administrative skips recorded with your reason.');})}>{t("Record skips")}</Button>
     </details>:null}
-    {error?<Alert type="error" message={t(error)}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}
     {progress.manualCells.length?<details><summary>{t("Requested cells ({value1} pending)", {value1: progress.manualCells.filter(c=>['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION'].includes(c.state)).length})}</summary>
       {progress.manualCells.map(cell=><div className="discovery-work-row" key={`${cell.x}:${cell.y}`}>
         <div>{t("Cell {value1}, {value2} · {value3}", {value1: cell.x, value2: cell.y, value3: t(cellStatus[cell.state])})}</div>{cell.reason?<div>{t(scanFailure(cell.reason))}</div>:null}

@@ -22,7 +22,7 @@ export function RockdevOfflineUnlock({
 }: {
   onUnlocked: (bootstrap: OfflineBootstrap) => void;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [supported, setSupported] = useState<boolean>();
@@ -75,7 +75,7 @@ export function RockdevOfflineUnlock({
           <Typography.Paragraph type="secondary">
             {t("Platform is unreachable. Unlock the encrypted field workspace saved on this device.")}
           </Typography.Paragraph>
-          {error ? <Alert type="error" showIcon message={t(error)} /> : null}
+          {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
           <Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
             <Form.Item name="pin" label={t("Offline PIN")} rules={[{
               required: true,

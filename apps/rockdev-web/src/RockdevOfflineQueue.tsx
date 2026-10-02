@@ -32,7 +32,7 @@ function recovery(status:string,t:(english:string)=>string):string{
 
 export function RockdevOfflineQueue() {
   const offline = useRockdevOffline();
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [approachReview,setApproachReview]=useState<{batchId:string;operationId:string}>();
@@ -40,7 +40,7 @@ export function RockdevOfflineQueue() {
     <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>{t("Queue and receipts")}</Button>
     <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={() => setOpen(false)}>
       <Typography.Paragraph>{t("Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.")}</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message={t(error)} /> : null}
+      {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
       <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
         loading={offline.syncing} onClick={() => void offline.sync()}>{t("Retry pending work")}</Button>
       {offline.queue.length === 0 ? <Empty description={t("No local batches or receipts.")} /> : <Collapse items={offline.queue.map((entry) => {

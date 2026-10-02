@@ -5,16 +5,16 @@ import type {RockdevCurrentPlacePromotionSnapshot} from '@topomare/rockdev-contr
 import {authorizePhotoRead} from './media-api.js';
 
 function PhotoPreview({id,index}:{id:string;index:number}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),[loading,setLoading]=useState(false);
   const load=async()=>{setLoading(true);setError(undefined);try{setUrl((await authorizePhotoRead(id)).url);}
     catch(e){setError(e instanceof Error?e.message:'Photo preview unavailable');}finally{setLoading(false);}};
   return <div>{url?<Image src={url} alt={t("Snapshot photo {value1}", {value1: index})} style={{maxHeight:240,objectFit:'contain'}}/>:
     <Button loading={loading} onClick={()=>void load()}>{t("View photo {value1}", {value1: index})}</Button>}
-    {error?<Alert type="warning" message={t(error)}/>:null}</div>;
+    {error?<Alert type="warning" message={tm(error)}/>:null}</div>;
 }
 export function PromotionMediaPreview({snapshot}:{snapshot:RockdevCurrentPlacePromotionSnapshot}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [page,setPage]=useState(1),photos=snapshot.media.photos;
   return <>
     {photos.slice((page-1)*12,page*12).map((photo,index)=>{

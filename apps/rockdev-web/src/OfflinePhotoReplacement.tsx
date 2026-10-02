@@ -9,7 +9,7 @@ import {photoDeclaration} from "./media-api.js";
 type Replacement=Extract<RockdevOfflineOperationV9,{kind:"PHOTO_REPLACEMENT"}>;
 
 export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:string;boulderId:string}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline(),[selecting,setSelecting]=useState(false),[file,setFile]=useState<File>();
   const [saving,setSaving]=useState(false),[error,setError]=useState<string>();
   const workspace=offline.snapshot?.workspace;
@@ -48,12 +48,12 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
       <Space><Button loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
         <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>{t("Cancel")}</Button></Space>
     </>}
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
   </Space>;
 }
 
 export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operation:Replacement;batchId:string}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline(),[saving,setSaving]=useState(false),[error,setError]=useState<string>();
   const entries=offline.queue.filter(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&entry.batch.accountId===offline.actorId);
   const confirmation=entries.flatMap(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)?entry.batch.operations.filter(item=>
@@ -79,6 +79,6 @@ export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operati
         onConfirm={()=>void confirm()}>
         <Button loading={saving} disabled={!complete||!offline.canCapture("rockdev.photo.add")||!offline.canCapture("rockdev.topo.draw")}>{t("Confirm replacement when connected")}</Button>
       </Popconfirm>}
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
   </Space>;
 }

@@ -52,7 +52,7 @@ function MarkupImage({url,markup,number,label,children}:{url:string;markup:Rockd
  * journal even after the map area is removed or the application restarts. */
 export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNumber}:{image:{sha256:string;width:number;height:number};reference:PhotoReference;url:string;
   carriedProblem?:RockdevOfflineFieldProblemV12;carriedNumber?:number}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline(),[editing,setEditing]=useState(false),[strokes,setStrokes]=useState<RockdevOfflineMarkupStrokeV1[]>([]);
   const [colour,setColour]=useState<RockdevOfflineMarkupStrokeV1["colour"]>("RED"),[cursor,setCursor]=useState<Point>({x:0.5,y:0.5});
   const [error,setError]=useState<string>(),[saving,setSaving]=useState(false),[form]=Form.useForm();
@@ -155,6 +155,6 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
       </Form>}
       <Button type="primary" loading={saving} disabled={!strokes.length} onClick={()=>void save()}>{t("Save drawing on device")}</Button>
     </>}
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
   </Space>;
 }

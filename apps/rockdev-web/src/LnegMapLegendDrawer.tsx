@@ -7,7 +7,7 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {offlineCartaArtifact,offlineLnegMap} from './offline-geology.js';
 
 export function LnegMapLegendDrawer({map,onClose}:{map:LnegMapSummary|undefined;onClose:()=>void}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const {online}=useRockdevOffline();
   const [value,setValue]=useState<Awaited<ReturnType<typeof loadLnegMap>>>(),[error,setError]=useState<string>();
   useEffect(()=>{setValue(undefined);setError(undefined);if(!map)return;
@@ -18,7 +18,7 @@ export function LnegMapLegendDrawer({map,onClose}:{map:LnegMapSummary|undefined;
     return()=>controller.abort();},[map?.id,map?.revision,online]);
   const artifact=(sha256:string)=>online?lnegArtifactUrl(map!,sha256):offlineCartaArtifact(sha256);
   return <Drawer title={map?.title??'LNEG map'} open={!!map} onClose={onClose} width="min(1020px, 94vw)" destroyOnHidden>
-    {error?<Alert type="error" showIcon message={t(error)}/>:null}
+    {error?<Alert type="error" showIcon message={tm(error)}/>:null}
     {value&&map?<div className="lneg-map-legend">
       <Typography.Paragraph>{t("LNEG · 1:")}{value.map.scale.toLocaleString()} · <a href={value.map.sourcePage} target="_blank" rel="noreferrer">{t("Official source")}</a></Typography.Paragraph>
       <Typography.Paragraph>{value.map.rights.attribution} · {value.map.rights.expression}</Typography.Paragraph>

@@ -15,7 +15,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
   viewport?:{west:number;south:number;east:number;north:number;zoom:number};inspectLayer:string|undefined;error:string|undefined;
   inspection:MapLayerInspection|undefined;inspecting:boolean;online:boolean;
 }) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [lnegMaps,setLnegMaps]=useState<LnegLegendsResponse>(),[lnegError,setLnegError]=useState<string>();
   const [lnegPage,setLnegPage]=useState(1);
   const hasGeology=layers.some(layer=>layer.id==='lneg-geological-sheets');
@@ -39,7 +39,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
     {!compact?<Typography.Title level={5}>{t("Layers")}</Typography.Title>:null}
     {children}
     <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
     {threeD?<Typography.Paragraph type="secondary">{t("Raster settings are retained for 2D.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>
       <Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>

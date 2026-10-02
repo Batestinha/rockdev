@@ -7,7 +7,7 @@ const names={MAINLAND:"Portugal continental",MADEIRA:"Madeira",AZORES:"Açores"}
 export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus,imageryVisible=false}:{online:boolean;canAdmin:boolean;imageryVisible?:boolean;
   discoveryStatus?:DiscoveryStatus;
   viewport?:{west:number;south:number;east:number;north:number;zoom?:number};onImageryRetry?:()=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [data,setData]=useState<RockdevCoverageResponseV4>();const [error,setError]=useState<string>();
   const [status,setStatus]=useState<RockdevCoverageStatusV4>();
   const retries=useRef(new Map<string,string>());
@@ -65,7 +65,7 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
     <Typography.Text type="secondary">{t("Mainland discovery expands in stages as DGT LiDAR elevation data is acquired and scanned. Areas awaiting scans may have no candidates yet.")}</Typography.Text>
     {discoveryStatus?<Typography.Text>{t("{value1} registered discovery sources · {value2} discovery jobs queued.", {value1: discoveryStatus.sources.length, value2: discoveryStatus.queued})}</Typography.Text>:null}
     {!online?<Alert type="info" message={t("Connect to refresh coverage and processing status.")}/>:null}
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
     <Typography.Text type="secondary">{t("The base map fills gaps in national imagery.")}</Typography.Text>
     {status?.acquisition.total?<Typography.Text type="secondary">{t("Mainland acquisition: {value1} of {value2} areas registered for discovery · {value3} acquiring · {value4} without provider coverage{value5}.", {value1: status.acquisition.completed, value2: status.acquisition.total, value3: status.acquisition.active, value4: status.acquisition.unavailable, value5: status.acquisition.failed ? t(" · {value1} need acquisition retry", {value1: status.acquisition.failed}) : ""})}</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
@@ -85,7 +85,7 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
           <Tag color={failure||source.state==="FAILED"?"red":source.state==="READY"?"green":source.state==="PROCESSING"?"blue":"default"}>{failure ? t("Source unavailable") : t("Source {value1}", {value1: source.state.toLowerCase()})}</Tag>
           <div><Typography.Text type="secondary">{source.acquiredAt?.slice(0,source.datePrecision==="YEAR"?4:10)??t("Acquisition date unknown")}{source.resolutionMetres!==null ? t(" · {value1} m", {value1: source.resolutionMetres}) : ""} · {source.horizontalCrs}{source.verticalDatum?` · ${source.verticalDatum}`:""}</Typography.Text></div>
           {source.product==="DSM"?<div><Typography.Text type="secondary">{t("Surface model for visualization; not LiDAR.")}</Typography.Text></div>:null}
-          {failure||source.stateReason?<div><Typography.Text type="secondary">{failure ? t("Imagery provider unavailable. Local imagery and the base map remain available; retrying automatically.") : t(source.stateReason!)}</Typography.Text></div>:null}
+          {failure||source.stateReason?<div><Typography.Text type="secondary">{failure ? t("Imagery provider unavailable. Local imagery and the base map remain available; retrying automatically.") : tm(source.stateReason!)}</Typography.Text></div>:null}
           <Typography.Link href={source.metadataUrl} target="_blank" rel="noreferrer">{source.attribution.text}</Typography.Link>
         </div>;
       })}

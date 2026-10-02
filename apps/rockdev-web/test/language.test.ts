@@ -2,7 +2,7 @@ import {describe,expect,it} from "vitest";
 import {readdir,readFile} from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
-import {hasPortugueseTranslation,initialLanguage,languageStorageKey,translate} from "../src/language.js";
+import {hasPortugueseTranslation,initialLanguage,languageStorageKey,translate,translateMessage} from "../src/language.js";
 
 describe("RockDev language preference",()=>{
   it("uses the saved language across browser sessions",()=>{
@@ -31,6 +31,12 @@ describe("RockDev language preference",()=>{
       .toBe("Nome do local guardado; projeção pendente");
     expect(translate("pt","This offline workspace belongs to another Topomare account"))
       .toBe("Este espaço de trabalho offline pertence a outra conta Topomare");
+    expect(translateMessage("pt","Unexpected provider failure in English"))
+      .toBe("Não foi possível concluir esta ação.");
+    expect(translateMessage("en","Unexpected provider failure in English"))
+      .toBe("Unexpected provider failure in English");
+    expect(translate("pt","Unexpected provider failure in English"))
+      .toBe("Unexpected provider failure in English");
   });
 
   it("covers direct UI translation calls",async()=>{
@@ -90,5 +96,25 @@ describe("RockDev language preference",()=>{
       inspect(parsed);
     }
     expect(missing).toEqual([]);
+  });
+
+  it("uses the localized fallback for dynamic error surfaces",async()=>{
+    const source=path.resolve(import.meta.dirname,"../src");
+    const files=(await readdir(source)).filter(file=>file.endsWith(".tsx"));
+    const unsafe:string[]=[];
+    const errorExpression=/^(?:error|actionError|bootstrapError|applicationUpdateError|selection\.error|status\.preview\.failure|s\.reason|source\.stateReason!|\(error\?\?initialError\)!)$/u;
+    for(const file of files){
+      const text=await readFile(path.join(source,file),"utf8");
+      const parsed=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+      const inspect=(node:ts.Node):void=>{
+        if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==="t"&&node.arguments[0]){
+          const expression=node.arguments[0].getText(parsed);
+          if(errorExpression.test(expression))unsafe.push(`${file}: ${expression}`);
+        }
+        ts.forEachChild(node,inspect);
+      };
+      inspect(parsed);
+    }
+    expect(unsafe).toEqual([]);
   });
 });

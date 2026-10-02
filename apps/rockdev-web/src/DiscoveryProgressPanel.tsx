@@ -12,11 +12,11 @@ import {LiveDetectionActivity} from './LiveDetectionActivity.js';
 
 const date=(s:string|null,locale:string,empty:string)=>s?new Date(s).toLocaleString(locale):empty;
 function Counts({title,value}:{title:string;value:DiscoveryProgress['scans']}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <div><Typography.Text strong>{title}</Typography.Text><div>{t("{value1} running · {value2} queued · {value3} completed{value4}{value5}{value6}", {value1: value.running, value2: value.queued, value3: value.completed, value4: value.retrying ? t(" · {value1} waiting to retry", {value1: value.retrying}) : '', value5: value.skipped ? t(" · {value1} skipped", {value1: value.skipped}) : '', value6: value.unavailable ? t(" · {value1} without usable data", {value1: value.unavailable}) : ''})}</div></div>;
 }
 function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <div className="discovery-scan-overview" aria-label={t("Scan jobs by status")}>
     {(['SCANNED','SCANNING','QUEUED'] as const).map(stage=><div key={stage} className="discovery-scan-stat">
       <span><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>
@@ -25,7 +25,7 @@ function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
   </div>;
 }
 function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <div className="scan-area-facts">{(['lidar'] as const).map(key=>{
     const facts=area.sourceCoverage[key],km=(value:number)=>`${(value/1e6).toFixed(3)} km²`;
     return <div key={key}><strong>{t("LiDAR")}</strong>
@@ -42,7 +42,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
   coverageStale:boolean;coverageMode:DiscoveryCoverageMode;
   selected:DiscoveryCoverageProperties|undefined;onSelect:(v:DiscoveryCoverageProperties|undefined)=>void;detailsOpen:boolean;onDetailsOpen:(v:boolean)=>void;
   onLocate:(v:[number,number])=>void;onRefresh:()=>void;visibleCandidates:number;filtered:boolean}) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [busy,setBusy]=useState(false),[actionError,setActionError]=useState<string>();
   const action=async(path:string,body:unknown,method='POST')=>{setBusy(true);try{
     const r=await apiRequest(path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
@@ -63,7 +63,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
       <Typography.Text type="secondary">{t("{value1} downloading · {value2} verifying · {value3} downloaded, awaiting scan setup", {value1: progress.acquisition.downloading, value2: progress.acquisition.validating, value3: progress.acquisition.preparing})}</Typography.Text>
       {progress.scans.skipped||progress.scans.unavailable||progress.scans.retrying?<Typography.Text type="secondary">{t("{value1} skipped · {value2} without usable data · {value3} waiting to retry", {value1: progress.scans.skipped, value2: progress.scans.unavailable, value3: progress.scans.retrying})}</Typography.Text>:null}
       <Typography.Text type="secondary">{t("Last progress: {value1}", {value1: formatDate(progress.lastProgressAt)})}</Typography.Text></>:null}
-    {error?<Typography.Text type="warning">{t(error)}</Typography.Text>:null}
+    {error?<Typography.Text type="warning">{tm(error)}</Typography.Text>:null}
     <Space wrap><Button size="small" onClick={open}>{t("Details")}</Button>
       <Button size="small" disabled={!online} onClick={onRefresh}>{t("Refresh")}</Button></Space>
     <div className="discovery-view-status"><Typography.Text strong>{online ? t("This map view") : t("Downloaded coverage snapshot")}</Typography.Text>
@@ -74,7 +74,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     <WorkspacePanel title={selected ? t("Discovery in selected area") : t("Mainland discovery progress")} open={detailsOpen} onClose={()=>onDetailsOpen(false)}>
       <Space direction="vertical" size="middle" style={{width:'100%'}}>
         {stale?<Alert type="warning" message={title} description={t("Last refreshed: {value1}", {value1: formatDate(progress?.generatedAt??null)})}/>:null}
-        {actionError?<Alert type="error" message={t(actionError)}/>:null}
+        {actionError?<Alert type="error" message={tm(actionError)}/>:null}
         {area?<><Typography.Title level={5}>{scanStages[discoveryCoverageStage(area,coverageMode)].symbol} {t(scanStages[discoveryCoverageStage(area,coverageMode)].label)}</Typography.Title>
           <Space wrap>{area.paused?<Tag>{t("Paused")}</Tag>:null}{area.updating?<Tag color="blue">{t("Update queued or running")}</Tag>:null}
             {area.retrying?<Tag color="orange">{t("{value1} retry scheduled", {value1: area.retrying})}</Tag>:null}{area.needsAttention?<Tag color="red">{t("Needs attention")}</Tag>:null}</Space>

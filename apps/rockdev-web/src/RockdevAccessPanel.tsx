@@ -74,7 +74,7 @@ function routeFields(route:RockdevApproachRouteRecord):RouteFields{
 export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;
 }){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline();
   const [data,setData]=useState<AccessData>();
   const [loading,setLoading]=useState(false);
@@ -265,8 +265,8 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
       <CharacteristicTags values={characteristics}/>
       <Typography.Paragraph type="secondary">{t("Absence means not recorded. Place characteristics do not automatically apply to descendants.")}</Typography.Paragraph>
     </Card>
-    {notice?<Alert type="success" showIcon message={t(notice)}/>:null}
-    {error?<Alert type="error" showIcon message={t("Access changes were not saved")} description={t(error)}/>:null}
+    {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
+    {error?<Alert type="error" showIcon message={t("Access changes were not saved")} description={tm(error)}/>:null}
     {sharedApproachesEnabled&&supportsAccess?<SharedApproachPanel key={place.placeId} place={place} online={online} canEdit={canEdit} onChanged={onChanged}/>:null}
     {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message={t("Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline.")}/>:null}
     {!sharedApproachesEnabled&&online&&supportsAccess?<>
@@ -343,7 +343,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
 }
 
 function PointForm({form,capacity=false}:{form:FormInstance<PointFields>;capacity?:boolean}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   return <Form<PointFields> form={form} layout="vertical">
     <Form.Item name="name" label={t("Name")} rules={[{required:true,whitespace:true,max:240}]}><Input autoFocus/></Form.Item>
     <Space align="start"><Form.Item name="longitude" label={t("Longitude")} rules={[{required:true,type:"number",min:-180,max:180}]}><InputNumber min={-180} max={180} precision={7}/></Form.Item>

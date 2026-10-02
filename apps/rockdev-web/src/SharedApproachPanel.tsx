@@ -23,7 +23,7 @@ type EditPath={approach:ApproachRecord;segmentId:string;selectedPathIds:string[]
 type NewPath={approachId:string;pathId:string;segmentId:string;name:string;parkingId?:string|undefined;entryPointId?:string|undefined;history?:ApproachDrawingHistory|undefined};
 type PointEdit={kind:'PARKING'|'ENTRY_POINT';id:string;name:string;coordinate?:ApproachCoordinate;notes:string;revision?:number};
 export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void}){
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const offline=useRockdevOffline(),[server,setServer]=useState<RockdevAccessPlaceResponseV2>(),[catalog,setCatalog]=useState<RockdevMapCatalog>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
   const [newPath,setNewPath]=useState<NewPath>(),[editing,setEditing]=useState<EditPath>(),[point,setPoint]=useState<PointEdit>();
@@ -128,8 +128,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
     if(!parking||!entry)throw Error('Save this complete path’s exact parking and entry before exporting.');return exportApproachGpx(a,place.placeId,parking,entry);};
   const attempt=(action:()=>Promise<unknown>)=>void action().catch(e=>setError(e instanceof Error?e.message:String(e)));
   return <Space direction="vertical" style={{width:'100%'}}>
-    {error?<Alert type="error" showIcon message={t(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t("Retry original edit")}</Button>:undefined}/>:null}
-    {notice?<Alert type="success" showIcon message={t(notice)}/>:null}
+    {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t("Retry original edit")}</Button>:undefined}/>:null}
+    {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
     {drafts?.issues.length?<Alert type="warning" message={t("Some saved approach drafts need comparison")} description={drafts.issues.map(i=>i.message).join(' ')}/>:null}
     <Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t("Refresh access")}</Button>
       {editable&&(place.kind==='AREA'||place.kind==='SECTOR')?<Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({kind:'PARKING',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add parking")}</Button>:null}

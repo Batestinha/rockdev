@@ -7,7 +7,7 @@ import {loadGroupingPlaces} from './place-api.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 
 export function PlaceGroupingEditor({place,online,onChanged}:{place:RockdevPlaceV4;online:boolean;onChanged:()=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [open,setOpen]=useState(false),[places,setPlaces]=useState<RockdevPlaceV4[]>([]),[selected,setSelected]=useState<string[]>([]);
   const [mode,setMode]=useState<'MEMBERS'|'PARENT'>('MEMBERS'),[target,setTarget]=useState<string>('STANDALONE'),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
@@ -45,7 +45,7 @@ export function PlaceGroupingEditor({place,online,onChanged}:{place:RockdevPlace
         <Select aria-label={t("Target group")} style={{width:'100%'}} showSearch optionFilterProp="label" value={target} onChange={setTarget}
           options={[{value:'STANDALONE',label:t("Standalone")},...(!parentMode?[{value:'NEW',label:t("New sector (split selected objects)")}]:[]),...targets.map(p=>({value:p.placeId,label:`${p.kind.toLowerCase()} · ${p.name}`}))]}/>
         {target==='NEW'?<Input aria-label={t("New sector name")} value={name} maxLength={240} placeholder={t("New sector name")} onChange={e=>setName(e.target.value)}/>:null}
-        {error?<Alert type="error" message={t(error)}/>:null}
+        {error?<Alert type="error" message={tm(error)}/>:null}
       </Space>
     </Modal></>;
 }

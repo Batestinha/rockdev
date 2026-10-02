@@ -7,7 +7,7 @@ import {discoveryJson} from "./detector-review-api.js";
 const percent=(value:number)=>`${(value*100).toFixed(1)}%`;
 const label=(value:string)=>value.toLowerCase().replaceAll("_"," ").replaceAll(":"," · ");
 export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [history,setHistory]=useState<DiscoveryLearningHistory>(),[error,setError]=useState<string>();
   useEffect(()=>{
     const controller=new AbortController();
@@ -19,7 +19,7 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
     return()=>{controller.abort();clearInterval(timer);};
   },[revision]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    {error?<Alert type="warning" message={t(error)}/>:null}
+    {error?<Alert type="warning" message={tm(error)}/>:null}
     {history&&!history.evaluations.length?<Typography.Paragraph type="secondary">{t("No held-out evaluations yet. Models activate only after enough reviewed examples pass the quality checks.")}</Typography.Paragraph>:null}
     <Collapse items={(history?.evaluations??[]).map(e=>({key:e.id,label:<Space wrap><Tag>{e.modality==="LIDAR" ? t("LiDAR") : t("Visual")}</Tag>
       {new Date(e.createdAt).toLocaleString()}<Tag color={e.gatePassed?"green":"orange"}>{e.gatePassed ? t("Quality gate passed") : t("Not promoted")}</Tag></Space>,children:<Space direction="vertical" style={{width:"100%"}}>

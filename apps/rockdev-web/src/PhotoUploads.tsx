@@ -39,7 +39,7 @@ const stateLabels = {
 export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false, canAdd = true, online = true, uploadOnSelect = false, showIntroduction = true }: {
   draftKey: string; disabled?: boolean; selectDisabled?: boolean; canAdd?: boolean; online?: boolean; uploadOnSelect?: boolean; showIntroduction?: boolean;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const { queue, draft } = usePhotoUploads(draftKey);
   const input = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -67,7 +67,7 @@ export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false
         accept="image/jpeg,image/png,image/webp" aria-label={t("Take boulder photo")} disabled={blocked}
         onChange={event => { add(event.target.files); event.target.value = ""; }} />
     </Space> : <Typography.Text type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</Typography.Text>}
-    {error ? <Alert type="error" message={t(error)} /> : null}
+    {error ? <Alert type="error" message={tm(error)} /> : null}
     <div className="photo-upload-list" aria-live="polite">
       {draft.photos.filter(photo => photo.state !== "UPLOADED").map(photo => <div key={photo.id} className="photo-upload-item">
         {photo.previewUrl ? <Image src={photo.previewUrl} width={72} height={72} style={{ objectFit: "cover" }} alt={photo.name} /> : null}

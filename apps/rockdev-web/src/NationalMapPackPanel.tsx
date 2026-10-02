@@ -20,7 +20,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   onSaveWorkspace?:(()=>Promise<void>)|undefined;
   onSavePhotos?:((bounds:{west:number;south:number;east:number;north:number},onProgress:(saved:number,total:number)=>void)=>Promise<{photos:number;bytes:number}>)|undefined;
 }) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline();
   const [savedSectorIds,setSavedSectorIds]=useState<string[]>([]);
   const savedSectors=offline.unlocked&&offline.snapshot?.workspace.schemaVersion===13?
@@ -149,7 +149,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       <Typography.Text type="secondary">{t("Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.")}</Typography.Text>
       <Button size="small" disabled={busy} onClick={()=>{void removeGeographicSearchRegions().catch(e=>setError(e instanceof Error?e.message:t("Could not remove downloaded search")));}}>{t("Remove downloaded place search")}</Button>
       {mounted?<Typography.Text type="secondary">{t("The open bundle covers {south}–{north}° N, {east}–{west}° W. Downloaded layers are available within this extent.",{south:mounted.manifest.plan.request.bounds.south.toFixed(3),north:mounted.manifest.plan.request.bounds.north.toFixed(3),east:Math.abs(mounted.manifest.plan.request.bounds.east).toFixed(3),west:Math.abs(mounted.manifest.plan.request.bounds.west).toFixed(3)})}</Typography.Text>:null}
-      {error?<Alert type="error" showIcon message={t(error)}/>:null}
+      {error?<Alert type="error" showIcon message={tm(error)}/>:null}
     </Space>
   </Card>;
 }

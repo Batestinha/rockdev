@@ -21,7 +21,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
   onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose: () => void; onDone: (notice?: string) => void;
 }) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const offline = useRockdevOffline();
   const [longitude, setLongitude] = useState<number | null>(place.location?.coordinates[0] ?? null);
   const [latitude, setLatitude] = useState<number | null>(place.location?.coordinates[1] ?? null);
@@ -133,7 +133,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
   },[open,reviewed,busy,locating,pick,longitude,latitude,onMapChange]);
   return <WorkspacePanel title={t("Position {value1}", {value1: place.name})} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      {error ? <Alert type="error" message={t(error)} /> : null}
+      {error ? <Alert type="error" message={tm(error)} /> : null}
       {!reviewed ? <>
         <Typography.Paragraph>{t("Click the map, enter coordinates, or capture a GPS fix. Review the position before saving it.")}</Typography.Paragraph>
         <Space wrap>

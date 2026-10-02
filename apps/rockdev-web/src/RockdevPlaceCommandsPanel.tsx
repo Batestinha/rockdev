@@ -13,7 +13,7 @@ const operationLabels = {
 export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onSettled }: {
   placeId: string; online: boolean; refreshVersion: number; onSettled: () => void;
 }) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [page, setPage] = useState<Awaited<ReturnType<typeof loadPlaceCommands>>>();
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
   const [revision, setRevision] = useState(0);
@@ -67,7 +67,7 @@ export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onS
         onClick={() => { setCursors([undefined]); setRevision(value => value + 1); }}>{t("Refresh changes")}</Button>
     </Space>
     <Typography.Paragraph type="secondary">{t("Changes appear in the place after Mergin confirms and reconciles them. Pending changes update automatically.")}</Typography.Paragraph>
-    {error ? <Alert type="warning" message={t("Could not refresh Mergin changes")} description={t(error)} /> : null}
+    {error ? <Alert type="warning" message={t("Could not refresh Mergin changes")} description={tm(error)} /> : null}
     <List loading={loading} dataSource={page?.commands ?? []} locale={{ emptyText: t(error ? "Command history is unavailable." : "No Mergin changes recorded.") }}
       renderItem={command => <List.Item key={command.commandId}>
         <Space direction="vertical" size={4}>

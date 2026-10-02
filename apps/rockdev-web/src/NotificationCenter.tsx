@@ -9,7 +9,7 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
 
 type Notification=z.infer<typeof ScanningNotificationSchema>;
 export function NotificationCenter({canAdmin}:{canAdmin:boolean}){
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const {online}=useRockdevOffline();
   const [open,setOpen]=useState(false),[items,setItems]=useState<Notification[]>([]),[unread,setUnread]=useState(0);
   const [highWater,setHighWater]=useState(0),[before,setBefore]=useState<number|null>(null),[version,setVersion]=useState(0);
@@ -37,7 +37,7 @@ export function NotificationCenter({canAdmin}:{canAdmin:boolean}){
     <Badge count={unread}><Button aria-label={t("Notifications, {value1} unread", {value1: unread})} icon={<Bell size={19}/>} onClick={()=>setOpen(true)}/></Badge>
     <Drawer title={t("Notifications")} open={open} onClose={()=>setOpen(false)} width={440}>
       {!online?<Alert type="info" message={t("Connect to refresh your inbox.")}/>:null}
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
       <Button disabled={!online||busy||unread===0} onClick={()=>void act(()=>scanningRequest('/v1/rockdev/notifications/read',{throughSequence:highWater}))}>{t("Mark all read")}</Button>
       <List dataSource={items} locale={{emptyText:t('Stage and manual-selection completions will appear here.')}} renderItem={item=><List.Item key={item.id}>
         <Space direction="vertical" style={{width:'100%'}}>

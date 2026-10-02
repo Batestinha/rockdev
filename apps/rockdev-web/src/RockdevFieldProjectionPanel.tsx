@@ -13,7 +13,7 @@ export function RockdevFieldProjectionPanel({
   online: boolean;
   refreshVersion?:number;
 }) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [result, setResult] = useState<Awaited<ReturnType<typeof loadFieldProjections>>>();
   const [error, setError] = useState<string>();
   const [busyProjectionId, setBusyProjectionId] = useState<string>();
@@ -49,7 +49,7 @@ export function RockdevFieldProjectionPanel({
   if (!online) {
     return <Typography.Text type="secondary">{t("Field projection status is available when online.")}</Typography.Text>;
   }
-  if (error) return <Alert type="warning" showIcon message={t("Field projection unavailable")} description={t(error)} />;
+  if (error) return <Alert type="warning" showIcon message={t("Field projection unavailable")} description={tm(error)} />;
   if (!result || result.projections.length === 0) return null;
 
   return (

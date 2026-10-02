@@ -235,7 +235,7 @@ export function RockdevWorkspace(props: RockdevWorkspaceProps) {
   return <PhotoUploadsProvider><RockdevWorkspaceBody {...props}/></PhotoUploadsProvider>;
 }
 function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const [offlinePanelOpen,setOfflinePanelOpen]=useState(()=>offlineFieldEnabled&&initialLocation().panel==='offline');
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
@@ -1295,14 +1295,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             description={t("Editing will become available when the update finishes.")} /> : null}
       {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
         <Alert className="rockdev-alert" type="warning" showIcon message={t("Update Rockdev")}
-          description={applicationUpdateError ? t(applicationUpdateError) : offline.online
+          description={applicationUpdateError ? tm(applicationUpdateError) : offline.online
             ? t(applicationUpdateAvailable ? "An update is ready for this page. Save any unfinished edits, then update. Protected field drafts will be kept." : "This page cannot read the current Rockdev data. Save any unfinished edits, then update. Protected field drafts will be kept.")
             : t("Go online to update this page. Protected field drafts will be kept.")}
           action={<Button disabled={!offline.online} loading={applicationUpdating}
             onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
       ) : null}
-      {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={t(error)} /> : null}
-      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={t(bootstrapError)}
+      {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);

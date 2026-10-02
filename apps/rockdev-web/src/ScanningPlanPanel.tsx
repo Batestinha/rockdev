@@ -13,7 +13,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
   {online:boolean;canAdmin:boolean;drawnArea:RockdevGeoJsonArea|undefined;referencePoint:[number,number]|undefined;viewport:Bounds|undefined;
     onDrawArea:()=>void;onPickPoint:()=>void;onPickOrigin:()=>void;onPreviewMap:(cells:Cells)=>void;onOrigin:(point:[number,number])=>void;
     onLocate:(point:[number,number])=>void;onApplied:()=>void;onStatus:(status:ScanningPlanStatus)=>void}){
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [status,setStatus]=useState<ScanningPlanStatus>(),[draft,setDraft]=useState<ScanningPlan>(),[preview,setPreview]=useState<number>();
   const [previewKey,setPreviewKey]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [shownCells,setShownCells]=useState<Cells>([]);
@@ -162,7 +162,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
   });
   return <section className="discovery-progress-card priority-rules" aria-label={t("Scanning plan")}>
     <Typography.Title level={4}>{t("Scanning plan")}</Typography.Title>
-    {error?<Alert type="error" message={t(error)}/>:null}{notice?<Alert type="info" message={t(notice)}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}{notice?<Alert type="info" message={tm(notice)}/>:null}
     {status?.paused?<Alert type="warning" message={t("Automatic progression is paused. Manual batches can run when their queue position is reached.")}
       action={canAdmin?<Button disabled={!online||busy} onClick={()=>void action(async()=>{
         await scanningRequest('/v1/rockdev/scanning-plan/resume',{requestId:crypto.randomUUID(),expectedGeneration:status.pauseGeneration});setVersion(v=>v+1);onApplied();
@@ -186,7 +186,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
       <p>{t("{value1} assigned · {value2} overlaps · {value3} unresolved · {value4} uncovered", {value1: status.preview.assigned, value2: status.preview.overlaps, value3: status.preview.unresolved, value4: status.preview.evaluated-status.preview.assigned})}</p>
       <p>{t("{value1} partly masked · {value2} fully excluded · {value3} km² excluded", {value1: status.preview.partial, value2: status.preview.fullyExcluded, value3: (status.preview.excludedSquareMetres/1e6).toFixed(2)})}</p>
       <small>{t("Overlaps belong to the first matching enabled leaf. Unknown earlier selections leave cells unassigned. Counts use the frozen snapshots.")}</small>
-      {status.preview.failure?<Alert type="error" message={t(status.preview.failure)}/>:null}
+      {status.preview.failure?<Alert type="error" message={tm(status.preview.failure)}/>:null}
       <Space wrap><Button disabled={!viewport||busy} onClick={()=>void showCells()}>{t("Preview cells and masks in map view")}</Button>
         {canAdmin?<Button type="primary" disabled={!online||busy||!preview||status.preview.state!=='READY'||canonicalJson(draft)!==previewKey} onClick={()=>void apply()}>{t("Apply this preview")}</Button>:null}</Space>
     </article>:null}
@@ -196,6 +196,6 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
       {cell.mask.diagnostics.length?<p>{cell.mask.diagnostics.join(' · ')}</p>:null}{cell.unknown.length?<p>{t("Unresolved selection or priority conditions: {value1}", {value1: cell.unknown.length})}</p>:null}
     </div>)}</details>:null}
     {status?.manualBatches.length?<details open={new URLSearchParams(window.location.search).has('manualRequest')}><summary>{t("Manual batches")}</summary>{status.manualBatches.map(b=><p id={`scanning-manual-${b.id}`} key={b.id}>{t("{value1} · {value2}/{value3} resolved · {value4} blocked · {value5} · {value6}", {value1: new Date(b.createdAt).toLocaleString(dateLocale), value2: b.resolved, value3: b.total, value4: b.blocked, value5: b.completedAt ? t("Completed") : t("Open"), value6: b.pauseAfterCompletion ? t("Pauses on completion") : t("Continues on completion")})}</p>)}</details>:null}
-    <details><summary>{t("Boundary source diagnostics")}</summary>{status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {t(s.status.toLowerCase())} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`}{t(" features · ")}{s.required ? t("Required") : t("Omitted")}{s.reason?` · ${t(s.reason)}`:''}</p>)}</details>
+    <details><summary>{t("Boundary source diagnostics")}</summary>{status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {t(s.status.toLowerCase())} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`}{t(" features · ")}{s.required ? t("Required") : t("Omitted")}{s.reason?` · ${tm(s.reason)}`:''}</p>)}</details>
   </section>;
 }

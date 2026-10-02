@@ -9,7 +9,7 @@ import {RockdevMediaPanel} from './RockdevMediaPanel.js';
 import {reviewCandidateAsPlace} from './detector-review-api.js';
 export function CandidatePlaceReview({candidate,online,canReview,canTransition,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,onSaved,onOpen}:{candidate:DiscoveryCandidate;online:boolean;canReview:boolean;canTransition:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;
   onSaved?:(place:RockdevPlaceV4)=>void;onOpen?:(id:string)=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const draftKey=candidatePhotoKey(candidate.objectId),{queue,draft}=usePhotoUploads(draftKey);
   const saving=useRef(false);
   const [savedPlace,setSavedPlace]=useState<RockdevPlaceV4>();
@@ -49,7 +49,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
         options={Object.entries(lifecyclePresentation).filter(([value])=>candidate.candidateKind!=="CLIFF_TO_APRON"||["POTENTIAL_UNVISITED","BUSTED"].includes(value)).map(([value,item])=>({value,label:item.label,disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
       {candidate.candidateKind!=='CLIFF_TO_APRON'?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
       {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
-      {error?<Alert type="error" message={t(error)}/>:null}
+      {error?<Alert type="error" message={tm(error)}/>:null}
       <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>{t("Save as development place")}</Button>
       {!canReview?<Typography.Text type="secondary">{t("Place creation permission is required to review candidates.")}</Typography.Text>:null}
       <Typography.Text type="secondary">{candidate.candidateKind==="CLIFF_TO_APRON" ? t("A search area does not assert that an individual boulder exists.") : t("Potential, Early and Advanced record that this object exists. Busted records that it is absent.")}</Typography.Text>

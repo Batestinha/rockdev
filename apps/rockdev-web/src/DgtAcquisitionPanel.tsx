@@ -30,7 +30,7 @@ function bytes(value: number): string {
 }
 
 export function DgtAcquisitionPanel() {
-  const {t,dateLocale}=useLanguage();
+  const {t,dateLocale,tm}=useLanguage();
   const [configuration, setConfiguration] = useState<Awaited<ReturnType<typeof loadDgtConfiguration>>>();
   const [credential, setCredential] = useState<Awaited<ReturnType<typeof loadDgtCredentialMetadata>>>();
   const [credentialValidation, setCredentialValidation] = useState<
@@ -116,7 +116,7 @@ export function DgtAcquisitionPanel() {
     <Collapse className="dgt-acquisition" items={[{
       key: "dgt", label: <Space><Database size={16} />{t("Secure DGT acquisition")}</Space>, children: (
         <Space direction="vertical" className="site-detail-stack">
-          {error ? <Alert type="error" showIcon message={t("DGT request failed")} description={t(error)} /> : null}
+          {error ? <Alert type="error" showIcon message={t("DGT request failed")} description={tm(error)} /> : null}
           {!configuration?.enabled ? <Alert type="info" showIcon message={t("New DGT work is feature-flagged off")} /> : null}
           {configuration && !previewConfigured ? <Alert type="warning" showIcon
             message={t("Reviewed DGT configuration is incomplete")}
