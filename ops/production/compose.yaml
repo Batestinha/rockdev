@@ -651,7 +651,10 @@ services:
   mergin-server:
     <<: *mergin-backend
     command: [server]
-    networks: [mergin-backend, mergin-http]
+    networks:
+      mergin-backend: {}
+      mergin-http:
+        aliases: [api]
     depends_on:
       mergin-database: { condition: service_healthy }
       mergin-redis: { condition: service_healthy }
@@ -879,6 +882,12 @@ services:
       drawpile-browser: {}
       drawpile-native-control:
         aliases: [drawpile-srv]
+    healthcheck:
+      test: [CMD-SHELL, "nc -z 127.0.0.1 27780"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 2s
 
   drawpile-data-init:
     image: ${ROCKDEV_DRAWPILE_SERVER_IMAGE:?set a digest-pinned Drawpile server image}
@@ -982,7 +991,7 @@ services:
       - { type: volume, source: drawpile-agent-data, target: /var/lib/rockdev-drawpile-agent, volume: { nocopy: true } }
     networks: [backend, drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
     depends_on:
-      drawpile-server: { condition: service_started }
+      drawpile-server: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, services/drawpile-command-agent/dist/healthcheck.js]
       interval: 10s
@@ -1059,7 +1068,7 @@ services:
       - <<: *node-secret
         source: recording_provider_token
         target: recording-token
-    networks: [backend, drawpile-command-control, drawpile-recording-control, egress]
+    networks: [backend, drawpile-command-control, drawpile-recording-control]
     depends_on:
       database: { condition: service_healthy }
       drawpile-command-agent: { condition: service_healthy }

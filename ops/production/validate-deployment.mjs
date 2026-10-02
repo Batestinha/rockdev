@@ -373,8 +373,9 @@ export function validateRenderedCompose(
     drawpileExportWorker.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true",
   "drawpile_export_boundary_invalid");
   const outboxNetworks = serviceNetworks(model.services["drawpile-outbox-worker"]);
-  invariant(!outboxNetworks.includes("drawpile-browser") &&
-    !outboxNetworks.includes("drawpile-native-control"), "drawpile_outbox_server_reachability");
+  invariant(JSON.stringify(outboxNetworks.sort()) === JSON.stringify([
+    "backend", "drawpile-command-control", "drawpile-recording-control",
+  ]), "drawpile_outbox_server_reachability");
   invariant(JSON.stringify(serviceNetworks(model.services["recording-provider"]).sort()) ===
     JSON.stringify(["drawpile-recording-control", "drawpile-recording-database"]),
   "recording_provider_networks_invalid");
@@ -621,7 +622,10 @@ export function validateRenderedCompose(
     "portable_map_directory_permissions_invalid");
   invariant(model.services["mergin-web"].depends_on?.api === undefined,
     "retired_mergin_browser_handoff_proxy_dependency_present");
-  const drawpileCommand = model.services["drawpile-server"].command ?? [];
+  invariant(model.services["mergin-server"].networks?.["mergin-http"]?.aliases?.includes("api"),
+    "mergin_proxy_upstream_alias_missing");
+  const drawpileServer = model.services["drawpile-server"];
+  const drawpileCommand = drawpileServer.command ?? [];
   invariant(drawpileCommand.includes("--ssl-cert") && drawpileCommand.includes("--ssl-key") &&
     drawpileCommand.includes("/run/secrets/server-certificate") &&
     drawpileCommand.includes("/run/secrets/server-key"), "drawpile_server_tls_missing");
@@ -642,7 +646,13 @@ export function validateRenderedCompose(
     model.services.api.environment?.ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE ===
       "/run/secrets/drawpile-activity-token" &&
     serviceNetworks(activityAgent).includes("backend") &&
-    serviceNetworks(activityAgent).includes("drawpile-native-control"),
+    serviceNetworks(activityAgent).includes("drawpile-native-control") &&
+    activityAgent.depends_on?.["drawpile-server"]?.condition === "service_healthy" &&
+    JSON.stringify(drawpileServer.healthcheck?.test) ===
+      JSON.stringify(["CMD-SHELL", "nc -z 127.0.0.1 27780"]) &&
+    drawpileServer.healthcheck?.interval === "2s" &&
+    drawpileServer.healthcheck?.timeout === "2s" &&
+    drawpileServer.healthcheck?.start_period === "2s",
     "drawpile_activity_reconciliation_invalid",
   );
   invariant(serviceNetworks(model.services["provision-mergin"]).includes("mergin-backend"),

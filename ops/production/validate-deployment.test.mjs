@@ -398,6 +398,27 @@ test("Compose rejects a public private service and export network drift", () => 
   broadExport.services["drawpile-export-worker"].networks.egress = {};
   assert.throws(() => validateRenderedCompose(broadExport, environment, { allowExample: true }),
     /drawpile_export_boundary_invalid/u);
+
+  const broadOutbox = structuredClone(model);
+  broadOutbox.services["drawpile-outbox-worker"].networks.egress = {};
+  assert.throws(() => validateRenderedCompose(broadOutbox, environment, { allowExample: true }),
+    /drawpile_outbox_server_reachability/u);
+});
+
+test("Compose preserves startup readiness and the Mergin proxy alias", () => {
+  const model = renderCompose(environmentPath.pathname);
+  for (const [mutate, pattern] of [
+    [changed => { delete changed.services["mergin-server"].networks["mergin-http"].aliases; },
+      /mergin_proxy_upstream_alias_missing/u],
+    [changed => { changed.services["drawpile-command-agent"].depends_on["drawpile-server"].condition =
+      "service_started"; }, /drawpile_activity_reconciliation_invalid/u],
+    [changed => { changed.services["drawpile-server"].healthcheck.test = ["CMD", "true"]; },
+      /drawpile_activity_reconciliation_invalid/u],
+  ]) {
+    const changed = structuredClone(model);
+    mutate(changed);
+    assert.throws(() => validateRenderedCompose(changed, environment, { allowExample: true }), pattern);
+  }
 });
 
 test("every loopback-published service has a host-reachable network", () => {
