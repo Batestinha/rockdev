@@ -1316,7 +1316,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ...(canCreate?[{label:t(createMutationId?'Use coordinates in place draft':'Propose a place here'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
         {label:t('Place a marker here'),run:()=>updateDraftMarker(mapContext.coordinate)},
         {label:t('Copy coordinates'),run:()=>{void navigator.clipboard.writeText(`${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`)
-          .then(()=>setActionStatus(t('Coordinates copied.'))).catch(()=>setActionStatus(`${t('Coordinates')}: ${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`));}},
+          .then(()=>setActionStatus(t('Coordinates copied.'))).catch(()=>setActionStatus(t('Coordinates: {latitude}, {longitude}',
+            {latitude:mapContext.coordinate[1].toFixed(6),longitude:mapContext.coordinate[0].toFixed(6)})));}},
       ]}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
       <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>

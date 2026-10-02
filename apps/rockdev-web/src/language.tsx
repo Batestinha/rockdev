@@ -1,4 +1,5 @@
 import {portugueseInterface} from "./language-pt-interface.js";
+import {portugueseDynamicMessages} from "./language-pt-dynamic.js";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 export type RockdevLanguage = "en" | "pt";
@@ -6,6 +7,7 @@ export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
   ...portugueseInterface,
+  ...portugueseDynamicMessages,
   "Discover · Develop · Publish": "Descobrir · Desenvolver · Publicar",
   "Language": "Idioma",
   "Sign in to Topomare": "Iniciar sessão no Topomare",
@@ -654,6 +656,22 @@ const portuguese: Record<string, string> = {
   "Includes the visible extent, active layers, place names, POIs and geographic search. A dated scan coverage snapshot is included. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.": "Inclui a área visível, as camadas ativas, os nomes dos locais, os pontos de interesse e a pesquisa geográfica. Inclui um registo datado da cobertura de análise. As cartas LNEG guardadas localmente, as legendas impressas e o contexto geológico cartografado são incluídos para a área descarregada.",
 };
 
+const escapePattern = (value:string):string => value.replace(/[.*+?^${}()|[\]\\]/gu,"\\$&");
+const portuguesePatterns = Object.entries(portuguese)
+  .filter(([english])=>/\{[a-zA-Z][a-zA-Z0-9]*\}/u.test(english))
+  .map(([english,translation])=>{
+    const names:string[]=[];
+    let source="^",offset=0;
+    for(const match of english.matchAll(/\{([a-zA-Z][a-zA-Z0-9]*)\}/gu)){
+      source+=escapePattern(english.slice(offset,match.index))+"(.+?)";
+      names.push(match[1]!);offset=match.index+match[0].length;
+    }
+    source+=escapePattern(english.slice(offset))+"$";
+    return {pattern:new RegExp(source,"u"),translation,names,
+      specificity:english.replace(/\{[a-zA-Z][a-zA-Z0-9]*\}/gu,"").length};
+  })
+  .sort((left,right)=>right.specificity-left.specificity);
+
 export function initialLanguage(storage?: Pick<Storage, "getItem">, browserLanguage?: string): RockdevLanguage {
   try {
     const saved = storage?.getItem(languageStorageKey);
@@ -664,9 +682,22 @@ export function initialLanguage(storage?: Pick<Storage, "getItem">, browserLangu
 
 export function translate(language: RockdevLanguage, english: string,
   values: Record<string, string | number> = {}): string {
-  const template = language === "pt" ? (portuguese[english] ?? english) : english;
+  let template = english;
+  let replacements = values;
+  if (language === "pt") {
+    template = portuguese[english] ?? english;
+    if (template === english && !Object.hasOwn(portuguese, english)) {
+      const matched = portuguesePatterns.find(({pattern}) => pattern.test(english));
+      if (matched) {
+        const captures=matched.pattern.exec(english)?.slice(1)??[];
+        const groups=Object.fromEntries(matched.names.map((name,index)=>[name,captures[index]??""]));
+        template = matched.translation;
+        replacements = {...groups, ...values};
+      }
+    }
+  }
   return template.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/gu,
-    (match, key: string) => Object.hasOwn(values, key) ? String(values[key]) : match);
+    (match, key: string) => Object.hasOwn(replacements, key) ? String(replacements[key]) : match);
 }
 
 export function hasPortugueseTranslation(english:string):boolean {

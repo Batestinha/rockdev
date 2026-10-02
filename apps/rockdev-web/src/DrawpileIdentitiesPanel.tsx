@@ -42,7 +42,8 @@ function IdentityAdministration() {
     setBusy(true); setAttempted(true); setActionError(undefined);
     try {
       const result = await provisionDrawpileIdentity(reviewed);
-      setNotice(`${result.replayed ? "Existing alias recovered" : "Alias provisioned"}: ${result.alias} for ${result.userId}.`);
+      setNotice(t(result.replayed ? "Existing alias recovered: {alias} for {userId}." :
+        "Alias provisioned: {alias} for {userId}.",{alias:result.alias,userId:result.userId}));
       setReviewed(undefined); setInput(""); refresh();
     } catch (error) { setActionError(message(error)); }
     finally { setBusy(false); }
