@@ -60,6 +60,18 @@ const productionMigrationTargets = new Set([
   "237_requeue_colliding_drawpile_metadata_revision.sql",
   "238_route_free_map_packs.sql",
   "239_order_manual_scanning.sql",
+  "240_shared_sector_approaches.sql",
+  "241_offline_sync_v10_compatibility.sql",
+  "242_map_pack_v9_authoring_network.sql",
+  "243_topo_draft_descriptions.sql",
+  "244_catalog_v5_shared_approach_boundary.sql",
+  "245_catalog_seal_trigger_row_types.sql",
+  "246_catalog_publication_identity_receipts.sql",
+  "247_drawpile_committed_work_and_readiness_events.sql",
+  "248_convert_historical_sector_approaches.sql",
+  "249_retained_boulder_approach_reassignment.sql",
+  "250_approach_network_registration_evidence.sql",
+  "251_converted_approach_catalog_binding_alias.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -237,7 +249,12 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "231_geology_data_releases.sql","232_temporary_lidar_inputs.sql",
     "233_polygon_scan_exclusions.sql","234_compact_route_label_previews.sql",
     "235_archived_drawing_presentation_revisions.sql","236_purge_outside_arrabida_lidar_history.sql",
-    "237_requeue_colliding_drawpile_metadata_revision.sql","238_route_free_map_packs.sql","239_order_manual_scanning.sql"].includes(migrationTarget),
+    "237_requeue_colliding_drawpile_metadata_revision.sql","238_route_free_map_packs.sql","239_order_manual_scanning.sql",
+    "240_shared_sector_approaches.sql","241_offline_sync_v10_compatibility.sql","242_map_pack_v9_authoring_network.sql",
+    "243_topo_draft_descriptions.sql","244_catalog_v5_shared_approach_boundary.sql","245_catalog_seal_trigger_row_types.sql",
+    "246_catalog_publication_identity_receipts.sql","247_drawpile_committed_work_and_readiness_events.sql",
+    "248_convert_historical_sector_approaches.sql","249_retained_boulder_approach_reassignment.sql",
+    "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
