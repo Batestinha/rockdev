@@ -67,6 +67,12 @@ sync and provenance engine, not a competing user-facing map. Drawpile opens insi
 collaborative topo authoring while its native command and export boundaries remain independently
 authenticated.
 
+Rockdev also produces the verified basemap handoff consumed by the Platform-owned shared map
+asset runtime. `npm run prepare:shared-map-assets -- ...` stages one immutable PMTiles v3 archive,
+the complete Noto Sans glyph ranges, and the `topomare.map-assets.v1` manifest. Platform verifies
+that staged directory and serves it at same-origin `/map-assets/*` URLs for both Rockdev and RockDB;
+RockDB does not acquire or rebuild basemap data.
+
 ## Production
 
 Production is image-only:
