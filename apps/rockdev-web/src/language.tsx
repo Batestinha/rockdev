@@ -425,6 +425,8 @@ const portuguese: Record<string, string> = {
   "Physical feature": "Elemento físico",
   "Location name": "Nome do local",
   "Working location name": "Nome provisório do local",
+  "Location name (optional)": "Nome do local (opcional)",
+  "Automatic from type and coordinates": "Automático a partir do tipo e das coordenadas",
   "Longitude": "Longitude",
   "Latitude": "Latitude",
   "Group (optional)": "Grupo (opcional)",

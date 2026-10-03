@@ -120,6 +120,7 @@ import {offlineBoulderDraftPlaces} from "./offline-boulder-drafts.js";
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { RockdevOfflinePanel } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
+import {resolvePlaceCreationName} from './place-creation-name.js';
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidate, loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 import {
@@ -179,7 +180,7 @@ type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "INSP
 interface CreateFields {
   featureKind?:"BOULDER"|"LOW_CLIFF";
   kind: RockdevPlaceKind;
-  name: string;
+  name?: string;
   parentPlaceId?: string;
   notes?: string;
   unlocated?: boolean;
@@ -924,6 +925,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       const values = await createForm.validateFields();
       if (values.kind!=='BOULDER'&&pendingPhotos(manualPhotos).length) throw new Error("Remove the selected photos before creating a different kind of place.");
       if (!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
+      const placeName=resolvePlaceCreationName({
+        kind:values.kind,mutationId:createMutationId,name:values.name,
+        ...(!isUnlocatedCreation?{longitude:values.longitude,latitude:values.latitude}:{}),
+      });
       const location = {
         type: "Point" as const,
         coordinates: [values.longitude, values.latitude] as [number, number],
@@ -936,7 +941,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
       const common = {
         mutationId: createMutationId,
-        name: values.name,
+        name: placeName,
         location,
       };
       if(!offline.online){
@@ -946,11 +951,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const selected=await photoUploads.offlinePhotosV9(manualPhotosKey,{referenceKind:"LOCAL_PLACE",localPlaceId},[createMutationId]);
         const batch=await offline.queueOperations([{kind:"BOULDER_CREATE",
           operationId:createMutationId,localPlaceId,
-          observedAt:new Date().toISOString(),name:values.name,
+          observedAt:new Date().toISOString(),name:placeName,
           ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),
           featureKind:values.featureKind??"BOULDER",location,positionSource:photoPositionSource(photoGps,values.longitude,values.latitude)},...selected.operations],selected.objects);
         photoUploads.queued(manualPhotosKey,batch.batchId);
-        setQueuedInline({batchId:batch.batchId,name:values.name,
+        setQueuedInline({batchId:batch.batchId,name:placeName,
           featureId:(batch.schemaVersion===9||batch.schemaVersion===10)&&batch.operations[0]?.kind==="BOULDER_CREATE"?
             batch.operations[0].localPlaceId:""});
         setDraftMarker(undefined);setCanvasTool("BROWSE");createForm.resetFields();
@@ -961,7 +966,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ? (values.kind === "REGION" || values.kind === "SEARCH_AREA")
           ? await createPointProposal({ ...common, kind: values.kind })
           : values.kind === "BOULDER"
-            ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:values.name,
+            ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:placeName,
               parentPlaceId:selectedParent?.placeId??null,expectedParentAggregateRevision:selectedParent?.aggregateRevision??null,featureKind:values.featureKind??"BOULDER",
               ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),
             }) : await createPointProposal({
@@ -1629,8 +1634,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {createKind==="BOULDER"?<Form.Item name="featureKind" label={t("Physical feature")} initialValue="BOULDER">
                     <Select options={[{value:"BOULDER",label:t("Boulder")},{value:"LOW_CLIFF",label:t("Short cliff")}]}/>
                   </Form.Item>:null}
-                  <Form.Item name="name" label={t("Location name")} rules={[{ required: true, max: 240, whitespace: true }]}>
-                    <Input autoFocus placeholder={t("Working location name")} />
+                  <Form.Item name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
+                    <Input autoFocus placeholder={t("Automatic from type and coordinates")} />
                   </Form.Item>
                   <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
