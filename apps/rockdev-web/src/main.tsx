@@ -1,3 +1,6 @@
+import { useWorkspacePreferences } from "./use-workspace-preferences.js";
+import { theme as antTheme } from "antd";
+import { initializePreferences } from "./workspace-preferences.js";
 import "antd/dist/reset.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -8,6 +11,8 @@ import { App } from "./App.js";
 import { LanguageProvider, useLanguage } from "./language.js";
 import { initializeRockdevApplicationUpdates } from "./application-update.js";
 import "./styles.css";
+
+initializePreferences();
 
 if (import.meta.env.PROD) initializeRockdevApplicationUpdates();
 
@@ -20,9 +25,9 @@ if ("caches" in globalThis) void caches.keys().then(names => Promise.all(names
 
 // Keep shell typography independent of fonts loaded by the map provider.
 function LocalizedApplication() {
-  const { language } = useLanguage();
+  const { theme, language } = useWorkspacePreferences();
   return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
-    theme={{token:{fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
+    theme={{algorithm: theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token:{fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
     <App />
   </ConfigProvider>;
 }

@@ -20,7 +20,7 @@ export function AppShell({
   children: ReactNode;
 }) {
   return (
-    <Layout style={{ minHeight: "100vh", background: "#f5f5f0" }}>
+    <Layout style={{ minHeight: "100vh", background: "var(--workspace-f5f5f0, #f5f5f0)" }}>
       <Layout.Header className="app-shell-header"
         style={{
           minHeight: 48,

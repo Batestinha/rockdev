@@ -10,7 +10,7 @@ export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onC
 type Target={problemId:string;photoId:string;abort:AbortController;launch?:RockdevEditorLaunchResponse;closing?:boolean;onChanged?:()=>void};
 
 function LoadingPhoto({photoId}:{photoId:string}){
-  const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),{t}=useLanguage();
+  const [url,setUrl]=useState<string>(),[error,setError]=useState<string>(),{t,tm}=useLanguage();
   useEffect(()=>{let active=true;setUrl(undefined);setError(undefined);
     void authorizePhotoRead(photoId).then(auth=>{if(active)setUrl(auth.url);}).catch(()=>{if(active)setError(t('Photo preview is unavailable. The saved draft remains available.'));});
     return()=>{active=false;};

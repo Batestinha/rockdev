@@ -1,6 +1,8 @@
+import { publishPreferences } from "./workspace-preferences.js";
+import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {portugueseInterface} from "./language-pt-interface.js";
 import {portugueseDynamicMessages} from "./language-pt-dynamic.js";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
@@ -672,12 +674,12 @@ const portuguesePatterns = Object.entries(portuguese)
   })
   .sort((left,right)=>right.specificity-left.specificity);
 
-export function initialLanguage(storage?: Pick<Storage, "getItem">, browserLanguage?: string): RockdevLanguage {
+export function initialLanguage(storage?: Pick<Storage, "getItem">, _browserLanguage?: string): RockdevLanguage {
   try {
     const saved = storage?.getItem(languageStorageKey);
     if (saved === "en" || saved === "pt") return saved;
   } catch { /* Browser storage may be disabled. */ }
-  return browserLanguage?.toLowerCase().startsWith("pt") ? "pt" : "en";
+  return "pt";
 }
 
 export function translate(language: RockdevLanguage, english: string,
@@ -721,13 +723,8 @@ interface LanguageContextValue {
 const LanguageContext = createContext<LanguageContextValue | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState<RockdevLanguage>(() => initialLanguage(
-    typeof window === "undefined" ? undefined : window.localStorage,
-    typeof navigator === "undefined" ? undefined : navigator.language));
-  useEffect(() => {
-    document.documentElement.lang = language === "pt" ? "pt-PT" : "en";
-    try { window.localStorage.setItem(languageStorageKey, language); } catch { /* Optional preference. */ }
-  }, [language]);
+  const { language } = useWorkspacePreferences();
+  const setLanguage = (language: RockdevLanguage) => publishPreferences({ language });
   const value = useMemo<LanguageContextValue>(() => ({
     language, setLanguage,
     t: (english, values) => translate(language, english, values),

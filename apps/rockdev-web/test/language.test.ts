@@ -11,9 +11,9 @@ describe("RockDev language preference",()=>{
     expect(initialLanguage({getItem:()=>"pt"},"en-GB")).toBe("pt");
   });
 
-  it("defaults to the browser language and survives blocked storage",()=>{
+  it("defaults to Portuguese regardless of browser language and survives blocked storage",()=>{
     expect(initialLanguage(undefined,"pt-BR")).toBe("pt");
-    expect(initialLanguage(undefined,"en-US")).toBe("en");
+    expect(initialLanguage(undefined,"en-US")).toBe("pt");
     expect(initialLanguage({getItem:()=>{throw new Error("blocked");}},"pt-PT")).toBe("pt");
   });
 
