@@ -93,6 +93,12 @@ and role journeys remain required before enablement. Workspace v11 and queued v8
 retired field evidence is preserved. Migration 221 follows the append-only v9 tables in 220 and
 widens conflict receipt bounds without changing retained receipts.
 
+Rockdev also produces the verified basemap handoff consumed by the Platform-owned shared map
+asset runtime. `npm run prepare:shared-map-assets -- ...` stages one immutable PMTiles v3 archive,
+the complete Noto Sans glyph ranges, and the `topomare.map-assets.v1` manifest. Platform verifies
+that staged directory and serves it at same-origin `/map-assets/*` URLs for both Rockdev and RockDB;
+RockDB does not acquire or rebuild basemap data.
+
 ## Production
 
 Production is image-only:
