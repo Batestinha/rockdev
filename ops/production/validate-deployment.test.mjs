@@ -8,6 +8,7 @@ import test from "node:test";
 import { z } from "zod";
 import { pendingHeavyWork } from "./pending-heavy-work.mjs";
 import {
+  canonicalLocalImageReference,
   parseEnvironment,
   protectedFileMaximumBytes,
   renderCompose,
@@ -22,6 +23,13 @@ import {
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("local image validation canonicalizes Docker Hub digest aliases", () => {
+  const digest=`sha256:${"a".repeat(64)}`;
+  assert.equal(canonicalLocalImageReference(`docker.io/library/postgres@${digest}`),`postgres@${digest}`);
+  assert.equal(canonicalLocalImageReference(`docker.io/postgis/postgis@${digest}`),`postgis/postgis@${digest}`);
+  assert.equal(canonicalLocalImageReference(`ghcr.io/batestinha/rockdev-api@${digest}`),`ghcr.io/batestinha/rockdev-api@${digest}`);
+});
 
 
 

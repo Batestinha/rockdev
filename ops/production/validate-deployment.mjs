@@ -993,12 +993,18 @@ export async function validateHostSecretFiles(model, environment) {
     "drawpile_admin_credential_invalid");
 }
 
+export function canonicalLocalImageReference(reference) {
+  return reference.replace(/^docker[.]io\/(?:library\/)?/u, "");
+}
+
 function validateLocalImages(environment) {
   for (const key of activeImageKeys(environment)) {
     const reference = requireEnvironment(environment, key);
     const digests = JSON.parse(command("docker", ["image", "inspect", reference,
       "--format", "{{json .RepoDigests}}"]));
-    invariant(Array.isArray(digests) && digests.includes(reference), `image_not_local_by_digest:${key}`);
+    invariant(Array.isArray(digests) && digests.some((digest) =>
+      canonicalLocalImageReference(digest) === canonicalLocalImageReference(reference)),
+    `image_not_local_by_digest:${key}`);
   }
 }
 
