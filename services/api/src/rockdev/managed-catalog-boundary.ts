@@ -17,7 +17,7 @@ export class ManagedCatalogUnavailableError extends Error {}
 export class ManagedCatalogDisconnectedError extends Error {}
 export class ManagedCatalogConflictError extends Error {
   constructor(readonly response?: CatalogManagedPublicationResponse) {
-    super("managed Catalog publication conflicted with an independent Catalog version");
+    super("managed RockDB publication conflicted with an independent RockDB version");
   }
 }
 
@@ -129,7 +129,7 @@ export class HttpManagedCatalogBoundary implements ManagedCatalogBoundary {
     }
     if (response.status === 410) {
       await response.body?.cancel().catch(() => undefined);
-      throw new ManagedCatalogDisconnectedError("managed Catalog link was disconnected by a curator");
+      throw new ManagedCatalogDisconnectedError("managed RockDB link was disconnected by a curator");
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);

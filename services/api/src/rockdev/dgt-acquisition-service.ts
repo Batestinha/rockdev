@@ -425,7 +425,7 @@ export class RockdevDgtAcquisitionService {
       if (Number(policyCoverage.rows[0]?.count ?? 0) !== request.collections.length) {
         throw new RockdevDgtAcquisitionError(
           "policy_drift",
-          "requested collections do not all match the latest reviewed catalog and policy set",
+          "requested collections do not all match the latest reviewed provider index and policy set",
         );
       }
       const previewId = randomUUID();
@@ -1027,7 +1027,7 @@ export class RockdevDgtAcquisitionService {
     if (this.agentImageDigest && submission.agentImageDigest !== this.agentImageDigest) {
       throw new RockdevDgtAcquisitionError(
         "agent_submission_mismatch",
-        "DGT catalog snapshot targets another deployed agent image",
+        "DGT provider-index snapshot targets another deployed agent image",
       );
     }
     const requestSha256 = this.digest(submission);
@@ -1045,7 +1045,7 @@ export class RockdevDgtAcquisitionService {
         }) !== collection.normalizedCollectionSha256)) {
       throw new RockdevDgtAcquisitionError(
         "agent_submission_mismatch",
-        "DGT catalog snapshot differs from its canonical digest",
+        "DGT provider-index snapshot differs from its canonical digest",
       );
     }
     const client = await this.pool.connect();
@@ -1117,7 +1117,7 @@ export class RockdevDgtAcquisitionService {
       if (!inserted.rows[0] && retained?.request_sha256 !== requestSha256) {
         throw new RockdevDgtAcquisitionError(
           "agent_submission_mismatch",
-          "DGT catalog mutation ID already binds a different immutable observation",
+          "DGT provider-index mutation ID already binds a different immutable observation",
         );
       }
       const actualId = inserted.rows[0]?.id ?? retained!.id;
@@ -1240,7 +1240,7 @@ export class RockdevDgtAcquisitionService {
        LIMIT 1`,
       [preview.catalogSha256],
     );
-    if (!catalog.rows[0]) throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "preview catalog snapshot is not registered");
+    if (!catalog.rows[0]) throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "preview provider-index snapshot is not registered");
     const policies = await this.pool.query<{
       collection_key: string; provider_collection_id: string; policy_sha256: string;
       attribution: string; license_sha256: string;

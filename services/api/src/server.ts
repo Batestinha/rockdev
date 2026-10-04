@@ -496,7 +496,7 @@ export function createServer(input: {
       error.code==="record_not_found"?404:error.code==="field_invalid"?400:409).send({
         error:error.code,message:error.message,...(error.current===undefined?{}:{current:error.current})});
     if(error instanceof ManagedCatalogUnavailableError)return reply.code(503).send({
-      error:"catalog_unavailable",message:"Catalog is unavailable; retry confirmation to finish the replacement"});
+      error:"catalog_unavailable",message:"RockDB is unavailable; retry confirmation to finish the replacement"});
     if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
       return reply.code(409).send({error:"catalog_conflict",message:error.message});
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
@@ -1242,6 +1242,16 @@ export function createServer(input: {
       try {
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
         return await places.detail(actor.topomareUserId, params.placeId);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get(`/v6/rockdev/places/:placeId`, async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      reply.header("cache-control", "no-store");
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try {
+        const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+        return await places.detailV6(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
     }));
 

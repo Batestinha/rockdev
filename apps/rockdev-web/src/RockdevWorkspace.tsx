@@ -20,7 +20,7 @@ import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
-import type {SheetDetent} from './mobile-sheet.js';
+import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {DgtAcquisitionPanel} from './DgtAcquisitionPanel.js';
@@ -78,6 +78,7 @@ import {
   ListTree,
   Map as MapIcon,
   MapPinPlus,
+  MoreVertical,
   Play,
   Pencil,
   PanelBottomClose,
@@ -105,8 +106,8 @@ import {
 import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevAccessPanel } from "./RockdevAccessPanel.js";
+import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
 import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
-import {CharacteristicTags} from "./TopoProblemDetails.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
@@ -259,6 +260,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>([]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
+  const [selectedAncestorChain,setSelectedAncestorChain]=useState<{placeId:string;name:string;kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle}[]>([]);
   const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
   const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
   const [placeActivity,setPlaceActivity]=useState<string[]>([]);
@@ -333,7 +335,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [compactLayout,setCompactLayout]=useState(isCompactWorkspace);
   const [panelOpen,setPanelOpen]=useState(()=>!isCompactWorkspace()||Boolean(initialLocation().place||initialLocation().candidate));
-  const [sheetDetent,setSheetDetent]=useState<SheetDetent>(()=>initialLocation().place||initialLocation().candidate?'card':'closed');
+  const [sheetDetent,setSheetDetent]=useState<SheetDetent>(()=>initialLocation().place||initialLocation().candidate?'intermediate':'closed');
   const [mobileSearchOpen,setMobileSearchOpen]=useState(false);
   const [mobileNavigationTarget,setMobileNavigationTarget]=useState<HTMLElement|null>(null);
   const [mobileAccountActionsTarget,setMobileAccountActionsTarget]=useState<HTMLElement|null>(null);
@@ -480,7 +482,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setBrowseBoulder(next.boulder);setIncludeArchived(['ARCHIVED','ALL'].includes(next.browseArchive??''));
     setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);setLegendOpen(false);
     if(isCompactWorkspace()){
-      const nextDetent=next.place||next.candidate?'card':'closed';setSheetDetent(nextDetent);setPanelOpen(nextDetent!=='closed');
+      const nextDetent=next.place||next.candidate?'intermediate':'closed';setSheetDetent(nextDetent);setPanelOpen(nextDetent!=='closed');
     }};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
   useEffect(()=>{const url=new URL(window.location.href),before=url.search;
@@ -502,8 +504,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
   const hasSheetSelection=Boolean(selectedPlaceId||selectedMapNode||selectedDetectorCandidateId);
-  const openPanelFull=useCallback(()=>{setPanelOpen(true);setSheetDetent('full');},[]);
-  const openSelectionCard=useCallback(()=>{setPanelOpen(true);setSheetDetent(compactLayout?'card':'full');},[compactLayout]);
+  const openPanelFull=useCallback(()=>{setPanelOpen(true);setSheetDetent('near-full');},[]);
+  const openSelectionCard=useCallback(()=>{setPanelOpen(true);setSheetDetent(compactLayout?'intermediate':'near-full');},[compactLayout]);
   const dismissMobileSheet=useCallback(()=>{
     setPanelOpen(false);setSheetDetent('closed');setOverlapChooserOpen(false);
     setSelectedMapNode(undefined);setSelectedPlaceId(undefined);setDetailsOpen(false);
@@ -534,8 +536,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const escape=(event:globalThis.KeyboardEvent)=>{
       if(event.key!=='Escape'||!compactLayout||!panelOpen||document.querySelector('.ant-modal-root .ant-modal'))return;
       event.preventDefault();
-      if(sheetDetent==='full'&&hasSheetSelection)changeMobileSheet('card');
-      else changeMobileSheet('closed');
+      changeMobileSheet(nextSheetDetent(sheetDetent,'down',hasSheetSelection));
     };
     window.addEventListener('keydown',escape);return()=>window.removeEventListener('keydown',escape);
   },[changeMobileSheet,compactLayout,hasSheetSelection,panelOpen,sheetDetent]);
@@ -711,9 +712,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           setCatalogContractMismatch(true);
         } else if (offline.snapshot) {
           setMapCatalog(offline.snapshot.workspace.mapCatalog ?? undefined);
-          setMapCatalogError("Network unavailable; using the encrypted offline map catalog.");
+          setMapCatalogError("Network unavailable; using encrypted offline map data.");
         } else {
-          setMapCatalogError(caught instanceof Error ? caught.message : "Could not load map catalog");
+          setMapCatalogError(caught instanceof Error ? caught.message : "Could not load map data");
         }
       });
     return () => controller.abort();
@@ -807,6 +808,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
+  useEffect(()=>{
+    if(!selectedPlace)return;
+    if(placeTab==='access'&&selectedPlace.kind!=='SECTOR'||placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER')
+      setPlaceTab('overview');
+  },[placeTab,selectedPlace?.kind,selectedPlace?.placeId]);
   const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   useEffect(()=>{
@@ -822,15 +828,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedFootprint?.placeId,selectedFootprint?.geometryRevision,mainView,detailsOpen,offline.online,
     offlinePlaces,includeArchived,reloadVersion]);
   useEffect(()=>{
-    if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
+    if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedAncestorChain([]);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
     setSelectedPlaceRecord(current=>current?.placeId===selectedPlaceId?current:undefined);setSelectedPlaceError(undefined);
     if(offlineBoulderDraftIds.has(selectedPlaceId)){
+      setSelectedAncestorChain([]);
       setSelectedPlaceRecord(offlineBoulderDrafts.find(place=>place.placeId===selectedPlaceId));
       setSelectedPlaceLoading(false);return;
     }
-    if(!offline.online){setSelectedPlaceRecord(offlinePlaces.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
+    if(!offline.online){setSelectedAncestorChain([]);setSelectedPlaceRecord(offlinePlaces.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
     const controller=new AbortController();setSelectedPlaceLoading(true);
-    void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted)setSelectedPlaceRecord(detail.place);})
+    void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted){setSelectedPlaceRecord(detail.place);setSelectedAncestorChain(detail.ancestorChain);}})
       .catch(error=>{if(!controller.signal.aborted){setSelectedPlaceError(error instanceof Error?error.message:"Selected place is unavailable");
         if([401,403,404].includes((error as {status?:number}).status??0))setSelectedPlaceRecord(undefined);}})
       .finally(()=>{if(!controller.signal.aborted)setSelectedPlaceLoading(false);});
@@ -1297,8 +1304,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
       t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
     action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
-  const mapBottomInset=compactLayout&&panelOpen&&sheetDetent==='card'
-    ?Math.min(128,Math.max(96,window.innerHeight*.16)):0;
+  const mapBottomInset=compactLayout&&panelOpen?sheetHeight(sheetDetent,window.innerHeight):0;
   const changeMainView=(next:MainView)=>{
     setMainView(next);setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
     if(compactLayout&&!hasSheetSelection)changeMobileSheet('closed');
@@ -1552,7 +1558,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}
                   {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
                     <Alert type="info" message={t("Zoom into a smaller area to load places. Search is available across all locations.")}/>:null}
-                  {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map catalog is unavailable")} description={mapCatalogError}
+                  {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map data is unavailable")} description={mapCatalogError}
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
                   {googleError?<Alert type="info" className="google-map-error" message={googleError}/>:null}
@@ -1574,7 +1580,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
-          <MobilePanelResizeHandle detent={sheetDetent} canCard={hasSheetSelection} onDetentChange={changeMobileSheet}/>
+          <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection} onDetentChange={changeMobileSheet}/>
           <nav className="workspace-panel-launcher" aria-label={t("Side panel sections")}>
             <Button type={workspace==='discovery'?'primary':'default'} onClick={()=>{setOfflinePanelOpen(false);setWorkspace('discovery');}}>{t("Discovery")}</Button>
             {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>{setOfflinePanelOpen(false);setWorkspace('administration');}}>{t("Administration")}</Button>:null}
@@ -1842,8 +1848,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <WorkspacePanel
         title={t("Nearby places")}
         open={!offlinePanelOpen&&selectedMapNode?.kind==='COUNT_GROUP'&&mainView==='map'}
-        compact={compactLayout&&sheetDetent==='card'} onExpand={openPanelFull}
-        onBack={()=>changeMobileSheet('card')} onClose={dismissMobileSheet}
+        compact={compactLayout&&sheetDetent==='peek'}
+        onBack={()=>changeMobileSheet(nextSheetDetent(sheetDetent,'down',true))} onClose={dismissMobileSheet}
       >
         {selectedMapNode?.kind==='COUNT_GROUP'?<Space direction="vertical" className="site-detail-stack">
           <Typography.Text>{t("{nodes} visible map nodes · {places} underlying places",{nodes:selectedMapNode.immediateMemberCount,places:selectedMapNode.underlyingPlaceCount})}</Typography.Text>
@@ -1864,8 +1870,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <WorkspacePanel
         title={selectedPlace?.name ?? t("Location details")}
         open={!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
-        compact={compactLayout&&sheetDetent==='card'} onExpand={openPanelFull}
-        onBack={()=>changeMobileSheet('card')} onClose={dismissMobileSheet}
+        compact={compactLayout&&sheetDetent==='peek'}
+        summary={selectedPlace?<Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</Tag>:undefined}
+        onBack={()=>changeMobileSheet(nextSheetDetent(sheetDetent,'down',true))} onClose={dismissMobileSheet}
       >
         {selectedPlaceLoading&&!selectedPlace?<Skeleton active/>:null}
         {selectedPlaceError?<Alert type="warning" message={t("Could not refresh the selected place")} description={selectedPlaceError}/>:null}
@@ -1902,86 +1909,74 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {child.name} · {child.kind}</Button>)}
             </>:null}
             <Tabs activeKey={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[
-              {key:'overview',label:t('Overview')},{key:'access',label:t('Access & approach')},{key:'media',label:t('Photos & Topos')},
-              {key:'sync',label:t('Sync')},{key:'catalog',label:t('Catalog')}]}/>
+              {key:'overview',label:t('Overview')},
+              ...(selectedPlace.kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:[]),
+              ...((selectedPlace.kind==='SECTOR'||selectedPlace.kind==='BOULDER')?[{key:'media',label:t('Photos & Topos')}]:[]),
+              {key:'sync',label:t('Sync')},{key:'rockdb',label:'RockDB'}]}/>
             {placeTab==='overview'?<>
+            <Card size="small" title={t("Place summary")} extra={<Dropdown trigger={['click']} menu={{items:[
+              {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
+              ...((selectedPlace.kind==='BOULDER'||selectedPlace.kind==='SEARCH_AREA')?[{key:'stage',label:t('Change stage'),icon:<Replace size={15}/>,
+                disabled:offline.online?!bootstrap?.capabilities.canTransition:!offline.canCapture('rockdev.location.transition')}]:[]),
+              ...(selectedPlace.kind==='BOULDER'?[{key:'position',label:t(selectedPlace.location?'Adjust Boulder position':'Position Boulder'),icon:<Crosshair size={15}/>,
+                disabled:offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
+                  !offline.canCapture('rockdev.boulder.add')||Boolean(selectedPlace.location&&!offline.canCapture('rockdev.curate'))}]:[]),
+              {type:'divider'},
+              {key:'delete',label:t('Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
+                disabled:!offline.online||selectedPlace.management.deletion.status!=='ALLOWED'},
+            ],onClick:({key})=>{
+              if(key==='rename')openRenamePlace(selectedPlace);
+              if(key==='stage')openTransition(selectedPlace);
+              if(key==='position'&&selectedPlace.kind==='BOULDER'){if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}
+              if(key==='delete'){setDeletePlaceRecord(selectedPlace);setDeleteMutationId(crypto.randomUUID());}
+            }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>}>
+              <Space direction="vertical" size="small" className="site-detail-stack">
+                {selectedAncestorChain.length?<div className="place-breadcrumb" aria-label={t('Place hierarchy')}>
+                  {selectedAncestorChain.map((ancestor,index)=><span key={ancestor.placeId}>
+                    {index>0?<span aria-hidden="true"> › </span>:null}<Button type="link" size="small" onClick={()=>selectMapPlace(ancestor.placeId)}>{ancestor.name}</Button>
+                  </span>)}<span aria-hidden="true"> › </span><strong>{selectedPlace.name}</strong>
+                </div>:<strong>{selectedPlace.name}</strong>}
+                <Space wrap>
+                  <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</Tag>
+                  <Tag>{t(selectedPlace.kind==='BOULDER'?(selectedPlace.featureKind==='LOW_CLIFF'?'Short cliff':'Boulder'):selectedPlace.kind)}</Tag>
+                  <Tag>{t(selectedPlace.source==='DIRECT'?'Web entry':selectedPlace.source==='MERGIN'?'Mergin synchronized':'Detector created')}</Tag>
+                </Space>
+                <Typography.Text>{t('Coordinates')}: {selectedPlace.kind==='BOULDER'
+                  ?selectedPlace.location?`${selectedPlace.location.coordinates[1].toFixed(6)}, ${selectedPlace.location.coordinates[0].toFixed(6)}`:t('Not positioned')
+                  :`${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`}</Typography.Text>
+                <Typography.Text type="secondary">{t('Updated')} {new Date(selectedPlace.updatedAt).toLocaleString()}</Typography.Text>
+                {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
+                {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',
+                  {value1:selectedPlace.groupCounts.advanced,value2:selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
+                {selectedChildren?.parentId===selectedPlace.placeId?<Typography.Text>{t('{count} immediate child places',{count:visibleSelectedChildren.length})}</Typography.Text>:null}
+              </Space>
+            </Card>
+            <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>
             <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={id=>{setSelectedDetectorCandidateId(id);setOfflinePanelOpen(false);setDetectorDetailsOpen(true);setDetailsOpen(false);setLegendOpen(false);openPanelFull();}}/>
-            <Space wrap>
-              <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>
-                {t(lifecyclePresentation[selectedPlace.lifecycle].label)}
-              </Tag>
-              <Tag>{t(selectedPlace.kind==="BOULDER"?(selectedPlace.featureKind==="LOW_CLIFF"?"Short cliff":"Boulder"):selectedPlace.kind)}</Tag>
-              {selectedPlace.kind!=="BOULDER"&&selectedPlace.groupCounts?<Typography.Text type="secondary">{t("{value1} of {value2} eligible objects advanced", {value1: selectedPlace.groupCounts.advanced, value2: selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
-              <Tag>{t(selectedPlace.source === "DIRECT" ? "Web entry" :
-                selectedPlace.source === "MERGIN" ? "Mergin synchronized" : "Detector created")}</Tag>
-            </Space>
-            <Typography.Text type="secondary">
-              {t("Aggregate revision")} {selectedPlace.aggregateRevision} · {t("geometry revision")} {selectedPlace.geometryRevision}
-            </Typography.Text>
-            {collaborationUnavailable?<Alert type="warning" showIcon message={collaborationUnavailable}/>:null}
-            {placeCollaborators.length?<Space wrap aria-label={t("Editors currently working here")}>
-              {placeCollaborators.map(item=>{
-                const label=collaboratorLabels.get(item.actor_user_id)??item.actor_user_id;
-                return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}>
-                  <Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll("_"," ").toLowerCase()}
-                </Tag>;
-              })}
-            </Space>:null}
-            {placeActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
-              {placeActivity.join(" · ")}</Typography.Text>:null}
-            <CharacteristicTags values={selectedPlace.characteristics}/>
-            {selectedPlace.kind === "BOULDER" && selectedPlace.notes ? (
-              <Typography.Paragraph>{selectedPlace.notes}</Typography.Paragraph>
-            ) : null}
             {selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
               <Alert type="info" showIcon message={t("This Boulder has not been positioned yet. It can still receive protected photos.")} />
             ) : null}
-            {selectedPlace.kind === "BOULDER" ? <Button icon={<Crosshair size={16}/>}
-              disabled={offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
-                !offline.canCapture("rockdev.boulder.add")||Boolean(selectedPlace.location&&!offline.canCapture("rockdev.curate"))}
-              onClick={()=>{if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}}>
-              {t(positionTarget?"Resume position draft":selectedPlace.location?"Adjust Boulder position":"Position Boulder")}</Button>:null}
-
-            <Space wrap>
-              {(selectedPlace.kind === "BOULDER" || selectedPlace.kind === "SEARCH_AREA") ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
-                disabled={offline.online?!bootstrap?.capabilities.canTransition:!offline.canCapture("rockdev.location.transition")}>
-                {t("Change stage")}
-              </Button> : <Typography.Text type="secondary">{t("Lifecycle inherited from its Sector")}</Typography.Text>}
-              <Button icon={<Pencil size={15} />}
-                disabled={!canRenamePlace(selectedPlace)}
-                onClick={() => openRenamePlace(selectedPlace)}>
-                {t("Rename")}
-              </Button>
-              <Button danger icon={<Trash2 size={15} />}
-                disabled={!offline.online || selectedPlace.management.deletion.status !== "ALLOWED"}
-                onClick={() => {
-                  setDeletePlaceRecord(selectedPlace);
-                  setDeleteMutationId(crypto.randomUUID());
-                }}>
-                {t("Delete mistaken place")}
-              </Button>
-            </Space>
             {selectedPlace.management.deletion.status === "BLOCKED" ? (
               <Alert type="warning" showIcon message={t("Deletion is blocked")}
                 description={selectedPlace.management.deletion.blockers
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained. Use Busted to record that this object is absent.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} />
             ) : null}
-            <Typography.Text type="secondary">
-              {t("Deletion is permanent and available only for empty direct places. Mergin-owned, assigned, promoted, and media-bearing records remain immutable evidence.")}
-            </Typography.Text>
-
-
             </>:null}
-            {placeTab==='access'?<RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace}
+            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace}
               online={offline.online} canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}/>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
               placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion} onSettled={refreshPlaces} /> : null}
+            <Collapse items={[{key:'technical',label:t('Technical details'),children:<Space direction="vertical" className="site-detail-stack">
+              <Typography.Text type="secondary">{t('Aggregate revision')} {selectedPlace.aggregateRevision} · {t('geometry revision')} {selectedPlace.geometryRevision}</Typography.Text>
+              {collaborationUnavailable?<Alert type="warning" showIcon message={collaborationUnavailable}/>:null}
+              {placeCollaborators.length?<Space wrap aria-label={t('Editors currently working here')}>{placeCollaborators.map(item=>{const label=collaboratorLabels.get(item.actor_user_id)??item.actor_user_id;return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}><Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll('_',' ').toLowerCase()}</Tag>;})}</Space>:null}
+              {placeActivity.length?<Typography.Text type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</Typography.Text>:null}
+            </Space>}]}/>
             </>:null}
-            {placeTab==='catalog'&&(!offline.online||!bootstrap?.capabilities.canCurate)?<Alert type="info" message={t(!offline.online?'Connect to review and submit to Catalog':'Catalog review requires a curator')}/>:null}
-            {placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER'?<Alert type="info" message={t("Open a Sector or Boulder to add photos and topos")}/>:null}
-            {placeTab==="catalog" && offline.online && bootstrap?.capabilities.canCurate ? <RockdevPromotionPanel key={selectedPlace.placeId} place={selectedPlace}
+            {placeTab==='rockdb'&&(!offline.online||!bootstrap?.capabilities.canCurate)?<Alert type="info" message={t(!offline.online?'Connect to review and submit to RockDB':'RockDB review requires a curator')}/>:null}
+            {placeTab==="rockdb" && offline.online && bootstrap?.capabilities.canCurate ? <RockdevPromotionPanel key={selectedPlace.placeId} place={selectedPlace}
               {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
               {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})} /> : null}
             {placeTab==="media" && (selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER") ? (
@@ -2017,8 +2012,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <WorkspacePanel
         title={t(selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label : "Discovery candidate")}
         open={!offlinePanelOpen&&detectorDetailsOpen && selectedDetectorCandidateId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen&&!scanDetailsOpen}
-        compact={compactLayout&&sheetDetent==='card'} onExpand={openPanelFull}
-        onBack={()=>changeMobileSheet('card')} onClose={dismissMobileSheet}
+        compact={compactLayout&&sheetDetent==='peek'}
+        onBack={()=>changeMobileSheet(nextSheetDetent(sheetDetent,'down',true))} onClose={dismissMobileSheet}
       >
         {detectorDetailsError?<Alert type="warning" message={detectorDetailsError}/>:null}
         {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton active/>:null}

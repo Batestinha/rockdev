@@ -54,7 +54,7 @@ function RockdevHome({
   } catch (error) {
     catalogReviewConfigurationError = error instanceof Error
       ? error.message
-      : t("Invalid Catalog review URL template.");
+      : t("Invalid RockDB review URL template.");
   }
   return (
     <RockdevOfflineProvider session={session}

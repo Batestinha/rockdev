@@ -50,7 +50,7 @@ try{
   await page.evaluate(()=>viewFixture.setPlaces([{...viewFixture.place,name:"Updated boulder",lifecycle:"BUSTED"}]));
   await page.waitForFunction(()=>viewFixture.flat.queryRenderedFeatures({layers:["rockdev-places"]})
     .some(feature=>feature.properties?.name==="Updated boulder"));
-  await page.evaluate(()=>document.querySelector(".map-mainland-overview").click());
+  await page.evaluate(()=>viewFixture.flat.fitBounds([[-9.56,36.83],[-6.18,42.16]],{padding:36,duration:0}));
   await page.waitForFunction(()=>[[-9.56,36.95],[-6.18,42.16]]
     .every(point=>viewFixture.flat.getBounds().contains(point)));
   assert.deepEqual(errors,[]);assert.deepEqual(responses,[]);

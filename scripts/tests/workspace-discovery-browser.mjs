@@ -289,10 +289,10 @@ async function intercept({ requestId, request }) {
     if(path===`/api/v6/rockdev/detector/candidates/${reviewCandidate.candidateId}`)return await fulfill(requestId,
       {...reviewCandidate,...(linkedPlace?{status:linkedPlace.lifecycle,reviewedPlaceId:linkedPlace.placeId}:{})});
     if(path==='/api/v5/rockdev/detector/scenes')return await fulfill(requestId,{scenes:[]});
-    if(path===`/api/v5/rockdev/places/${fixtureBoulderId}`||
-      (linkedPlace&&path===`/api/v5/rockdev/places/${linkedPlace.placeId}`)||
-      (manualPlace&&path===`/api/v5/rockdev/places/${manualPlace.placeId}`))
-      return await fulfill(requestId,{schemaVersion:5,contract:'topomare.rockdev.place-detail.v5',
+    if(path===`/api/v6/rockdev/places/${fixtureBoulderId}`||
+      (linkedPlace&&path===`/api/v6/rockdev/places/${linkedPlace.placeId}`)||
+      (manualPlace&&path===`/api/v6/rockdev/places/${manualPlace.placeId}`))
+      return await fulfill(requestId,{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',ancestorChain:[],
         place:path.endsWith(fixtureBoulderId)?fixtureBoulder:path.endsWith(linkedPlace?.placeId)?linkedPlace:manualPlace,
         capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
     if(linkedPlace&&path===`/api/v6/rockdev/detector/places/${linkedPlace.placeId}/source`)return await fulfill(requestId,{candidateId:reviewCandidate.candidateId,objectId:reviewCandidate.objectId});

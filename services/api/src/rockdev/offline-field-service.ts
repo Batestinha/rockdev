@@ -242,7 +242,7 @@ export class RockdevOfflineFieldService {
     const db=snapshotClient??this.pool;
     await this.requirePermission(actorUserId,"rockdev.view");
     if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)
-      throw new RockdevOfflineFieldError("project_unavailable","The national map catalog is unavailable");
+      throw new RockdevOfflineFieldError("project_unavailable","The national map source index is unavailable");
     // A field workspace is granted by Platform. Human Mergin membership is no
     // longer a prerequisite for downloading or editing Rockdev work.
     const project=(await db.query<{id:string;last_reconciled_version:string}>(`
@@ -289,7 +289,7 @@ export class RockdevOfflineFieldService {
   async nationalWorkspaceManifest(actorUserId: string, projectIdInput?: string): Promise<RockdevOfflineWorkspaceManifestV8> {
     await this.requirePermission(actorUserId, "rockdev.view");
     if (!this.mapCatalog || this.mapCatalog.schemaVersion !== 4) {
-      throw new RockdevOfflineFieldError("project_unavailable", "The national map catalog is unavailable");
+      throw new RockdevOfflineFieldError("project_unavailable", "The national map source index is unavailable");
     }
     const available = await this.pool.query<{ id: string; last_reconciled_version: string }>(`
       SELECT project.id, project.last_reconciled_version
@@ -339,7 +339,7 @@ export class RockdevOfflineFieldService {
 
   async nationalWorkspaceManifestV9(actorUserId:string,projectIdInput?:string):Promise<RockdevOfflineWorkspaceManifestV9> {
     await this.requirePermission(actorUserId,"rockdev.view");
-    if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)throw new RockdevOfflineFieldError("project_unavailable","The national map catalog is unavailable");
+    if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)throw new RockdevOfflineFieldError("project_unavailable","The national map source index is unavailable");
     const available=await this.pool.query<{id:string;last_reconciled_version:string}>(`
       SELECT project.id,project.last_reconciled_version FROM rockdev.current_field_project_route route
       JOIN rockdev.mergin_projects project ON project.id=route.project_id
@@ -373,7 +373,7 @@ export class RockdevOfflineFieldService {
 
   async nationalWorkspaceManifestV10(actorUserId:string,projectIdInput?:string):Promise<RockdevOfflineWorkspaceManifestV10> {
     await this.requirePermission(actorUserId,"rockdev.view");
-    if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)throw new RockdevOfflineFieldError("project_unavailable","The national map catalog is unavailable");
+    if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)throw new RockdevOfflineFieldError("project_unavailable","The national map source index is unavailable");
     const available=await this.pool.query<{id:string;last_reconciled_version:string}>(`
       SELECT project.id,project.last_reconciled_version FROM rockdev.current_field_project_route route
       JOIN rockdev.mergin_projects project ON project.id=route.project_id

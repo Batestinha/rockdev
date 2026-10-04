@@ -87,7 +87,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
     FROM rockdev.catalog_entity_bindings_v3 WHERE resource_id=ANY($1::uuid[])
   `,[resourceIds])).rows;
   if([parkingRows,links,points,routes,legs,characteristics].some(rows=>rows.length>1000)){
-    throw new Error("selected access records exceed the bounded Catalog proposal");
+    throw new Error("selected access records exceed the bounded RockDB proposal");
   }
   const binding=(kind:string,id:string)=>bindings.find(row=>row.resource_kind===kind&&row.resource_id===id);
   const parkingRecords=parkingRows.map(row=>RockdevParkingRecordSchema.parse({parkingId:row.id,name:row.name,

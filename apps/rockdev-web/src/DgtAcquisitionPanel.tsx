@@ -120,7 +120,7 @@ export function DgtAcquisitionPanel() {
           {!configuration?.enabled ? <Alert type="info" showIcon message={t("New DGT work is feature-flagged off")} /> : null}
           {configuration && !previewConfigured ? <Alert type="warning" showIcon
             message={t("Reviewed DGT configuration is incomplete")}
-            description={t("Install a digest-bound mainland boundary and a policy matching the latest provider catalog before creating a preview.")} /> : null}
+            description={t("Install a digest-bound mainland boundary and a policy matching the latest provider index before creating a preview.")} /> : null}
           {configuration?.policies.length ? <Card size="small" title={t("Reviewed acquisition policies")}>
             <List size="small" dataSource={configuration.policies} renderItem={policy=><List.Item>
               <Space direction="vertical" size={2}>

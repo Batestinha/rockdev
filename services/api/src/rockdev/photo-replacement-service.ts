@@ -66,7 +66,7 @@ export class RockdevPhotoReplacementService {
       SELECT id,catalog_link_id,catalog_topo_version::text,state FROM rockdev.managed_catalog_links
       WHERE drawing_document_id=$1 FOR SHARE`, [photo.drawing_document_id])).rows[0] : undefined;
     if (link && !["ACTIVE","REPLACING"].includes(link.state))
-      throw conflict("Catalog link needs attention before replacing this photo");
+      throw conflict("RockDB link needs attention before replacing this photo");
     const lines = photo.drawing_document_id ? (await client.query<{ id: string; stable_code: string;
       metadata_revision: string; lifecycle_revision: string; problem_name: string | null;
       grade_system: string | null; grade_value: string | null; description: string | null;
@@ -312,7 +312,7 @@ export class RockdevPhotoReplacementService {
         "Replacement publication request is unavailable");
       const source=SnapshotSchema.parse(draft.source_snapshot);
       if (!source.managedLink || !source.drawingDocumentId || source.lines.length<1)
-        throw conflict("Catalog replacement requires a linked source topo");
+        throw conflict("RockDB replacement requires a linked source topo");
       if (digest(await this.snapshot(client,draft.source_photo_id,source.drawingBase!==undefined))!==draft.source_snapshot_sha256)
         throw conflict("Source photo or problems changed after replacement started");
       const candidate=(await client.query<{ blob_id: string; object_key: string; sha256: string;
@@ -434,7 +434,7 @@ export class RockdevPhotoReplacementService {
     if(reserved.state==="CATALOG_PUBLISHED")return this.finalize(actorId,replacementId);
     if(reserved.request){
       if(!this.catalog?.replacePhoto)throw new RockdevPhotoPolicyError("media_gateway_unavailable",
-        "Catalog replacement boundary is unavailable");
+        "RockDB replacement boundary is unavailable");
       const receipt=await this.catalog.replacePhoto(reserved.request,credential);
       const requestSha=digest(reserved.request);
       if(receipt.linkId!==reserved.request.linkId||receipt.replacementId!==replacementId||
@@ -443,7 +443,7 @@ export class RockdevPhotoReplacementService {
         receipt.candidateDrawingDocumentId!==reserved.request.candidateDrawingDocumentId||
         receipt.drawingRevisionId!==reserved.request.drawingRevisionId||
         receipt.topoVersion!==reserved.request.expectedTopoVersion+1)
-        throw conflict("Catalog replacement receipt differs from the frozen request");
+        throw conflict("RockDB replacement receipt differs from the frozen request");
       await this.storeReceipt(actorId,replacementId,receipt);
     }
     return this.finalize(actorId,replacementId);
@@ -555,11 +555,11 @@ export class RockdevPhotoReplacementService {
           sourceSnapshotSha256:draft.source_snapshot_sha256,
           expectedTopoVersion:source.managedLink.topoVersion,
           drawingRevisionId:drawing.revision_id}) : undefined;
-      if(source.managedLink&&!request)throw conflict("Linked Catalog topo needs a verified drawing revision");
+      if(source.managedLink&&!request)throw conflict("Linked RockDB topo needs a verified drawing revision");
       if(source.managedLink){
         const changed=await client.query(`UPDATE rockdev.managed_catalog_links
           SET state='REPLACING' WHERE id=$1 AND state='ACTIVE'`,[source.managedLink.id]);
-        if(changed.rowCount!==1)throw conflict("Catalog link changed before replacement confirmation");
+        if(changed.rowCount!==1)throw conflict("RockDB link changed before replacement confirmation");
       }
       await client.query(`UPDATE rockdev.photo_replacements SET state='PUBLISHING',
         catalog_request=$2::jsonb,catalog_request_sha256=$3,updated_at=clock_timestamp()
@@ -582,7 +582,7 @@ export class RockdevPhotoReplacementService {
       if(draft.state==="CATALOG_PUBLISHED"||draft.state==="COMPLETED"){
         const prior=CatalogPhotoReplacementReceiptSchema.parse(draft.catalog_receipt);
         if(digest({...prior,replayed:false})!==digest({...receipt,replayed:false}))
-          throw conflict("Catalog receipt changed during retry");
+          throw conflict("RockDB receipt changed during retry");
         await client.query("COMMIT");return;
       }
       const request=CatalogPhotoReplacementRequestSchema.parse(draft.catalog_request);
@@ -592,7 +592,7 @@ export class RockdevPhotoReplacementService {
         receipt.problems.length!==source.lines.length||source.lines.some((line)=>{
           const mapped=receipt.problems.find((item)=>item.sourceProblemId===line.id);
           return !mapped||mapped.stableCode!==line.stableCode||mapped.catalogEntityId!==line.catalogEntityId;
-        }))throw conflict("Catalog receipt does not match the frozen replacement");
+        }))throw conflict("RockDB receipt does not match the frozen replacement");
       await client.query(`UPDATE rockdev.photo_replacements SET state='CATALOG_PUBLISHED',
         catalog_receipt=$2::jsonb,updated_at=clock_timestamp() WHERE id=$1`,
       [replacementId,canonicalJson(receipt)]);
@@ -618,7 +618,7 @@ export class RockdevPhotoReplacementService {
       const source=SnapshotSchema.parse(draft.source_snapshot);
       const receipt=source.managedLink?CatalogPhotoReplacementReceiptSchema.parse(draft.catalog_receipt):null;
       if(source.managedLink&&draft.state!=="CATALOG_PUBLISHED")throw conflict(
-        "Catalog publication must finish before switching photos");
+        "RockDB publication must finish before switching photos");
       if(!source.managedLink&&draft.state!=="PUBLISHING")throw conflict(
         "Replacement is not ready for local finalization");
       await client.query(`UPDATE rockdev.photo_replacements SET state='COMPLETED',

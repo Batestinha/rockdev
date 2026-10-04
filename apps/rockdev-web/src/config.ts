@@ -45,19 +45,19 @@ export function configuredCatalogReviewUrl(
 ): string | undefined {
   if (templateValue === undefined || templateValue === "") return undefined;
   if (typeof templateValue !== "string") {
-    throw new Error("The Catalog review URL template must be a string.");
+    throw new Error("The RockDB review URL template must be a string.");
   }
   if (templateValue.split("{proposalId}").length !== 2) {
-    throw new Error("The Catalog review URL template must contain {proposalId} exactly once.");
+    throw new Error("The RockDB review URL template must contain {proposalId} exactly once.");
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(proposalId)) {
-    throw new Error("The Catalog proposal identifier is invalid.");
+    throw new Error("The RockDB proposal identifier is invalid.");
   }
   let url: URL;
   try {
     url = new URL(templateValue.replace("{proposalId}", proposalId));
   } catch {
-    throw new Error("The Catalog review URL template must be an absolute HTTPS URL.");
+    throw new Error("The RockDB review URL template must be an absolute HTTPS URL.");
   }
   if (
     url.protocol !== "https:" ||
@@ -67,7 +67,7 @@ export function configuredCatalogReviewUrl(
     url.hash !== ""
   ) {
     throw new Error(
-      "The Catalog review URL template must use HTTPS without credentials, query, or fragment.",
+      "The RockDB review URL template must use HTTPS without credentials, query, or fragment.",
     );
   }
   return url.href;

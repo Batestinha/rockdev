@@ -54,6 +54,20 @@ export const RockdevApproachDestinationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("SECTOR_ACCESS_POINT"), accessPointId: UuidSchema }).strict(),
   z.object({ kind: z.literal("BOULDER"), boulderId: UuidSchema }).strict(),
 ]);
+const RockdevSectorApproachDestinationSchema = z.object({
+  kind:z.literal("SECTOR_ACCESS_POINT"),accessPointId:UuidSchema,
+}).strict();
+const RockdevSectorApproachEndpointSchema = z.discriminatedUnion("kind", [
+  z.object({kind:z.literal("PARKING"),parkingId:UuidSchema}).strict(),
+  RockdevSectorApproachDestinationSchema,
+]);
+const RockdevSectorApproachLegInputSchema = z.object({
+  legId:UuidSchema,from:RockdevSectorApproachEndpointSchema,to:RockdevSectorApproachEndpointSchema,
+  direction:z.enum(["BOTH","A_TO_B","B_TO_A"]),geometry:RockdevApproachLineStringSchema,
+}).strict().superRefine((leg,context)=>{
+  if(endpointIdentity(leg.from)===endpointIdentity(leg.to))
+    context.addIssue({code:z.ZodIssueCode.custom,message:"approach leg endpoints must differ"});
+});
 
 const Mutation = {
   mutationId: UuidSchema,
@@ -100,11 +114,11 @@ const RockdevApproachRouteFieldsSchema = z.object({
   ...Mutation,
   name: Name,
   parkingId: UuidSchema,
-  destination: RockdevApproachDestinationSchema,
+  destination: RockdevSectorApproachDestinationSchema,
   estimatedMinutes: z.number().int().positive().max(24 * 60).optional(),
   notes: Notes,
   provenance: RockdevAccessProvenanceSchema,
-  legs: z.array(RockdevApproachLegInputSchema).min(1).max(128),
+  legs: z.array(RockdevSectorApproachLegInputSchema).min(1).max(128),
   characteristics: z.array(CharacteristicMutationValueSchema).max(2).default([]),
 }).strict();
 export const RockdevApproachRouteCreateRequestSchema = RockdevApproachRouteFieldsSchema.superRefine(validateRoute);
@@ -113,8 +127,8 @@ export const RockdevApproachRouteUpdateRequestSchema = RockdevApproachRouteField
 
 function validateRoute(route: {
   parkingId: string;
-  destination: z.infer<typeof RockdevApproachDestinationSchema>;
-  legs: z.infer<typeof RockdevApproachLegInputSchema>[];
+  destination: z.infer<typeof RockdevSectorApproachDestinationSchema>;
+  legs: z.infer<typeof RockdevSectorApproachLegInputSchema>[];
   characteristics: z.infer<typeof CharacteristicMutationValueSchema>[];
 }, context: z.RefinementCtx): void {
   const legIds = route.legs.map(leg => leg.legId);

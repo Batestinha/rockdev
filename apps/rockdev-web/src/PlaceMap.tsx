@@ -1308,8 +1308,6 @@ export function PlaceMap({
       role="region"
       aria-label={markerPlacementEnabled ? t("Place a draft marker on the map") : coordinatePicking ? t("Choose coordinates for the new location") : terrainTool === "PROFILE" ? t("Choose two points for a LiDAR elevation profile") : terrainTool === "ELEVATION" ? t("Choose a point to sample LiDAR elevation") : t("RockDev locations map")}
     />
-      <button type="button" className="map-mainland-overview" onClick={() => map.current?.fitBounds(MAINLAND_MAP_BOUNDS,
-        { padding: 36, bearing: 0, pitch: 0, duration: 500 })}>{t("Portugal mainland")}</button>
       {candidateChoices ? <DiscoveryCandidateChoices choice={candidateChoices} candidates={detectorCandidates}
         onClose={() => setCandidateChoices(undefined)}
         onZoom={(coordinate, nextZoom) => { map.current?.easeTo({ center: coordinate, zoom: nextZoom }); setCandidateChoices(undefined); }}

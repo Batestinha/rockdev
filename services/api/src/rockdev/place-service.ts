@@ -18,6 +18,7 @@ import {
   RockdevPlaceActionDetailV2Schema,
   RockdevPlaceDetailV4Schema,
   RockdevPlaceDetailV5Schema,
+  RockdevPlaceDetailV6Schema,
   CharacteristicReadValueSchema,
   matchesCharacteristicFilters,
   RockdevPlaceFeedResponseV4Schema,
@@ -202,6 +203,35 @@ export class RockdevPlaceService {
         : this.boulderRecord(await this.loadBoulder(client,placeId),actorUserId,canCurate);
       const capabilities = await this.commands.capabilities(actorUserId,placeId,client);
       const response = RockdevPlaceDetailV5Schema.parse({schemaVersion:5,contract:"topomare.rockdev.place-detail.v5",place,capabilities});
+      await client.query("COMMIT");
+      return response;
+    } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  async detailV6(actorUserId: string, placeId: string) {
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL statement_timeout='5s'");
+      const canCurate = await this.mayCurate(actorUserId);
+      const containers = await client.query<ContainerRow>(`${this.containerSelect()} WHERE place.id=$1`,[placeId]);
+      const place = containers.rows[0] ? this.containerRecord(containers.rows[0],actorUserId,canCurate)
+        : this.boulderRecord(await this.loadBoulder(client,placeId),actorUserId,canCurate);
+      const capabilities = await this.commands.capabilities(actorUserId,placeId,client);
+      const ancestors = place.parentPlaceId ? (await client.query<{id:string;name:string;kind:RockdevPlaceV5["kind"];lifecycle:RockdevPlaceLifecycle}>(`
+        WITH RECURSIVE ancestors AS (
+          SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.lifecycle,1 depth
+          FROM rockdev.development_place_containers parent WHERE parent.id=$1
+          UNION ALL
+          SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.lifecycle,child.depth+1
+          FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id
+          WHERE child.depth<32
+        )
+        SELECT id,name,kind::text,lifecycle::text FROM ancestors ORDER BY depth DESC LIMIT 32`,[place.parentPlaceId])).rows : [];
+      const response = RockdevPlaceDetailV6Schema.parse({schemaVersion:6,contract:"topomare.rockdev.place-detail.v6",place,capabilities,
+        ancestorChain:ancestors.map(row=>({placeId:row.id,name:row.name,kind:row.kind,lifecycle:row.lifecycle}))});
       await client.query("COMMIT");
       return response;
     } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
