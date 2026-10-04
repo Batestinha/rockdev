@@ -66,6 +66,7 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut
         signOutLabel={t("Sign out")}
+        accountMenuLabel={t("Account and settings")}
         actions={<>
           <LanguageSelector/>
           <NotificationCenter canAdmin={canAdmin}/>

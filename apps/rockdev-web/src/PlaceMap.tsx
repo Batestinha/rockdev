@@ -621,7 +621,7 @@ export function PlaceMap({
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
-  rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
+  rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
   coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: {
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
@@ -641,6 +641,7 @@ export function PlaceMap({
   cameraRequest?: MapCameraRequest;
   mapRevealRevision?:number;
   onCameraChange?: (camera: MapCamera) => void;
+  mapBottomInset?: number;
   hierarchyPlaces: RockdevPlaceV4[];
   selectedPlaceId?: string;
   selectedNodeKey?:string;
@@ -1252,16 +1253,16 @@ export function PlaceMap({
     const mobile=window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches;
     if(west===east&&south===north){
       const canvas=instance.getCanvas();
-      const offset: [number,number]=mobile?[0,-Math.min(160,canvas.clientHeight*.2)]:
+      const offset: [number,number]=mobile?[0,-Math.min(Math.max(mapBottomInset/2,48),canvas.clientHeight*.3)]:
         [-Math.min(200,canvas.clientWidth*.2),0];
       instance.easeTo({center:node.point,zoom:Math.max(instance.getZoom(),node.nextExpansionZoom),offset,duration:350});
       return;
     }
-    const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(320,instance.getCanvas().clientHeight*.4)}:
+    const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:
       {left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
     const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:node.nextExpansionZoom});
     if(camera)instance.easeTo({...camera,zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom),duration:350});
-  },[exploreNode?.revision,active,mapRevision]);
+  },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current)return;
@@ -1293,8 +1294,9 @@ export function PlaceMap({
       candidate.candidateId === selectedDetectorCandidateId);
     if (!selected) return;
     lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
-    instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16), duration: 300 });
-  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active]);
+    instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16),
+      offset:[0,-mapBottomInset/2], duration: 300 });
+  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active,mapBottomInset]);
 
   return (
     <div className="site-map-surface"><div ref={container}
