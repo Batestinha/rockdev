@@ -64,6 +64,7 @@ try{
       await page.getByRole("button",{name:"Edit saved problem details"}).click();
       await page.getByLabel("Problem name",{exact:true}).fill("Field Problem");
       await page.getByLabel("Font grade",{exact:true}).fill("6B");
+      await page.getByLabel("Font grade",{exact:true}).press("Enter");
       await page.getByLabel("Description",{exact:true}).fill("Observed without a connection");
       await page.getByLabel("Highball",{exact:true}).click();
       await page.getByRole("button",{name:"Save on device",exact:true}).click();

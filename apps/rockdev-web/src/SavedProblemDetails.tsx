@@ -5,8 +5,9 @@ import {canonicalJson,type CharacteristicMutationValue,type RockdevOfflineFieldP
   type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {offlineProblemDraft} from "./offline-field-journal.js";
+import {FontGradeSelect} from "./FontGradeSelect.js";
 
-type Fields={name:string;grade:string;description:string;landing?:1|2|3|undefined;highball:boolean;tide:boolean};
+type Fields={name:string;grade?:string|undefined;description:string;landing?:1|2|3|undefined;highball:boolean;tide:boolean};
 const mutation=(problem:RockdevOfflineFieldProblemV12,key:string):CharacteristicMutationValue|null=>{
   const value=problem.characteristics.find(characteristic=>characteristic.key===key);
   return value?{key:value.key,valueSchemaVersion:value.valueSchemaVersion,value:value.value} as CharacteristicMutationValue:null;
@@ -34,7 +35,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
     const before:Record<string,unknown>={PROBLEM_NAME:problem.name,GRADE_VALUE:problem.gradeValue,
       DESCRIPTION:problem.description,CHARACTERISTIC_LANDING:mutation(problem,"LANDING"),
       CHARACTERISTIC_HIGHBALL:mutation(problem,"HIGHBALL"),CHARACTERISTIC_TIDE_DEPENDENT:mutation(problem,"TIDE_DEPENDENT")};
-    const desired:Record<string,unknown>={PROBLEM_NAME:fields.name.trim()||null,GRADE_VALUE:fields.grade.trim()||null,
+    const desired:Record<string,unknown>={PROBLEM_NAME:fields.name.trim()||null,GRADE_VALUE:fields.grade?.trim()||null,
       DESCRIPTION:fields.description.trim(),CHARACTERISTIC_LANDING:fields.landing?
         {key:"LANDING",valueSchemaVersion:1,value:{stars:fields.landing}}:null,
       CHARACTERISTIC_HIGHBALL:fields.highball?(before.CHARACTERISTIC_HIGHBALL??{key:"HIGHBALL",valueSchemaVersion:1,value:{}}):null,
@@ -78,7 +79,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
       onCancel={()=>{if(!busy)setEditing(false);}}>
       <Form form={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
         <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
-        <Form.Item name="grade" label={t("Font grade")}><Input maxLength={50}/></Form.Item>
+        <Form.Item name="grade" label={t("Font grade")}><FontGradeSelect/></Form.Item>
         <Form.Item name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={10_000}/></Form.Item>
         <Form.Item name="landing" label={t("Landing")}><Select allowClear options={[1,2,3].map(value=>({value,label:t("{value1} stars", {value1: value})}))}/></Form.Item>
         <Form.Item name="highball" label={t("Highball")} valuePropName="checked"><Switch/></Form.Item>

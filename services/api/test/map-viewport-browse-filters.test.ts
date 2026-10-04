@@ -36,7 +36,7 @@ describe("v7 map viewport with Browse filters", () => {
       expect(response.json()).toMatchObject({ places: [], truncated: false });
       expect(viewport).toHaveBeenCalledWith("018fd3dd-7f55-7c33-b2c7-66c6f7f14d01", {
         west: -9, south: 38, east: -8, north: 39, zoom: 11, limit: 50,
-        includeArchived: true, characteristicFilters: [],
+        includeArchived: true, includeBusted: false, characteristicFilters: [],
       });
       expect(archived).toHaveBeenCalledWith([]);
       expect(browse).toHaveBeenCalledWith({ q: "Capitão", kind: "BOULDER", stage: "VISITED",

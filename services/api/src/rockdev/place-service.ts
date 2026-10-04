@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   DiscoveryPlaceReviewRequestSchema,
   type RockdevPlaceLifecycle,
-  canonicalJson, normalizeSearchText, rockdevPlacePageScope,rockdevPlacePageScopeV3,
+  canonicalJson, normalizeSearchText, rockdevPlacePageScope,rockdevPlacePageScopeV3,shouldIncludeBusted,
   RockdevPlacePageResponseSchema,RockdevPlacePageResponseV3Schema,RockdevPlaceViewportQuerySchema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBoulderCreateV3RequestSchema,
@@ -244,13 +244,15 @@ export class RockdevPlaceService {
           WHERE (($2::text='SEARCH' AND (($9::uuid IS NULL AND root.parent_id IS NULL) OR root.id=$9)) OR
             ($2='CHILDREN' AND (($3::uuid IS NULL AND root.parent_id IS NULL) OR root.id=$3)))
             AND root.tombstoned_at IS NULL AND ($1::boolean OR root.lifecycle<>'ARCHIVED')
+            AND ($13::boolean OR root.lifecycle<>'BUSTED')
             AND NOT EXISTS (WITH RECURSIVE ancestors AS (
               SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=root.parent_id
               UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
                 JOIN ancestors child ON child.parent_id=parent.id)
-              SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $1 AND lifecycle='ARCHIVED'))
+              SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $1 AND lifecycle='ARCHIVED') OR (NOT $13 AND lifecycle='BUSTED'))
           UNION ALL SELECT child.id FROM rockdev.development_place_containers child JOIN visible parent ON parent.id=child.parent_id
             WHERE ($2='SEARCH' OR parent.id=$3) AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED')
+              AND ($13::boolean OR child.lifecycle<>'BUSTED')
         ), available AS (
           SELECT place.id,place.name,place.kind::text,place.source_kind::text AS source,place.parent_id,place.depth,
             place.lifecycle::text,place.label_point AS location,NULL::text feature_kind FROM rockdev.development_place_containers place JOIN visible ON visible.id=place.id
@@ -263,6 +265,7 @@ export class RockdevPlaceService {
           FROM rockdev.boulders boulder LEFT JOIN visible ON visible.id=boulder.parent_place_id
           LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
           WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($1 OR boulder.archived_at IS NULL)
+            AND ($13::boolean OR boulder.standalone_lifecycle<>'BUSTED')
             AND (visible.id IS NOT NULL OR (boulder.parent_place_id IS NULL AND $9::uuid IS NULL AND $3::uuid IS NULL))
             AND (NOT $11::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
               WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
@@ -275,10 +278,11 @@ export class RockdevPlaceService {
               WHEN strpos(rockdev.normalize_search_text(name),$4)>0 THEN 85
               ELSE 40+word_similarity($4,rockdev.normalize_search_text(name))*30 END AS search_rank FROM available
         ), filtered AS (
-          SELECT * FROM scored WHERE ($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
+          SELECT * FROM scored WHERE (($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
             OR ($2='SEARCH' AND (CASE WHEN $10::boolean THEN strpos(lower(normalize(name,NFKC)),$4)>0
               ELSE strpos(normalized_name,$4)>0 OR (length($4)>=4 AND normalized_name %> $4) END)
-              AND ($5::text IS NULL OR kind=$5) AND ($6::text IS NULL OR lifecycle=$6))
+              AND ($5::text IS NULL OR kind=$5) AND ($6::text IS NULL OR lifecycle=$6)))
+            AND ($13::boolean OR lifecycle<>'BUSTED')
         ), cursor_row AS (SELECT id,name,search_rank FROM filtered WHERE id=$7::uuid), picked AS (
           SELECT * FROM filtered WHERE $7::uuid IS NULL OR search_rank<(SELECT search_rank FROM cursor_row)
             OR (search_rank=(SELECT search_rank FROM cursor_row) AND (name COLLATE "C",id)>(SELECT name COLLATE "C",id FROM cursor_row))
@@ -297,9 +301,11 @@ export class RockdevPlaceService {
                 ((place.kind='BOULDER' AND characteristic.boulder_id=place.id) OR
                  (place.kind<>'BOULDER' AND characteristic.container_place_id=place.id))),'[]'::jsonb),
             'hasChildren',place.kind<>'BOULDER' AND (EXISTS(SELECT 1 FROM rockdev.development_place_containers child
-              WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED'))
+              WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED')
+                AND ($13::boolean OR child.lifecycle<>'BUSTED'))
               OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2
-                AND child.tombstoned_at IS NULL AND ($1 OR child.archived_at IS NULL))),
+                AND child.tombstoned_at IS NULL AND ($1 OR child.archived_at IS NULL)
+                AND ($13::boolean OR child.standalone_lifecycle<>'BUSTED'))),
             'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
               SELECT id,parent_id,name,kind,depth,1 AS level FROM rockdev.development_place_containers WHERE id=place.parent_id
               UNION ALL SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.depth,child.level+1
@@ -307,7 +313,8 @@ export class RockdevPlaceService {
               SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)
             ) ORDER BY place.search_rank DESC,place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
         [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1,scope.ancestorPlaceId,
-          Boolean(scope.q && !normalizeSearchText(scope.q)),tideFilter!==undefined,tideFilter?.usableAtHeightMetres??null])).rows[0]!;
+          Boolean(scope.q && !normalizeSearchText(scope.q)),tideFilter!==undefined,tideFilter?.usableAtHeightMetres??null,
+          shouldIncludeBusted(scope.includeBusted,scope.lifecycle)])).rows[0]!;
       if (!row.parent_valid) throw new RockdevPlaceError("place_not_found","Parent place is unavailable in this hierarchy view");
       if (!row.cursor_valid) throw new RockdevPlaceError("invalid_cursor","The place cursor no longer belongs to this view; refresh the results");
       const places=row.places.slice(0,scope.limit) as Array<Record<string,unknown>&{placeId:string}>;
@@ -512,6 +519,7 @@ export class RockdevPlaceService {
           FROM rockdev.development_place_containers candidate
           WHERE candidate.tombstoned_at IS NULL
             AND ($6::boolean OR candidate.lifecycle <> 'ARCHIVED')
+            AND ($7::boolean OR candidate.lifecycle <> 'BUSTED')
             AND ST_Intersects(candidate.footprint, ST_MakeEnvelope($1, $2, $3, $4, 4326))
           UNION
           SELECT child.parent_id
@@ -523,14 +531,15 @@ export class RockdevPlaceService {
         JOIN included ON included.id = place.id
         WHERE place.tombstoned_at IS NULL
           AND ($6::boolean OR place.lifecycle <> 'ARCHIVED')
+          AND ($7::boolean OR place.lifecycle <> 'BUSTED')
           AND NOT EXISTS (WITH RECURSIVE ancestors AS (
             SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=place.id
             UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
               JOIN ancestors child ON child.parent_id=parent.id)
-            SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $6 AND lifecycle='ARCHIVED'))
+            SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $6 AND lifecycle='ARCHIVED') OR (NOT $7 AND lifecycle='BUSTED'))
         ORDER BY place.depth, place.name, place.id
         LIMIT $5
-      `, [input.west,input.south,input.east,input.north,input.limit+1,input.includeArchived]);
+      `, [input.west,input.south,input.east,input.north,input.limit+1,input.includeArchived,input.includeBusted===true]);
       const byId = new Map(containers.rows.map((row) => [row.id, row]));
       const revealed = new Set<string>();
       const visibleContainers = containers.rows.filter((row) => {
@@ -2111,18 +2120,19 @@ export class RockdevPlaceService {
 
   private async viewportBoulderRows(
     client: PoolClient,
-    input:{west:number;south:number;east:number;north:number;zoom:number;limit:number;includeArchived:boolean;
+    input:{west:number;south:number;east:number;north:number;zoom:number;limit:number;includeArchived:boolean;includeBusted?:boolean|undefined;
       characteristicFilters: PlaceCharacteristicFilter[]},
     visibleSectors: string[],
   ) {
     return client.query<BoulderRow>(`
       ${this.boulderSelect()}
       WHERE boulder.place_epoch = 2 AND ($8::boolean OR boulder.archived_at IS NULL)
+        AND ($11::boolean OR boulder.standalone_lifecycle <> 'BUSTED')
         AND NOT EXISTS (WITH RECURSIVE ancestors AS (
           SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=boulder.parent_place_id
           UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
             JOIN ancestors child ON child.parent_id=parent.id)
-          SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $8 AND lifecycle='ARCHIVED'))
+          SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $8 AND lifecycle='ARCHIVED') OR (NOT $11 AND lifecycle='BUSTED'))
         AND boulder.tombstoned_at IS NULL AND boulder.location IS NOT NULL
         AND ST_Intersects(boulder.location, ST_MakeEnvelope($1,$2,$3,$4,4326))
         AND ($5::double precision >= 17 OR boulder.parent_place_id = ANY($6::uuid[]) OR (boulder.parent_place_id IS NULL AND $5>=10))
@@ -2132,7 +2142,7 @@ export class RockdevPlaceService {
               (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $10)))
       ORDER BY boulder.name, boulder.id LIMIT $7
     `,[input.west,input.south,input.east,input.north,input.zoom,visibleSectors,input.limit+1,input.includeArchived,
-      input.characteristicFilters.length>0,input.characteristicFilters[0]?.usableAtHeightMetres??null]);
+      input.characteristicFilters.length>0,input.characteristicFilters[0]?.usableAtHeightMetres??null,input.includeBusted===true]);
   }
 
   private async loadContainer(client: PoolClient, placeId: string): Promise<ContainerRow> {

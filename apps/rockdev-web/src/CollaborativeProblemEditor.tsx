@@ -1,4 +1,5 @@
 import {useLanguage} from './language.js';
+import {FontGradeSelect} from "./FontGradeSelect.js";
 import {canonicalJson,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
 import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {useCallback,useEffect,useRef,useState} from "react";
@@ -265,7 +266,9 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
       </Space></Space>}/>:null;
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
     <label htmlFor={`${problem.id}-${key}`}>{labels[key]}</label>
-    {textarea?<Input.TextArea id={`${problem.id}-${key}`} rows={3} value={String(fields[key].value??"")}
+    {key==="GRADE_VALUE"?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
+      onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value||null)}/>:
+      textarea?<Input.TextArea id={`${problem.id}-${key}`} rows={3} value={String(fields[key].value??"")}
       required aria-required="true" disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value)}/>:
       <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
         onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value||null)}/>}

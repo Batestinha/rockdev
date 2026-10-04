@@ -2,13 +2,15 @@ import { z } from "zod";
 import { GeoJsonPointSchema, UuidSchema } from "./common.js";
 import { RockdevPhysicalKindSchema, RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
 import { normalizeSearchQuery } from "./search-text.js";
+import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 import {
   CharacteristicReadValueSchema,
   PlaceCharacteristicFilterListSchema,
   PlaceCharacteristicFilterQuerySchema,
 } from "./characteristics.js";
 
-const Page = { cursor: UuidSchema.optional(), limit: z.coerce.number().int().min(1).max(100).default(50), includeArchived: RockdevPlaceArchiveQuerySchema };
+const Page = { cursor: UuidSchema.optional(), limit: z.coerce.number().int().min(1).max(100).default(50),
+  includeArchived: RockdevPlaceArchiveQuerySchema, includeBusted: RockdevIncludeBustedQuerySchema };
 export const RockdevPlaceChildrenQuerySchema = z.object({ ...Page, parentPlaceId: UuidSchema.optional() }).strict();
 export const RockdevPlaceSearchQuerySchema = z.object({ ...Page,
   q: z.string().trim().max(240).default("").transform(normalizeSearchQuery).pipe(z.string().max(240)),
@@ -21,6 +23,7 @@ export const RockdevPlaceSearchQueryV3Schema=RockdevPlaceSearchQuerySchema.exten
 export const RockdevPlacePageScopeSchema = z.object({
   mode: z.enum(["CHILDREN","SEARCH"]), parentPlaceId: UuidSchema.nullable(), q: z.string().max(240),
   kind: RockdevPlaceKindSchema.nullable(), lifecycle: RockdevPlaceLifecycleSchema.nullable(), includeArchived: z.boolean(),
+  includeBusted: z.boolean().optional(),
   cursor: UuidSchema.nullable(), limit: z.number().int().min(1).max(100),
   ancestorPlaceId: UuidSchema.nullable(),
 }).strict();
@@ -29,11 +32,13 @@ export function rockdevPlacePageScope(mode: RockdevPlacePageScope["mode"], raw: 
   if (mode === "CHILDREN") {
     const query = RockdevPlaceChildrenQuerySchema.parse(raw);
     return { mode,parentPlaceId: query.parentPlaceId?.toLowerCase() ?? null,ancestorPlaceId:null,q:"",kind:null,lifecycle:null,
-      includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit };
+      includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit,
+      ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}) };
   }
   const query=RockdevPlaceSearchQuerySchema.parse(raw);
   return { mode,parentPlaceId:null,ancestorPlaceId:query.ancestorPlaceId?.toLowerCase() ?? null,q:query.q,kind:query.kind ?? null,lifecycle:query.lifecycle ?? null,
-    includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit };
+    includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit,
+    ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}) };
 }
 export const RockdevPlacePageScopeV3Schema=RockdevPlacePageScopeSchema.extend({
   characteristicFilters: PlaceCharacteristicFilterListSchema,
@@ -44,7 +49,8 @@ export function rockdevPlacePageScopeV3(mode:RockdevPlacePageScopeV3["mode"],raw
   const query=RockdevPlaceSearchQueryV3Schema.parse(raw);
   return {mode,parentPlaceId:null,ancestorPlaceId:query.ancestorPlaceId?.toLowerCase()??null,q:query.q,
     kind:query.kind??null,lifecycle:query.lifecycle??null,includeArchived:query.includeArchived,
-    cursor:query.cursor?.toLowerCase()??null,limit:query.limit,characteristicFilters:query.characteristicFilters};
+    cursor:query.cursor?.toLowerCase()??null,limit:query.limit,characteristicFilters:query.characteristicFilters,
+    ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{})};
 }
 const RockdevPlaceBrowseEntryBaseSchema = z.object({
   placeId: UuidSchema, name: z.string().min(1).max(240), kind: RockdevPlaceKindSchema, source: RockdevPlaceSourceSchema,

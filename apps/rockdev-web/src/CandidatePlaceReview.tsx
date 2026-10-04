@@ -50,7 +50,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
       {candidate.candidateKind!=='CLIFF_TO_APRON'?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
       {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
-      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>{t("Save as development place")}</Button>
+      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>{t("Save")}</Button>
       {!canReview?<Typography.Text type="secondary">{t("Place creation permission is required to review candidates.")}</Typography.Text>:null}
       <Typography.Text type="secondary">{candidate.candidateKind==="CLIFF_TO_APRON" ? t("A search area does not assert that an individual boulder exists.") : t("Potential, Early and Advanced record that this object exists. Busted records that it is absent.")}</Typography.Text>
     </Space>

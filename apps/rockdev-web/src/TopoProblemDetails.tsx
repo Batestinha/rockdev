@@ -3,6 +3,7 @@ import type {CharacteristicKey,CharacteristicMutationValue,CharacteristicReadVal
 import {Button,Checkbox,Form,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {PenLine} from "lucide-react";
 import {useLanguage} from './language.js';
+import {FontGradeSelect} from "./FontGradeSelect.js";
 
 export interface LineFields {
   problemName?:string|undefined;
@@ -65,7 +66,7 @@ export function TopoProblemFields({metadataDisabled=false,draft=false}:{metadata
   const tideHeight=Form.useWatch("tideMaximumHeightMetres",form);
   return <>
     <Form.Item name="problemName" label={t("Problem name (optional)")} rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
-    <Form.Item name="gradeValue" label={t("Grade (Font)")} rules={[{max:50}]}><Input placeholder={t("6B")} disabled={metadataDisabled}/></Form.Item>
+    <Form.Item name="gradeValue" label={t("Grade (Font)")}><FontGradeSelect disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
       <Input.TextArea rows={3} disabled={metadataDisabled} aria-required="true" required={!draft}/></Form.Item>
     <Typography.Title level={5}>{t("Characteristics")}</Typography.Title>

@@ -142,7 +142,7 @@ import { google3DConfiguration, type MapViewMode } from "./map-view-policy.js";
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
 import {useLanguage} from './language.js';
-import {filterMapCandidates,filterMapPlaces,mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
+import {filterMapCandidates,filterMapPlaces,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
   isValidDraftMarkerCoordinate,
@@ -378,7 +378,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorEnabled, setDetectorEnabled] = useState(false);
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
-  const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...mapVectorStages]);
+  const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
+  const includeBusted=visibleVectorStages.includes("BUSTED");
+  const changeVisibleVectorStages=useCallback((stages:MapVectorStage[])=>{
+    setVisibleVectorStages(stages);
+    setInventoryLifecycle(current=>current==="BUSTED"&&!stages.includes("BUSTED")?undefined:current);
+  },[]);
+  const changeInventoryLifecycle=(stage:typeof inventoryLifecycle)=>{
+    setInventoryLifecycle(stage);
+    if(stage==="BUSTED")setVisibleVectorStages(current=>current.includes("BUSTED")?current:[...current,"BUSTED"]);
+  };
   const [detectorExcluded, setDetectorExcluded] = useState(false);
   const [discoveryLocate, setDiscoveryLocate] = useState<{coordinate:[number,number];revision:number}>();
   const searchLocateRequest=useRef(0);
@@ -578,9 +587,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             if(inventoryKind&&place.kind!==inventoryKind&&
               !(place.kind==="BOULDER"&&"featureKind" in place&&place.featureKind===inventoryKind))return false;
             if(inventoryLifecycle&&place.lifecycle!==inventoryLifecycle)return false;
+            if(!includeBusted&&place.lifecycle==="BUSTED")return false;
             if(query.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase()))return false;
             const path:RockdevPlaceV5[]=[];let current:RockdevPlaceV5|undefined=byId.get(place.placeId);
             while(current&&path.length<33){path.push(current);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;}
+            if(!includeBusted&&path.some(place=>place.lifecycle==="BUSTED"))return false;
             return matchesCharacteristicPath({places:path.map(item=>item.characteristics),problems:[],approaches:[]},characteristicFilters);
           }).map(place=>
           RockdevPlaceV5Schema.parse({...place,
@@ -601,7 +612,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
-      const request=loadMapNodeViewport({...viewport!,includeArchived,archive:browseArchive,q:query,
+      const request=loadMapNodeViewport({...viewport!,includeArchived,includeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal);
       void request
@@ -615,7 +626,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
-    query,inventoryKind,inventoryLifecycle,characteristicFilters,unavailableOfflineFilter]);
+    query,inventoryKind,inventoryLifecycle,includeBusted,characteristicFilters,unavailableOfflineFilter]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -841,10 +852,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind))&&
     (!query||place.name.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase())))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
+  const visibleSelectedChildren=selectedChildren?.places.filter(place=>includeBusted||place.lifecycle!=="BUSTED")??[];
   const visibleMapPlaces=filterMapPlaces(mapPlaces,visibleVectorKinds,visibleVectorStages);
   const mapHierarchyPlaces=placesVisible?[...new Map([...visibleMapPlaces,
     ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
-      selectedChildren.places:[])]:[])].map(place=>[place.placeId,place])).values()]:[];
+      visibleSelectedChildren:[])]:[])].map(place=>[place.placeId,place])).values()]
+      .filter(place=>includeBusted||place.lifecycle!=="BUSTED"):[];
   const visibleDetectorCandidates=characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
       (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
@@ -1254,15 +1267,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onClick={() => setReloadVersion((current) => current + 1)}
         />
         <Button className="workspace-filter-toggle" aria-expanded={filtersOpen} aria-controls="workspace-filters" onClick={()=>setFiltersOpen(open=>!open)}>
-          {t("Filters")}{inventoryKind||inventoryLifecycle||includeArchived||characteristicFilters.length?' •':''}</Button>
+          {t("Filters")}{inventoryKind||inventoryLifecycle||includeArchived||includeBusted||characteristicFilters.length?' •':''}</Button>
         <div id="workspace-filters" className="workspace-command-filters" data-open={filtersOpen}>
         <Select allowClear aria-label={t("Filter record type")} placeholder={t("All types")} value={inventoryKind??null} style={{width:170}}
           onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']
             .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
         <Select allowClear aria-label={t("Filter stage")} placeholder={t("All stages")} value={inventoryLifecycle??null} style={{width:185}}
-          onChange={setInventoryLifecycle} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED']
+          onChange={changeInventoryLifecycle} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED']
             .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
         <Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);setBrowseArchive(event.target.checked?'ALL':'ACTIVE');}}>{t("Archived")}</Checkbox>
+        <Checkbox checked={includeBusted} onChange={event=>changeVisibleVectorStages(mapVectorStages.filter(stage=>
+          stage==="BUSTED"?event.target.checked:visibleVectorStages.includes(stage)))}>{t("Show busted")}</Checkbox>
         <CharacteristicFilterControl value={characteristicFilters} onChange={setCharacteristicFilters}/>
         </div>
         <Space wrap size="small" className="rockdev-command-actions">
@@ -1329,7 +1344,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
         {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
-          archive={browseArchive} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
+          archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
           onArchive={value=>{setBrowseArchive(value);setIncludeArchived(value!=='ACTIVE');}}
           onOpenPlace={selectMapPlace}
@@ -1436,7 +1451,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   controls={{open:legendOpen,onOpenChange:setLegendOpen,view:mapLegendView,onPlacesVisible:setPlacesVisible,
                     candidatesAvailable:offline.online,onCandidatesVisible:enabled=>{setDetectorEnabled(enabled);if(!enabled){setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);}},
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
-                    vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:setVisibleVectorStages,
+                    vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:changeVisibleVectorStages,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
@@ -1485,7 +1500,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             onPortablePackMounted={pack=>setPortablePackRevision(pack.outerSha256)}/></WorkspacePanel>:null}
           {workspace==='places'?<Typography.Text type="secondary">{t("Choose a section, or select a place or candidate.")}</Typography.Text>:null}
           {mainView==='map'&&hasSearch&&(!query.trim()||useRecordSearch)?<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
-            {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} filters={characteristicFilters}
+            {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} includeBusted={includeBusted} filters={characteristicFilters}
             online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onPlace={showBrowsePlaceOnMap}
             onCandidate={id=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(id);setOfflinePanelOpen(false);setDetectorDetailsOpen(true);setDetailsOpen(false);
               setView('MAP');
@@ -1500,7 +1515,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             }}/>:null}
           {mainView==='map'&&query.trim()&&!useRecordSearch?<PlaceSearchResults q={query}
             kind={inventoryKind as RockdevPlaceKind|undefined} lifecycle={inventoryLifecycle as RockdevPlaceLifecycle|undefined}
-            includeArchived={includeArchived} online={offline.online} offlinePlaces={offlinePlaces}
+            includeArchived={includeArchived} includeBusted={includeBusted} online={offline.online} offlinePlaces={offlinePlaces}
             refreshVersion={reloadVersion} initialScope="ALL"
             onSelectPlace={(id,entry)=>{searchLocateRequest.current++;selectMapPlace(id);setView('MAP');
               if(entry.location)setDiscoveryLocate(current=>({coordinate:entry.location!.coordinates as [number,number],revision:(current?.revision??0)+1}));}}
@@ -1768,9 +1783,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <Space direction="vertical" size="middle" className="site-detail-stack">
-            {selectedPlace.kind!=='BOULDER'&&selectedChildren?.parentId===selectedPlace.placeId&&selectedChildren.places.length?<>
+            {selectedPlace.kind!=='BOULDER'&&selectedChildren?.parentId===selectedPlace.placeId&&visibleSelectedChildren.length?<>
               <Button onClick={()=>{
-                const children=selectedChildren.places;
+                const children=visibleSelectedChildren;
                 const level=viewport?.zoom??11;
                 const finalNodes=buildMapNodesV1(children,22);
                 const overlap=finalNodes[0]?mapPlaceOverlapV1(finalNodes,finalNodes[0].key,22,children):null;
@@ -1791,8 +1806,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   immediateMemberCount:1,underlyingPlaceCount:children.length+1,children:[],nextExpansionZoom:nextZoom};
                 setExploreNode({node,revision:Date.now()});
               }}>{t("Explore children")}</Button>
-              <Typography.Text type="secondary">{t("{count} immediate child places",{count:selectedChildren.places.length})}</Typography.Text>
-              {selectedChildren.places.map(child=><Button key={child.placeId} type="link" onClick={()=>selectMapPlace(child.placeId)}>
+              <Typography.Text type="secondary">{t("{count} immediate child places",{count:visibleSelectedChildren.length})}</Typography.Text>
+              {visibleSelectedChildren.map(child=><Button key={child.placeId} type="link" onClick={()=>selectMapPlace(child.placeId)}>
                 {child.name} · {child.kind}</Button>)}
             </>:null}
             <Tabs activeKey={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[

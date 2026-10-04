@@ -2,6 +2,7 @@ export * from "./canonical-json.js";
 export * from "./characteristics.js";
 export * from "./characteristic-filter-catalog.js";
 export * from "./rockdev-browse-v2.js";
+export * from "./rockdev-visibility.js";
 export * from "./catalog.js";
 export * from "./catalog-v2.js";
 export * from "./catalog-v3.js";

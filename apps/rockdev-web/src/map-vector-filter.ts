@@ -22,6 +22,7 @@ export const mapVectorStages = [
   "DEVELOPMENT_ADVANCED",
 ] as const satisfies readonly DiscoveryMapMarker["status"][];
 export type MapVectorStage = (typeof mapVectorStages)[number];
+export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages.filter(stage=>stage!=="BUSTED");
 
 export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   if (place.kind === "BOULDER") return place.featureKind;

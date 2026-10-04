@@ -1,0 +1,17 @@
+# Package tested application outputs on a digest-pinned runtime. Use only when
+# package manifests, the lockfile, and the remaining runtime sources are unchanged.
+# Release evidence must record the source commit/tree and payload checksums.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM retained AS api
+COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=62004:62004 /api/ /app/services/api/dist/
+
+FROM retained AS web
+COPY --from=payload --chown=0:0 / /usr/share/nginx/html/

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 import {
   GeoJsonPointSchema,
   IsoDateTimeSchema,
@@ -269,6 +270,7 @@ export const RockdevPlaceTreeQuerySchema = z.object({
 
 export const RockdevPlaceViewportQuerySchema = z.object({
   includeArchived: RockdevPlaceArchiveQuerySchema,
+  includeBusted: RockdevIncludeBustedQuerySchema,
   west: z.coerce.number().min(-180).max(180),
   south: z.coerce.number().min(-90).max(90),
   east: z.coerce.number().min(-180).max(180),

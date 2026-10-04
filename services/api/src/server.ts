@@ -35,6 +35,7 @@ import {
   RockdevBrowseQuerySchema,
   RockdevBrowseQueryV2Schema,
   RockdevPlaceViewportQueryV7Schema,
+  shouldIncludeBusted,
   MapNodeViewportV1Schema,
   ROCKDEV_MAP_NODES_V1_CONTRACT,
   buildMapNodesV1,
@@ -1175,11 +1176,12 @@ export function createServer(input: {
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]});
+          includeArchived:query.archive!=="ACTIVE",includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]});
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
-          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+          characteristicFilters:query.characteristicFilters,
+          ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{})},feed.places.map(place=>place.placeId)):undefined;
         const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
           query.characteristicFilters,query.archive!=="ACTIVE");
         return RockdevPlaceFeedResponseSchema.parse({...feed,truncated:feed.truncated||!!browseMatches?.truncated,
@@ -1195,11 +1197,12 @@ export function createServer(input: {
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]},true);
+          includeArchived:query.archive!=="ACTIVE",includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]},true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
-          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+          characteristicFilters:query.characteristicFilters,
+          ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{})},feed.places.map(place=>place.placeId)):undefined;
         const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
           query.characteristicFilters,query.archive!=="ACTIVE");
         const eligible=feed.places.filter(place=>matching.has(place.placeId)&&(!browseMatches||browseMatches.ids.has(place.placeId))&&

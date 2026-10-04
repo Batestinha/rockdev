@@ -45,6 +45,7 @@ export class GeographicSearchService {
     const branches = await Promise.allSettled([
       query.scope === "GEOGRAPHIC" ? Promise.resolve(undefined) : this.places.browse(actorUserId, "SEARCH", {
         q: query.q, includeArchived: query.includeArchived, limit: query.limit,
+        ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind ? { kind: query.kind } : {}), ...(query.lifecycle ? { lifecycle: query.lifecycle } : {}),
         ...(query.ancestorPlaceId ? { ancestorPlaceId: query.ancestorPlaceId } : {}),
         ...(query.rockdevCursor ? { cursor: query.rockdevCursor } : {}),
@@ -74,6 +75,7 @@ export class GeographicSearchService {
     const branches=await Promise.allSettled([
       query.scope==="GEOGRAPHIC"?Promise.resolve(undefined):this.places.browseV3(actorUserId,"SEARCH",{
         q:query.q,includeArchived:query.includeArchived,limit:query.limit,characteristicFilters:query.characteristicFilters,
+        ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind?{kind:query.kind}:{}),...(query.lifecycle?{lifecycle:query.lifecycle}:{}),
         ...(query.ancestorPlaceId?{ancestorPlaceId:query.ancestorPlaceId}:{}),
         ...(query.rockdevCursor?{cursor:query.rockdevCursor}:{}),

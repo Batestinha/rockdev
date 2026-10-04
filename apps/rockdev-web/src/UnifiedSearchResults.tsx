@@ -7,21 +7,21 @@ import {useBrowsePage} from "./use-browse-page.js";
 import {offlineBrowseNodes} from "./PlaceInventory.js";
 import {useLanguage} from "./language.js";
 
-export function UnifiedSearchResults({q,kind,stage,archive,filters,online,offlinePlaces,refreshVersion,onPlace,onCandidate}:{
-  q:string;kind?:string;stage?:string;archive:"ACTIVE"|"ARCHIVED"|"ALL";filters:CharacteristicFilterQueryV2;
+export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,filters,online,offlinePlaces,refreshVersion,onPlace,onCandidate}:{
+  q:string;kind?:string;stage?:string;includeBusted?:boolean;archive:"ACTIVE"|"ARCHIVED"|"ALL";filters:CharacteristicFilterQueryV2;
   online:boolean;offlinePlaces:RockdevPlaceV5[];refreshVersion:number;onPlace:(id:string)=>void;onCandidate:(id:string)=>void;
 }){
   const {t,tm}=useLanguage();
   const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
-    const page=await loadUnifiedSearch({mode:"FLAT",q,kind,stage,archive,sort:"PATH_ASC",characteristicFilters:filters,
+    const page=await loadUnifiedSearch({mode:"FLAT",q,kind,stage,includeBusted,archive,sort:"PATH_ASC",characteristicFilters:filters,
       limit:50,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
-  },[q,kind,stage,archive,filters,refreshVersion]);
+  },[q,kind,stage,includeBusted,archive,filters,refreshVersion]);
   const {items,error,next,loading,loadMore,retry}=useBrowsePage(load,online);
   const unavailable=characteristicFiltersRequireRemoteSubjects(filters)||archive!=="ACTIVE";
   const offlineItems=useMemo(()=>!online&&!unavailable?offlineBrowseNodes({offlinePlaces,query:q,
-    ...(kind?{kind:kind as "BOULDER"}:{}),...(stage?{stage}:{}),archive,sort:"path",characteristicFilters:filters}):[],
-    [online,unavailable,offlinePlaces,q,kind,stage,archive,filters]);
+    ...(kind?{kind:kind as "BOULDER"}:{}),...(stage?{stage}:{}),includeBusted,archive,sort:"path",characteristicFilters:filters}):[],
+    [online,unavailable,offlinePlaces,q,kind,stage,includeBusted,archive,filters]);
   const results=online?items:offlineItems;
   const open=(node:RockdevBrowseNodeV2)=>node.candidateId?onCandidate(node.candidateId):node.mapPlaceId?onPlace(node.mapPlaceId):undefined;
   return <section aria-label={t("Matching Rockdev records")}>

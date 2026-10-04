@@ -3,6 +3,7 @@ import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from 
 import { RockdevPlaceBrowseEntrySchema,RockdevPlaceBrowseEntryV3Schema } from "./rockdev-place-browse.js";
 import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema } from "./rockdev-places.js";
 import {PlaceCharacteristicFilterQuerySchema} from "./characteristics.js";
+import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 export { normalizeSearchText, normalizeSearchQuery, geographicTextScore } from "./search-text.js";
 
 export const GeographicTerritorySchema = z.enum(["MAINLAND", "MADEIRA", "AZORES"]);
@@ -31,6 +32,7 @@ export const RockdevSearchQuerySchema = z.object({
   q: z.string().trim().max(240).default(""), scope: RockdevSearchScopeSchema.default("ALL"),
   kind: RockdevPlaceKindSchema.optional(), lifecycle: RockdevPlaceLifecycleSchema.optional(),
   includeArchived: RockdevPlaceArchiveQuerySchema, ancestorPlaceId: UuidSchema.optional(),
+  includeBusted: RockdevIncludeBustedQuerySchema,
   rockdevCursor: UuidSchema.optional(), geographicCursor: z.string().min(1).max(2048).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
   longitude: z.coerce.number().min(-180).max(180).optional(), latitude: z.coerce.number().min(-90).max(90).optional(),
