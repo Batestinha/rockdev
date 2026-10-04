@@ -324,7 +324,7 @@ export async function loadRockdevBootstrap(signal?: AbortSignal) {
 
 export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
   UuidSchema.parse(placeId);
-  const response = await request(`/v6/rockdev/places/${encodeURIComponent(placeId)}`, signal ? { signal } : undefined);
+  const response = await request(`/v5/rockdev/places/${encodeURIComponent(placeId)}?detailContract=6`, signal ? { signal } : undefined);
   const result=RockdevPlaceDetailV6Schema.parse(await placeResponseJson(response));
   if(result.place.placeId!==placeId)throw new Error("Selected detail belongs to a different place");
   return result;
