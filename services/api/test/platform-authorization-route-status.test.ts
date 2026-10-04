@@ -3,6 +3,8 @@ import { createServer } from "../src/server.js";
 import { PlatformRockdevAuthorizationError } from "../src/platform-rockdev-authorization-provider.js";
 
 describe("Rockdev authorization failure responses", () => {
+  const placeId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
+
   it("checks current Platform grants for every collaboration write after revocation", async () => {
     const pool = { query: vi.fn() };
     const access = {
@@ -12,16 +14,15 @@ describe("Rockdev authorization failure responses", () => {
     };
     const server = createServer({ pool: pool as never, access: access as never,
       catalogProposals: {} as never });
-    const id = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
     const headers = { cookie: "platform_session=synthetic-operator",
       origin: "https://rockdev.topomare.de", "x-topomare-csrf": "synthetic-csrf" };
     try {
       for (const [method, url, permissionKey] of [
-        ["POST", `/v11/rockdev/collaboration/PLACE/${id}/NAME/lease`, "rockdev.location.transition"],
-        ["PATCH", `/v11/rockdev/collaboration/PLACE/${id}/NAME`, "rockdev.location.transition"],
-        ["DELETE", `/v11/rockdev/collaboration/PLACE/${id}/NAME/lease/${id}`, "rockdev.location.transition"],
-        ["POST", `/v11/rockdev/collaboration/PROBLEM/${id}/DESCRIPTION/lease`, "rockdev.topo.draw"],
-        ["PATCH", `/v11/rockdev/collaboration/PROBLEM/${id}/DESCRIPTION`, "rockdev.topo.draw"],
+        ["POST", `/v11/rockdev/collaboration/PLACE/${placeId}/NAME/lease`, "rockdev.location.transition"],
+        ["PATCH", `/v11/rockdev/collaboration/PLACE/${placeId}/NAME`, "rockdev.location.transition"],
+        ["DELETE", `/v11/rockdev/collaboration/PLACE/${placeId}/NAME/lease/${placeId}`, "rockdev.location.transition"],
+        ["POST", `/v11/rockdev/collaboration/PROBLEM/${placeId}/DESCRIPTION/lease`, "rockdev.topo.draw"],
+        ["PATCH", `/v11/rockdev/collaboration/PROBLEM/${placeId}/DESCRIPTION`, "rockdev.topo.draw"],
       ] as const) {
         const response = await server.inject({ method, url, headers,
           ...(method === "DELETE" ? {} : { payload: {} }) });
@@ -52,6 +53,7 @@ describe("Rockdev authorization failure responses", () => {
     try {
       for (const url of [
         "/v5/rockdev/workspace-bootstrap",
+        `/v5/rockdev/places/${placeId}?detailContract=6`,
         "/v6/rockdev/browse/paths",
         "/v4/rockdev/map-catalog",
       ]) {
@@ -64,7 +66,7 @@ describe("Rockdev authorization failure responses", () => {
         expect(response.json(), url).toEqual({ error: code });
         expect(response.headers["cache-control"], url).toBe("no-store");
       }
-      expect(access.runAuthorized).toHaveBeenCalledTimes(3);
+      expect(access.runAuthorized).toHaveBeenCalledTimes(4);
     } finally {
       await server.close();
     }

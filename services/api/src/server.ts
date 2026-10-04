@@ -191,6 +191,7 @@ const ProposalParamsSchema = IdParamsSchema("proposalId");
 const ExportJobParamsSchema = IdParamsSchema("exportJobId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const PlaceParamsSchema = IdParamsSchema("placeId");
+const PlaceDetailQuerySchema = z.object({ detailContract: z.literal("6").optional() }).strict();
 const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
 const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
 const PreviewParamsSchema = IdParamsSchema("previewId");
@@ -1246,17 +1247,12 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-        return await places.detail(actor.topomareUserId, params.placeId);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get(`/v6/rockdev/places/:placeId`, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      reply.header("cache-control", "no-store");
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try {
-        const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-        return await places.detailV6(actor.topomareUserId, params.placeId);
+        const query = PlaceDetailQuerySchema.parse(request.query);
+        // Platform authorizes the established v5 route. The explicit contract
+        // selector keeps hierarchy details additive without bypassing that boundary.
+        return query.detailContract === "6"
+          ? await places.detailV6(actor.topomareUserId, params.placeId)
+          : await places.detail(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
     }));
 
