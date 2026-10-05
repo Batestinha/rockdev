@@ -120,7 +120,8 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   },[send]);
   return <>
     {error&&!visible?<Alert type="warning" message={tm(error)}/>:null}
-    <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" className="drawpile-workflow-modal"
+    {/* The shared, preloaded editor must sit above the photo-replacement dialog that opened it. */}
+    <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" zIndex={2000} className="drawpile-workflow-modal"
       maskClosable={false} keyboard={!visible?.closing} onCancel={close} footer={null}>
       <div className="drawpile-workflow-surface" aria-busy={!canvasReady}>
         {entry?<iframe key={workflowId} ref={frame} title={t('Problem drawing canvas')} allow="cross-origin-isolated"

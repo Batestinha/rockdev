@@ -23,7 +23,7 @@ WORKDIR /src
 ENV NODE_ENV=development
 ARG VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false
 ARG VITE_ROCKDEV_SHARED_APPROACHES_ENABLED=false
-ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=false
+ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
 ARG VITE_DRAWPILE_EXTAUTH_GROUP
 ARG VITE_ROCKDEV_MERGIN_URL
 ARG VITE_ROCKDEV_DRAWPILE_CLIENT_URL
@@ -208,10 +208,12 @@ COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
+ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
 ARG VITE_ROCKDEV_MERGIN_URL
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.frontend.drawpile-modal-enabled=${VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED} \
       de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL}
 USER 101:101
 
