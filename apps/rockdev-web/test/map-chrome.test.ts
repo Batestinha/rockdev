@@ -40,4 +40,11 @@ describe("compact map chrome", () => {
     expect(workspace).not.toContain("imageryAvailabilityNotice");
     expect(mapCatalogApi).not.toContain("Ortofotos are unavailable at this position");
   });
+
+  it("keeps legacy desktop controls out from underneath the floating mobile chrome", () => {
+    expect(workspace).toContain('className="workspace-offline-status"');
+    expect(styles).toMatch(/\.workspace-offline-status\s*\{\s*display:\s*none;/u);
+    expect(styles).toMatch(/\.rockdev-map-legend:not\(\[open\]\)\s*\{\s*min-width:\s*0;/u);
+    expect(styles).toMatch(/\.rockdev-map-legend:not\(\[open\]\)\s*>\s*summary\s*\{[^}]*min-height:\s*36px;/u);
+  });
 });
