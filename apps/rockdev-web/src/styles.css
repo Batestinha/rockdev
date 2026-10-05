@@ -793,7 +793,7 @@ body {
 nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend { display: block; width: auto; min-width: 100px; height: auto; max-height: calc(100% - 48px); top: 10px; right: 10px; padding: 0; }
 .rockdev-map-legend[open] { width: 236px; max-width: calc(100% - 20px); }
-.rockdev-map-legend > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
+.rockdev-map-legend > summary { position: sticky; top: 0; z-index: 2; cursor: pointer; padding: 8px 10px; font-weight: 600; background: var(--workspace-ffffff); border-bottom: 1px solid var(--workspace-dce4de); }
 .map-legend-content { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 10px; padding: 0 10px 10px; overflow-wrap: anywhere; }
 .map-legend-content > * { min-width: 0; }
 .map-legend-content[hidden] { display: none; }
@@ -969,7 +969,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     --rockdev-mobile-chrome-bottom: calc(env(safe-area-inset-top) + 68px);
     --rockdev-mobile-peek-height: clamp(120px, 17dvh, 152px);
     --rockdev-mobile-near-full-height: calc(100dvh - env(safe-area-inset-top) - 16px);
-    --rockdev-mobile-intermediate-height: clamp(calc(var(--rockdev-mobile-peek-height) + 48px), 78dvh, calc(var(--rockdev-mobile-near-full-height) - 48px));
+    --rockdev-mobile-intermediate-height: clamp(calc(var(--rockdev-mobile-peek-height) + 48px), 50dvh, calc(var(--rockdev-mobile-near-full-height) - 48px));
   }
   body { overflow: hidden; }
   .app-shell-header {

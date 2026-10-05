@@ -82,6 +82,8 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v5/rockdev/detector/priorities/regions','rockdev.admin',async()=>priorityRegions(pool));
   route('post','/v5/rockdev/detector/priorities/regions','rockdev.admin',async(request,_reply,actor)=>importPriorityRegion(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
+  route("get","/v1/rockdev/detector/learning-evidence","rockdev.view",async(_request,reply)=>
+    reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
   route('get','/v5/rockdev/detector/feedback','rockdev.admin',async()=>discoveryFeedbackSettings(pool));
   route('post','/v5/rockdev/detector/feedback','rockdev.admin',async(request,_reply,actor)=>updateDiscoveryFeedbackSettings(pool,actor.topomareUserId,request.body));
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
@@ -105,6 +107,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       UNION SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1
       UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1)
       SELECT c.id "candidateId",c.object_id "objectId" FROM objects o JOIN rockdev.discovery_candidates c ON c.object_id=o.object_id
+      WHERE NOT rockdev.product_place_is_quarantined($1,$1)
       ORDER BY c.created_at DESC,c.id DESC LIMIT 1`,[Id.parse(request.params).id])).rows[0]??null);
   route("post","/v5/rockdev/detector/sources","rockdev.admin",async(request,_reply,actor)=>service.register(DiscoverySourceRegistrationSchema.parse(request.body),actor.topomareUserId));
   // Field-photo review writes are retired; immutable observation history remains readable.

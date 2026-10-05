@@ -3,13 +3,14 @@ import {
   DiscoveryLearningSceneSchema, DiscoveryModelArtifactSchema, DiscoverySceneAnnotationRequestSchema,
   DiscoverySceneRegistrationSchema, DiscoveryTrainingSnapshotSchema, DiscoveryTrainingPayloadSchema,
   DiscoveryTrainingReceiptSchema, DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema, DiscoveryLearningHistorySchema,
+  DiscoveryLearningEvidenceV1Schema, ROCKDEV_DISCOVERY_LEARNING_EVIDENCE_V1_CONTRACT,
   isDiscoveryTrainingScene,
   type DiscoveryLearningScene, type DiscoveryModelArtifact, type DiscoveryTrainingSnapshot,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
-import { evaluateDiscoveryReceipt, learningSceneCounts } from "./discovery-evaluation.js";
+import { evaluateDiscoveryReceipt, learningEvidenceCounts, learningSceneCounts } from "./discovery-evaluation.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
 import { freezeDiscoveryObjectContexts } from "./discovery-training-contexts.js";
 import {discoveryFeedbackPolicy} from "./discovery-use-feedback.js";
@@ -173,6 +174,8 @@ export class DiscoveryLearningService {
       JOIN LATERAL(SELECT annotations,revision,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
       WHERE modality=$1 AND s.modality='LIDAR' AND ((a.annotations->>'fullyReviewed')::boolean OR jsonb_array_length(a.annotations->'annotations')>0)
       AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.annotations->'annotations') item
+        WHERE rockdev.discovery_object_is_product_quarantined((item->>'objectId')::uuid))
+      AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.annotations->'annotations') item
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_effective_observations current
           WHERE current.object_id=(item->>'objectId')::uuid AND current.id=(item->>'observationId')::uuid AND current.revision=(item->>'revision')::int))
     ), ranked AS (
@@ -188,6 +191,8 @@ export class DiscoveryLearningService {
       WHERE s.id=ANY($1::text[])`,[snapshot.scenes.map(scene=>scene.sceneId)]);
     const annotations=new Map(sceneRows.rows.map(row=>[row.id,row.annotations]));
     const objectIds=[...new Set(snapshot.scenes.flatMap(scene=>scene.annotations.map(a=>a.objectId)))];
+    if(objectIds.length&&(await db.query(`SELECT 1 FROM unnest($1::uuid[]) object(id)
+      WHERE rockdev.discovery_object_is_product_quarantined(object.id) LIMIT 1`,[objectIds])).rowCount)return true;
     const observations=await db.query<{object_id:string;id:string;revision:number}>(`SELECT object_id,id,revision FROM rockdev.discovery_effective_observations
       WHERE object_id=ANY($1::uuid[])`,[objectIds]);
     const truth=new Map(observations.rows.map(row=>[row.object_id,row]));
@@ -245,12 +250,33 @@ export class DiscoveryLearningService {
     }
     return result;
   }
+  async evidence() {
+    const scenes=await this.eligibleScenes(this.pool,"LIDAR"),counts=learningEvidenceCounts(scenes);
+    const delivery=await this.pool.query<{state:"APPLIED"|"WAITING_SOURCE"|"NEAR_CANDIDATE"|"HELD_OUT"|"UNUSABLE";count:number}>(`SELECT feedback.state,count(*)::int count
+      FROM rockdev.discovery_use_feedback feedback
+      WHERE feedback.state=ANY($1::text[])
+        AND NOT rockdev.discovery_object_is_product_quarantined(feedback.object_id)
+      GROUP BY feedback.state`,[["APPLIED","WAITING_SOURCE","NEAR_CANDIDATE","HELD_OUT","UNUSABLE"]]);
+    const delivered={APPLIED:0,WAITING_SOURCE:0,NEAR_CANDIDATE:0,HELD_OUT:0,UNUSABLE:0};
+    for(const row of delivery.rows)delivered[row.state]=row.count;
+    return DiscoveryLearningEvidenceV1Schema.parse({
+      schemaVersion:1,contract:ROCKDEV_DISCOVERY_LEARNING_EVIDENCE_V1_CONTRACT,
+      generatedAt:new Date().toISOString(),modality:"LIDAR",
+      requirements:{positiveObjects:50,negativeObjects:50,trainingAreas:3},
+      classes:(["BOULDER","LOW_CLIFF"] as const).map(kind=>({kind,partitions:counts[kind],
+        ready:counts[kind].TRAIN.positiveObjects>=50&&counts[kind].TRAIN.negativeObjects>=50&&counts[kind].TRAIN.geographicAreas>=3})),
+      delivery:delivered,
+    });
+  }
   async pending() {
     // Admission is read-only; exact per-class readiness is checked again before freezing a snapshot.
     const result=await this.pool.query<{pending:boolean}>(`WITH latest AS (
       SELECT s.modality,s.spatial_group,s.id,a.annotations,a.created_at FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
       WHERE s.partition='TRAIN' AND s.modality='LIDAR'
+        AND ((a.annotations->>'fullyReviewed')::boolean OR jsonb_array_length(a.annotations->'annotations')>0)
+        AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.annotations->'annotations') item
+          WHERE rockdev.discovery_object_is_product_quarantined((item->>'objectId')::uuid))
     ), readiness AS (
       SELECT modality,target.kind,count(DISTINCT spatial_group) areas,
         sum((SELECT count(*) FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND (item->>'presence')::boolean)) positives,

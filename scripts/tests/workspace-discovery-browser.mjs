@@ -10,7 +10,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
-import { reviewCandidate, reviewedPlace, candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
+import {reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,bootstrap as baseBootstrap,catalog,places,coverage,coverageStatus} from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
 import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
 import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1} from '@topomare/rockdev-contracts';
@@ -279,9 +279,16 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,raster,200,'image/png');
     }
     if(path==='/api/v5/rockdev/detector/progress')return await fulfill(requestId,discoveryProgress());
+    if(path==='/api/v5/rockdev/detector/acquisition')return await fulfill(requestId,{plans:[]});
+    if(path==='/api/v5/rockdev/detector/learning/history')return await fulfill(requestId,{evaluations:[],activations:[]});
+    if(path==='/api/v5/rockdev/detector/feedback')return await fulfill(requestId,{revision:1,
+      policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:50,
+        rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},
+      feedback:{APPLIED:2,WAITING_SOURCE:1,NEAR_CANDIDATE:0,HELD_OUT:2,UNUSABLE:1}});
     if(path==='/api/v7/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
+    if(path==="/api/v1/rockdev/detector/learning-evidence")return await fulfill(requestId,learningEvidence);
     if (path === "/api/v6/rockdev/detector/candidates/map") {
       assert(Number(url.searchParams.get("east")) - Number(url.searchParams.get("west")) < 5);
       return await fulfill(requestId, {...candidatePage,candidates:candidatePage.candidates.filter(c=>!linkedPlace||c.objectId!==reviewCandidate.objectId)});
@@ -375,6 +382,7 @@ try {
     else if (message.method === "Runtime.exceptionThrown") errors.push(JSON.stringify(message.params.exceptionDetails));
   };
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
+  if(mode!=="phone")await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
@@ -446,10 +454,10 @@ try {
     const geometry=()=>evaluate("(()=>{const r=document.querySelector('.rockdev-map-frame').getBoundingClientRect(),m=document.querySelector('.site-map').getBoundingClientRect();return {x:r.x,y:r.y,width:m.width,height:m.height,scrollY:window.scrollY};})()");
     const before=await geometry();
     await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:6});undefined");
-    await eventually(()=>evaluate("document.querySelector('.workspace-map-notices')?.textContent.includes('Zoom into a smaller area')"));
+    await eventually(()=>evaluate("document.querySelector('.workspace-map-notices')?.textContent.includes('Regions are visible')"));
     assert.deepEqual(await geometry(),before,"Zoom notice moved or resized the map frame");
     await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:17});undefined");
-    await eventually(()=>evaluate("!document.querySelector('.workspace-map-notices')?.textContent.includes('Zoom into a smaller area')"));
+    await eventually(()=>evaluate("!document.querySelector('.workspace-map-notices')?.textContent.includes('Regions are visible')"));
     assert.deepEqual(await geometry(),before,"Removing a zoom notice moved or resized the map frame");
     await record('zoom-notices-preserve-map-frame',true);
     await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:480,deviceScaleFactor:1,mobile:false});await delay(900);
@@ -457,7 +465,12 @@ try {
     assert(await evaluate('window.scrollY>0'),'Short viewport did not exercise page scrolling');
     await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(700);
     assert.equal((await geometry()).height,short.height,"Page scrolling changed the map height during a control update");
+    const pinned=await evaluate(`(()=>{const legend=document.querySelector('.rockdev-map-legend'),summary=legend.querySelector(':scope > summary');
+      legend.scrollTop=legend.scrollHeight;const outer=legend.getBoundingClientRect(),heading=summary.getBoundingClientRect();
+      return {top:heading.top-outer.top,visible:heading.bottom>outer.top&&heading.top<outer.bottom};})()`);
+    assert(pinned.visible&&Math.abs(pinned.top)<=2,'Map & layers summary did not remain pinned at the top of its scroll container');
     await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(400);
+    assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned Map & layers summary did not collapse the legend');
     assert.equal((await geometry()).height,short.height,"Closing controls resized a scrolled map");
     await record('short-viewport-scroll-keeps-map-height',true);
     assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
@@ -504,6 +517,7 @@ try {
   await record("status-503-keeps-three-visible-candidates", true);
   const legendBounds=await evaluate("(()=>{const box=document.querySelector('.rockdev-map-legend').getBoundingClientRect(),map=document.querySelector('.site-map').getBoundingClientRect();return{width:box.width,height:box.height,mapHeight:map.height};})()");
   assert(legendBounds.width<=240&&legendBounds.height<=legendBounds.mapHeight-40,'Unified legend exceeded its original map footprint');
+  await click('.legend-feature-filters > summary');
   await click('[aria-label="Show Short cliff objects"]');await click('[aria-label="Show Rockfall area objects"]');
   await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
   await click('[aria-label="Show Potential · Machine"]');await settle(true,0);
@@ -562,7 +576,7 @@ try {
   await click('[aria-label="Show OSM trails"]');await click('[aria-label="Show OSM points of interest"]');
   assert(await evaluate("document.querySelector('.map-edge-attribution').innerText.includes('OpenStreetMap contributors')"));
   await record('independent-osm-switches-persist-with-dynamic-legend',true);
-  await openLegendGroup('Raster maps');
+  await openLegendGroup('Imagery & geology');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
   await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('.ant-collapse-header').click()");
@@ -742,6 +756,11 @@ try {
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
   await switchWorkspace('Administration');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='administration'"));
+  await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(item=>item.textContent.includes('Discovery processing & learning')).click()");
+  await eventually(()=>evaluate(`document.body.textContent.includes('2 held-out labels validate or test the model; they do not advance TRAIN activation limits.')`));
+  assert(await evaluate(`document.body.textContent.includes('APPLIED counts feedback workflow events. Model evidence counts are deduplicated usable examples.')`));
+  assert(await evaluate(`document.body.textContent.includes('Delivery: 2 applied · 1 waiting for source · 0 near candidate · 2 held out · 1 unusable')`));
+  await record('learning-delivery-and-held-out-evidence-are-distinguished',true);
   assert.equal(await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())"),camera);
   await evaluate('history.back()');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='discovery'&&document.querySelector('[role=tab][aria-selected=true]').textContent==='Map'"));
@@ -753,12 +772,11 @@ try {
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.style"));
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await delay(300);
-  assert(await evaluate("(()=>{const r=document.querySelector('#workspace-context').getBoundingClientRect();return r.bottom<=innerHeight+1&&r.height<innerHeight*.4&&document.documentElement.scrollWidth<=innerWidth;})()"),'Mobile panel overflows the screen');
+  assert(await evaluate("(()=>{const panel=document.querySelector('#workspace-context'),r=panel.getBoundingClientRect();return panel.dataset.sheetDetent==='near-full'&&r.bottom<=innerHeight+1&&Math.abs(r.height-828)<=2&&document.documentElement.scrollWidth<=innerWidth;})()"),'Mobile scanning task did not remain at the near-full detent');
   await record('mobile-workspace-bottom-panel',true);
   await click('[aria-label="Hide side panel"]');
   await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.6"));
   await record('mobile-expanded-map',true);
-  await click('[aria-label="Show side panel"]');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
   await switchWorkspace('Discovery');await toggleCoverage();await coverageOff();
   await reloadPage();await coverageOff();
@@ -791,6 +809,7 @@ try {
   assert(Math.abs(await evaluate("Number(document.querySelector('input[id$=latitude]').value)")-38.441)<0.00001);
   await record('context-proposal-opens-form-at-clicked-coordinates',true);
   await button('Discard draft');
+  await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden]) .create-location-card')"));
   await contextAt();await button('Place a marker here');
   await eventually(()=>evaluate("document.querySelector('.draft-marker-sheet')?.innerText.includes('Draft marker')&&document.querySelector('.rockdev-map-legend')?.open===true"));
   await button('Remove');await setLegend(false);

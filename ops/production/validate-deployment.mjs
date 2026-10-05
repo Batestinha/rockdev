@@ -72,6 +72,7 @@ const productionMigrationTargets = new Set([
   "249_retained_boulder_approach_reassignment.sql",
   "250_approach_network_registration_evidence.sql",
   "251_converted_approach_catalog_binding_alias.sql",
+  "252_product_place_quarantine.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -254,7 +255,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "243_topo_draft_descriptions.sql","244_catalog_v5_shared_approach_boundary.sql","245_catalog_seal_trigger_row_types.sql",
     "246_catalog_publication_identity_receipts.sql","247_drawpile_committed_work_and_readiness_events.sql",
     "248_convert_historical_sector_approaches.sql","249_retained_boulder_approach_reassignment.sql",
-    "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql"].includes(migrationTarget),
+    "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql",
+    "252_product_place_quarantine.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");

@@ -217,6 +217,7 @@ export class RockdevBrowseV2Service{
           CASE WHEN place.kind='REGION' THEN ARRAY[place.name]::text[] ELSE ARRAY['~ Ungrouped',place.name]::text[] END sort_path
         FROM rockdev.development_place_containers place WHERE place.parent_id IS NULL AND place.tombstoned_at IS NULL
           AND ($10::boolean OR place.lifecycle<>'BUSTED')
+          AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
         UNION ALL
         SELECT child.id,child.parent_id,child.kind::text,child.name,child.lifecycle::text,
           (parent.archived_path OR child.lifecycle='ARCHIVED'),child.updated_at,
@@ -225,6 +226,7 @@ export class RockdevBrowseV2Service{
           parent.sort_path||child.name
         FROM rockdev.development_place_containers child JOIN containers parent ON parent.id=child.parent_id
         WHERE child.tombstoned_at IS NULL AND ($10::boolean OR child.lifecycle<>'BUSTED')
+          AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
       ), boulders AS (
         SELECT boulder.id,boulder.parent_place_id,boulder.name,boulder.feature_kind,
           CASE WHEN boulder.archived_at IS NOT NULL OR coalesce(parent.archived_path,false) THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END stage,
@@ -237,6 +239,7 @@ export class RockdevBrowseV2Service{
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND
           ($10::boolean OR boulder.standalone_lifecycle<>'BUSTED') AND
           (boulder.parent_place_id IS NULL OR parent.id IS NOT NULL)
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND ($8::uuid[] IS NULL OR boulder.id=ANY($8::uuid[]))
       ), nodes AS (
         SELECT 'place:'||place.id node_id,CASE WHEN place.parent_id IS NULL THEN
@@ -251,9 +254,9 @@ export class RockdevBrowseV2Service{
             'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
             FROM rockdev.subject_characteristics value WHERE value.container_place_id=place.id AND value.status='ACTIVE'),'[]'::jsonb) characteristics,
           (EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL
-              AND ($10::boolean OR child.lifecycle<>'BUSTED'))
+              AND ($10::boolean OR child.lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(child.id,NULL))
             OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2 AND child.tombstoned_at IS NULL
-              AND ($10::boolean OR child.standalone_lifecycle<>'BUSTED'))) has_children
+              AND ($10::boolean OR child.standalone_lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(NULL,child.id))) has_children
         FROM containers place
         UNION ALL
         SELECT 'place:'||boulder.id,CASE WHEN boulder.parent_place_id IS NULL THEN 'branch:ungrouped' ELSE 'place:'||boulder.parent_place_id END,

@@ -11,7 +11,8 @@ export async function discoveryFeedbackPolicy(db:DiscoveryDatabase) {
 }
 export async function discoveryFeedbackSettings(db:DiscoveryDatabase) {
   const row=(await db.query<{revision:number;policy:unknown}>('SELECT revision,policy FROM rockdev.discovery_feedback_policy WHERE singleton')).rows[0]!;
-  const counts=await db.query<{state:string;count:number}>('SELECT state,count(*)::int count FROM rockdev.discovery_use_feedback GROUP BY state');
+  const counts=await db.query<{state:string;count:number}>(`SELECT state,count(*)::int count FROM rockdev.discovery_use_feedback
+    WHERE NOT rockdev.discovery_object_is_product_quarantined(object_id) GROUP BY state`);
   return DiscoveryFeedbackSettingsSchema.parse({...row,feedback:Object.fromEntries(counts.rows.map(r=>[r.state,r.count]))});
 }
 export async function updateDiscoveryFeedbackSettings(pool:DatabasePool,actor:string,raw:unknown) {
@@ -78,6 +79,9 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
     WHERE state='QUEUED' ORDER BY updated_at,object_id FOR UPDATE SKIP LOCKED LIMIT $1`,[limit]);
   for(const row of rows.rows) {
     const finish=async(state:string,detail:string)=>c.query(`UPDATE rockdev.discovery_use_feedback SET state=$2,detail=$3,updated_at=clock_timestamp() WHERE object_id=$1`,[row.object_id,state,detail]);
+    if((await c.query('SELECT 1 WHERE rockdev.discovery_object_is_product_quarantined($1)',[row.object_id])).rowCount){
+      await finish('UNUSABLE','Product-quarantined fixture evidence is retained but excluded from learning');continue;
+    }
     const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER'|'LOW_CLIFF';location:unknown;footprint?:unknown}}>(
       'SELECT * FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2',[row.object_id,row.observation_id])).rows[0];
     if(!truth||!['PRESENT','ABSENT'].includes(truth.presence)||!truth.observation.location){await finish('UNUSABLE','No current located presence decision');continue;}

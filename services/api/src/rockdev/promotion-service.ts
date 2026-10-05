@@ -553,7 +553,7 @@ export class RockdevPromotionService {
              place.geometry_revision, place.source_kind, place.updated_at,
              place.tombstoned_at
       FROM rockdev.development_place_containers place
-      WHERE place.id = $1
+      WHERE place.id = $1 AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
       ${lockSelected ? "FOR UPDATE" : ""}
     `, [selectedPlaceId]);
     const selectedContainer = containerResult.rows[0];
@@ -570,6 +570,7 @@ export class RockdevPromotionService {
         FROM rockdev.boulders boulder
         LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.id = $1 AND boulder.place_epoch = 2
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows[0];
     }
@@ -611,11 +612,13 @@ export class RockdevPromotionService {
           SELECT place.id
           FROM rockdev.development_place_containers place
           WHERE place.id = $1 AND place.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
           UNION ALL
           SELECT child.id
           FROM rockdev.development_place_containers child
           JOIN subtree parent ON child.parent_id = parent.id
           WHERE child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
         )
         SELECT place.id, place.kind::text, place.parent_id, place.depth, place.name,
                place.lifecycle::text, ST_AsGeoJSON(place.label_point)::jsonb AS label_point,
@@ -633,11 +636,13 @@ export class RockdevPromotionService {
           SELECT place.id
           FROM rockdev.development_place_containers place
           WHERE place.id = $1 AND place.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
           UNION ALL
           SELECT child.id
           FROM rockdev.development_place_containers child
           JOIN subtree parent ON child.parent_id = parent.id
           WHERE child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
         )
         SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
                boulder.name, boulder.standalone_lifecycle::text AS lifecycle,
@@ -651,6 +656,7 @@ export class RockdevPromotionService {
         LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.place_epoch = 2
           AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
         ORDER BY parent.depth, boulder.name, boulder.id LIMIT 10001
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows;

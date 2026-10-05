@@ -10,7 +10,7 @@ remain immutable. Historical map packs never mount routing files.
    `024_convert_historical_sector_approaches.sql`. Keep publication receipts and
    previous images. Verify Catalog v5 capabilities and a curator round trip.
 2. Deploy RockDev migrations through
-   `251_converted_approach_catalog_binding_alias.sql` and the matching APIs and
+   `252_product_place_quarantine.sql` and the matching APIs and
    workers. Keep shared authoring and the Drawpile modal disabled while checking
    migrations, authorizations, topo verification and immutable images.
 3. Build the original-node OSM export using the reviewed digest-pinned

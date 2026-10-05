@@ -1,9 +1,9 @@
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Alert,Button,Card,Collapse,Input,Space,Table,Tag,Typography} from "antd";
-import {ROCKDEV_LITHOLOGY_REFERENCE,ROCKDEV_DEPOSIT_CONTEXT_REFERENCE,RockBehaviorAttributeSchema,type DiscoveryStatus} from "@topomare/rockdev-contracts";
+import {ROCKDEV_LITHOLOGY_REFERENCE,ROCKDEV_DEPOSIT_CONTEXT_REFERENCE,RockBehaviorAttributeSchema,type DiscoveryLearningEvidenceV1,type DiscoveryStatus} from "@topomare/rockdev-contracts";
 import {z} from "zod";
-import {discoveryJson,discoveryPost,loadDetectorStatus} from "./detector-review-api.js";
+import {discoveryJson,discoveryPost,loadDetectorStatus,loadLearningEvidence} from "./detector-review-api.js";
 import {DiscoveryStatusSummary} from "./DetectorReviewPanel.js";
 import {DiscoveryLearningHistoryPanel} from "./DiscoveryLearningHistory.js";
 import {DiscoveryFeedbackSettings} from './DiscoveryFeedbackSettings.js';
@@ -14,9 +14,10 @@ export function NationalDetectorAdminPanel() {
   const {t,tm}=useLanguage();
   const [status,setStatus]=useState<DiscoveryStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[query,setQuery]=useState("");
   const [acquisitions,setAcquisitions]=useState<ReturnType<typeof Acquisitions.parse>>();
+  const [evidence,setEvidence]=useState<DiscoveryLearningEvidenceV1>();
   useEffect(()=>{const c=new AbortController();const load=async()=>{
-    try {const [next,plans]=await Promise.all([loadDetectorStatus(c.signal),discoveryJson("/v5/rockdev/detector/acquisition",{signal:c.signal})]);
-      if(!c.signal.aborted){setStatus(next);setAcquisitions(Acquisitions.parse(plans));setError(undefined);}
+    try {const [next,plans,nextEvidence]=await Promise.all([loadDetectorStatus(c.signal),discoveryJson("/v5/rockdev/detector/acquisition",{signal:c.signal}),loadLearningEvidence(c.signal)]);
+      if(!c.signal.aborted){setStatus(next);setAcquisitions(Acquisitions.parse(plans));setEvidence(nextEvidence);setError(undefined);}
     }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:"Discovery status unavailable");}
   };void load();const timer=setInterval(()=>void load(),30000);return()=>{c.abort();clearInterval(timer);};},[revision]);
   const action=async(path:string,body:unknown)=>{setBusy(true);try{await discoveryPost(`/v5/rockdev/detector/${path}`,body);setRevision(n=>n+1);}
@@ -25,10 +26,16 @@ export function NationalDetectorAdminPanel() {
     <Space direction="vertical" style={{width:"100%"}} size="middle">
       <Typography.Paragraph>{t("Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.")}</Typography.Paragraph>
       {error?<Alert type="warning" message={tm(error)}/>:null}
-      {status?<DiscoveryStatusSummary status={status}/>:null}
+      {status?<DiscoveryStatusSummary status={status} {...(evidence?{evidence}:{})}/>:null}
       {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}>
         <Space direction="vertical" style={{width:"100%"}}>
-          {item.classes.map(c=><Typography.Text key={c.kind}>{t("{value1}: {value2} positives · {value3} negatives · {value4} training areas · {value5}", {value1: human(c.kind), value2: c.positives, value3: c.negatives, value4: c.trainingAreas, value5: c.ready ? t("ready for training") : t("collecting evidence")})}</Typography.Text>)}
+          {evidence?<Table size="small" pagination={false} rowKey={row=>`${row.kind}:${row.partition}`}
+            dataSource={evidence.classes.flatMap(entry=>(["TRAIN","VALIDATION","TEST"] as const).map(partition=>({kind:entry.kind,partition,...entry.partitions[partition],ready:entry.ready})))}
+            columns={[{title:t("Class"),dataIndex:"kind",render:human},{title:t("Partition"),dataIndex:"partition"},
+              {title:t("Positive objects"),dataIndex:"positiveObjects"},{title:t("Negative objects"),dataIndex:"negativeObjects"},
+              {title:t("Geographic areas"),dataIndex:"geographicAreas"}]}/>:null}
+          <Typography.Text type="secondary">{t("APPLIED counts feedback workflow events. Model evidence counts are deduplicated usable examples. Only TRAIN evidence advances the activation limits of 50 positive objects, 50 negative objects, and 3 areas per class; VALIDATION and TEST remain held out.")}</Typography.Text>
+          {evidence?<Typography.Text type="secondary">{t("Delivery: {value1} applied · {value2} waiting for source · {value3} near candidate · {value4} held out · {value5} unusable",{value1:evidence.delivery.APPLIED,value2:evidence.delivery.WAITING_SOURCE,value3:evidence.delivery.NEAR_CANDIDATE,value4:evidence.delivery.HELD_OUT,value5:evidence.delivery.UNUSABLE})}</Typography.Text>:null}
           <Typography.Text type="secondary">{t("{value1} changed examples since {value2}. {value3} training/evaluation jobs pending.", {value1: item.changedExamples, value2: item.lastTrainingAt ? new Date(item.lastTrainingAt).toLocaleString() : t("the first snapshot"), value3: item.pendingJobs})}</Typography.Text>
           <Space wrap>
             <Button disabled={busy} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused ? t("Resume automatic learning") : t("Pause automatic learning")}</Button>

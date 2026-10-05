@@ -8,7 +8,7 @@ export function sheetHeight(detent: SheetDetent, viewportHeight: number, safeAre
   const peek = Math.min(nearFull, Math.min(152, Math.max(120, viewportHeight * 0.17)));
   if (detent === "peek") return peek;
   if (detent === "near-full") return nearFull;
-  return Math.min(Math.max(peek + 48, viewportHeight * 0.78), Math.max(peek, nearFull - 48));
+  return Math.min(Math.max(peek + 48, viewportHeight * 0.5), Math.max(peek, nearFull - 48));
 }
 
 export function nextSheetDetent(current: SheetDetent, direction: "up" | "down", canPeek: boolean): SheetDetent {

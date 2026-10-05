@@ -142,7 +142,7 @@ import {
 import { WorkspaceMap } from "./WorkspaceMap.js";
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
-import { google3DConfiguration, type MapViewMode } from "./map-view-policy.js";
+import {clipRockdevNationalViewport,google3DConfiguration,type MapViewMode} from "./map-view-policy.js";
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
 import {useLanguage} from './language.js';
@@ -397,7 +397,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
-  const [detectorEnabled, setDetectorEnabled] = useState(false);
+  const [detectorEnabled, setDetectorEnabled] = useState(true);
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
@@ -666,7 +666,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     if (!active || view !== "MAP") { setLoading(false); return; }
-    if (!viewport || viewport.east - viewport.west > 10 || viewport.north - viewport.south > 10) {
+    const placeViewport=viewport?clipRockdevNationalViewport(viewport):undefined;
+    if (!placeViewport) {
       setPlaceFeed(undefined);
       setLoading(false);
       return;
@@ -674,7 +675,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
-      const request=loadMapNodeViewport({...viewport!,includeArchived,includeBusted,archive:browseArchive,q:query,
+      const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal);
       void request
@@ -1557,7 +1558,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
                   {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}
                   {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
-                    <Alert type="info" message={t("Zoom into a smaller area to load places. Search is available across all locations.")}/>:null}
+                    <Alert type="info" message={t("Regions are visible across the supported map. Zoom in to load detailed places.")}/>:null}
                   {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map data is unavailable")} description={mapCatalogError}
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}

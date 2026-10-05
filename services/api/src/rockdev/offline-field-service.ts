@@ -1333,6 +1333,7 @@ export class RockdevOfflineFieldService {
           AND work.status IN ('MERGIN_COMMITTED','APPLIED') ORDER BY intent.enqueue_order DESC LIMIT 1) projection ON true
       WHERE assignment.actor_user_id=$1 AND assignment.project_id=$2 AND assignment.revoked_at IS NULL
         AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())
+        AND NOT rockdev.product_place_is_quarantined(container.id,boulder.id)
       ORDER BY assignment.assigned_at,assignment.id LIMIT 10001`,[actorUserId,projectId]);
     if(result.rows.length>10_000)throw new RockdevOfflineFieldError("project_unavailable","active place assignments exceed the bounded offline workspace export");
     return result.rows.map(row=>this.placeAssignmentRecord(row));
@@ -1354,6 +1355,7 @@ export class RockdevOfflineFieldService {
       WHERE ledger.target_project_id=$1 AND ledger.record_kind='PLACE' AND ledger.state='VERIFIED'
         AND coalesce((ledger.snapshot->'record'->>'deleted')::boolean,false)=false
         AND (container.id IS NOT NULL OR boulder.id IS NOT NULL)
+        AND NOT rockdev.product_place_is_quarantined(container.id,boulder.id)
         AND (container.id IS NULL OR (container.tombstoned_at IS NULL AND container.lifecycle<>'ARCHIVED'))
         AND (boulder.id IS NULL OR (boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL))
         AND ledger.aggregate_revision<=coalesce(container.aggregate_revision,boulder.aggregate_revision)

@@ -77,7 +77,19 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('[aria-label="Account and settings"]');await tap('.app-shell-utilities [aria-label="Idioma"]');
   await named('English','.ant-select-item-option');await eventually(()=>evaluate("document.documentElement.lang==='en'"));
   await tap('[aria-label="Account and settings"]');
+  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+    await tap('[aria-label="Account and settings"]');
+  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
   assert(await evaluate("document.querySelector('#workspace-context').hidden"),'Sheet should start fully closed');
+  const legendMapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
+  await tap('.rockdev-map-legend > summary');
+  const mobileLegendPinned=await evaluate(`(()=>{const legend=document.querySelector('.rockdev-map-legend'),summary=legend.querySelector(':scope > summary');
+    legend.scrollTop=legend.scrollHeight;const outer=legend.getBoundingClientRect(),heading=summary.getBoundingClientRect();
+    return heading.bottom>outer.top&&heading.top<outer.bottom&&Math.abs(heading.top-outer.top)<=2;})()`);
+  assert(mobileLegendPinned,'Map & layers summary did not remain pinned on a phone');
+  await tap('.rockdev-map-legend > summary');
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
+  assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
@@ -88,7 +100,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('[data-phone-target]');
   await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
   const intermediateHeight=await panelHeight();
-  assert(intermediateHeight>600&&intermediateHeight<700,'Map selection did not open at the intermediate detent');
+  assert(Math.abs(intermediateHeight-422)<=2,'Map selection did not open at the 50% intermediate detent');
   await record('phone-map-selection-opens-intermediate',true);
   const downToPeek=await handle();await gesture(downToPeek,{x:downToPeek.x,y:downToPeek.y+260});
   await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));

@@ -38,6 +38,7 @@ import {
   shouldIncludeBusted,
   MapNodeViewportV1Schema,
   ROCKDEV_MAP_NODES_V1_CONTRACT,
+  MAP_PLACE_EXPANSION_ZOOMS,
   buildMapNodesV1,
   RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
@@ -1196,8 +1197,12 @@ export function createServer(input: {
       try{
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
-        const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]},true);
+        const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
+          query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
+        const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
+          includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput):
+          await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
