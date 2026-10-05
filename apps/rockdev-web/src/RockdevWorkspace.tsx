@@ -1395,7 +1395,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null}
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
-      {offlineFieldEnabled?<Space wrap size="small"><Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
+      {offlineFieldEnabled?<Space className="workspace-offline-status" wrap size="small"><Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
         {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
       </Tag><Button size="small" aria-expanded={offlinePanelOpen} onClick={()=>{setOfflinePanelOpen(true);openPanelFull();}}>{t("Offline & Sync")}</Button></Space>:null}
       {mainView==='browse'?connectivityAlert:null}
