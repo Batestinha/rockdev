@@ -1,6 +1,6 @@
 import type {DiscoveryMapMarker,RockdevPlaceV4} from "@topomare/rockdev-contracts";
 import {describe,expect,it} from "vitest";
-import {filterMapCandidates,filterMapPlaces,placeVectorKind} from "../src/map-vector-filter.js";
+import {filterMapCandidates,filterMapPlaces,placeVectorKind,defaultMapVectorStages,mapVectorStages,mapVectorKinds} from "../src/map-vector-filter.js";
 
 const place=(placeId:string,kind:RockdevPlaceV4["kind"],lifecycle:RockdevPlaceV4["lifecycle"],featureKind?:"BOULDER"|"LOW_CLIFF")=>
   ({placeId,kind,lifecycle,...(featureKind?{featureKind}:{})}) as RockdevPlaceV4;
@@ -8,6 +8,14 @@ const candidate=(candidateId:string,candidateKind:DiscoveryMapMarker["candidateK
   ({candidateId,candidateKind,status}) as DiscoveryMapMarker;
 
 describe("map vector filters",()=>{
+  it("hides busted places and candidates by default and reveals them when enabled",()=>{
+    const places=[place("present","BOULDER","POTENTIAL_UNVISITED","BOULDER"),place("absent","BOULDER","BUSTED","BOULDER")];
+    const candidates=[candidate("unreviewed","BOULDER","UNREVIEWED"),candidate("absent","BOULDER","BUSTED")];
+    expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["present"]);
+    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages).map(item=>item.candidateId)).toEqual(["unreviewed"]);
+    expect(filterMapPlaces(places,mapVectorKinds,mapVectorStages)).toHaveLength(2);
+    expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(2);
+  });
   const places=[
     place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","LOW_CLIFF"),
     place("short-early","BOULDER","DEVELOPMENT_STARTED","LOW_CLIFF"),

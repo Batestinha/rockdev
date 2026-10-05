@@ -83,14 +83,14 @@ export async function loadPlacePromotionSharedAccess(client:PoolClient, places:R
     const legacy=kind==='APPROACH'&&rows.some(r=>r.id===id&&r.provenance!==null)
       ?bindings.find(b=>b.resource_kind==='APPROACH_ROUTE'&&b.resource_id===id):undefined;
     if(current&&legacy&&current.catalog_entity_id!==legacy.catalog_entity_id)
-      throw new PromotionSharedAccessError('The converted approach has conflicting accepted Catalog identities.');
+      throw new PromotionSharedAccessError('The converted approach has conflicting accepted RockDB identities.');
     return current??legacy;
   };
   const target=(kind:string,id:string)=>{const b=binding(kind,id);return b?
     {targetCatalogEntityId:b.catalog_entity_id,baseCatalogVersion:Number(b.catalog_version)}:{};};
   const ref=(kind:string,id:string,localRef:string,included:boolean):CatalogEntityReferenceV2=>{
     if(included)return {kind:'SOURCE',localRef};
-    const b=binding(kind,id);if(!b)throw new PromotionSharedAccessError(`Unresolved ${kind==='CONTAINER_PLACE'?'owning or served place':'endpoint'} ${id}. Publish it in this proposal or bind its accepted Catalog identity first.`);
+    const b=binding(kind,id);if(!b)throw new PromotionSharedAccessError(`Unresolved ${kind==='CONTAINER_PLACE'?'owning or served place':'endpoint'} ${id}. Publish it in this proposal or bind its accepted RockDB identity first.`);
     return {kind:'CATALOG',catalogEntityId:b.catalog_entity_id,catalogVersion:Number(b.catalog_version)};
   };
   const placeRef=(id:string)=>ref('CONTAINER_PLACE',id,`place:${id}`,places.some(p=>p.placeId===id));

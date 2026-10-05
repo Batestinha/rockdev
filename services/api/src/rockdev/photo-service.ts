@@ -275,6 +275,7 @@ export class RockdevPhotoService {
       FROM rockdev.development_place_containers AS container
       WHERE container.id = $1 AND container.kind = 'SECTOR'
         AND container.tombstoned_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(container.id,NULL)
       UNION ALL
       SELECT 'BOULDER' AS scope_kind,
              boulder.archived_at IS NULL
@@ -284,6 +285,7 @@ export class RockdevPhotoService {
       FROM rockdev.boulders AS boulder
       WHERE boulder.id = $1 AND boulder.place_epoch = 2
         AND ($2::boolean OR boulder.archived_at IS NULL) AND boulder.tombstoned_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
     `, [placeId, options.includeArchived === true]);
     const target = scope.rows[0];
     if (!target) {
@@ -299,6 +301,7 @@ export class RockdevPhotoService {
         FROM rockdev.boulders AS boulder
         WHERE boulder.place_epoch = 2
           AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND ($4::boolean OR boulder.archived_at IS NULL)
           AND (
             ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
@@ -913,6 +916,7 @@ export class RockdevPhotoService {
             AND photo.deleted_at IS NULL
             AND submission.archived_at IS NULL
             AND boulder.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
             AND blob.purged_at IS NULL
             AND (
               (boulder.place_epoch = 1
@@ -991,6 +995,7 @@ export class RockdevPhotoService {
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
           WHERE photo.id = $1
+            AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           FOR UPDATE OF photo, boulder
         `,
         [photoId],
@@ -1778,6 +1783,7 @@ export class RockdevPhotoService {
     const result = await queryable.query<{ available: boolean }>(`
       SELECT rockdev.lock_current_media_boulder(boulder.id) AS available
       FROM rockdev.boulders AS boulder WHERE boulder.id = $1
+        AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
     `, [boulderId]);
     if (!result.rows[0]) throw new RockdevPhotoPolicyError("boulder_not_found", "Boulder was not found");
     if (result.rows[0].available !== true) {

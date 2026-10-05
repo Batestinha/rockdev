@@ -38,6 +38,7 @@ export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|unde
     else {
       const matching=places.filter(place=>matchesCharacteristicFilters(place.characteristics,query.characteristicFilters));
       const page = offlinePlacePage(matching, "SEARCH", { q: query.q, includeArchived: query.includeArchived, limit: query.limit,
+        ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind ? { kind: query.kind } : {}), ...(query.lifecycle ? { lifecycle: query.lifecycle } : {}),
         ...(query.ancestorPlaceId ? { ancestorPlaceId: query.ancestorPlaceId } : {}), ...(query.rockdevCursor ? { cursor: query.rockdevCursor } : {}) });
       const byId=new Map(matching.map(place=>[place.placeId,place] as const));

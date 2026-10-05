@@ -9,18 +9,19 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
     await evaluate('window.scrollTo(0,0)');await delay(500);
     const bounds=await evaluate(`(()=>{const box=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom};};
-      const map=box('.site-map'),panel=box('#workspace-context');return {viewport:[innerWidth,innerHeight],pageWidth:document.documentElement.scrollWidth,
-        pageHeight:document.documentElement.scrollHeight,header:box('.ant-layout-header'),title:box('.ant-layout-header h3'),map,panel,
-        visibleMapHeight:Math.max(0,Math.min(map.bottom,panel.y)-Math.max(0,map.y)),
-        handle:box('.mobile-panel-resize-handle')};})()`);
+      const map=box('.site-map'),panel=document.querySelector('#workspace-context'),header=box('.ant-layout-header');return {viewport:[innerWidth,innerHeight],pageWidth:document.documentElement.scrollWidth,
+        pageHeight:document.documentElement.scrollHeight,header,map,panelHidden:panel.hidden,
+        visibleMapHeight:Math.max(0,Math.min(map.bottom,innerHeight)-Math.max(header.bottom,map.y)),
+        touchTargets:[...document.querySelectorAll('.app-shell-header button,.workspace-mobile-view-switch .ant-segmented-item')]
+          .filter(e=>e.getClientRects().length).map(e=>({label:e.getAttribute('aria-label')??e.textContent.trim(),width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height}))};})()`);
     if(survey)console.log(JSON.stringify({phone:[width,height],bounds}));
     await record(`phone-${width}x${height}-${fixtureRole}`,true,bounds);
     if(survey)continue;
     assert(bounds.pageWidth<=width+1,'Phone page has horizontal overflow');
-    assert(bounds.title.width>=100,'RockDev title is squeezed into multiple lines');
-    assert(bounds.visibleMapHeight>=Math.min(160,height*.30),'Phone controls or panel cover the usable map');
-    assert(bounds.handle.height>=40,'Panel drag handle shrank inside its flex container');
-    assert(bounds.panel.bottom<=height+1,'Phone panel extends below viewport');
+    assert(bounds.header.height<=57,'Mobile app bar uses more than one compact row');
+    assert(bounds.panelHidden,'Mobile sheet is not closed by default');
+    assert(bounds.visibleMapHeight>=height*(height>500?.70:.45),'Compact chrome leaves too little usable map');
+    assert(bounds.touchTargets.every(target=>target.width>=44&&target.height>=44),'Mobile app-bar touch target is too small');
   }
   if(survey)return;
   await evaluate(`window.phoneInput=[];window.phoneClickCount=0;for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
@@ -73,23 +74,63 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
     e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await resize(390,844);
-  await tap('[aria-label="Hide side panel"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
-  await tap('[aria-label="Show side panel"]');await eventually(()=>evaluate("!document.querySelector('#workspace-context').hidden"));
+  await tap('[aria-label="Account and settings"]');await tap('.app-shell-utilities [aria-label="Idioma"]');
+  await named('English','.ant-select-item-option');await eventually(()=>evaluate("document.documentElement.lang==='en'"));
+  await tap('[aria-label="Account and settings"]');
+  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+    await tap('[aria-label="Account and settings"]');
+  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+  assert(await evaluate("document.querySelector('#workspace-context').hidden"),'Sheet should start fully closed');
+  const legendMapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
+  await tap('.rockdev-map-legend > summary');
+  const mobileLegendPinned=await evaluate(`(()=>{const legend=document.querySelector('.rockdev-map-legend'),summary=legend.querySelector(':scope > summary');
+    legend.scrollTop=legend.scrollHeight;const outer=legend.getBoundingClientRect(),heading=summary.getBoundingClientRect();
+    return heading.bottom>outer.top&&heading.top<outer.bottom&&Math.abs(heading.top-outer.top)<=2;})()`);
+  assert(mobileLegendPinned,'Map & layers summary did not remain pinned on a phone');
+  await tap('.rockdev-map-legend > summary');
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
+  assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
-  const before=await panelHeight(),start=await handle();await gesture(start,{x:start.x,y:start.y-350});
-  assert((await panelHeight())>before+300,'Touch drag did not expand the panel');
+  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+  await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
+    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.textContent.includes('Fixture boulder'));
+    const button=[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()==='Show on map');
+    if(!button)throw Error('Missing Fixture boulder map action');button.dataset.phoneTarget='true';})()`);
+  await tap('[data-phone-target]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  const intermediateHeight=await panelHeight();
+  assert(Math.abs(intermediateHeight-422)<=2,'Map selection did not open at the 50% intermediate detent');
+  await record('phone-map-selection-opens-intermediate',true);
+  const downToPeek=await handle();await gesture(downToPeek,{x:downToPeek.x,y:downToPeek.y+260});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  const peekHeight=await panelHeight();
+  assert(peekHeight>=120&&peekHeight<=153,'Sheet did not settle at the peek detent');
+  assert(await evaluate("document.querySelector('.workspace-detail-panel--compact')!==null"),'Peek does not expose a glanceable card');
+  assert.equal(await evaluate("[...document.querySelectorAll('#workspace-context button')].some(e=>e.textContent.trim()==='Details')"),false,'Peek still exposes the Details button');
+  await record('phone-sheet-peek-without-expand-button',true);
+  const upToIntermediate=await handle();await gesture(upToIntermediate,{x:upToIntermediate.x,y:upToIntermediate.y-260});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  const start=await handle();await gesture(start,{x:start.x,y:start.y-350});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='near-full'"));
+  assert((await panelHeight())>800,'Touch drag did not snap to the near-full detent');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),mapHeight,'Dragging the sheet rebuilt the map geometry');
-  await record('phone-touch-expand-panel',true);
-  const expanded=await panelHeight(),down=await handle();await gesture(down,{x:down.x,y:down.y+300});
-  assert((await panelHeight())<expanded-250,'Touch drag did not shrink the panel');
-  await record('phone-touch-shrink-reveals-map',true);
-  await tap('[aria-label="Hide side panel"]');
+  await record('phone-sheet-snaps-near-full',true);
+  const down=await handle();await gesture(down,{x:down.x,y:down.y+300});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  assert(Math.abs((await panelHeight())-intermediateHeight)<=2,'Sheet did not snap exactly back to intermediate');
+  await record('phone-sheet-snaps-intermediate',true);
+  const downAgain=await handle();await gesture(downAgain,{x:downAgain.x,y:downAgain.y+260});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  const dismiss=await handle();await gesture(dismiss,{x:dismiss.x,y:dismiss.y+240});
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  assert.equal(await evaluate("new URLSearchParams(location.search).has('place')"),false,'Dismissing the selection card kept the map selection');
+  await record('phone-sheet-dismiss-clears-selection',true);
   const center=await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()");
   await gesture({x:240,y:380},{x:150,y:420});
   assert.notDeepEqual(await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()"),center,'Trusted touch pan did not move map');
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
-  await tap('[aria-label="Show side panel"]');
+  await tap('[aria-label="Open search"]');
   await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters');
   await tap('[aria-label="Filter characteristics"]');
   await eventually(()=>evaluate("!!document.querySelector('.characteristic-filter-list')"));
@@ -98,8 +139,10 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await record('phone-characteristic-popover',true);await tap('.workspace-filter-toggle');await tap('.workspace-filter-toggle');
   // A different button dismisses the portaled characteristic popover.
   await tap('.workspace-filter-toggle');
-  const big=await handle();await gesture(big,{x:big.x,y:140});
+  await tap('[aria-label="Close search"]');
+  await tap('[aria-label="Account and settings"]');
   await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Scanning plan\"]')"));
+  assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Task surfaces must open at the near-full detent');
   if(fixtureRole==='viewer')assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Scanning plan\"] button')].some(e=>e.textContent.trim()==='Add stage')"),false,'Viewer can modify scanning stages');
   await fit('phone-scanning-plan');
   const panelCanScroll=()=>evaluate("(()=>{const p=document.querySelector('#workspace-context');return p.scrollHeight>p.clientHeight;})()");
@@ -122,13 +165,18 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections could not return to the default queue position');
     await named('Add group');await named('Add stage');await fit('phone-scanning-stage-and-group-controls');
   }
-  const folded=await handle();await gesture(folded,{x:folded.x,y:650});
-  await named('Browse','[role=tab]');await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+  // Near-full intentionally sits above the floating chrome. Step it down before
+  // using the app-level view switch, just as a user would.
+  const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
+  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await fit('phone-browse-and-context');
-  await named('Map','[role=tab]');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
+  await named('Map','.workspace-mobile-view-switch .ant-segmented-item');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await named('Propose');await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
-    const editing=await handle();await gesture(editing,{x:editing.x,y:180});
+    assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Proposal did not open in the near-full sheet');
     await fit('phone-place-proposal-form');
     await resize(390,450);await fit('phone-place-form-reduced-viewport');
     await resize(390,844);
@@ -170,9 +218,17 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
   await named('Back');
   const finalHandle=await handle();await gesture(finalHandle,{x:finalHandle.x,y:730});
-  await tap('.app-shell-utilities .ant-select');await named('Português','.ant-select-item-option');
+  if(await evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent!=='closed'")){
+    for(let step=0;step<3&&!await evaluate("document.querySelector('#workspace-context').hidden");step++){
+      const closingHandle=await handle();await gesture(closingHandle,{x:closingHandle.x,y:842});
+    }
+  }
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  await tap('[aria-label="Account and settings"]');
+  await tap('.app-shell-utilities [aria-label="Language"]');await named('Português','.ant-select-item-option');
   await eventually(()=>evaluate("document.documentElement.lang==='pt-PT'"));
-  await resize(320,568);await tap('.workspace-filter-toggle');await fit('phone-320-portuguese-filters');
+  await tap('[aria-label="Account and settings"]');
+  await resize(320,568);await tap('[aria-label="Abrir pesquisa"]');await tap('.workspace-filter-toggle');await fit('phone-320-portuguese-filters');
   await tap('[aria-label="Filtrar características"]');await delay(500);
   const translatedPopover=await evaluate("(()=>{const r=document.querySelector('.characteristic-filter-popover').getBoundingClientRect();return {left:r.left,right:r.right};})()");
   assert(translatedPopover.left>=-1&&translatedPopover.right<=321,'Portuguese characteristic filters exceed phone width');

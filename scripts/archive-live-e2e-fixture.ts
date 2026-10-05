@@ -128,6 +128,18 @@ try{
           receipt,receipt_sha256) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
         [randomUUID(),input.cohort,input.place,input.actor,input.revision,Number(next.aggregate_revision),
           JSON.stringify(receipt),digest(receipt)]);
+      await client.query(`INSERT INTO rockdev.product_place_quarantine
+        (id,boulder_id,reason,provenance,quarantined_by) VALUES($1,$2,$3,$4::jsonb,$5)
+        ON CONFLICT(boulder_id) WHERE boulder_id IS NOT NULL DO NOTHING`,[randomUUID(),input.place,
+        `Rockdev live E2E cohort ${input.cohort} completed; protected evidence retained`,
+        JSON.stringify({cohortId:input.cohort,placeId:input.place,archiveReceiptSha256:digest(receipt)}),input.actor]);
+      await client.query(`UPDATE rockdev.discovery_use_feedback feedback SET state='UNUSABLE',
+        detail='Product-quarantined fixture evidence is retained but excluded from learning',updated_at=clock_timestamp()
+        WHERE rockdev.discovery_object_is_product_quarantined(feedback.object_id)`);
+      const remaining=Number((await client.query<{count:string}>(`SELECT count(*)::text count FROM rockdev.boulders boulder
+        WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND boulder.name LIKE 'Rockdev E2E %'
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)`)).rows[0]!.count);
+      if(remaining)throw Error(`${remaining} unquarantined Rockdev E2E place(s) remain; release gate failed`);
       await client.query('COMMIT');
       process.stdout.write(JSON.stringify({replayed:false,receiptSha256:digest(receipt),receipt})+'\n');
     }

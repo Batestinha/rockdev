@@ -13,7 +13,7 @@ export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@top
     "/v4/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
-  if (!response.ok) throw new Error(`map catalog request failed (${response.status})`);
+  if (!response.ok) throw new Error(`map data request failed (${response.status})`);
   return parseServerContract(RockdevMapCatalogV4Schema, await response.json(), "map data");
 }
 

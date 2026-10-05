@@ -120,7 +120,7 @@ const server = createServer({
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const stopManagedCatalogWorker=startManagedCatalogWorker(
   new RockdevManagedCatalogService(pool,managedCatalog),
-  error=>server.log.error({err:error},'Managed Catalog publication failed; pending work retained'),
+  error=>server.log.error({err:error},'Managed RockDB publication failed; pending work retained'),
 );
 const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevisionProducer
   ? startDrawingRevisionWorker(

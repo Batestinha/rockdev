@@ -35,8 +35,10 @@ import {
   RockdevBrowseQuerySchema,
   RockdevBrowseQueryV2Schema,
   RockdevPlaceViewportQueryV7Schema,
+  shouldIncludeBusted,
   MapNodeViewportV1Schema,
   ROCKDEV_MAP_NODES_V1_CONTRACT,
+  MAP_PLACE_EXPANSION_ZOOMS,
   buildMapNodesV1,
   RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
@@ -189,6 +191,7 @@ const ProposalParamsSchema = IdParamsSchema("proposalId");
 const ExportJobParamsSchema = IdParamsSchema("exportJobId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const PlaceParamsSchema = IdParamsSchema("placeId");
+const PlaceDetailQuerySchema = z.object({ detailContract: z.literal("6").optional() }).strict();
 const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
 const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
 const PreviewParamsSchema = IdParamsSchema("previewId");
@@ -495,7 +498,7 @@ export function createServer(input: {
       error.code==="record_not_found"?404:error.code==="field_invalid"?400:409).send({
         error:error.code,message:error.message,...(error.current===undefined?{}:{current:error.current})});
     if(error instanceof ManagedCatalogUnavailableError)return reply.code(503).send({
-      error:"catalog_unavailable",message:"Catalog is unavailable; retry confirmation to finish the replacement"});
+      error:"catalog_unavailable",message:"RockDB is unavailable; retry confirmation to finish the replacement"});
     if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
       return reply.code(409).send({error:"catalog_conflict",message:error.message});
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
@@ -1175,11 +1178,12 @@ export function createServer(input: {
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]});
+          includeArchived:query.archive!=="ACTIVE",includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]});
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
-          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+          characteristicFilters:query.characteristicFilters,
+          ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{})},feed.places.map(place=>place.placeId)):undefined;
         const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
           query.characteristicFilters,query.archive!=="ACTIVE");
         return RockdevPlaceFeedResponseSchema.parse({...feed,truncated:feed.truncated||!!browseMatches?.truncated,
@@ -1194,12 +1198,17 @@ export function createServer(input: {
       try{
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
-        const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]},true);
+        const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
+          query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
+        const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
+          includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput):
+          await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
-          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+          characteristicFilters:query.characteristicFilters,
+          ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{})},feed.places.map(place=>place.placeId)):undefined;
         const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
           query.characteristicFilters,query.archive!=="ACTIVE");
         const eligible=feed.places.filter(place=>matching.has(place.placeId)&&(!browseMatches||browseMatches.ids.has(place.placeId))&&
@@ -1238,7 +1247,12 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-        return await places.detail(actor.topomareUserId, params.placeId);
+        const query = PlaceDetailQuerySchema.parse(request.query);
+        // Platform authorizes the established v5 route. The explicit contract
+        // selector keeps hierarchy details additive without bypassing that boundary.
+        return query.detailContract === "6"
+          ? await places.detailV6(actor.topomareUserId, params.placeId)
+          : await places.detail(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
     }));
 

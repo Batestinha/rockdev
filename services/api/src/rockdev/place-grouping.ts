@@ -43,12 +43,15 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
   const children=(await client.query<Child>(childKind==="BOULDER"?`
     SELECT id,parent_place_id parent_id,created_at FROM rockdev.boulders
     WHERE place_epoch=2 AND tombstoned_at IS NULL AND archived_at IS NULL
-      AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED' ORDER BY id LIMIT 10001`:`
+      AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED'
+      AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY id LIMIT 10001`:`
     SELECT id,parent_id,created_at FROM rockdev.development_place_containers
-    WHERE kind=$1 AND tombstoned_at IS NULL ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
+    WHERE kind=$1 AND tombstoned_at IS NULL
+      AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
   if(children.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const groups=(await client.query<Group>(`SELECT id,parent_id,created_at,grouping_mode
-    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
+    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL
+      AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
   if(groups.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const edges=(await client.query<Edge>(childKind==="BOULDER"?`
     SELECT a.id a,b.id b FROM rockdev.boulders a JOIN rockdev.boulders b ON a.id<b.id
@@ -109,8 +112,10 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
       tombstone_reason=CASE WHEN grouping_mode='MANUAL' THEN 'manual_group_rebuilt'
         ELSE 'automatic_'||lower($1::text)||'_retired' END,aggregate_revision=aggregate_revision+1
     WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND NOT (p.id=ANY($3::uuid[]))
-      AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=p.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL)
-      AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=p.id AND c.tombstoned_at IS NULL)
+      AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=p.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(NULL,b.id))
+      AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=p.id AND c.tombstoned_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(c.id,NULL))
     RETURNING p.id`,[kind,actor,[...retained.values(),...created]])).rows.map(row=>row.id);
   if(created.length||moves.length||retired.length)await client.query(`INSERT INTO rockdev.place_grouping_events(mutation_id,actor_user_id,kind,detail)
     VALUES($1,$2,'AUTOMATIC',$3::jsonb)`,[mutationId,actor,JSON.stringify({level:kind,created,retired,moves,maximumNeighbourMetres:metres})]);
@@ -130,8 +135,9 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
     SET parent_id=NULL,depth=0,grouping_mode='AUTOMATIC',aggregate_revision=child.aggregate_revision+1,
       geometry_revision=child.geometry_revision+1
     FROM rockdev.development_place_containers parent
-    WHERE child.parent_id=parent.id AND child.tombstoned_at IS NULL AND parent.tombstoned_at IS NULL
+      WHERE child.parent_id=parent.id AND child.tombstoned_at IS NULL AND parent.tombstoned_at IS NULL
       AND child.kind=parent.kind AND child.kind IN ('SECTOR','AREA')
+      AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
     RETURNING child.id,parent.id parent_id`)).rows;
   for(const row of nested)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_FLATTEN",mutationId,from:row.parent_id});
   await client.query(`UPDATE rockdev.boulders SET parent_place_id=NULL,membership_mode='AUTOMATIC',
@@ -161,13 +167,15 @@ export async function refreshGroupFootprints(client:PoolClient,actor:string,muta
       SELECT p.id,ST_Buffer(ST_ConvexHull(ST_Collect(b.location))::geography,25)::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.boulders b ON b.parent_place_id=p.id
       WHERE p.kind='SECTOR' AND p.tombstoned_at IS NULL AND b.location IS NOT NULL
-        AND b.tombstoned_at IS NULL AND b.archived_at IS NULL GROUP BY p.id)
+        AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(NULL,b.id) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
       FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`:`WITH hulls AS (
       SELECT p.id,ST_ConvexHull(ST_Collect(child.footprint))::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.development_place_containers child ON child.parent_id=p.id
-      WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL GROUP BY p.id)
+      WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL
+        AND NOT rockdev.product_place_is_quarantined(child.id,NULL) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
       FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`,kind==="SECTOR"?[]:[kind])).rows;

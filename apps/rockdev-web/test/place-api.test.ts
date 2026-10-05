@@ -52,11 +52,11 @@ describe("current place browsing transport", () => {
       characteristics:[],
       management: { renameMode: "DIRECT", deletion: { status: "ALLOWED", blockers: [] } } };
     const blocked = { transport: "BLOCKED", reason: "permission_denied" };
-    const detail = { schemaVersion: 5, contract: "topomare.rockdev.place-detail.v5", place,
+    const detail = { schemaVersion: 6, contract: "topomare.rockdev.place-detail.v6", place,ancestorChain:[],
       capabilities: { rename: blocked, lifecycle: blocked, position: blocked, geometry: blocked } };
     api.mockResolvedValueOnce(response(detail));
     expect((await loadPlaceDetail(id)).place.placeId).toBe(id);
-    expect(api.mock.calls[0]![0]).toBe(`/v5/rockdev/places/${id}`);
+    expect(api.mock.calls[0]![0]).toBe(`/v5/rockdev/places/${id}?detailContract=6`);
     api.mockResolvedValueOnce(response({ ...detail, place: { ...place, placeId: other } }));
     await expect(loadPlaceDetail(id)).rejects.toThrow(/different place/u);
     api.mockResolvedValueOnce(new Response(JSON.stringify({ message: "View permission withdrawn" }), { status: 403 }));

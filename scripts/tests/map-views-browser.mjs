@@ -70,12 +70,12 @@ try {
   assert.deepEqual(await evaluate("[viewFixture.sdkLoads,viewFixture.creations,viewFixture.flat.getPitch(),viewFixture.flat.getMaxPitch(),viewFixture.flat.getTerrain()]"), [0, 0, 0, 0, null]);
   const mainlandVisible = "[[-9.56,36.95],[-6.18,42.16]].every(point=>viewFixture.flat.getBounds().contains(point))";
   assert.equal(await evaluate(mainlandVisible), true, "Initial view must include the whole mainland despite existing local places");
-  await evaluate("viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:17});document.querySelector('.map-mainland-overview').click();undefined");
+  await evaluate("viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:17});viewFixture.flat.fitBounds([[-9.56,36.83],[-6.18,42.16]],{padding:36,duration:0});undefined");
   await eventually(() => evaluate(mainlandVisible));
   for (const width of [390, 1600]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height: 940, deviceScaleFactor: 1, mobile: width === 390 });
     await delay(200);
-    await evaluate("document.querySelector('.map-mainland-overview').click()");
+    await evaluate("viewFixture.flat.fitBounds([[-9.56,36.83],[-6.18,42.16]],{padding:36,duration:0})");
     await eventually(() => evaluate(mainlandVisible));
   }
   await evaluate("viewFixture.flat.jumpTo({center:[-9.0905,38.4405],zoom:17,bearing:30}); undefined");

@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {
   CHARACTERISTIC_FILTER_CATALOG,CharacteristicReadValueSchema,matchesCharacteristicPath,matchesCharacteristicValue,
   RockdevBrowsePageV2Schema,RockdevBrowseQueryV2Schema,
+  shouldIncludeBusted,
   type RockdevBrowseQueryV2,type CharacteristicFilterQueryV2,
 } from "@topomare/rockdev-contracts";
 import type {DatabasePool} from "../database.js";
@@ -215,6 +216,8 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','place:'||place.id,'name',place.name,'kind',place.kind)) path,
           CASE WHEN place.kind='REGION' THEN ARRAY[place.name]::text[] ELSE ARRAY['~ Ungrouped',place.name]::text[] END sort_path
         FROM rockdev.development_place_containers place WHERE place.parent_id IS NULL AND place.tombstoned_at IS NULL
+          AND ($10::boolean OR place.lifecycle<>'BUSTED')
+          AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
         UNION ALL
         SELECT child.id,child.parent_id,child.kind::text,child.name,child.lifecycle::text,
           (parent.archived_path OR child.lifecycle='ARCHIVED'),child.updated_at,
@@ -222,7 +225,8 @@ export class RockdevBrowseV2Service{
           parent.path||jsonb_build_array(jsonb_build_object('nodeId','place:'||child.id,'name',child.name,'kind',child.kind)),
           parent.sort_path||child.name
         FROM rockdev.development_place_containers child JOIN containers parent ON parent.id=child.parent_id
-        WHERE child.tombstoned_at IS NULL
+        WHERE child.tombstoned_at IS NULL AND ($10::boolean OR child.lifecycle<>'BUSTED')
+          AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
       ), boulders AS (
         SELECT boulder.id,boulder.parent_place_id,boulder.name,boulder.feature_kind,
           CASE WHEN boulder.archived_at IS NOT NULL OR coalesce(parent.archived_path,false) THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END stage,
@@ -233,7 +237,9 @@ export class RockdevBrowseV2Service{
           coalesce(parent.sort_path,ARRAY['~ Ungrouped']::text[])||boulder.name sort_path
         FROM rockdev.boulders boulder LEFT JOIN containers parent ON parent.id=boulder.parent_place_id
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND
+          ($10::boolean OR boulder.standalone_lifecycle<>'BUSTED') AND
           (boulder.parent_place_id IS NULL OR parent.id IS NOT NULL)
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND ($8::uuid[] IS NULL OR boulder.id=ANY($8::uuid[]))
       ), nodes AS (
         SELECT 'place:'||place.id node_id,CASE WHEN place.parent_id IS NULL THEN
@@ -247,8 +253,10 @@ export class RockdevBrowseV2Service{
             'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',place.id),
             'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
             FROM rockdev.subject_characteristics value WHERE value.container_place_id=place.id AND value.status='ACTIVE'),'[]'::jsonb) characteristics,
-          (EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL)
-            OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2 AND child.tombstoned_at IS NULL)) has_children
+          (EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL
+              AND ($10::boolean OR child.lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(child.id,NULL))
+            OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2 AND child.tombstoned_at IS NULL
+              AND ($10::boolean OR child.standalone_lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(NULL,child.id))) has_children
         FROM containers place
         UNION ALL
         SELECT 'place:'||boulder.id,CASE WHEN boulder.parent_place_id IS NULL THEN 'branch:ungrouped' ELSE 'place:'||boulder.parent_place_id END,
@@ -325,6 +333,7 @@ export class RockdevBrowseV2Service{
             rockdev.normalize_search_text($1))>0)
           AND ($2::text IS NULL OR n.kind=$2 OR n.feature_kind=$2)
           AND ($3::text IS NULL OR n.stage=$3 OR ($3='ARCHIVED' AND n.archive_state='ARCHIVED'))
+          AND ($10::boolean OR n.stage<>'BUSTED')
           AND ($4='ALL' OR ($4='ACTIVE' AND n.archive_state='ACTIVE') OR ($4='ARCHIVED' AND n.archive_state='ARCHIVED'))
           AND ($8::uuid[] IS NULL OR n.map_place_id=ANY($8::uuid[]))
           AND ($9::text IS NULL OR EXISTS(SELECT 1 FROM cursor_node anchor WHERE ${after}))
@@ -367,7 +376,8 @@ export class RockdevBrowseV2Service{
         n.stage,n.archive_state,n.last_edited_at,n.grade,n.description,n.characteristics,n.has_children
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
     `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,position.offset,
-      JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after]);
+      JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after,
+      shouldIncludeBusted(query.includeBusted,query.stage)]);
       await client.query('COMMIT');
     } catch(error) {
       await client.query('ROLLBACK').catch(()=>undefined);

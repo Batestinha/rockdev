@@ -144,7 +144,7 @@ export class RockdevCatalogEvidenceService {
     private readonly now: () => Date = () => new Date(),
   ) {
     if (!Number.isInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000) {
-      throw new Error("Rockdev Catalog evidence TTL must be from 1000 to 300000 milliseconds");
+      throw new Error("Rockdev RockDB evidence TTL must be from 1000 to 300000 milliseconds");
     }
   }
 

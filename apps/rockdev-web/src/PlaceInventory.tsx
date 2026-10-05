@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Alert,Button,Empty,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from "antd";
-import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,type CharacteristicFilterQueryV2,
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,
   type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
 import {loadPlaceDetail,loadUnifiedBrowse} from "./place-api.js";
 import {loadGeologyContext} from "./geology-context-api.js";
@@ -10,7 +10,7 @@ import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js"
 import {useLanguage} from "./language.js";
 
 type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CANDIDATE";
-type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;archive:BrowseArchive;
+type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;onArchive:(archive:BrowseArchive)=>void;
   onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;
@@ -39,15 +39,17 @@ function GeologyCell({placeId}:{placeId:string}){
     {value?<Typography.Text>{value}</Typography.Text>:null}</Space>;
 }
 
-export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"archive"|"sort"|"characteristicFilters">):RockdevBrowseNodeV2[]{
+export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"includeBusted"|"archive"|"sort"|"characteristicFilters">):RockdevBrowseNodeV2[]{
   const byId=new Map(props.offlinePlaces.map(place=>[place.placeId,place]));
-  const parentIds=new Set(props.offlinePlaces.flatMap(place=>place.parentPlaceId?[place.parentPlaceId]:[]));
+  const visible=props.offlinePlaces.filter(place=>shouldIncludeBusted(props.includeBusted,props.stage)||place.lifecycle!=="BUSTED");
+  const parentIds=new Set(visible.flatMap(place=>place.parentPlaceId?[place.parentPlaceId]:[]));
   const nodes:RockdevBrowseNodeV2[]=[];
-  for(const place of props.offlinePlaces){
+  for(const place of visible){
     const ancestors:RockdevPlaceV5[]=[];let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
     const seen=new Set<string>();
     while(parent&&!seen.has(parent.placeId)&&ancestors.length<32){seen.add(parent.placeId);ancestors.unshift(parent);parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     const chain=[...ancestors,place],root=chain[0];
+    if(!shouldIncludeBusted(props.includeBusted,props.stage)&&chain.some(item=>item.lifecycle==="BUSTED"))continue;
     const prefix=root?.kind==="REGION"?[]:[{nodeId:"branch:ungrouped",name:"Ungrouped",kind:"BRANCH" as const}];
     const path=[...prefix,...chain.map(item=>({nodeId:`place:${item.placeId}`,name:item.name,kind:item.kind}))];
     const archiveState="ACTIVE" as const;
@@ -102,14 +104,14 @@ function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,
 
 export function PlaceInventory(props:Props){
   const {t,dateLocale,tm}=useLanguage();
-  const {online,query,kind,stage,archive,mode,sort,characteristicFilters,refreshVersion}=props;
+  const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
-    const page=await loadUnifiedBrowse({mode:mode.toUpperCase(),q:query,kind,stage,archive,
+    const page=await loadUnifiedBrowse({mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
       sort:sort==="last-edit"?"LAST_EDIT_DESC":sort==="grade"?"GRADE_ASC":"PATH_ASC",
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
-  },[mode,query,kind,stage,archive,sort,characteristicFilters,refreshVersion]);
+  },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters,refreshVersion]);
   const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online);
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
   const rows=online?onlineRows:offlineRows;
@@ -134,7 +136,20 @@ export function PlaceInventory(props:Props){
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
       onLoadMore={loadMore} canLoadMore={!!next}/>):null}
-    {mode==="flat"?<Table<RockdevBrowseNodeV2> rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
+    {mode==="flat"?<><div className="place-inventory-mobile-cards">
+      {(rows??[]).map(node=><article className="place-inventory-mobile-card" key={node.nodeId}>
+        <div className="place-inventory-mobile-card-heading"><Button type="link" onClick={()=>open(node)}>{node.name}</Button>
+          <Tag>{t(node.kind.toLowerCase())}</Tag></div>
+        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")||t("Root")}</Typography.Text>
+        <Space wrap>{node.grade?<Tag>{node.grade}</Tag>:null}
+          {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
+          {node.archiveState==="ARCHIVED"?<Tag>{t("Archived")}</Tag>:null}</Space>
+        <Typography.Text type="secondary">{new Date(node.lastEditedAt).toLocaleString(dateLocale)}</Typography.Text>
+        <Space wrap>{node.mapPlaceId?<><Button onClick={()=>open(node)}>{t("Open")}</Button>
+          <Button onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></>
+          :node.candidateId?<Button onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null}</Space>
+      </article>)}
+    </div><Table<RockdevBrowseNodeV2> className="place-inventory-desktop-table" rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
       dataSource={rows??[]} columns={[
         {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
           {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}</Space>},
@@ -148,7 +163,7 @@ export function PlaceInventory(props:Props){
             props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);
           }}>{t("Open")}</Button><Button size="small" onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></Space>
           :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null},
-      ]}/>:null}
+      ]}/></>:null}
     {next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
   </main>;
 }

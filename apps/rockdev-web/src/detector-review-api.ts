@@ -1,6 +1,6 @@
 import {
   DiscoveryPlaceReviewRequestSchema,RockdevPlaceMutationResponseSchema,type DiscoveryPlaceReviewRequest,
-  DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryStatusSchema,
+  DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,
   type DiscoveryMapMarker, type DiscoveryKind,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -19,6 +19,9 @@ export async function discoveryJson(path:string,init?:RequestInit,maximum=8*1024
 export const discoveryPost=(path:string,body:unknown)=>discoveryJson(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
 export async function loadDetectorStatus(signal?:AbortSignal) {
   return DiscoveryStatusSchema.parse(await discoveryJson("/v5/rockdev/detector/status",signal?{signal}:undefined));
+}
+export async function loadLearningEvidence(signal?:AbortSignal) {
+  return DiscoveryLearningEvidenceV1Schema.parse(await discoveryJson("/v1/rockdev/detector/learning-evidence",signal?{signal}:undefined));
 }
 export async function loadDetectorCandidates(input:{west:number;south:number;east:number;north:number;kind?:DiscoveryKind;
   minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean},signal?:AbortSignal,

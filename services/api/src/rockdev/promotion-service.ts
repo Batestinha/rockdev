@@ -149,7 +149,7 @@ export class RockdevPromotionService {
         await loadPlacePromotionAccess(client,ordered.map(row=>row.place.placeId));
       const places=ordered.length,changes=places+media.changes.length+promotionAccess.changes.length;
       const provenance=places+media.provenance.length+promotionAccess.provenance.length;
-      const blockers=changes>80||provenance>100?[{code:'proposal_limit',message:'Choose a smaller subtree; this proposal exceeds the Catalog limit.'}]:[];
+      const blockers=changes>80||provenance>100?[{code:'proposal_limit',message:'Choose a smaller subtree; this proposal exceeds the RockDB limit.'}]:[];
       await client.query('COMMIT');
       return PlacePromotionReadinessSchema.parse({placeId,ready:!blockers.length,blockers,places,photos:media.media.photos.length,
         verifiedTopos:media.media.exports.length,changes,includedBoulders:graph.includedBoulders,
@@ -228,7 +228,7 @@ export class RockdevPromotionService {
       if (ordered.length > 80) {
         throw new RockdevPromotionError(
           "snapshot_not_ready",
-          "selected place subtree exceeds the Catalog proposal limit of 80 places",
+          "selected place subtree exceeds the RockDB proposal limit of 80 places",
         );
       }
       const included = new Set(ordered.map((entry) => entry.place.placeId));
@@ -254,7 +254,7 @@ export class RockdevPromotionService {
       // Both envelope versions validate their own strict access family below.
       changes.push(...promotionAccess.changes);
       if (changes.length > 80 || ordered.length + media.provenance.length + promotionAccess.provenance.length > 100) {
-        throw new RockdevPromotionError("snapshot_not_ready","selected hierarchy and media exceed the Catalog proposal limit");
+        throw new RockdevPromotionError("snapshot_not_ready","selected hierarchy and media exceed the RockDB proposal limit");
       }
       const snapshotId = randomUUID();
       const envelope = (version===5?CatalogProposalEnvelopeV5Schema:CatalogProposalEnvelopeV4Schema).parse({
@@ -276,7 +276,7 @@ export class RockdevPromotionService {
       });
       const sealedAt = new Date().toISOString();
       if(Buffer.byteLength(JSON.stringify(envelope))>2_000_000)
-        throw new RockdevPromotionError('snapshot_not_ready','Choose a smaller hierarchy or approach geometry; this proposal exceeds the Catalog HTTP limit.');
+        throw new RockdevPromotionError('snapshot_not_ready','Choose a smaller hierarchy or approach geometry; this proposal exceeds the RockDB HTTP limit.');
       const canonicalPayload = {
         schemaVersion: version,
         contract: `topomare.rockdev.place-promotion.v${version}`,
@@ -456,7 +456,7 @@ export class RockdevPromotionService {
         });
       }
       if (snapshot.envelope.schemaVersion !== version) {
-        throw new RockdevPromotionError("snapshot_not_ready", "Historical Catalog proposals are read-only; seal and review a current snapshot before submitting.");
+        throw new RockdevPromotionError("snapshot_not_ready", "Historical RockDB proposals are read-only; seal and review a current snapshot before submitting.");
       }
       if (!snapshot.media) {
         throw new RockdevPromotionError("snapshot_not_ready","create a current snapshot that binds its media before submitting");
@@ -489,7 +489,7 @@ export class RockdevPromotionService {
         );
       } catch (error) {
         if (error instanceof RockdevCatalogProposalConflictError) {
-          throw new RockdevPromotionError("idempotency_conflict", "Catalog proposal identity conflicts");
+          throw new RockdevPromotionError("idempotency_conflict", "RockDB proposal identity conflicts");
         }
         if (error instanceof RockdevCatalogProposalUnavailableError) {
           throw new RockdevPromotionError("rockdb_unavailable", error.message);
@@ -499,7 +499,7 @@ export class RockdevPromotionService {
       if (CatalogProposalStateSchema.parse(stored.state) !== "SUBMITTED") {
         throw new RockdevPromotionError(
           "idempotency_conflict",
-          "Catalog proposal already advanced without a place submission receipt",
+          "RockDB proposal already advanced without a place submission receipt",
         );
       }
       const submittedAt = new Date();
@@ -553,7 +553,7 @@ export class RockdevPromotionService {
              place.geometry_revision, place.source_kind, place.updated_at,
              place.tombstoned_at
       FROM rockdev.development_place_containers place
-      WHERE place.id = $1
+      WHERE place.id = $1 AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
       ${lockSelected ? "FOR UPDATE" : ""}
     `, [selectedPlaceId]);
     const selectedContainer = containerResult.rows[0];
@@ -570,6 +570,7 @@ export class RockdevPromotionService {
         FROM rockdev.boulders boulder
         LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.id = $1 AND boulder.place_epoch = 2
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows[0];
     }
@@ -611,11 +612,13 @@ export class RockdevPromotionService {
           SELECT place.id
           FROM rockdev.development_place_containers place
           WHERE place.id = $1 AND place.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
           UNION ALL
           SELECT child.id
           FROM rockdev.development_place_containers child
           JOIN subtree parent ON child.parent_id = parent.id
           WHERE child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
         )
         SELECT place.id, place.kind::text, place.parent_id, place.depth, place.name,
                place.lifecycle::text, ST_AsGeoJSON(place.label_point)::jsonb AS label_point,
@@ -633,11 +636,13 @@ export class RockdevPromotionService {
           SELECT place.id
           FROM rockdev.development_place_containers place
           WHERE place.id = $1 AND place.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
           UNION ALL
           SELECT child.id
           FROM rockdev.development_place_containers child
           JOIN subtree parent ON child.parent_id = parent.id
           WHERE child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
         )
         SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
                boulder.name, boulder.standalone_lifecycle::text AS lifecycle,
@@ -651,6 +656,7 @@ export class RockdevPromotionService {
         LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.place_epoch = 2
           AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
         ORDER BY parent.depth, boulder.name, boulder.id LIMIT 10001
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows;
@@ -658,17 +664,17 @@ export class RockdevPromotionService {
       subtreeBoulders = [selectedBoulder!];
     }
     if (ancestors.rows.length > 32 || subtreeContainers.length > 10000 || subtreeBoulders.length > 10000) {
-      throw new RockdevPromotionError("snapshot_not_ready","selected place hierarchy exceeds the bounded Catalog proposal");
+      throw new RockdevPromotionError("snapshot_not_ready","selected place hierarchy exceeds the bounded RockDB proposal");
     }
     const eligibilitySha256=digest(subtreeBoulders.map(row=>({id:row.id,lifecycle:row.lifecycle,
       aggregateRevision:row.aggregate_revision})).sort((a,b)=>a.id.localeCompare(b.id)));
     const excludedBoulders=subtreeBoulders.filter(row=>row.lifecycle!=="DEVELOPMENT_ADVANCED").length;
     if(selectedBoulder && selectedBoulder.lifecycle!=="DEVELOPMENT_ADVANCED")throw new RockdevPromotionError(
-      "snapshot_not_ready","The selected Boulder must be Advanced before Catalog review",undefined,
+      "snapshot_not_ready","The selected Boulder must be Advanced before RockDB review",undefined,
       {includedBoulders:0,excludedBoulders:1});
     subtreeBoulders=subtreeBoulders.filter(row=>row.lifecycle==="DEVELOPMENT_ADVANCED");
     if(scope==="ALL"&&!subtreeBoulders.length)throw new RockdevPromotionError(
-      "snapshot_not_ready","This group has no Advanced Boulders for Catalog review",undefined,
+      "snapshot_not_ready","This group has no Advanced Boulders for RockDB review",undefined,
       {includedBoulders:0,excludedBoulders});
     const containersById=new Map([...ancestors.rows,...subtreeContainers].map(row=>[row.id,row]));
     const needed=new Set<string>();
@@ -676,7 +682,7 @@ export class RockdevPromotionService {
       while(parent&&!needed.has(parent)){needed.add(parent);parent=containersById.get(parent)?.parent_id??null;}}
     if(scope==="ALL")subtreeContainers=subtreeContainers.filter(row=>needed.has(row.id));
     if(ancestors.rows.length+subtreeContainers.length+subtreeBoulders.length>80)throw new RockdevPromotionError(
-      "snapshot_not_ready","selected Advanced hierarchy exceeds the Catalog proposal limit");
+      "snapshot_not_ready","selected Advanced hierarchy exceeds the RockDB proposal limit");
     const allContainers = [...ancestors.rows, ...subtreeContainers];
     if (allContainers.some((place) => place.tombstoned_at ||
         scope==="ALL" && !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle))) {

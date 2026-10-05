@@ -23,7 +23,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   const [historyRevision,setHistoryRevision]=useState(0);
   useEffect(()=>{let alive=true;void Promise.all([loadPromotionReadiness(place.placeId,scope),loadPromotionHistory(place.placeId)])
     .then(([ready,items])=>{if(alive){setReadiness(ready);setHistory(items);}})
-    .catch(e=>{if(alive)setError(e instanceof Error?e.message:'Catalog review information unavailable');});
+    .catch(e=>{if(alive)setError(e instanceof Error?e.message:'RockDB review information unavailable');});
     return()=>{alive=false;};},[place.placeId,place.aggregateRevision,historyRevision,scope]);
   const [reviewed, setReviewed] = useState(false);
   const [freezeId, setFreezeId] = useState(() => crypto.randomUUID());
@@ -80,34 +80,34 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
       const retained=await loadPromotionSnapshot(snapshotId);
       if(retained.selectedPlaceId!==place.placeId)throw new Error('This publication belongs to another place');
       const imported=await refreshAcceptedCatalogBindings(snapshotId,{mutationId:crypto.randomUUID(),expectedSnapshotSha256:retained.snapshotSha256});
-      setIdentityMessage(`Accepted Catalog identities saved for ${imported.bindings.length} records.`);
+      setIdentityMessage(`Accepted RockDB identities saved for ${imported.bindings.length} records.`);
       setHistoryRevision(n=>n+1);
-    }catch(error){setError(error instanceof Error?error.message:'Could not refresh accepted Catalog identities');}
+    }catch(error){setError(error instanceof Error?error.message:'Could not refresh accepted RockDB identities');}
     finally{setBusy(false);}
   };
-  return <Card size="small" title={t("Catalog promotion")}>
+  return <Card size="small" title={t("RockDB promotion")}>
     <Space direction="vertical" style={{ width: "100%" }}>
-      <Typography.Paragraph>{t("Freeze this place and its descendants, review the proposed content, then submit that snapshot to Catalog review.")}</Typography.Paragraph>
+      <Typography.Paragraph>{t("Freeze this place and its descendants, review the proposed content, then submit that snapshot to RockDB review.")}</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
       {identityMessage?<Alert type="success" showIcon message={identityMessage}/>:null}
       <Space wrap>
         {sharedApproachesEnabled?<Select aria-label={t("Publication content")} value={scope} disabled={busy || receipt!==undefined}
           options={[{value:'ALL',label:t("Places, approaches and completed topos")},{value:'APPROACHES',label:t("Shared approaches only")}]}
           onChange={value=>{setScope(value);setReadiness(undefined);setSnapshot(undefined);setReviewed(false);setReceipt(undefined);setFreezeId(crypto.randomUUID());setSubmissionId(crypto.randomUUID());}}/>:null}
-        <Select aria-label={t("Catalog visibility")} value={visibility} disabled={busy}
+        <Select aria-label={t("RockDB visibility")} value={visibility} disabled={busy}
           options={["PRIVATE", "MEMBERS", "PUBLIC"].map((value) => ({ value, label: value.toLowerCase() }))}
           onChange={(value) => { setVisibility(value); setFreezeId(crypto.randomUUID()); setSnapshot(undefined); setReviewed(false); setReceipt(undefined); setSubmissionId(crypto.randomUUID()); }} />
         <Button icon={<FileCheck2 size={16} />} loading={busy} disabled={!readiness?.ready} onClick={() => void freeze()}>{t("Freeze review snapshot")}</Button>
       </Space>
-      {readiness?<Alert type={readiness.ready?'success':'warning'} message={readiness.ready ? t("Ready to freeze for review") : t("Resolve before Catalog review")}
+      {readiness?<Alert type={readiness.ready?'success':'warning'} message={readiness.ready ? t("Ready to freeze for review") : t("Resolve before RockDB review")}
         description={t("{value1} Advanced Boulders included · {value2} excluded · {value3} places · {value4} photos · {value5} verified topos{value6}", {value1: readiness.includedBoulders, value2: readiness.excludedBoulders, value3: readiness.places, value4: readiness.photos, value5: readiness.verifiedTopos, value6: readiness.ready?'':` · ${readiness.blockers.map(b=>b.message).join(' ')}`})}/>:null}
       {history?.snapshots.length?<Collapse items={[{key:'history',label:t("Review history ({value1}{value2})", {value1: history.snapshots.length, value2: history.truncated?'+':''}),children:
-        history.snapshots.map(item=><div className="discovery-work-row" key={item.snapshotId}><strong>{new Date(item.sealedAt).toLocaleString()}</strong><br/>{t("Revision ")}{item.revision} · {item.visibility.toLowerCase()} · {item.catalogProposalId ? t("Submitted to Catalog") : item.historical ? t("Historical evidence") : t("Awaiting review")}<br/>
+        history.snapshots.map(item=><div className="discovery-work-row" key={item.snapshotId}><strong>{new Date(item.sealedAt).toLocaleString()}</strong><br/>{t("Revision ")}{item.revision} · {item.visibility.toLowerCase()} · {item.catalogProposalId ? t("Submitted to RockDB") : item.historical ? t("Historical evidence") : t("Awaiting review")}<br/>
           {item.places}{t(" places · ")}{item.photos}{t(" photos · ")}{item.verifiedTopos}{t(" verified topos")}<br/>
           {item.canResume?<Button size="small" disabled={busy} onClick={()=>void resume(item.snapshotId)}>{t("Resume review")}</Button>:null}
           {sharedApproachesEnabled&&item.catalogProposalId&&!item.historical?<Button size="small" disabled={busy}
-            onClick={()=>void refreshIdentities(item.snapshotId)}>{t("Refresh accepted Catalog identities")}</Button>:null}
-          {item.catalogProposalId&&catalogReviewUrlTemplate?<a target="_blank" rel="noreferrer" href={configuredCatalogReviewUrl(catalogReviewUrlTemplate,item.catalogProposalId)}>{t("Open Catalog review")}</a>:null}
+            onClick={()=>void refreshIdentities(item.snapshotId)}>{t("Refresh accepted RockDB identities")}</Button>:null}
+          {item.catalogProposalId&&catalogReviewUrlTemplate?<a target="_blank" rel="noreferrer" href={configuredCatalogReviewUrl(catalogReviewUrlTemplate,item.catalogProposalId)}>{t("Open RockDB review")}</a>:null}
         </div>)}]}/>:null}
       {snapshot ? <>
         <Descriptions size="small" column={1} items={[
@@ -134,14 +134,14 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         {![4,5].includes(snapshot.envelope.schemaVersion) ? <Alert type="info" showIcon message={t("Historical proposal: create and review a new snapshot to submit current changes.")} /> : null}
         {!snapshot.media ? <Alert type="info" showIcon message={t("Create a new snapshot to include and review its protected media.")} /> : null}
         <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
-          onChange={(event) => setReviewed(event.target.checked)}>{t("I have reviewed this snapshot for Catalog submission.")}</Checkbox>
+          onChange={(event) => setReviewed(event.target.checked)}>{t("I have reviewed this snapshot for RockDB submission.")}</Checkbox>
         <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
           onClick={() => void submit()}>{t("Submit reviewed snapshot")}</Button>
       </> : null}
-      {receipt ? <Alert type="success" showIcon message={t("Snapshot submitted to Catalog review")}
+      {receipt ? <Alert type="success" showIcon message={t("Snapshot submitted to RockDB review")}
         description={<Space direction="vertical"><Typography.Text copyable>{receipt.catalogProposalId}</Typography.Text>
-          {reviewUrl ? <Button icon={<ExternalLink size={15} />} href={reviewUrl} target="_blank" rel="noopener noreferrer">{t("Open Catalog review")}</Button>
-            : <Typography.Text>{catalogReviewConfigurationError ?? "The Catalog review link is not configured."}</Typography.Text>}
+          {reviewUrl ? <Button icon={<ExternalLink size={15} />} href={reviewUrl} target="_blank" rel="noopener noreferrer">{t("Open RockDB review")}</Button>
+            : <Typography.Text>{catalogReviewConfigurationError ?? "The RockDB review link is not configured."}</Typography.Text>}
         </Space>} /> : null}
     </Space>
   </Card>;

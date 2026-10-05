@@ -455,9 +455,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"251_converted_approach_catalog_binding_alias.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"251_converted_approach_catalog_binding_alias.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"251_converted_approach_catalog_binding_alias.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"252_product_place_quarantine.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"252_product_place_quarantine.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"252_product_place_quarantine.sql");
   for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql",
     "213_numbered_topo_presentation_refresh.sql","214_collaboration_topo_status_place_binding.sql",
     "215_acquisition_pending_state_lookup.sql","216_service_projection_writer_login.sql",

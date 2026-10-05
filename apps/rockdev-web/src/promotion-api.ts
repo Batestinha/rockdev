@@ -12,7 +12,7 @@ async function result(response: Response): Promise<unknown> {
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { message?: unknown; error?: unknown };
     throw new Error(typeof body.message === "string" ? body.message : typeof body.error === "string"
-      ? body.error : `Catalog promotion request failed (${response.status})`);
+      ? body.error : `RockDB promotion request failed (${response.status})`);
   }
   return response.json();
 }
@@ -39,7 +39,7 @@ export async function submitPromotionSnapshot(snapshotId: string, input: Rockdev
     },
   )));
   if (receipt.snapshotId !== id || receipt.snapshotSha256 !== request.expectedSnapshotSha256) {
-    throw new Error("Catalog submission receipt does not match the reviewed snapshot");
+    throw new Error("RockDB submission receipt does not match the reviewed snapshot");
   }
   return receipt;
 }
@@ -51,6 +51,6 @@ export async function refreshAcceptedCatalogBindings(snapshotId:string,input:Roc
   const response=RockdevCatalogBindingsResponseSchema.parse(await result(await apiRequest(
     `/v5/rockdev/place-promotion-snapshots/${id}/catalog-bindings`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request)})));
   if(response.snapshotId!==id||response.snapshotSha256!==request.expectedSnapshotSha256)
-    throw new Error('Catalog identities do not match the retained snapshot');
+    throw new Error('RockDB identities do not match the retained snapshot');
   return response;
 }

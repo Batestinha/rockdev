@@ -18,12 +18,13 @@ export function geographicResultContext(entry: GeographicSearchEntry, t:(english
     ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(territoryLabel[entry.territory])].filter(Boolean).join(" · ");
 }
 
-export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online, offlinePlaces, refreshVersion,
+export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includeBusted=false, online, offlinePlaces, refreshVersion,
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
   characteristicFilters=EMPTY_CHARACTERISTIC_FILTERS,
   geographicOnly=false,
 }: {
   q: string; kind: RockdevPlaceKind | undefined; lifecycle: RockdevPlaceLifecycle | undefined; includeArchived: boolean;
+  includeBusted?:boolean;
   online:boolean;offlinePlaces:RockdevPlaceV5[]|undefined;refreshVersion:number;characteristicFilters?:PlaceCharacteristicFilter[];
   onSelectPlace: (id: string, entry: RockdevPlaceBrowseEntry) => void;
   onSelectGeographic?: (entry: GeographicSearchEntry) => void;
@@ -43,16 +44,16 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   const actualScope = geographicOnly?"GEOGRAPHIC":canSearchGeography ? scope : "ROCKDEV";
   // Keep one ranking origin while paging or locating a result. Moving the map
   // should not reorder the open results or invalidate their cursor.
-  const rankingKey=JSON.stringify([q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit,revision]);
+  const rankingKey=JSON.stringify([q,kind,lifecycle,includeArchived,includeBusted,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit,revision]);
   const ranking = useRef<{key:string;proximity?:{longitude:number;latitude:number}} | undefined>(undefined);
   if (ranking.current?.key !== rankingKey) ranking.current = { key: rankingKey, ...(proximity ? {proximity} : {}) };
   const searchProximity = ranking.current?.proximity;
   useEffect(() => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); },
-    [q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit]);
+    [q,kind,lifecycle,includeArchived,includeBusted,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit]);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setError(undefined); setResult(undefined);
     const timer = setTimeout(() => {
-      const query={q,scope:actualScope,kind,lifecycle,includeArchived,ancestorPlaceId,limit,characteristicFilters,
+      const query={q,scope:actualScope,kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,limit,characteristicFilters,
         rockdevCursor, geographicCursor, ...searchProximity };
       const pending = online ? loadSearch(query, controller.signal) : loadOfflineSearch(query, offlinePlaces);
       void pending.then(value => { if (!controller.signal.aborted) setResult(value); })
@@ -60,7 +61,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  },[q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,offlinePlaces,refreshVersion,ancestorPlaceId,limit,
+  },[q,kind,lifecycle,includeArchived,includeBusted,characteristicFilters,actualScope,online,offlinePlaces,refreshVersion,ancestorPlaceId,limit,
     rockdevCursor, geographicCursor, revision, searchProximity?.longitude, searchProximity?.latitude]);
   const refresh = () => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); setRevision(value => value + 1); };
   const pagination = (group: "rockdev" | "geographic") => {

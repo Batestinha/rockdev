@@ -4,6 +4,7 @@ import {CharacteristicReadValueSchema} from "./characteristics.js";
 import {IsoDateTimeSchema,UuidSchema} from "./common.js";
 import {RockdevBrowseArchiveFilterSchema,RockdevBrowseSortSchema} from "./rockdev-topo.js";
 import {RockdevPlaceViewportQuerySchema} from "./rockdev-places.js";
+import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 
 export const ROCKDEV_BROWSE_PAGE_V2_CONTRACT="topomare.rockdev.browse-page.v2" as const;
 export const RockdevBrowseQueryV2Schema=z.object({
@@ -11,6 +12,7 @@ export const RockdevBrowseQueryV2Schema=z.object({
   q:z.string().trim().max(240).default(""),
   kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","LOW_CLIFF","CLIFF_TO_APRON","PHOTO","PROBLEM","CANDIDATE"]).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
+  includeBusted:RockdevIncludeBustedQuerySchema,
   archive:RockdevBrowseArchiveFilterSchema.default("ACTIVE"),
   sort:RockdevBrowseSortSchema.default("PATH_ASC"),
   characteristicFilters:CharacteristicFilterQueryParameterV2Schema,

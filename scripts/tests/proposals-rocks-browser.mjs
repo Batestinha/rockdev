@@ -10,7 +10,7 @@ import {build} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import sharp from 'sharp';
 import {photoBrowserFixture} from '../../apps/rockdev-web/test/offline-photo-browser-fixture.ts';
-import {bootstrap,catalog,places,zeroStatus,coverage,coverageStatus,reviewedPlace} from './workspace-discovery-fixtures.mjs';
+import {bootstrap,catalog,places,zeroStatus,learningEvidence,coverage,coverageStatus,reviewedPlace} from './workspace-discovery-fixtures.mjs';
 import {emptyScanCoverage,rasterMapLayers} from './map-layer-fixture.ts';
 import {photoTopoFixture} from './photo-topo-browser-fixture.mjs';
 import {RockTypeService} from '../../services/api/src/rockdev/rock-type-service.ts';
@@ -131,6 +131,7 @@ try{
           if(p==='/api/v4/rockdev/coverage')return fulfill(route,coverage);
           if(p==='/api/v4/rockdev/coverage/status')return fulfill(route,coverageStatus);
           if(p==='/api/v5/rockdev/detector/status')return fulfill(route,zeroStatus);
+          if(p==='/api/v1/rockdev/detector/learning-evidence')return fulfill(route,learningEvidence);
           if(p==='/api/v7/rockdev/detector/coverage')return fulfill(route,emptyScanCoverage);
           if(p==='/api/v6/rockdev/detector/candidates/map')return fulfill(route,{schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:[],nextCursor:null});
           if(p.startsWith('/api/v5/rockdev/places/')){

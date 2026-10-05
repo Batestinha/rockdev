@@ -54,7 +54,7 @@ function RockdevHome({
   } catch (error) {
     catalogReviewConfigurationError = error instanceof Error
       ? error.message
-      : t("Invalid Catalog review URL template.");
+      : t("Invalid RockDB review URL template.");
   }
   return (
     <RockdevOfflineProvider session={session}
@@ -66,6 +66,7 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut
         signOutLabel={t("Sign out")}
+        accountMenuLabel={t("Account and settings")}
         actions={<>
           <LanguageSelector/>
           <NotificationCenter canAdmin={canAdmin}/>

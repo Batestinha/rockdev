@@ -3,7 +3,7 @@ import {
   DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema, DiscoveryLearningSceneSchema, DiscoveryTrainingSnapshotSchema,
   type DiscoveryLearningScene,
 } from "@topomare/rockdev-contracts";
-import { discoveryBoxIou, evaluateDiscoveryReceipt, learningSceneCounts } from "../src/rockdev/discovery-evaluation.js";
+import {discoveryBoxIou,evaluateDiscoveryReceipt,learningEvidenceCounts,learningSceneCounts} from "../src/rockdev/discovery-evaluation.js";
 import { discoveryDigest, discoveryUuid } from "../src/rockdev/discovery-support.js";
 
 const sha=discoveryDigest("isolated evaluation artifact");
@@ -85,6 +85,18 @@ describe("discovery independent evaluation and promotion",()=>{
     const clones=Array.from({length:5},(_,index)=>annotated({...train,sceneId:`training-overlap:${index}`,areaId:`renamed-area:${index}`}));
     expect(learningSceneCounts([...clones,scene(1,{partition:"TEST"}),scene(2,{partition:"VALIDATION"})]))
       .toEqual({positives:19,negatives:1,trainingAreas:1});
+  });
+
+  it("reports deduplicated evidence for every partition without advancing TRAIN from held-out labels",()=>{
+    const train=scene(0,{partition:"TRAIN"});train.annotations[0]!.presence=false;
+    const duplicated=annotated({...train,sceneId:"overlapping-train-window"});
+    const validation=scene(1,{partition:"VALIDATION",kind:"LOW_CLIFF",count:2});
+    const test=scene(2,{partition:"TEST",count:0});
+    const counts=learningEvidenceCounts([annotated(train),duplicated,validation,test]);
+    expect(counts.BOULDER.TRAIN).toEqual({positiveObjects:19,negativeObjects:1,geographicAreas:1});
+    expect(counts.BOULDER.TEST).toEqual({positiveObjects:0,negativeObjects:1,geographicAreas:1});
+    expect(counts.LOW_CLIFF.VALIDATION).toEqual({positiveObjects:2,negativeObjects:0,geographicAreas:1});
+    expect(learningSceneCounts([validation,test])).toEqual({positives:0,negatives:0,trainingAreas:0});
   });
 
   it("rejects snapshots which move one physical object or spatial group across partitions",()=>{

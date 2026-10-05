@@ -77,7 +77,7 @@ describe("Rockdev API startup configuration", () => {
       `${"e".repeat(32)}\nforbidden-second-line`,
       { mode: 0o600 },
     );
-    await expect(loadConfig(fixture.environment)).rejects.toThrow(/Catalog evidence/u);
+    await expect(loadConfig(fixture.environment)).rejects.toThrow(/RockDB evidence/u);
   });
 
   it("derives OAuth from the issuer and rejects the retired endpoint setting", async () => {

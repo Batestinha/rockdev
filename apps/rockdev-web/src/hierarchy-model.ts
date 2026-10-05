@@ -1,4 +1,4 @@
-import { rockdevPlacePageScope, RockdevPlacePageResponseSchema, normalizeSearchText, geographicTextScore,
+import { rockdevPlacePageScope, RockdevPlacePageResponseSchema, normalizeSearchText, geographicTextScore,shouldIncludeBusted,
   type RockdevPlaceV4, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
 export const placeSearchText=normalizeSearchText;
 
@@ -23,7 +23,16 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
     for(let depth=0;item&&depth<=32;depth+=1){if(item.placeId===scope.ancestorPlaceId)return true;item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return false;
   };
-  const matched=eligible.filter(place=>mode==="CHILDREN"?place.parentPlaceId===scope.parentPlaceId:
+  const visible=eligible.filter(place=>{
+    if(shouldIncludeBusted(scope.includeBusted,scope.lifecycle))return true;
+    let item:RockdevPlaceV4|undefined=place;
+    for(let depth=0;item&&depth<=32;depth++){
+      if(item.lifecycle==="BUSTED")return false;
+      item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;
+    }
+    return true;
+  });
+  const matched=visible.filter(place=>mode==="CHILDREN"?place.parentPlaceId===scope.parentPlaceId:
     inScope(place)&&geographicTextScore(scope.q,place.name)>0&&(!scope.kind||place.kind===scope.kind)&&(!scope.lifecycle||place.lifecycle===scope.lifecycle))
     .sort((a,b)=>(mode==="SEARCH"?geographicTextScore(scope.q,b.name)-geographicTextScore(scope.q,a.name):0)||a.name.localeCompare(b.name)||a.placeId.localeCompare(b.placeId));
   const start=scope.cursor?matched.findIndex(place=>place.placeId===scope.cursor)+1:0;
@@ -35,7 +44,7 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
       breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
       ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
-      hasChildren:place.kind!=="BOULDER"&&eligible.some(child=>child.parentPlaceId===place.placeId)};
+      hasChildren:place.kind!=="BOULDER"&&visible.some(child=>child.parentPlaceId===place.placeId)};
   });
   return RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
     nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null});

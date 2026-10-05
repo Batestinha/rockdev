@@ -146,3 +146,29 @@ export function learningSceneCounts(scenes:DiscoveryLearningScene[]) {
   }
   return {positives:positives.size,negatives:negatives.size,trainingAreas:areas.size};
 }
+
+export type DiscoveryLearningEvidenceCounts=Record<"BOULDER"|"LOW_CLIFF",Record<"TRAIN"|"VALIDATION"|"TEST",{
+  positiveObjects:number;negativeObjects:number;geographicAreas:number;
+}>>;
+
+/** Count the independently partitioned, usable model evidence. Object labels
+ * are deduplicated inside each class/partition; fully reviewed source windows
+ * also contribute one background negative for a class with no positive label.
+ */
+export function learningEvidenceCounts(scenes:DiscoveryLearningScene[]):DiscoveryLearningEvidenceCounts {
+  const result={} as DiscoveryLearningEvidenceCounts;
+  for(const kind of ["BOULDER","LOW_CLIFF"] as const) {
+    result[kind]={} as DiscoveryLearningEvidenceCounts[typeof kind];
+    for(const partition of ["TRAIN","VALIDATION","TEST"] as const) {
+      const positives=new Set<string>(),negatives=new Set<string>(),areas=new Set<string>();
+      for(const scene of scenes.filter(item=>item.partition===partition)) {
+        const annotations=scene.annotations.filter(annotation=>annotation.kind===kind);
+        for(const annotation of annotations)(annotation.presence?positives:negatives).add(annotation.objectId);
+        if(scene.fullyReviewed&&!annotations.some(annotation=>annotation.presence))negatives.add(`scene:${scene.sceneId}`);
+        if(annotations.length||scene.fullyReviewed)areas.add(scene.spatialGroup);
+      }
+      result[kind][partition]={positiveObjects:positives.size,negativeObjects:negatives.size,geographicAreas:areas.size};
+    }
+  }
+  return result;
+}

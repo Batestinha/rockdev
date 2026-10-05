@@ -86,6 +86,7 @@ for(const engine of engines){
       const add=page.getByRole("button",{name:"Add line layer",exact:true});await add.focus();await page.keyboard.press("Enter");
       await page.getByLabel("Problem name",{exact:true}).fill("Fixture arete");
       await page.getByLabel("Grade (Font)",{exact:true}).fill("6A");
+      await page.getByLabel("Grade (Font)",{exact:true}).press("Enter");
       await page.getByLabel("Start, top, and other constraints",{exact:true}).fill("Sit start; top out above the arete.");
       await page.getByLabel("Landing quality",{exact:true}).click();
       await page.getByText("★★ · Adequate · 2 of 3 stars",{exact:true}).click();

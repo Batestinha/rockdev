@@ -40,7 +40,9 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
       const service=new RockdevSharedApproachService(pool,new ApproachNetworkService(pool,'/tmp/unused-synthetic-network'));
       const common=()=>({mutationId:randomUUID(),observedAt:new Date().toISOString()}),parkingId=randomUUID(),entryA=randomUUID(),entryB=randomUUID();
       const start:[number,number]=[-8.505,40],fork:[number,number]=[-8.502,40],a:[number,number]=[-8.5,40.001],b:[number,number]=[-8.5,39.999];
-      await service.createParking(actor,{...common(),parkingId,name:'Parking',location:{type:'Point',coordinates:start},placeIds:[area],provenance:{source:'MANUAL'}});
+      await expect(service.createParking(actor,{...common(),parkingId:randomUUID(),name:'Invalid Area parking',location:{type:'Point',coordinates:start},placeIds:[area],provenance:{source:'MANUAL'}}))
+        .rejects.toThrow('active Sectors');
+      await service.createParking(actor,{...common(),parkingId,name:'Parking',location:{type:'Point',coordinates:start},placeIds:[sectorA,sectorB],provenance:{source:'MANUAL'}});
       for(const [entryPointId,sectorId,coordinate] of [[entryA,sectorA,a],[entryB,sectorB,b]] as const)
         await service.createEntry(actor,{...common(),entryPointId,sectorId,name:'Entry',location:{type:'Point',coordinates:coordinate},provenance:{source:'MANUAL'}});
       const approachId=randomUUID(),trunk=randomUUID(),branchA=randomUUID(),branchB=randomUUID(),pathA=randomUUID(),pathB=randomUUID();
@@ -138,7 +140,7 @@ describe.skipIf(!file)('shared approaches against isolated PostGIS',()=>{
       const steep=await browse.page({mode:'FLAT',characteristicFilters:[{key:'APPROACH_STEEPNESS',facetId:'stars',value:[3]}]});
       expect(steep.nodes.map(n=>n.placeId)).toEqual([sectorB]);
       const beforeMove=await read();
-      const move={...common(),expectedRevision:1,name:'Parking',location:{type:'Point' as const,coordinates:[-8.5051,40] as [number,number]},placeIds:[area],provenance:{source:'MANUAL' as const},ownerContext:beforeMove.ownerContext};
+      const move={...common(),expectedRevision:1,name:'Parking',location:{type:'Point' as const,coordinates:[-8.5051,40] as [number,number]},placeIds:[sectorA,sectorB],provenance:{source:'MANUAL' as const},ownerContext:beforeMove.ownerContext};
       await expect(service.updateParking(actor,parkingId,{...move,ownerContext:[move.ownerContext.find(o=>o.pathId===pathA)!]})).rejects.toThrow('each affected Sector');
       await service.updateParking(actor,parkingId,move);
       const moved=await read();for(const p of moved.approaches[0]!.paths)expect(p.coordinates[0]).toEqual(move.location.coordinates);

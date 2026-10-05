@@ -1,5 +1,5 @@
 import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
-import { DiscoveryCandidateSchema, RockdevPlaceV5Schema, DiscoveryMapPageSchema, DiscoveryStatusSchema, RockdevBootstrapV5Schema,
+import {DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,RockdevPlaceV5Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,RockdevBootstrapV5Schema,
   RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
   RockdevCoverageResponseV4Schema, RockdevCoverageStatusV4Schema } from "@topomare/rockdev-contracts";
 
@@ -23,6 +23,15 @@ export const zeroStatus = DiscoveryStatusSchema.parse({ schemaVersion: 5,
       kind, positives: 0, negatives: 0, trainingAreas: 0, ready: false,
     })),
   })), geology: { sources: 0, units: 0, policy: "UNSUITABLE_ONLY_VETO" },
+});
+export const learningEvidence=DiscoveryLearningEvidenceV1Schema.parse({schemaVersion:1,
+  contract:'topomare.rockdev.discovery-learning-evidence.v1',generatedAt:'2026-09-18T12:00:00.000Z',modality:'LIDAR',
+  requirements:{positiveObjects:50,negativeObjects:50,trainingAreas:3},
+  classes:['BOULDER','LOW_CLIFF'].map((kind,index)=>({kind,ready:false,partitions:{
+    TRAIN:{positiveObjects:0,negativeObjects:0,geographicAreas:0},
+    VALIDATION:{positiveObjects:index===0?2:0,negativeObjects:0,geographicAreas:index===0?1:0},
+    TEST:{positiveObjects:0,negativeObjects:0,geographicAreas:0}}})),
+  delivery:{APPLIED:2,WAITING_SOURCE:1,NEAR_CANDIDATE:0,HELD_OUT:2,UNUSABLE:1},
 });
 export const bootstrap = RockdevBootstrapV5Schema.parse({ schemaVersion: 5,
   contract: "topomare.rockdev.bootstrap.v5", epochs: { hierarchy: 2, activeClients: 2 },

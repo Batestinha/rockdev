@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { google3DConfiguration, googleGroundCoordinate, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection, type MapCamera } from "../src/map-view-policy.js";
+import {clipRockdevNationalViewport,google3DConfiguration,googleGroundCoordinate,googleRange,googleViewport,googleZoom,preserveCameraHandoffSelection,type MapCamera} from "../src/map-view-policy.js";
 
 describe("Google camera handoff", () => {
   it('reveals inventory selections despite a saved URL camera, then preserves later 2D/3D camera changes',()=>{
@@ -41,6 +41,10 @@ describe("Google camera handoff", () => {
     const viewport = googleViewport(camera, googleRange(camera, 700), 65, 1200, 700);
     expect(viewport.east - viewport.west).toBeGreaterThan(10);
     expect(Object.values(viewport).every(Number.isFinite)).toBe(true);
+  });
+  it("clips broad place queries to the supported national extent",()=>{
+    expect(clipRockdevNationalViewport({west:-180,south:-85,east:180,north:85,zoom:2})).toEqual({west:-32.5,south:28.5,east:-5.2,north:43,zoom:2});
+    expect(clipRockdevNationalViewport({west:10,south:40,east:20,north:50,zoom:6})).toBeUndefined();
   });
   it("requires a key and an explicit usage-control mode", () => {
     expect(google3DConfiguration({}).apiKey).toBeUndefined();

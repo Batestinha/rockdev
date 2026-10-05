@@ -1,4 +1,5 @@
 import {useLanguage} from './language.js';
+import {FontGradeSelect} from "./FontGradeSelect.js";
 import {useLayoutEffect,useRef,useState,type PointerEvent,type ReactNode} from "react";
 import {Alert,Button,Form,Input,Select,Space,Tag,Typography} from "antd";
 import {CharacteristicMutationValueSchema,ROCKDEV_MARKUP_COLOURS,ROCKDEV_OFFLINE_MARKUP_CONTRACT,ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,
@@ -149,7 +150,7 @@ export function OfflinePhotoMarkup({image,reference,url,carriedProblem,carriedNu
       {carriedProblem?<Typography.Text>{t("Carried details: {value1} · {value2} · {value3}", {value1: carriedProblem.name??carriedProblem.stableCode, value2: carriedProblem.gradeValue??"No grade", value3: carriedProblem.description})}</Typography.Text>:<Form form={form} layout="vertical"
         name={`offline-markup-${reference.referenceKind==="PHOTO"?reference.photoId:reference.localPhotoId}`}>
         <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
-        <Form.Item name="grade" label={t("Font grade")}><Input maxLength={50}/></Form.Item>
+        <Form.Item name="grade" label={t("Font grade")}><FontGradeSelect/></Form.Item>
         <Form.Item name="description" label={t("Problem description")} rules={[{required:true,whitespace:true,message:t("Describe the start and finish")}]}>
           <Input.TextArea maxLength={10000} rows={3}/></Form.Item>
       </Form>}

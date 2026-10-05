@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { DiscoveryCandidateSchema,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema } from "@topomare/rockdev-contracts";
-import { candidatePage as initialCandidatePage, zeroStatus, bootstrap, catalog, places, coverage, coverageStatus as initialCoverageStatus } from "../../../scripts/tests/workspace-discovery-fixtures.mjs";
+import {candidatePage as initialCandidatePage,zeroStatus,learningEvidence,bootstrap,catalog,places,coverage,coverageStatus as initialCoverageStatus} from "../../../scripts/tests/workspace-discovery-fixtures.mjs";
 import { emptyMapLayers, emptyScanCoverage } from "../../../scripts/tests/map-layer-fixture.ts";
 let candidatePage = structuredClone(initialCandidatePage);
 const coverageStatus = { ...initialCoverageStatus,
@@ -167,6 +167,7 @@ async function intercept({ requestId, request }) {
       nodes:[],nextCursor:null,filterCatalogVersion:1});
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
+    if(path==="/api/v1/rockdev/detector/learning-evidence")return await fulfill(requestId,learningEvidence);
     if (path === "/api/v6/rockdev/detector/candidates/map") {
       assert(Number(url.searchParams.get("east")) - Number(url.searchParams.get("west")) < 5);
       return await fulfill(requestId, { ...candidatePage, candidates: candidatePage.candidates.filter(c => !url.searchParams.get("kind") || c.candidateKind === url.searchParams.get("kind")) });
@@ -252,10 +253,11 @@ try {
     else if (message.method === "Runtime.exceptionThrown") errors.push(JSON.stringify(message.params.exceptionDetails));
   };
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
+  await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await cdp("Page.navigate", { url: `${base}/${entry}` });
-  await settle(false, 0);
+  await settle(true, 3);
   const routeFreeView=async()=>evaluate(`(() => {const map=window.workspaceDiscoveryFixture?.map;
     const body=document.body.innerText;
     return {routeSource:!!map?.getSource('rockdev-navigation'),trailSource:!!map&&Object.keys(map.getStyle()?.sources??{}).some(id=>id.includes('portugal-trails')),
@@ -276,11 +278,9 @@ try {
     assert.equal((await facts()).mapErrors.length,0,JSON.stringify((await facts()).mapErrors));
     succeeded=true;
   }else{
-  assert.equal(candidateRequests(), 0, "An unopened discovery layer must not load candidates");
+  assert(candidateRequests()>0,"Candidates must load by default on each page load");
   await click('.rockdev-map-legend > summary');
   await eventually(() => evaluate("document.querySelector('.rockdev-map-legend')?.open"));
-  await click(switchSelector);
-  await settle(true, 3);
   await click('.rockdev-map-legend > summary');
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
@@ -307,7 +307,7 @@ try {
   await disconnect(); await reconnect(); await settle(false, 0); await delay(600);
   assert.equal(candidateRequests(), offBeforeReconnect, "Reconnect must preserve off and avoid candidate requests");
   await record("reconnect-preserves-user-off", true);
-  await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
+  await cdp("Page.reload",{ignoreCache:true});await settle(true,3);await record("page-reload-restores-default-on");
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
     if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
@@ -323,10 +323,7 @@ try {
     else await click('[aria-label="Refresh locations"]');
     await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
     if(resource==='catalog'){
-      await settle(false,0);
-      if(!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
-        await click('.rockdev-map-legend > summary');
-      await click(switchSelector);
+      await settle(true,3);
     }
     await settle(true, 3);
     assert(await evaluate("![...document.querySelectorAll('.ant-alert-message')].some(a=>['Workspace unavailable','Rockdev request failed'].includes(a.textContent))"), "A recovered bootstrap must not leave a stale error alert");
@@ -388,6 +385,8 @@ try {
   await eventually(() => evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
   if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
     await click('.rockdev-map-legend > summary');
+  if (!(await evaluate("document.querySelector('.legend-feature-filters')?.open")))
+    await click('.legend-feature-filters > summary');
   await click('[aria-label="Show Short cliff objects"]');
   await click('[aria-label="Show Rockfall area objects"]');
   await settle(true, 1);
@@ -405,6 +404,8 @@ try {
   await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
   if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
     await click('.rockdev-map-legend > summary');
+  if (!(await evaluate("document.querySelector('.legend-feature-filters')?.open")))
+    await click('.legend-feature-filters > summary');
   await click('[aria-label="Show Short cliff objects"]');
   await click('[aria-label="Show Rockfall area objects"]');
   await eventually(() => evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===3)"));

@@ -144,19 +144,19 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
       });
       if(response.status===409){
         await response.body?.cancel().catch(()=>undefined);
-        throw new RockdevCatalogProposalConflictError('Catalog has not supplied a verified accepted publication receipt. Finish Catalog review, then refresh accepted identities.');
+        throw new RockdevCatalogProposalConflictError('RockDB has not supplied a verified accepted publication receipt. Finish RockDB review, then refresh accepted identities.');
       }
       if(!response.ok){
         await response.body?.cancel().catch(()=>undefined);
-        throw new RockdevCatalogProposalUnavailableError(`Catalog publication receipt returned ${response.status}`);
+        throw new RockdevCatalogProposalUnavailableError(`RockDB publication receipt returned ${response.status}`);
       }
       const receipt=CatalogPublicationReceiptV1Schema.parse(await boundedJsonResponse(response,524288));
       if(receipt.result.proposalId!==proposalId||digest(receipt.result)!==receipt.resultSha256)
-        throw new RockdevCatalogProposalConflictError('Catalog publication receipt failed its proposal and digest checks');
+        throw new RockdevCatalogProposalConflictError('RockDB publication receipt failed its proposal and digest checks');
       return receipt;
     }catch(error){
       if(error instanceof RockdevCatalogProposalConflictError||error instanceof RockdevCatalogProposalUnavailableError)throw error;
-      throw new RockdevCatalogProposalUnavailableError('Catalog publication receipt is unavailable or invalid');
+      throw new RockdevCatalogProposalUnavailableError('RockDB publication receipt is unavailable or invalid');
     }
   }
 
@@ -198,10 +198,10 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
       ...(row.canonical_payload as object),snapshotSha256:row.payload_sha256,
     });
     if (!payload.media) {
-      throw new RockdevCatalogProposalConflictError("a new Catalog submission requires a current media-bound snapshot");
+      throw new RockdevCatalogProposalConflictError("a new RockDB submission requires a current media-bound snapshot");
     }
     if (![4,5].includes(payload.envelope.schemaVersion)) {
-      throw new RockdevCatalogProposalConflictError("Historical Catalog proposals are read-only; seal a current snapshot before submitting");
+      throw new RockdevCatalogProposalConflictError("Historical RockDB proposals are read-only; seal a current snapshot before submitting");
     }
     const envelope = payload.schemaVersion===5?CatalogProposalEnvelopeV5Schema.parse(payload.envelope):CatalogProposalEnvelopeV4Schema.parse(payload.envelope);
     if (envelope.sourceSystem !== "ROCKDEV" ||
@@ -219,7 +219,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
   ): Promise<StoredProposal> {
     const headers = requestHeaders(credential);
     const envelopeBytes=JSON.stringify(envelope);
-    if(Buffer.byteLength(envelopeBytes)>2_000_000)throw new RockdevCatalogProposalConflictError('Choose a smaller hierarchy or approach geometry; this proposal exceeds the Catalog HTTP limit.');
+    if(Buffer.byteLength(envelopeBytes)>2_000_000)throw new RockdevCatalogProposalConflictError('Choose a smaller hierarchy or approach geometry; this proposal exceeds the RockDB HTTP limit.');
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
@@ -235,7 +235,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
         else requireCatalogCapabilitiesV4(envelope,capabilities); }
       catch (error) {
         throw new RockdevCatalogProposalUnavailableError(error instanceof z.ZodError
-          ? `RockDB does not advertise the exact Catalog v${envelope.schemaVersion} and characteristic-registry contract`
+          ? `RockDB does not advertise the exact publication v${envelope.schemaVersion} and characteristic-registry contract`
           : error instanceof Error ? error.message : "RockDB capability contract is invalid");
       }
       response = await this.fetchImplementation(`${this.#origin}/v${envelope.schemaVersion}/catalog/proposals`, {

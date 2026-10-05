@@ -97,7 +97,7 @@ const ManagedPayloadSchema = z.union([LifecyclePayloadSchema, RevisionPayloadSch
 
 function safeVersion(value: string): number {
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 1) throw new Error("managed Catalog version exceeds the JavaScript bound");
+  if (!Number.isSafeInteger(parsed) || parsed < 1) throw new Error("managed RockDB version exceeds the JavaScript bound");
   return parsed;
 }
 
@@ -116,7 +116,7 @@ export class RockdevManagedCatalogService {
       `, [input.drawingDocumentId])).rows;
       const requested = new Map(input.problems.map((problem) => [problem.rockdevProblemId, problem]));
       if (lines.length !== input.problems.length || lines.some((line) => requested.get(line.id)?.stableCode !== line.stable_code)) {
-        throw new Error("managed Catalog admission does not match the complete Rockdev topo problem set");
+        throw new Error("managed RockDB admission does not match the complete Rockdev topo problem set");
       }
       const response = await this.boundary.createLink(input, credential);
       if (response.topo.entityId !== input.topoEntityId || response.topo.version !== input.topoVersion ||
@@ -138,12 +138,12 @@ export class RockdevManagedCatalogService {
           catalog_topo_entity_id,catalog_topo_version::text,visibility
         FROM rockdev.managed_catalog_links WHERE drawing_document_id=$1 FOR UPDATE
       `, [input.drawingDocumentId])).rows[0];
-      if (!localLink) throw new Error("managed Catalog link insert returned no identity");
+      if (!localLink) throw new Error("managed RockDB link insert returned no identity");
       if (localLink.catalog_link_id !== response.linkId || localLink.accepted_proposal_id !== input.proposalId ||
           localLink.state !== response.state || localLink.boulder_catalog_entity_id !== input.boulderEntityId ||
           localLink.catalog_topo_entity_id !== response.topo.entityId ||
           safeVersion(localLink.catalog_topo_version) !== response.topo.version || localLink.visibility !== input.visibility) {
-        throw new Error("managed Catalog admission conflicts with the existing local link");
+        throw new Error("managed RockDB admission conflicts with the existing local link");
       }
       const responseByLine = new Map(response.mappings.map((mapping) => [mapping.rockdevProblemId, mapping]));
       for (const line of lines) {
@@ -164,7 +164,7 @@ export class RockdevManagedCatalogService {
         `, [localLink.id, line.id])).rows[0];
         if (!stored || stored.stable_code !== line.stable_code || stored.catalog_problem_entity_id !== mapping.entityId ||
             safeVersion(stored.catalog_version) !== mapping.version || stored.catalog_state !== mapping.state) {
-          throw new Error("managed Catalog admission conflicts with an existing local problem mapping");
+          throw new Error("managed RockDB admission conflicts with an existing local problem mapping");
         }
       }
       await client.query(`INSERT INTO rockdev.managed_catalog_events(managed_link_id,event_type,idempotency_key,detail)
@@ -201,7 +201,7 @@ export class RockdevManagedCatalogService {
       const payload = ManagedPayloadSchema.parse(outbox.payload);
       const link = (await client.query<LocalLink>("SELECT * FROM rockdev.managed_catalog_links WHERE id=$1 FOR UPDATE", [outbox.aggregate_id])).rows[0];
       if (!link || payload.managedLinkId !== outbox.aggregate_id || payload.drawingDocumentId !== link.drawing_document_id) {
-        throw new Error("managed Catalog outbox identity mismatch");
+        throw new Error("managed RockDB outbox identity mismatch");
       }
       if (link.state !== "ACTIVE") {
         await client.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp(),attempts=attempts+1,last_error=$2 WHERE id=$1::bigint",
@@ -220,7 +220,7 @@ export class RockdevManagedCatalogService {
         if (frozen.managed_link_id !== link.id || frozen.idempotency_key !== payload.idempotencyKey ||
             frozen.request_sha256 !== requestSha256 || request.linkId !== link.catalog_link_id ||
             request.idempotencyKey !== payload.idempotencyKey) {
-          throw new Error("frozen managed Catalog request identity is invalid");
+          throw new Error("frozen managed RockDB request identity is invalid");
         }
       } else {
         request = await this.buildRevision(client, link, payload);
@@ -242,7 +242,7 @@ export class RockdevManagedCatalogService {
           await client.query("UPDATE rockdev.managed_catalog_links SET state='PAUSED_CONFLICT',conflict_detail=$2::jsonb WHERE id=$1",
             [link.id, JSON.stringify(error.response?.conflict ?? { reason: "catalog_version_conflict" })]);
           await this.event(client, link.id, "CONFLICT", payload.idempotencyKey, error.response?.conflict ?? {});
-          await client.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp(),attempts=attempts+1,last_error='catalog version conflict' WHERE id=$1::bigint", [outbox.id]);
+          await client.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp(),attempts=attempts+1,last_error='RockDB version conflict' WHERE id=$1::bigint", [outbox.id]);
           await client.query("COMMIT");
           return { status: "PAUSED", outboxId: outbox.id };
         }
@@ -260,11 +260,11 @@ export class RockdevManagedCatalogService {
       await client.query("BEGIN");
       const pending = (await client.query<{ delivered_at: Date | null }>(
         "SELECT delivered_at FROM rockdev.outbox WHERE id=$1::bigint FOR UPDATE", [outbox.id])).rows[0];
-      if (!pending) throw new Error("managed Catalog outbox row disappeared");
+      if (!pending) throw new Error("managed RockDB outbox row disappeared");
       if (pending.delivered_at) { await client.query("COMMIT"); return { status: "PUBLISHED", outboxId: outbox.id }; }
       const currentLink = (await client.query<LocalLink>(
         "SELECT * FROM rockdev.managed_catalog_links WHERE id=$1 FOR UPDATE", [link.id])).rows[0];
-      if (!currentLink || currentLink.state !== "ACTIVE") throw new Error("managed Catalog link changed while publishing");
+      if (!currentLink || currentLink.state !== "ACTIVE") throw new Error("managed RockDB link changed while publishing");
       await this.applyResponse(client, currentLink, request, response);
       await this.event(client, currentLink.id, "REVISION_APPLIED", payload.idempotencyKey, { sourceRevision: request.sourceRevision });
       await client.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp(),attempts=attempts+1,last_error=NULL WHERE id=$1::bigint", [outbox.id]);
@@ -430,7 +430,7 @@ export function startManagedCatalogWorker(
   onError: (error: unknown) => void,
   intervalMs = 1_000,
 ): () => Promise<void> {
-  if (!Number.isInteger(intervalMs) || intervalMs < 250 || intervalMs > 60_000) throw new Error("managed Catalog worker interval is invalid");
+  if (!Number.isInteger(intervalMs) || intervalMs < 250 || intervalMs > 60_000) throw new Error("managed RockDB worker interval is invalid");
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<void> | undefined;

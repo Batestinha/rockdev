@@ -108,7 +108,7 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
   ) => blockers.push({ code, detail, ...(entityId ? { entityId } : {}) });
 
   for (const line of aggregate.lines.filter(item => item.state === "ACTIVE")) {
-    if(line.binding_conflict)add('CATALOG_IDENTITY_CONFLICT','Resolve this problem’s accepted Catalog identity before publishing',line.id);
+    if(line.binding_conflict)add('CATALOG_IDENTITY_CONFLICT','Resolve this problem’s accepted RockDB identity before publishing',line.id);
     if ((line.grade_system === null) !== (line.grade_value === null)) {
       add("TOPO_METADATA_INCOMPLETE", "A climbing line must specify both the grade system and grade value, or neither", line.id);
     }
@@ -423,7 +423,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
           ORDER BY topo_line_id,key LIMIT 1001
         `,[lineIds]);
   if ([photos.rows,drawings.rows,lines.rows,exports.rows,mappings.rows,characteristics.rows].some((rows) => rows.length > 1000)) {
-    throw new RockdevPromotionError("snapshot_not_ready","selected media exceeds the bounded Catalog proposal");
+    throw new RockdevPromotionError("snapshot_not_ready","selected media exceeds the bounded RockDB proposal");
   }
   return { photos: photos.rows, drawings: drawings.rows, lines: lines.rows, exports: exports.rows,
     mappings: mappings.rows, characteristics:characteristics.rows };

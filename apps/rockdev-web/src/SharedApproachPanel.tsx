@@ -132,14 +132,13 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
     {drafts?.issues.length?<Alert type="warning" message={t("Some saved approach drafts need comparison")} description={drafts.issues.map(i=>i.message).join(' ')}/>:null}
     <Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t("Refresh access")}</Button>
-      {editable&&(place.kind==='AREA'||place.kind==='SECTOR')?<Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({kind:'PARKING',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add parking")}</Button>:null}
+      {editable&&place.kind==='SECTOR'?<Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({kind:'PARKING',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add parking")}</Button>:null}
       {editable&&place.kind==='SECTOR'?<>
         <Button icon={<MapPin size={15}/>} onClick={()=>{setPoint({kind:'ENTRY_POINT',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add named entry")}</Button>
         <Button type="primary" disabled={!parkings.length||!entries.length} onClick={()=>{setEditing(undefined);setNewPath(n=>n??{approachId:crypto.randomUUID(),pathId:crypto.randomUUID(),segmentId:crypto.randomUUID(),name:''});setOpenDrawing(true);}}>{t("Draw approach")}</Button>
         <Button disabled={!approaches.length} onClick={()=>{setTiers(Object.fromEntries(approaches.map(a=>[a.approachId,a.owners.find(o=>o.sectorId===place.placeId)!.preferenceTier])));setRankOpen(true);}}>{t("Order preferences")}</Button>
       </>:null}
     </Space>
-    {place.kind!=='SECTOR'?<Typography.Paragraph type="secondary">{t("Approaches belong directly to Sectors. Parking records remain available here.")}</Typography.Paragraph>:null}
     {!online&&!saved?<Alert type="info" message={t("Unlock a saved workspace with these Sector approaches before editing offline.")}/>:null}
     {parkings.map(p=>{const links=parkingDrivingLinks(p.location.coordinates);return <Card size="small" key={p.parkingId} title={p.name}
       extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({kind:'PARKING',id:p.parkingId,name:p.name,notes:p.notes??'',coordinate:p.location.coordinates,revision:p.aggregateRevision});setOpenPoint(true);}}>{t("Edit")}</Button>

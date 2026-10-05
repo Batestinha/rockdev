@@ -42,6 +42,7 @@
     "test:production-deployment-validator": "node --test ops/production/validate-deployment.test.mjs",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:verify": "tsx scripts/verify-migrations.ts",
+    "quarantine:e2e": "tsx scripts/quarantine-e2e-places.ts",
     "cutover:collaboration": "tsx scripts/collaboration-cutover.ts",
     "activate:hierarchy-epoch": "tsx scripts/activate-hierarchy-epoch.ts",
     "retire:active-clients": "tsx scripts/retire-active-clients.ts",

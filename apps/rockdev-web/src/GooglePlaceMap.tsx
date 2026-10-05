@@ -369,11 +369,11 @@ export function GooglePlaceMap(props: Props) {
     const targetZoom=Math.max(camera.current.zoom,node.nextExpansionZoom);
     const mobile=window.matchMedia('(max-width: 800px)').matches;
     const latitudeSpan=360*height/(512*2**targetZoom)*Math.cos(node.point[1]*Math.PI/180);
-    const panelShift=mobile?latitudeSpan*Math.min(.2,180/height):0;
+    const panelShift=mobile?latitudeSpan*Math.min(.25,(props.mapBottomInset??0)/(2*height)):0;
     const width=container.current?.clientWidth||1000;
     const longitudeShift=mobile?0:360/(512*2**targetZoom)*Math.min(200,width*.2);
     moveCamera({...camera.current,center:[node.point[0]+longitudeShift,node.point[1]-panelShift],zoom:targetZoom});
-  },[props.active,props.exploreNode?.revision,revision]);
+  },[props.active,props.exploreNode?.revision,props.mapBottomInset,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;

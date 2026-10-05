@@ -3,6 +3,17 @@ export interface MapCamera { center: [number, number]; zoom: number; bearing: nu
 export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
 export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
+export const ROCKDEV_NATIONAL_BOUNDS = {west:-32.5,south:28.5,east:-5.2,north:43} as const;
+export function clipRockdevNationalViewport(viewport:MapViewport):MapViewport|undefined {
+  const clipped={
+    west:Math.max(viewport.west,ROCKDEV_NATIONAL_BOUNDS.west),
+    south:Math.max(viewport.south,ROCKDEV_NATIONAL_BOUNDS.south),
+    east:Math.min(viewport.east,ROCKDEV_NATIONAL_BOUNDS.east),
+    north:Math.min(viewport.north,ROCKDEV_NATIONAL_BOUNDS.north),
+    zoom:viewport.zoom,
+  };
+  return clipped.east>clipped.west&&clipped.north>clipped.south?clipped:undefined;
+}
 export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-7.87, 39.60], zoom: 6, bearing: 0 };
 // A deliberate reveal from the written inventory takes precedence over a saved URL camera.
 // Switching 2D/3D later preserves the camera rather than re-centering a stale selection.
@@ -26,8 +37,8 @@ export function googleZoom(latitude: number, range: number, height: number, fov 
 
 // Map3DElement.bounds restricts its camera; it is NOT the visible viewport.
 // Intersect the four frustum corner rays with the ground plane. Inflate for
-// relief, round to a stable bbox, and let the existing 10-degree query guard
-// reject broad views. maxTilt=65 and fixed fov=35 keep all rays below horizon.
+// relief and round to a stable bbox. Product queries clip broad cameras to the
+// supported national extent. maxTilt=65 and fixed fov=35 keep rays below horizon.
 export function googleViewport(camera: MapCamera, range: number, tilt: number,
   width: number, height: number, fov = GOOGLE_FOV): MapViewport {
   const angle = radians(clamp(tilt, 0, 65));

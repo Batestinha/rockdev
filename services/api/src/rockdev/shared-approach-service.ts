@@ -313,9 +313,9 @@ export class RockdevSharedApproachService{
     });
   }
   private async requireParkingPlaces(client:PoolClient,ids:string[]){
-    const rows=(await client.query(`SELECT id FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[]) AND kind IN('AREA','SECTOR')
+    const rows=(await client.query(`SELECT id FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[]) AND kind='SECTOR'
       AND tombstoned_at IS NULL AND lifecycle<>'ARCHIVED' ORDER BY id FOR UPDATE`,[[...ids].sort()])).rows;
-    if(rows.length!==ids.length)throw new RockdevSharedApproachError('invalid_place','Parking must explicitly serve active Areas or Sectors');
+    if(rows.length!==ids.length)throw new RockdevSharedApproachError('invalid_place','Parking must explicitly serve active Sectors');
   }
   private async affected(client:PoolClient,predicate:string,values:unknown[]):Promise<Stored[]>{
     const rows=(await client.query<{payload:unknown;record_revision:string}>(`SELECT payload,record_revision::text
