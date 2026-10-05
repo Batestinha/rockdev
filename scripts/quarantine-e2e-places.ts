@@ -25,7 +25,7 @@ const preservedAreaId="1b4da912-8e9c-420f-b454-86d8a94ce7ba";
 type BoulderFact={id:string;name:string;parentPlaceId:string|null;aggregateRevision:number;geometryRevision:number;
   lifecycle:string;archivedAt:string|null;createdBy:string;sourceKind:string;creationOrigin:string;originatingCandidateId:string|null};
 type ContainerFact={id:string;kind:string;parentPlaceId:string|null;aggregateRevision:number;geometryRevision:number;
-  groupingMode:string;sourceKind:string;createdBy:string};
+  groupingMode:string;sourceKind:string;createdBy:string;tombstonedAt:string|null;tombstoneReason:string|null};
 
 async function buildPlan(client:PoolClient){
   const boulders=(await client.query<{
@@ -35,7 +35,7 @@ async function buildPlan(client:PoolClient){
   }>(`SELECT id,name,parent_place_id,aggregate_revision::text,geometry_revision::text,standalone_lifecycle::text,
       archived_at,created_by,source_kind::text,creation_origin,originating_candidate_id
     FROM rockdev.boulders
-    WHERE place_epoch=2 AND tombstoned_at IS NULL AND source_kind='DIRECT' AND creation_origin='DIRECT'
+    WHERE place_epoch=2 AND source_kind='DIRECT' AND creation_origin='DIRECT'
       AND name LIKE 'Rockdev E2E %'
     ORDER BY id`)).rows.map(row=>({id:row.id,name:row.name,parentPlaceId:row.parent_place_id,
       aggregateRevision:Number(row.aggregate_revision),geometryRevision:Number(row.geometry_revision),lifecycle:row.standalone_lifecycle,
@@ -44,26 +44,36 @@ async function buildPlan(client:PoolClient){
   const ids=boulders.map(row=>row.id);
   const containers=ids.length?(await client.query<{
     id:string;kind:string;parent_id:string|null;aggregate_revision:string;geometry_revision:string;
-    grouping_mode:string;source_kind:string;created_by:string;
-  }>(`WITH RECURSIVE fixture_boulders AS (SELECT unnest($1::uuid[]) id), ancestors(id,parent_id) AS (
+    grouping_mode:string;source_kind:string;created_by:string;tombstoned_at:Date|null;tombstone_reason:string|null;
+  }>(`WITH RECURSIVE fixture_boulders AS (SELECT unnest($1::uuid[]) id), fixture_actors AS (
+      SELECT DISTINCT created_by FROM rockdev.boulders WHERE id=ANY($1::uuid[])
+    ), ancestors(id,parent_id) AS (
       SELECT DISTINCT place.id,place.parent_id FROM fixture_boulders fixture JOIN rockdev.boulders boulder ON boulder.id=fixture.id
       JOIN rockdev.development_place_containers place ON place.id=boulder.parent_place_id
       UNION
       SELECT parent.id,parent.parent_id FROM rockdev.development_place_containers parent JOIN ancestors child
         ON child.parent_id=parent.id
+    ), current_disposable AS (
+      SELECT candidate.id FROM rockdev.development_place_containers candidate JOIN ancestors ON ancestors.id=candidate.id
+      WHERE candidate.tombstoned_at IS NULL AND candidate.grouping_mode='AUTOMATIC'
+        AND NOT EXISTS(WITH RECURSIVE subtree(id) AS (
+          SELECT candidate.id UNION ALL SELECT child.id FROM rockdev.development_place_containers child
+            JOIN subtree parent ON child.parent_id=parent.id WHERE child.tombstoned_at IS NULL)
+          SELECT 1 FROM rockdev.boulders other JOIN subtree ON subtree.id=other.parent_place_id
+          WHERE other.place_epoch=2 AND other.tombstoned_at IS NULL AND NOT(other.id=ANY($1::uuid[])))
     )
     SELECT candidate.id,candidate.kind::text,candidate.parent_id,candidate.aggregate_revision::text,
-      candidate.geometry_revision::text,candidate.grouping_mode,candidate.source_kind::text,candidate.created_by
-    FROM rockdev.development_place_containers candidate JOIN ancestors ON ancestors.id=candidate.id
-    WHERE candidate.tombstoned_at IS NULL AND candidate.grouping_mode='AUTOMATIC'
-      AND NOT EXISTS(WITH RECURSIVE subtree(id) AS (
-        SELECT candidate.id UNION ALL SELECT child.id FROM rockdev.development_place_containers child
-          JOIN subtree parent ON child.parent_id=parent.id WHERE child.tombstoned_at IS NULL)
-        SELECT 1 FROM rockdev.boulders other JOIN subtree ON subtree.id=other.parent_place_id
-        WHERE other.place_epoch=2 AND other.tombstoned_at IS NULL AND NOT(other.id=ANY($1::uuid[])))
+      candidate.geometry_revision::text,candidate.grouping_mode,candidate.source_kind::text,candidate.created_by,
+      candidate.tombstoned_at,candidate.tombstone_reason
+    FROM rockdev.development_place_containers candidate
+    WHERE candidate.id IN (SELECT id FROM current_disposable) OR (
+      candidate.tombstoned_at IS NOT NULL AND candidate.grouping_mode='AUTOMATIC' AND candidate.source_kind='DIRECT'
+      AND candidate.eligible_leaf_count=0 AND candidate.created_by IN (SELECT created_by FROM fixture_actors)
+      AND candidate.tombstone_reason='automatic_'||lower(candidate.kind::text)||'_retired')
     ORDER BY candidate.id`,[ids])).rows.map(row=>({id:row.id,kind:row.kind,parentPlaceId:row.parent_id,
       aggregateRevision:Number(row.aggregate_revision),geometryRevision:Number(row.geometry_revision),
-      groupingMode:row.grouping_mode,sourceKind:row.source_kind,createdBy:row.created_by})) satisfies ContainerFact[]:[];
+      groupingMode:row.grouping_mode,sourceKind:row.source_kind,createdBy:row.created_by,
+      tombstonedAt:row.tombstoned_at?.toISOString()??null,tombstoneReason:row.tombstone_reason})) satisfies ContainerFact[]:[];
   const containerIds=containers.map(row=>row.id),targetIds=[...ids,...containerIds];
   const retained=ids.length?(await client.query<{protected_photos:number;topo_lines:number;archive_receipts:number}>(`SELECT
       (SELECT count(*)::int FROM rockdev.photo_submissions submission JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id
@@ -73,31 +83,27 @@ async function buildPlan(client:PoolClient){
         WHERE submission.boulder_id=ANY($1::uuid[])) topo_lines,
       (SELECT count(*)::int FROM rockdev.live_e2e_fixture_archives receipt WHERE receipt.place_id=ANY($1::uuid[])) archive_receipts`,[ids])).rows[0]!:
     {protected_photos:0,topo_lines:0,archive_receipts:0};
-  const [promotionMembers,catalogSubmissions,activeFieldLeases,activeTopoLeases]=ids.length?await Promise.all([
-    client.query<{snapshot_id:string;ordinal:number;aggregate_revision:string;geometry_revision:string;member_sha256:string}>(`
+  const promotionMembers=ids.length?await client.query<{snapshot_id:string;ordinal:number;aggregate_revision:string;geometry_revision:string;member_sha256:string}>(`
       SELECT snapshot_id,ordinal,aggregate_revision::text,geometry_revision::text,member_sha256
       FROM rockdev.place_promotion_snapshot_members_v2
-      WHERE boulder_id=ANY($1::uuid[]) OR container_place_id=ANY($2::uuid[]) ORDER BY snapshot_id,ordinal`,[ids,containerIds]),
-    client.query<{id:string;snapshot_id:string;request_id:string;proposal_id:string;request_sha256:string;response_sha256:string}>(`
+      WHERE boulder_id=ANY($1::uuid[]) OR container_place_id=ANY($2::uuid[]) ORDER BY snapshot_id,ordinal`,[ids,containerIds]):{rows:[]};
+  const catalogSubmissions=ids.length?await client.query<{id:string;snapshot_id:string;request_id:string;proposal_id:string;request_sha256:string;response_sha256:string}>(`
       SELECT DISTINCT submission.id,submission.snapshot_id,submission.request_id,submission.proposal_id,
         submission.request_sha256,submission.response_sha256
       FROM rockdev.place_promotion_snapshot_members_v2 member JOIN rockdev.place_catalog_submissions_v2 submission
         ON submission.snapshot_id=member.snapshot_id
-      WHERE member.boulder_id=ANY($1::uuid[]) OR member.container_place_id=ANY($2::uuid[]) ORDER BY submission.id`,[ids,containerIds]),
-    client.query<{lease_id:string;record_kind:string;record_id:string;field_key:string;place_id:string;expires_at:Date}>(`
+      WHERE member.boulder_id=ANY($1::uuid[]) OR member.container_place_id=ANY($2::uuid[]) ORDER BY submission.id`,[ids,containerIds]):{rows:[]};
+  const activeFieldLeases=ids.length?await client.query<{lease_id:string;record_kind:string;record_id:string;field_key:string;place_id:string;expires_at:Date}>(`
       SELECT lease_id,record_kind,record_id,field_key,place_id,expires_at FROM rockdev.collaboration_field_leases
-      WHERE (record_id=ANY($1::uuid[]) OR place_id=ANY($1::uuid[])) AND expires_at>clock_timestamp() ORDER BY lease_id`,[targetIds]),
-    client.query<{id:string;launch_id:string;drawing_document_id:string;topo_line_id:string;actor_user_id:string;acquired_at:Date}>(`
+      WHERE (record_id=ANY($1::uuid[]) OR place_id=ANY($1::uuid[])) AND expires_at>clock_timestamp() ORDER BY lease_id`,[targetIds]):{rows:[]};
+  const activeTopoLeases=ids.length?await client.query<{id:string;launch_id:string;drawing_document_id:string;topo_line_id:string;actor_user_id:string;acquired_at:Date}>(`
       SELECT lease.id,lease.launch_id,lease.drawing_document_id,lease.topo_line_id,lease.actor_user_id,lease.acquired_at
       FROM rockdev.topo_editor_leases lease JOIN rockdev.drawing_documents document ON document.id=lease.drawing_document_id
       JOIN rockdev.protected_photos photo ON photo.id=document.photo_id JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
-      WHERE submission.boulder_id=ANY($1::uuid[]) AND lease.released_at IS NULL ORDER BY lease.id`,[ids]),
-  ]):[{rows:[]},{rows:[]},{rows:[]},{rows:[]}];
+      WHERE submission.boulder_id=ANY($1::uuid[]) AND lease.released_at IS NULL ORDER BY lease.id`,[ids]):{rows:[]};
   const linked=ids.length?Number((await client.query<{count:string}>(`SELECT count(DISTINCT boulder.id)::text count FROM rockdev.boulders boulder
     WHERE boulder.id=ANY($1::uuid[]) AND (boulder.originating_candidate_id IS NOT NULL OR boulder.creation_origin='DETECTOR'
-      OR EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.boulder_id=boulder.id)
-      OR EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.boulder_id=boulder.id)
-      OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=boulder.id))`,[ids])).rows[0]!.count):0;
+      OR EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.boulder_id=boulder.id))`,[ids])).rows[0]!.count):0;
   const alreadyQuarantined=targetIds.length?Number((await client.query<{count:string}>(`SELECT count(*)::text count
     FROM rockdev.product_place_quarantine WHERE boulder_id=ANY($1::uuid[]) OR container_place_id=ANY($1::uuid[])`,[targetIds])).rows[0]!.count):0;
   const counts={boulders:boulders.length,activeBoulders:boulders.filter(row=>row.archivedAt===null).length,
@@ -116,7 +122,9 @@ async function buildPlan(client:PoolClient){
       topoLineId:row.topo_line_id,actorUserId:row.actor_user_id,acquiredAt:row.acquired_at.toISOString()})),
   };
   return {schemaVersion:1,contract:"topomare.rockdev.product-place-quarantine-plan.v1",selection:{namePrefix:"Rockdev E2E ",
-    sourceKind:"DIRECT",creationOrigin:"DIRECT"},boulders,containers,retainedEvidence:{protectedPhotos:retained.protected_photos,
+    sourceKind:"DIRECT",creationOrigin:"DIRECT",includeTombstonedBoulders:true,
+    containerRule:"current target-only ancestors plus retired automatic containers sharing fixture creator provenance"},
+    boulders,containers,retainedEvidence:{protectedPhotos:retained.protected_photos,
     topoLines:retained.topo_lines,archiveReceipts:retained.archive_receipts},dependencies:dependencyFacts,
     preservedHierarchy:{areaId:preservedAreaId,retiringSectorId},counts,expectedBaseline:expected,baselineMatches:mismatches.length===0,mismatches};
 }
