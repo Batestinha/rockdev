@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { DRAWPILE_MODAL_BUILD_KEY, requireProductionDrawpileModal } from "./production-drawpile-policy.mjs";
 
 const toolchainKeys = [
   "ROCKDEV_DRAWPILE_TOOLCHAIN_NODE_IMAGE",
@@ -92,6 +93,7 @@ export function validateToolchainBuildEnvironment(environment) {
 }
 
 export function validateBuildEnvironment(environment) {
+  requireProductionDrawpileModal(environment.get(DRAWPILE_MODAL_BUILD_KEY));
   const optionalGoogleKeys = ["VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", "VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL"];
   validateExactKeys(environment, [...buildKeys, ...optionalGoogleKeys.filter(key => environment.has(key))], "runtime build environment");
   const googleKey = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY");

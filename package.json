@@ -21,6 +21,7 @@
     "test:release-policies": "node --test ops/production/validate-deployment.test.mjs scripts/publish-production-release.test.mjs scripts/release-build-contract.test.mjs scripts/validate-coordinated-epoch.test.mjs vendor/drawpile/release/bootstrap.test.mjs ops/mergin-acceptance/tests/diagnostic-redaction-test.mjs ops/mergin-acceptance/tests/source-evidence-policy-test.mjs && node ops/mergin-acceptance/tests/pinned-container-policy-test.mjs ops/mergin-acceptance/.env.example && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/validate-project.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/tests/project-policy-test.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project-v2/scripts/validate-project.mjs",
     "test:scripts": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-pixel-decoder run build && node --test scripts/test/*.test.mjs && vitest run scripts/test --exclude '**/*.test.mjs'",
     "test:integration": "npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration",
+    "test:drawpile-browser": "node apps/rockdev-web/test/drawpile-workflow-browser.mjs",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "test:lneg-removal": "node --import tsx --test scripts/tests/lneg-removal.ts",
     "test:current-place-workflows:postgres": "node scripts/tests/current-place-workflows-postgres.mjs",

@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
   "../../scripts/release-build-contract.mjs";
+import { validateWebImageLabels } from "../../scripts/production-drawpile-policy.mjs";
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 export function protectedFileMaximumBytes(name) {
@@ -1007,6 +1008,10 @@ function validateLocalImages(environment) {
     invariant(Array.isArray(digests) && digests.some((digest) =>
       canonicalLocalImageReference(digest) === canonicalLocalImageReference(reference)),
     `image_not_local_by_digest:${key}`);
+    if (key === "ROCKDEV_WEB_IMAGE") {
+      validateWebImageLabels(JSON.parse(command("docker", ["image", "inspect", reference,
+        "--format", "{{json .Config.Labels}}"])));
+    }
   }
 }
 

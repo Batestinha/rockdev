@@ -82,6 +82,8 @@ jobs:
           npm run typecheck
           npm --workspace @topomare/rockdev-web test -- --maxWorkers=1
           npm run test:release-policies
+          npx playwright-core install --with-deps chromium
+          npm run test:drawpile-browser
           test -z "$(git status --porcelain=v1)"
 
       - name: Build and publish the source-bound web image
@@ -123,6 +125,7 @@ jobs:
             --build-arg "VITE_DRAWPILE_EXTAUTH_GROUP=$VITE_DRAWPILE_EXTAUTH_GROUP" \
             --build-arg "VITE_ROCKDEV_MERGIN_URL=$VITE_ROCKDEV_MERGIN_URL" \
             --build-arg "VITE_ROCKDEV_DRAWPILE_CLIENT_URL=$VITE_ROCKDEV_DRAWPILE_CLIENT_URL" \
+            --build-arg "VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=true" \
             --build-arg "VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=$VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE" \
             --build-arg "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=$VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE" \
             --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=$VITE_ROCKDEV_MAP_TILE_ATTRIBUTION" \
@@ -140,6 +143,8 @@ jobs:
           test "$(docker image inspect "$image_reference" \
             --format '{{index .Config.Labels "de.topomare.rockdev.source-tree"}}')" = \
             "$source_tree"
+          test "$(docker image inspect "$image_reference" \
+            --format '{{index .Config.Labels "de.topomare.rockdev.frontend.drawpile-modal-enabled"}}')" = true
 
           receipt="$RUNNER_TEMP/rockdev-web-hotfix-$short_commit.receipt.json"
           export IMAGE_REFERENCE="$image_reference" SOURCE_TREE="$source_tree" RECEIPT="$receipt"
@@ -172,6 +177,8 @@ jobs:
               fullTypecheck: true,
               webTests: true,
               releasePolicyTests: true,
+              embeddedDrawpileBrowserTests: true,
+              embeddedDrawpileEnabled: true,
               sourceLabelsVerified: true,
             },
           };
