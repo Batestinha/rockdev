@@ -224,6 +224,19 @@ export interface RefreshedItem {
   mediaType: string;
 }
 
+/** A size observation that can be resumed across bounded worker admissions. */
+export interface InventoryMeasurement {
+  collectionId: string;
+  itemId: string;
+  assetKey: string;
+  stableMetadataSha256: string;
+  estimatedBytes: number;
+}
+
+function measurementKey(item: Pick<InventoryMeasurement, "collectionId" | "itemId" | "assetKey">): string {
+  return `${item.collectionId}\0${item.itemId}\0${item.assetKey}`;
+}
+
 function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPolicy): RefreshedItem {
   const feature = StacFeatureSchema.parse(featureInput);
   if (feature.collection !== policy.collectionId) {
@@ -427,7 +440,12 @@ export class DgtProviderSession {
   async inventory(
     geometryInput: RockdevDgtAcquisitionPolygon,
     policies: readonly RockdevDgtCollectionPolicy[],
-  ): Promise<RefreshedItem[]> {
+    options: {
+      measurements?: readonly InventoryMeasurement[];
+      afterMeasurement?: (measurement: InventoryMeasurement) => Promise<void>;
+      shouldYield?: () => boolean;
+    } = {},
+  ): Promise<RefreshedItem[] | undefined> {
     this.#assertAuthenticated();
     const geometry = RockdevDgtAcquisitionPolygonSchema.parse(geometryInput);
     const chunks = splitBbox(polygonEnvelope(geometry));
@@ -446,13 +464,31 @@ export class DgtProviderSession {
     // Freeze the exact served object's length for every item. The original
     // catalog metadata digest remains bound independently and full downloads
     // must still match this measured length and pass native raster validation.
+    const priorMeasurements = new Map((options.measurements ?? []).map((measurement) =>
+      [measurementKey(measurement), measurement]));
     for(const item of result) {
+      if (options.shouldYield?.()) return undefined;
+      const prior = priorMeasurements.get(measurementKey(item.inventory));
+      if (prior?.stableMetadataSha256 === item.inventory.stableMetadataSha256 &&
+          Number.isSafeInteger(prior.estimatedBytes) && prior.estimatedBytes > 0 &&
+          prior.estimatedBytes <= MAXIMUM_FILE_BYTES) {
+        item.inventory = { ...item.inventory, estimatedBytes: prior.estimatedBytes };
+        continue;
+      }
       const policy=policies.find(p=>p.collectionId===item.inventory.collectionId)!;
       const route=reviewedDownloadPolicy(policy);
       const response=await safeOpenStream(item.href,{method:"GET",headers:{range:"bytes=0-0"},policy:route,redirectPolicy:route,
         cookieJar:this.#cookies,pacer:this.#pacer,...(this.#resolver?{resolver:this.#resolver}:{}),timeoutMs:30000,maximumBodyBytes:1024});
       response.stream.destroy();
       item.inventory={...item.inventory,estimatedBytes:dgtRangeObjectSize(response.status,response.headers)};
+      await options.afterMeasurement?.({
+        collectionId: item.inventory.collectionId,
+        itemId: item.inventory.itemId,
+        assetKey: item.inventory.assetKey,
+        stableMetadataSha256: item.inventory.stableMetadataSha256,
+        estimatedBytes: item.inventory.estimatedBytes,
+      });
+      if (options.shouldYield?.()) return undefined;
     }
     const estimated = result.reduce((sum, item) => sum + item.inventory.estimatedBytes, 0);
     if (estimated > MAXIMUM_AGGREGATE_BYTES) {

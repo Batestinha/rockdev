@@ -38,6 +38,9 @@ import {
   prepareStorage,
   publishContentAddressed,
   purgeRetainedStaging,
+  readPreviewCheckpoint,
+  removePreviewCheckpoint,
+  writePreviewCheckpoint,
   validateGeoTiff,
   verifyPublishedObject,
   verifyStagingObject,
@@ -95,7 +98,7 @@ export class DgtAcquisitionAgent {
     const preview = await this.#api.nextPreview();
     if (shouldYield()) return false;
     if (preview?.kind === "PREVIEW") {
-      await this.#preview(preview);
+      await this.#preview(preview, shouldYield);
       return true;
     }
     const acquisition = await this.#api.nextAcquisition();
@@ -210,12 +213,39 @@ export class DgtAcquisitionAgent {
     }));
   }
 
-  async #preview(work: PreviewWork): Promise<void> {
+  async #preview(work: PreviewWork, shouldYield: () => boolean): Promise<void> {
     if (work.policies.some((policy) => policy.agentImageDigest !== this.config.imageDigest)) {
       throw new DgtProviderError("provider_drift", "reviewed policy targets another agent image");
     }
     const {provider}=await this.#authenticated("PREVIEW");
-    const items = await provider.inventory(work.geometry, work.policies);
+    const checkpointBinding = evidenceSha256({
+      previewId: work.previewId,
+      geometry: work.geometry,
+      catalogSha256: work.catalogSha256,
+      policySetSha256: policySetSha256(work.policies),
+    });
+    const measurements = await readPreviewCheckpoint(
+      this.config.storageRoot, work.previewId, checkpointBinding,
+    );
+    const measurementKey = (item: { collectionId: string; itemId: string; assetKey: string }) =>
+      `${item.collectionId}\0${item.itemId}\0${item.assetKey}`;
+    const durableMeasurements = new Map(measurements.map((measurement) =>
+      [measurementKey(measurement), measurement]));
+    const items = await provider.inventory(work.geometry, work.policies, {
+      measurements,
+      shouldYield,
+      afterMeasurement: async (measurement) => {
+        durableMeasurements.set(measurementKey(measurement), measurement);
+        await writePreviewCheckpoint(
+          this.config.storageRoot, work.previewId, checkpointBinding,
+          [...durableMeasurements.values()].sort((left, right) =>
+            left.collectionId.localeCompare(right.collectionId) ||
+            left.itemId.localeCompare(right.itemId) ||
+            left.assetKey.localeCompare(right.assetKey)),
+        );
+      },
+    });
+    if (!items) return;
     const createdAtMs = Date.now();
     const preview = RockdevDgtPreviewSchema.parse({
       previewId: work.previewId,
@@ -235,6 +265,7 @@ export class DgtAcquisitionAgent {
       expiresAt: new Date(createdAtMs + 3_600_000).toISOString(),
     });
     await this.#api.completePreview(preview);
+    await removePreviewCheckpoint(this.config.storageRoot, work.previewId);
   }
 
   async #acquire(work: AcquisitionWork, shouldYield: () => boolean): Promise<void> {

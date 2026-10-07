@@ -23,7 +23,7 @@ import type {
   RockdevDgtCollectionPolicy,
   RockdevDgtInventoryItem,
 } from "@topomare/rockdev-contracts";
-import type { DgtProviderSession, RefreshedItem } from "./provider.js";
+import type { DgtProviderSession, InventoryMeasurement, RefreshedItem } from "./provider.js";
 import { evidenceSha256, reviewedDownloadPolicy } from "./provider.js";
 import { safeOpenStream } from "./safe-network.js";
 
@@ -36,6 +36,18 @@ const ResumeSchema = z.object({
   validatorKind: z.enum(["ETAG", "LAST_MODIFIED"]),
   validator: z.string().min(1).max(4_096),
   totalBytes: z.number().int().positive().max(MAXIMUM_DGT_FILE_BYTES),
+}).strict();
+const PreviewCheckpointSchema = z.object({
+  schemaVersion: z.literal(1),
+  previewId: z.string().uuid(),
+  bindingSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  measurements: z.array(z.object({
+    collectionId: z.string().min(1).max(255),
+    itemId: z.string().min(1).max(255),
+    assetKey: z.string().min(1).max(255),
+    stableMetadataSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    estimatedBytes: z.number().int().positive().max(MAXIMUM_DGT_FILE_BYTES),
+  }).strict()).max(5_000),
 }).strict();
 
 export class DgtStorageError extends Error {
@@ -142,11 +154,72 @@ async function validateDirectory(path: string): Promise<void> {
 
 export async function prepareStorage(root: string): Promise<void> {
   await validateDirectory(root);
-  for (const directory of ["staging", "objects"]) {
+  for (const directory of ["staging", "objects", "preview-checkpoints"]) {
     const path = join(root, directory);
     await mkdir(path, { mode: 0o700, recursive: true });
     await validateDirectory(path);
   }
+}
+
+function previewCheckpointPaths(root: string, previewId: string): { path: string; temporary: string } {
+  if (!/^[a-f0-9-]{36}$/u.test(previewId)) {
+    throw new DgtStorageError("unsafe_storage", "unsafe preview checkpoint identity");
+  }
+  const path = join(root, "preview-checkpoints", `${previewId}.json`);
+  return { path, temporary: `${path}.new` };
+}
+
+export async function readPreviewCheckpoint(
+  root: string,
+  previewId: string,
+  bindingSha256: string,
+): Promise<InventoryMeasurement[]> {
+  const { path, temporary } = previewCheckpointPaths(root, previewId);
+  await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  try {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const metadata = await handle.stat();
+      if (!metadata.isFile() || metadata.size < 2 || metadata.size > 8 * 1_048_576 ||
+          metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0) {
+        throw new DgtStorageError("unsafe_storage", "preview checkpoint must be an owner-private regular file");
+      }
+      const checkpoint = PreviewCheckpointSchema.parse(JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(await handle.readFile()),
+      ));
+      return checkpoint.previewId === previewId && checkpoint.bindingSha256 === bindingSha256
+        ? checkpoint.measurements : [];
+    } finally { await handle.close(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function writePreviewCheckpoint(
+  root: string,
+  previewId: string,
+  bindingSha256: string,
+  measurements: readonly InventoryMeasurement[],
+): Promise<void> {
+  const value = PreviewCheckpointSchema.parse({
+    schemaVersion: 1, previewId, bindingSha256, measurements,
+  });
+  const { path, temporary } = previewCheckpointPaths(root, previewId);
+  await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: "wx" });
+  await rename(temporary, path);
+}
+
+export async function removePreviewCheckpoint(root: string, previewId: string): Promise<void> {
+  const { path, temporary } = previewCheckpointPaths(root, previewId);
+  for (const target of [temporary, path]) await unlink(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
 }
 
 export async function assertCapacity(root: string, remainingBoundedBytes: number): Promise<void> {

@@ -22,6 +22,12 @@ if (runOnce && workJob === undefined) {
 await agent.initialize();
 const readinessPath = "/tmp/rockdev-dgt-acquisition-agent-ready";
 await writeFile(readinessPath, "ready\n", { mode: 0o600 });
+// Network-safe provider work can legitimately span many paced requests. Keep
+// container health factual while the event loop is still making progress.
+const readinessHeartbeat = setInterval(() => {
+  void writeFile(readinessPath, "ready\n", { mode: 0o600 }).catch(() => undefined);
+}, 30_000);
+readinessHeartbeat.unref();
 
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
