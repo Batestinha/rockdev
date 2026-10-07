@@ -208,6 +208,10 @@ USER 62004:62004
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
 
 FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS dgt-acquisition-agent
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 0
 WORKDIR /app
 ENV NODE_ENV=production
