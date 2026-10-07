@@ -2,8 +2,8 @@ import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,Disc
 
 // Scan coverage uses one solid-fill palette in both map engines. Each lifecycle
 // has its own color because Google 3D does not support MapLibre fill patterns.
-export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#0284c7',symbol:'↓'},
-  VALIDATING:{label:'Verifying downloaded data',color:'#7c3aed',symbol:'◇'},
+export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Last reported: downloading data',color:'#0284c7',symbol:'↓'},
+  VALIDATING:{label:'Last reported: verifying / storing files',color:'#7c3aed',symbol:'◇'},
   PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#2563eb',symbol:'◷'},
   SCANNING:{label:'Scanning now',color:'#c026d3',symbol:'▶'},
   WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#eab308',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#ea580c',symbol:'◐'},
@@ -16,8 +16,8 @@ export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,
   if(area.stage==='PUBLISHING')return 'The worker is building and publishing map layers for these cells.';
   if(area.stage==='READY')return 'Available inputs are scanned and their layers are published. Source measurements below still show gaps and unmeasured areas.';
   if(area.stage==='PREPARING')return 'Source files are downloaded. Source registration and scan setup must finish before scanning can start.';
-  if(area.stage==='DOWNLOADING')return 'The download worker is transferring source files for this area now.';
-  if(area.stage==='VALIDATING')return 'Downloaded files are being verified and stored before source registration.';
+  if(area.stage==='DOWNLOADING')return 'The last worker report was downloading source files for this area. Its lease can remain after the worker stops.';
+  if(area.stage==='VALIDATING')return 'The last worker report was verifying or storing downloaded files. Source registration is still pending.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';
   if(area.stage==='SKIPPED')return 'These cells were excluded before prediction scanning. Select an area to see why.';
   if(area.stage==='NO_COVERAGE')return 'The source has no usable pixels here. These cells are not retrying.';

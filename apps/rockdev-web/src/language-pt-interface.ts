@@ -1,5 +1,12 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Last reported: downloading data": "Último estado comunicado: a descarregar dados",
+  "Last reported: verifying / storing files": "Último estado comunicado: a verificar / guardar ficheiros",
+  "Last worker report: {value1}": "Última comunicação do processador: {value1}",
+  "Last reported file: {value1} / {value2}": "Último ficheiro comunicado: {value1} / {value2}",
+  "A report can remain after a worker stops. It does not confirm a worker is running now.": "A comunicação pode manter-se após a paragem do processador. Não confirma que esteja em execução agora.",
+  "The last worker report was downloading source files for this area. Its lease can remain after the worker stops.": "A última comunicação do processador indicava o descarregamento de ficheiros de origem para esta área. A reserva de trabalho pode manter-se após a paragem do processador.",
+  "The last worker report was verifying or storing downloaded files. Source registration is still pending.": "A última comunicação do processador indicava a verificação ou armazenamento dos ficheiros descarregados. O registo das fontes ainda está pendente.",
   "Edit cells": "Editar células",
   "Remove selection": "Remover seleção",
   "Removed": "Removida",
