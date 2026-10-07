@@ -37,10 +37,11 @@ function totp(seed){
 await mkdir(args.output,{mode:0o700});
 const engine={chromium,firefox}[args.browser];
 let browser,context,page,stage='launch',authenticated=false,failed=false;
-const checks=[],errors=[],blockedWrites=[];
+const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[];
 const record=(name,detail)=>checks.push({name,passed:true,detail});
 try{
-  browser=await engine.launch({headless:true,...(args.browser==='chromium'?{args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']}: {})});
+  browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
+    ...(args.browser==='chromium'?{args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']}: {})});
   context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},
     locale:'en-US',...(mobile?{hasTouch:true,...(args.browser==='chromium'?{isMobile:true}:{})}:{})});
   await context.addInitScript(()=>{
@@ -70,9 +71,14 @@ try{
   await page.locator('canvas.maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   authenticated=true;credential=undefined;record('fresh-machine-login',{role:args.role});
   // No fixture writes, proposals, scanning changes, or saved human sessions.
+  // Starting a real 3D renderer must retain the application's usage accounting.
   await context.route('**/api/**',route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin===origin&&!['GET','HEAD','OPTIONS'].includes(request.method())){
+      if(request.method()==='POST'&&['/api/v1/rockdev/maps/google-3d/starts',
+        '/api/v1/rockdev/maps/google-3d/observations'].includes(url.pathname)){
+        mapRuntimeRequests.push({method:request.method(),path:url.pathname});return route.continue();
+      }
       blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
     }
     return route.continue();
@@ -98,7 +104,7 @@ try{
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   const toggle=page.getByRole('switch',{name:'Enable Google 3D view',exact:true});
   assert(await toggle.isEnabled());await toggle.click();
-  await page.locator('gmp-map-3d').waitFor({state:'visible',timeout:45000});
+  await page.frameLocator('iframe[title="Google 3D map"]').locator('gmp-map-3d').waitFor({state:'visible',timeout:45000});
   await page.getByText('Loading Google 3D…',{exact:true}).waitFor({state:'hidden',timeout:45000});
   await page.waitForTimeout(2000);await page.screenshot({path:join(args.output,'map-3d.png')});
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
@@ -112,7 +118,8 @@ try{
     await page.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
 }finally{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
-  const report={browser:args.browser,role:args.role,mobile,authenticated,failed,checks,errors,blockedWrites,fieldWrites:0,fixtureResponses:false};
+  const report={browser:args.browser,role:args.role,mobile,authenticated,failed,checks,errors,blockedWrites,
+    mapRuntimeRequests,fieldWrites:0,fixtureResponses:false};
   await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(report));if(failed)process.exitCode=1;
 }

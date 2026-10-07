@@ -14,13 +14,16 @@ const assets=assetsDirectory?new Map(await Promise.all(['fixture.js','fixture.cs
   await (await import('./build-access-browser-fixture.mjs')).buildAccessBrowserFixture(root);
 const scratch=await mkdtemp(path.join(tmpdir(),'rockdev-main-map-access-')),reports=[];
 console.log(JSON.stringify({scratch,owner:'main-map-access-browser',removal:'finally'}));
+let browser;
 try{
+  browser=await ({chromium,firefox})[engine].launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
+    ...(engine==='chromium'?{...(process.env.ROCKDEV_BROWSER_BUNDLED==='1'?{}:
+      {executablePath:process.env.CHROMIUM_BINARY??'/usr/bin/chromium-browser'}),args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
   for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
-    const context=await ({chromium,firefox})[engine].launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:true,viewport,serviceWorkers:'block',
-      ...(engine==='chromium'?{...(process.env.ROCKDEV_BROWSER_BUNDLED==='1'?{}:
-        {executablePath:process.env.CHROMIUM_BINARY??'/usr/bin/chromium-browser'}),args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
+    const context=await browser.newContext({viewport,serviceWorkers:'block'});
+    const errors=[],checks=[];
     try{
-      const page=context.pages()[0],errors=[],checks=[];page.on('pageerror',e=>errors.push(e.message));
+      const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
       await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'})));
       await context.route('**/*',route=>{const u=new URL(route.request().url());
         if(u.origin!==origin)return route.abort();
@@ -55,7 +58,8 @@ try{
       assert.equal(await page.locator('.approach-parking-marker').count(),1);checks.push('Rapid Sector switching replaces markers without retaining the previous Sector');
       await page.getByRole('button',{name:'Close selection',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.overlaySector==='sector-none');
       await page.waitForFunction(()=>document.querySelectorAll('.approach-parking-marker').length===0);
-      assert.equal(await page.evaluate(()=>window.accessFixture.map.querySourceFeatures('rockdev-access-overlay').length),0);checks.push('Closing selection clears saved access overlays');
+      await page.waitForFunction(()=>window.accessFixture.map.querySourceFeatures('rockdev-access-overlay').length===0);
+      checks.push('Closing selection clears saved access overlays');
       await page.reload();await page.waitForFunction(()=>window.accessFixture?.map?.loaded());await page.waitForFunction(()=>window.accessFixture.map.getLayer('rockdev-access-paths'));
       await page.getByRole('button',{name:'Add parking',exact:true}).click();const parkingPanel=page.getByRole('region',{name:'Place parking',exact:true});
       await parkingPanel.waitFor();await page.waitForFunction(()=>window.accessFixture.editing);await singleMap();assert(await parkingPanel.getByRole('button',{name:'Save',exact:true}).isDisabled());
@@ -66,7 +70,7 @@ try{
       assert.equal(await page.locator('[data-approach-vertex]').count(),0);checks.push('Parking placement uses the existing map and cancel removes its handles');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();const panel=page.getByRole('region',{name:'Draw a complete Sector approach',exact:true});
       await panel.waitFor();await singleMap();const initialArrival=await click(30,30);await page.getByRole('button',{name:'Path anchor 2',exact:true}).waitFor();
-      await panel.getByRole('button',{name:'Undo',exact:true}).click();assert.equal(await page.getByRole('button',{name:'Path anchor 2',exact:true}).count(),0);
+      await panel.getByRole('button',{name:'Undo',exact:true}).click();await page.getByRole('button',{name:'Path anchor 2',exact:true}).waitFor({state:'hidden'});
       await panel.getByRole('button',{name:'Redo',exact:true}).click();await page.getByRole('button',{name:'Path anchor 2',exact:true}).press('ArrowRight');
       await panel.getByRole('button',{name:'Commit section',exact:true}).click();
       const vertex=page.getByRole('button',{name:'Free vertex 2: drag or use arrow keys',exact:true});await vertex.waitFor();
@@ -83,11 +87,11 @@ try{
       await singleMap();assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
       reports.push({viewport,checks});
     }catch(error){
-      const page=context.pages()[0];console.error(JSON.stringify({failure:String(error),body:await page.locator('body').innerText(),
+      const page=context.pages()[0];console.error(JSON.stringify({failure:String(error),errors,body:await page.locator('body').innerText(),
         state:await page.evaluate(()=>({maps:window.accessFixture?.maps,errors:window.accessFixture?.errors,editing:window.accessFixture?.editing,
           point:window.accessFixture?.point,loaded:window.accessFixture?.map?.loaded(),style:window.accessFixture?.map?.isStyleLoaded(),
           canvas:window.accessFixture?.map?.getCanvas()?.getBoundingClientRect().toJSON()}))}));throw error;
     }finally{await context.close();}
   }
   console.log(JSON.stringify({passed:true,engine,reports}));
-}finally{await rm(scratch,{recursive:true,force:true});}
+}finally{await browser?.close();await rm(scratch,{recursive:true,force:true});}
