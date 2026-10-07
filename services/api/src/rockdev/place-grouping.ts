@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {RockdevGroupingPolicyV1Schema,type RockdevGroupingDistancesV1} from '@topomare/rockdev-contracts';
 import {mergedContainerNames} from './container-names.js';
+import {captureAccessRegroupSnapshot,transferRegroupedAccess} from './regrouping-access.js';
 
 type Kind = "SECTOR" | "AREA" | "REGION";
 type Child = { id:string; parent_id:string|null; created_at:Date };
@@ -147,6 +148,7 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
 /** Rebuild all three transitive proximity graphs inside the physical edit transaction. */
 export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+  const accessSnapshot=await captureAccessRegroupSnapshot(client);
   const distances=previewDistances??(await readGroupingPolicy(client)).distances;
   // The historical migration-201 bootstrap also calls this reconciler before
   // migration 259 exists on a brand-new database. Do not require a future column
@@ -184,6 +186,7 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
       AND area.parent_id IS NOT NULL AND sector.depth<>2 RETURNING sector.id`)).rows;
   for(const row of revised)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_DEPTH",mutationId});
   await refreshGroupFootprints(client,actor,mutationId,"REGION");
+  await transferRegroupedAccess(client,actor,mutationId,accessSnapshot);
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[previous]);
   await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[previousProjection]);
 }

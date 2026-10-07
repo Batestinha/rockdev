@@ -1,0 +1,79 @@
+import {describe,expect,it} from 'vitest';
+import {
+  ApproachCreateRequestV3Schema,
+  createApproachRecordV3,
+  editApproachPathV3,
+  editApproachSegmentV3,
+  type ApproachRecordV3,
+} from '../src/index.js';
+
+const id=(value:number)=>`00000000-0000-4000-8000-${String(value).padStart(12,'0')}`;
+const actor=id(1),observedAt='2026-10-07T00:00:00Z';
+const start=[-9,38] as [number,number],fork=[-8.999,38] as [number,number];
+const north=[-8.998,38.001] as [number,number],south=[-8.998,37.999] as [number,number];
+
+function fixture(){
+  return createApproachRecordV3(actor,ApproachCreateRequestV3Schema.parse({
+    mutationId:id(2),observedAt,approachId:id(3),name:'Shared access',parkingId:id(4),
+    segments:[
+      {segmentId:id(10),sections:[{mode:'FREE',coordinates:[start,fork]}]},
+      {segmentId:id(11),sections:[{mode:'FREE',coordinates:[fork,north]}]},
+      {segmentId:id(12),sections:[{mode:'FREE',coordinates:[fork,south]}]},
+    ],
+    paths:[
+      {pathId:id(20),segmentIds:[id(10),id(11)],notes:'North',characteristics:[]},
+      {pathId:id(21),segmentIds:[id(10),id(12)],notes:'South',characteristics:[]},
+    ],
+    owners:[
+      {sectorId:id(40),pathId:id(20)},
+      {sectorId:id(41),pathId:id(20)},
+      {sectorId:id(40),pathId:id(21)},
+      {sectorId:id(42),pathId:id(21)},
+    ],
+  }));
+}
+
+const context=(record:ApproachRecordV3)=>record.owners.filter(owner=>!owner.retiredAt).map(owner=>({
+  sectorId:owner.sectorId,approachId:record.approachId,pathId:owner.pathId,
+  geometryRevision:record.paths.find(path=>path.pathId===owner.pathId)!.geometryRevision,
+  membershipRevision:owner.membershipRevision,preferenceRevision:owner.preferenceRevision,
+}));
+
+describe('entry-free shared approach v3',()=>{
+  it('supports several paths per Sector and several Sectors per path without an entry point',()=>{
+    const record=fixture();
+    expect(record.owners.filter(owner=>owner.sectorId===id(40))).toHaveLength(2);
+    expect(record.owners.filter(owner=>owner.pathId===id(20))).toHaveLength(2);
+    expect(record.paths[0]!.coordinates.at(-1)).toEqual(north);
+    expect(record.paths[0]).not.toHaveProperty('entryPointId');
+  });
+
+  it('forks a path only for the selected Sector association',()=>{
+    const current=fixture();
+    const result=editApproachPathV3(current,id(20),actor,{
+      mutationId:id(50),observedAt,selectedSectorIds:[id(40)],ownerContext:context(current),
+      notes:{expectedRevision:1,value:'Sector-specific note'},
+    });
+    expect(result.forkedPathId).toBeDefined();
+    expect(result.record.owners.find(owner=>owner.sectorId===id(40)&&owner.pathId===result.pathId)).toBeDefined();
+    expect(result.record.owners.find(owner=>owner.sectorId===id(41))!.pathId).toBe(id(20));
+    expect(result.record.paths.find(path=>path.pathId===id(20))!.notes).toBe('North');
+    expect(result.record.paths.find(path=>path.pathId===result.pathId)!.notes).toBe('Sector-specific note');
+  });
+
+  it('maps each partially selected path to its own fork during a shared-segment edit',()=>{
+    const current=fixture();
+    const result=editApproachSegmentV3(current,id(10),{
+      mutationId:id(51),observedAt,expectedSegmentRevision:1,
+      selectedOwners:[{sectorId:id(40),pathId:id(20)},{sectorId:id(40),pathId:id(21)}],
+      sections:[{mode:'FREE',coordinates:[start,[-8.9995,38.0002],fork]}],ownerContext:context(current),
+    });
+    expect(result.forkedPathIds).toHaveLength(2);
+    const selected=result.record.owners.filter(owner=>owner.sectorId===id(40));
+    expect(new Set(selected.map(owner=>owner.pathId))).toEqual(new Set(result.forkedPathIds));
+    expect(selected.every(owner=>result.record.paths.find(path=>path.pathId===owner.pathId)!.geometryRevision===2)).toBe(true);
+    expect(result.record.paths.find(path=>path.pathId===id(20))!.geometryRevision).toBe(1);
+    expect(result.record.paths.find(path=>path.pathId===id(21))!.geometryRevision).toBe(1);
+    expect(result.forkedSegmentId).toBeDefined();
+  });
+});
