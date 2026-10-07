@@ -11,6 +11,7 @@ import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-
 import {RockdevOfflineWorkspaceManifestV13Schema,RockdevOfflineSyncBatchV10Schema,
   RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineSyncBatchV11Schema} from '@topomare/rockdev-contracts';
 import {prepareOfflineApproachRecovery} from '../src/offline-approach-recovery.js';
+import {prepareOfflineApproachRecoveryV3} from '../src/offline-approach-recovery-v3.js';
 
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: vi.fn() }));
 
@@ -139,6 +140,31 @@ describe("encrypted current offline workspace", () => {
     const entries=await reopened.queueEntries();expect(entries.map(entry=>entry.batch.schemaVersion)).toEqual([10,11]);
     expect(entries[0]!.batch).toEqual(old);expect(entries[1]!.receipt).toMatchObject({schemaVersion:11,stage:'COMMITTED'});
     expect((await reopened.loadSnapshot())?.workspace).toEqual(workspace);expect((await reopened.pendingBatches()).map(value=>value.batchId)).toEqual([old.batchId]);
+  });
+  it('atomically retains an explicit v11 recovery beside its unchanged unsubmitted v10 draft',async()=>{
+    const store=await createStore(),workspace=workspaceV14(),parkingId=crypto.randomUUID();
+    workspace.access.parkings.push({parkingId,name:'Current parking',notes:'',location:{type:'Point',coordinates:[-9,38]},
+      provenance:{source:'MANUAL'},placeIds:[id],aggregateRevision:3,geometryRevision:1});
+    const {snapshot:binding,...state}=workspace;workspace.snapshot={...binding,
+      stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')};
+    await store.saveSnapshot({identity:{id,displayName:'Tester'},workspace,mediaByPlace:{},cachedAt:timestamp});
+    const operationId=crypto.randomUUID(),source={...RockdevOfflineSyncBatchV10Schema.parse({schemaVersion:10,
+      contract:'topomare.rockdev.offline-sync.v10',batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[{
+        kind:'APPROACH_PARKING_UPDATE',operationId,observedAt:timestamp,parkingId,expectedRevision:1,name:'Recovered parking',notes:'Device note',
+        location:{type:'Point',coordinates:[-9,38]},placeIds:[id],provenance:{source:'MANUAL'},ownerContext:[],
+      }]}),accountId:id,submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:1};
+    await store.enqueue(source);const compared=prepareOfflineApproachRecoveryV3(source.batchId,operationId,workspace,await store.queueEntries());
+    const operation={...compared.operation,operationId:crypto.randomUUID()},recovery={...RockdevOfflineSyncBatchV11Schema.parse({schemaVersion:11,
+      contract:'topomare.rockdev.offline-sync.v11',batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[operation]}),
+      accountId:id,submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:2,
+      recoveryOf:{batchId:source.batchId,operationId,revisionKey:compared.revisionKey}};
+    const original=await record(`queue:${source.batchId}`);
+    await expect(store.enqueue({...recovery,recoveryOf:{...recovery.recoveryOf,revisionKey:'c'.repeat(64)}})).rejects.toThrow('Refresh and compare');
+    await store.enqueue(recovery);expect(await record(`queue:${source.batchId}`)).toEqual(original);
+    store.close();const reopened=await RockdevEncryptedOfflineStore.unlock('123456');stores.push(reopened);
+    const entries=await reopened.queueEntries();expect(entries.map(entry=>entry.batch.schemaVersion)).toEqual([10,11]);
+    expect(entries[1]!.batch).toEqual(recovery);expect((entries[1]!.batch.operations[0] as typeof operation).legacyRecoveryOf)
+      .toEqual(compared.operation.legacyRecoveryOf);
   });
   it('retains a compared approach recovery, its original receipt and mixed dependencies across restart',async()=>{
     const store=await createStore(),w=workspaceV13(),parkingId=crypto.randomUUID();

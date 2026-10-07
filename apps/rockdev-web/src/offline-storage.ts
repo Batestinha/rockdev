@@ -35,6 +35,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
+import {prepareOfflineApproachRecoveryV3} from './offline-approach-recovery-v3.js';
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
 const DATABASE_VERSION = 1;
@@ -510,6 +511,27 @@ export class RockdevEncryptedOfflineStore {
         op.operationId===compared.original.operationId||entries.some(e=>e.batch.sequence>=batch.sequence))
         throw Error('The workspace or draft changed. Refresh and compare this approach again.');
     }
+    if(batch.schemaVersion===11&&batch.recoveryOf&&batch.operations.some(operation=>
+      isRockdevOfflineApproachOperationV11(operation)&&operation.legacyRecoveryOf)){
+      if(batch.operations.length!==1||!batch.recoveryOf.revisionKey)throw Error('A legacy access recovery requires one explicitly compared draft.');
+      const read=this.database.transaction(['queue','records'],'readonly'),readDone=transactionPromise(read);
+      const indexes=await requestPromise(read.objectStore('queue').getAll()) as QueueIndex[];
+      const ids=['snapshot',...indexes.flatMap(index=>[`queue:${index.id}`,`queue-state:${index.id}`])];
+      const encrypted=await Promise.all(ids.map(id=>requestPromise(read.objectStore('records').get(id)) as Promise<EncryptedRecord|undefined>));
+      await readDone;recoveryView={indexes,records:ids.map((id,index)=>({id,record:encrypted[index]}))};
+      const snapshot=await this.loadSnapshot(),entries=await this.queueEntries(),operation=batch.operations[0]!;
+      if(!snapshot||snapshot.identity.id!==batch.accountId||snapshot.workspace.schemaVersion!==14||snapshot.deviceRevokedAt)
+        throw Error('Refresh this account’s current entry-free workspace before access recovery.');
+      if(!isRockdevOfflineApproachOperationV11(operation)||!operation.legacyRecoveryOf)
+        throw Error('A legacy access recovery requires its original v10 action.');
+      const legacy=operation.legacyRecoveryOf,selected=operation.kind==='APPROACH_SEGMENT'?operation.selectedOwners:undefined;
+      const compared=prepareOfflineApproachRecoveryV3(legacy.batchId,legacy.operationId,snapshot.workspace,entries,selected);
+      if(compared.deviceId!==batch.deviceId||legacy.operationSha256!==compared.operationSha256||
+        compared.revisionKey!==batch.recoveryOf.revisionKey||legacy.revisionKey!==compared.revisionKey||
+        canonicalJson(operation)!==canonicalJson({...compared.operation,operationId:operation.operationId,observedAt:operation.observedAt})||
+        operation.operationId===compared.original.operationId||entries.some(entry=>entry.batch.sequence>=batch.sequence))
+        throw Error('The workspace or legacy draft changed. Refresh and compare this access recovery again.');
+    }
     if(batch.schemaVersion===9||batch.schemaVersion===10||batch.schemaVersion===11)for(const operation of batch.operations){
       const references=batch.schemaVersion===11&&isRockdevOfflineApproachOperationV11(operation)?operation.journalDependencies:
         batch.schemaVersion===10&&isRockdevOfflineApproachOperation(operation)?operation.journalDependencies:undefined;
@@ -600,8 +622,9 @@ export class RockdevEncryptedOfflineStore {
     const done = transactionPromise(transaction);
     const indexes = await requestPromise(transaction.objectStore("queue").getAll()) as QueueIndex[];
     await done;
-    return Promise.all(indexes.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map(async (index) => (await this.readQueue(index.id)).entry));
+    const entries=await Promise.all(indexes.map(async index=>(await this.readQueue(index.id)).entry));
+    return entries.sort((a,b)=>a.batch.sequence-b.batch.sequence||a.batch.createdAt.localeCompare(b.batch.createdAt)||
+      a.batch.batchId.localeCompare(b.batch.batchId));
   }
 
   async pendingBatches(): Promise<RockdevQueuedOfflineBatch[]> {

@@ -1,33 +1,29 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Descriptions,Modal,Space,Table,Typography} from 'antd';
-import {isRockdevOfflineApproachOperation,type ApproachRecord,type RockdevOfflineApproachContext,
-  type RockdevOfflineApproachOperation,type RockdevOfflineWorkspaceManifestV13} from '@topomare/rockdev-contracts';
+import {isRockdevOfflineApproachOperation,type ApproachRecordV3,type RockdevOfflineApproachContextV3,
+  type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import type {RockdevOfflineQueueEntry} from './offline-storage.js';
-import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
+import {prepareOfflineApproachRecoveryV3,type LegacyApproachOwnerSelection} from './offline-approach-recovery-v3.js';
 import {ApproachMap} from './ApproachMap.js';
 import {useLanguage} from './language.js';
 
-function affected(access:RockdevOfflineApproachContext,op:RockdevOfflineApproachOperation):ApproachRecord[]{
+function affected(access:RockdevOfflineApproachContextV3,op:RockdevOfflineApproachOperationV11):ApproachRecordV3[]{
   if('approachId' in op)return access.approaches.filter(a=>a.approachId===op.approachId);
   if(op.kind==='APPROACH_PREFERENCES')return access.approaches.filter(a=>a.owners.some(o=>o.sectorId===op.sectorId));
-  const parking='parkingId' in op?op.parkingId:op.kind==='APPROACH_ENDPOINT_RETIRE'&&op.endpointKind==='PARKING'?op.endpointId:undefined;
-  const entry='entryPointId' in op?op.entryPointId:op.kind==='APPROACH_ENDPOINT_RETIRE'&&op.endpointKind==='ENTRY_POINT'?op.endpointId:undefined;
-  return access.approaches.filter(a=>parking?a.parkingId===parking:entry&&a.paths.some(p=>p.entryPointId===entry));
+  const parking='parkingId' in op?op.parkingId:undefined;return access.approaches.filter(a=>a.parkingId===parking);
 }
 
-function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContext;op:RockdevOfflineApproachOperation;w:RockdevOfflineWorkspaceManifestV13}){
+function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContextV3;op:RockdevOfflineApproachOperationV11;w:RockdevOfflineWorkspaceManifestV14}){
   const {t}=useLanguage(),name=(id:string)=>w.placeHierarchy.places.find(p=>p.placeId===id)?.name??id;
   const records=affected(access,op);
-  const parkingId='parkingId' in op?op.parkingId:op.kind==='APPROACH_ENDPOINT_RETIRE'&&op.endpointKind==='PARKING'?op.endpointId:undefined;
-  const entryId='entryPointId' in op?op.entryPointId:op.kind==='APPROACH_ENDPOINT_RETIRE'&&op.endpointKind==='ENTRY_POINT'?op.endpointId:undefined;
-  const endpoint=parkingId?access.parkings.find(p=>p.parkingId===parkingId):entryId?access.entryPoints.find(p=>p.accessPointId===entryId):undefined;
+  const parkingId='parkingId' in op?op.parkingId:undefined,endpoint=access.parkings.find(p=>p.parkingId===parkingId);
   return <Card size="small" title={title}>
     {endpoint?<Descriptions size="small" column={1} items={[
       {key:'name',label:t('Name'),children:endpoint.name??t('Unnamed')},
       {key:'point',label:t('Position'),children:`${endpoint.location.coordinates[1]}, ${endpoint.location.coordinates[0]}`},
       {key:'notes',label:t('Notes'),children:<span style={{whiteSpace:'pre-wrap'}}>{endpoint.notes}</span>},
-      {key:'owners',label:t('Places'),children:'placeIds' in endpoint?endpoint.placeIds.map(name).join(', '):name(endpoint.sectorId)},
+      {key:'owners',label:t('Places'),children:endpoint.placeIds.map(name).join(', ')},
       {key:'state',label:t('Status'),children:t(endpoint.tombstonedAt?'Retired':'Active')},
     ]}/>:null}
     {records.map(a=><div key={a.approachId}><Typography.Text strong>{a.name}</Typography.Text>
@@ -37,7 +33,7 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
         ...o,path:a.paths.find(p=>p.pathId===o.pathId)!,sectorName:name(o.sectorId),
       }))} columns={[
         {title:t('Sector'),dataIndex:'sectorName'},
-        {title:t('Entry point'),render:(_,r)=>access.entryPoints.find(p=>p.accessPointId===r.path.entryPointId)?.name??r.path.entryPointId},
+        {title:t('Arrival'),render:(_,r)=>{const point=r.path.coordinates.at(-1)!;return `${point[1].toFixed(6)}, ${point[0].toFixed(6)}`;}},
         {title:t('Distance'),render:(_,r)=>`${r.path.distanceMetres.toFixed(1)} m`},
         {title:t('Notes'),render:(_,r)=><span style={{whiteSpace:'pre-wrap'}}>{r.path.notes}</span>},
         {title:t('Steepness / safety'),render:(_,r)=>r.path.characteristics.map(c=>
@@ -51,24 +47,28 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
 
 export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:string;operationId:string;onClose:()=>void}){
   const offline=useRockdevOffline(),{t}=useLanguage(),latest=useRef(offline);latest.current=offline;
-  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV13;entries:RockdevOfflineQueueEntry[]}>();
+  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV14;entries:RockdevOfflineQueueEntry[]}>();
   const [loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[ack,setAck]=useState(false);
-  const [selected,setSelected]=useState<string[]>(),generation=useRef(0);
+  const [selected,setSelected]=useState<string[]>(),generation=useRef(0),ownerKey=(owner:LegacyApproachOwnerSelection)=>`${owner.sectorId}:${owner.pathId}`;
   const load=async()=>{
     const current=++generation.current;setLoading(true);setError(undefined);setAck(false);setFrozen(undefined);
     try{await latest.current.cacheWorkspace();const w=await latest.current.readSavedWorkspace();
       if(current!==generation.current)return;
-      if(w?.schemaVersion!==13)throw Error('Save the current shared approach workspace before comparing this draft.');
+      if(w?.schemaVersion!==14)throw Error('Save the current entry-free approach workspace before comparing this draft.');
       const entries=latest.current.queue,source=entries.find(e=>e.batch.batchId===batchId);
       const op=source?.batch.schemaVersion===10?source.batch.operations.find(o=>o.operationId===operationId):undefined;
-      setSelected(op?.kind==='APPROACH_SEGMENT'?[...op.selectedPathIds]:undefined);setFrozen({w,entries});
+      const approach=op?.kind==='APPROACH_SEGMENT'?w.access.approaches.find(value=>value.approachId===op.approachId):undefined;
+      setSelected(op?.kind==='APPROACH_SEGMENT'?approach?.owners.filter(owner=>!owner.retiredAt&&op.selectedPathIds.includes(owner.pathId))
+        .map(owner=>ownerKey(owner)):undefined);setFrozen({w,entries});
     }catch(caught){if(current===generation.current)setError(caught instanceof Error?caught.message:String(caught));}
     finally{if(current===generation.current)setLoading(false);}
   };
   useEffect(()=>{void load();return()=>{generation.current++;};},[batchId,operationId]);
   const comparison=useMemo(()=>{
     if(!frozen)return undefined;
-    try{return {value:prepareOfflineApproachRecovery(batchId,operationId,frozen.w,frozen.entries,selected)};}
+    try{return {value:prepareOfflineApproachRecoveryV3(batchId,operationId,frozen.w,frozen.entries,selected?.map(value=>{
+      const split=value.indexOf(':');return {sectorId:value.slice(0,split),pathId:value.slice(split+1)};
+    }))};}
     catch(caught){return {error:caught instanceof Error?caught.message:String(caught)};}
   },[frozen,batchId,operationId,selected]);
   const entry=frozen?.entries.find(e=>e.batch.batchId===batchId),original=entry?.batch.schemaVersion===10?
@@ -83,20 +83,21 @@ export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:st
       <Button loading={loading} disabled={saving||!offline.online||!offline.unlocked} onClick={()=>void load()}>{t('Refresh comparison')}</Button>
       <Button type="primary" loading={saving} disabled={!value||!ack||!offline.online||!offline.unlocked} onClick={async()=>{
         if(!value)return;setSaving(true);setError(undefined);
-        try{await offline.recoverApproachDraft(batchId,operationId,value.revisionKey,selected);onClose();}
+        try{await offline.recoverApproachDraft(batchId,operationId,value.revisionKey,selected?.map(item=>{
+          const split=item.indexOf(':');return {sectorId:item.slice(0,split),pathId:item.slice(split+1)};
+        }));onClose();}
         catch(caught){setAck(false);setError(caught instanceof Error?caught.message:String(caught));}finally{setSaving(false);}
       }}>{t('Queue compared change')}</Button></Space>}>
     <Space direction="vertical" style={{width:'100%'}}>
       <Typography.Paragraph>{t('Review the current record and the proposed result. The earlier draft and receipt are retained. Changed geometry keeps its saved Follow evidence; new endpoint connectors are Free sections.')}</Typography.Paragraph>
       {error||comparison?.error?<Alert type="warning" showIcon message={error??comparison?.error}/>:null}
       {original&&isRockdevOfflineApproachOperation(original)&&original.kind==='APPROACH_SEGMENT'&&w?
-        <Checkbox.Group value={selected??[]} onChange={ids=>{setSelected(ids.map(String));setAck(false);}} options={original.selectedPathIds.map(pathId=>{
-          const a=w.access.approaches.find(a=>a.approachId===original.approachId),owner=a?.owners.find(o=>o.pathId===pathId);
-          const saved=owner&&w.placeHierarchy.places.find(p=>p.placeId===owner.sectorId&&p.kind==='SECTOR');
-          const available=Boolean(saved&&w.access.ownerContext.some(c=>c.pathId===pathId&&c.approachId===original.approachId));
-          return {value:pathId,label:`${saved?.name??owner?.sectorId??pathId}${available?'':` (${t('Save context or exclude this path')})`}`,
-            disabled:!available&&!selected?.includes(pathId)};
-        })}/>:null}
+        <Checkbox.Group value={selected??[]} onChange={ids=>{setSelected(ids.map(String));setAck(false);}} options={(w.access.approaches
+          .find(approach=>approach.approachId===original.approachId)?.owners??[]).filter(owner=>!owner.retiredAt&&original.selectedPathIds.includes(owner.pathId))
+          .map(owner=>{const value=ownerKey(owner),saved=w.placeHierarchy.places.find(place=>place.placeId===owner.sectorId&&place.kind==='SECTOR');
+            const available=Boolean(saved&&w.access.ownerContext.some(context=>context.pathId===owner.pathId&&context.sectorId===owner.sectorId&&
+              context.approachId===original.approachId));return {value,label:`${saved?.name??owner.sectorId} · ${owner.pathId.slice(0,8)}${available?'':` (${t('Save context or exclude this path')})`}`,
+              disabled:!available&&!selected?.includes(value)};})}/>:null}
       {value&&w?<>
         <Typography.Text>{t('Change')}: {t(value.operation.kind.replace(/^APPROACH_/u,'').replaceAll('_',' ').toLowerCase())}</Typography.Text>
         <AccessComparison title={t('Current')} access={value.current} op={value.operation} w={w}/>

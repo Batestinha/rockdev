@@ -1,11 +1,15 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {canonicalJson} from '@topomare/rockdev-contracts';
 import {describe,expect,it} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevSharedApproachServiceV3} from '../src/rockdev/shared-approach-service-v3.js';
 import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
 import {RockdevOfflineApproachSyncV11} from '../src/rockdev/offline-approach-sync-v11.js';
 import {RockdevOfflineSyncV11Service} from '../src/rockdev/offline-sync-v11-service.js';
+import {RockdevOfflineApproachSyncV10} from '../src/rockdev/offline-approach-sync-v10.js';
+import {RockdevOfflineSyncV10Service} from '../src/rockdev/offline-sync-v10-service.js';
 import {RockdevOfflineSyncV9Service} from '../src/rockdev/offline-sync-v9-service.js';
+import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {CollaborationService} from '../src/rockdev/collaboration-service.js';
 import type {AccessService} from '../src/access-service.js';
@@ -50,14 +54,35 @@ describe.skipIf(!file)('entry-free shared approaches v3',()=>{
       const allowed={check:async()=>({allowed:true})} as unknown as AccessService,
         legacySync=new RockdevOfflineSyncV9Service(pool,allowed,new RockdevPlaceService(pool,allowed),new CollaborationService(pool)),
         offline=new RockdevOfflineSyncV11Service(pool,legacySync,new RockdevOfflineApproachSyncV11(allowed,service)),
-        operationId=randomUUID(),batch={schemaVersion:11 as const,contract:'topomare.rockdev.offline-sync.v11' as const,
-          batchId:randomUUID(),deviceId:randomUUID(),createdAt:'2026-10-07T12:01:00Z',operations:[{kind:'APPROACH_PATH' as const,
-            operationId,observedAt:'2026-10-07T12:01:00Z',approachId,pathId:alternativePath,selectedSectorIds:[sectorA],
-            ownerContext:accessA.ownerContext.filter(context=>context.pathId===alternativePath),notes:{expectedRevision:1,value:'Saved offline'}}]};
+        deviceId=randomUUID(),legacyOperation={kind:'APPROACH_PATH' as const,operationId:randomUUID(),observedAt:'2026-10-07T12:01:00Z',
+          approachId,pathId:alternativePath,ownerContext:accessA.ownerContext.filter(context=>context.pathId===alternativePath),
+          notes:{expectedRevision:1,value:'Original retained draft'}},legacyBatch={schemaVersion:10 as const,
+          contract:'topomare.rockdev.offline-sync.v10' as const,batchId:randomUUID(),deviceId,
+          createdAt:'2026-10-07T12:01:00Z',operations:[legacyOperation]};
+      const legacyApproaches=new RockdevSharedApproachService(pool,new ApproachNetworkService(pool,'/tmp/unused-v2-network')),
+        legacyOffline=new RockdevOfflineSyncV10Service(pool,legacySync,new RockdevOfflineApproachSyncV10(allowed,legacyApproaches)),
+        legacyReceipt=await legacyOffline.submit(actor,legacyBatch);
+      expect(legacyReceipt).toMatchObject({stage:'NEEDS_REVIEW',results:[{status:'REJECTED',reason:'upgrade_required'}]});
+      const invalidRecovery={schemaVersion:11 as const,contract:'topomare.rockdev.offline-sync.v11' as const,
+        batchId:randomUUID(),deviceId,createdAt:'2026-10-07T12:01:30Z',operations:[{kind:'APPROACH_PATH' as const,
+          operationId:randomUUID(),observedAt:'2026-10-07T12:01:30Z',approachId,pathId:alternativePath,selectedSectorIds:[sectorA],
+          ownerContext:accessA.ownerContext.filter(context=>context.pathId===alternativePath),notes:{expectedRevision:1,value:'Tampered'},
+          legacyRecoveryOf:{batchId:legacyBatch.batchId,operationId:legacyOperation.operationId,
+            operationSha256:'c'.repeat(64),revisionKey:'b'.repeat(64)}}]};
+      expect(await offline.submit(actor,invalidRecovery)).toMatchObject({stage:'NEEDS_REVIEW',
+        results:[{status:'REJECTED',reason:'dependency_failed'}]});
+      const operationId=randomUUID(),batch={schemaVersion:11 as const,contract:'topomare.rockdev.offline-sync.v11' as const,
+          batchId:randomUUID(),deviceId,createdAt:'2026-10-07T12:02:00Z',operations:[{kind:'APPROACH_PATH' as const,
+            operationId,observedAt:'2026-10-07T12:02:00Z',approachId,pathId:alternativePath,selectedSectorIds:[sectorA],
+            ownerContext:accessA.ownerContext.filter(context=>context.pathId===alternativePath),notes:{expectedRevision:1,value:'Saved offline'},
+            legacyRecoveryOf:{batchId:legacyBatch.batchId,operationId:legacyOperation.operationId,
+              operationSha256:createHash('sha256').update(canonicalJson(legacyOperation)).digest('hex'),revisionKey:'b'.repeat(64)}}]};
       const synced=await offline.submit(actor,batch);expect(synced).toMatchObject({stage:'COMMITTED',results:[{status:'APPLIED',recordId:alternativePath,
         approachMutation:{schemaVersion:3,resourceKind:'PATH',resourceId:alternativePath}}]});
       expect((await offline.submit(actor,batch)).replayed).toBe(true);
       expect((await service.forPlace(actor,sectorA)).approaches[0]!.paths.find(path=>path.pathId===alternativePath)!.notes).toBe('Saved offline');
+      expect((await owner.query<{schema_version:number}>(`SELECT schema_version FROM rockdev.offline_sync_batches_v9
+        WHERE batch_id=ANY($1::uuid[]) ORDER BY schema_version`,[[legacyBatch.batchId,batch.batchId]])).rows.map(row=>row.schema_version)).toEqual([10,11]);
       const forked=await service.path(actor,approachId,sharedPath,{...common(),selectedSectorIds:[sectorA],
         ownerContext:accessA.ownerContext,notes:{expectedRevision:1,value:'A-only note'}});
       expect(forked.forkedPathId).toBeDefined();

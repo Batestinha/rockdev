@@ -5,7 +5,7 @@ import {
   RockdevOfflineSyncBatchV8Schema,
   ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V9_CONTRACT,ROCKDEV_OFFLINE_SYNC_V10_CONTRACT,ROCKDEV_OFFLINE_SYNC_V11_CONTRACT,
-  RockdevOfflineSyncBatchV10Schema,RockdevOfflineApproachOperationSchema,isRockdevOfflineApproachOperation,type RockdevOfflineOperationV10,
+  RockdevOfflineSyncBatchV10Schema,isRockdevOfflineApproachOperation,type RockdevOfflineOperationV10,
   RockdevOfflineSyncBatchV11Schema,RockdevOfflineApproachOperationV11Schema,isRockdevOfflineApproachOperationV11,
   type RockdevOfflineApproachOperationV11,
   RockdevOfflineSyncBatchV9Schema,
@@ -32,7 +32,7 @@ import {sharedApproachesEnabled} from './combined-features.js';
 import {clearPortableApproachNetworks} from './approach-network-offline.js';
 import {approachJournalDrafts} from './offline-approach-drafts.js';
 import {approachJournalDraftsV3,projectApproachOperationV3} from './offline-approach-drafts-v3.js';
-import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
+import {prepareOfflineApproachRecoveryV3,type LegacyApproachOwnerSelection} from './offline-approach-recovery-v3.js';
 import {DrawpileWorkflowProvider} from './DrawpileWorkflowContext.js';
 import {offlineOperationPermission,validateOfflineCapture,recoverOfflineStructuralDraft} from "./offline-field-journal.js";
 import {uploadProtectedPhotoParts} from "./protected-upload.js";
@@ -85,7 +85,7 @@ interface RockdevOfflineController {
   queueBoulderDraft(operation:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>;
   retryStaleField(batchId:string,mutationId:string):Promise<void>;
   retryStaleOperation(batchId:string,operationId:string):Promise<void>;
-  recoverApproachDraft(batchId:string,operationId:string,revisionKey:string,selectedPathIds?:string[]):Promise<void>;
+  recoverApproachDraft(batchId:string,operationId:string,revisionKey:string,selectedOwners?:LegacyApproachOwnerSelection[]):Promise<void>;
   sync(): Promise<void>;
   setMobileDataAllowed(allowed: boolean): Promise<void>;
   rememberApproachSnapRadius(radiusMetres:number):Promise<void>;
@@ -647,34 +647,35 @@ export function RockdevOfflineProvider({
     await refreshPending();setStatus("The saved action was queued against the compared revision. Its earlier receipt remains available.");
   },[cacheWorkspace,online,refreshPending,retryStaleField,session.user.id,snapshot]);
 
-  const recoverApproachDraft=useCallback(async(batchId:string,operationId:string,revisionKey:string,selectedPathIds?:string[])=>{
+  const recoverApproachDraft=useCallback(async(batchId:string,operationId:string,revisionKey:string,selectedOwners?:LegacyApproachOwnerSelection[])=>{
     if(!offlineFieldEnabled||!sharedApproachesEnabled)throw Error('Shared approach recovery is not yet enabled.');
     const store=storeRef.current;
     if(!store||!online)throw Error('Unlock this account’s workspace and reconnect before recovering a draft.');
     if(await requestRockdevOfflinePersistence()!=='PERSISTENT')throw Error('Persistent browser storage is required before retaining a recovery.');
     const latest=await store.loadSnapshot(),entries=await store.queueEntries();
-    if(storeRef.current!==store||latest?.identity.id!==session.user.id||latest.workspace.schemaVersion!==13||latest.deviceRevokedAt)
-      throw Error('Refresh this account’s current workspace before recovery.');
-    const compared=prepareOfflineApproachRecovery(batchId,operationId,latest.workspace,entries,selectedPathIds);
+    if(storeRef.current!==store||latest?.identity.id!==session.user.id||latest.workspace.schemaVersion!==14||latest.deviceRevokedAt)
+      throw Error('Refresh this account’s current entry-free workspace before recovery.');
+    const compared=prepareOfflineApproachRecoveryV3(batchId,operationId,latest.workspace,entries,selectedOwners);
     if(compared.revisionKey!==revisionKey)throw Error('The workspace or dependencies changed. Refresh and compare the draft again.');
-    if(entries.some(e=>e.batch.schemaVersion===10&&e.batch.recoveryOf?.batchId===batchId&&
-      e.batch.recoveryOf.operationId===operationId&&e.batch.recoveryOf.revisionKey===revisionKey))
+    if(entries.some(entry=>entry.batch.schemaVersion===11&&entry.batch.operations.some(operation=>
+      isRockdevOfflineApproachOperationV11(operation)&&operation.legacyRecoveryOf?.batchId===batchId&&
+      operation.legacyRecoveryOf.operationId===operationId&&operation.legacyRecoveryOf.revisionKey===revisionKey)))
       throw Error('This compared draft was already queued for recovery.');
     const deviceId=await store.currentDeviceId();
     if(deviceId!==compared.deviceId||!latest.permit)throw Error('This original device needs a current offline permit.');
-    await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,offlineOperationPermission(compared.operation));
+    await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,'rockdev.curate');
     if(!await checkRockdevOfflineDevice(deviceId))throw Error('This offline device has been revoked. Saved drafts remain on this device.');
     const identity=await store.nextBatchIdentity();
     if(storeRef.current!==store||identity.deviceId!==deviceId)throw Error('Offline device identity changed during recovery.');
-    const operation=RockdevOfflineApproachOperationSchema.parse({...compared.operation,
+    const operation=RockdevOfflineApproachOperationV11Schema.parse({...compared.operation,
       operationId:await recoveryId('mutation',batchId,operationId,revisionKey),observedAt:new Date().toISOString()});
-    const batch=RockdevOfflineSyncBatchV10Schema.parse({schemaVersion:10,contract:ROCKDEV_OFFLINE_SYNC_V10_CONTRACT,
+    const batch=RockdevOfflineSyncBatchV11Schema.parse({schemaVersion:11,contract:ROCKDEV_OFFLINE_SYNC_V11_CONTRACT,
       batchId:await recoveryId('batch',batchId,operationId,revisionKey),deviceId,createdAt:new Date().toISOString(),operations:[operation]});
-    await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,offlineOperationPermission(operation));
+    await verifyRockdevOfflinePermit(latest.permit,session.user.id,deviceId,'rockdev.curate');
     if(storeRef.current!==store)throw Error('The offline workspace was locked during recovery.');
     try{await store.enqueue({...batch,accountId:session.user.id,submissionState:'NEVER_ATTEMPTED',objects:[],sequence:identity.sequence,
       recoveryOf:{batchId,operationId,revisionKey}});}catch(error){
-      if((await store.queueEntries()).some(e=>e.batch.batchId===batch.batchId))throw Error('This compared draft was already queued for recovery.');throw error;
+      if((await store.queueEntries()).some(entry=>entry.batch.batchId===batch.batchId))throw Error('This compared draft was already queued for recovery.');throw error;
     }
     await refreshPending();setStatus('The compared approach draft is queued. Its original request, dependencies and receipt remain available.');
   },[online,refreshPending,session.user.id]);

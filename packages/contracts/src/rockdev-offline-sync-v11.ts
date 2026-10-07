@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {IsoDateTimeSchema,UuidSchema} from './common.js';
+import {IsoDateTimeSchema,Sha256Schema,UuidSchema} from './common.js';
 import {RockdevOfflineOperationV9Schema,RockdevOfflineOperationReceiptV9Schema,
   RockdevOfflineSyncBatchV9Schema,RockdevOfflineSyncReceiptV9Schema} from './rockdev-offline-sync-v9.js';
 import {ApproachCreateRequestV3Schema,ApproachIdentityPatchV3Schema,ApproachMembershipPatchV3Schema,
@@ -9,8 +9,11 @@ import {ApproachCreateRequestV3Schema,ApproachIdentityPatchV3Schema,ApproachMemb
 import {RockdevOfflineSyncBatchV10Schema} from './rockdev-offline-sync-v10.js';
 
 export const ROCKDEV_OFFLINE_SYNC_V11_CONTRACT='topomare.rockdev.offline-sync.v11' as const;
+const LegacyRecoverySchema=z.object({batchId:UuidSchema,operationId:UuidSchema,operationSha256:Sha256Schema,
+  revisionKey:Sha256Schema}).strict();
 const Common={operationId:UuidSchema,observedAt:IsoDateTimeSchema,dependsOn:z.array(UuidSchema).max(99).optional(),
-  journalDependencies:z.array(z.object({batchId:UuidSchema,operationId:UuidSchema}).strict()).max(99).optional()};
+  journalDependencies:z.array(z.object({batchId:UuidSchema,operationId:UuidSchema}).strict()).max(99).optional(),
+  legacyRecoveryOf:LegacyRecoverySchema.optional()};
 const requests={APPROACH_CREATE:ApproachCreateRequestV3Schema,APPROACH_IDENTITY:ApproachIdentityPatchV3Schema,
   APPROACH_SEGMENT:ApproachSegmentPatchV3Schema,APPROACH_PATH:ApproachPathPatchV3Schema,
   APPROACH_OWNERS:ApproachMembershipPatchV3Schema,APPROACH_RETIRE:ApproachRetireV3Schema,
@@ -39,7 +42,7 @@ export function rockdevOfflineApproachTargetV11(operation:RockdevOfflineApproach
       {resourceKind:'PARKING' as const,resourceId:operation.parkingId}:{resourceKind:'APPROACH' as const,resourceId:operation.approachId};
 }
 export function rockdevOfflineApproachRequestV11(operation:RockdevOfflineApproachOperationV11){
-  const {operationId,kind,dependsOn:_depends,journalDependencies:_journal,...fields}=operation;
+  const {operationId,kind,dependsOn:_depends,journalDependencies:_journal,legacyRecoveryOf:_legacy,...fields}=operation;
   const extra=kind==='APPROACH_SEGMENT'?['approachId','segmentId']:kind==='APPROACH_PATH'?['approachId','pathId']:
     kind==='APPROACH_IDENTITY'||kind==='APPROACH_OWNERS'||kind==='APPROACH_RETIRE'?['approachId']:
     kind==='APPROACH_PREFERENCES'?['sectorId']:kind==='APPROACH_PARKING_UPDATE'||kind==='APPROACH_PARKING_RETIRE'?['parkingId']:[];
@@ -63,6 +66,9 @@ export const RockdevOfflineSyncBatchV11Schema=z.object({schemaVersion:z.literal(
       if(new Set(references.map(reference=>`${reference.batchId}:${reference.operationId}`)).size!==references.length||
         references.some(reference=>reference.batchId===batch.batchId||reference.operationId===operation.operationId))
         ctx.addIssue({code:'custom',path:['operations',index],message:'Retained approach dependencies must name unique earlier batches'});
+      if(operation.legacyRecoveryOf&&(operation.legacyRecoveryOf.batchId===batch.batchId||
+        operation.legacyRecoveryOf.operationId===operation.operationId))
+        ctx.addIssue({code:'custom',path:['operations',index,'legacyRecoveryOf'],message:'Legacy recovery must identify another original operation'});
       const checked=(()=>{try{rockdevOfflineApproachRequestV11(operation);return undefined;}catch(error){return error;}})();
       if(checked instanceof z.ZodError)for(const issue of checked.issues)ctx.addIssue({...issue,path:['operations',index,...issue.path]});
     }

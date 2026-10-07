@@ -34,6 +34,26 @@ export class RockdevOfflineSyncV11Service{
         dependencies.push(row.receipt?C.RockdevOfflineOperationReceiptV11Schema.parse(row.receipt):
           {operationId:reference.operationId,status:'DEFERRED',reason:'dependency_pending'});
       }
+      if(C.isRockdevOfflineApproachOperationV11(operation)&&operation.legacyRecoveryOf){
+        const reference=operation.legacyRecoveryOf,row=(await this.pool.query<{
+          actor_user_id:string;device_id:string;request:unknown;receipt:unknown|null;
+        }>(`SELECT batch.actor_user_id,batch.device_id,identity.request,receipt.receipt
+          FROM rockdev.offline_sync_batches_v9 batch
+          JOIN rockdev.offline_sync_operation_identities_v9 identity ON identity.batch_id=batch.batch_id
+          LEFT JOIN rockdev.offline_sync_operation_receipts_v9 receipt
+            ON receipt.batch_id=batch.batch_id AND receipt.operation_id=identity.operation_id
+          WHERE batch.batch_id=$1 AND identity.operation_id=$2 AND identity.actor_user_id=$3 AND batch.schema_version=10`,
+          [reference.batchId,reference.operationId,actor])).rows[0];
+        // A never-submitted v10 journal exists only on the enrolled device. If
+        // the server has seen it, the recovery link must match its exact bytes,
+        // account/device and non-applied receipt.
+        if(row){const legacy=C.RockdevOfflineOperationV10Schema.safeParse(row.request),receipt=row.receipt?
+            C.RockdevOfflineOperationReceiptV10Schema.safeParse(row.receipt):undefined;
+          if(row.actor_user_id!==actor||row.device_id!==batch.deviceId||!legacy.success||
+            !C.isRockdevOfflineApproachOperation(legacy.data)||createHash('sha256').update(C.canonicalJson(row.request)).digest('hex')!==reference.operationSha256||
+            receipt&&!receipt.success||receipt?.success&&receipt.data.status==='APPLIED')
+            dependencies.push({operationId:reference.operationId,status:'REJECTED',reason:'invalid_legacy_recovery'});}
+      }
       const blocked=dependencies.some(result=>result.status==='DEFERRED')?'DEFERRED' as const:
         dependencies.some(result=>result.status!=='APPLIED')?'REJECTED' as const:undefined;
       results.push(await this.process(actor,batch.batchId,ordinal,operation,blocked,credential));

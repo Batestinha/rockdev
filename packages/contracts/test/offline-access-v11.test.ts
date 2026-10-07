@@ -23,4 +23,14 @@ describe('offline entry-free access v11',()=>{
     expect(retained.schemaVersion).toBe(10);expect(retained.operations[0]).toEqual(operation);
     expect(RockdevOfflineSyncBatchV11Schema.safeParse({...batch,schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11'}).success).toBe(false);
   });
+  it('binds an explicit v11 recovery to the digest of a retained v10 operation without sending recovery metadata to access mutations',()=>{
+    const operation=RockdevOfflineApproachOperationV11Schema.parse({kind:'APPROACH_PARKING_CREATE',operationId:id(15),observedAt,
+      parkingId:id(16),name:'Recovered parking',notes:'',location:{type:'Point',coordinates:[-9,38]},provenance:{source:'MANUAL'},placeIds:[id(17)],
+      legacyRecoveryOf:{batchId:id(18),operationId:id(19),operationSha256:'a'.repeat(64),revisionKey:'b'.repeat(64)}});
+    expect(rockdevOfflineApproachRequestV11(operation)).not.toHaveProperty('legacyRecoveryOf');
+    expect(RockdevOfflineSyncBatchV11Schema.safeParse({schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11',
+      batchId:id(18),deviceId:id(20),createdAt:observedAt,operations:[operation]}).success).toBe(false);
+    expect(RockdevOfflineSyncBatchV11Schema.safeParse({schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11',
+      batchId:id(21),deviceId:id(20),createdAt:observedAt,operations:[operation]}).success).toBe(true);
+  });
 });
