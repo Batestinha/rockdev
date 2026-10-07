@@ -77,6 +77,8 @@ const productionMigrationTargets = new Set([
   "252_product_place_quarantine.sql","253_google_3d_runtime_accounts.sql","254_dgt_provider_account_provenance.sql",
   "255_scanning_manual_batch_order.sql","256_scanning_wait_for_lidar_registration.sql",
   "257_scanning_input_download_admission.sql","258_scanning_registration_preflight.sql","259_container_name_components.sql","260_scanning_manual_amendments.sql","261_discovery_context_admission.sql","262_discovery_context_assessment_keys.sql",
+  "263_scanning_liveness_recovery.sql","264_entry_free_shared_access_v3.sql","265_offline_access_v11.sql",
+  "266_catalog_v6_entry_free_access_boundary.sql","267_map_pack_v10_entry_free_workspace.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -262,7 +264,9 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql",
     "252_product_place_quarantine.sql","253_google_3d_runtime_accounts.sql","254_dgt_provider_account_provenance.sql",
     "255_scanning_manual_batch_order.sql","256_scanning_wait_for_lidar_registration.sql",
-    "257_scanning_input_download_admission.sql","258_scanning_registration_preflight.sql","259_container_name_components.sql","260_scanning_manual_amendments.sql","261_discovery_context_admission.sql","262_discovery_context_assessment_keys.sql"].includes(migrationTarget),
+    "257_scanning_input_download_admission.sql","258_scanning_registration_preflight.sql","259_container_name_components.sql","260_scanning_manual_amendments.sql","261_discovery_context_admission.sql","262_discovery_context_assessment_keys.sql",
+    "263_scanning_liveness_recovery.sql","264_entry_free_shared_access_v3.sql","265_offline_access_v11.sql",
+    "266_catalog_v6_entry_free_access_boundary.sql","267_map_pack_v10_entry_free_workspace.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
