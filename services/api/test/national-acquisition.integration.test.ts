@@ -99,6 +99,7 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await raw.reacquired({operationId:inputCheck!.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey});
       expect(await service.queueRegistration()).toBe(0);
       expect(await raw.claim()).toBeUndefined();
+      expect((await admission())['rockdev-detector'].foreground.queued).toBe(1);
       if(existingJob)expect((await owner.query('SELECT attempts,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[existingJob])).rows[0])
         .toEqual({attempts:4,failure_code:'DISCOVERY_STAGE_FAILED'});
       const work=(await discovery.claim('foreground'))!;expect(work.kind).toBe('REGISTER_SOURCE');

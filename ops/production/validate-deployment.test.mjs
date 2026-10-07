@@ -816,6 +816,22 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     "rockdev-source-refresh": job(false, false),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
+  let bypassedAcquisition = 0, bypassedDiscovery = 0;
+  const readyRegistration = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("j.kind='REGISTER_SOURCE'") &&
+      (!sql.includes("rockdev.discovery_manual_job(j)") || sql.includes("IS TRUE")),
+  }] }) }, { ...options, dgtEnabled: true, discoveryEnabled: true,
+    nationalAcquisition: { pending: async () => false },
+    nationalRawAssets: { pending: async () => { bypassedAcquisition += 1; return true; } },
+    discovery: { pending: async () => { bypassedDiscovery += 1; return true; } },
+    dgt: { nextCredentialValidation: async () => { bypassedAcquisition += 1; return {}; },
+      nextPreviewRequest: async () => null, networkWorkPending: async () => false,
+      nextRetentionWork: async () => null } });
+  assert.equal(readyRegistration["rockdev-acquisition"].background.queued, 0);
+  assert.equal(readyRegistration["rockdev-detector"].foreground.queued, 1);
+  assert.equal(readyRegistration["rockdev-detector"].background.queued, 0);
+  assert.equal(bypassedAcquisition, 0);
+  assert.equal(bypassedDiscovery, 0);
   const pausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
     pending: sql.includes("FROM rockdev.national_processing_control") && sql.includes("AND paused"),
   }] }) }, { ...options, discoveryEnabled: true });

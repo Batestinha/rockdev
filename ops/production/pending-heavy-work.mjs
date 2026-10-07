@@ -18,7 +18,18 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   // reads from hiding already downloaded input behind their admission deadline.
   const registrationBridge = Boolean(discoveryEnabled && nationalAcquisition &&
     await nationalAcquisition.pending(true));
-  const acquisition = dgtEnabled && !registrationBridge && (
+  // Once the bridge has created and prepared the registration job, keep that
+  // same pipeline stage ahead of broad acquisition/retention/frontier probes.
+  // Otherwise a cold unrelated query can hide a fully downloaded, runnable
+  // REGISTER_SOURCE job until the provider admission deadline expires.
+  const runnableRegistration = discoveryEnabled && await exists(`SELECT 1
+    FROM rockdev.discovery_jobs j
+    JOIN rockdev.national_processing_control p USING(territory)
+    WHERE j.kind='REGISTER_SOURCE' AND rockdev.scanning_job_allowed(j)
+      AND NOT p.paused AND j.state IN ('QUEUED','RUNNING')
+      AND j.retry_after<=clock_timestamp()
+      AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())`);
+  const acquisition = dgtEnabled && !registrationBridge && !runnableRegistration && (
     Boolean(discoveryEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
     Boolean(nationalRawAssets && await nationalRawAssets.pending()) ||
     Boolean(await dgt.nextCredentialValidation())
@@ -42,7 +53,7 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
           WHERE approved_at > latest.submitted_at
         )
     )`, [dgtAgentImageDigest]);
-  const detector = discoveryEnabled && (registrationBridge ||
+  const detector = discoveryEnabled && (registrationBridge || runnableRegistration ||
     Boolean(discovery && await discovery.pending()));
   const scanningPaused = discoveryEnabled && await exists(`SELECT 1 WHERE EXISTS (
       SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused
