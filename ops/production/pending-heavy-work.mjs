@@ -12,7 +12,13 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   if (dgtEnabled && !/^sha256:[a-f0-9]{64}$/u.test(dgtAgentImageDigest ?? "")) {
     throw new Error("DGT pending work requires the deployed agent image digest");
   }
-  const acquisition = dgtEnabled && (
+  // A REGISTER cell must first become a discovery job before another large
+  // acquisition can advance. Probe that narrow bridge first: besides matching
+  // the pipeline order, it prevents unrelated raw-retention and queued-frontier
+  // reads from hiding already downloaded input behind their admission deadline.
+  const registrationBridge = Boolean(discoveryEnabled && nationalAcquisition &&
+    await nationalAcquisition.pending(true));
+  const acquisition = dgtEnabled && !registrationBridge && (
     Boolean(discoveryEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
     Boolean(nationalRawAssets && await nationalRawAssets.pending()) ||
     Boolean(await dgt.nextCredentialValidation())
@@ -36,10 +42,8 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
           WHERE approved_at > latest.submitted_at
         )
     )`, [dgtAgentImageDigest]);
-  const detector = discoveryEnabled && (
-    Boolean(discovery && await discovery.pending()) ||
-    Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
-  );
+  const detector = discoveryEnabled && (registrationBridge ||
+    Boolean(discovery && await discovery.pending()));
   const scanningPaused = discoveryEnabled && await exists(`SELECT 1 WHERE EXISTS (
       SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused
     ) OR EXISTS (
