@@ -530,7 +530,9 @@ test("current images require the current schema in both operator gates", () => {
 test('current scanning and container-name migrations retain offline compatibility and exact reader image binding',()=>{
   const current=new Map(environment);current.set('ROCKDEV_OFFLINE_SYNC_V9_ENABLED','true');
   for(const target of ['255_scanning_manual_batch_order.sql','256_scanning_wait_for_lidar_registration.sql',
-    '257_scanning_input_download_admission.sql','258_scanning_registration_preflight.sql','259_container_name_components.sql','260_scanning_manual_amendments.sql','261_discovery_context_admission.sql','262_discovery_context_assessment_keys.sql']){
+    '257_scanning_input_download_admission.sql','258_scanning_registration_preflight.sql','259_container_name_components.sql','260_scanning_manual_amendments.sql','261_discovery_context_admission.sql','262_discovery_context_assessment_keys.sql',
+    '263_scanning_liveness_recovery.sql','264_entry_free_shared_access_v3.sql','265_offline_access_v11.sql',
+    '266_catalog_v6_entry_free_access_boundary.sql','267_map_pack_v10_entry_free_workspace.sql']){
     current.set('ROCKDEV_MIGRATION_TARGET',target);assert.doesNotThrow(()=>validateReleaseEnvironment(current,{allowExample:true}));
   }
   current.set('ROCKDEV_DGT_AGENT_IMAGE_DIGEST','sha256:'+'f'.repeat(64));
@@ -796,8 +798,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
     if (sql.includes("agentImageDigest")) assert.deepEqual(parameters, [options.dgtAgentImageDigest]);
     if (sql.includes('national_map_pack_work')) {
-      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9'\)/u);
-      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9','10'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9','10'\)/u);
       assert.match(sql, /w\.state='READY'.*p\.expires_at>clock_timestamp\(\)/u);
       assert.match(sql, /e\.event='DELIVERY_READY'/u);
       assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);
