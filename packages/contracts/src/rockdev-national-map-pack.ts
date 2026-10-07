@@ -16,7 +16,7 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   savedSectorIds:z.array(UuidSchema).max(128).optional(),
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
   sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean().optional(),
@@ -25,7 +25,7 @@ export const NationalMapPackRequestSchema = z.object({
 }).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length &&
   (r.schemaVersion<7||r.layerIds.includes('lneg-geological-sheets')) &&
   (r.schemaVersion>=8 ? r.includeRouting===undefined : typeof r.includeRouting==='boolean')&&
-  (r.schemaVersion===9?r.savedSectorIds!==undefined&&new Set(r.savedSectorIds).size===r.savedSectorIds.length:r.savedSectorIds===undefined), "Map sources must be unique and recent packs must include geology");
+  (r.schemaVersion>=9?r.savedSectorIds!==undefined&&new Set(r.savedSectorIds).size===r.savedSectorIds.length:r.savedSectorIds===undefined), "Map sources must be unique and recent packs must include geology");
 export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
 
 export const NationalMapPackFilePlanSchema = z.object({
@@ -39,7 +39,7 @@ export const NationalMapPackFilePlanSchema = z.object({
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9","topomare.rockdev.map-pack-plan.v10"]),
   approachNetworks:z.array(NationalPackApproachNetworkSchema).min(1).max(128).optional(),
   savedSectorContext:NationalPackSavedSectorContextSchema.optional(),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
@@ -53,12 +53,13 @@ export const NationalMapPackPlanSchema = z.object({
     ctx.addIssue({code:'custom',message:'Recent packs have no navigation routing graph or files'});
   const networkFiles=p.files.filter(f=>f.kind==='APPROACH_NETWORK_MANIFEST'||f.kind==='APPROACH_NETWORK_SHARD');
   if(p.schemaVersion<9&&(p.approachNetworks!==undefined||p.savedSectorContext!==undefined||networkFiles.length))
-    ctx.addIssue({code:'custom',message:'Authoring networks and shared Sector context require map-pack v9'});
-  if(p.schemaVersion===9){
+    ctx.addIssue({code:'custom',message:'Authoring networks and shared Sector context require map-pack v9 or later'});
+  if(p.schemaVersion>=9){
     const networks=p.approachNetworks??[];
     if(!p.savedSectorContext||JSON.stringify(p.savedSectorContext.sectorIds)!==JSON.stringify(p.request.savedSectorIds)||
+      p.savedSectorContext.workspaceContract!==(p.schemaVersion===9?'topomare.rockdev.offline.v13':'topomare.rockdev.offline.v14')||
       networks.filter(n=>n.role==='CURRENT').length!==1||new Set(networks.map(n=>n.binding.releaseId)).size!==networks.length)
-      ctx.addIssue({code:'custom',message:'Version 9 requires one current network and its saved Sector workspace context'});
+      ctx.addIssue({code:'custom',message:'Recent packs require one current network and their versioned saved Sector workspace context'});
     const expected=networks.flatMap(n=>[{sha256:n.binding.manifestSha256,byteSize:null,kind:'APPROACH_NETWORK_MANIFEST',sourceVersion:n.binding.releaseId},
       ...n.shardIds.map(id=>{const s=n.manifest.shards.find(s=>s.shardId===id)!;return {sha256:s.sha256,byteSize:s.byteSize,kind:'APPROACH_NETWORK_SHARD',sourceVersion:n.binding.releaseId};})]);
     if(expected.length!==networkFiles.length||expected.length>384||networks.reduce((sum,n)=>sum+n.shardIds.length,0)>256||
@@ -98,7 +99,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9","topomare.rockdev.map-pack.v10"]),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -119,7 +120,7 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9)]), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), packId: UuidSchema, requestId: UuidSchema,
   replannedFromPackId: UuidSchema.optional(),
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
@@ -221,7 +222,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       kind:'GEOLOGY_ASSET',path:`geology/${artifact.sha256}`,sourceSha256:artifact.sha256,sourceByteSize:artifact.byteSize,
       minimumZoom:null,maximumZoom:null,plannedTiles:0});
   }
-  if(request.schemaVersion===9){
+  if(request.schemaVersion>=9){
     if(!approachNetworks)throw Error('This map download needs its frozen pedestrian authoring network');
     for(const raw of approachNetworks){const network=NationalPackApproachNetworkSchema.parse(raw);
       if(coverageDigest(network.manifest)!==network.binding.manifestSha256)throw Error('Authoring network manifest differs from its pinned digest');
@@ -235,6 +236,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
     }
   }
   return NationalMapPackPlanSchema.parse({ schemaVersion: request.schemaVersion, contract: `topomare.rockdev.map-pack-plan.v${request.schemaVersion}`,
-    ...(request.schemaVersion===9?{approachNetworks,savedSectorContext:{workspaceContract:'topomare.rockdev.offline.v13',sectorIds:request.savedSectorIds}}:{}),
+    ...(request.schemaVersion>=9?{approachNetworks,savedSectorContext:{workspaceContract:request.schemaVersion===9?
+      'topomare.rockdev.offline.v13':'topomare.rockdev.offline.v14',sectorIds:request.savedSectorIds}}:{}),
     packId, request, catalog, geographicSearch,mapLayers,scanCoverage,...(geology?{geology}:{}), createdAt, files });
 }

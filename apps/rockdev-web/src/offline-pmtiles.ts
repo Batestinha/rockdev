@@ -266,7 +266,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5|6|7|8|9; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6|7|8|9|10; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
 }
 export async function verifyAndMountNationalMapPack(

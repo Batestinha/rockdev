@@ -1025,12 +1025,12 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8,9]){
+  for(const version of [5,6,7,8,9,10]){
   if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
-        if(version===9&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
+        if(version>=9&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
         const body=NationalMapPackRequestSchema.parse(request.body);
         if(body.schemaVersion!==version)return reply.code(400).send({error:'map_pack_version_mismatch'});
         const result=await nationalMapPacks.create(actor.topomareUserId,body);

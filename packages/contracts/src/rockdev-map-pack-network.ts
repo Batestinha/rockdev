@@ -10,7 +10,8 @@ export const NationalPackApproachNetworkSchema=z.object({binding:ApproachNetwork
     ctx.addIssue({code:'custom',message:'Pack network coverage must bind unique shards of its immutable release'});
 });
 export type NationalPackApproachNetwork=z.infer<typeof NationalPackApproachNetworkSchema>;
-export const NationalPackSavedSectorContextSchema=z.object({workspaceContract:z.literal('topomare.rockdev.offline.v13'),
+export const NationalPackSavedSectorContextSchema=z.object({workspaceContract:z.union([
+  z.literal('topomare.rockdev.offline.v13'),z.literal('topomare.rockdev.offline.v14')]),
   sectorIds:z.array(UuidSchema).max(128)}).strict().refine(s=>new Set(s.sectorIds).size===s.sectorIds.length,'Saved sectors must be unique');
 // Authored field data and owner contexts live in the encrypted account-bound
 // workspace. Portable map archives contain OSM network files and Sector refs.

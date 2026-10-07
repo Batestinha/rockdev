@@ -146,6 +146,11 @@ describe("verified national map bundle import",()=>{
       expect(v9.files.every(file=>file.kind!=='ROUTING')).toBe(true);
       expect(v9.request).not.toHaveProperty('includeRouting');
       expect((await verifyAndMountNationalMapPack(await bundle(v9),graphFree)).schemaVersion).toBe(9);
+      expect(v9.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v13',sectorIds:[]});
+      const v10=planNationalMapPack(graphFree,{...v9.request,schemaVersion:10,requestId:randomUUID()},
+        randomUUID(),v9.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
+      expect(v10.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v14',sectorIds:[]});
+      expect((await verifyAndMountNationalMapPack(await bundle(v10),graphFree)).schemaVersion).toBe(10);
       expect(savedApproachNetwork(network.selection.binding.manifestSha256)).toEqual(network.manifest);
       const snapped=await runApproachWorker({requestId:randomUUID(),network:network.selection.binding,
         manifest:network.manifest,anchors:network.shard.edges[0]!.coordinates,radiusMetres:25},

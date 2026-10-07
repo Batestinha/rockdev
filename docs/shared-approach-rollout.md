@@ -1,8 +1,9 @@
 # Shared approach rollout
 
-The coordinated entry-free contracts are workspace 14, sync 11, map pack 9,
+The coordinated entry-free contracts are workspace 14, sync 11, map pack 10,
 Rockdev access 3, Catalog proposal/capabilities 6, Catalog access feature 5 and
-Sector access 5. Older snapshots and journals remain immutable. Historical map
+Sector access 5. Map-pack v9 remains bound to the historical workspace 13
+shape; older snapshots, packs and journals remain immutable. Historical map
 packs never mount routing files.
 
 ## Gates
@@ -12,7 +13,7 @@ packs never mount routing files.
    images. Verify Catalog v6 capabilities, Sector-access v5 reads and a curator
    round trip before switching Rockdev authoring.
 2. Deploy RockDev migrations through
-   `266_catalog_v6_entry_free_access_boundary.sql` and the matching APIs and
+   `267_map_pack_v10_entry_free_workspace.sql` and the matching APIs and
    workers. Keep shared authoring disabled while checking
    migrations, authorizations, topo verification and immutable images.
 3. Build the original-node OSM export using the reviewed digest-pinned
@@ -31,7 +32,8 @@ packs never mount routing files.
    `ops/production/compose.approach-network.yaml`, the digest-pinned operator
    image, reviewed operation file and its SHA-256. The container reads the owner
    credential privately and verifies every shard before registration.
-5. Complete fresh and upgrade PostGIS checks, v14/v11 plus retained v10/v9 compatibility,
+5. Complete fresh and upgrade PostGIS checks, workspace v14/sync v11/map-pack
+   v10 plus retained workspace v13/sync v10/map-pack v9 compatibility,
    authorization, network, saved approach and publication checks. Retain the
    actual compatibility receipt. A new explicit registration operation can set
    `selectForAuthoring` and `activateSharedApproaches` true with that receipt's

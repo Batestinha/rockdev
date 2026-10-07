@@ -12,7 +12,7 @@ import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[56789]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v(?:[5-9]|10)-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6|7|8|9=9;
+  private version:5|6|7|8|9|10=10;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -67,7 +67,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9,10].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   private async replanV7(client:PoolClient):Promise<boolean> {
     const candidate=(await client.query<{id:string;actor_user_id:string;plan:unknown;plan_sha256:string}>(`

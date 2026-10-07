@@ -23,7 +23,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline();
   const [savedSectorIds,setSavedSectorIds]=useState<string[]>([]);
-  const savedSectors=offline.unlocked&&offline.snapshot?.workspace.schemaVersion===13?
+  const savedSectors=offline.unlocked&&offline.snapshot?.workspace.schemaVersion===14?
     offline.snapshot.workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR'):[];
   const statusKey=`rockdev-area-request:${actorId}`;
   const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus|undefined>(()=>{
@@ -67,8 +67,8 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     try {
       const {west,south,east,north}=viewport;
       if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
-        if(workspace?.schemaVersion!==13)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
-      const selection={schemaVersion:sharedApproachesEnabled?9 as const:8 as const,
+        if(workspace?.schemaVersion!==14)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
+      const selection={schemaVersion:sharedApproachesEnabled?10 as const:8 as const,
         ...(sharedApproachesEnabled?{savedSectorIds}:{}),layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds};
       const previous=retainedRequest.current;
