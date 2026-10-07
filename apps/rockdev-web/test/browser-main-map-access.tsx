@@ -1,5 +1,5 @@
 // Isolated regression fixture: the actual map and editors, with no live account.
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Button,ConfigProvider,theme} from 'antd';
 import maplibregl from 'maplibre-gl';
@@ -7,15 +7,16 @@ import type {ApproachCoordinate,ApproachSection} from '@topomare/rockdev-contrac
 import {PlaceMap} from '../src/PlaceMap.js';
 import {ApproachMap} from '../src/ApproachMap.js';
 import {ApproachDrawingEditor} from '../src/ApproachDrawingEditor.js';
-import {ApproachEditorSurface,WorkspaceApproachMapContext} from '../src/workspace-approach-map.js';
+import {ApproachEditorSurface,WorkspaceApproachMapContext,type WorkspaceAccessOverlay} from '../src/workspace-approach-map.js';
 import type {WorkspaceMapEditing} from '../src/workspace-map-editing.js';
 import {LanguageProvider} from '../src/language.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 import '../src/styles.css';
 
-const center:ApproachCoordinate=[-9.09,38.44],end:ApproachCoordinate=[-9.0895,38.4404];
+const center:ApproachCoordinate=[-9.09,38.44];
 const fixture={map:undefined as maplibregl.Map|undefined,maps:0,errors:[] as string[],saved:[] as ApproachSection[][],
-  point:undefined as ApproachCoordinate|undefined,editing:false};
+  point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
+  overlaySector:'sector-a'};
 Object.assign(window,{accessFixture:fixture});
 const addControl=maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl=function(...args){
@@ -23,26 +24,42 @@ maplibregl.Map.prototype.addControl=function(...args){
   return addControl.apply(this,args);
 };
 function Fixture(){
-  const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'entry'|'path'>();
-  const [point,setPoint]=useState<ApproachCoordinate>(),[saved,setSaved]=useState<ApproachSection[]>([]);
-  const cancel=()=>setTool(undefined);fixture.point=point;fixture.editing=Boolean(mapEditing);
+  const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'path'>();
+  const [point,setPoint]=useState<ApproachCoordinate>(),[saved,setSaved]=useState<ApproachSection[]>([]),[sector,setSector]=useState<'a'|'b'|'none'>('a'),
+    [fitRevision,setFitRevision]=useState(0);
+  const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>sector==='none'?undefined:{
+    sectorId:`sector-${sector}`,
+    parkings:sector==='a'?[{parkingId:'parking-a',name:'North lay-by',coordinate:[-9.0903,38.4402]}]:
+      [{parkingId:'parking-b',name:'South lay-by',coordinate:[-9.0802,38.432]}],
+    lines:sector==='a'?[{lineId:'shared-line',coordinates:[[-9.0903,38.4402],[-9.075,38.448],[-9.05,38.46]],preferred:true,
+      choices:[
+        {approachId:'approach-a',pathId:'path-a',name:'Ridge path',preferred:true,preferenceTier:1},
+        {approachId:'approach-b',pathId:'path-b',name:'Forest path',preferred:false,preferenceTier:2},
+      ]}]:[{lineId:'sector-b-line',coordinates:[[-9.0802,38.432],[-9.079,38.431]],preferred:false,
+        choices:[{approachId:'approach-c',pathId:'path-c',name:'South path',preferred:false,preferenceTier:null}]}],
+    onParking:parkingId=>fixture.parkingClicks.push(parkingId),
+    onPaths:choices=>fixture.pathClicks.push(choices.map(choice=>choice.pathId)),
+  },[sector]);
+  const cancel=()=>setTool(undefined);fixture.point=point;fixture.editing=Boolean(mapEditing);fixture.overlaySector=`sector-${sector}`;
   return <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><main className="access-browser-fixture">
     <div className="fixture-map"><PlaceMap hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} coordinatePicking={Boolean(mapEditing)} online={false} onSelect={()=>undefined}
       cameraRequest={{center,zoom:17,bearing:0,revision:1}} onCoordinatePick={(lng,lat)=>mapEditing?.onCoordinatePick(lng,lat)}
+      {...(accessOverlay?{accessOverlay,accessFitRevision:fitRevision}:{})}
       {...(mapEditing?.approachDraft?{approachDraft:mapEditing.approachDraft}:{})}
       {...(mapEditing?.geometryFrame?{geometryFrame:mapEditing.geometryFrame}:{})}/></div>
     <aside><WorkspaceApproachMapContext.Provider value={setMapEditing}>
       {!tool?<><Button onClick={()=>{setPoint(undefined);setTool('parking');}}>Add parking</Button>
-        <Button onClick={()=>{setPoint(undefined);setTool('entry');}}>Add named entry</Button>
-        <Button onClick={()=>setTool('path')}>Draw approach</Button></>:null}
-      {tool==='parking'||tool==='entry'?<ApproachEditorSurface open title={tool==='parking'?'Place parking':'Place named Sector entry'}
+        <Button onClick={()=>setTool('path')}>Draw approach</Button>
+        <Button onClick={()=>setFitRevision(value=>value+1)}>Show all access</Button>
+        <Button onClick={()=>setSector('b')}>Open Sector B</Button><Button onClick={()=>setSector('none')}>Close selection</Button></>:null}
+      {tool==='parking'?<ApproachEditorSurface open title="Place parking"
         onCancel={cancel} onOk={cancel} okText="Save" okButtonProps={{disabled:!point}}>
         <ApproachMap online={false} center={center} endpoints={point?[{id:'point',name:'Selected position',coordinate:point}]:[]} onPick={setPoint}/>
         <output aria-label="Selected coordinate">{JSON.stringify(point)}</output>
       </ApproachEditorSurface>:null}
       {tool==='path'?<ApproachEditorSurface open title="Draw a complete Sector approach" onCancel={cancel} footer={null}>
-        <ApproachDrawingEditor online={false} network={null} start={center} end={end} initialSections={saved}
+        <ApproachDrawingEditor online={false} network={null} start={center} initialSections={saved}
           onSave={async sections=>{fixture.saved.push(sections);setSaved(sections);cancel();}}/>
       </ApproachEditorSurface>:null}
     </WorkspaceApproachMapContext.Provider></aside>
