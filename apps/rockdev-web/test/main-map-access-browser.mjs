@@ -1,25 +1,24 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {build} from 'esbuild';
 import {chromium,firefox} from 'playwright-core';
 
 const root=path.resolve(import.meta.dirname,'../../..'),origin='http://127.0.0.1:17849';
 const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
 assert(['chromium','firefox'].includes(engine));
-const built=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-main-map-access.tsx'],bundle:true,write:false,
-  format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',
-  plugins:[{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
-    builder.onLoad({filter:/.*/,namespace:'unused-worker'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));}}],
-  define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
-const assets=new Map(built.outputFiles.map(file=>[path.basename(file.path),file.contents]));
+const assetsDirectory=process.env.ROCKDEV_ACCESS_FIXTURE_ASSETS;
+if(assetsDirectory)assert.equal(path.resolve(assetsDirectory),assetsDirectory);
+const assets=assetsDirectory?new Map(await Promise.all(['fixture.js','fixture.css'].map(async name=>
+  [name,await readFile(path.join(assetsDirectory,name))]))):
+  await (await import('./build-access-browser-fixture.mjs')).buildAccessBrowserFixture(root);
 const scratch=await mkdtemp(path.join(tmpdir(),'rockdev-main-map-access-')),reports=[];
 console.log(JSON.stringify({scratch,owner:'main-map-access-browser',removal:'finally'}));
 try{
   for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
     const context=await ({chromium,firefox})[engine].launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:true,viewport,serviceWorkers:'block',
-      ...(engine==='chromium'?{executablePath:process.env.CHROMIUM_BINARY??'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
+      ...(engine==='chromium'?{...(process.env.ROCKDEV_BROWSER_BUNDLED==='1'?{}:
+        {executablePath:process.env.CHROMIUM_BINARY??'/usr/bin/chromium-browser'}),args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
     try{
       const page=context.pages()[0],errors=[],checks=[];page.on('pageerror',e=>errors.push(e.message));
       await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'})));

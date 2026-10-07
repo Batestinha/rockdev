@@ -1,0 +1,118 @@
+// Real, read-only browser acceptance. Credentials never leave the private mount.
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {constants} from 'node:fs';
+import {mkdir,open,writeFile} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {chromium,firefox} from 'playwright-core';
+
+process.umask(0o077);
+const args={};
+assert.equal((process.argv.length-2)%2,0);
+for(let i=2;i<process.argv.length;i+=2){
+  const key=process.argv[i].replace(/^--/u,'');
+  assert(['credentials','output','browser','role','mobile'].includes(key)&&!args[key]);args[key]=process.argv[i+1];
+}
+assert(['chromium','firefox'].includes(args.browser));
+assert(['viewer','contributor_a','contributor_b','admin'].includes(args.role));
+assert(args.mobile===undefined||['true','false'].includes(args.mobile));
+for(const key of ['credentials','output'])assert(args[key]&&args[key]===resolve(args[key]));
+const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
+const file=await open(join(args.credentials,`${args.role}.json`),constants.O_RDONLY|constants.O_NOFOLLOW);
+let credential;
+try{
+  const s=await file.stat();assert(s.isFile()&&s.uid===process.geteuid()&&s.nlink===1&&(s.mode&0o077)===0&&s.size<=4096);
+  credential=JSON.parse(await file.readFile('utf8'));
+}finally{await file.close();}
+assert.equal(credential.issuer,'https://auth.topomare.de/realms/topomare');
+assert(/^rockdev-e2e-[a-f0-9]{8}-(viewer|contributor-a|contributor-b|admin)$/u.test(credential.username));
+function totp(seed){
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bits=0,value=0;
+  for(const char of seed){const n=alphabet.indexOf(char);assert(n>=0);value=(value<<5)|n;bits+=5;
+    if(bits>=8){bytes.push((value>>>(bits-=8))&255);value&=(1<<bits)-1;}}
+  const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
+  const digest=createHmac('sha1',Buffer.from(bytes)).update(counter).digest(),offset=digest.at(-1)&15;
+  return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');
+}
+await mkdir(args.output,{mode:0o700});
+const engine={chromium,firefox}[args.browser];
+let browser,context,page,stage='launch',authenticated=false,failed=false;
+const checks=[],errors=[],blockedWrites=[];
+const record=(name,detail)=>checks.push({name,passed:true,detail});
+try{
+  browser=await engine.launch({headless:true,...(args.browser==='chromium'?{args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']}: {})});
+  context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},
+    locale:'en-US',...(mobile?{hasTouch:true,...(args.browser==='chromium'?{isMobile:true}:{})}:{})});
+  await context.addInitScript(()=>{
+    if(location.hostname!=='rockdev.topomare.de')return;
+    localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));
+    localStorage.setItem('rockdev-language-v1','en');
+  });
+  page=await context.newPage();
+  page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name});});
+  stage='machine-login';await page.goto(origin,{waitUntil:'domcontentloaded',timeout:45000});
+  for(let i=0;i<12;i++){
+    if(new URL(page.url()).origin===origin&&await page.locator('canvas.maplibregl-canvas').isVisible().catch(()=>false))break;
+    if(await page.locator('#username').isVisible()){
+      await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);await page.locator('#kc-login').click();
+    }else if(await page.locator('#topomare-mfa-select-form').isVisible()){
+      await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
+    }else if(await page.locator('#topomare-mfa-code').isVisible()){
+      // Independent browser contexts must not replay the preceding TOTP period.
+      await page.waitForTimeout(30050-Date.now()%30000);
+      await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
+    }else{
+      const link=page.locator('a[href*="/auth/login"]').first();if(await link.isVisible())await link.click();
+    }
+    await page.waitForTimeout(1000);
+  }
+  await page.waitForURL(url=>url.origin===origin,{timeout:45000});
+  await page.locator('canvas.maplibregl-canvas').waitFor({state:'visible',timeout:45000});
+  authenticated=true;credential=undefined;record('fresh-machine-login',{role:args.role});
+  // No fixture writes, proposals, scanning changes, or saved human sessions.
+  await context.route('**/api/**',route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.origin===origin&&!['GET','HEAD','OPTIONS'].includes(request.method())){
+      blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
+    }
+    return route.continue();
+  });
+  stage='saved-map-camera';await page.goto(origin+'/?view=map&map=-9.09071,38.4402,12,0',{waitUntil:'domcontentloaded'});
+  await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
+  await page.locator('.rockdev-map-legend > summary').waitFor({state:'visible',timeout:45000});
+  await page.waitForTimeout(1800);
+  const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
+  const before=camera();assert(before&&Math.abs(before[2]-12)<0.02);record('saved-map-camera',{zoom:before[2]});
+  stage='public-progress-and-role-boundary';
+  const status=await page.evaluate(async()=>{
+    const progress=await fetch('/api/v5/rockdev/detector/progress',{credentials:'same-origin',cache:'no-store'});
+    const data=await progress.json();
+    const feedback=await fetch('/api/v5/rockdev/detector/feedback',{credentials:'same-origin',cache:'no-store'});
+    return {progress:progress.status,scans:data.scans,feedback:feedback.status};
+  });
+  assert.equal(status.progress,200);assert.equal(status.feedback,args.role==='admin'?200:403);
+  record('public-progress-and-role-boundary',status);
+  await page.screenshot({path:join(args.output,'map-2d.png')});
+  stage='google-3d-and-return';
+  const summary=page.locator('.rockdev-map-legend > summary');
+  if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
+  const toggle=page.getByRole('switch',{name:'Enable Google 3D view',exact:true});
+  assert(await toggle.isEnabled());await toggle.click();
+  await page.locator('gmp-map-3d').waitFor({state:'visible',timeout:45000});
+  await page.getByText('Loading Google 3D…',{exact:true}).waitFor({state:'hidden',timeout:45000});
+  await page.waitForTimeout(2000);await page.screenshot({path:join(args.output,'map-3d.png')});
+  await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
+  await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1);
+  record('google-3d-and-return',{zoomPreserved:true});
+  assert.deepEqual(errors,[]);assert.deepEqual(blockedWrites,[]);
+}catch(error){
+  failed=true;checks.push({name:stage,passed:false,error:error.name});
+  // Never capture the login form or include Playwright's credential-bearing call log.
+  if(authenticated&&new URL(page.url()).origin===origin)
+    await page.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
+}finally{
+  await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
+  const report={browser:args.browser,role:args.role,mobile,authenticated,failed,checks,errors,blockedWrites,fieldWrites:0,fixtureResponses:false};
+  await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
+  console.log(JSON.stringify(report));if(failed)process.exitCode=1;
+}
