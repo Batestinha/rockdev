@@ -47,6 +47,36 @@ async function current(c:PoolClient,source:string) {
 }
 
 describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)",()=>{
+  it('keeps national and bounded candidate policy identical while allowing narrow status projections',async()=>{
+    await discoveryDatabaseFixture(file!,async c=>{
+      const job=await scan(c,randomUUID()),samples=[];
+      for(const height of [1.99,2,5,10,10.01,null,'3'])samples.push(await proposal(c,job,{height}));
+      samples.push(await proposal(c,job,{kind:'LOW_CLIFF',height:7,qualifiedLowCliff:true}));
+      samples.push(await proposal(c,job,{kind:'LOW_CLIFF',height:7}));
+      samples.push(await proposal(c,job,{kind:'CLIFF_TO_APRON',height:20}));
+      samples.push(await proposal(c,job,{kind:'CLIFF_TO_APRON',height:20.01}));
+      await observe(c,samples[2]!.objectId,'ABSENT');
+      await observe(c,samples[3]!.objectId,'PRESENT','LOW_CLIFF');
+      const obsolete=await proposal(c,await scan(c,job.source,{older:true}));
+      await observe(c,obsolete.objectId,'PRESENT');
+      const original=await readFile(new URL('../../../db/migrations/152_generate_rockfall_candidates_once.sql',import.meta.url),'utf8');
+      const start=original.indexOf('CREATE OR REPLACE FUNCTION rockdev.discovery_candidate_base_read(');
+      await c.query(original.slice(start,original.indexOf('$read$;',start)+7));
+      const all=()=>c.query('SELECT * FROM rockdev.discovery_candidate_base_read(NULL) ORDER BY object_id');
+      const ids=[samples[0]!.objectId,samples[3]!.objectId,samples.at(-1)!.objectId,obsolete.objectId];
+      const bounded=()=>c.query('SELECT * FROM rockdev.discovery_candidate_base_read($1::uuid[]) ORDER BY object_id',[ids]);
+      const nationalBefore=(await all()).rows,boundedBefore=(await bounded()).rows;
+      expect(nationalBefore.some(row=>row.excluded)).toBe(true);
+      expect(nationalBefore.some(row=>!row.excluded)).toBe(true);
+      await c.query(await readFile(new URL('../../../db/migrations/270_discovery_candidate_projection.sql',import.meta.url),'utf8'));
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect((await all()).rows).toEqual(nationalBefore);
+      expect((await bounded()).rows).toEqual(boundedBefore);
+      const plan=(await c.query(`EXPLAIN(FORMAT JSON) SELECT count(*) FILTER(WHERE NOT excluded),
+        count(*) FILTER(WHERE excluded) FROM rockdev.discovery_candidate_base_read(NULL)`)).rows[0]['QUERY PLAN'];
+      expect(JSON.stringify(plan)).not.toContain('"Function Name":"discovery_candidate_base_read"');
+    });
+  },30000);
   it('preserves the complete read policy and pages through filtered and superseded identities without losing fused evidence',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const source=randomUUID(),job=await scan(c,source);
