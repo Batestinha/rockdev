@@ -87,7 +87,8 @@ export type AuthenticationResult =
   | "MFA_REQUIRED"
   | "CAPTCHA_REQUIRED"
   | "CONSENT_REQUIRED"
-  | "PROVIDER_DRIFT";
+  | "PROVIDER_DRIFT"
+  | "NETWORK_ERROR";
 
 export class DgtProviderError extends Error {
   constructor(
@@ -374,7 +375,7 @@ export class DgtProviderSession {
     } catch (error) {
       if (error instanceof SafeNetworkError && ["unsafe_url", "unsafe_address", "redirect_invalid", "redirect_limit"]
         .includes(error.code)) return "PROVIDER_DRIFT";
-      return "PROVIDER_DRIFT";
+      return "NETWORK_ERROR";
     }
   }
 

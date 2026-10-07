@@ -1,3 +1,4 @@
+import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Empty,Input,InputNumber,Modal,Popconfirm,Select,Space,Tag,Typography} from 'antd';
@@ -131,15 +132,14 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
     {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t("Retry original edit")}</Button>:undefined}/>:null}
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
     {drafts?.issues.length?<Alert type="warning" message={t("Some saved approach drafts need comparison")} description={drafts.issues.map(i=>i.message).join(' ')}/>:null}
-    <Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t("Refresh access")}</Button>
-      {editable&&(place.kind==='AREA'||place.kind==='SECTOR')?<Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({kind:'PARKING',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add parking")}</Button>:null}
+    {!openDrawing&&!openPoint&&!membershipOpen?<><Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t("Refresh access")}</Button>
+      {editable&&place.kind==='SECTOR'?<Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({kind:'PARKING',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add parking")}</Button>:null}
       {editable&&place.kind==='SECTOR'?<>
         <Button icon={<MapPin size={15}/>} onClick={()=>{setPoint({kind:'ENTRY_POINT',id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t("Add named entry")}</Button>
         <Button type="primary" disabled={!parkings.length||!entries.length} onClick={()=>{setEditing(undefined);setNewPath(n=>n??{approachId:crypto.randomUUID(),pathId:crypto.randomUUID(),segmentId:crypto.randomUUID(),name:''});setOpenDrawing(true);}}>{t("Draw approach")}</Button>
         <Button disabled={!approaches.length} onClick={()=>{setTiers(Object.fromEntries(approaches.map(a=>[a.approachId,a.owners.find(o=>o.sectorId===place.placeId)!.preferenceTier])));setRankOpen(true);}}>{t("Order preferences")}</Button>
       </>:null}
     </Space>
-    {place.kind!=='SECTOR'?<Typography.Paragraph type="secondary">{t("Approaches belong directly to Sectors. Parking records remain available here.")}</Typography.Paragraph>:null}
     {!online&&!saved?<Alert type="info" message={t("Unlock a saved workspace with these Sector approaches before editing offline.")}/>:null}
     {parkings.map(p=>{const links=parkingDrivingLinks(p.location.coordinates);return <Card size="small" key={p.parkingId} title={p.name}
       extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({kind:'PARKING',id:p.parkingId,name:p.name,notes:p.notes??'',coordinate:p.location.coordinates,revision:p.aggregateRevision});setOpenPoint(true);}}>{t("Edit")}</Button>
@@ -180,11 +180,12 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
     })}
     {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
       {...(mapCatalog?{catalog:mapCatalog}:{})} onChanged={()=>{void reload();onChanged();}}/>:null}
+    </>:null}
     {membership?<ApproachOwnersEditor key={`${membership.approachId}:${membership.membershipRevision}`} open={membershipOpen} approach={membership}
       contexts={contexts} online={online} network={network} {...(saved?{workspace:saved}:{})} {...(mapCatalog?{catalog:mapCatalog}:{})}
       radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??25} onRadiusSave={offline.rememberApproachSnapRadius}
       onSubmit={async op=>{await submit(op);setMembership(undefined);}} onClose={()=>setMembershipOpen(false)}/>:null}
-    <Modal open={openDrawing} title={editing ? t("Edit shared approach geometry") : t("Draw a complete Sector approach")} width="min(1100px, 96vw)" footer={null} onCancel={()=>setOpenDrawing(false)}>
+    <ApproachEditorSurface open={openDrawing} title={editing ? t("Edit shared approach geometry") : t("Draw a complete Sector approach")} width="min(1100px, 96vw)" footer={null} onCancel={()=>setOpenDrawing(false)}>
       {editing?<>
         <Select aria-label={t("Shared segment")} value={editing.segmentId} style={{width:'100%'}} options={editing.approach.segments.filter(s=>editing.approach.paths.some(p=>p.segmentIds.includes(s.segmentId))).map((s,i)=>({value:s.segmentId,label:t("Segment {value1} · {value2} m", {value1: i+1, value2: Math.round(approachLength(s.sections.flatMap(s=>s.coordinates)))})}))}
           onChange={segmentId=>setEditing(e=>e?{approach:e.approach,segmentId,selectedPathIds:e.approach.paths.filter(p=>p.segmentIds.includes(segmentId)&&e.approach.owners.some(o=>o.pathId===p.pathId&&o.sectorId===place.placeId)).map(p=>p.pathId)}:e)}/>
@@ -204,21 +205,21 @@ export function SharedApproachPanel({place,online,canEdit,onChanged}:{place:Rock
         initialRadius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??saved?.access.snapRadiusMetres??25}
         {...(editing?.history??newPath?.history?{initialHistory:(editing?.history??newPath?.history)!}:{})}
         onHistory={editHistory} onRadiusSave={offline.rememberApproachSnapRadius} onSave={saveDrawing}/>:null}
-    </Modal>
-    <Modal open={openPoint} title={point?.revision ? t("Edit saved point") : point?.kind==='PARKING' ? t("Place parking") : t("Place named Sector entry")} width="min(900px, 96vw)"
+    </ApproachEditorSurface>
+    <ApproachEditorSurface open={openPoint} title={point?.revision ? t("Edit saved point") : point?.kind==='PARKING' ? t("Place parking") : t("Place named Sector entry")} width="min(900px, 96vw)"
       onCancel={()=>setOpenPoint(false)} onOk={()=>attempt(savePoint)} confirmLoading={busy}
-      okButtonProps={{disabled:pointLoading||online&&Boolean(point?.revision)&&!pointContext}}>
+      okButtonProps={{disabled:busy||!point?.coordinate||!point.name.trim()||pointLoading||online&&Boolean(point?.revision)&&!pointContext}}>
       {point?<Space direction="vertical" style={{width:'100%'}}><label>{t("Name")}<Input value={point.name} maxLength={240} onChange={e=>setPoint(p=>p?{...p,name:e.target.value}:p)}/></label>
         <Typography.Text>{t("Select its exact position on the map.")}</Typography.Text>
         {pointContext?.ownerContext.length?<Alert type="info" message={t("Moving this point affects {value1} complete Sector paths.", {value1: pointContext.ownerContext.length})}
           description={pointContext.sectorNames.map(s=>s.name).join(', ')}/>:null}
-        <ApproachMap {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter}
+        <ApproachMap {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter} readOnly={busy}
           endpoints={point.coordinate?[{id:point.id,name:point.name||'Selected position',coordinate:point.coordinate}]:[]}
           {...(place.kind==='SECTOR'&&place.footprint?{footprint:place.footprint as GeoJSON.Polygon}:{})} onPick={coordinate=>setPoint(p=>p?{...p,coordinate}:p)}/>
         {point.coordinate?<Typography.Text type="secondary">{point.coordinate[1]}, {point.coordinate[0]}</Typography.Text>:null}
         <label>{t("Notes")}<Input.TextArea value={point.notes} maxLength={10000} onChange={e=>setPoint(p=>p?{...p,notes:e.target.value}:p)}/></label>
       </Space>:null}
-    </Modal>
+    </ApproachEditorSurface>
     <Modal open={rankOpen} title={t("Sector approach preferences")} confirmLoading={busy} onCancel={()=>setRankOpen(false)} onOk={()=>attempt(async()=>{
       if(!preferenceRevision)throw Error('Refresh this Sector preference revision before saving.');
       await submit({...common(),kind:'APPROACH_PREFERENCES',sectorId:place.placeId,expectedRevision:preferenceRevision,

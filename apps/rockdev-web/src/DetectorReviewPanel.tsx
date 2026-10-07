@@ -1,21 +1,29 @@
 import {useLanguage} from './language.js';
 import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
 import type {RockdevPlaceV4} from "@topomare/rockdev-contracts";
-import { type DiscoveryCandidate, type DiscoveryStatus } from "@topomare/rockdev-contracts";
+import {type DiscoveryCandidate,type DiscoveryLearningEvidenceV1,type DiscoveryStatus} from "@topomare/rockdev-contracts";
 import { Alert, Button, Collapse, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
-import { loadDetectorStatus } from "./detector-review-api.js";
+import {loadDetectorStatus,loadLearningEvidence} from "./detector-review-api.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
-export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
+export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{status:DiscoveryStatus;evidence?:DiscoveryLearningEvidenceV1}) {
   const {t,tm}=useLanguage();
+  const [loadedEvidence,setLoadedEvidence]=useState<DiscoveryLearningEvidenceV1>();
+  useEffect(()=>{if(suppliedEvidence)return;const controller=new AbortController();
+    void loadLearningEvidence(controller.signal).then(value=>{if(!controller.signal.aborted)setLoadedEvidence(value);}).catch(()=>undefined);
+    return()=>controller.abort();},[suppliedEvidence]);
+  const evidence=suppliedEvidence??loadedEvidence;
+  const heldOut=evidence?.classes.reduce((total,item)=>total+item.partitions.VALIDATION.positiveObjects+
+    item.partitions.VALIDATION.negativeObjects+item.partitions.TEST.positiveObjects+item.partitions.TEST.negativeObjects,0);
   return <Space direction="vertical" size="small" style={{width:"100%"}}>
     <Typography.Text>{t("{value1} discovery candidates · {value2} completed jobs · {value3} queued", {value1: status.candidateCount.toLocaleString(), value2: status.completed.toLocaleString(), value3: status.queued.toLocaleString()})}</Typography.Text>
     {status.failed?<Alert type="warning" message={t("{value1} jobs awaiting retry", {value1: status.failed})}/>:null}
     {status.learning.filter(item=>item.modality==='LIDAR').map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}</Typography.Text>{" "}
       <Tag color={l.activeModel?"green":"default"}>{l.paused ? t("Paused") : l.activeModel ? t("Trained model active") : t("Initial detector")}</Tag>
       <Typography.Paragraph type="secondary">{t("{value1} positives · {value2} negatives · {value3} training areas. {value4}", {value1: l.positives, value2: l.negatives, value3: l.trainingAreas, value4: l.message})}</Typography.Paragraph></div>)}
+    {heldOut!==undefined?<Typography.Text type="secondary">{t("{value1} held-out labels validate or test the model; they do not advance TRAIN activation limits.",{value1:heldOut.toLocaleString()})}</Typography.Text>:null}
     <Typography.Text type="secondary">{t("Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.")}</Typography.Text>
   </Space>;
 }

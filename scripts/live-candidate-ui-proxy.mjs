@@ -78,6 +78,7 @@ export async function createCandidateUiProxy({root,privateDir,loseOfflineCommitA
       res.writeHead(200,{'content-type':mime[extension]??'application/octet-stream','content-length':bytes.length,
         'cross-origin-opener-policy':'same-origin','cross-origin-embedder-policy':'require-corp',
         'cross-origin-resource-policy':'same-site',
+        'permissions-policy':'cross-origin-isolated=(self "https://rockdevdraw.topomare.de")',
         'cache-control':extension==='.html'||path==='/sw.js'?'no-cache':'public, max-age=31536000, immutable',
         ...(handoff?{'cache-control':'no-store','cross-origin-embedder-policy':'require-corp',
           'cross-origin-resource-policy':'same-site','referrer-policy':'no-referrer','x-content-type-options':'nosniff',

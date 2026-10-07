@@ -1,12 +1,18 @@
 import {useLanguage} from './language.js';
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState,type ComponentProps} from 'react';
+import {WorkspaceApproachMapContext,WorkspaceApproachMapControls} from './workspace-approach-map.js';
 import {Button,Space,Alert} from 'antd';
 import maplibregl,{type GeoJSONSource,type Map as MapLibreMap,type Marker} from 'maplibre-gl';
 import {type ApproachCoordinate,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {catalogStyle} from './PlaceMap.js';
 import {approachSnapRadiusRing,type ApproachDrawing} from './approach-drawing.js';
 
-export function ApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
+export function ApproachMap(props:ComponentProps<typeof StandaloneApproachMap>){
+  const workspace=useContext(WorkspaceApproachMapContext);
+  const {catalog:_catalog,online:_online,onError:_onError,...state}=props;
+  return workspace?<WorkspaceApproachMapControls {...state} onMapChange={workspace}/>:<StandaloneApproachMap {...props}/>;
+}
+function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
   catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   free?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;

@@ -6,16 +6,22 @@ import { verifiedObservationGeology } from "./discovery-observation-geology.js";
 import { discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
 import {polygonCandidateExclusions} from './discovery-polygon-policy.js';
 
-const missing=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_context_assessments assessed
-  WHERE assessed.candidate_id=target.candidate_id AND assessed.observation_id IS NOT DISTINCT FROM target.observation_id
-    AND assessed.context_epoch=target.context_epoch)`;
+// EXCEPT has the required NULL-equal identity semantics and cannot degenerate
+// into a repeated full assessment scan when PostgreSQL underestimates the view.
+// Compare keys before loading any geometry/JSON, including in an empty batch.
+// Use the transactional key projection: index-only scans of full assessments
+// can otherwise read hundreds of MB of evidence when heap visibility is cold.
+const assessed=`SELECT candidate_id,observation_id,context_epoch FROM rockdev.discovery_context_assessment_keys
+  WHERE context_epoch=(SELECT epoch FROM rockdev.discovery_context_epochs ORDER BY epoch DESC LIMIT 1)`;
 const Options=z.object({limit:z.number().int().min(1).max(200).default(50),objectIds:z.array(UuidSchema).min(1).max(200).optional()}).strict();
 type Target={candidate_id:string;object_id:string;observation_id:string|null;actor_user_id:string|null;observation:unknown;
   context_epoch:string;kind:DiscoveryKind;location:unknown;footprint:unknown;native_crs:string|null;payload:{sourceFace?:unknown;base?:unknown;reviewFlags?:string[];exclusionReasons?:string[]}};
 
 /** Admission is read-only: no epoch, receipt, source download or worker job is created. */
 export async function pendingDiscoveryContextRefresh(db:DiscoveryDatabase):Promise<boolean> {
-  return (await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_context_targets target WHERE ${missing}) pending`)).rows[0]!.pending;
+  return (await db.query<{pending:boolean}>(`SELECT EXISTS(
+    SELECT candidate_id,observation_id,context_epoch FROM rockdev.discovery_context_target_ids
+    EXCEPT ${assessed}) pending`)).rows[0]!.pending;
 }
 
 /** Call inside the caller's transaction. Source activation triggers take the
@@ -26,12 +32,20 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
   const options=Options.parse(raw);
   await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:discovery-context-sources',0))");
   const epoch=(await client.query<{epoch:string}>("SELECT epoch FROM rockdev.discovery_context_epochs ORDER BY epoch DESC LIMIT 1")).rows[0]!.epoch;
-  const rows=await client.query<Target>(`SELECT target.*,ST_AsGeoJSON(target.location)::jsonb location,
-    ST_AsGeoJSON(target.footprint)::jsonb footprint,j.payload#>>'{terrain,source,nativeCrs}' native_crs
-    FROM rockdev.discovery_context_targets target JOIN rockdev.discovery_candidates proposal ON proposal.id=target.candidate_id
+  const rows=await client.query<Target>(`WITH missing AS MATERIALIZED (
+    SELECT candidate_id,observation_id,context_epoch FROM rockdev.discovery_context_target_ids
+    WHERE ($1::uuid[] IS NULL OR object_id=ANY($1)) EXCEPT ${assessed}
+  ), pending AS MATERIALIZED (
+    SELECT missing.*,proposal.object_id FROM missing
+    JOIN rockdev.discovery_candidates proposal ON proposal.id=missing.candidate_id
+    ORDER BY proposal.object_id LIMIT $2
+  ) SELECT target.*,coalesce(o.observation->>'kind',proposal.kind) kind,proposal.payload,
+    o.actor_user_id,o.observation,ST_AsGeoJSON(proposal.location)::jsonb location,
+    ST_AsGeoJSON(proposal.footprint)::jsonb footprint,j.payload#>>'{terrain,source,nativeCrs}' native_crs
+    FROM pending target JOIN rockdev.discovery_candidates proposal ON proposal.id=target.candidate_id
     JOIN rockdev.discovery_jobs j ON j.id=proposal.job_id
-    WHERE ($1::uuid[] IS NULL OR target.object_id=ANY($1)) AND ${missing}
-    ORDER BY target.object_id LIMIT $2`,[options.objectIds??null,options.limit]);
+    LEFT JOIN rockdev.discovery_observations o ON o.id=target.observation_id
+    ORDER BY target.object_id`,[options.objectIds??null,options.limit]);
   if(!rows.rows.length)return {refreshed:0,contextEpoch:epoch};
   const sources=(await client.query<{source_kind:string;snapshot_id:string;source_sha256:string}>(`SELECT 'GEOLOGY' source_kind,snapshot_id,source_sha256
     FROM rockdev.geology_snapshots WHERE active UNION ALL SELECT 'GEOGRAPHIC',snapshot_id,source_sha256 FROM rockdev.geographic_search_snapshots WHERE active

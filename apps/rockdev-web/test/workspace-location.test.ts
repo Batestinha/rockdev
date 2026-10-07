@@ -15,6 +15,9 @@ describe('workspace location',()=>{
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=places')).view).toBe('browse');
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=discovery'))).toMatchObject({view:'map',panel:'discovery'});
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=administration'))).toMatchObject({view:'map',panel:'administration'});
+    const legacyRockdb=readWorkspaceLocation(new URL('https://rockdev.example/?tab=catalog'));
+    expect(legacyRockdb.tab).toBe('rockdb');
+    expect(writeWorkspaceLocation(new URL('https://rockdev.example/?tab=catalog'),legacyRockdb).searchParams.get('tab')).toBe('rockdb');
   });
   it('defaults Browse to Tree and keeps Flat linkable through back navigation',()=>{
     const base=new URL('https://rockdev.example/?view=browse');

@@ -5,6 +5,10 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { verifyWebRelease } from "./verify-web-release.mjs";
+import {SHARED_APPROACHES_BUILD_KEY,SHARED_APPROACHES_IMAGE_LABEL,
+  requireProductionSharedApproaches,validateSharedApproachesImageLabels} from './production-access-policy.mjs';
+import { DRAWPILE_MODAL_BUILD_KEY, DRAWPILE_MODAL_IMAGE_LABEL,
+  requireProductionDrawpileModal, validateWebImageLabels } from "./production-drawpile-policy.mjs";
 import {
   MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES,
   parseReleaseEnvironment,
@@ -16,20 +20,79 @@ import {
 } from "./release-build-contract.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES_BUILD_KEY]:'true' };
+const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
+  'const google3d="/v1/rockdev/maps/google-3d/";fetch(google3d+"configuration?version=2");'+
+  'addEventListener("rockdev-google-3d-allowance-denied",blockNewStarts);'+
+  'render("rocktypes://", "rock-type-layer-status", "/v2/rockdev/access", "Draw approach");';
+
+test('production rejects the retired approach editor in build inputs and image metadata',()=>{
+  requireProductionSharedApproaches('true');validateSharedApproachesImageLabels({[SHARED_APPROACHES_IMAGE_LABEL]:'true'});
+  for(const value of [undefined,null,'','false','TRUE','1',true]){
+    assert.throws(()=>requireProductionSharedApproaches(value),/must be explicitly true/u);
+    assert.throws(()=>validateSharedApproachesImageLabels({[SHARED_APPROACHES_IMAGE_LABEL]:value}),/shared_approaches_disabled_or_missing/u);
+  }
+});
+
+test("production requires explicit embedded-editor build inputs and image metadata", () => {
+  requireProductionDrawpileModal("true");
+  validateWebImageLabels({ [DRAWPILE_MODAL_IMAGE_LABEL]: "true" });
+  for (const value of [undefined, null, "", "false", "TRUE", "1", true]) {
+    assert.throws(() => requireProductionDrawpileModal(value), /must be explicitly true/u);
+    assert.throws(() => validateWebImageLabels({ [DRAWPILE_MODAL_IMAGE_LABEL]: value }),
+      /web_image_drawpile_modal_disabled_or_missing/u);
+  }
+  assert.throws(() => validateWebImageLabels(null), /web_image_drawpile_modal_disabled_or_missing/u);
+});
+
+test("both image build paths bind embedded-editor metadata to their explicit build input", async () => {
+  for (const filename of ["Dockerfile", "Dockerfile.application-release"]) {
+    const dockerfile = await readFile(resolve(repositoryRoot, "ops/images", filename), "utf8");
+    assert.doesNotMatch(dockerfile, /ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=/u);
+    assert.match(dockerfile, /ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED\n/u);
+    assert.ok(dockerfile.includes(`${DRAWPILE_MODAL_IMAGE_LABEL}=\${VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED}`));
+    assert.doesNotMatch(dockerfile,/ARG VITE_ROCKDEV_SHARED_APPROACHES_ENABLED=/u);
+    assert.ok(dockerfile.includes(`${SHARED_APPROACHES_IMAGE_LABEL}=\${VITE_ROCKDEV_SHARED_APPROACHES_ENABLED}`));
+    assert.ok(dockerfile.includes('node scripts/verify-web-release.mjs apps/rockdev-web/dist'));
+  }
+});
 
 test("compiled web releases reject development mode and missing offline shell registration", async () => {
   const directory = await mkdtemp(resolve(tmpdir(), "rockdev-web-release-"));
   try {
     await mkdir(resolve(directory, "assets"));
+    await mkdir(resolve(directory,'drawpile-auth'));
+    for(const name of ['index.html','handoff.js','style.css'])await writeFile(resolve(directory,'drawpile-auth',name),
+      await readFile(resolve(repositoryRoot,'vendor/drawpile/release/drawpile-auth',name)));
     await writeFile(resolve(directory, "index.html"), '<script type="module" src="/assets/app.js"></script>');
     await writeFile(resolve(directory, "sw.js"), 'precacheAndRoute(["index.html"]);');
     const entry = resolve(directory, "assets/app.js");
+    await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).drawpileModal, true);
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).google3D, 'runtime');
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).sharedApproaches,true);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('configuration?version=2','configuration'));
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Google 3D configuration/u);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
+    await assert.rejects(verifyWebRelease(directory,{...modalEnvironment,[SHARED_APPROACHES_BUILD_KEY]:'false'}),/must be explicitly true/u);
+    const handoff=resolve(directory,'drawpile-auth/handoff.js'),source=await readFile(handoff);
+    await rm(handoff);await assert.rejects(verifyWebRelease(directory,modalEnvironment),/missing Drawpile login handoff asset/u);
+    await writeFile(handoff,'stale handoff');await assert.rejects(verifyWebRelease(directory,modalEnvironment),/differs from reviewed source/u);
+    await writeFile(handoff,source);
+    await writeFile(resolve(directory,'sw.js'),'precacheAndRoute([{url:"drawpile-auth/index.html"},{url:"index.html"}]);');
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/must never be precached/u);
+    await writeFile(resolve(directory,'sw.js'),'precacheAndRoute(["index.html"]);');
+    await assert.rejects(verifyWebRelease(directory,{}), /must be explicitly true/u);
+    await assert.rejects(verifyWebRelease(directory,{[DRAWPILE_MODAL_BUILD_KEY]:"false"}), /must be explicitly true/u);
+    await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");'+modalJavascript+
+      'window.open("about:blank", "_blank");');
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment), /must not open Drawpile in a new browser tab/u);
     await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");');
-    assert.equal((await verifyWebRelease(directory)).production, true);
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment), /must retain the embedded Drawpile editor/u);
     await writeFile(entry, 'navigator.serviceWorker.register("/sw.js"); React.jsxDEV();');
-    await assert.rejects(verifyWebRelease(directory), /compiled in development mode/u);
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment), /compiled in development mode/u);
     await writeFile(entry, 'React.createElement("div");');
-    await assert.rejects(verifyWebRelease(directory), /native application-shell registration/u);
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment), /native application-shell registration/u);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -49,7 +112,7 @@ test("build image arguments are digest pinned", () => {
   assert.throws(() => validateDigestPinnedImage("NODE", "node:22"), /not digest-pinned/u);
 });
 
-test("optional Google configuration preserves disabled releases and validates explicit activation", () => {
+test("production accepts runtime Google configuration and validates other build inputs", () => {
   const environment = new Map([
     ...releaseBuildImageKeys.map(key => [key, `registry/image@sha256:${"12".repeat(32)}`]),
     ["ROCKDEV_SOURCE_COMMIT", "a".repeat(40)], ["ROCKDEV_SOURCE_TREE", "b".repeat(40)],
@@ -57,8 +120,8 @@ test("optional Google configuration preserves disabled releases and validates ex
     ["VITE_ROCKDEV_MERGIN_URL", "https://rockdevmap.topomare.de/projects/topomare/rockdev-field-v3"],
     ["VITE_ROCKDEV_DRAWPILE_CLIENT_URL", "https://rockdevdraw.topomare.de"],
     ["VITE_ROCKDEV_OFFLINE_FIELD_ENABLED", "true"],
-    ["VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "false"],
-    ["VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED", "false"],
+    ["VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "true"],
+    ["VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED", "true"],
     ["VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE", "https://rockdb.topomare.de/review/{proposalId}"],
     ["VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE", "https://tiles.example/{z}/{x}/{y}"],
     ["VITE_ROCKDEV_MAP_TILE_ATTRIBUTION", "Map attribution"],
@@ -66,21 +129,17 @@ test("optional Google configuration preserves disabled releases and validates ex
     ["VITE_ROCKDEV_MAP_SOURCE_VERSION", "portugal-protomaps-2026-08-26"],
   ]);
   assert.doesNotThrow(() => validateBuildEnvironment(environment));
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "true");
-  assert.throws(() => validateBuildEnvironment(environment), /requires a browser API key/u);
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", `AIza${"x".repeat(35)}`);
-  assert.doesNotThrow(() => validateBuildEnvironment(environment));
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "yes");
-  assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "false");
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "ROCKDEV_LIMIT");
-  assert.doesNotThrow(() => validateBuildEnvironment(environment));
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "unlimited");
-  assert.throws(() => validateBuildEnvironment(environment), /Invalid Google usage control/u);
-  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "ROCKDEV_LIMIT");
+  for (const value of [undefined, "false", "yes"]) {
+    const disabled = new Map(environment);
+    if (value === undefined) disabled.delete(DRAWPILE_MODAL_BUILD_KEY);
+    else disabled.set(DRAWPILE_MODAL_BUILD_KEY, value);
+    assert.throws(() => validateBuildEnvironment(disabled), /must be explicitly true/u);
+  }
   environment.set("VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "yes");
-  assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
+  assert.throws(() => validateBuildEnvironment(environment), /must be explicitly true/u);
   environment.set("VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "false");
+  assert.throws(() => validateBuildEnvironment(environment), /must be explicitly true/u);
+  environment.set("VITE_ROCKDEV_SHARED_APPROACHES_ENABLED", "true");
   environment.set("VITE_ROCKDEV_OFFLINE_FIELD_ENABLED", "disabled");
   assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
 });
@@ -124,7 +183,7 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
   assert.doesNotMatch(releaseBuilder,
     /ROCKDEV_(?:DGT_ACQUISITION|SPATIAL_EPOCH|DISCOVERY)_ENABLED=/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=251_converted_approach_catalog_binding_alias\.sql/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=254_dgt_provider_account_provenance\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);

@@ -3,14 +3,14 @@ import {CHARACTERISTIC_FILTER_CATALOG,CharacteristicFilterQueryV2Schema,
   type CharacteristicFilterQueryV2} from "@topomare/rockdev-contracts";
 import {useLanguage} from "./language.js";
 
-export function CharacteristicFilterControl({value,onChange}:{value:CharacteristicFilterQueryV2;onChange:(value:CharacteristicFilterQueryV2)=>void}){
+export function CharacteristicFilterControl({value,onChange,inline=false}:{value:CharacteristicFilterQueryV2;onChange:(value:CharacteristicFilterQueryV2)=>void;inline?:boolean}){
   const {t}=useLanguage();
   const update=(key:CharacteristicFilterQueryV2[number]["key"],facetId:string|undefined,next:unknown)=>{
     const rest=value.filter(filter=>filter.key!==key||filter.facetId!==facetId);
     const item=next===undefined?[]:[{key,...(facetId?{facetId,value:next}:{})}];
     onChange(CharacteristicFilterQueryV2Schema.parse([...rest,...item]));
   };
-  return <Popover trigger="click" placement="bottom" classNames={{root:'characteristic-filter-popover'}} content={<div className="characteristic-filter-list" aria-label={t("Characteristic filters")}>
+  const content=<div className={`characteristic-filter-list${inline?' characteristic-filter-list--inline':''}`} aria-label={t("Characteristic filters")}>
     {CHARACTERISTIC_FILTER_CATALOG.entries.map(entry=>{
       const selected=value.some(filter=>filter.key===entry.key);
       return <section key={entry.key} className="characteristic-filter-entry">
@@ -31,7 +31,9 @@ export function CharacteristicFilterControl({value,onChange}:{value:Characterist
       </section>;
     })}
     {value.length?<Button size="small" onClick={()=>onChange([])}>{t("Clear characteristics")}</Button>:null}
-  </div>}>
+  </div>;
+  if(inline)return content;
+  return <Popover trigger="click" placement="bottom" classNames={{root:'characteristic-filter-popover'}} content={content}>
     <Button aria-label={t("Filter characteristics")}>{t("Characteristics")}{value.length?` (${new Set(value.map(filter=>filter.key)).size})`:""}</Button>
   </Popover>;
 }

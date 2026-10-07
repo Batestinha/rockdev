@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { DRAWPILE_MODAL_BUILD_KEY, requireProductionDrawpileModal } from "./production-drawpile-policy.mjs";
+import {SHARED_APPROACHES_BUILD_KEY,requireProductionSharedApproaches} from './production-access-policy.mjs';
 
 const toolchainKeys = [
   "ROCKDEV_DRAWPILE_TOOLCHAIN_NODE_IMAGE",
@@ -92,16 +94,9 @@ export function validateToolchainBuildEnvironment(environment) {
 }
 
 export function validateBuildEnvironment(environment) {
-  const optionalGoogleKeys = ["VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", "VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL"];
-  validateExactKeys(environment, [...buildKeys, ...optionalGoogleKeys.filter(key => environment.has(key))], "runtime build environment");
-  const googleKey = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY");
-  const quotaVerified = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED");
-  const usageControl = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL");
-  invariant(usageControl === undefined || usageControl === "ROCKDEV_LIMIT", "Invalid Google usage control");
-  invariant(usageControl === undefined || !!googleKey, "Google usage control requires a browser API key");
-  invariant(quotaVerified === undefined || ["true", "false"].includes(quotaVerified), "Google quota verification must be true or false");
-  invariant(quotaVerified !== "true" || !!googleKey, "Google quota verification requires a browser API key");
-  invariant(googleKey === undefined || /^AIza[\w-]{35}$/u.test(googleKey), "Google browser API key is invalid");
+  requireProductionDrawpileModal(environment.get(DRAWPILE_MODAL_BUILD_KEY));
+  requireProductionSharedApproaches(environment.get(SHARED_APPROACHES_BUILD_KEY));
+  validateExactKeys(environment, buildKeys, "runtime build environment");
   for (const key of releaseBuildImageKeys) {
     validateDigestPinnedImage(key, environment.get(key));
   }
@@ -235,6 +230,8 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
     "retained-modal-workflow.patch",
     "workflow-language.patch",
     "tiled-route-presentation.patch",
+    "native-startup-readiness.patch",
+    "native-scoped-layout.patch",
   ];
   invariant(Array.isArray(overlay.patches) &&
     overlay.patches.length === expectedOverlayPatches.length,

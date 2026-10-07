@@ -47,7 +47,7 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       const approaches=new RockdevSharedApproachService(pool,new ApproachNetworkService(pool,'/tmp/unused-shared-publication-network'));
       const common=()=>({mutationId:randomUUID(),observedAt:new Date().toISOString()}),parkingId=randomUUID(),entryA=randomUUID(),entryB=randomUUID();
       const start:[number,number]=[-8.5050000000001,40],fork:[number,number]=[-8.502,40],a:[number,number]=[-8.5,40.001],b:[number,number]=[-8.5,39.999];
-      await approaches.createParking(actor,{...common(),parkingId,name:'Parking',location:{type:'Point',coordinates:start},placeIds:[area],provenance:{source:'MANUAL'}});
+      await approaches.createParking(actor,{...common(),parkingId,name:'Parking',location:{type:'Point',coordinates:start},placeIds:[sectorA,sectorB],provenance:{source:'MANUAL'}});
       for(const [entryPointId,sectorId,coordinates] of [[entryA,sectorA,a],[entryB,sectorB,b]] as const)
         await approaches.createEntry(actor,{...common(),entryPointId,sectorId,name:'Named arrival',location:{type:'Point',coordinates},provenance:{source:'MANUAL'}});
       const approachId=randomUUID(),trunk=randomUUID(),branchA=randomUUID(),branchB=randomUUID(),pathA=randomUUID(),pathB=randomUUID();
@@ -176,7 +176,7 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
         {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},5);
       await new RockdevCatalogBindingService(pool,access,retirementHttp).reconcile(actor,retirementSnapshot.snapshotId,
         {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256},{});
-      expect((await loadPlacePromotionSharedAccess(owner,retirementSnapshot.subtree)).access.approaches).toEqual([]);
+      expect((await loadPlacePromotionSharedAccess(owner,retirementSnapshot.subtree,true)).access.approaches).toEqual([]);
     });
   },30_000);
 });

@@ -1,9 +1,6 @@
 import { AppShell, AuthGate } from "@topomare/rockdev-web-ui";
 import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
-import {
-  configuredCatalogReviewUrl,
-  configuredDrawpileClientUrl,
-} from "./config.js";
+import {configuredCatalogReviewUrl} from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
@@ -28,20 +25,8 @@ function RockdevHome({
   const [canAdmin,setCanAdmin]=useState(false);
   const { t } = useLanguage();
   const onBootstrap=useCallback((value:RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
-  let drawpileClientOrigin: string | undefined;
-  let drawpileConfigurationError: string | undefined;
   let catalogReviewUrlTemplate: string | undefined;
   let catalogReviewConfigurationError: string | undefined;
-  try {
-    drawpileClientOrigin = configuredDrawpileClientUrl(
-      import.meta.env.VITE_ROCKDEV_DRAWPILE_CLIENT_URL,
-    );
-    if (!drawpileClientOrigin) {
-      drawpileConfigurationError = t("The self-hosted Drawpile client origin is not configured for this build.");
-    }
-  } catch (error) {
-    drawpileConfigurationError = error instanceof Error ? error.message : t("Invalid Drawpile client origin.");
-  }
   try {
     const configuredTemplate = import.meta.env.VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE;
     if (typeof configuredTemplate === "string" && configuredTemplate !== "") {
@@ -54,7 +39,7 @@ function RockdevHome({
   } catch (error) {
     catalogReviewConfigurationError = error instanceof Error
       ? error.message
-      : t("Invalid Catalog review URL template.");
+      : t("Invalid RockDB review URL template.");
   }
   return (
     <RockdevOfflineProvider session={session}
@@ -66,6 +51,7 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut
         signOutLabel={t("Sign out")}
+        accountMenuLabel={t("Account and settings")}
         actions={<>
           <LanguageSelector/>
           <NotificationCenter canAdmin={canAdmin}/>
@@ -73,8 +59,6 @@ function RockdevHome({
       >
         <RockdevWorkspace
         onBootstrap={onBootstrap}
-        {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
-        {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
         />

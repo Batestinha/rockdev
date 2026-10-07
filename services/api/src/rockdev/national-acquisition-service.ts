@@ -1,10 +1,11 @@
 import {freezeAcquisitionPriority} from './discovery-priority-service.js';
 import {randomUUID} from "node:crypto";
-import {DiscoveryAcquisitionStartSchema,DiscoverySourceWorkPayloadSchema,RockdevDgtAcquisitionReceiptV2Schema,
+import {DiscoveryAcquisitionStartSchema,DiscoverySourceWorkPayloadSchema,RockdevDgtAcquisitionReceiptSchema,
   type RockdevDgtPreview} from "@topomare/rockdev-contracts";
 import {z} from "zod";
 import type {DatabasePool} from "../database.js";
 import {RockdevDgtAcquisitionService} from "./dgt-acquisition-service.js";
+import {NationalRawAssetsService} from './national-raw-assets-service.js';
 import {DiscoveryError,discoveryDigest,discoveryUuid} from "./discovery-support.js";
 
 // Completed acquisitions from earlier scanners retain their original provenance.
@@ -18,8 +19,12 @@ const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE'
     AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
   AND (cell.state='REGISTER' OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR (SELECT count(*) FROM rockdev.discovery_jobs j
-    WHERE rockdev.scanning_job_allowed(j) AND j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer
+    WHERE rockdev.scanning_job_selected(j) AND j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer
     OR rockdev.discovery_acquisition_advances_geography(cell))`;
+const needsInputPreparation=`j.kind='REGISTER_SOURCE' AND j.state='QUEUED'
+  AND rockdev.scanning_job_selected(j)
+  AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory=j.territory AND paused)
+  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_registration_input_preparations p WHERE p.job_id=j.id)`;
 
 export class NationalAcquisitionService {
   constructor(private readonly pool:DatabasePool,private readonly dgt=new RockdevDgtAcquisitionService(pool)) {}
@@ -67,6 +72,8 @@ export class NationalAcquisitionService {
     } finally {client.release();}
   }
   private async pendingWith(db:Pick<DatabasePool,'query'>,bridge:boolean) {
+    if(bridge&&(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
+      WHERE ${needsInputPreparation}) pending`)).rows[0]!.pending)return true;
     const geographicPlan=(await db.query<{plan_id:string|null}>(
       'SELECT plan_id FROM rockdev.discovery_geographic_control WHERE singleton')).rows[0]?.plan_id;
     if(geographicPlan&&!bridge){
@@ -101,20 +108,41 @@ export class NationalAcquisitionService {
       AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
       AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
         (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE rockdev.scanning_acquisition_allowed(a.cell_x,a.cell_y,a.plan_id) AND a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
-          AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE rockdev.scanning_job_allowed(j) AND j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
+          AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE rockdev.scanning_job_selected(j) AND j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
             <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;
       if(ordinary||bridge)return ordinary;
     }
     if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount){
-      // Failed or delayed jobs keep their stage open, but must not prevent other
-      // downloads in that stage. Read the compiled frontier without old ordering.
-      return (await db.query<{pending:boolean}>(`WITH next AS MATERIALIZED (
-        SELECT cell FROM rockdev.national_acquisition_cells cell
-        WHERE rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)
+      // Reduce the national grid to the compiled active frontier before reading
+      // queue state. Calling scanning_acquisition_allowed for every national cell
+      // repeatedly evaluates manual-stage gates and exceeds the host admission
+      // probe deadline once a versioned plan is active.
+      return (await db.query<{pending:boolean}>(`WITH automatic_frontier AS MATERIALIZED (
+        SELECT (r.inputs->>'acquisitionPlanId')::uuid plan_id,f.cell_x,f.cell_y
+        FROM rockdev.scanning_control c JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision
+        JOIN rockdev.scanning_acquisition_frontier f ON f.revision=c.revision
+        JOIN rockdev.scanning_stage_progress s ON s.execution_id=c.execution_id AND s.stage_id=f.stage_id
+        WHERE s.state='ACTIVE' AND rockdev.scanning_stage_allowed(s.stage_id)
+          AND NOT c.paused AND rockdev.discovery_automatic_scanning()
+      ),eligible_ids AS MATERIALIZED (
+        SELECT cell.id FROM automatic_frontier f JOIN rockdev.national_acquisition_cells cell
+          ON cell.plan_id=f.plan_id AND cell.cell_x=f.cell_x AND cell.cell_y=f.cell_y
+        UNION
+        SELECT cell.id FROM rockdev.national_acquisition_cells cell
+        WHERE rockdev.scanning_manual_ready() AND EXISTS(
+          SELECT 1 FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
+          WHERE rockdev.scanning_manual_ready(b.id) AND b.inputs->>'acquisitionPlanId'=cell.plan_id::text AND m.state IN ('PENDING','BLOCKED')
+            AND NOT (m.mask->>'fullyExcluded')::boolean
+            AND m.cell_x BETWEEN floor(cell.cell_x*8000.0/512)::int AND ceil((cell.cell_x+1)*8000.0/512)::int-1
+            AND m.cell_y BETWEEN floor(cell.cell_y*8000.0/512)::int AND ceil((cell.cell_y+1)*8000.0/512)::int-1)
+      ),next AS MATERIALIZED (
+        SELECT cell FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
+        WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
           AND cell.state='QUEUED' AND cell.retry_after<=clock_timestamp()
           AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
-          AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a
-            WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER') AND rockdev.scanning_acquisition_allowed(a.cell_x,a.cell_y,a.plan_id))
+          AND NOT EXISTS(SELECT 1 FROM eligible_ids active_eligible
+            JOIN rockdev.national_acquisition_cells active ON active.id=active_eligible.id
+            WHERE active.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
         LIMIT 1)
         SELECT coalesce((SELECT rockdev.discovery_acquisition_advances_geography(cell) FROM next),false) pending`)).rows[0]!.pending;
     }
@@ -200,7 +228,7 @@ export class NationalAcquisitionService {
         // One acquisition/registration cell at a time, and a small detector backlog.
         const backlog=(await c.query<{active:number;queued:number}>(`SELECT
           (SELECT count(*)::int FROM rockdev.national_acquisition_cells a WHERE rockdev.scanning_acquisition_allowed(a.cell_x,a.cell_y,a.plan_id) AND state IN ('PREVIEW','DOWNLOAD','REGISTER')) active,
-          (SELECT count(*)::int FROM rockdev.discovery_jobs j WHERE rockdev.scanning_job_allowed(j) AND territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) queued`)).rows[0]!;
+          (SELECT count(*)::int FROM rockdev.discovery_jobs j WHERE rockdev.scanning_job_selected(j) AND territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) queued`)).rows[0]!;
         if(backlog.active>0)return;
         if(!row.manual&&backlog.queued>=row.configuration.maximumQueuedCells&&
           !(await c.query('SELECT rockdev.discovery_acquisition_advances_geography(a) urgent FROM rockdev.national_acquisition_cells a WHERE id=$1',[row.id])).rows[0]?.urgent)return;
@@ -221,6 +249,11 @@ export class NationalAcquisitionService {
     const c=await this.pool.connect();try{await c.query("BEGIN");
       await c.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-acquisition-registration',0))");
+      // Upgrade already queued/retrying registration work through the same
+      // preflight as new work, without rewriting its payload or attempt history.
+      const existing=await c.query<{id:string;payload:unknown}>(`SELECT j.id,j.payload FROM rockdev.discovery_jobs j
+        WHERE ${needsInputPreparation} ORDER BY rockdev.discovery_manual_job(j) DESC,j.queued_at,j.id LIMIT 1`);
+      for(const job of existing.rows)await new NationalRawAssetsService(this.pool).prepareRegistration(job.id,job.payload,c);
       const rows=await c.query<{id:string;geography:unknown;receipt:unknown}>(`SELECT cell.id,r.receipt,
         ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(cell.cell_x*8000,cell.cell_y*8000,(cell.cell_x+1)*8000,(cell.cell_y+1)*8000,3763),4326))::jsonb geography
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.dgt_acquisition_receipts r ON r.job_id=cell.acquisition_job_id
@@ -232,15 +265,16 @@ export class NationalAcquisitionService {
           CASE WHEN EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) THEN (rockdev.discovery_geographic_acquisition_order(cell)->>'score')::int ELSE (rockdev.discovery_acquisition_priority(cell)->>'score')::int END DESC,
           coalesce((rockdev.discovery_geographic_acquisition_order(cell)->>'distance')::float,0),(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
       for(const row of rows.rows) {
-        const receipt=RockdevDgtAcquisitionReceiptV2Schema.parse(row.receipt);
+        const receipt=RockdevDgtAcquisitionReceiptSchema.parse(row.receipt);
         const payload=DiscoverySourceWorkPayloadSchema.parse({cellId:row.id,geography:row.geography,
           receipt:{jobId:receipt.jobId,receiptSha256:receipt.receiptSha256,completedAt:receipt.completedAt,
             objects:receipt.objects.map(o=>({objectKey:o.objectKey,sha256:o.sha256,byteSize:o.byteSize,gdalProfile:o.gdalProfile}))}});
         const sha=discoveryDigest({kind:'REGISTER_SOURCE',payload});
-        await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
-          VALUES($1,$2,'REGISTER_SOURCE',$3,$2,'MAINLAND',95) ON CONFLICT(job_key) DO NOTHING`,[discoveryUuid(sha),sha,JSON.stringify(payload)]);
+        const id=discoveryUuid(sha),inserted=await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
+          VALUES($1,$2,'REGISTER_SOURCE',$3,$2,'MAINLAND',95) ON CONFLICT(job_key) DO NOTHING RETURNING id`,[id,sha,JSON.stringify(payload)]);
+        if(inserted.rowCount)await new NationalRawAssetsService(this.pool).prepareRegistration(id,payload,c);
       }
-      await c.query("COMMIT");return rows.rowCount??0;
+      await c.query("COMMIT");return (rows.rowCount??0)+(existing.rowCount??0);
     }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
   }
 }

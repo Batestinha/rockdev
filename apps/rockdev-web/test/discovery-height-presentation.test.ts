@@ -1,11 +1,15 @@
 import { DiscoveryCandidateSchema, type DiscoveryCandidate } from "@topomare/rockdev-contracts";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import {afterEach,beforeEach,describe, expect, it } from "vitest";
 import { DetectorReviewPanel } from "../src/DetectorReviewPanel.js";
 import { PhotoUploadsProvider } from "../src/PhotoUploads.js";
 import { MapLegend } from "../src/MapLegend.js";
 import { LanguageProvider } from "../src/language.js";
+import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
+let priorLanguage=getPreferences().language;
+beforeEach(()=>{priorLanguage=getPreferences().language;publishPreferences({language:'en'});});
+afterEach(()=>publishPreferences({language:priorLanguage}));
 
 function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candidateKind:DiscoveryCandidate["candidateKind"]="BOULDER") {
   return DiscoveryCandidateSchema.parse({

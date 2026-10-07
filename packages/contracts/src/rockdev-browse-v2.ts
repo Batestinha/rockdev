@@ -3,7 +3,7 @@ import {CharacteristicFilterQueryParameterV2Schema,CharacteristicFilterQueryV2Sc
 import {CharacteristicReadValueSchema} from "./characteristics.js";
 import {IsoDateTimeSchema,UuidSchema} from "./common.js";
 import {RockdevBrowseArchiveFilterSchema,RockdevBrowseSortSchema} from "./rockdev-topo.js";
-import {RockdevPlaceViewportQuerySchema} from "./rockdev-places.js";
+import {RockdevPlaceDisplayNameSchema,RockdevPlaceViewportQuerySchema} from "./rockdev-places.js";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 
 export const ROCKDEV_BROWSE_PAGE_V2_CONTRACT="topomare.rockdev.browse-page.v2" as const;
@@ -31,10 +31,10 @@ export const RockdevPlaceViewportQueryV7Schema=RockdevPlaceViewportQuerySchema.i
   });
 export const RockdevBrowseNodeKindV2Schema=z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","PHOTO","PROBLEM","CANDIDATE","BRANCH"]);
 const NodeId=z.string().regex(/^(?:place|photo|problem|candidate):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u);
-export const RockdevBrowsePathPartV2Schema=z.object({nodeId:NodeId,name:z.string().min(1).max(260),kind:RockdevBrowseNodeKindV2Schema}).strict();
+export const RockdevBrowsePathPartV2Schema=z.object({nodeId:NodeId,name:RockdevPlaceDisplayNameSchema,kind:RockdevBrowseNodeKindV2Schema}).strict();
 export const RockdevBrowseNodeV2Schema=z.object({
   nodeId:NodeId,parentNodeId:NodeId.nullable(),kind:RockdevBrowseNodeKindV2Schema,
-  name:z.string().min(1).max(260),path:z.array(RockdevBrowsePathPartV2Schema).max(36),
+  name:RockdevPlaceDisplayNameSchema,path:z.array(RockdevBrowsePathPartV2Schema).max(36),
   placeId:UuidSchema.nullable(),candidateId:UuidSchema.nullable(),photoId:UuidSchema.nullable(),problemId:UuidSchema.nullable(),
   mapPlaceId:UuidSchema.nullable(),stage:z.string().min(1).max(80),archiveState:z.enum(["ACTIVE","ARCHIVED"]),
   lastEditedAt:IsoDateTimeSchema,grade:z.string().max(100).nullable(),description:z.string().max(10000).nullable(),

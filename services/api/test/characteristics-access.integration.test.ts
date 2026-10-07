@@ -32,9 +32,12 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
 
       await owner.query("SET LOCAL ROLE rockdev_api");
       const access=new RockdevAccessRouteService(pool);
+      await expect(access.createParking(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),
+        name:"Invalid Area parking",location:{type:"Point",coordinates:[-8.505,40]},provenance:{source:"MANUAL"},placeIds:[area]}))
+        .rejects.toThrow('Expected SECTOR place links');
       const parking=await access.createParking(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),
         name:"West lay-by",location:{type:"Point",coordinates:[-8.505,40]},capacity:8,
-        provenance:{source:"MANUAL"},placeIds:[area]});
+        provenance:{source:"MANUAL"},placeIds:[sector]});
       const point=await access.createAccessPoint(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),
         sectorId:sector,name:"Lower gate",location:{type:"Point",coordinates:[-8.5,40]},provenance:{source:"MANUAL"}});
       const legId=randomUUID();
@@ -50,7 +53,7 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         ]});
       expect(created).toMatchObject({resourceKind:"APPROACH_ROUTE",resultingRevision:1,replayed:false});
       const initial=await access.forPlace(sector);
-      expect(initial.parkings[0]).toMatchObject({parkingId:parking.resourceId,placeIds:[area]});
+      expect(initial.parkings[0]).toMatchObject({parkingId:parking.resourceId,placeIds:[sector]});
       expect(initial.routes[0]).toMatchObject({routeId:created.resourceId,aggregateRevision:1,geometryRevision:1,
         availability:"AVAILABLE"});
       expect(initial.routes[0]!.characteristics).toEqual(expect.arrayContaining([
@@ -124,29 +127,26 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         .toMatchObject({schemaVersion:4,contract:"topomare.rockdev.places.v4"});
       expect(await places.detailV4(actor,area)).toMatchObject({schemaVersion:4,
         place:expect.not.objectContaining({characteristics:expect.anything()})});
+      expect(await places.detailV6(actor,sector)).toMatchObject({schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',
+        ancestorChain:[{placeId:region,name:'Access region',kind:'REGION'},{placeId:area,name:'AREA',kind:'AREA'}]});
       await expect(characteristics.patchPlace(otherActor,area,{...patch,mutationId:randomUUID(),expectedRevision:revision+1}))
         .rejects.toMatchObject({code:"permission_denied"});
       await characteristics.patchApproachRoute(actor,created.resourceId,{mutationId:randomUUID(),
         expectedRevision:routePatch.resultingRevision,observedAt:new Date().toISOString(),
-        upsert:[{key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:3}}],remove:[]});
-      await access.createRoute(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),
-        name:"Boulder path",parkingId:parking.resourceId,destination:{kind:"BOULDER",boulderId:boulder},
-        provenance:{source:"MANUAL"},legs:[{legId:randomUUID(),from:{kind:"PARKING",parkingId:parking.resourceId},
-          to:{kind:"BOULDER",boulderId:boulder},direction:"BOTH",
-          geometry:{type:"LineString",coordinates:[[-8.505,40],[-8.5,40]]}}],
-        characteristics:[{key:"APPROACH_STEEPNESS",valueSchemaVersion:1,value:{stars:3}},
-          {key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:1}}]});
+        upsert:[{key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:3}},
+          {key:"APPROACH_STEEPNESS",valueSchemaVersion:1,value:{stars:3}}],remove:[]});
       expect((await unified.page({mode:"FLAT",kind:"SECTOR",characteristicFilters:[
         {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}]})).nodes)
         .toMatchObject([{nodeId:`place:${sector}`}]);
       expect((await unified.page({mode:"FLAT",kind:"SECTOR",characteristicFilters:[
         {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]},
-        {key:"APPROACH_SAFETY",facetId:"stars",value:[3]}]})).nodes).toEqual([]);
+        {key:"APPROACH_SAFETY",facetId:"stars",value:[3]}]})).nodes)
+        .toMatchObject([{nodeId:`place:${sector}`}]);
       expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
         [{key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([sector]));
       expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
         [{key:"TIDE_DEPENDENT",facetId:"usableHeight",value:1.3},
-          {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([boulder]));
+          {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set());
     });
   },60_000);
 });

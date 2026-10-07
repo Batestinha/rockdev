@@ -95,6 +95,7 @@ export class DiscoveryService {
           SELECT $1,$2,'SCAN',$3,$2,$4,$5 WHERE ST_Intersects(ST_Transform(ST_MakeEnvelope($6,$7,$8,$9,$10),4326),ST_GeomFromGeoJSON($11))
           ON CONFLICT(job_key) DO NOTHING RETURNING state`,[id,workSha,JSON.stringify(payload),registration.territory,registration.priority,...bounds,Number(source.nativeCrs.slice(5)),JSON.stringify(registration.geography)]);
         queued+=inserted.rows.filter(row=>row.state==="QUEUED").length;
+        if(inserted.rowCount)await new NationalRawAssetsService(this.pool).prepareScan(id,assets.filter(a=>a.acquisitionObjectKey).map(a=>a.sha256),c);
         if(refreshPriority&&inserted.rowCount)await refreshCellPriority(c,x,y);
         }
       }

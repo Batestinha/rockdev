@@ -1,0 +1,191 @@
+diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
+index eeb3a20..1a1e56b 100644
+--- a/src/desktop/main.cpp
++++ b/src/desktop/main.cpp
+@@ -38,6 +38,7 @@
+ #include <QWidget>
+ #include <libclient/utils/cursors.h>
+ #include <memory>
++#include <vector>
+ #if defined(Q_OS_MACOS)
+ #	include "desktop/utils/macui.h"
+ #	include "desktop/widgets/macmenu.h"
+@@ -50,6 +51,7 @@
+ #	include "libshared/util/androidutils.h"
+ #elif defined(__EMSCRIPTEN__)
+ #	include "libclient/wasmsupport.h"
++#	include <emscripten.h>
+ #endif
+ #ifdef HAVE_PROXY_STYLE
+ #	include "desktop/utils/fusionui.h"
+@@ -1326,10 +1328,25 @@ Java_net_drawpile_android_DrawpileNative_processEvents(
+ #endif
+ 
+ 
++#ifdef __EMSCRIPTEN__
++// IDBFS finishes after Emscripten has returned from main and restored its
++// argument stack. Qt also retains argc by reference for the application's
++// lifetime. Keep both the strings and their pointer array in owned storage.
++static int browserArgc;
++static std::vector<QByteArray> browserArguments;
++static std::vector<char *> browserArgv;
++#endif
++
+ int main(int argc, char **argv)
+ {
+ #ifdef __EMSCRIPTEN__
+-	browser::mountPersistentFileSystem(argc, argv);
++	browserArgc = argc;
++	browserArguments.reserve(argc);
++	browserArgv.reserve(argc + 1);
++	for(int i = 0; i < argc; ++i) browserArguments.emplace_back(argv[i]);
++	for(QByteArray &argument : browserArguments) browserArgv.push_back(argument.data());
++	browserArgv.push_back(nullptr);
++	browser::mountPersistentFileSystem(browserArgc, browserArgv.data());
+ }
+ 
+ extern "C" void drawpileMain(int argc, char **argv)
+@@ -1405,7 +1422,9 @@ extern "C" void drawpileMain(int argc, char **argv)
+ 	QSurfaceFormat::setDefaultFormat(format);
+ 
+ #ifdef __EMSCRIPTEN__
+-	DrawpileApp *app = new DrawpileApp(argc, argv);
++	Q_UNUSED(argc);
++	Q_UNUSED(argv);
++	DrawpileApp *app = new DrawpileApp(browserArgc, browserArgv.data());
+ #else
+ 	DrawpileApp appInstance(argc, argv);
+ 	DrawpileApp *app = &appInstance;
+@@ -1414,7 +1433,15 @@ extern "C" void drawpileMain(int argc, char **argv)
+ 
+ 	startApplication(app);
+ 
+-#ifndef __EMSCRIPTEN__
++#ifdef __EMSCRIPTEN__
++	// qt.onLoaded only means the WASM module is ready. The persistent file
++	// system and DrawpileApp initialization above must finish before OPEN or
++	// any other native editor call is accepted by the retained workflow.
++	EM_ASM({
++		window.drawpileNativeReady = true;
++		window.dispatchEvent(new Event("drawpile-native-ready"));
++	});
++#else
+ 	return app->exec();
+ #endif
+ }
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index 2cd291e..1ba5284 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -10,6 +10,7 @@ import {
+   parseTopomareWorkflow,
+   trustedTopomareWorkflowMessage,
+   TOPOMARE_EDITOR_BRIDGE_CONTRACT,
++  whenTopomareNativeReady,
+ } from "./topomare-policy.mjs";
+ 
+ (function () {
+@@ -593,7 +594,10 @@ import {
+     };
+ 
+     config.qt.onLoaded = () => {
++      // Qt must size its windows while the screen is visible. Only accepting
++      // editor commands waits for the asynchronous filesystem/native startup.
+       showScreen();
++      whenTopomareNativeReady(window, () => {
+       if (activeLaunch) editor = installTopomareEditor(config, activeLaunch, disconnect);
+       registerEventHandlers(
+         config._drawpileShouldPreventUnload,
+@@ -634,6 +638,7 @@ import {
+         });
+         notifyParent('INITIALIZED');
+       }
++      });
+     };
+ 
+     config.locateFile = locateFile;
+diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
+index 653ac66..fc6a48c 100644
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -14,6 +14,20 @@ const NONCE_PATTERN = /^[1-9a-f][0-9a-f]{0,15}$/u;
+ const GROUP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
+ export const TOPOMARE_EDITOR_BRIDGE_CONTRACT = 'topomare.rockdev.drawpile-bridge.v1';
+ 
++// WASM loading and native application startup complete independently because
++// main defers DrawpileApp until IndexedDB has restored its filesystem.
++export function whenTopomareNativeReady(target, initialize) {
++  let finished = false;
++  const ready = () => {
++    if (finished || target.drawpileNativeReady !== true) return;
++    finished = true;
++    target.removeEventListener('drawpile-native-ready', ready);
++    initialize();
++  };
++  target.addEventListener('drawpile-native-ready', ready);
++  ready();
++}
++
+ function isExactObject(value, keys) {
+   return (
+     value !== null &&
+diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
+index 2345fa2..9dd1316 100644
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -11,6 +11,7 @@ import {
+   parseTopomareWorkflow,
+   trustedTopomareWorkflowMessage,
+   TOPOMARE_EDITOR_BRIDGE_CONTRACT,
++  whenTopomareNativeReady,
+ } from "./topomare-policy.mjs";
+ 
+ const SESSION = "01j5a7b8c9d0e1f2g3h4jkmnpq";
+@@ -20,6 +21,38 @@ const PROBLEM = "22222222-2222-4222-8222-222222222222";
+ const CODE = "R014";
+ const LAYER = 257;
+ 
++test('retained editor waits for native startup, not just WASM loading', () => {
++  const target = new EventTarget(); let initialized = 0;
++  whenTopomareNativeReady(target, () => initialized++);
++  assert.equal(initialized, 0);
++  target.dispatchEvent(new Event('drawpile-native-ready'));
++  assert.equal(initialized, 0, 'An event alone is not a completed native startup');
++  target.drawpileNativeReady = true;
++  target.dispatchEvent(new Event('drawpile-native-ready'));
++  target.dispatchEvent(new Event('drawpile-native-ready'));
++  assert.equal(initialized, 1);
++});
++
++test('native startup completed before qt.onLoaded is not missed', () => {
++  const target = new EventTarget(); target.drawpileNativeReady = true;
++  let initialized = 0;
++  whenTopomareNativeReady(target, () => initialized++);
++  assert.equal(initialized, 1);
++  target.dispatchEvent(new Event('drawpile-native-ready'));
++  assert.equal(initialized, 1);
++});
++
++test('native startup owns its delayed command-line storage and signals after app initialization', async () => {
++  const source = await readFile(new URL('../main.cpp', import.meta.url), 'utf8');
++  assert.match(source, /static int browserArgc;/u);
++  assert.match(source, /static std::vector<QByteArray> browserArguments;/u);
++  assert.match(source, /mountPersistentFileSystem\(browserArgc, browserArgv\.data\(\)\)/u);
++  assert.match(source, /new DrawpileApp\(browserArgc, browserArgv\.data\(\)\)/u);
++  assert(source.indexOf('startApplication(app);') < source.indexOf('window.drawpileNativeReady = true;'));
++  const boot = await readFile(new URL('./init.js', import.meta.url), 'utf8');
++  assert.match(boot, /config\.qt\.onLoaded = \(\) => \{[\s\S]*?showScreen\(\);\s+whenTopomareNativeReady\(window,/u);
++});
++
+ test('retained workflow messages require the exact parent, workflow, launch and native target', () => {
+   const workflow = '33333333-3333-4333-8333-333333333333', parent = {};
+   const editorUrl = `${TOPOMARE_DRAWPILE_ORIGIN}/?session=${SESSION}&launch=${LAUNCH}&problem=${PROBLEM}&code=${CODE}&layer=${LAYER}`;
+@@ -154,6 +187,8 @@ test("authenticate message accepts Drawpile's optional avatar flag and forwards
+ 
+ test("browser entry uses the policy and contains no stock auth or URL override path", async () => {
+   const source = await readFile(new URL("./init.js", import.meta.url), "utf8");
++  assert.match(source, /config\.qt\.onLoaded = \(\) => \{[\s\S]*?showScreen\(\);\s+whenTopomareNativeReady\(window, \(\) => \{/u,
++    'Qt screen sizing precedes the native editor-command readiness gate');
+   for (const forbidden of [
+     "https://drawpile.net/auth/",
+     'params.get("host")',

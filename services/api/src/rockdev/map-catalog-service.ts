@@ -22,22 +22,22 @@ export class RockdevMapCatalogService {
 
 export async function loadRockdevMapCatalog(path: string): Promise<RockdevMapCatalogV4> {
   if (!isAbsolute(path) || resolve(path) !== path) {
-    throw new Error("RockDev map catalog path must be absolute and normalized");
+    throw new Error("RockDev map data path must be absolute and normalized");
   }
   let handle;
   try {
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size < 2 || stat.size > MAXIMUM_MAP_CATALOG_BYTES) {
-      throw new Error("invalid map catalog file metadata");
+      throw new Error("invalid map data file metadata");
     }
     const bytes = await handle.readFile();
     const document = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const parsed: unknown = JSON.parse(document);
     return RockdevMapCatalogV4Schema.parse(parsed);
   } catch (error) {
-    const detail = error instanceof Error ? error.message : "unknown catalog error";
-    throw new Error(`RockDev map catalog could not be loaded: ${detail}`);
+    const detail = error instanceof Error ? error.message : "unknown map data error";
+    throw new Error(`RockDev map data could not be loaded: ${detail}`);
   } finally {
     await handle?.close().catch(() => undefined);
   }

@@ -22,6 +22,9 @@ export interface MapLegendControls {
   vectorStages:readonly MapVectorStage[];
   onVectorKindsChange:(kinds:MapVectorKind[])=>void;
   onVectorStagesChange:(stages:MapVectorStage[])=>void;
+  archiveFilter?:ReactNode;
+  characteristicFilters?:ReactNode;
+  characteristicFilterCount?:number;
   onCoverageVisible:(visible:boolean)=>void;
   coverageMode:DiscoveryCoverageMode;
   onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
@@ -101,7 +104,11 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
               <Checkbox aria-label={t("Show {stage}",{stage:t(item.label)})} checked={selectedStages.includes(stage)} onChange={event=>controls.onVectorStagesChange(toggleValue(selectedStages,stage,event.target.checked))}/>
               <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span>
             </label>;})}
+            {controls.archiveFilter}
           </div>
+          {controls.characteristicFilters?<details className="legend-characteristic-filters"><summary>{t("Characteristics")}{controls.characteristicFilterCount?` (${controls.characteristicFilterCount})`:''}</summary>
+            {controls.characteristicFilters}
+          </details>:null}
           </details>
         </>:<>
           <p>{t("Shape and main colour identify the object. The small badge shows its review or lifecycle stage.")}</p>
@@ -121,7 +128,7 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         </details>:null}
         {places?<details aria-label={t("Development places key")}><summary>{t("Container marker behavior")}</summary>
           <p>{t("S, A and R identify sectors, areas and regions. Their badge is derived from child lifecycles and shows Early or Advanced.")}</p>
-          <p>{t("Region → Area above zoom 12.60469; Area → Sector above 14.84809; Sector → Boulder above 16.85221. Tap a marker to inspect, or Explore children to zoom.")}</p>
+          <p>{t("Region → Area above zoom 12.60469; Area → Sector above 14.84809; Sector → Boulder above 16.85221. Click a container to explore its children.")}</p>
           {controls?.groupingDistances}
         </details>:null}
       </section>:null}

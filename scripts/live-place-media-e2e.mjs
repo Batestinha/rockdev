@@ -9,6 +9,8 @@ import {chromium,firefox} from 'playwright-core';
 import sharp from 'sharp';
 import {promisify} from 'node:util';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
+import {observeEmbeddedDrawpile,waitForEmbeddedDrawpile,finishEmbeddedDrawpile,
+  embeddedDrawingRegion,drawEmbeddedStroke} from './lib/drawpile-browser-acceptance.mjs';
 
 const origin='https://rockdev.topomare.de';
 const args=process.argv.slice(2),options={};
@@ -63,6 +65,17 @@ const context=await type.launchPersistentContext(profile,{headless:true,acceptDo
   ...(options.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage',...(proxy?['--ignore-certificate-errors']:[])],...(proxy?{ignoreHTTPSErrors:true}:{})}:{}),
   permissions:['geolocation'],viewport:{width:1440,height:900}});
 const page=context.pages()[0]??await context.newPage();
+const drawpileMonitor=observeEmbeddedDrawpile(page);
+const nativeInput={socketCount:0,sentFrames:0,receivedFrames:0,routeGestureFrames:0};
+page.on('websocket',socket=>{
+  if(new URL(socket.url()).hostname!=='rockdevdraw.topomare.de')return;
+  nativeInput.socketCount++;
+  socket.on('framereceived',()=>nativeInput.receivedFrames++);
+  socket.on('framesent',({payload})=>{
+    nativeInput.sentFrames++;
+    if(Buffer.from(payload).includes(Buffer.from('topomare-route-gesture-v1')))nativeInput.routeGestureFrames++;
+  });
+});
 const events=[],requests=[],browserErrors=[],consoleDiagnostics=[],fixtures=[];
 let authenticated=false,stage='login';
 const starts=new WeakMap();
@@ -133,7 +146,7 @@ try{
   await step('photo-upload-and-preview',async()=>{
     if(options['resume-place']&&!options['resume-problem']){
       const saved=await page.evaluate(async id=>{
-        const response=await fetch(`/api/v6/rockdev/places/${id}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
+        const response=await fetch(`/api/v7/rockdev/places/${id}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
         if(!response.ok)return null;const body=await response.json();return body.boulders?.flatMap(b=>b.photos??[]).length;
       },created.placeId);
       if(saved===0)await page.getByLabel('Choose boulder photos',{exact:true}).setInputFiles(options.photo);
@@ -147,7 +160,7 @@ try{
   if(options['geotagged-photo'])await step('protected-original-integrity',async()=>{
     const expected=createHash('sha256').update(await readFile(options.photo)).digest('hex');
     const value=await page.evaluate(async placeId=>{
-      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
+      const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,{credentials:'same-origin',cache:'no-store'});
       if(!response.ok)throw Error('Media inspection failed');const body=await response.json();
       const photo=body.boulders?.flatMap(b=>b.photos??[])[0];if(!photo)throw Error('No protected photo');
       const authorization=await fetch(`/api/v1/rockdev/photos/${photo.id}/read-authorization`,{credentials:'same-origin',cache:'no-store'});
@@ -171,7 +184,7 @@ try{
   });
   if(options['replace-only'])await step('replace-photo-and-redraw',async()=>{
     const before=await page.evaluate(async placeId=>{
-      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
+      const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
         {credentials:'same-origin',cache:'no-store'});
       const data=await response.json();return data.boulders?.flatMap(b=>b.photos??[])[0]?.id??null;
     },created.placeId);
@@ -200,25 +213,18 @@ try{
     },replacementId);
     const candidateProblemId=draft?.problems?.find(p=>p.sourceProblemId===options['resume-problem'])?.candidateProblemId;
     if(!/^[0-9a-f-]{36}$/u.test(candidateProblemId??''))throw Error('Replacement has no carried problem');
-    const popupPromise=page.waitForEvent('popup',{timeout:30000});
     await dialog.getByRole('button',{name:/Rockdev E2E route/u}).first().click();
-    const editor=await popupPromise;
-    editor.on('pageerror',error=>browserErrors.push({kind:'replacement-editor-pageerror',name:error.name}));
-    editor.on('response',response=>{if(response.status()>=400)requests.push({method:response.request().method(),
-      url:sanitize(response.url()),status:response.status(),durationMs:null});});
-    await editor.waitForURL(url=>url.pathname.startsWith('/drawpile/'),{timeout:60000});
+    const editor=await waitForEmbeddedDrawpile(page,drawpileMonitor);
     await editor.getByText('Drawpile Web',{exact:true}).waitFor({state:'hidden',timeout:120000});
     await editor.getByText('Opening problem…',{exact:true}).waitFor({state:'hidden',timeout:90000});
     const editorText=await editor.locator('body').innerText();
     if(!editorText.includes('Problem layers')||editorText.includes('unavailable'))
       throw Error('Replacement editor did not connect to the scoped problem layer');
-    await editor.screenshot({path:join(options.output,'replacement-editor-connected.png')});
+    await page.screenshot({path:join(options.output,'replacement-editor-connected.png')});
     await editor.getByRole('button',{name:'Draw',exact:true}).click();
-    await editor.mouse.move(330,730);await editor.mouse.down();
-    await editor.mouse.move(550,580,{steps:25});await editor.mouse.move(820,350,{steps:30});await editor.mouse.up();
-    await editor.screenshot({path:join(options.output,'replacement-editor-drawn.png')});
-    const closed=editor.waitForEvent('close',{timeout:30000});
-    await editor.getByRole('button',{name:'Done',exact:true}).click();await closed;
+    await drawEmbeddedStroke(page,await embeddedDrawingRegion(editor));
+    await page.screenshot({path:join(options.output,'replacement-editor-drawn.png')});
+    await finishEmbeddedDrawpile(page,editor,candidateProblemId,drawpileMonitor);
     await page.waitForTimeout(12000);
     const refreshed=page.waitForResponse(response=>response.request().method()==='GET'&&
       new URL(response.url()).pathname.endsWith(`/v1/rockdev/photo-replacements/${replacementId}`),{timeout:30000});
@@ -233,13 +239,13 @@ try{
       throw Error(`Replacement confirmation returned ${confirmResponse.status()} ${confirmed?.state??'unknown'}`);
     await page.goto(`${origin}/?view=map&place=${created.placeId}&tab=media`,{waitUntil:'domcontentloaded'});
     const after=await page.evaluate(async({placeId,problemId})=>{
-      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
+      const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
         {credentials:'same-origin',cache:'no-store'});
       const data=await response.json(),photo=data.boulders?.flatMap(b=>b.photos??[])[0];
       return {photoId:photo?.id,previewRevisionId:photo?.currentPreviewRevisionId,
         problem:photo?.drawing?.problems?.find(p=>p.id===problemId)};
     },{placeId:created.placeId,problemId:candidateProblemId});
-    if(after.photoId!==draft.candidatePhotoId||!after.previewRevisionId||after.problem?.lineDrawn!==true)
+    if(after.photoId!==draft.candidatePhotoId||!after.previewRevisionId||after.problem?.drawingStatus?.state!=='VERIFIED_VISIBLE')
       throw Error('Replacement photo and verified route did not persist');
     await page.locator('.photo-card img.boulder-photo').first().waitFor({timeout:30000});
     await page.locator('.photo-card img.boulder-photo').first().screenshot({path:join(options.output,'replacement-persisted-preview.png')});
@@ -253,7 +259,7 @@ try{
       {waitUntil:'domcontentloaded'});
     await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
     const target=await page.evaluate(async({placeId,problemId,includeArchived})=>{
-      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=${includeArchived}`,
+      const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=${includeArchived}`,
         {credentials:'same-origin',cache:'no-store'});
       if(!response.ok)return null;
       const body=await response.json(),photos=body.boulders?.flatMap(boulder=>boulder.photos??[])??[];
@@ -280,7 +286,7 @@ try{
     let line;
     for(let attempt=0;attempt<20;attempt++){
       line=await page.evaluate(async({placeId,problemId})=>{
-        const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=true`,
+        const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=true`,
           {credentials:'same-origin',cache:'no-store'});
         if(!response.ok)return null;
         const data=await response.json();
@@ -301,12 +307,11 @@ try{
       dialog=page.getByRole('dialog',{name:'Add problem'});
       await dialog.getByLabel('Problem name (optional)').fill(`Rockdev E2E route ${created.placeId.slice(0,8)}`);
       await dialog.getByLabel('Grade (Font)').fill('4');
-      await dialog.getByLabel('Start, top, and other constraints').fill('ROCKDEV E2E TEST ROUTE. Starts at marked lower left and finishes at upper right.');
+      await dialog.getByLabel('Description',{exact:true}).fill('ROCKDEV E2E TEST ROUTE. Starts at marked lower left and finishes at upper right.');
     }
-    const popupPromise=page.waitForEvent('popup',{timeout:30000});
     if(dialog){
       const problemResponse=page.waitForResponse(response=>response.request().method()==='POST'&&
-        /\/v6\/rockdev\/(?:photos|drawings)\/[^/]+\/problems$/u.test(new URL(response.url()).pathname),{timeout:30000});
+        /\/v7\/rockdev\/(?:photos|drawing-documents)\/[^/]+\/problems$/u.test(new URL(response.url()).pathname),{timeout:30000});
       await dialog.getByRole('button',{name:'Save and open topo editor'}).click();
       const response=await problemResponse,body=await response.json();
       problemId=body.problemId??body.problem?.id;
@@ -314,7 +319,7 @@ try{
     }
     else {
       const target=await page.evaluate(async({placeId,problemId})=>{
-        const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
+        const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
           {credentials:'same-origin',cache:'no-store'});
         if(!response.ok)return null;
         const data=await response.json(),photos=data.boulders?.flatMap(b=>b.photos??[])??[];
@@ -331,28 +336,13 @@ try{
         .getByRole('button',{name:target.name,exact:true}).click();
     }
     fixtures.push({type:'PROBLEM',id:problemId});
-    const editor=await popupPromise;
-    const nativeInput={socketCount:0,sentFrames:0,receivedFrames:0,routeGestureFrames:0};
-    editor.on('websocket',socket=>{
-      nativeInput.socketCount++;
-      socket.on('framereceived',()=>nativeInput.receivedFrames++);
-      socket.on('framesent',({payload})=>{
-        nativeInput.sentFrames++;
-        if(Buffer.from(payload).includes(Buffer.from('topomare-route-gesture-v1')))nativeInput.routeGestureFrames++;
-      });
-    });
-    editor.on('pageerror',error=>browserErrors.push({kind:'editor-pageerror',name:error.name}));
-    editor.on('console',message=>{if(message.type()==='error')consoleDiagnostics.push({kind:'editor-console',
-      message:message.text().replace(/https?:\/\/\S+/gu,value=>sanitize(value)).slice(0,180)});});
-    editor.on('response',response=>{if(response.status()>=400)requests.push({method:response.request().method(),
-      url:sanitize(response.url()),status:response.status(),durationMs:null});});
-    await editor.waitForURL(url=>url.pathname.startsWith('/drawpile/'),{timeout:60000});
+    const editor=await waitForEmbeddedDrawpile(page,drawpileMonitor);
     await editor.waitForLoadState('domcontentloaded',{timeout:30000});
-    await editor.screenshot({path:join(options.output,'editor-launch.png')}).catch(()=>undefined);
+    await page.screenshot({path:join(options.output,'editor-launch.png')}).catch(()=>undefined);
     await editor.getByText('Drawpile Web',{exact:true}).waitFor({state:'hidden',timeout:120000});
-    await editor.screenshot({path:join(options.output,'editor-loaded.png')}).catch(()=>undefined);
+    await page.screenshot({path:join(options.output,'editor-loaded.png')}).catch(()=>undefined);
     await editor.getByText('Opening problem…',{exact:true}).waitFor({state:'hidden',timeout:90000});
-    await editor.screenshot({path:join(options.output,'editor-connected.png')}).catch(()=>undefined);
+    await page.screenshot({path:join(options.output,'editor-connected.png')}).catch(()=>undefined);
     const connected={editorOrigin:new URL(editor.url()).origin,editorPath:new URL(editor.url()).pathname,
       editorTitle:await editor.title(),editorText:(await editor.locator('body').innerText()).slice(0,500),
       canvases:await editor.locator('canvas').count()};
@@ -363,14 +353,12 @@ try{
       await editor.getByRole('button',{name:'Draw',exact:true}).click();
       // Verify a visible Native canvas change before Done can close the editor.
       // Exclude the toolbar, sidebar and cursor's final position.
-      const region={x:250,y:500,width:390,height:280};
-      const before=await sharp(await editor.screenshot({clip:region})).removeAlpha().raw().toBuffer();
-      await editor.mouse.move(340,720);await editor.mouse.down();
-      await editor.mouse.move(540,610,{steps:20});
-      await editor.mouse.move(790,360,{steps:25});await editor.mouse.up();
+      const region=await embeddedDrawingRegion(editor);
+      const before=await sharp(await page.screenshot({clip:region})).removeAlpha().raw().toBuffer();
+      await drawEmbeddedStroke(page,region);
       let changedPixels=0;
       for(let attempt=0;attempt<30;attempt++){
-        const after=await sharp(await editor.screenshot({clip:region})).removeAlpha().raw().toBuffer();
+        const after=await sharp(await page.screenshot({clip:region})).removeAlpha().raw().toBuffer();
         if(after.length!==before.length)throw Error('Native drawing surface changed size');
         changedPixels=0;
         for(let offset=0;offset<after.length;offset+=3){
@@ -378,30 +366,28 @@ try{
             Math.abs(after[offset+2]-before[offset+2])>80)changedPixels++;
         }
         if(changedPixels>=250)break;
-        await editor.waitForTimeout(500);
+        await page.waitForTimeout(500);
       }
-      await editor.screenshot({path:join(options.output,'editor-drawn.png')});
+      await page.screenshot({path:join(options.output,'editor-drawn.png')});
       await writeFile(join(options.output,'native-input-evidence.json'),JSON.stringify(nativeInput)+'\n',{mode:0o600});
       if(changedPixels<250)throw Error('Native Draw did not produce visible route pixels');
       connected.drawnPixelChange=changedPixels;
     }
-    const closed=editor.waitForEvent('close',{timeout:30000});
-    await editor.getByRole('button',{name:'Done',exact:true}).click();
-    await closed;
-    return {...connected,problemId,drawn:!options['reopen-only'],doneClosedEditor:true};
+    await finishEmbeddedDrawpile(page,editor,problemId,drawpileMonitor);
+    return {...connected,problemId,drawn:!options['reopen-only'],embedded:true,doneClosedEditor:true};
   });
   if(!options['archive-only']&&!options['restore-only']&&!options['replace-only'])await step('persisted-drawing-after-done',async()=>{
     const problemId=options['resume-problem']??fixtures.find(fixture=>fixture.type==='PROBLEM')?.id;
     let value;
     for(let attempt=0;attempt<40;attempt++){
       value=await page.evaluate(async({placeId,problemId})=>{
-      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
+      const response=await fetch(`/api/v7/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=false`,
         {credentials:'same-origin',cache:'no-store'});
       if(!response.ok)return null;
       const data=await response.json();
       const photo=data.boulders?.flatMap(b=>b.photos??[])[0];
       const line=photo?.drawing?.problems?.find(p=>p.id===problemId);
-      return line?.lineDrawn===true&&photo.currentPreviewRevisionId?
+      return line?.drawingStatus?.state==='VERIFIED_VISIBLE'&&photo.currentPreviewRevisionId?
         {photoId:photo.id,previewRevisionId:photo.currentPreviewRevisionId,problemId:line.id,lineDrawn:true}:null;
       },{placeId:created.placeId,problemId});
       if(value)break;

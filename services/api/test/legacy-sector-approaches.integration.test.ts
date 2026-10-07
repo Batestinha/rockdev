@@ -57,7 +57,7 @@ describe.skipIf(!file)('retained legacy Sector approach conversion',()=>{
       const current=await promotions.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:sector,
         expectedAggregateRevision:await revision(),visibility:'MEMBERS',scope:'APPROACHES'},5);
       if(current.schemaVersion!==5)throw Error('Current v5 fixture required');
-      const access=await loadPlacePromotionAccess(owner,[sector]);
+      const access=await loadPlacePromotionAccess(owner,[sector],true);
       const {scope:_scope,envelope:currentEnvelope,access:_access,snapshotSha256:_sha,...base}=current;
       const snapshotId=randomUUID();
       const envelope=CatalogProposalEnvelopeV4Schema.parse({...currentEnvelope,schemaVersion:4,

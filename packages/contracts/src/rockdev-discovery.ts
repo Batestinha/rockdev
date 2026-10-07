@@ -217,7 +217,10 @@ export const DiscoveryStatusSchema = z.object({ schemaVersion: z.literal(5), con
     territory:z.enum(["MAINLAND","MADEIRA","AZORES"]),resolutionMetres:z.number(),createdAt:IsoDateTimeSchema }).strict()).max(1000),
   queued: z.number().int().nonnegative(), completed: z.number().int().nonnegative(), failed: z.number().int().nonnegative(),
   candidateCount:z.number().int().nonnegative(),excludedCount:z.number().int().nonnegative(),
-  learning:z.array(DiscoveryLearningStatusSchema).length(2),
+  learning:z.array(DiscoveryLearningStatusSchema).min(1).max(2).superRefine((items,context)=>{
+    if(!items.some(item=>item.modality==='LIDAR'))context.addIssue({code:'custom',message:'LiDAR learning status is required'});
+    if(new Set(items.map(item=>item.modality)).size!==items.length)context.addIssue({code:'custom',message:'Learning modalities must be unique'});
+  }),
   geology:z.object({sources:z.number().int().nonnegative(),units:z.number().int().nonnegative(),policy:z.literal("UNSUITABLE_ONLY_VETO")}).strict(),
 }).strict();
 export type DiscoveryStatus = z.infer<typeof DiscoveryStatusSchema>;

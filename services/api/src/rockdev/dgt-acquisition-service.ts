@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  LEGACY_DGT_ACCOUNT_ID,
   RockdevDgtAcquisitionHistoryResponseSchema,
   RockdevDgtAcquisitionJobSchema,
-  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDgtAcquisitionReceiptSchema,
   RockdevDgtAgentJobEventSchema,
   RockdevDgtAgentSnapshotSubmissionSchema,
   RockdevDgtAgentAcquisitionWorkSchema,
@@ -18,6 +19,7 @@ import {
   RockdevDgtClaimHeartbeatResponseSchema,
   RockdevDgtConfigurationResponseSchema,
   RockdevDgtCollectionPolicyCreateRequestSchema,
+  RockdevDgtCollectionPolicySchema,
   RockdevDgtCollectionPolicyMutationResponseSchema,
   RockdevDgtMainlandBoundaryCreateRequestSchema,
   RockdevDgtMainlandBoundaryMutationResponseSchema,
@@ -32,7 +34,7 @@ import {
   RockdevDgtPreviewCreateRequestSchema,
   RockdevDgtPreviewSchema,
   type RockdevDgtAcquisitionJob,
-  type RockdevDgtAcquisitionReceiptV2,
+  type RockdevDgtAcquisitionReceipt,
   type RockdevDgtCollectionPolicyCreateRequest,
   type RockdevDgtMainlandBoundaryCreateRequest,
   type RockdevDgtAgentJobEvent,
@@ -119,6 +121,34 @@ interface PolicyDbRow {
   approved_by: string | null;
   approval_evidence: unknown | null;
 }
+
+// Materialize the small compiled/manual frontier once per DGT queue read.
+// A correlated scanning_acquisition_allowed() call repeatedly calculates the
+// manual-stage ordinal, even for rows a cheaper anti-join later discards.
+const scanningEligibleAcquisitionIdsCtes = `WITH automatic_frontier AS MATERIALIZED (
+  SELECT (r.inputs->>'acquisitionPlanId')::uuid plan_id,f.cell_x,f.cell_y
+  FROM rockdev.scanning_control c JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision
+  JOIN rockdev.scanning_acquisition_frontier f ON f.revision=c.revision
+  JOIN rockdev.scanning_stage_progress s ON s.execution_id=c.execution_id AND s.stage_id=f.stage_id
+  WHERE s.state='ACTIVE' AND rockdev.scanning_stage_allowed(s.stage_id)
+    AND NOT c.paused AND rockdev.discovery_automatic_scanning()
+),eligible_ids AS MATERIALIZED (
+  SELECT cell.id FROM rockdev.national_acquisition_cells cell
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
+    AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL)
+  UNION
+  SELECT cell.id FROM automatic_frontier f JOIN rockdev.national_acquisition_cells cell
+    ON cell.plan_id=f.plan_id AND cell.cell_x=f.cell_x AND cell.cell_y=f.cell_y
+  UNION
+  SELECT cell.id FROM rockdev.national_acquisition_cells cell
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
+    AND rockdev.scanning_manual_ready() AND EXISTS(
+      SELECT 1 FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
+      WHERE rockdev.scanning_manual_ready(b.id) AND b.inputs->>'acquisitionPlanId'=cell.plan_id::text AND m.state IN ('PENDING','BLOCKED')
+        AND NOT (m.mask->>'fullyExcluded')::boolean
+        AND m.cell_x BETWEEN floor(cell.cell_x*8000.0/512)::int AND ceil((cell.cell_x+1)*8000.0/512)::int-1
+        AND m.cell_y BETWEEN floor(cell.cell_y*8000.0/512)::int AND ceil((cell.cell_y+1)*8000.0/512)::int-1)
+)`;
 
 export class RockdevDgtAcquisitionService {
   constructor(private readonly pool: DatabasePool, private readonly agentImageDigest?: string) {}
@@ -301,11 +331,12 @@ export class RockdevDgtAcquisitionService {
     const id = randomUUID();
     const inserted = await this.pool.query<{ id: string; request_sha256: string; requested_at: Date }>(`
       INSERT INTO rockdev.dgt_credential_validation_requests (
-        id, mutation_id, actor_user_id, request_sha256
-      ) VALUES ($1,$2,$3,$4)
+        id, mutation_id, actor_user_id, request_sha256, account_id, credential_version
+      ) VALUES ($1,$2,$3,$4,$5,$6)
       ON CONFLICT (actor_user_id, mutation_id) DO NOTHING
       RETURNING id, request_sha256, requested_at
-    `, [id, request.mutationId, actorUserId, requestSha256]);
+    `, [id, request.mutationId, actorUserId, requestSha256,
+      request.accountId ?? null, request.credentialVersion ?? null]);
     const row = inserted.rows[0] ?? (await this.pool.query<{
       id: string; request_sha256: string; requested_at: Date;
     }>(
@@ -425,7 +456,7 @@ export class RockdevDgtAcquisitionService {
       if (Number(policyCoverage.rows[0]?.count ?? 0) !== request.collections.length) {
         throw new RockdevDgtAcquisitionError(
           "policy_drift",
-          "requested collections do not all match the latest reviewed catalog and policy set",
+          "requested collections do not all match the latest reviewed provider index and policy set",
         );
       }
       const previewId = randomUUID();
@@ -643,19 +674,19 @@ export class RockdevDgtAcquisitionService {
     }
   }
 
-  async receipt(actorUserId: string, jobId: string): Promise<RockdevDgtAcquisitionReceiptV2> {
+  async receipt(actorUserId: string, jobId: string): Promise<RockdevDgtAcquisitionReceipt> {
     await this.readJob(actorUserId, jobId);
     const result = await this.pool.query<{ receipt: unknown }>(
       "SELECT receipt FROM rockdev.dgt_acquisition_receipts WHERE job_id = $1",
       [jobId],
     );
     if (!result.rows[0]) throw new RockdevDgtAcquisitionError("receipt_not_found", "sanitized acquisition receipt is not available");
-    return RockdevDgtAcquisitionReceiptV2Schema.parse(result.rows[0].receipt);
+    return RockdevDgtAcquisitionReceiptSchema.parse(result.rows[0].receipt);
   }
 
   async nextCredentialValidation() {
-    const result = await this.pool.query<{ id: string; requested_at: Date }>(`
-      SELECT request.id, request.requested_at
+    const result = await this.pool.query<{ id: string; requested_at: Date; account_id:string|null; credential_version:string|null }>(`
+      SELECT request.id, request.requested_at,request.account_id,request.credential_version
       FROM rockdev.dgt_credential_validation_requests request
       WHERE NOT EXISTS (
         SELECT 1 FROM rockdev.dgt_credential_validation_evidence evidence
@@ -668,6 +699,7 @@ export class RockdevDgtAcquisitionService {
     return row ? RockdevDgtAgentCredentialValidationWorkSchema.parse({
       kind: "CREDENTIAL_VALIDATION",
       validationId: row.id,
+      ...(row.account_id?{accountId:row.account_id,credentialVersion:Number(row.credential_version)}:{}),
       requestedAt: row.requested_at.toISOString(),
     }) : undefined;
   }
@@ -676,7 +708,7 @@ export class RockdevDgtAcquisitionService {
     const result = await this.pool.query<{
       id: string; geometry: string; collection_keys: unknown; requested_at: Date;
       polygon_area_square_metres: number; envelope_area_square_metres: number;
-    }>(`
+    }>(`${scanningEligibleAcquisitionIdsCtes}
       SELECT request.id, ST_AsGeoJSON(request.geometry)::text AS geometry,
              request.collection_keys, request.requested_at,
              ST_Area(request.geometry::geography) AS polygon_area_square_metres,
@@ -692,8 +724,9 @@ export class RockdevDgtAcquisitionService {
             AND event.target_type = 'dgt_acquisition_preview_request'
             AND event.target_id = request.id::text
         )
-      AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
-        WHERE cell.preview_id=request.id AND (control.paused OR NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
+      AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+        LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
+        WHERE cell.preview_id=request.id AND eligible.id IS NULL)
       ORDER BY request.requested_at, request.id LIMIT 1
     `);
     const row = result.rows[0];
@@ -733,6 +766,22 @@ export class RockdevDgtAcquisitionService {
     });
   }
 
+  async networkWorkPending(agentImageDigest = this.agentImageDigest) {
+    const result = await this.pool.query<{ pending: boolean }>(`${scanningEligibleAcquisitionIdsCtes}
+      SELECT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_jobs job
+      JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
+        WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
+      WHERE (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+          LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
+          WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
+        AND latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+        AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+          JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
+          WHERE cell.acquisition_job_id=job.id AND control.paused))) pending`);
+    return result.rows[0]?.pending === true ||
+      Boolean(await this.approvedImageQuarantine(this.pool, agentImageDigest));
+  }
+
   async nextAcquisitionJob(workerInstanceId: string) {
     const client = await this.pool.connect();
     try {
@@ -755,9 +804,12 @@ export class RockdevDgtAcquisitionService {
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=event.job_id AND control.paused))
       ORDER BY event.occurred_at LIMIT 1
     `);
-      const result = await client.query<JobDbRow>(`${this.jobQuery()}
+      const result = await client.query<JobDbRow>(`${scanningEligibleAcquisitionIdsCtes}
+      ${this.jobQuery()}
       WHERE job.id = coalesce($1::uuid, job.id)
-        AND (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell WHERE cell.acquisition_job_id=job.id AND NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
+        AND (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+          LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
+          WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
         AND latest.state IN ('QUEUED', 'DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
       AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))
@@ -769,7 +821,26 @@ export class RockdevDgtAcquisitionService {
         coalesce((SELECT (rockdev.discovery_acquisition_priority(a)->>'score')::int FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0) DESC,
         job.queued_at, job.id LIMIT 1`,
     [active.rows[0]?.job_id ?? null]);
-      const row = result.rows[0];
+      let row = result.rows[0];
+      if (!row) {
+        const recoverable = await this.approvedImageQuarantine(client, this.agentImageDigest);
+        if (recoverable) {
+          await this.lockDgtEntity(client, "job", recoverable.jobId);
+          const latest = await client.query<{ id: string }>(`SELECT id FROM rockdev.dgt_acquisition_job_events
+            WHERE job_id=$1 ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1`, [recoverable.jobId]);
+          if (latest.rows[0]?.id === recoverable.eventId) {
+            const eventId = randomUUID(), detail = { jobId: recoverable.jobId, previousEventId: recoverable.eventId,
+              reasonCode: "approved_image_equivalence", agentImageDigest: recoverable.execution.agentImageDigest,
+              policySetSha256: recoverable.execution.policySetSha256 };
+            await client.query(`INSERT INTO rockdev.dgt_acquisition_job_events
+              (id,job_id,state,evidence_sha256,actor_service,occurred_at)
+              VALUES($1,$2,'QUEUED',$3,'rockdev.dgt.worker',clock_timestamp())`,
+              [eventId, recoverable.jobId, this.digest({ eventId, ...detail })]);
+            await this.enqueue(client, recoverable.jobId, "dgt.job.resumed", detail);
+            row = (await client.query<JobDbRow>(`${this.jobQuery()} WHERE job.id=$1`, [recoverable.jobId])).rows[0];
+          }
+        }
+      }
       if (!row) {
         await client.query("COMMIT");
         return undefined;
@@ -841,27 +912,14 @@ export class RockdevDgtAcquisitionService {
              asset_key, stable_metadata_sha256, estimated_bytes
       FROM rockdev.dgt_acquisition_inventory WHERE preview_id = $1 ORDER BY ordinal
     `, [row.preview_id]);
-      const policies = await client.query<PolicyDbRow>(`
-      SELECT DISTINCT policy.id, policy.collection_key, policy.provider_collection_id,
-             policy.provider_catalog_sha256, policy.allowed_asset_keys, policy.allowed_origins,
-             policy.allowed_path_prefixes, policy.gdal_profile, policy.license_sha256,
-             policy.attribution, policy.agent_image_digest, policy.policy_sha256,
-             policy.approved_at, policy.approved_by, policy.approval_evidence
-      FROM rockdev.dgt_acquisition_inventory inventory
-      JOIN rockdev.dgt_acquisition_previews preview ON preview.id = inventory.preview_id
-      JOIN rockdev.dgt_collection_snapshots collection
-        ON collection.catalog_snapshot_id = preview.catalog_snapshot_id
-       AND collection.provider_collection_id = inventory.collection_id
-      JOIN rockdev.dgt_collection_policies policy ON policy.id = collection.matched_policy_id
-      WHERE inventory.preview_id = $1 ORDER BY policy.collection_key
-    `, [row.preview_id]);
+      const execution = await this.executionPolicyBinding(client, row.preview_id, binding.rows[0]!);
       const validations = await client.query<{
         id: string; item_ordinal: number; refreshed_metadata_sha256: string;
         validator_kind: string; validator_sha256: string; gdal_profile: string;
         gdal_evidence_sha256: string; byte_size: string; content_sha256: string;
-        validation_sha256: string; validated_at: Date;
+        validation_sha256: string; validated_at: Date;account_id:string|null;credential_version:string|null;
       }>(`
-        SELECT id, item_ordinal, refreshed_metadata_sha256, validator_kind,
+        SELECT id, item_ordinal,account_id,credential_version, refreshed_metadata_sha256, validator_kind,
                validator_sha256, gdal_profile, gdal_evidence_sha256, byte_size,
                content_sha256, validation_sha256, validated_at
         FROM rockdev.dgt_acquisition_item_validation_evidence
@@ -887,8 +945,8 @@ export class RockdevDgtAcquisitionService {
         },
         job: this.jobRecord(row),
         catalogSha256: binding.rows[0]!.catalog_sha256,
-        policySetSha256: binding.rows[0]!.policy_set_sha256,
-        agentImageDigest: binding.rows[0]!.agent_image_digest,
+        policySetSha256: execution.policySetSha256,
+        agentImageDigest: execution.agentImageDigest,
         ...(binding.rows[0]!.credential_version === null
           ? {} : { credentialVersion: Number(binding.rows[0]!.credential_version) }),
         inventory: inventory.rows.map((item) => ({
@@ -900,11 +958,12 @@ export class RockdevDgtAcquisitionService {
           stableMetadataSha256: item.stable_metadata_sha256,
           estimatedBytes: Number(item.estimated_bytes),
         })),
-        policies: policies.rows.map((policy) => this.policyRecord(policy)),
+        policies: execution.policies,
         itemValidations: validations.rows.map((evidence) => ({
           validationEvidenceId: evidence.id,
           jobId: row.id,
           itemOrdinal: evidence.item_ordinal,
+          ...(evidence.account_id?{accountId:evidence.account_id,credentialVersion:Number(evidence.credential_version)}:{}),
           refreshedMetadataSha256: evidence.refreshed_metadata_sha256,
           validatorKind: evidence.validator_kind,
           validatorSha256: evidence.validator_sha256,
@@ -1027,7 +1086,7 @@ export class RockdevDgtAcquisitionService {
     if (this.agentImageDigest && submission.agentImageDigest !== this.agentImageDigest) {
       throw new RockdevDgtAcquisitionError(
         "agent_submission_mismatch",
-        "DGT catalog snapshot targets another deployed agent image",
+        "DGT provider-index snapshot targets another deployed agent image",
       );
     }
     const requestSha256 = this.digest(submission);
@@ -1045,7 +1104,7 @@ export class RockdevDgtAcquisitionService {
         }) !== collection.normalizedCollectionSha256)) {
       throw new RockdevDgtAcquisitionError(
         "agent_submission_mismatch",
-        "DGT catalog snapshot differs from its canonical digest",
+        "DGT provider-index snapshot differs from its canonical digest",
       );
     }
     const client = await this.pool.connect();
@@ -1117,7 +1176,7 @@ export class RockdevDgtAcquisitionService {
       if (!inserted.rows[0] && retained?.request_sha256 !== requestSha256) {
         throw new RockdevDgtAcquisitionError(
           "agent_submission_mismatch",
-          "DGT catalog mutation ID already binds a different immutable observation",
+          "DGT provider-index mutation ID already binds a different immutable observation",
         );
       }
       const actualId = inserted.rows[0]?.id ?? retained!.id;
@@ -1156,21 +1215,23 @@ export class RockdevDgtAcquisitionService {
         "credential validation evidence digest is not canonical",
       );
     }
-    const request = await this.pool.query<{ actor_user_id: string }>(
-      "SELECT actor_user_id FROM rockdev.dgt_credential_validation_requests WHERE id = $1",
+    const request = await this.pool.query<{ actor_user_id: string;account_id:string|null;credential_version:string|null }>(
+      "SELECT actor_user_id,account_id,credential_version FROM rockdev.dgt_credential_validation_requests WHERE id = $1",
       [response.validationId],
     );
-    if (!request.rows[0]) throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "validation request does not exist");
+    if (!request.rows[0]||(request.rows[0].account_id??null)!==(response.accountId??null)||
+      request.rows[0].credential_version!=null&&Number(request.rows[0].credential_version)!==response.credentialVersion)
+      throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "validation request binding does not match");
     const inserted = await this.pool.query<{
       credential_version: string; result: string; evidence_sha256: string; checked_at: Date;
     }>(`
       INSERT INTO rockdev.dgt_credential_validation_evidence (
-        id, mutation_id, actor_user_id, credential_version, result,
+        id, mutation_id, actor_user_id, account_id, credential_version, result,
         evidence_sha256, checked_at
-      ) VALUES ($1,$1,$2,$3,$4,$5,$6)
+      ) VALUES ($1,$1,$2,$3,$4,$5,$6,$7)
       ON CONFLICT (actor_user_id, mutation_id) DO NOTHING
       RETURNING credential_version, result, evidence_sha256, checked_at
-    `, [response.validationId, request.rows[0].actor_user_id, response.credentialVersion,
+    `, [response.validationId, request.rows[0].actor_user_id,response.accountId??null, response.credentialVersion,
       response.result, response.evidenceSha256, response.checkedAt]);
     const retained = inserted.rows[0] ?? (await this.pool.query<{
       credential_version: string; result: string; evidence_sha256: string; checked_at: Date;
@@ -1240,7 +1301,7 @@ export class RockdevDgtAcquisitionService {
        LIMIT 1`,
       [preview.catalogSha256],
     );
-    if (!catalog.rows[0]) throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "preview catalog snapshot is not registered");
+    if (!catalog.rows[0]) throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "preview provider-index snapshot is not registered");
     const policies = await this.pool.query<{
       collection_key: string; provider_collection_id: string; policy_sha256: string;
       attribution: string; license_sha256: string;
@@ -1348,6 +1409,19 @@ export class RockdevDgtAcquisitionService {
         "DGT credential version does not bind an active acquisition claim",
       );
     }
+    if(binding.accountId){
+      const result=await this.pool.query<{id:string}>(`INSERT INTO rockdev.dgt_acquisition_account_bindings
+        (id,job_id,claim_id,account_id,credential_version,bound_at,binding_sha256)
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT(job_id,account_id,credential_version) DO NOTHING RETURNING id`,[
+        binding.bindingEvidenceId,binding.jobId,binding.claimId,binding.accountId,binding.credentialVersion,
+        binding.boundAt,binding.bindingSha256]);
+      const id=result.rows[0]?.id??(await this.pool.query<{id:string}>(`SELECT id FROM
+        rockdev.dgt_acquisition_account_bindings WHERE job_id=$1 AND account_id=$2 AND credential_version=$3`,
+        [binding.jobId,binding.accountId,binding.credentialVersion])).rows[0]?.id;
+      if(!id)throw new RockdevDgtAcquisitionError('agent_submission_mismatch','DGT account binding was not retained');
+      return {bindingEvidenceId:id,recorded:true};
+    }
     const inserted = await this.pool.query<{
       id: string; claim_id: string; credential_version: string;
       bound_at: Date; binding_sha256: string;
@@ -1413,24 +1487,25 @@ export class RockdevDgtAcquisitionService {
     const inserted = await this.pool.query<{
       id: string; job_id: string; item_ordinal: number; refreshed_metadata_sha256: string;
       validator_kind: string; validator_sha256: string; gdal_profile: string;
-      gdal_evidence_sha256: string;
+      gdal_evidence_sha256: string; account_id:string|null;credential_version:string|null;
       byte_size: string; content_sha256: string; validation_sha256: string; validated_at: Date;
     }>(`
       INSERT INTO rockdev.dgt_acquisition_item_validation_evidence (
-        id, job_id, item_ordinal, refreshed_metadata_sha256, validator_kind,
+        id, job_id, item_ordinal,account_id,credential_version, refreshed_metadata_sha256, validator_kind,
         validator_sha256, gdal_profile, gdal_evidence_sha256, byte_size, content_sha256,
         validation_sha256, validated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
       ON CONFLICT (job_id, item_ordinal) DO NOTHING
       RETURNING *
     `, [evidence.validationEvidenceId, evidence.jobId, evidence.itemOrdinal,
+      evidence.accountId??null,evidence.credentialVersion??null,
       evidence.refreshedMetadataSha256, evidence.validatorKind, evidence.validatorSha256,
       evidence.gdalProfile, evidence.gdalEvidenceSha256, evidence.byteSize,
       evidence.contentSha256, evidence.validationSha256, evidence.validatedAt]);
     const row = inserted.rows[0] ?? (await this.pool.query<{
       id: string; job_id: string; item_ordinal: number; refreshed_metadata_sha256: string;
       validator_kind: string; validator_sha256: string; gdal_profile: string;
-      gdal_evidence_sha256: string;
+      gdal_evidence_sha256: string;account_id:string|null;credential_version:string|null;
       byte_size: string; content_sha256: string; validation_sha256: string; validated_at: Date;
     }>(`
       SELECT * FROM rockdev.dgt_acquisition_item_validation_evidence
@@ -1438,6 +1513,8 @@ export class RockdevDgtAcquisitionService {
     `, [evidence.jobId, evidence.itemOrdinal])).rows[0];
     if (!row || row.id !== evidence.validationEvidenceId || row.job_id !== evidence.jobId ||
         row.item_ordinal !== evidence.itemOrdinal ||
+        row.account_id!==(evidence.accountId??null)||
+        (row.credential_version===null?undefined:Number(row.credential_version))!==evidence.credentialVersion||
         row.refreshed_metadata_sha256 !== evidence.refreshedMetadataSha256 ||
         row.validator_kind !== evidence.validatorKind ||
         row.validator_sha256 !== evidence.validatorSha256 ||
@@ -1822,8 +1899,8 @@ export class RockdevDgtAcquisitionService {
     }
   }
 
-  async publishReceipt(input: RockdevDgtAcquisitionReceiptV2) {
-    const receipt = RockdevDgtAcquisitionReceiptV2Schema.parse(input);
+  async publishReceipt(input: RockdevDgtAcquisitionReceipt) {
+    const receipt = RockdevDgtAcquisitionReceiptSchema.parse(input);
     const { receiptSha256: _receiptSha256, ...unsignedReceipt } = receipt;
     if (this.digest(unsignedReceipt) !== receipt.receiptSha256) {
       throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "receipt digest is not canonical");
@@ -1835,36 +1912,56 @@ export class RockdevDgtAcquisitionService {
       const job = await client.query<{
         preview_id: string; inventory_sha256: string; policy_set_sha256: string;
         agent_image_digest: string; catalog_sha256: string; credential_version: string;
+        inventory_count: string;
       }>(`
         SELECT job.preview_id, job.inventory_sha256, job.policy_set_sha256,
                job.agent_image_digest, preview.catalog_sha256,
-               credential.credential_version
+               credential.credential_version,
+               (SELECT count(*) FROM rockdev.dgt_acquisition_inventory inventory
+                 WHERE inventory.preview_id=job.preview_id)::text AS inventory_count
         FROM rockdev.dgt_acquisition_jobs job
         JOIN rockdev.dgt_acquisition_previews preview ON preview.id = job.preview_id
-        JOIN rockdev.dgt_acquisition_credential_bindings credential ON credential.job_id = job.id
+        LEFT JOIN rockdev.dgt_acquisition_credential_bindings credential ON credential.job_id = job.id
         WHERE job.id = $1
       `, [receipt.jobId]);
       const binding = job.rows[0];
       if (!binding || binding.preview_id !== receipt.previewId ||
           binding.inventory_sha256 !== receipt.inventorySha256 ||
           binding.catalog_sha256 !== receipt.catalogSha256 ||
-          binding.policy_set_sha256 !== receipt.policySetSha256 ||
-          binding.agent_image_digest !== receipt.agentImageDigest ||
-          Number(binding.credential_version) !== receipt.credentialVersion) {
+          (receipt.schemaVersion===2&&Number(binding.credential_version) !== receipt.credentialVersion)) {
         throw new RockdevDgtAcquisitionError(
           "agent_submission_mismatch",
           "receipt differs from the immutable acquisition job",
         );
       }
+      // Exact historical receipts remain replayable after another image release.
+      // A new completion must bind the currently configured, explicitly approved
+      // equivalent reader, without rewriting the frozen job or source policies.
+      const existing = await client.query<{ receipt_sha256: string }>(
+        "SELECT receipt_sha256 FROM rockdev.dgt_acquisition_receipts WHERE job_id=$1", [receipt.jobId],
+      );
+      if (existing.rows[0]) {
+        if (existing.rows[0].receipt_sha256 !== receipt.receiptSha256)
+          throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "job already has a different receipt");
+        await client.query("COMMIT");
+        return receipt;
+      }
+      const execution = await this.executionPolicyBinding(client, binding.preview_id, binding);
+      if (execution.policySetSha256 !== receipt.policySetSha256 ||
+          execution.agentImageDigest !== receipt.agentImageDigest) {
+        throw new RockdevDgtAcquisitionError("agent_submission_mismatch", "receipt differs from the approved execution policy");
+      }
       const published = await client.query<{
         collection_id: string; item_id: string; asset_key: string;
         stable_metadata_sha256: string; byte_size: string; content_sha256: string;
         object_key: string; gdal_profile: string; validated_at: Date;
+        account_id:string|null;credential_version:string|null;
       }>(`
         SELECT inventory.collection_id, inventory.item_id, inventory.asset_key,
                inventory.stable_metadata_sha256, validation.byte_size,
                validation.content_sha256, publication.object_key,
-               validation.gdal_profile, validation.validated_at
+               validation.gdal_profile, validation.validated_at,
+               validation.account_id,validation.credential_version
         FROM rockdev.dgt_acquisition_inventory inventory
         JOIN rockdev.dgt_acquisition_item_validation_evidence validation
           ON validation.job_id = $1 AND validation.item_ordinal = inventory.ordinal
@@ -1883,8 +1980,11 @@ export class RockdevDgtAcquisitionService {
         objectKey: row.object_key,
         gdalProfile: row.gdal_profile,
         validatedAt: row.validated_at.toISOString(),
+        ...(receipt.schemaVersion===3?{accountId:row.account_id??LEGACY_DGT_ACCOUNT_ID,
+          credentialVersion:Number(row.credential_version??binding.credential_version)}:{}),
       }));
-      if (canonicalJson(expectedObjects) !== canonicalJson(receipt.objects)) {
+      if (expectedObjects.length !== Number(binding.inventory_count) ||
+          canonicalJson(expectedObjects) !== canonicalJson(receipt.objects)) {
         throw new RockdevDgtAcquisitionError(
           "agent_submission_mismatch",
           "receipt objects differ from validated atomic publication intents",
@@ -1894,10 +1994,10 @@ export class RockdevDgtAcquisitionService {
         INSERT INTO rockdev.dgt_acquisition_receipts (
           id, job_id, schema_version, contract, receipt, receipt_sha256,
           total_bytes, completed_at
-        ) VALUES ($1,$2,2,$3,$4::jsonb,$5,$6,$7)
+        ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8)
         ON CONFLICT (job_id) DO NOTHING
         RETURNING receipt_sha256
-      `, [randomUUID(), receipt.jobId, receipt.contract, JSON.stringify(receipt),
+      `, [randomUUID(), receipt.jobId,receipt.schemaVersion, receipt.contract, JSON.stringify(receipt),
         receipt.receiptSha256, receipt.totalBytes, receipt.completedAt]);
       const retainedReceiptSha256 = inserted.rows[0]?.receipt_sha256 ??
         (await client.query<{ receipt_sha256: string }>(
@@ -1937,6 +2037,80 @@ export class RockdevDgtAcquisitionService {
     } finally {
       client.release();
     }
+  }
+
+  private async executionPolicyBinding(
+    client: Pick<DatabasePool, "query">,
+    previewId: string,
+    binding: { policy_set_sha256: string; agent_image_digest: string },
+    imageDigest = this.agentImageDigest,
+  ) {
+    const rows = await client.query<PolicyDbRow>(`
+      SELECT DISTINCT policy.id, policy.collection_key, policy.provider_collection_id,
+             policy.provider_catalog_sha256, policy.allowed_asset_keys, policy.allowed_origins,
+             policy.allowed_path_prefixes, policy.gdal_profile, policy.license_sha256,
+             policy.attribution, policy.agent_image_digest, policy.policy_sha256,
+             policy.approved_at, policy.approved_by, policy.approval_evidence
+      FROM rockdev.dgt_acquisition_inventory inventory
+      JOIN rockdev.dgt_acquisition_previews preview ON preview.id = inventory.preview_id
+      JOIN rockdev.dgt_collection_snapshots collection
+        ON collection.catalog_snapshot_id = preview.catalog_snapshot_id
+       AND collection.provider_collection_id = inventory.collection_id
+      JOIN rockdev.dgt_collection_policies policy ON policy.id = collection.matched_policy_id
+      WHERE inventory.preview_id = $1 ORDER BY policy.collection_key
+    `, [previewId]);
+    const original = rows.rows.map(row => RockdevDgtCollectionPolicySchema.parse(this.policyRecord(row)));
+    if (!original.length || this.digest(original.map(policy => policy.policySha256)) !== binding.policy_set_sha256 ||
+        original.some(policy => policy.agentImageDigest !== binding.agent_image_digest)) {
+      throw new RockdevDgtAcquisitionError("policy_drift", "frozen acquisition policies differ from their job binding");
+    }
+    const agentImageDigest = imageDigest ?? binding.agent_image_digest;
+    const policies = [];
+    // Resolve lazily: the release-policy service also uses this service to read
+    // retained policy records. No policy is inferred from an image tag or label.
+    const { dgtPolicyForImage } = await import("./dgt-release-policy-service.js");
+    for (const policy of original) {
+      const resolved = policy.agentImageDigest === agentImageDigest ? policy :
+        await dgtPolicyForImage(this.pool, policy.policyId, agentImageDigest, client);
+      if (!resolved) throw new RockdevDgtAcquisitionError("policy_drift", "acquisition image has no approved equivalent policy chain");
+      policies.push(resolved);
+    }
+    return { policies, agentImageDigest, policySetSha256: this.digest(policies.map(policy => policy.policySha256)) };
+  }
+
+  private async approvedImageQuarantine(client: Pick<DatabasePool, "query">, agentImageDigest: string | undefined) {
+    if (!agentImageDigest) return undefined;
+    // Only recover this specific stale-image failure, after explicit equivalent
+    // release approval. Other quarantines, user cancellations and paused/out-of-
+    // plan cells remain untouched. Pending-work discovery calls this read-only.
+    const candidates = await client.query<{ id: string; event_id: string; preview_id: string;
+      policy_set_sha256: string; agent_image_digest: string }>(`${scanningEligibleAcquisitionIdsCtes}
+      SELECT job.id,latest.id event_id,job.preview_id,job.policy_set_sha256,job.agent_image_digest
+      FROM rockdev.dgt_acquisition_jobs job
+      JOIN LATERAL (SELECT id,state,failure_code FROM rockdev.dgt_acquisition_job_events
+        WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
+      WHERE latest.state='QUARANTINED' AND latest.failure_code='policy_binding_mismatch'
+        AND job.agent_image_digest<>$1
+        AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_outbox recovered
+          WHERE recovered.aggregate_id=job.id AND recovered.event_kind='dgt.job.resumed'
+            AND recovered.payload->>'reasonCode'='approved_image_equivalence'
+            AND recovered.payload->>'agentImageDigest'=$1)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+          LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
+          WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+          JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
+          WHERE cell.acquisition_job_id=job.id AND control.paused)
+      ORDER BY job.queued_at,job.id LIMIT 16`, [agentImageDigest]);
+    for (const row of candidates.rows) {
+      try {
+        const execution = await this.executionPolicyBinding(client, row.preview_id, row, agentImageDigest);
+        return { jobId: row.id, eventId: row.event_id, execution };
+      } catch (error) {
+        if (!(error instanceof RockdevDgtAcquisitionError) || error.code !== "policy_drift") throw error;
+      }
+    }
+    return undefined;
   }
 
   private async lockDgtEntity(

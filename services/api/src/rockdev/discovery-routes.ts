@@ -1,5 +1,6 @@
 import {scanningPlanStatus,scanningPreviewCells,seedScanningPlan,previewScanningPlan,applyScanningPlan} from './scanning-plan-service.js';
-import {resumeScanningPlan,skipScanningCells,requestScanningManualBatch,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
+import {resumeScanningPlan,skipScanningCells,requestScanningManualBatch,orderScanningManualBatches,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
+import {amendScanningManualBatch} from './scanning-manual-edit-service.js';
 import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -52,8 +53,14 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     }));
   };
   route('get','/v1/rockdev/scanning-plan','rockdev.view',async request=>{
-    const query=z.object({previewRevision:z.coerce.number().int().positive().optional()}).strict().parse(request.query);
-    return scanningPlanStatus(pool,query.previewRevision);
+    const query=z.object({previewRevision:z.coerce.number().int().positive().optional(),manualDetails:z.enum(['true','editable']).optional()}).strict().parse(request.query);
+    // Old deployed browsers validate this response strictly. Keep the v1 wire
+    // shape unless the caller explicitly requests manual queue details.
+    const full=await scanningPlanStatus(pool,query.previewRevision);if(query.manualDetails==='editable')return full;
+    const compatible={...full,manualBatches:full.manualBatches.map(({withdrawnAt:_withdrawn,replacementRequestId:_replacement,...batch})=>batch)};
+    if(query.manualDetails)return compatible;
+    const {manualOrderGeneration:_generation,...status}=compatible;
+    return {...status,manualBatches:status.manualBatches.map(({afterStageId:_stage,queuePosition:_position,cells:_cells,...batch})=>batch)};
   });
   route('get','/v1/rockdev/scanning-plan/cells','rockdev.view',async request=>scanningPreviewCells(pool,request.query));
   route('get','/v1/rockdev/scanning-plan/seed','rockdev.admin',async()=>seedScanningPlan(pool));
@@ -61,7 +68,12 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/scanning-plan/apply','rockdev.admin',async(request,_reply,actor)=>applyScanningPlan(pool,actor.topomareUserId,request.body));
   route('post','/v1/rockdev/scanning-plan/resume','rockdev.admin',async(request,_reply,actor)=>resumeScanningPlan(pool,actor.topomareUserId,request.body));
   route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
-  route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',async(request,_reply,actor)=>requestScanningManualBatch(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',async(request,_reply,actor)=>{
+    const action=z.object({action:z.enum(['REORDER','EDIT','REMOVE'])}).passthrough().safeParse(request.body);
+    if(action.success)return action.data.action==='REORDER'?orderScanningManualBatches(pool,actor.topomareUserId,request.body)
+      :amendScanningManualBatch(pool,actor.topomareUserId,request.body);
+    return requestScanningManualBatch(pool,actor.topomareUserId,request.body);
+  });
   route('get','/v1/rockdev/notifications','rockdev.view',async(request,reply,actor)=>{
     reply.header('cache-control','private, no-store');return scanningNotifications(pool,actor.topomareUserId,request.query);
   });
@@ -81,7 +93,13 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v5/rockdev/detector/priorities/apply','rockdev.admin',async(request,_reply,actor)=>applyPriorityRules(pool,actor.topomareUserId,request.body));
   route('get','/v5/rockdev/detector/priorities/regions','rockdev.admin',async()=>priorityRegions(pool));
   route('post','/v5/rockdev/detector/priorities/regions','rockdev.admin',async(request,_reply,actor)=>importPriorityRegion(pool,actor.topomareUserId,request.body));
-  route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
+  route("get","/v5/rockdev/detector/status","rockdev.view",async(request,reply)=>{
+    const query=z.object({detail:z.literal('learning-evidence').optional()}).strict().parse(request.query);
+    reply.header('cache-control','private, no-store');
+    return query.detail?service.learning.evidence():service.status();
+  });
+  route("get","/v1/rockdev/detector/learning-evidence","rockdev.view",async(_request,reply)=>
+    reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
   route('get','/v5/rockdev/detector/feedback','rockdev.admin',async()=>discoveryFeedbackSettings(pool));
   route('post','/v5/rockdev/detector/feedback','rockdev.admin',async(request,_reply,actor)=>updateDiscoveryFeedbackSettings(pool,actor.topomareUserId,request.body));
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
@@ -105,6 +123,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       UNION SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1
       UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1)
       SELECT c.id "candidateId",c.object_id "objectId" FROM objects o JOIN rockdev.discovery_candidates c ON c.object_id=o.object_id
+      WHERE NOT rockdev.product_place_is_quarantined($1,$1)
       ORDER BY c.created_at DESC,c.id DESC LIMIT 1`,[Id.parse(request.params).id])).rows[0]??null);
   route("post","/v5/rockdev/detector/sources","rockdev.admin",async(request,_reply,actor)=>service.register(DiscoverySourceRegistrationSchema.parse(request.body),actor.topomareUserId));
   // Field-photo review writes are retired; immutable observation history remains readable.

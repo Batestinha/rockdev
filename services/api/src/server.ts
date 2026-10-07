@@ -1,4 +1,5 @@
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
+import {localizeContainerNames} from './rockdev/container-names.js';
 import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
 import {RockdevOfflineSyncV10Error,RockdevOfflineSyncV10Service} from './rockdev/offline-sync-v10-service.js';
 import {RockdevOfflineApproachSyncV10} from './rockdev/offline-approach-sync-v10.js';
@@ -8,6 +9,8 @@ import {RockdevOfflineMarkupSyncV9} from "./rockdev/offline-markup-sync-v9.js";
 import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
+import {Google3DRuntimeService,GoogleRuntimeError} from './rockdev/google-3d-runtime-service.js';
+import type {PlatformProviderAccounts} from './platform-provider-accounts.js';
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
 import { NationalAcquisitionService } from "./rockdev/national-acquisition-service.js";
 import { DiscoveryService } from "./rockdev/discovery-service.js";
@@ -38,6 +41,7 @@ import {
   shouldIncludeBusted,
   MapNodeViewportV1Schema,
   ROCKDEV_MAP_NODES_V1_CONTRACT,
+  MAP_PLACE_EXPANSION_ZOOMS,
   buildMapNodesV1,
   RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
@@ -81,7 +85,7 @@ import {
   RockdevDgtPublicationIntentSchema,
   RockdevDgtRetentionEventSchema,
   RockdevDgtWorkerQuerySchema,
-  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDgtAcquisitionReceiptSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
@@ -190,6 +194,7 @@ const ProposalParamsSchema = IdParamsSchema("proposalId");
 const ExportJobParamsSchema = IdParamsSchema("exportJobId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const PlaceParamsSchema = IdParamsSchema("placeId");
+const PlaceDetailQuerySchema = z.object({ detailContract: z.literal("6").optional() }).strict();
 const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
 const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
 const PreviewParamsSchema = IdParamsSchema("previewId");
@@ -261,6 +266,7 @@ export function createServer(input: {
   pool: DatabasePool;
   access: AccessService;
   actorLabels?: HttpPlatformActorLabels;
+  providerAccounts?: PlatformProviderAccounts;
   catalogProposals: RockdevCatalogProposalSubmitter;
   managedCatalog?: ManagedCatalogBoundary;
   catalogEvidenceToken: string;
@@ -289,6 +295,13 @@ export function createServer(input: {
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
   if (input.observeRoute) server.addHook("onRoute", input.observeRoute);
+  server.addHook('preSerialization',async(request,reply,payload)=>{
+    const language=request.headers['x-rockdev-name-language'];
+    if(request.method!=='GET'||reply.statusCode>=400||(language!=='en'&&language!=='pt')||
+      !/^\/v\d+\/rockdev\/(?:places(?:\/(?:viewport|children|search|parent-candidates|inventory|[a-f0-9-]{36}))?|map-nodes\/viewport|browse(?:\/(?:paths|tree-children))?|search)(?:\?|$)/u.test(request.url))return payload;
+    const vary=reply.getHeader('vary');reply.header('vary',vary?`${String(vary)}, x-rockdev-name-language`:'x-rockdev-name-language');
+    return localizeContainerNames(input.pool,payload,language);
+  });
   server.addContentTypeParser(
     "application/x-www-form-urlencoded",
     { parseAs: "string", bodyLimit: 512 },
@@ -496,7 +509,7 @@ export function createServer(input: {
       error.code==="record_not_found"?404:error.code==="field_invalid"?400:409).send({
         error:error.code,message:error.message,...(error.current===undefined?{}:{current:error.current})});
     if(error instanceof ManagedCatalogUnavailableError)return reply.code(503).send({
-      error:"catalog_unavailable",message:"Catalog is unavailable; retry confirmation to finish the replacement"});
+      error:"catalog_unavailable",message:"RockDB is unavailable; retry confirmation to finish the replacement"});
     if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
       return reply.code(409).send({error:"catalog_conflict",message:error.message});
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
@@ -581,6 +594,31 @@ export function createServer(input: {
   };
 
   const google3DLoads = new Google3DLoadService(input.pool);
+  const googleRuntime=input.providerAccounts?new Google3DRuntimeService(input.pool,input.providerAccounts):undefined;
+  const googleResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
+    reply.header('cache-control','private, no-store').header('pragma','no-cache');
+    if(!googleRuntime)return reply.code(503).send({error:'provider_accounts_unavailable'});
+    try{return await work();}catch(error){
+      if(error instanceof z.ZodError)return reply.code(400).send({error:'invalid_google_3d_request'});
+      if(error instanceof GoogleRuntimeError)return reply.code(error.code==='limit_reached'?429:409)
+        .send({error:'google_3d_'+error.code,...(error.allowance?{allowance:error.allowance}:{})});
+      // Neither provider bodies nor request credentials belong in logs/errors.
+      return reply.code(503).send({error:'google_3d_runtime_unavailable'});
+    }
+  };
+  server.get('/v1/rockdev/maps/google-3d/configuration',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',()=>googleResponse(reply,()=>{
+      const query=z.object({version:z.literal('2').optional()}).strict().parse(request.query);
+      return googleRuntime!.configuration(query.version==='2');
+    })));
+  server.post('/v1/rockdev/maps/google-3d/starts',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',actor=>googleResponse(reply,()=>googleRuntime!.start(actor.topomareUserId,request.body))));
+  server.post('/v1/rockdev/maps/google-3d/tests',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.admin',actor=>googleResponse(reply,()=>googleRuntime!.start(actor.topomareUserId,request.body,true))));
+  server.post('/v1/rockdev/maps/google-3d/observations',{bodyLimit:1024},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',actor=>googleResponse(reply,async()=>{
+      await googleRuntime!.observe(actor.topomareUserId,request.body);return reply.code(204).send();
+    })));
   server.post("/v1/rockdev/maps/google-3d/loads", { bodyLimit: 1024 }, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async actor => {
       Google3DLoadRequestSchema.parse(request.body);
@@ -971,7 +1009,7 @@ export function createServer(input: {
     authorized(request, reply, "rockdev.dgt.worker", async () => {
       try {
         return reply.code(201).send(await dgtAcquisition.publishReceipt(
-          RockdevDgtAcquisitionReceiptV2Schema.parse(request.body),
+          RockdevDgtAcquisitionReceiptSchema.parse(request.body),
         ));
       } catch (error) { return domainError(error, reply); }
     }));
@@ -1196,8 +1234,12 @@ export function createServer(input: {
       try{
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
-        const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
-          includeArchived:query.archive!=="ACTIVE",includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]},true);
+        const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
+          query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
+        const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
+          includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput):
+          await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
@@ -1241,7 +1283,12 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-        return await places.detail(actor.topomareUserId, params.placeId);
+        const query = PlaceDetailQuerySchema.parse(request.query);
+        // Platform authorizes the established v5 route. The explicit contract
+        // selector keeps hierarchy details additive without bypassing that boundary.
+        return query.detailContract === "6"
+          ? await places.detailV6(actor.topomareUserId, params.placeId)
+          : await places.detail(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
     }));
 

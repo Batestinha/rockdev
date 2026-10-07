@@ -1,6 +1,7 @@
+import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Modal,Select,Space,Typography} from 'antd';
+import {Alert,Button,Checkbox,Select,Space,Typography} from 'antd';
 import {approachLength,joinApproachCoordinates,type ApproachRecord,type ApproachSection,type ApproachOwnerContextSchema,
   type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputSchema,
   type RockdevOfflineWorkspaceManifestV13,type RockdevOfflineApproachOperation,type RockdevMapCatalog,
@@ -103,7 +104,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
     finally{setBusy(false);}
   };
   const unchanged=JSON.stringify(owners)===JSON.stringify(approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId})));
-  return <Modal open={open} title={t("Owning Sectors · {value1}", {value1: approach.name})} width="min(1100px, 96vw)" onCancel={onClose}
+  return <ApproachEditorSurface open={open} title={t("Owning Sectors · {value1}", {value1: approach.name})} width="min(1100px, 96vw)" onCancel={onClose}
     onOk={()=>void save()} confirmLoading={busy} okText={t("Save owner membership")} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
       {error?<Alert type="error" showIcon message={tm(error)}/>:null}
@@ -132,5 +133,5 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
             onHistory={setHistory} onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>:null}
       </>:null}
     </Space>
-  </Modal>;
+  </ApproachEditorSurface>;
 }

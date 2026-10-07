@@ -136,7 +136,20 @@ export function PlaceInventory(props:Props){
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
       onLoadMore={loadMore} canLoadMore={!!next}/>):null}
-    {mode==="flat"?<Table<RockdevBrowseNodeV2> rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
+    {mode==="flat"?<><div className="place-inventory-mobile-cards">
+      {(rows??[]).map(node=><article className="place-inventory-mobile-card" key={node.nodeId}>
+        <div className="place-inventory-mobile-card-heading"><Button type="link" onClick={()=>open(node)}>{node.name}</Button>
+          <Tag>{t(node.kind.toLowerCase())}</Tag></div>
+        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")||t("Root")}</Typography.Text>
+        <Space wrap>{node.grade?<Tag>{node.grade}</Tag>:null}
+          {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
+          {node.archiveState==="ARCHIVED"?<Tag>{t("Archived")}</Tag>:null}</Space>
+        <Typography.Text type="secondary">{new Date(node.lastEditedAt).toLocaleString(dateLocale)}</Typography.Text>
+        <Space wrap>{node.mapPlaceId?<><Button onClick={()=>open(node)}>{t("Open")}</Button>
+          <Button onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></>
+          :node.candidateId?<Button onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null}</Space>
+      </article>)}
+    </div><Table<RockdevBrowseNodeV2> className="place-inventory-desktop-table" rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
       dataSource={rows??[]} columns={[
         {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
           {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}</Space>},
@@ -150,7 +163,7 @@ export function PlaceInventory(props:Props){
             props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);
           }}>{t("Open")}</Button><Button size="small" onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></Space>
           :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null},
-      ]}/>:null}
+      ]}/></>:null}
     {next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
   </main>;
 }

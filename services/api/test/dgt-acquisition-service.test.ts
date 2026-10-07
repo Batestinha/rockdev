@@ -136,6 +136,20 @@ describe("DGT catalog mainland review", () => {
 });
 
 describe("DGT acquisition queue", () => {
+  it("materializes acquisition eligibility before reading preview and network queues", async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ pending: false }] });
+    const service = new RockdevDgtAcquisitionService({ query } as never);
+
+    await expect(service.nextPreviewRequest()).resolves.toBeUndefined();
+    await expect(service.networkWorkPending()).resolves.toBe(false);
+    for (const [sql] of query.mock.calls) {
+      expect(String(sql)).toContain("automatic_frontier AS MATERIALIZED");
+      expect(String(sql)).toContain("eligible_ids AS MATERIALIZED");
+      expect(String(sql)).not.toContain("NOT rockdev.scanning_acquisition_allowed");
+    }
+  });
+
   it("reads an empty queue without mixing text progress values with integer fallbacks", async () => {
     const query = vi.fn().mockImplementation((sql: string) => {
       if (sql === "BEGIN" || sql === "COMMIT" || sql.includes("pg_advisory_xact_lock") || sql === 'SELECT singleton FROM rockdev.scanning_control FOR UPDATE') {

@@ -12,7 +12,7 @@ export class PromotionSharedAccessError extends Error {}
 /** Resolve every owner, including owners outside the selected hierarchy. No
  * database access crosses the Rockdev boundary; accepted identities are local
  * receipts of the versioned Catalog HTTP publication workflow. */
-export async function loadPlacePromotionSharedAccess(client:PoolClient, places:RockdevPromotionPlaceV4[]) {
+export async function loadPlacePromotionSharedAccess(client:PoolClient, places:RockdevPromotionPlaceV4[], lockRows:boolean) {
   const sectors=places.filter(p=>p.kind==='SECTOR').map(p=>p.placeId);
   const metadata=(await client.query<{id:string;byte_size:number}>(`
     SELECT a.id,octet_length(a.payload::text) byte_size FROM rockdev.shared_approaches a
@@ -27,7 +27,7 @@ export async function loadPlacePromotionSharedAccess(client:PoolClient, places:R
           AND c->>'localRef'=h.local_ref AND c ? 'retirement'))
       AND EXISTS (SELECT 1 FROM rockdev.shared_approach_owners o
       WHERE o.approach_id=a.id AND o.sector_id=ANY($1::uuid[]) AND (a.retired_at IS NOT NULL OR o.retired_at IS NULL))
-    ORDER BY a.id LIMIT 129 FOR SHARE OF a`,[sectors])).rows;
+    ORDER BY a.id LIMIT 129 ${lockRows?'FOR SHARE OF a':''}`,[sectors])).rows;
   if(metadata.length>128||metadata.reduce((sum,r)=>sum+r.byte_size,0)>8*1024**2)
     throw new PromotionSharedAccessError('Choose a smaller hierarchy; this shared approach review exceeds its record or byte limit.');
   const rows=metadata.length?(await client.query<{id:string;payload:unknown;updated_at:Date;provenance:unknown|null;retirement_reason:string|null}>(`
@@ -61,7 +61,7 @@ export async function loadPlacePromotionSharedAccess(client:PoolClient, places:R
     provenance:unknown;aggregate_revision:string;geometry_revision:string;updated_at:Date;tombstoned_at:Date|null}>(`
     SELECT id,name,ST_AsGeoJSON(location,15)::jsonb location,capacity::text,notes,provenance,
       aggregate_revision::text,geometry_revision::text,updated_at,tombstoned_at FROM rockdev.access_parkings
-    WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE`,[parkingIds])).rows:[];
+    WHERE id=ANY($1::uuid[]) ORDER BY id ${lockRows?'FOR SHARE':''}`,[parkingIds])).rows:[];
   const links=parkingIds.length?(await client.query<{parking_id:string;place_id:string}>(`
     SELECT parking_id,place_id FROM rockdev.access_parking_place_links WHERE parking_id=ANY($1::uuid[])
     ORDER BY parking_id,place_id LIMIT 16385`,[parkingIds])).rows:[];
@@ -69,7 +69,7 @@ export async function loadPlacePromotionSharedAccess(client:PoolClient, places:R
     provenance:unknown;aggregate_revision:string;geometry_revision:string;updated_at:Date;tombstoned_at:Date|null}>(`
     SELECT id,sector_id,name,ST_AsGeoJSON(location,15)::jsonb location,notes,provenance,
       aggregate_revision::text,geometry_revision::text,updated_at,tombstoned_at FROM rockdev.sector_access_points
-    WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE`,[entryIds])).rows:[];
+    WHERE id=ANY($1::uuid[]) ORDER BY id ${lockRows?'FOR SHARE':''}`,[entryIds])).rows:[];
   if(parkingRows.length!==parkingIds.length||pointRows.length!==entryIds.length)
     throw new PromotionSharedAccessError('A shared approach references retired or missing parking or arrival points.');
   if(parkingIds.length>128||entryIds.length>128||links.length>16384)
@@ -83,14 +83,14 @@ export async function loadPlacePromotionSharedAccess(client:PoolClient, places:R
     const legacy=kind==='APPROACH'&&rows.some(r=>r.id===id&&r.provenance!==null)
       ?bindings.find(b=>b.resource_kind==='APPROACH_ROUTE'&&b.resource_id===id):undefined;
     if(current&&legacy&&current.catalog_entity_id!==legacy.catalog_entity_id)
-      throw new PromotionSharedAccessError('The converted approach has conflicting accepted Catalog identities.');
+      throw new PromotionSharedAccessError('The converted approach has conflicting accepted RockDB identities.');
     return current??legacy;
   };
   const target=(kind:string,id:string)=>{const b=binding(kind,id);return b?
     {targetCatalogEntityId:b.catalog_entity_id,baseCatalogVersion:Number(b.catalog_version)}:{};};
   const ref=(kind:string,id:string,localRef:string,included:boolean):CatalogEntityReferenceV2=>{
     if(included)return {kind:'SOURCE',localRef};
-    const b=binding(kind,id);if(!b)throw new PromotionSharedAccessError(`Unresolved ${kind==='CONTAINER_PLACE'?'owning or served place':'endpoint'} ${id}. Publish it in this proposal or bind its accepted Catalog identity first.`);
+    const b=binding(kind,id);if(!b)throw new PromotionSharedAccessError(`Unresolved ${kind==='CONTAINER_PLACE'?'owning or served place':'endpoint'} ${id}. Publish it in this proposal or bind its accepted RockDB identity first.`);
     return {kind:'CATALOG',catalogEntityId:b.catalog_entity_id,catalogVersion:Number(b.catalog_version)};
   };
   const placeRef=(id:string)=>ref('CONTAINER_PLACE',id,`place:${id}`,places.some(p=>p.placeId===id));

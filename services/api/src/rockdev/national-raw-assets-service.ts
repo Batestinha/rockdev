@@ -1,6 +1,6 @@
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
-import {NationalRawEvictionSchema,NationalRawReacquisitionSchema,DiscoveryRasterSourceSchema} from "@topomare/rockdev-contracts";
+import {NationalRawEvictionSchema,NationalRawReacquisitionSchema,DiscoveryRasterSourceSchema,DiscoverySourceWorkPayloadSchema} from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
 import type {DatabasePool} from "../database.js";
 import {DiscoveryError,discoveryDigest} from "./discovery-support.js";
@@ -56,6 +56,36 @@ export class NationalRawAssetsService {
     };
     return client?register(client):this.tx(register);
   }
+  private async requireCachedAsset(c:PoolClient,sha:string,evidence:unknown,verifyExisting=false){
+    const raw=(await c.query<{present:boolean;reacquisition_id:string|null;eviction_id:string|null}>(
+      'SELECT present,reacquisition_id,eviction_id FROM rockdev.national_raw_cache WHERE sha256=$1 FOR UPDATE',[sha])).rows[0];
+    // A pending eviction must finish its retained acknowledgement first. removed()
+    // then queues the newly pinned input, without cancelling an in-flight deletion.
+    if(!raw||raw.reacquisition_id||raw.eviction_id||raw.present&&!verifyExisting)return;
+    const id=randomUUID();
+    await c.query(`UPDATE rockdev.national_raw_cache SET present=false,reacquisition_id=$2,retry_after='epoch',lease_until=NULL
+      WHERE sha256=$1`,[sha,id]);
+    await this.event(c,sha,id,'REACQUISITION_REQUESTED',evidence);
+  }
+  /** Validate retained download objects before giving them to the scanner.
+   * The DGT worker reuses valid local bytes and downloads only missing objects. */
+  async prepareRegistration(jobId:string,input:unknown,c:PoolClient){
+    const work=DiscoverySourceWorkPayloadSchema.parse(input);
+    const prepared=await c.query(`INSERT INTO rockdev.discovery_registration_input_preparations(job_id,work_sha256)
+      SELECT id,work_sha256 FROM rockdev.discovery_jobs WHERE id=$1 AND kind='REGISTER_SOURCE'
+      ON CONFLICT DO NOTHING RETURNING job_id`,[jobId]);
+    if(!prepared.rowCount)return;
+    for(const asset of work.receipt.objects.filter(a=>a.gdalProfile==='DGT_MDT_50CM_GEOTIFF_V1')){
+      const inserted=await c.query(`INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id,present)
+        VALUES($1,$2,$3,false) ON CONFLICT DO NOTHING`,[asset.sha256,asset.byteSize,work.receipt.jobId]);
+      if(inserted.rowCount)await this.event(c,asset.sha256,randomUUID(),'REGISTERED',{
+        registrationJobId:jobId,byteSize:asset.byteSize,acquisitionJobId:work.receipt.jobId});
+      await this.requireCachedAsset(c,asset.sha256,{registrationJobId:jobId,reason:'REGISTRATION_INPUT_CHECK'},true);
+    }
+  }
+  async prepareScan(jobId:string,hashes:string[],c:PoolClient){
+    for(const sha of new Set(hashes))await this.requireCachedAsset(c,sha,{scanJobId:jobId,reason:'SELECTED_SCAN_INPUT'});
+  }
   async touch(sourceSha:string,names:string[]) {
     const r=(await this.pool.query<{manifest:unknown}>('SELECT manifest FROM rockdev.discovery_sources WHERE manifest_sha256=$1',[sourceSha])).rows[0];
     if(!r)throw new DiscoveryError('source_missing','source manifest is not registered');
@@ -105,13 +135,19 @@ export class NationalRawAssetsService {
       const prior=await c.query("SELECT id FROM rockdev.national_raw_events WHERE operation_id=$1 AND event='REMOVED'",[item.operationId]);
       if(!r.rowCount&&!prior.rowCount)throw new DiscoveryError('retention_conflict','raw removal differs from its authorization');
       await this.event(c,item.sha256,item.operationId,'REMOVED',item);
+      if((await c.query(`SELECT 1 FROM rockdev.national_raw_cache raw WHERE raw.sha256=$1 AND (${pinned})`,[item.sha256])).rowCount)
+        await this.requireCachedAsset(c,item.sha256,{reason:'INPUT_REQUIRED_AFTER_EVICTION'});
     });return {recorded:true};
   }
   async claim() {
     return this.tx(async c=>{
       const row=(await c.query<{sha256:string;byte_size:string;acquisition_job_id:string;reacquisition_id:string}>(`SELECT * FROM rockdev.national_raw_cache
         WHERE EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
-        ORDER BY retry_after,last_used_at FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+        ORDER BY EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.state IN ('QUEUED','RUNNING')
+          AND rockdev.discovery_manual_job(j) AND
+          (j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',national_raw_cache.sha256)) OR
+           j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',national_raw_cache.sha256)))) DESC,
+          retry_after,last_used_at FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
       if(!row)return;
       const inventory=(await c.query<{ordinal:number;collection_id:string;item_id:string;asset_key:string;stable_metadata_sha256:string;footprint:unknown;policy_id:string}>(`
         SELECT i.ordinal,i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256,ST_AsGeoJSON(i.footprint,17)::jsonb footprint,collection.matched_policy_id policy_id

@@ -97,9 +97,31 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
   ), envelope AS (SELECT ST_Envelope(ST_Collect(geometry)) g FROM grid),areas AS (${acquisitions}),
   purge AS (SELECT r.removed_at,b.geometry FROM rockdev.discovery_arrabida_purge_receipts r
     JOIN rockdev.discovery_boundary_snapshots b ON b.id=r.boundary_snapshot_id ORDER BY r.id DESC LIMIT 1),
-  scans AS (
+  scan_versions AS MATERIALIZED (
+    SELECT DISTINCT ON(f.cell_key,f.modality) f.job_id,f.cell_key,f.source_manifest_sha256,f.modality,f.geometry,
+      j.state,j.lease_until,j.retry_after,j.failure_code,j.attempts,j.queued_at,j.completed_at,p.paused,
+      old.completed_at last_completed_at,
+      (j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) running,
+      (j.state IN ('QUEUED','RUNNING') AND j.failure_code IS NOT NULL) retrying,
+      (j.state IN ('QUEUED','RUNNING') AND old.completed_at IS NOT NULL) updating
+    FROM rockdev.discovery_scan_footprints f JOIN rockdev.discovery_jobs j ON j.id=f.job_id
+    JOIN rockdev.national_processing_control p USING(territory)
+    LEFT JOIN LATERAL (
+      SELECT completed.completed_at FROM rockdev.discovery_scan_footprints prior
+      JOIN rockdev.discovery_jobs completed ON completed.id=prior.job_id
+      WHERE prior.cell_key=f.cell_key AND prior.modality=f.modality AND completed.state='COMPLETED'
+      ORDER BY completed.queued_at DESC,completed.completed_at DESC,completed.id DESC LIMIT 1
+    ) old ON true
+    WHERE j.state<>'CANCELLED'
+    -- A later refresh can queue the same cell while its previous version still
+    -- has a live worker lease. The live version owns the visible lifecycle until
+    -- it finishes; otherwise the newer QUEUED row masks SCANNING on the map.
+    ORDER BY f.cell_key,f.modality,
+      (j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) DESC,
+      j.queued_at DESC,j.id DESC
+  ), scans AS (
     SELECT s.*,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
-    FROM rockdev.discovery_scan_lifecycle s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
+    FROM scan_versions s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
     WHERE j.territory='MAINLAND' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND ST_Intersects(s.geometry,b.g)
   ), inputs AS (
     SELECT g.i,g.j,'a:'||a.id id,NULL::text modality,a.state,

@@ -2,7 +2,7 @@ import {
   PLATFORM_DGT_CREDENTIAL_PATH,
   RockdevDgtAcquisitionHistoryResponseSchema,
   RockdevDgtAcquisitionJobSchema,
-  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDgtAcquisitionReceiptSchema,
   RockdevDgtConfigurationResponseSchema,
   RockdevDgtCredentialMetadataSchema,
   RockdevDgtCredentialValidationAcceptedSchema,
@@ -63,11 +63,11 @@ export async function deleteDgtCredential(): Promise<void> {
   await response.body?.cancel().catch(() => undefined);
 }
 
-export async function validateDgtCredential() {
+export async function validateDgtCredential(accountId?:string,credentialVersion?:number) {
   const response = await apiRequest("/v1/rockdev/dgt-acquisition/credential-validations", {
     method: "POST", cache: "no-store", headers: {
       "content-type": "application/json", "cache-control": "no-store",
-    }, body: JSON.stringify({ mutationId: crypto.randomUUID() }),
+    }, body: JSON.stringify({ mutationId: crypto.randomUUID(),...(accountId?{accountId,credentialVersion}:{}) }),
   });
   if (!response.ok) throw await responseError(response);
   return RockdevDgtCredentialValidationAcceptedSchema.parse(await response.json());
@@ -141,7 +141,7 @@ export async function downloadDgtReceipt(jobId: string): Promise<void> {
     `/v1/rockdev/dgt-acquisition/jobs/${encodeURIComponent(jobId)}/receipt`, noStore,
   );
   if (!response.ok) throw await responseError(response);
-  const receipt = RockdevDgtAcquisitionReceiptV2Schema.parse(await response.json());
+  const receipt = RockdevDgtAcquisitionReceiptSchema.parse(await response.json());
   const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2)], {
     type: "application/json",
   }));

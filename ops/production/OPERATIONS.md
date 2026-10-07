@@ -392,7 +392,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=251_converted_approach_catalog_binding_alias.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=252_product_place_quarantine.sql.
 rockdev_compose --profile heavy run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init
@@ -408,6 +408,30 @@ rockdev_compose run --rm --no-deps detector-data-init
 # rockdev_compose run --rm --no-deps dgt-acquisition-data-init
 rockdev_compose up --detach media-gateway api web
 ```
+
+Migration 252 and the matching API/web images must be healthy before quarantining historical E2E
+places. Run the operator from the same immutable release image and retain its non-secret plan beside
+the release receipts. The plan must report exactly 39 direct Boulders, 2 active Boulders, 21
+automatic containers, 43 protected photos, 61 topo lines, 34 archive receipts, no detector/scanner
+links, and no prior quarantine rows. Review its exact IDs, revisions, dependencies, preserved Area
+and retiring Sector before applying the printed SHA-256. Never substitute a stale hash.
+
+```sh
+rockdev_quarantine_actor=REVIEWED_PLATFORM_OPERATOR_UUID
+rockdev_quarantine_plan=/absolute/owner-private-receipts/e2e-place-quarantine-plan.json
+rockdev_compose run --rm --no-deps migrate scripts/quarantine-e2e-places.ts plan \
+  --actor "$rockdev_quarantine_actor" >"$rockdev_quarantine_plan"
+chmod 0600 "$rockdev_quarantine_plan"
+jq -e '.baselineMatches == true and .counts == .expectedBaseline' "$rockdev_quarantine_plan"
+rockdev_quarantine_sha256="$(jq -er '.planSha256' "$rockdev_quarantine_plan")"
+rockdev_compose run --rm --no-deps migrate scripts/quarantine-e2e-places.ts apply \
+  --actor "$rockdev_quarantine_actor" --plan-sha256 "$rockdev_quarantine_sha256"
+```
+
+After apply, verify Map, Browse (including Archived), Search, exact place/photo URLs, offline exports,
+parent selection and promotion input no longer expose quarantined IDs. Confirm the protected-photo,
+topo-line and archive-receipt counts are unchanged, the named automatic Sector is retired, the
+Praia da Califórnia Area remains active, and detector-created places remain visible.
 
 The host scheduler admits the current discovery worker when source registration, scans, context
 refreshes, or learning work are due. The read-only pending-work v3 probe labels eligible scan

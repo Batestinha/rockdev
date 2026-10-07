@@ -3,6 +3,17 @@ export interface MapCamera { center: [number, number]; zoom: number; bearing: nu
 export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
 export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
+export const ROCKDEV_NATIONAL_BOUNDS = {west:-32.5,south:28.5,east:-5.2,north:43} as const;
+export function clipRockdevNationalViewport(viewport:MapViewport):MapViewport|undefined {
+  const clipped={
+    west:Math.max(viewport.west,ROCKDEV_NATIONAL_BOUNDS.west),
+    south:Math.max(viewport.south,ROCKDEV_NATIONAL_BOUNDS.south),
+    east:Math.min(viewport.east,ROCKDEV_NATIONAL_BOUNDS.east),
+    north:Math.min(viewport.north,ROCKDEV_NATIONAL_BOUNDS.north),
+    zoom:viewport.zoom,
+  };
+  return clipped.east>clipped.west&&clipped.north>clipped.south?clipped:undefined;
+}
 export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-7.87, 39.60], zoom: 6, bearing: 0 };
 // A deliberate reveal from the written inventory takes precedence over a saved URL camera.
 // Switching 2D/3D later preserves the camera rather than re-centering a stale selection.
@@ -21,13 +32,17 @@ export function googleRange(camera: MapCamera, height: number, fov = GOOGLE_FOV)
 
 export function googleZoom(latitude: number, range: number, height: number, fov = GOOGLE_FOV): number {
   const pixelSize = Math.max(1, range) * 2 * Math.tan(radians(fov / 2)) / Math.max(1, height);
-  return clamp(Math.log2(metresPerPixel(latitude, 0) / pixelSize), 0, 22);
+  const zoom=clamp(Math.log2(metresPerPixel(latitude, 0) / pixelSize), 0, 22),integer=Math.round(zoom);
+  // Terrain resolution and tiny latitude changes during a pan can put a
+  // requested z14 at 13.99995. Flooring that value would collapse a whole
+  // clustering/hierarchy level. Snap only within <0.07% of screen scale.
+  return Math.abs(zoom-integer)<0.001?integer:zoom;
 }
 
 // Map3DElement.bounds restricts its camera; it is NOT the visible viewport.
 // Intersect the four frustum corner rays with the ground plane. Inflate for
-// relief, round to a stable bbox, and let the existing 10-degree query guard
-// reject broad views. maxTilt=65 and fixed fov=35 keep all rays below horizon.
+// relief and round to a stable bbox. Product queries clip broad cameras to the
+// supported national extent. maxTilt=65 and fixed fov=35 keep rays below horizon.
 export function googleViewport(camera: MapCamera, range: number, tilt: number,
   width: number, height: number, fov = GOOGLE_FOV): MapViewport {
   const angle = radians(clamp(tilt, 0, 65));
@@ -82,14 +97,4 @@ export function googleGroundCoordinate(camera: MapCamera, range: number, tilt: n
     clamp(camera.center[0] + east / longitudeScale, -180, 180),
     clamp(camera.center[1] + north / 111_320, -85, 85),
   ];
-}
-
-export function google3DConfiguration(env: Record<string, unknown>): { apiKey?: string; unavailableReason?: string } {
-  const key = typeof env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY === "string" ? env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY.trim() : "";
-  const enabled = env.VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL === "ROCKDEV_LIMIT"
-    || env.VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED === "true";
-  if (!key || !enabled) {
-    return { unavailableReason: "Google 3D is not configured yet." };
-  }
-  return { apiKey: key };
 }

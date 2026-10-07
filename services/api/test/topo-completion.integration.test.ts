@@ -56,7 +56,7 @@ describe.skipIf(!file)('verified problem completion against PostgreSQL',()=>{
       };
       await verify();expect(await read()).toMatchObject({complete:false,drawingStatus:{state:'VERIFIED_EMPTY'}});
       const blockedPublication=async()=>{
-        const aggregate=await loadPlacePromotionMedia(owner,[boulder]);
+        const aggregate=await loadPlacePromotionMedia(owner,[boulder],true);
         expect(()=>derivePlacePromotionMedia(aggregate,'MEMBERS')).toThrow(/own layer|description|verification/);
       };
       await blockedPublication();

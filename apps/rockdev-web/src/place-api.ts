@@ -2,7 +2,7 @@ import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBootstrapV5Schema,
-  RockdevPlaceDetailV5Schema,
+  RockdevPlaceDetailV6Schema,
   RockdevPlaceMerginCommandResponseSchema,
   RockdevPlaceMerginCommandListQuerySchema,
   RockdevPlaceMerginCommandListResponseSchema,
@@ -41,10 +41,12 @@ import {
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
 import { parseServerContract } from "./server-contract.js";
+import {getPreferences} from './workspace-preferences.js';
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const deadline=AbortSignal.timeout(30_000);
-  const response = await apiRequest(path, { ...init, cache:"no-store",redirect:"error",
+  const headers=new Headers(init.headers);headers.set('x-rockdev-name-language',getPreferences().language);
+  const response = await apiRequest(path, { ...init,headers, cache:"no-store",redirect:"error",
     signal:init.signal?AbortSignal.any([init.signal,deadline]):deadline });
   if (response.ok) return response;
   let message = `place request failed (${response.status})`;
@@ -324,8 +326,8 @@ export async function loadRockdevBootstrap(signal?: AbortSignal) {
 
 export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
   UuidSchema.parse(placeId);
-  const response = await request(`/v5/rockdev/places/${encodeURIComponent(placeId)}`, signal ? { signal } : undefined);
-  const result=RockdevPlaceDetailV5Schema.parse(await placeResponseJson(response));
+  const response = await request(`/v5/rockdev/places/${encodeURIComponent(placeId)}?detailContract=6`, signal ? { signal } : undefined);
+  const result=RockdevPlaceDetailV6Schema.parse(await placeResponseJson(response));
   if(result.place.placeId!==placeId)throw new Error("Selected detail belongs to a different place");
   return result;
 }

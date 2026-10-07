@@ -1,6 +1,7 @@
+import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Card,Modal,Select,Space,Tag,Typography} from 'antd';
+import {Alert,Button,Card,Select,Space,Tag,Typography} from 'antd';
 import {type ApproachCoordinate,type ApproachSection,type RockdevHistoricalApproach,type RockdevAccessPlaceResponseV2,
   type RockdevOfflineApproachOperation,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {ApproachMap} from './ApproachMap.js';
@@ -66,7 +67,7 @@ export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:
       {canEdit&&!record.reassignedApproachId&&record.disposition==='SECTOR_REASSIGNMENT_REQUIRED'?<Button disabled={!online}
         onClick={()=>{setSelected(record);setSector(undefined);setEntryId(undefined);setError(undefined);pending.current=undefined;}}>{t("Reassign to a Sector")}</Button>:null}
     </Card>)}
-    <Modal open={Boolean(selected)} title={t("Reassign historical approach to a Sector")} width="min(1100px, 96vw)"
+    <ApproachEditorSurface open={Boolean(selected)} title={t("Reassign historical approach to a Sector")} width="min(1100px, 96vw)"
       onCancel={()=>{if(!busy)setSelected(undefined);}} onOk={()=>void save()} confirmLoading={busy} okText={t("Save Sector reassignment")}
       okButtonProps={{disabled:!online||!parking||!entry||loading}} cancelButtonProps={{disabled:busy}} closable={!busy} maskClosable={!busy}>
       <Space direction="vertical" style={{width:'100%'}}>
@@ -83,6 +84,6 @@ export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:
             ...(parking?[{id:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates}]:[]),
             ...(entry?[{id:entry.accessPointId,name:entry.name,coordinate:entry.location.coordinates}]:[])]}/>:null}
       </Space>
-    </Modal>
+    </ApproachEditorSurface>
   </Space>;
 }

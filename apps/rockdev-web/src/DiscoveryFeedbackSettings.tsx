@@ -28,7 +28,7 @@ export function DiscoveryFeedbackSettings() {
     {error?<Alert type="warning" message={tm(error)}/>:null}
     {policy?fields.map(field=><label key={field.key}><Space wrap>{t(field.label)}<InputNumber aria-label={t(field.label)} disabled={busy} min={field.min} max={field.max}
       value={policy[field.key]} precision={field.key==='trainingCooldownMinutes'?0:1} onChange={value=>{if(value!==null)setPolicy({...policy,[field.key]:value});}}/></Space></label>):null}
-    {settings?<Typography.Text type="secondary">{t("{value1} objects supplied source feedback · {value2} waiting for sources · {value3} need a candidate association · {value4} need a spatial identity correction", {value1: settings.feedback.APPLIED??0, value2: settings.feedback.WAITING_SOURCE??0, value3: settings.feedback.NEAR_CANDIDATE??0, value4: settings.feedback.HELD_OUT??0})}</Typography.Text>:null}
+    {settings?<Typography.Text type="secondary">{t("{value1} feedback events applied · {value2} waiting for sources · {value3} need a candidate association · {value4} held out from training · {value5} unusable", {value1: settings.feedback.APPLIED??0, value2: settings.feedback.WAITING_SOURCE??0, value3: settings.feedback.NEAR_CANDIDATE??0, value4: settings.feedback.HELD_OUT??0,value5:settings.feedback.UNUSABLE??0})}</Typography.Text>:null}
     <Button disabled={!policy||busy} loading={busy} onClick={()=>void save()}>{t("Save feedback settings")}</Button>
   </Space></Card>;
 }

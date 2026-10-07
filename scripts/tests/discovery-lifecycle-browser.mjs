@@ -14,7 +14,7 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/u.test(base))throw new Error("A loopback develo
 const output=process.env.ROCKDEV_DISCOVERY_BROWSER_OUTPUT;
 if(!output||!isAbsolute(output))throw new Error("Set an explicit absolute output artifact directory");
 await mkdir(output,{recursive:true});
-const {reviewCandidate,reviewedPlace,zeroStatus}=await import('./workspace-discovery-fixtures.mjs');
+const {reviewCandidate,reviewedPlace,zeroStatus,learningEvidence}=await import('./workspace-discovery-fixtures.mjs');
 const lidar={detail:reviewCandidate,status:zeroStatus};
 const feedback={revision:1,policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:50,rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},feedback:{APPLIED:2,WAITING_SOURCE:1}};
 const failures=[],writes=[],checks=[];
@@ -45,6 +45,8 @@ async function intercept({requestId,request}) {
       if(request.method==='POST'){const body=JSON.parse(request.postData);assert.equal(body.expectedRevision,feedback.revision);writes.push({path,body});feedback.policy=body.policy;feedback.revision++;}
       return await fulfill(requestId,feedback);
     }
+    if(path==='/api/v1/rockdev/detector/learning-evidence'||
+      path==='/api/v5/rockdev/detector/status'&&url.searchParams.get('detail')==='learning-evidence')return await fulfill(requestId,learningEvidence);
     if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`&&request.method==='POST') {
       const body=JSON.parse(request.postData),place=reviewedPlace(body);writes.push({path,body});
       return await fulfill(requestId,{place,replayed:false});
@@ -82,6 +84,10 @@ try {
   await cdp("Fetch.enable",{patterns:[{urlPattern:"*"}]});
   await cdp("Page.navigate",{url:`${base}/test/browser-discovery.html`});
   await eventually(()=>evaluate("!!window.discoveryFixture&&document.body.textContent.includes('No held-out evaluations yet')"));
+  assert(await evaluate(`document.body.textContent.includes('2 held-out labels validate or test the model; they do not advance TRAIN activation limits.')`));
+  assert(await evaluate(`document.body.textContent.includes('APPLIED counts feedback workflow events. Model evidence counts are deduplicated usable examples.')`));
+  assert(await evaluate(`document.body.textContent.includes('Delivery: 2 applied · 1 waiting for source · 0 near candidate · 2 held out · 1 unusable')`));
+  checks.push('Delivered feedback is distinguished from zero TRAIN evidence and held-out labels');
   assert(await evaluate("document.body.textContent.includes('Ranking score 0.80')&&document.body.textContent.includes('uncertainty unverified')"));
   await clickButton("Locate on map");assert.deepEqual(await evaluate("window.discoveryFixture.located"),lidar.detail.location.coordinates);checks.push("Locate retains the selected physical coordinate");
   assert(await evaluate("document.body.textContent.includes('Review into a development place')&&!document.body.textContent.includes('Field observation')"));

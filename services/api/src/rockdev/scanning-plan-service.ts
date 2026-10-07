@@ -20,7 +20,7 @@ const InputSchema=z.object({
   requiredModalities:z.array(z.enum(['LIDAR','VISUAL'])),frozenAt:z.string(),
 }).strict();
 export type ScanningInputs=z.infer<typeof InputSchema>;
-function readScanningInputs(raw:unknown):ScanningInputs {
+export function readScanningInputs(raw:unknown):ScanningInputs {
   const inputs=InputSchema.parse(raw);
   const configuration={...inputs.configuration};
   for(const key of ["visualWindowPixels","visualWindowOverlapPixels","visualScoreThreshold","bootstrapPolicy","objectExtentPolicy"])delete configuration[key];
@@ -95,7 +95,7 @@ function unassignedPolicyMask(inputs:ScanningInputs):ScanPolicyMask{
 export async function scanningCellPreparations(db:DiscoveryDatabase,x:number,y:number,modality:'LIDAR'|'VISUAL',sourceSha256:string):Promise<{mask:ScanPolicyMask;inputs:ScanningInputs}[]>{
   const rows=(await db.query<{mask:unknown;inputs:unknown}>(`SELECT mask,inputs FROM (
     SELECT m.mask,b.inputs,0 precedence,b.created_at FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
-      WHERE rockdev.scanning_manual_ready() AND m.cell_x=$1 AND m.cell_y=$2 AND m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
+      WHERE rockdev.scanning_manual_ready(m.request_id) AND m.cell_x=$1 AND m.cell_y=$2 AND m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
     UNION ALL SELECT p.mask,r.inputs,1,r.created_at FROM rockdev.scanning_control c
       JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision JOIN rockdev.scanning_plan_cells p ON p.revision=c.revision
       JOIN rockdev.scanning_cell_progress cp ON cp.execution_id=c.execution_id AND cp.cell_x=p.cell_x AND cp.cell_y=p.cell_y
@@ -274,6 +274,7 @@ export async function advanceScanningPreview(db:DiscoveryDatabase,limit=64){
 
 export async function scanningPlanStatus(db:DiscoveryDatabase,previewRevision?:number){
   const control=(await db.query(`SELECT execution_id "executionId",c.revision::int,paused,pause_generation::int "pauseGeneration",
+    manual_order_generation::int "manualOrderGeneration",
     coalesce((r.plan->'manual'->>'pauseAfterCompletion')::boolean,true) "manualPauseAfterCompletion"
     FROM rockdev.scanning_control c LEFT JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision`)).rows[0]!;
   const revision=previewRevision??control.revision;
@@ -290,21 +291,25 @@ export async function scanningPlanStatus(db:DiscoveryDatabase,previewRevision?:n
   const diagnostics=(await db.query(`SELECT id,dataset,status,required,reason,expected_features "expectedFeatures",
     imported_features "importedFeatures",source_url "sourceUrl",sha256 FROM rockdev.discovery_boundary_imports ORDER BY created_at DESC,id LIMIT 100`)).rows;
   const manualBatches=(await db.query(`WITH batches AS (SELECT b.*,p.completed_at FROM rockdev.scanning_manual_batches b
-      JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id ORDER BY b.created_at DESC,b.id LIMIT 100)
+      JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id ORDER BY (p.completed_at IS NULL) DESC,b.created_at DESC,b.id LIMIT 100)
     SELECT b.id,b.created_at "createdAt",b.completed_at "completedAt",b.pause_after_completion "pauseAfterCompletion",
+      rockdev.scanning_manual_after_stage(b.id) "afterStageId",o.position "queuePosition",
+      a.withdrawn_at "withdrawnAt",a.replacement_request_id "replacementRequestId",
+      jsonb_agg(jsonb_build_object('x',m.cell_x,'y',m.cell_y,'state',m.state,'reason',m.reason) ORDER BY m.cell_x,m.cell_y) cells,
       count(*)::int total,count(*) FILTER(WHERE m.state IN ('SCANNED','SKIPPED','UNAVAILABLE'))::int resolved,
       count(*) FILTER(WHERE m.state='SCANNED')::int scanned,count(*) FILTER(WHERE m.state='SKIPPED')::int skipped,
       count(*) FILTER(WHERE m.state='UNAVAILABLE')::int unavailable,count(*) FILTER(WHERE m.state='BLOCKED')::int blocked,
       count(*) FILTER(WHERE (m.mask->>'excludedCoreSquareMetres')::float>0 AND NOT (m.mask->>'fullyExcluded')::boolean)::int partial,
       sum((m.mask->>'excludedCoreSquareMetres')::float) "excludedSquareMetres"
-    FROM batches b JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id
-    GROUP BY b.id,b.created_at,b.completed_at,b.pause_after_completion ORDER BY b.created_at DESC,b.id`)).rows;
+    FROM batches b JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id JOIN rockdev.scanning_manual_order o ON o.request_id=b.id
+    LEFT JOIN rockdev.scanning_manual_amendments a ON a.request_id=b.id
+    GROUP BY b.id,b.created_at,b.completed_at,b.pause_after_completion,o.position,a.withdrawn_at,a.replacement_request_id ORDER BY o.position,b.id`)).rows;
   return ScanningPlanStatusSchema.parse({schemaVersion:1,...control,preview:row?{
     revision:Number(row.revision),plan:{...row.plan as object,requiredModalities:['LIDAR']},state:row.state,total:row.total,evaluated:row.evaluated,assigned:row.assigned,
     overlaps:row.overlap_count,unresolved:row.unresolved,partial:row.partial,fullyExcluded:row.fully_excluded,
     excludedSquareMetres:row.excluded_square_metres,sha256:row.sha256,failure:row.failure,
   }:null,stages:stages.map(s=>({...s,completedAt:s.completedAt?.toISOString()??null})),diagnostics,
-    manualBatches:manualBatches.map(b=>({...b,createdAt:b.createdAt.toISOString(),completedAt:b.completedAt?.toISOString()??null}))});
+    manualBatches:manualBatches.map(b=>({...b,createdAt:b.createdAt.toISOString(),completedAt:b.completedAt?.toISOString()??null,withdrawnAt:b.withdrawnAt?.toISOString()??null}))});
 }
 
 export async function applyScanningPlan(pool:DatabasePool,actor:string|null,raw:unknown){

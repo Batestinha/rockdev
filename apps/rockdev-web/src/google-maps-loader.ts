@@ -13,10 +13,10 @@ export interface GoogleMapElement extends HTMLElement {
 }
 export interface GoogleMarkerElement extends HTMLElement {
   position: { lat: number; lng: number };
-  zIndex: number;
+  zIndex?: number;
   collisionBehavior: string;
-  sizePreserved: boolean;
-  drawsWhenOccluded: boolean;
+  sizePreserved?: boolean;
+  drawsWhenOccluded?: boolean;
 }
 export interface GooglePolygonElement extends HTMLElement {
   path: Iterable<{ lat: number; lng: number }>;
@@ -38,29 +38,36 @@ interface MapsWindow extends Window {
   gm_authFailure?: () => void;
 }
 export const GOOGLE_AUTH_FAILURE = "rockdev-google-auth-failure";
-let loading: Promise<GoogleMaps3DLibrary> | undefined;
+const loading = new WeakMap<Window,{key:string;promise:Promise<GoogleMaps3DLibrary>}>();
+export class GoogleMapsError extends Error {
+  constructor(message:string,readonly result:'INVALID'|'BROWSER_UNSUPPORTED'|'UNKNOWN_ERROR'){super(message);}
+}
 
-export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
-  if (loading) return loading;
-  loading = new Promise<GoogleMaps3DLibrary>((resolve, reject) => {
-    const target = window as MapsWindow;
+export function loadGoogleMaps3D(apiKey: string, frame:Window=window): Promise<GoogleMaps3DLibrary> {
+  const existing=loading.get(frame);
+  if(existing)return existing.key===apiKey?existing.promise:Promise.reject(new GoogleMapsError('A new map frame is required.','UNKNOWN_ERROR'));
+  const document=frame.document;
+  const promise = new Promise<GoogleMaps3DLibrary>((resolve, reject) => {
+    const target = frame as MapsWindow;
     const previousAuthFailure = target.gm_authFailure;
     target.gm_authFailure = () => {
-      reject(new Error("Google 3D could not be authorized."));
-      window.dispatchEvent(new Event(GOOGLE_AUTH_FAILURE));
+      reject(new GoogleMapsError("Google 3D could not be authorized.",'INVALID'));
+      frame.dispatchEvent(new Event(GOOGLE_AUTH_FAILURE));
       previousAuthFailure?.();
     };
     target.rockdevGoogleMapsReady = () => {
       const maps = target.google?.maps;
       if (!maps) { reject(new Error("Google Maps did not load.")); return; }
       void Promise.all([maps.importLibrary("maps3d"), maps.importLibrary("marker")]).then(([threeD, marker]) => {
-        if (typeof threeD.Map3DElement !== "function" || typeof threeD.Marker3DInteractiveElement !== "function" ||
-          typeof marker.PinElement !== "function") throw new Error("Google 3D is unavailable in this browser.");
+        if (typeof threeD.Map3DElement !== "function" ||
+          typeof threeD.Marker3DInteractiveElement !== "function" ||
+          typeof marker.PinElement !== "function") throw new GoogleMapsError("Google 3D is unavailable in this browser.",'BROWSER_UNSUPPORTED');
         const altitudeMode = threeD.AltitudeMode as GoogleMaps3DLibrary["AltitudeMode"] | undefined;
         if (!altitudeMode?.CLAMP_TO_GROUND || !altitudeMode.RELATIVE_TO_GROUND) {
-          throw new Error("Google 3D altitude modes are unavailable.");
+          throw new GoogleMapsError("Google 3D altitude modes are unavailable.",'BROWSER_UNSUPPORTED');
         }
-        resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement, Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
+        resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement,
+          Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
           Polygon3DElement:threeD.Polygon3DElement, Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement,
           Polyline3DElement:threeD.Polyline3DElement,
           PinElement: marker.PinElement } as GoogleMaps3DLibrary);
@@ -77,5 +84,6 @@ export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
     document.head.append(script);
   });
   // A failed page does not silently retry and initialize more billable maps.
-  return loading;
+  loading.set(frame,{key:apiKey,promise});
+  return promise;
 }

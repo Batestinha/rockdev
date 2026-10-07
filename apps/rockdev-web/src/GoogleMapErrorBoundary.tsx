@@ -14,7 +14,8 @@ export class GoogleMapErrorBoundary extends Component<{
   }
 
   componentDidCatch(error: unknown, information: ErrorInfo): void {
-    console.error("Google 3D render failure", error, information.componentStack);
+    // SDK errors can contain credential-bearing URLs. Keep diagnostics generic.
+    console.error("Google 3D render failure");
     this.props.onFailure(GOOGLE_3D_RENDER_FAILURE);
   }
 

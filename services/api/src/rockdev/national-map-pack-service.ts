@@ -25,7 +25,7 @@ export class NationalMapPackService {
         await client.query("COMMIT");
         return {pack:await this.readFrom(client,actor,prior.rows[0].id),replayed:true};
       }
-      if(!this.catalog||this.catalog.schemaVersion!==4)throw new RockdevMapPackError("source_unavailable","The national catalog is unavailable");
+      if(!this.catalog||this.catalog.schemaVersion!==4)throw new RockdevMapPackError("source_unavailable","The national map source index is unavailable");
       const active=await client.query<{actor_count:string;total:string}>(`SELECT count(*) FILTER(WHERE r.actor_user_id=$1)::text actor_count,count(*)::text total
         FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
       if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");

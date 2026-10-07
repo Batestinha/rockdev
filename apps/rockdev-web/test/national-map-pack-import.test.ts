@@ -83,7 +83,7 @@ describe("verified national map bundle import",()=>{
       const source=catalog.sources.find(s=>s.sourceId==="ortofotos")!,mounted=portableImagery(source.sourceId,source.sourceVersion);
       expect(mounted?.url).toContain("/portable/");const before=writes;
       const forged=plan(["ortofotos"]);forged.files[0]!.sourceSha256="a".repeat(64);
-      await expect(verifyAndMountNationalMapPack(await bundle(forged),catalog)).rejects.toThrow(/approved map catalog/);
+      await expect(verifyAndMountNationalMapPack(await bundle(forged),catalog)).rejects.toThrow(/approved map data/);
       expect(writes).toBe(before);expect(portableImagery(source.sourceId,source.sourceVersion)).toEqual(mounted);
       const tampered=new Uint8Array(await first.arrayBuffer());tampered[tampered.length-1025]=tampered[tampered.length-1025]!^1;
       await expect(verifyAndMountNationalMapPack(new File([tampered],`rockdev-portugal-${digest(tampered)}.rockdev-map-pack`),catalog)).rejects.toThrow(/digest|padding/);
@@ -139,7 +139,7 @@ describe("verified national map bundle import",()=>{
       expect(v8.files.every(file=>file.kind!=='ROUTING')).toBe(true);
       const completedV8=await bundle(v8);
       expect((await verifyAndMountNationalMapPack(completedV8,graphFree)).schemaVersion).toBe(8);
-      await expect(verifyAndMountNationalMapPack(completedV8,terrainRetired)).rejects.toThrow(/saved map catalog/);
+      await expect(verifyAndMountNationalMapPack(completedV8,terrainRetired)).rejects.toThrow(/saved map data/);
       const v9=planNationalMapPack(graphFree,{...v8.request,schemaVersion:9,requestId:randomUUID(),savedSectorIds:[]},
         randomUUID(),v8.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
       expect(v9.files.filter(file=>file.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);

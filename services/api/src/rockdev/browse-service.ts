@@ -55,6 +55,7 @@ export class RockdevBrowseService {
         SELECT boulder.id boulder_id,parent.id,parent.parent_id,parent.kind::text,parent.name,parent.depth
         FROM rockdev.boulders boulder JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
         UNION ALL
         SELECT ancestry.boulder_id,parent.id,parent.parent_id,parent.kind::text,parent.name,parent.depth
         FROM ancestry JOIN rockdev.development_place_containers parent ON parent.id=ancestry.parent_id
@@ -68,6 +69,7 @@ export class RockdevBrowseService {
           (SELECT id FROM ancestry WHERE boulder_id=boulder.id AND kind='SECTOR' ORDER BY depth DESC LIMIT 1) sector_id,
           (SELECT name FROM ancestry WHERE boulder_id=boulder.id AND kind='SECTOR' ORDER BY depth DESC LIMIT 1) sector_name
         FROM rockdev.boulders boulder WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND ($2::uuid IS NULL OR boulder.id=$2)
       ), media_rows AS (
         SELECT concat_ws(':','boulder',path.boulder_id::text,photo.id::text,line.id::text) row_id,
@@ -111,14 +113,20 @@ export class RockdevBrowseService {
         FROM rockdev.development_place_containers place
         LEFT JOIN rockdev.development_place_containers area ON area.id=place.parent_id AND place.kind='SECTOR'
         LEFT JOIN rockdev.development_place_containers region ON region.id=CASE WHEN place.kind='AREA' THEN place.parent_id ELSE area.parent_id END
-        WHERE place.tombstoned_at IS NULL AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers child
-          WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL)
+        WHERE place.tombstoned_at IS NULL AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
+          AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers child
+          WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL))
           AND NOT EXISTS(SELECT 1 FROM rockdev.boulders boulder WHERE boulder.parent_place_id=place.id
-            AND boulder.tombstoned_at IS NULL)
+            AND boulder.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id))
           AND $2::uuid IS NULL AND $3::text<>'ARCHIVED'
       ), paths AS (SELECT * FROM media_rows UNION ALL SELECT * FROM leaf_branches), filtered AS (
         SELECT * FROM paths WHERE $1='' OR concat_ws(' ',region_name,area_name,sector_name,boulder_name,problem_name,
           stable_code,grade,description,characteristics::text) ILIKE '%'||$1||'%'
+          OR EXISTS(SELECT 1 FROM rockdev.development_place_containers named
+            CROSS JOIN LATERAL unnest(named.name_components) part
+            WHERE named.id IN (region_id,area_id,sector_id) AND part ILIKE '%'||$1||'%')
       ) SELECT * FROM filtered ORDER BY ${order} OFFSET $4 LIMIT $5
     `,[query.q,query.boulderId??null,query.archive,offset,query.limit+1]);
     const rows=result.rows.slice(0,query.limit).map(row=>({
@@ -155,22 +163,28 @@ export class RockdevBrowseService {
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND (document.archived_at IS NOT NULL OR line.archived_at IS NOT NULL)
       ), archived_branches AS (
         SELECT place.id,place.parent_id FROM rockdev.development_place_containers place
         WHERE place.tombstoned_at IS NULL AND (place.lifecycle='ARCHIVED'
           OR EXISTS(SELECT 1 FROM archived_boulders boulder WHERE boulder.parent_place_id=place.id))
+          AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
         UNION
         SELECT parent.id,parent.parent_id FROM rockdev.development_place_containers parent
         JOIN archived_branches child ON child.parent_id=parent.id WHERE parent.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(parent.id,NULL)
       ), children AS (
         SELECT place.kind::text kind,place.id,place.name,(place.lifecycle='ARCHIVED') archived,
-          EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL)
-            OR EXISTS(SELECT 1 FROM rockdev.boulders boulder WHERE boulder.parent_place_id=place.id AND boulder.tombstoned_at IS NULL) has_children,
+          EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL
+            AND NOT rockdev.product_place_is_quarantined(child.id,NULL))
+            OR EXISTS(SELECT 1 FROM rockdev.boulders boulder WHERE boulder.parent_place_id=place.id AND boulder.tombstoned_at IS NULL
+              AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)) has_children,
           0::bigint photo_count,0::bigint problem_count,0::bigint archived_problem_count,
           EXISTS(SELECT 1 FROM archived_branches branch WHERE branch.id=place.id) archive_path
         FROM rockdev.development_place_containers place
-        WHERE place.tombstoned_at IS NULL AND (($1::boolean AND place.parent_id IS NULL) OR (NOT $1 AND place.parent_id=$2))
+        WHERE place.tombstoned_at IS NULL AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
+          AND (($1::boolean AND place.parent_id IS NULL) OR (NOT $1 AND place.parent_id=$2))
         UNION ALL
         SELECT 'BOULDER',boulder.id,boulder.name,(boulder.archived_at IS NOT NULL),true,
           count(DISTINCT photo.id),count(DISTINCT line.id) FILTER(WHERE line.archived_at IS NULL),
@@ -181,6 +195,7 @@ export class RockdevBrowseService {
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND (($1::boolean AND boulder.parent_place_id IS NULL)
             OR (NOT $1 AND $3::text='SECTOR' AND boulder.parent_place_id=$2))
         GROUP BY boulder.id,boulder.name,boulder.archived_at

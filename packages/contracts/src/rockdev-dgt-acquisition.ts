@@ -307,7 +307,9 @@ export const RockdevDgtConfigurationResponseSchema = z.object({
 
 export const RockdevDgtCredentialValidationRequestSchema = z.object({
   mutationId: UuidSchema,
-}).strict();
+  accountId: UuidSchema.optional(),
+  credentialVersion: z.number().int().positive().safe().optional(),
+}).strict().refine(v=>(v.accountId===undefined)===(v.credentialVersion===undefined), {message:"Account and version must be provided together"});
 
 export const RockdevDgtCredentialValidationAcceptedSchema = z.object({
   validationId: UuidSchema,
@@ -318,6 +320,7 @@ export const RockdevDgtCredentialValidationAcceptedSchema = z.object({
 
 export const RockdevDgtCredentialValidationResponseSchema = z.object({
   validationId: UuidSchema,
+  accountId: UuidSchema.optional(),
   credentialVersion: z.number().int().positive().safe(),
   result: z.enum([
     "VALID",
@@ -325,7 +328,7 @@ export const RockdevDgtCredentialValidationResponseSchema = z.object({
     "MFA_REQUIRED",
     "CAPTCHA_REQUIRED",
     "CONSENT_REQUIRED",
-    "PROVIDER_DRIFT",
+    "PROVIDER_DRIFT", "NETWORK_ERROR", "UNKNOWN_ERROR",
   ]),
   checkedAt: IsoDateTimeSchema,
   evidenceSha256: Sha256Schema,
@@ -345,7 +348,7 @@ export const RockdevDgtCredentialValidationStatusSchema = z.discriminatedUnion("
     credentialVersion: z.number().int().positive().safe(),
     result: z.enum([
       "VALID", "INVALID", "MFA_REQUIRED", "CAPTCHA_REQUIRED", "CONSENT_REQUIRED",
-      "PROVIDER_DRIFT",
+      "PROVIDER_DRIFT", "NETWORK_ERROR", "UNKNOWN_ERROR",
     ]),
     checkedAt: IsoDateTimeSchema,
     evidenceSha256: Sha256Schema,
@@ -498,6 +501,19 @@ export type RockdevDgtAcquisitionReceiptV2 = z.infer<
   typeof RockdevDgtAcquisitionReceiptV2Schema
 >;
 
+// v2 remains byte-for-byte valid; v3 records provenance per verified asset.
+export const RockdevDgtAcquisitionReceiptV3Schema = RockdevDgtAcquisitionReceiptV2Schema.innerType()
+  .omit({credentialVersion:true}).extend({
+    schemaVersion:z.literal(3),contract:z.literal("topomare.rockdev.dgt-cdd-acquisition.v3"),
+    objects:z.array(DgtReceiptObjectSchema.extend({
+      accountId:UuidSchema,credentialVersion:z.number().int().positive().safe(),
+    }).strict()).min(1).max(5000),
+  }).strict().refine(v=>v.objects.reduce((sum,item)=>sum+item.byteSize,0)===v.totalBytes,
+    {message:"Receipt total must equal its objects"});
+export const RockdevDgtAcquisitionReceiptSchema=z.union([RockdevDgtAcquisitionReceiptV2Schema,RockdevDgtAcquisitionReceiptV3Schema]);
+export type RockdevDgtAcquisitionReceipt=z.infer<typeof RockdevDgtAcquisitionReceiptSchema>;
+export type RockdevDgtAcquisitionReceiptV3=z.infer<typeof RockdevDgtAcquisitionReceiptV3Schema>;
+
 export const RockdevDgtAgentSnapshotSubmissionSchema = z.object({
   schemaVersion: z.literal(1),
   contract: z.literal(ROCKDEV_DGT_AGENT_CONTRACT),
@@ -595,6 +611,8 @@ export type RockdevDgtClaimHeartbeatResponse = z.infer<
 >;
 
 export const RockdevDgtItemValidationEvidenceSchema = z.object({
+  accountId: UuidSchema.optional(),
+  credentialVersion: z.number().int().positive().safe().optional(),
   validationEvidenceId: UuidSchema,
   jobId: UuidSchema,
   itemOrdinal: z.number().int().min(0).max(4_999),
@@ -607,12 +625,14 @@ export const RockdevDgtItemValidationEvidenceSchema = z.object({
   contentSha256: Sha256Schema,
   validationSha256: Sha256Schema,
   validatedAt: IsoDateTimeSchema,
-}).strict();
+}).strict().refine(v=>(v.accountId===undefined)===(v.credentialVersion===undefined),
+  {message:"Account and version must be provided together"});
 export type RockdevDgtItemValidationEvidence = z.infer<
   typeof RockdevDgtItemValidationEvidenceSchema
 >;
 
 export const RockdevDgtCredentialBindingEvidenceSchema = z.object({
+  accountId: UuidSchema.optional(),
   bindingEvidenceId: UuidSchema,
   jobId: UuidSchema,
   claimId: UuidSchema,
@@ -678,9 +698,12 @@ export type RockdevDgtPublicationIntent = z.infer<typeof RockdevDgtPublicationIn
 
 export const RockdevDgtAgentCredentialValidationWorkSchema = z.object({
   kind: z.literal("CREDENTIAL_VALIDATION"),
+  accountId: UuidSchema.optional(),
+  credentialVersion: z.number().int().positive().safe().optional(),
   validationId: UuidSchema,
   requestedAt: IsoDateTimeSchema,
-}).strict();
+}).strict().refine(v=>(v.accountId===undefined)===(v.credentialVersion===undefined),
+  {message:"Account and version must be provided together"});
 
 export const RockdevDgtAgentPreviewWorkSchema = z.object({
   kind: z.literal("PREVIEW"),

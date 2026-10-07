@@ -30,6 +30,15 @@ async function fixture() {
   return {root,inventory,packet};
 }
 describe("release operator DGT evidence",()=>{
+  it('accepts a digest-pinned host-registry artifact only when bound by the exact reviewed inventory',async()=>{
+    const {root,packet,inventory}=await fixture(),value=JSON.parse(inventory.toString());
+    value.artifacts[0].reference='169.254.74.1:5055/topomare/navigation-rockdev-dgt-r18@'+value.artifacts[0].imageDigest;
+    const mirrored=Buffer.from(JSON.stringify(value));packet.releaseInventorySha256=sha(mirrored);
+    expect((await verifyDgtReleasePolicyPacket(root,packet,mirrored)).requests).toHaveLength(1);
+    value.artifacts[0].reference='169.254.74.1:5055/topomare/rockdev-dgt:latest';
+    const tagged=Buffer.from(JSON.stringify(value));packet.releaseInventorySha256=sha(tagged);
+    await expect(verifyDgtReleasePolicyPacket(root,packet,tagged)).rejects.toThrow('one exact DGT');
+  });
   it("binds the official bytes, source identity and exact newly released agent without claiming a human approval",async()=>{
     const {root,packet,inventory}=await fixture();
     const result=await verifyDgtReleasePolicyPacket(root,packet,inventory);

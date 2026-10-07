@@ -16,6 +16,7 @@ import maplibregl from "maplibre-gl";
 import { RockdevWorkspace } from "../src/RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "../src/RockdevOfflineContext.js";
 import { LanguageProvider } from "../src/language.js";
+import {initializePreferences} from "../src/workspace-preferences.js";
 import {mountFrozenMapLayers,inspectFrozenLayer} from '../src/offline-map-layers.js';
 import {rasterMapLayers,emptyScanCoverage} from '../../../scripts/tests/map-layer-fixture.js';
 import type {PMTiles} from 'pmtiles';
@@ -53,6 +54,7 @@ maplibregl.Map.prototype.addControl = function (...args) {
 const session = { authenticated: true as const,
   user: { id: "10000000-0000-4000-8000-000000000099", displayName: "Local browser regression actor" } };
 const phoneFixture=new URLSearchParams(location.search).has('phone');
+initializePreferences({language:phoneFixture?'pt':'en'});
 function PhonePanels(){
   const [access,setAccess]=useState<RockdevPlaceV5>(),[offline,setOffline]=useState(false);
   Object.assign(fixture,{openPhoneAccess:(place:RockdevPlaceV5)=>{setOffline(false);setAccess(place);},
@@ -68,7 +70,7 @@ function PhonePanels(){
 createRoot(document.getElementById("root")!).render(<LanguageProvider><ConfigProvider>
   <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
-    {...(phoneFixture?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
+    {...(phoneFixture||new URLSearchParams(location.search).has('navigation')?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
     <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
       {phoneFixture?<PhonePanels/>:null}</RockdevOfflineProvider>
   </AppShell>

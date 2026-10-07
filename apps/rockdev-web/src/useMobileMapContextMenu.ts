@@ -12,7 +12,7 @@ export function useMobileMapContextMenu(open:(x:number,y:number)=>void,accept:(t
   useEffect(()=>cancel,[]);
   const onPointerDown=(event:PointerEvent<HTMLDivElement>)=>{
     cancel();
-    if(event.pointerType!=='touch'||!event.isPrimary||!(event.target instanceof Element)||!allowed.current(event.target))return;
+    if(event.pointerType!=='touch'||!event.isPrimary||(event.target as Node).nodeType!==1||!allowed.current(event.target as Element))return;
     const id=event.pointerId,x=event.clientX,y=event.clientY;
     const timer=setTimeout(()=>{
       pending.current=undefined;openedAt.current=Date.now();action.current(x,y);

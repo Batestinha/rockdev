@@ -58,7 +58,7 @@ export class RockdevAccessRouteService {
   async createParking(actorUserId:string,input:RockdevParkingCreateRequest){
     const request=RockdevParkingCreateRequestSchema.parse(input);
     return this.transaction(actorUserId,request.mutationId,"PARKING",undefined,request,async(client,id)=>{
-      await this.requireContainerPlaces(client,request.placeIds,["AREA","SECTOR"]);
+      await this.requireContainerPlaces(client,request.placeIds,["SECTOR"]);
       await client.query(`INSERT INTO rockdev.access_parkings
         (id,name,location,capacity,notes,provenance,created_by)
         VALUES($1,$2,ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),4326),$4,$5,$6::jsonb,$7)`,
@@ -78,7 +78,7 @@ export class RockdevAccessRouteService {
       if(!current)throw new RockdevAccessRouteError("resource_not_found","Parking was not found");
       if(current.tombstoned_at)throw new RockdevAccessRouteError("resource_unavailable","Parking is retired");
       if(Number(current.aggregate_revision)!==request.expectedRevision)throw new RockdevAccessRouteError("revision_conflict","Parking changed; reload before saving");
-      await this.requireContainerPlaces(client,request.placeIds,["AREA","SECTOR"]);
+      await this.requireContainerPlaces(client,request.placeIds,["SECTOR"]);
       const oldLinks=(await client.query<{place_id:string}>(`SELECT place_id FROM rockdev.access_parking_place_links WHERE parking_id=$1 ORDER BY place_id`,[id])).rows.map(row=>row.place_id);
       const geometryChanged=canonicalJson(current.location)!==canonicalJson(request.location);
       const linksChanged=canonicalJson(oldLinks)!==canonicalJson([...request.placeIds].sort());
@@ -142,8 +142,8 @@ export class RockdevAccessRouteService {
         (id,name,parking_id,destination_access_point_id,destination_boulder_id,estimated_minutes,notes,provenance,
          geometry,distance_metres,created_by)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,ST_SetSRID(ST_GeomFromGeoJSON($9::jsonb),4326),$10,$11)`,
-        [id,request.name,request.parkingId,request.destination.kind==="SECTOR_ACCESS_POINT"?request.destination.accessPointId:null,
-          request.destination.kind==="BOULDER"?request.destination.boulderId:null,request.estimatedMinutes??null,request.notes??null,
+        [id,request.name,request.parkingId,request.destination.accessPointId,
+          null,request.estimatedMinutes??null,request.notes??null,
           JSON.stringify(request.provenance),JSON.stringify(normalized.geometry),normalized.distanceMetres,actorUserId]);
       await this.replaceLegs(client,id,request.legs);
       await this.replaceRouteCharacteristics(client,id,1,actorUserId,request.observedAt,request.characteristics,false);
@@ -186,8 +186,8 @@ export class RockdevAccessRouteService {
         destination_boulder_id=$5,estimated_minutes=$6,notes=$7,provenance=$8::jsonb,
         geometry=ST_SetSRID(ST_GeomFromGeoJSON($9::jsonb),4326),distance_metres=$10,availability='AVAILABLE',
         aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+$11 WHERE id=$1`,[id,request.name,
-        request.parkingId,request.destination.kind==="SECTOR_ACCESS_POINT"?request.destination.accessPointId:null,
-        request.destination.kind==="BOULDER"?request.destination.boulderId:null,request.estimatedMinutes??null,
+        request.parkingId,request.destination.accessPointId,
+        null,request.estimatedMinutes??null,
         request.notes??null,JSON.stringify(request.provenance),JSON.stringify(normalized.geometry),normalized.distanceMetres,geometryChanged?1:0]);
       await client.query(`DELETE FROM rockdev.approach_route_legs WHERE route_id=$1`,[id]);
       await this.replaceLegs(client,id,request.legs);

@@ -6,6 +6,7 @@ import { DrawpileExternalAuthService, DrawpileTokenSigner } from "./drawpile-aut
 import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-authorization-provider.js";
 import {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
+import {HttpPlatformProviderAccounts} from './platform-provider-accounts.js';
 import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
 import { HttpManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
 import { RockdevManagedCatalogService, startManagedCatalogWorker } from "./rockdev/managed-catalog-service.js";
@@ -95,6 +96,8 @@ const server = createServer({
   pool,
   access,
   actorLabels,
+  providerAccounts:new HttpPlatformProviderAccounts(config.platformAuthorization.origin,
+    ()=>platformServiceToken.token(),config.platformAuthorization.timeoutMs),
   catalogProposals,
   managedCatalog,
   catalogEvidenceToken: config.catalogEvidence.token,
@@ -120,7 +123,7 @@ const server = createServer({
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const stopManagedCatalogWorker=startManagedCatalogWorker(
   new RockdevManagedCatalogService(pool,managedCatalog),
-  error=>server.log.error({err:error},'Managed Catalog publication failed; pending work retained'),
+  error=>server.log.error({err:error},'Managed RockDB publication failed; pending work retained'),
 );
 const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevisionProducer
   ? startDrawingRevisionWorker(

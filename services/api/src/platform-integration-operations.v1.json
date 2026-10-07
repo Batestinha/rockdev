@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "8b32ad4e43024ce3b5061e0feceb8a61c8eee86413e5872b639e410c3c2150aa",
+  "catalogueSha256": "f69276cb0a5cc2a33ebc2aad6e71159ae8d2286a339ddb5c348c9e92e7ac6001",
   "operations": [
     {
       "id": "rockdev.get.v9.offline.batches.by-batchId",
@@ -1072,6 +1072,30 @@
       "id": "rockdev.post.v1.geology.unit-outline",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/geology/unit-outline",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.maps.google-3d.configuration",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/configuration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.observations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/observations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.starts",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/starts",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.tests",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/tests",
       "parameterPatterns": {}
     },
     {

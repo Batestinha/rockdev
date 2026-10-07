@@ -9,6 +9,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
   "../../scripts/release-build-contract.mjs";
+import { validateWebImageLabels } from "../../scripts/production-drawpile-policy.mjs";
+import {validateSharedApproachesImageLabels} from '../../scripts/production-access-policy.mjs';
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 export function protectedFileMaximumBytes(name) {
@@ -72,6 +74,9 @@ const productionMigrationTargets = new Set([
   "249_retained_boulder_approach_reassignment.sql",
   "250_approach_network_registration_evidence.sql",
   "251_converted_approach_catalog_binding_alias.sql",
+  "252_product_place_quarantine.sql","253_google_3d_runtime_accounts.sql","254_dgt_provider_account_provenance.sql",
+  "255_scanning_manual_batch_order.sql","256_scanning_wait_for_lidar_registration.sql",
+  "257_scanning_input_download_admission.sql","258_scanning_registration_preflight.sql","259_container_name_components.sql","260_scanning_manual_amendments.sql","261_discovery_context_admission.sql","262_discovery_context_assessment_keys.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -254,7 +259,10 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "243_topo_draft_descriptions.sql","244_catalog_v5_shared_approach_boundary.sql","245_catalog_seal_trigger_row_types.sql",
     "246_catalog_publication_identity_receipts.sql","247_drawpile_committed_work_and_readiness_events.sql",
     "248_convert_historical_sector_approaches.sql","249_retained_boulder_approach_reassignment.sql",
-    "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql"].includes(migrationTarget),
+    "250_approach_network_registration_evidence.sql","251_converted_approach_catalog_binding_alias.sql",
+    "252_product_place_quarantine.sql","253_google_3d_runtime_accounts.sql","254_dgt_provider_account_provenance.sql",
+    "255_scanning_manual_batch_order.sql","256_scanning_wait_for_lidar_registration.sql",
+    "257_scanning_input_download_admission.sql","258_scanning_registration_preflight.sql","259_container_name_components.sql","260_scanning_manual_amendments.sql","261_discovery_context_admission.sql","262_discovery_context_assessment_keys.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
@@ -392,6 +400,8 @@ export function validateRenderedCompose(
   const outboxNetworks = serviceNetworks(model.services["drawpile-outbox-worker"]);
   invariant(!outboxNetworks.includes("drawpile-browser") &&
     !outboxNetworks.includes("drawpile-native-control"), "drawpile_outbox_server_reachability");
+  invariant(outboxNetworks.includes('egress')&&model.networks?.egress?.internal!==true,
+    'drawpile_outbox_media_https_egress_missing');
   invariant(JSON.stringify(serviceNetworks(model.services["recording-provider"]).sort()) ===
     JSON.stringify(["drawpile-recording-control", "drawpile-recording-database"]),
   "recording_provider_networks_invalid");
@@ -1005,6 +1015,11 @@ function validateLocalImages(environment) {
     invariant(Array.isArray(digests) && digests.some((digest) =>
       canonicalLocalImageReference(digest) === canonicalLocalImageReference(reference)),
     `image_not_local_by_digest:${key}`);
+    if (key === "ROCKDEV_WEB_IMAGE") {
+      const labels=JSON.parse(command("docker", ["image", "inspect", reference,
+        "--format", "{{json .Config.Labels}}"]));
+      validateWebImageLabels(labels);validateSharedApproachesImageLabels(labels);
+    }
   }
 }
 

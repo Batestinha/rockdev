@@ -1,6 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import {readFileSync} from 'node:fs';
 
 export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
 export const ROCKDEV_SERVICE_WORKER_IMPORTS = [] as const;
@@ -18,6 +19,11 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      // Keep the app-hosted login handoff in incremental compiled-only images.
+      {name:'retain-drawpile-login-handoff',apply:'build',generateBundle(){
+        for(const name of ['index.html','handoff.js','style.css'])this.emitFile({type:'asset',
+          fileName:`drawpile-auth/${name}`,source:readFileSync(new URL(`../../vendor/drawpile/release/drawpile-auth/${name}`,import.meta.url))});
+      }},
       VitePWA({
         strategies: "injectManifest",
         srcDir: "src",
@@ -50,6 +56,7 @@ export default defineConfig(({ mode }) => {
         },
         injectManifest: {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
+          globIgnores: ['drawpile-auth/**'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
         },
       }),

@@ -1,6 +1,5 @@
 import {createContext,useCallback,useContext,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {DrawpileWorkflowEditor,type DrawpileWorkflowHandle} from './DrawpileWorkflowEditor.js';
-import {drawpileModalEnabled} from './combined-features.js';
 type Workflow={retain(owner:symbol):()=>void;wake():void;open(owner:symbol,problemId:string,photoId:string,onChanged:()=>void):Promise<void>};
 const Context=createContext<Workflow|undefined>(undefined);
 
@@ -21,13 +20,13 @@ export function DrawpileWorkflowProvider({children}:{children:ReactNode}){
   },[]);
   const value=useMemo(()=>({retain,wake,open}),[retain,wake,open]);
   return <Context.Provider value={value}>{children}
-    {drawpileModalEnabled&&count>0?<DrawpileWorkflowEditor ref={editor} readinessVersion={revision} onChanged={()=>undefined}/>:null}
+    {count>0?<DrawpileWorkflowEditor ref={editor} readinessVersion={revision} onChanged={()=>undefined}/>:null}
   </Context.Provider>;
 }
 export function useDrawpileWorkflow(active:boolean,readinessVersion:number,onChanged:()=>void){
   const context=useContext(Context),owner=useRef(Symbol('photo workflow'));
-  useEffect(()=>{if(drawpileModalEnabled&&active)return context?.retain(owner.current);},[context,active]);
-  useEffect(()=>{if(drawpileModalEnabled&&active)context?.wake();},[context,active,readinessVersion]);
+  useEffect(()=>{if(active)return context?.retain(owner.current);},[context,active]);
+  useEffect(()=>{if(active)context?.wake();},[context,active,readinessVersion]);
   return {open:(problemId:string,photoId:string)=>{
     if(!context)throw Error('The topo workflow is unavailable.');return context.open(owner.current,problemId,photoId,onChanged);
   }};

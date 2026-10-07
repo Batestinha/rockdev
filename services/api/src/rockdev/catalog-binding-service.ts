@@ -32,7 +32,7 @@ export class RockdevCatalogBindingService {
   async reconcile(actorInput:string,snapshotInput:string,requestInput:RockdevCatalogBindingsRequest,credential:RockdbRequestCredential) {
     const actor=UuidSchema.parse(actorInput),snapshotId=UuidSchema.parse(snapshotInput),request=RockdevCatalogBindingsRequestSchema.parse(requestInput);
     const allowed=await this.access.check({userId:actor,applicationKey:'rockdev',permissionKey:'rockdev.curate'});
-    if(!allowed.allowed)throw new RockdevPromotionError('permission_denied','Catalog identity refresh requires current curator access');
+    if(!allowed.allowed)throw new RockdevPromotionError('permission_denied','RockDB identity refresh requires current curator access');
     const client=await this.pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');await client.query('SET LOCAL statement_timeout=8000');
@@ -46,12 +46,12 @@ export class RockdevCatalogBindingService {
         throw new RockdevPromotionError('snapshot_review_mismatch','Refresh must identify the original sealed snapshot');
       const snapshot=RockdevRetainedPlacePromotionSnapshotSchema.parse({...row.canonical_payload,snapshotSha256:row.snapshot_sha256});
       if(snapshot.schemaVersion!==4&&snapshot.schemaVersion!==5)
-        throw new RockdevPromotionError('snapshot_not_ready','This historical snapshot remains retained; use a current Catalog publication');
+        throw new RockdevPromotionError('snapshot_not_ready','This historical snapshot remains retained; use a current RockDB publication');
       const requestSha256=digest({snapshotId,request});
       const existing=(await client.query(`SELECT snapshot_id,mutation_id,request_sha256,response FROM rockdev.catalog_publication_imports
         WHERE snapshot_id=$1 OR mutation_id=$2 LIMIT 2`,[snapshotId,request.mutationId])).rows;
       if(existing.some(r=>r.snapshot_id!==snapshotId||r.mutation_id===request.mutationId&&r.request_sha256!==requestSha256))
-        throw new RockdevPromotionError('idempotency_conflict','Catalog refresh mutation already identifies another snapshot');
+        throw new RockdevPromotionError('idempotency_conflict','RockDB refresh mutation already identifies another snapshot');
       const replay=existing.find(r=>r.snapshot_id===snapshotId);
       if(replay){await client.query('COMMIT');return RockdevCatalogBindingsResponseSchema.parse({...replay.response,replayed:true});}
       let receipt;
@@ -66,12 +66,12 @@ export class RockdevCatalogBindingService {
         receipt.sourceVersion!==envelope.sourceVersion||receipt.result.proposalId!==row.proposal_id||digest(receipt.result)!==receipt.resultSha256||
         receipt.result.entities.length!==envelope.changes.length||
         receipt.result.entities.some(e=>!envelope.changes.some(c=>c.localRef===e.localRef)))
-        throw new RockdevPromotionError('snapshot_integrity_failed','Catalog receipt does not match all original sealed changes');
+        throw new RockdevPromotionError('snapshot_integrity_failed','RockDB receipt does not match all original sealed changes');
       const bindings:Binding[]=[],sources=new Map<string,string>();
       for(const change of envelope.changes){
         let target=resource(change);const entity=receipt.result.entities.find(e=>e.localRef===change.localRef)!;
         if(change.targetCatalogEntityId&&entity.entityId!==change.targetCatalogEntityId)
-          throw new RockdevPromotionError('snapshot_integrity_failed','Accepted Catalog identity differs from its sealed target');
+          throw new RockdevPromotionError('snapshot_integrity_failed','Accepted RockDB identity differs from its sealed target');
         if(!target)continue;
         if(target.resourceKind==='APPROACH'){
           const legacy=(await client.query(`SELECT b.catalog_entity_id,
@@ -80,7 +80,7 @@ export class RockdevCatalogBindingService {
             FROM rockdev.catalog_entity_bindings_v3 b WHERE b.resource_kind='APPROACH_ROUTE' AND b.resource_id=$1 FOR SHARE OF b`,[target.resourceId])).rows[0];
           if(legacy){
             if(!legacy.retained||legacy.catalog_entity_id!==entity.entityId)
-              throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical Catalog identity');
+              throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical RockDB identity');
             // The original globally unique binding remains authoritative. Its
             // namespace is retained for older readers and receipts.
             target={...target,resourceKind:'APPROACH_ROUTE'};
@@ -89,7 +89,7 @@ export class RockdevCatalogBindingService {
         bindings.push({...target,catalogEntityId:entity.entityId,catalogVersion:entity.version});sources.set(`${target.resourceKind}:${target.resourceId}`,change.localRef);
       }
       if(new Set(bindings.map(b=>b.catalogEntityId)).size!==bindings.length)
-        throw new RockdevPromotionError('snapshot_integrity_failed','A Catalog entity cannot bind different Rockdev resources');
+        throw new RockdevPromotionError('snapshot_integrity_failed','A RockDB entity cannot bind different Rockdev resources');
       bindings.sort((a,b)=>`${a.resourceKind}:${a.resourceId}`.localeCompare(`${b.resourceKind}:${b.resourceId}`));
       const importedAt=new Date().toISOString(),receiptSha256=digest(receipt);
       const response=RockdevCatalogBindingsResponseSchema.parse({snapshotId,snapshotSha256:row.snapshot_sha256,catalogProposalId:row.proposal_id,
@@ -105,10 +105,10 @@ export class RockdevCatalogBindingService {
           const legacy=(await client.query(`SELECT catalog_entity_id FROM rockdev.catalog_entity_bindings_v3
             WHERE resource_kind='APPROACH_ROUTE' AND resource_id=$1 FOR SHARE`,[b.resourceId])).rows[0];
           if(legacy&&legacy.catalog_entity_id!==b.catalogEntityId)
-            throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical Catalog identity');
+            throw new RockdevPromotionError('idempotency_conflict','A converted approach must retain its accepted historical RockDB identity');
         }
         if(current&&current.catalog_entity_id!==b.catalogEntityId)
-          throw new RockdevPromotionError('idempotency_conflict','A resource already has a different accepted Catalog identity; resolve it in Catalog review');
+          throw new RockdevPromotionError('idempotency_conflict','A resource already has a different accepted RockDB identity; resolve it in RockDB review');
         await client.query(`INSERT INTO rockdev.catalog_entity_binding_history(resource_kind,resource_id,catalog_entity_id,catalog_version,
           proposal_id,proposal_payload_sha256,recorded_at,snapshot_id,local_ref)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[b.resourceKind,b.resourceId,b.catalogEntityId,b.catalogVersion,row.proposal_id,

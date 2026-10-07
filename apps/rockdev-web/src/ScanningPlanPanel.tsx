@@ -1,31 +1,37 @@
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {z} from 'zod';
-import {Alert,Button,Checkbox,Input,InputNumber,Progress,Select,Space,Switch,Tag,Typography} from 'antd';
+import {Alert,Button,Checkbox,Input,InputNumber,Popconfirm,Progress,Select,Space,Switch,Tag,Typography} from 'antd';
 import {ScanningPlanSchema,RockdevGeoJsonAreaSchema,canonicalJson,type ScanningPlan,type ScanningPlanStatus,type ScanningStage,type RockdevGeoJsonArea,
   type ScanningCellPreviewSchema,type PriorityRule} from '@topomare/rockdev-contracts';
 import {loadScanningPlan,loadScanningSeed,loadScanningCells,scanningRequest} from './scanning-plan-api.js';
 import {ScanningConditionEditor,newScanningCondition} from './ScanningConditionEditor.js';
+import {scanningQueueRows,moveManualQueueRow} from './scanning-plan-order.js';
 
 type Cells=z.infer<typeof ScanningCellPreviewSchema>['cells'];
 type Bounds={west:number;south:number;east:number;north:number};
-export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,viewport,onDrawArea,onPickPoint,onPickOrigin,onPreviewMap,onOrigin,onLocate,onApplied,onStatus}:
+export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,viewport,onDrawArea,onPickPoint,onPickOrigin,onPreviewMap,onOrigin,onLocate,onApplied,onStatus,refreshVersion=0,selectedCellCount=0,onEditManualBatch,onManualRemoved,editingManualId}:
   {online:boolean;canAdmin:boolean;drawnArea:RockdevGeoJsonArea|undefined;referencePoint:[number,number]|undefined;viewport:Bounds|undefined;
     onDrawArea:()=>void;onPickPoint:()=>void;onPickOrigin:()=>void;onPreviewMap:(cells:Cells)=>void;onOrigin:(point:[number,number])=>void;
-    onLocate:(point:[number,number])=>void;onApplied:()=>void;onStatus:(status:ScanningPlanStatus)=>void}){
+    onLocate:(point:[number,number])=>void;onApplied:()=>void;onStatus:(status:ScanningPlanStatus)=>void;refreshVersion?:number;selectedCellCount?:number;
+    onEditManualBatch?:(batch:ScanningPlanStatus['manualBatches'][number],status:ScanningPlanStatus)=>Promise<void>;
+    onManualRemoved?:(id:string)=>void;editingManualId?:string}){
   const {t,dateLocale,tm}=useLanguage();
   const [status,setStatus]=useState<ScanningPlanStatus>(),[draft,setDraft]=useState<ScanningPlan>(),[preview,setPreview]=useState<number>();
   const [previewKey,setPreviewKey]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [shownCells,setShownCells]=useState<Cells>([]);
   const [regions,setRegions]=useState<{id:string;name:string}[]>([]),[version,setVersion]=useState(0);
-  const dirty=useRef(false),file=useRef<HTMLInputElement>(null),loadedSeed=useRef(false);
+  const [expanded,setExpanded]=useState<Set<string>>(()=>new Set());
+  const [settingsOpen,setSettingsOpen]=useState(false),[historyOpen,setHistoryOpen]=useState(false),[diagnosticsOpen,setDiagnosticsOpen]=useState(false);
+  const toggle=(id:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next;});
+  const dirty=useRef(false),file=useRef<HTMLInputElement>(null),loadedSeed=useRef(false),openedLink=useRef<string|undefined>(undefined);
   useEffect(()=>{
     if(!online)return;const ac=new AbortController();let running=false;
     const refresh=async()=>{
       if(running||document.visibilityState==='hidden')return;running=true;
       try{
         const value=await loadScanningPlan(preview,ac.signal);if(ac.signal.aborted)return;setStatus(value);onStatus(value);
-        if(!dirty.current&&value.preview)setDraft(value.preview.plan);
+        if(!dirty.current&&value.preview){const plan=value.preview.plan;setDraft(current=>current&&canonicalJson(current)===canonicalJson(plan)?current:plan);}
         if(!value.preview&&!loadedSeed.current&&canAdmin){
           loadedSeed.current=true;
           try{const seed=await loadScanningSeed();if(!ac.signal.aborted)setDraft(seed);}catch(e){loadedSeed.current=false;throw e;}
@@ -37,13 +43,18 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     };
     void refresh();const timer=setInterval(()=>void refresh(),15000),returned=()=>void refresh();
     document.addEventListener('visibilitychange',returned);return()=>{ac.abort();clearInterval(timer);document.removeEventListener('visibilitychange',returned);};
-  },[online,canAdmin,preview,version,onStatus]);
+  },[online,canAdmin,preview,version,onStatus,refreshVersion]);
   useEffect(()=>{if(draft)onOrigin(draft.origin);},[draft,onOrigin]);
   useEffect(()=>{
     const id=new URLSearchParams(window.location.search).get('scanningStage');
-    if(id&&draft?.stages.some(s=>s.id===id))document.getElementById(`scanning-stage-${id}`)?.scrollIntoView({block:'center'});
     const batch=new URLSearchParams(window.location.search).get('manualRequest');
-    if(batch)document.getElementById(`scanning-manual-${batch}`)?.scrollIntoView({block:'center'});
+    const key=id??batch;if(!key||openedLink.current===key||!draft)return;
+    const keys=new Set<string>();let stage=draft.stages.find(s=>s.id===id);
+    while(stage&&!keys.has(stage.id)){keys.add(stage.id);stage=draft.stages.find(s=>s.id===stage?.parentId);}
+    if(batch&&status?.manualBatches.some(b=>b.id===batch)){setHistoryOpen(true);keys.add(batch);}
+    if(!keys.size)return;openedLink.current=key;setExpanded(current=>new Set([...current,...keys]));
+    const timer=setTimeout(()=>document.getElementById(`${id?'scanning-stage':'scanning-manual'}-${key}`)?.scrollIntoView({block:'center'}),0);
+    return()=>clearTimeout(timer);
   },[Boolean(draft),status?.manualBatches.length]);
   const change=(next:ScanningPlan)=>{
     if(next.manual.afterStageId&&!next.stages.some(s=>s.id===next.manual.afterStageId&&s.parentId===null)){
@@ -55,18 +66,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
   };
   const update=(stage:ScanningStage)=>draft&&change({...draft,stages:draft.stages.map(s=>s.id===stage.id?stage:s)});
   const action=async(work:()=>Promise<void>)=>{setBusy(true);setError(undefined);try{await work();}catch(e){setError(e instanceof Error&&e.name==='ZodError'?'Complete the stage conditions and choose valid boundaries before previewing.':e instanceof Error?e.message:'Could not update the scanning plan');}finally{setBusy(false);}};
-  const rootOrder: (string|null)[]=draft?draft.stages.filter(s=>s.parentId===null).map(s=>s.id):[];
-  rootOrder.splice(draft?.manual.afterStageId?rootOrder.indexOf(draft.manual.afterStageId)+1:0,0,null);
-  const moveRoot=(id:string|null,delta:number)=>{
-    if(!draft)return;const order=[...rootOrder],index=order.indexOf(id),target=index+delta;
-    if(index<0||target<0||target>=order.length)return;
-    [order[index],order[target]]=[order[target]!,order[index]!];
-    const roots=order.filter((id):id is string=>id!==null).map(id=>draft.stages.find(s=>s.id===id)!);
-    let at=0;change({...draft,manual:{...draft.manual,afterStageId:order[order.indexOf(null)-1]??null},
-      stages:draft.stages.map(s=>s.parentId===null?roots[at++]!:s)});
-  };
   const move=(stage:ScanningStage,delta:number)=>{
-    if(stage.parentId===null)return moveRoot(stage.id,delta);
     if(!draft)return;const siblings=draft.stages.filter(s=>s.parentId===stage.parentId),other=siblings[siblings.findIndex(s=>s.id===stage.id)+delta];if(!other)return;
     const stages=[...draft.stages],a=stages.findIndex(s=>s.id===stage.id),b=stages.findIndex(s=>s.id===other.id);[stages[a],stages[b]]=[stages[b]!,stages[a]!];change({...draft,stages});
   };
@@ -105,24 +105,58 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
     setNotice('Area imported. Choose it in an imported-area condition.');
   });
   const editorProps={boundaries:status?.diagnostics??[],regions,drawnArea,point:referencePoint,onDraw:onDrawArea,onPoint:onPickPoint};
-  const manualRow=()=>draft?<article className="priority-rule" key="manual" aria-label={t("Explicit manual selections")}>
-    <strong>{t("Explicit manual selections")}</strong>
-    {canAdmin?<Space wrap>
-      <Button aria-label={t("Move explicit manual selections up")} disabled={rootOrder.indexOf(null)===0} onClick={()=>moveRoot(null,-1)}>↑</Button>
-      <Button aria-label={t("Move explicit manual selections down")} disabled={rootOrder.indexOf(null)===rootOrder.length-1} onClick={()=>moveRoot(null,1)}>↓</Button>
-      <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>{t("Pause after each batch by default")}</Checkbox>
-    </Space>:null}
-  </article>:null;
-  const render=(parent:string|null,depth=0):ReactNode=>(parent===null?rootOrder.map(id=>id===null?null:draft?.stages.find(s=>s.id===id)):draft?.stages.filter(s=>s.parentId===parent))?.map(stage=>{
-    if(!stage)return manualRow();
+  const queueRows=draft?scanningQueueRows(draft,status?.manualBatches??[]):[];
+  const moveBatch=(id:string,delta:number)=>action(async()=>{
+    if(!status||dirty.current)return;
+    await scanningRequest('/v1/rockdev/scanning-plan/manual',{action:'REORDER',requestId:crypto.randomUUID(),expectedRevision:status.revision,
+      expectedGeneration:status.manualOrderGeneration??0,order:moveManualQueueRow(queueRows,id,delta)});
+    const next=await loadScanningPlan(preview);setStatus(next);onStatus(next);onApplied();
+    setNotice('Manual order saved. The current job can finish; subsequent work follows this order.');
+  });
+  const renderBatch=(batch:ScanningPlanStatus['manualBatches'][number],history=false):ReactNode=>{
+    const index=queueRows.findIndex(row=>row.kind==='manual'&&row.id===batch.id),label=t('Manual selection · {value1}',{value1:new Date(batch.createdAt).toLocaleTimeString(dateLocale)});
+    return <article className="scanning-queue-row scanning-manual-row" id={`scanning-manual-${batch.id}`} key={batch.id} aria-label={label}>
+      <div className="scanning-row-heading"><Button type="text" className="scanning-row-title" aria-expanded={expanded.has(batch.id)} onClick={()=>toggle(batch.id)}>{expanded.has(batch.id)?'▾':'▸'} {label}</Button>
+        {!history&&canAdmin?<Space size={2}><Button size="small" aria-label={t('Move {value1} up',{value1:label})} disabled={!online||busy||dirty.current||index===0} onClick={()=>void moveBatch(batch.id,-1)}>↑</Button>
+          <Button size="small" aria-label={t('Move {value1} down',{value1:label})} disabled={!online||busy||dirty.current||index===queueRows.length-1} onClick={()=>void moveBatch(batch.id,1)}>↓</Button></Space>:null}</div>
+      <small>{t('{value1} cells · {value2} scanned · {value3} unavailable',{value1:batch.total,value2:batch.scanned,value3:batch.unavailable})}
+        {batch.withdrawnAt?` · ${t(batch.replacementRequestId?'Replaced by edited selection':'Removed')}`:batch.blocked?` · ${t('Needs attention')}`:batch.completedAt?` · ${t(batch.scanned===0&&batch.unavailable===batch.total?'No usable source data':'Finished')}`:` · ${t('Open')}`}</small>
+      {expanded.has(batch.id)?<div className="scanning-row-details">
+        {canAdmin&&!batch.withdrawnAt?<Space wrap>
+          {onEditManualBatch?<Button size="small" disabled={!online||busy||dirty.current} onClick={()=>void action(async()=>{if(status)await onEditManualBatch(batch,status);})}>{t('Edit cells')}</Button>:null}
+          <Popconfirm title={t('Remove this manual selection?')} description={t('Completed scans are kept. Automatic coverage and work already running are not cancelled.')}
+            okText={t('Remove selection')} cancelText={t('Cancel')} onConfirm={()=>action(async()=>{
+              if(!status)return;
+              await scanningRequest('/v1/rockdev/scanning-plan/manual',{action:'REMOVE',requestId:crypto.randomUUID(),manualRequestId:batch.id,
+                expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration??0});
+              const next=await loadScanningPlan(preview);setStatus(next);onStatus(next);onApplied();onManualRemoved?.(batch.id);
+              setNotice('Manual priority removed. Completed work and selection history are preserved.');
+            })}>
+            <Button size="small" danger disabled={!online||busy||dirty.current}>{t('Remove selection')}</Button>
+          </Popconfirm>
+        </Space>:null}
+        <p>{batch.withdrawnAt?t('This request is retained as history and no longer adds manual priority.'):t(batch.pauseAfterCompletion?'Pauses on completion':'Continues on completion')}</p>
+        {batch.unavailable?<Alert type="warning" message={t('{value1} cells have no usable LiDAR source data. They were not scanned.',{value1:batch.unavailable})}/>:null}
+        {batch.cells?.map(cell=><div key={`${cell.x}:${cell.y}`}>{t('Cell {value1}, {value2}',{value1:cell.x,value2:cell.y})} · {t(cell.reason==='MANUAL_SELECTION_WITHDRAWN'?'Priority withdrawn':cell.state==='UNAVAILABLE'?'No usable source data':cell.state==='SCANNED'?'Scanned':cell.state==='SKIPPED'?'Skipped':cell.state==='BLOCKED'?'Needs attention':'Queued')}</div>)}</div>:null}
+    </article>;
+  };
+  const renderStage=(stage:ScanningStage,depth=0):ReactNode=>{
     const progress=status?.stages.find(s=>s.id===stage.id);
     const updateRules=(rules:PriorityRule[])=>update({...stage,rules});
-    return <article className="priority-rule" id={`scanning-stage-${stage.id}`} key={stage.id} style={{marginLeft:depth*12}}>
+    const siblings=draft?.stages.filter(s=>s.parentId===stage.parentId)??[],index=siblings.findIndex(s=>s.id===stage.id);
+    return <article className="scanning-queue-row" id={`scanning-stage-${stage.id}`} key={stage.id}>
+      <div className="scanning-row-heading"><Button type="text" className="scanning-row-title" aria-label={t('Details for {value1}',{value1:stage.name})} aria-expanded={expanded.has(stage.id)} onClick={()=>toggle(stage.id)}>{expanded.has(stage.id)?'▾':'▸'} {stage.name}</Button>
+        {canAdmin?<Space size={2}><Button size="small" aria-label={t('Move {value1} up',{value1:stage.name})} disabled={index===0} onClick={()=>move(stage,-1)}>↑</Button>
+          <Button size="small" aria-label={t('Move {value1} down',{value1:stage.name})} disabled={index===siblings.length-1} onClick={()=>move(stage,1)}>↓</Button></Space>:null}</div>
+      <small>{!stage.enabled?t('Disabled'):progress?`${t(progress.state.toLowerCase())} · ${progress.resolved} / ${progress.total}`:t(stage.kind==='GROUP'?'Group':'Stage')}
+        {progress?.blocked?` · ${progress.blocked} ${t('blocked')}`:''}{progress?.unavailable?` · ${progress.unavailable} ${t('unavailable')}`:''}</small>
+      {expanded.has(stage.id)?<div className="scanning-row-details">
+      {canAdmin?<>
       <Space wrap><Input aria-label={t("Stage name")} value={stage.name} maxLength={120} onChange={e=>update({...stage,name:e.target.value})} disabled={!canAdmin}/>
         <Tag>{stage.kind==='GROUP' ? t("Group") : progress ? t(progress.state.toLowerCase()) : t('Stage')}</Tag>
         {canAdmin?<><Switch aria-label={t("Enable {value1}", {value1: stage.name})} checked={stage.enabled} onChange={enabled=>update({...stage,enabled})}/>
-          <Button aria-label={t("Move {value1} up", {value1: stage.name})} onClick={()=>move(stage,-1)}>↑</Button><Button aria-label={t("Move {value1} down", {value1: stage.name})} onClick={()=>move(stage,1)}>↓</Button>
           <Button danger onClick={()=>draft&&change({...draft,stages:draft.stages.filter(s=>s.id!==stage.id).map(s=>s.parentId===stage.id?{...s,parentId:stage.parentId}:s)})}>{t("Remove")}</Button></>:null}</Space>
+      </>:null}
       {progress?<><Progress percent={progress.total?Math.round(progress.resolved/progress.total*100):progress.state==='COMPLETED'?100:0} size="small"/>
         <p>{t("{value1} / {value2} resolved · {value3} skipped · {value4} unavailable · {value5} blocked", {value1: progress.resolved, value2: progress.total, value3: progress.skipped, value4: progress.unavailable, value5: progress.blocked})}</p>
         {progress.unresolved?<Alert type="warning" message={t("{value1} cells have unresolved stage inputs. Correct the inputs and apply a new preview to complete this stage.", {value1: progress.unresolved})}/>:null}
@@ -157,9 +191,10 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
             </div>)}
             <Button disabled={stage.rules.length>=24} onClick={()=>updateRules([...stage.rules,{id:crypto.randomUUID(),name:t('New rule'),enabled:true,adjustment:10,match:'ALL',conditions:[{kind:'DATA_READY',value:true}]}])}>{t("Add priority adjustment")}</Button>
           </details></>:null}</>:null}
-      {render(stage.id,depth+1)}
+      {draft?.stages.filter(s=>s.parentId===stage.id).map(child=>renderStage(child,depth+1))}
+      </div>:null}
     </article>;
-  });
+  };
   return <section className="discovery-progress-card priority-rules" aria-label={t("Scanning plan")}>
     <Typography.Title level={4}>{t("Scanning plan")}</Typography.Title>
     {error?<Alert type="error" message={tm(error)}/>:null}{notice?<Alert type="info" message={tm(notice)}/>:null}
@@ -167,22 +202,33 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
       action={canAdmin?<Button disabled={!online||busy} onClick={()=>void action(async()=>{
         await scanningRequest('/v1/rockdev/scanning-plan/resume',{requestId:crypto.randomUUID(),expectedGeneration:status.pauseGeneration});setVersion(v=>v+1);onApplied();
       })}>{t("Resume progression")}</Button>:null}/>:null}
-    <p>{t("Scanning follows the order below. Manual selections start first by default and can move between stages and groups. Each stage finishes its downloads, scans and map publication before the next stage starts. Failed work keeps its stage open.")}</p>
+    <small>{t('Runs from top to bottom. Expand a row to edit its rules.')}</small>
+    {selectedCellCount>0?<Alert type="info" message={t(editingManualId?'{value1} cells selected. Save changes above to update the existing batch.':'{value1} cells selected. Confirm with Prioritise above to add them to this queue.',{value1:selectedCellCount})}/>:null}
     {draft?<>
-      {canAdmin?<Space wrap><label>{t("Band width (m) ")}<InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
+      <div className="scanning-ordered-queue">{queueRows.map(row=>row.kind==='stage'?renderStage(draft.stages.find(s=>s.id===row.id)!):renderBatch(status!.manualBatches.find(b=>b.id===row.id)!))}</div>
+      {status?.manualBatches.some(b=>b.completedAt)?<details open={historyOpen} onToggle={e=>setHistoryOpen(e.currentTarget.open)}><summary>{t('Recent manual selections ({value1})',{value1:status.manualBatches.filter(b=>b.completedAt).length})}</summary>
+        {historyOpen?status.manualBatches.filter(b=>b.completedAt).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(b=>renderBatch(b,true)):null}</details>:null}
+      {status?.manualBatches.some(b=>b.completedAt&&b.unavailable===b.total)?<small role="status">{t('Some manual selections had no usable source data. See recent selections for details.')}</small>:null}
+      {canAdmin?<details open={settingsOpen} onToggle={e=>setSettingsOpen(e.currentTarget.open)}><summary>{t('Plan settings')}</summary>{settingsOpen?<div className="scanning-row-details">
+      <label>{t('Default position for new selections')}<Select aria-label={t('Default position for new selections')} value={draft.manual.afterStageId??''}
+        options={[{value:'',label:t('First')},...draft.stages.filter(s=>s.parentId===null).map(s=>({value:s.id,label:t('After {value1}',{value1:s.name})}))]}
+        onChange={id=>change({...draft,manual:{...draft.manual,afterStageId:id||null}})}/></label>
+      <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>{t('Pause after each batch by default')}</Checkbox>
+      <Space wrap><label>{t("Band width (m) ")}<InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
         <label>{t("Center longitude ")}<InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
         <label>{t("Center latitude ")}<InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>
         <Button onClick={onPickOrigin}>{t("Pick center on map")}</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>{t("Use picked center")}</Button>
         <Button onClick={()=>onLocate(draft.origin)}>{t("Locate center")}</Button>
-      </Space>:null}
+      </Space>
       <small>{t("The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.")}</small>
       <Typography.Text>{t("Scanner: LiDAR terrain")}</Typography.Text>
-      {render(null)}
-      {canAdmin?<Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>{t("Add stage")}</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>{t("Add group")}</Button>
+      <Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>{t("Add stage")}</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>{t("Add group")}</Button>
         <Button onClick={()=>file.current?.click()}>{t("Import GeoJSON area")}</Button><input ref={file} type="file" accept=".geojson,.json" hidden onChange={e=>{const selected=e.target.files?.[0];if(selected)void importArea(selected);e.target.value='';}}/>
+      </Space></div>:null}</details>:null}
+      {(dirty.current||!status?.revision)&&canAdmin?<Space direction="vertical"><small>{t('Plan edits are not applied yet. Preview and apply them before reordering manual batches.')}</small>
         <Button type="primary" disabled={!online||busy} loading={busy} onClick={()=>void previewPlan()}>{t("Preview plan")}</Button></Space>:null}
     </>:null}
-    {status?.preview?<article aria-label={t("Scanning plan preview")}><Progress percent={status.preview.total?Math.floor(status.preview.evaluated/status.preview.total*100):0}/>
+    {status?.preview&&preview?<article aria-label={t("Scanning plan preview")}><Progress percent={status.preview.total?Math.floor(status.preview.evaluated/status.preview.total*100):0}/>
       <p>{t("{value1} assigned · {value2} overlaps · {value3} unresolved · {value4} uncovered", {value1: status.preview.assigned, value2: status.preview.overlaps, value3: status.preview.unresolved, value4: status.preview.evaluated-status.preview.assigned})}</p>
       <p>{t("{value1} partly masked · {value2} fully excluded · {value3} km² excluded", {value1: status.preview.partial, value2: status.preview.fullyExcluded, value3: (status.preview.excludedSquareMetres/1e6).toFixed(2)})}</p>
       <small>{t("Overlaps belong to the first matching enabled leaf. Unknown earlier selections leave cells unassigned. Counts use the frozen snapshots.")}</small>
@@ -195,7 +241,6 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
       {cell.mask.components.filter(c=>c.coreSquareMetres>0).map(c=><p key={c.kind}>{t("{value1}: {value2} m² · sources {value3}", {value1: c.kind==='URBAN' ? t("Urban footprint") : t("Unsuitable geology interior"), value2: Math.round(c.coreSquareMetres), value3: c.sourceIds.join(', ')})}</p>)}
       {cell.mask.diagnostics.length?<p>{cell.mask.diagnostics.join(' · ')}</p>:null}{cell.unknown.length?<p>{t("Unresolved selection or priority conditions: {value1}", {value1: cell.unknown.length})}</p>:null}
     </div>)}</details>:null}
-    {status?.manualBatches.length?<details open={new URLSearchParams(window.location.search).has('manualRequest')}><summary>{t("Manual batches")}</summary>{status.manualBatches.map(b=><p id={`scanning-manual-${b.id}`} key={b.id}>{t("{value1} · {value2}/{value3} resolved · {value4} blocked · {value5} · {value6}", {value1: new Date(b.createdAt).toLocaleString(dateLocale), value2: b.resolved, value3: b.total, value4: b.blocked, value5: b.completedAt ? t("Completed") : t("Open"), value6: b.pauseAfterCompletion ? t("Pauses on completion") : t("Continues on completion")})}</p>)}</details>:null}
-    <details><summary>{t("Boundary source diagnostics")}</summary>{status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {t(s.status.toLowerCase())} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`}{t(" features · ")}{s.required ? t("Required") : t("Omitted")}{s.reason?` · ${tm(s.reason)}`:''}</p>)}</details>
+    <details open={diagnosticsOpen} onToggle={e=>setDiagnosticsOpen(e.currentTarget.open)}><summary>{t("Boundary source diagnostics")}</summary>{diagnosticsOpen?status?.diagnostics.map(s=><p key={s.id}><a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.dataset}</a> · {t(s.status.toLowerCase())} · {s.importedFeatures}{s.expectedFeatures===null?'':` / ${s.expectedFeatures}`}{t(" features · ")}{s.required ? t("Required") : t("Omitted")}{s.reason?` · ${tm(s.reason)}`:''}</p>):null}</details>
   </section>;
 }

@@ -10,8 +10,8 @@ remain immutable. Historical map packs never mount routing files.
    `024_convert_historical_sector_approaches.sql`. Keep publication receipts and
    previous images. Verify Catalog v5 capabilities and a curator round trip.
 2. Deploy RockDev migrations through
-   `251_converted_approach_catalog_binding_alias.sql` and the matching APIs and
-   workers. Keep shared authoring and the Drawpile modal disabled while checking
+   `252_product_place_quarantine.sql` and the matching APIs and
+   workers. Keep shared authoring disabled while checking
    migrations, authorizations, topo verification and immutable images.
 3. Build the original-node OSM export using the reviewed digest-pinned
    geospatial image, including Pyosmium 4.3.1. Run
@@ -37,7 +37,9 @@ remain immutable. Historical map packs never mount routing files.
    writes made since migration and fences further legacy writes atomically.
    Deploy the matching PWA with `VITE_ROCKDEV_SHARED_APPROACHES_ENABLED=true`
    and the API with `ROCKDEV_OFFLINE_SYNC_V10_ENABLED=true`.
-6. Enable `VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED` only after parent/frame/SW
+6. Production builds require `VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=true`; the
+   release verifier also rejects compiled new-tab launch behavior, and deployment
+   validation requires the matching web image label. Verify parent/frame/SW
    isolation, exact authentication origins, Google 3D, MapLibre, protected media,
    workers and PWA checks pass. Verify real native readiness and disconnection.
 7. Restart the complete general RockDev E2E run against the final integrated
@@ -59,7 +61,7 @@ metadata expose that absence; new proposals require authored evidence.
 ## Rollback
 
 Retain previous digest-qualified images and every referenced network release.
-Disable frontend feature flags before restoring a compatible release. Keep
+Disable shared-approach authoring before restoring a compatible release. Keep
 v10 journals and their original receipts encrypted for later replay; do not
 rewrite them as v9 or remove their pinned network artifacts. Applied database
 migrations, accepted identities and retired records remain retained.

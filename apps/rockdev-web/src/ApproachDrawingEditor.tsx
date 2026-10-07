@@ -51,7 +51,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
       <Button disabled={!history.future.length||busy} onClick={()=>change(redoApproachDrawing)}>{t("Redo")}</Button>
     </Space>
     <Typography.Text type="secondary">{t("Select anchors on the map. Preview Follow geometry, then commit each section. Free vertices can be dragged or moved with arrow keys.")}</Typography.Text>
-    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start} drawing={history.present}
+    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start} drawing={history.present} readOnly={busy}
       {...(candidate?{candidate}:{})} free={mode==='FREE'} {...(mode==='FOLLOW'?{radiusMetres:radius}:{})} endpoints={endpoints.current}
       onPick={coordinate=>change(h=>addApproachAnchor(h,coordinate))}
       onDrag={(section,vertex,coordinate)=>change(h=>dragFreeApproachVertex(h,section,vertex,coordinate))}/>

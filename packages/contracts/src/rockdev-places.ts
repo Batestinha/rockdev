@@ -104,6 +104,9 @@ export const RockdevPlaceManagementSchema = z.object({
 export type RockdevPlaceManagement = z.infer<typeof RockdevPlaceManagementSchema>;
 
 const PlaceNameSchema = z.string().trim().min(1).max(240);
+// A composed read label may contain every name from a bounded 10,000-group
+// reconciliation. Individual authored names and rename commands stay at 240.
+export const RockdevPlaceDisplayNameSchema=z.string().trim().min(1).max(2_500_000);
 const RevisionSchema = z.number().int().positive().safe();
 const PlaceNotesSchema = z.string().trim().max(10_000);
 const ExteriorPolygonSchema = RockdevGeoJsonPolygonSchema.refine(
@@ -113,7 +116,7 @@ const ExteriorPolygonSchema = RockdevGeoJsonPolygonSchema.refine(
 
 const PlaceCommon = {
   placeId: UuidSchema,
-  name: PlaceNameSchema,
+  name: RockdevPlaceDisplayNameSchema,
   parentPlaceId: UuidSchema.nullable(),
   depth: z.number().int().min(0).max(32),
   lifecycle: RockdevPlaceLifecycleSchema,
@@ -348,14 +351,14 @@ export type RockdevParentCandidateQuery = z.infer<typeof RockdevParentCandidateQ
 export const RockdevParentCandidateBreadcrumbSchema = z.object({
   placeId: UuidSchema,
   kind: z.enum(["REGION", "AREA", "SECTOR"]),
-  name: PlaceNameSchema,
+  name: RockdevPlaceDisplayNameSchema,
   aggregateRevision: RevisionSchema,
 }).strict();
 
 export const RockdevParentCandidateSchema = z.object({
   placeId: UuidSchema,
   kind: z.enum(["REGION", "AREA", "SECTOR"]),
-  name: PlaceNameSchema,
+  name: RockdevPlaceDisplayNameSchema,
   depth: z.number().int().min(0).max(31),
   aggregateRevision: RevisionSchema,
   containmentStatus: z.enum(["COVERS", "OUTSIDE"]),

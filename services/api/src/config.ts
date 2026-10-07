@@ -321,12 +321,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if(parsed.ROCKDEV_DGT_ACQUISITION_ENABLED&&!parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST)
     throw new Error("DGT acquisition requires the current agent image digest");
   if (parsed.ROCKDEV_MAP_CATALOG_FILE && !isAbsolute(parsed.ROCKDEV_MAP_CATALOG_FILE)) {
-    throw new Error("RockDev map catalog file must be an absolute path");
+    throw new Error("RockDev map data file must be an absolute path");
   }
   const [databaseUrl, platformClientSecret, evidenceToken] = await Promise.all([
     readSecret(parsed.ROCKDEV_DATABASE_URL_FILE, "database URL").then((value) => DatabaseUrlSchema.parse(value)),
     readPlatformClientSecret(parsed.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE),
-    readSecret(parsed.ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE, "Catalog evidence"),
+    readSecret(parsed.ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE, "RockDB evidence"),
   ]);
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
     validateProductionDatabaseUrl(databaseUrl);
