@@ -29,6 +29,8 @@ describe('discovery lifecycle presentation',()=>{
       paused:false,priority:10,scans:counts,lidar:counts,imagery:counts,acquisition:{total:1,awaiting:1,downloading:0,preparing:0,registered:0,unavailable:0,retrying:0,needsAttention:0},
       lastProgressAt:null,resultsRevision:'1',active:[],recent:[],problems:[],plans:[]});
     expect(discoveryHeadline(p)).toBe('Waiting for a worker');expect(discoveryHeadline({...p,paused:true})).toContain('paused');
+    expect(discoveryHeadline({...p,automaticProgressionPaused:true})).toBe('Automatic progression paused');
+    expect(DiscoveryProgressSchema.parse({...p,schemaVersion:6,contract:'topomare.rockdev.discovery-progress.v6',automaticProgressionPaused:true}).automaticProgressionPaused).toBe(true);
     expect(discoveryCoverageGeoJson(undefined,false,true).features).toHaveLength(0);
   });
   it('shows a current download over earlier processed results in every source view',()=>{

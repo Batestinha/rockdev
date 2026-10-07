@@ -94,7 +94,7 @@ async function retainedCommand(db:DiscoveryDatabase,id:string,sha:string){
   if(prior&&prior.request_sha256!==sha)discoveryFail('scanning_command_conflict','This request ID identifies a different scanning command');
   return prior;
 }
-export async function resumeScanningPlan(pool:DatabasePool,actor:string,raw:unknown){
+export async function resumeScanningPlan(pool:DatabasePool,actor:string|null,raw:unknown){
   const request=ScanningResumeRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
   return discoveryTransaction(pool,async db=>{
     await scanningLock(db);const prior=await retainedCommand(db,request.requestId,sha);if(prior)return prior.response;

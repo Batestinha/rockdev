@@ -6,12 +6,13 @@ import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {z} from 'zod';
-import {CartaReleaseSchema,ScanningPlanApplyRequestSchema,UuidSchema,Sha256Schema,type DiscoveryArtifact} from '@topomare/rockdev-contracts';
+import {CartaReleaseSchema,ScanningPlanApplyRequestSchema,ScanningResumeRequestSchema,UuidSchema,Sha256Schema,type DiscoveryArtifact} from '@topomare/rockdev-contracts';
 import {DiscoveryArtifactStore} from '../services/api/src/rockdev/discovery-artifact-store.js';
 import {importCartaRelease,activateCartaRelease} from '../services/api/src/rockdev/lneg-carta-service.js';
 import {DiscoveryGeologyPacketSchema,importDiscoveryGeologySnapshot} from '../services/api/src/rockdev/discovery-geology-import.js';
 import {importBoundarySnapshot,recordBoundaryDiagnostic} from '../services/api/src/rockdev/boundary-import-service.js';
 import {seedScanningPlan,previewScanningPlan,advanceScanningPreview,applyScanningPlan,scanningPlanStatus} from '../services/api/src/rockdev/scanning-plan-service.js';
+import {resumeScanningPlan} from '../services/api/src/rockdev/scanning-progress-service.js';
 import {discoveryTransaction} from '../services/api/src/rockdev/discovery-support.js';
 
 const Relative=z.string().max(300).regex(/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\/[A-Za-z0-9_.-]+\.json$/u);
@@ -28,6 +29,7 @@ export const LocalGeospatialOperationSchema=z.object({schemaVersion:z.literal(1)
     z.object({action:z.literal('ABANDON_PREVIEW'),revision:z.number().int().positive(),reason:z.string().min(1).max(500)}).strict(),
     z.object({action:z.literal('STATUS'),previewRevision:z.number().int().positive().optional()}).strict(),
     ScanningPlanApplyRequestSchema.extend({action:z.literal('APPLY')}).strict(),
+    ScanningResumeRequestSchema.extend({action:z.literal('RESUME')}).strict(),
   ]),
 }).strict();
 
@@ -202,6 +204,8 @@ async function main(){
       });
     }else if(command.action==='APPLY'){
       const {action,...request}=command;result={applied:await applyScanningPlan(pool,null,request),status:await scanningPlanStatus(pool)};
+    }else if(command.action==='RESUME'){
+      const {action,...request}=command;result={resume:await resumeScanningPlan(pool,null,request),status:await scanningPlanStatus(pool)};
     }else result=await scanningPlanStatus(pool,command.previewRevision);
     console.log(JSON.stringify({operationId:operation.id,commandSha256:expected,result}));
   }finally{await pool.end();}

@@ -115,6 +115,8 @@ export const portugueseInterface: Record<string,string> = {
   "Authorizing Rockdev drawing": "A autorizar o desenho RockDev",
   "Automatic plan": "Plano automático",
   "Automatic progression is paused. Manual batches can run when their queue position is reached.": "A progressão automática está em pausa. Os lotes manuais podem executar quando chegar a sua posição na fila.",
+  "Automatic progression paused": "Progressão automática em pausa",
+  "Automatic scanning is paused after completing a selection.": "A análise automática está em pausa após concluir uma seleção.",
   "Automatic scanning": "Análise automática",
   "Awaiting review": "A aguardar revisão",
   "Background downloads wait for fewer than {value1} pending processing jobs. Currently {value2} pending. Manual selections and earlier geographic priorities can advance sooner.": "Os descarregamentos em segundo plano aguardam até haver menos de {value1} tarefas de processamento pendentes. Atualmente há {value2}. As seleções manuais e as prioridades geográficas anteriores podem avançar mais cedo.",

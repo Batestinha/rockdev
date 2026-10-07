@@ -44,6 +44,14 @@ describe('image-contained local carta installation',()=>{
     expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'ABANDON_PREVIEW',revision:2,reason:'Superseded by a faster compiler'}}).command)
       .toMatchObject({action:'ABANDON_PREVIEW',revision:2});
   });
+  it('accepts an audited scanning resume without human attribution',()=>{
+    const base={schemaVersion:1,contract:'topomare.rockdev.local-geospatial-release-operation.v1' as const,
+      id:'4c1d8ce0-23dd-4dd4-a0ec-a624493e8d12',releaseId:'resume-progression',sourceCommit:'a'.repeat(40),sourceTree:'b'.repeat(40)};
+    expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'RESUME',
+      requestId:'613ecb14-41f4-4fb5-8c1e-0c0c97ae47d5',expectedGeneration:1}}).command).toMatchObject({action:'RESUME',expectedGeneration:1});
+    expect(LocalGeospatialOperationSchema.safeParse({...base,command:{action:'RESUME',
+      requestId:'613ecb14-41f4-4fb5-8c1e-0c0c97ae47d5',expectedGeneration:1,actorUserId:base.id}}).success).toBe(false);
+  });
   it('requires every packet before replacing an active geology product',()=>{
     const packet=(part:number)=>({snapshotId:`part-${part}`,sourceId:`source-${part}`,sourceVersion:'v1',sourceSha256:'a'.repeat(64),
       metadata:{sourceUrl:'https://example.test/layer',metadataUrl:'https://example.test/metadata',scaleDenominator:50000,

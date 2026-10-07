@@ -16,7 +16,7 @@ export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress
   return <section className="live-detection-activity" aria-label={t("Live detection activity")}>
     <Typography.Text strong>{t("Detection activity")}</Typography.Text>
     <Typography.Text type="secondary">{!online ? t("Offline · last received activity") : stale ? t("Last received activity · awaiting an update") : t("Live · refreshes every 5 seconds")}</Typography.Text>
-    {active.length===0?<div>{progress?.paused ? t("Detection is paused.") : scans?.queued ? t("No detection worker is running. Scans are queued.") : t("No detection worker is running now.")}</div>:active.map(work=>{
+    {active.length===0?<div>{progress?.paused ? t("Detection is paused.") : progress?.automaticProgressionPaused ? t("Automatic scanning is paused after completing a selection.") : scans?.queued ? t("No detection worker is running. Scans are queued.") : t("No detection worker is running now.")}</div>:active.map(work=>{
       const details=work.activity,reported=details?.reportedAt,steps=details?.progress;
       const fresh=online&&!stale&&Boolean(reported)&&Date.now()-Date.parse(reported!)<90000;
       return <article className="discovery-work-row" key={work.id}>

@@ -820,6 +820,11 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   assert.equal(pausedMaintenance["rockdev-detector"].background.queued, 1);
   assert.equal(pausedMaintenance["rockdev-detector"].activityKey, "discovery-maintenance");
   assert.equal(pausedMaintenance["rockdev-detector"].scanningPaused, true);
+  const planPausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("FROM rockdev.scanning_control WHERE paused"),
+  }] }) }, { ...options, discoveryEnabled: true });
+  assert.equal(planPausedMaintenance["rockdev-detector"].activityKey, "discovery-maintenance");
+  assert.equal(planPausedMaintenance["rockdev-detector"].scanningPaused, true);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
   assert.equal(due["rockdev-acquisition"].background.queued, 1);

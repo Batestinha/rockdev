@@ -40,8 +40,11 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     Boolean(discovery && await discovery.pending()) ||
     Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
   );
-  const scanningPaused = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.national_processing_control
-    WHERE territory='MAINLAND' AND paused`);
+  const scanningPaused = discoveryEnabled && await exists(`SELECT 1 WHERE EXISTS (
+      SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused
+    ) OR EXISTS (
+      SELECT 1 FROM rockdev.scanning_control WHERE paused
+    )`);
   const terrainScanPending = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.discovery_jobs j
     JOIN rockdev.national_processing_control p USING(territory)
     WHERE j.kind='SCAN' AND rockdev.scanning_job_allowed(j)

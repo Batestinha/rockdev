@@ -47,6 +47,7 @@ export async function discoveryProgress(pool:DatabasePool) {
       ${counts("kind='SCAN' AND modality='LIDAR'")} lidar,${counts("kind='SCAN' AND modality='VISUAL'")} imagery,
       rockdev.discovery_automatic_scanning() "automaticScanning",
       (SELECT paused FROM rockdev.national_processing_control WHERE territory='MAINLAND') paused,
+      (SELECT paused FROM rockdev.scanning_control) "automaticProgressionPaused",
       (SELECT priority FROM rockdev.national_processing_control WHERE territory='MAINLAND') priority,
       greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id),
         (SELECT max(recorded_at) FROM rockdev.national_acquisition_events)) "lastProgressAt",
@@ -82,7 +83,7 @@ export async function discoveryProgress(pool:DatabasePool) {
       jsonb_build_array(ST_X(p),ST_Y(p)) center FROM details
       CROSS JOIN LATERAL (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(cell_x*512+256,cell_y*512+256),3763),4326) p) location
       ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')) DESC,requested_at DESC,cell_x,cell_y`)).rows;
-    const response=DiscoveryProgressSchema.parse(iso({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date(),
+    const response=DiscoveryProgressSchema.parse(iso({schemaVersion:6,contract:'topomare.rockdev.discovery-progress.v6',generatedAt:new Date(),
       ...summary,manualCells,acquisition,downloads,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
     await c.query('COMMIT');return response;
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}

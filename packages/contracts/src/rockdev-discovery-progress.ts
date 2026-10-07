@@ -52,7 +52,7 @@ const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','
   activity:z.object({progress:DiscoveryWorkerProgressSchema.nullable(),reportedAt:IsoDateTimeSchema.nullable(),
     sourceId:z.string().max(255).nullable(),files:z.array(z.string().max(255)).max(16),filesTruncated:z.boolean()}).strict().optional(),
 }).strict();
-export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.discovery-progress.v5'),
+const DiscoveryProgressFields={
   automaticScanning:z.boolean().default(true),
   manualCells:z.array(z.object({x:z.number().int(),y:z.number().int(),state:PriorityCellStateSchema,status:PriorityCellStatusSchema.optional(),
     reason:z.string().max(128).nullable(),center:z.tuple([z.number(),z.number()])}).strict()).max(100).default([]),
@@ -65,7 +65,12 @@ export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contra
   active:z.array(WorkSchema).max(8),recent:z.array(WorkSchema).max(20),problems:z.array(WorkSchema).max(20),
   plans:z.array(z.object({id:UuidSchema,failed:z.number().int().nonnegative()})).max(10),
   downloads:DiscoveryDownloadsSchema.optional(),
-}).strict();
+};
+const DiscoveryProgressV5Schema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.discovery-progress.v5'),
+  automaticProgressionPaused:z.boolean().default(false),...DiscoveryProgressFields}).strict();
+const DiscoveryProgressV6Schema=z.object({schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.discovery-progress.v6'),
+  automaticProgressionPaused:z.boolean(),...DiscoveryProgressFields}).strict();
+export const DiscoveryProgressSchema=z.discriminatedUnion('schemaVersion',[DiscoveryProgressV5Schema,DiscoveryProgressV6Schema]);
 export const DiscoveryCoverageQuerySchema=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-85).max(85),
   east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24)})
   .strict().refine(v=>v.east>v.west&&v.north>v.south&&v.east-v.west<=30&&v.north-v.south<=30,'Choose a bounded map view');

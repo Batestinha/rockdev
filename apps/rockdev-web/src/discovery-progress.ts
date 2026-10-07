@@ -27,6 +27,7 @@ export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,
 export function discoveryHeadline(progress:DiscoveryProgress):string {
   if(progress.active[0]?.kind==='PUBLISH_MAP_LAYERS')return 'Publishing map layers';
   if(progress.paused)return 'Mainland survey paused';
+  if(progress.automaticProgressionPaused)return 'Automatic progression paused';
   const active=progress.active[0];
   if(active)return active.kind==='REFRESH_PRIORITIES'?'Evaluating priority rules':active.kind==='REGISTER_SOURCE'?'Registering downloaded sources':active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
   if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING'].includes(c.state)))return 'Automatic scanning off';
