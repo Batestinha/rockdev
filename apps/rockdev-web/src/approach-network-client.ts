@@ -33,13 +33,13 @@ async function frozenBytes(path:string,sha:string,maximum:number,signal?:AbortSi
   await cache.put(key,new Response(bytes,{headers:{'content-type':'application/json'}}));return bytes;
 }
 export async function loadCurrentApproachNetwork(signal?:AbortSignal){
-  const response=await apiRequest('/v2/rockdev/access/network',{cache:'no-store',redirect:'error',...(signal?{signal}:{})});
+  const response=await apiRequest('/v3/rockdev/access/network',{cache:'no-store',redirect:'error',...(signal?{signal}:{})});
   return binding.parse(decode(await boundedBytes(response,4096))).network;
 }
 export async function loadApproachManifest(network:z.infer<typeof ApproachNetworkBindingSchema>,signal?:AbortSignal):Promise<ApproachNetworkManifest>{
   ApproachNetworkBindingSchema.parse(network);
   const saved=savedApproachNetwork(network.manifestSha256);if(saved)return saved;
-  const manifest=ApproachNetworkManifestSchema.parse(decode(await frozenBytes(`/v2/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/manifest`,network.manifestSha256,8*1024**2,signal)));
+  const manifest=ApproachNetworkManifestSchema.parse(decode(await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/manifest`,network.manifestSha256,8*1024**2,signal)));
   if(manifest.releaseId!==network.releaseId||approachBytesDigest(new TextEncoder().encode(canonicalJson(manifest)))!==network.manifestSha256)
     throw Error('Authoring network manifest differs from its binding');return manifest;
 }
@@ -66,7 +66,7 @@ export class ApproachNetworkClient{
       throw new ApproachSnapError('SEARCH_LIMIT','Split the path into shorter Follow sections or save a smaller area.');
     const files:{shardId:string;blob:Blob}[]=[];
     for(const shard of selected){const saved=savedApproachShard(network.manifestSha256,shard.shardId);
-      const blob=saved??new Blob([await frozenBytes(`/v2/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/shards/${encodeURIComponent(shard.shardId)}`,shard.sha256,shard.byteSize,signal)],{type:'application/json'});
+      const blob=saved??new Blob([await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/shards/${encodeURIComponent(shard.shardId)}`,shard.sha256,shard.byteSize,signal)],{type:'application/json'});
       files.push({shardId:shard.shardId,blob});}
     signal?.throwIfAborted();if(this.disposed)throw Error('The approach editor has closed');
     return new Promise<z.infer<typeof reply>&{type:'COMPLETE'}>((resolve,reject)=>{

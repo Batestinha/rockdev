@@ -33,20 +33,23 @@ export function commitApproachSection(h:ApproachDrawingHistory,mode:'FREE'|'FOLL
   if(approachLength(section.coordinates)<=0)throw Error('The section needs visible geometry.');
   return changeApproachDrawing(h,draft=>{draft.sections.push(section);draft.anchors=[section.coordinates.at(-1)!];});
 }
-export function completeApproachDrawing(draft:ApproachDrawing,start:ApproachCoordinate,end:ApproachCoordinate){
+export function completeApproachDrawing(draft:ApproachDrawing,start:ApproachCoordinate,end?:ApproachCoordinate){
   if(draft.anchors.length!==1)throw Error('Commit the current section before saving this path.');
   const sections=draft.sections.map(s=>ApproachSectionSchema.parse(s)),coordinates=joinApproachCoordinates(sections.map(s=>s.coordinates));
-  if(!sameApproachCoordinate(coordinates[0]!,start)||!sameApproachCoordinate(coordinates.at(-1)!,end))
-    throw Error('Finish this complete path at its exact named entry point.');
+  if(!sameApproachCoordinate(coordinates[0]!,start))throw Error('Keep the complete path connected to its exact parking start.');
+  if(end&&!sameApproachCoordinate(coordinates.at(-1)!,end))throw Error('Keep this shared segment joined to its exact endpoint.');
   if(approachLength(coordinates)<=0)throw Error('Draw a complete path before saving.');return sections;
 }
-export function dragFreeApproachVertex(h:ApproachDrawingHistory,sectionIndex:number,vertexIndex:number,coordinate:ApproachCoordinate){
+export function dragFreeApproachVertex(h:ApproachDrawingHistory,sectionIndex:number,vertexIndex:number,coordinate:ApproachCoordinate,
+  allowFinalEndpoint=false){
   ApproachCoordinateSchema.parse(coordinate);
   return changeApproachDrawing(h,draft=>{
     if(sectionIndex===-1){if(vertexIndex<=0||vertexIndex>=draft.anchors.length)throw Error('The section start is fixed.');draft.anchors[vertexIndex]=coordinate;return;}
-    const section=draft.sections[sectionIndex];if(!section||section.mode!=='FREE'||vertexIndex<=0||vertexIndex>=section.coordinates.length-1)
+    const section=draft.sections[sectionIndex],lastVertex=section?section.coordinates.length-1:-1,
+      finalVertex=allowFinalEndpoint&&sectionIndex===draft.sections.length-1&&vertexIndex===lastVertex;
+    if(!section||section.mode!=='FREE'||vertexIndex<=0||vertexIndex>=section.coordinates.length-1&&!finalVertex)
       throw Error('Shared endpoints and Follow vertices stay fixed. Edit an interior Free vertex.');
-    section.coordinates[vertexIndex]=coordinate;
+    section.coordinates[vertexIndex]=coordinate;if(finalVertex&&draft.anchors.length===1)draft.anchors[0]=coordinate;
   });
 }
 export function approachSnapRadiusRing(center:ApproachCoordinate,radiusMetres:number):ApproachCoordinate[]{

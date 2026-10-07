@@ -2,24 +2,22 @@ import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Select,Space,Typography} from 'antd';
-import {approachLength,joinApproachCoordinates,type ApproachRecord,type ApproachSection,type ApproachOwnerContextSchema,
-  type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputSchema,
-  type RockdevOfflineWorkspaceManifestV13,type RockdevOfflineApproachOperation,type RockdevMapCatalog,
-  type RockdevSectorAccessPointRecordSchema} from '@topomare/rockdev-contracts';
+import {approachLength,joinApproachCoordinates,type ApproachRecordV3,type ApproachSection,type ApproachOwnerContextV3Schema,
+  type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputV3Schema,
+  type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {loadUnifiedBrowse} from './place-api.js';
-import {loadSharedPlaceAccess} from './shared-access-api.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 
 type Choice={value:string;label:string};
 type Owner={sectorId:string;pathId:string};
 type Segment=z.infer<typeof ApproachSegmentInputSchema>;
-type Path=z.infer<typeof ApproachPathInputSchema>;
-type Context=z.infer<typeof ApproachOwnerContextSchema>;
-type Entry=z.infer<typeof RockdevSectorAccessPointRecordSchema>;
+type Path=z.infer<typeof ApproachPathInputV3Schema>;
+type Context=z.infer<typeof ApproachOwnerContextV3Schema>;
+const ownerKey=(owner:Owner)=>`${owner.sectorId}:${owner.pathId}`;
 
-export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
+export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
   const {t,tm}=useLanguage();
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
@@ -28,109 +26,85 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
   const load=async(append=false)=>{
     request.current?.abort();const current=++generation.current,controller=new AbortController();request.current=controller;
     setLoading(true);setError(undefined);
-    try {
-      const result=await loadUnifiedBrowse({mode:'FLAT',kind:'SECTOR',q,limit:100,...(append&&cursor?{cursor}:{})},controller.signal);
+    try {const result=await loadUnifiedBrowse({mode:'FLAT',kind:'SECTOR',q,limit:100,...(append&&cursor?{cursor}:{})},controller.signal);
       if(current!==generation.current)return;
-      const next=result.nodes.filter(n=>n.kind==='SECTOR'&&n.placeId).map(n=>({value:n.placeId!,label:n.path.map(p=>p.name).join(' / ')}));
-      setChoices(previous=>append?[...previous,...next.filter(n=>!previous.some(p=>p.value===n.value))]:next);setCursor(result.nextCursor);
-    }catch(error){if(!controller.signal.aborted)setError(error instanceof Error?error.message:String(error));}
+      const next=result.nodes.filter(node=>node.kind==='SECTOR'&&node.placeId).map(node=>({value:node.placeId!,label:node.path.map(p=>p.name).join(' / ')}));
+      setChoices(previous=>append?[...previous,...next.filter(node=>!previous.some(item=>item.value===node.value))]:next);setCursor(result.nextCursor);
+    }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}
     finally{if(current===generation.current)setLoading(false);}
   };
-  useEffect(()=>{
-    if(!online)return;
-    const timer=setTimeout(()=>void load(),200);
-    return()=>{clearTimeout(timer);request.current?.abort();generation.current++;};
-  },[online,q]);
-  const options=online?choices:(workspace?.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>({value:p.placeId,label:p.name}))??[]);
+  useEffect(()=>{if(!online)return;const timer=setTimeout(()=>void load(),200);
+    return()=>{clearTimeout(timer);request.current?.abort();generation.current++;};},[online,q]);
+  const options=online?choices:(workspace?.placeHierarchy.places.filter(place=>place.kind==='SECTOR').map(place=>({value:place.placeId,label:place.name}))??[]);
   return <Space direction="vertical" style={{width:'100%'}}>
     {error?<Alert type="error" message={tm(error)}/>:null}
-    <Select<string|null> aria-label={t("Add owning Sector")} placeholder={t("Choose a Sector to add or replace")} showSearch filterOption={!online}
+    <Select<string|null> aria-label={t('Add owning Sector')} placeholder={t('Choose a Sector')} showSearch filterOption={!online}
       optionFilterProp="label" value={null} loading={loading} style={{width:'100%'}} onSearch={setQuery}
-      options={options.filter(c=>!excluded.includes(c.value))} onChange={value=>{if(value!==null)onChange(value,options.find(c=>c.value===value)!.label);}}/>
+      options={options.filter(choice=>!excluded.includes(choice.value))} onChange={value=>{if(value!==null)onChange(value,options.find(choice=>choice.value===value)!.label);}}/>
     {online&&cursor?<Button disabled={loading||choices.length>=500} onClick={()=>void load(true)}>
-      {choices.length>=500 ? t("Narrow the Sector search") : t("More Sectors")}</Button>:null}
+      {choices.length>=500?t('Narrow the Sector search'):t('More Sectors')}</Button>:null}
   </Space>;
 }
 
-/** Owner changes retain existing paths and ranks. A new owner gets a distinct
- * complete path that can reuse a contiguous prefix of an existing path. */
 export function ApproachOwnersEditor({open,approach,contexts,online,workspace,catalog,network,radius,onRadiusSave,onSubmit,onClose}:{
-  open:boolean;approach:ApproachRecord;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV13;
+  open:boolean;approach:ApproachRecordV3;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14;
   catalog?:RockdevMapCatalog;network:z.infer<typeof ApproachNetworkBindingSchema>|null;radius:number;
-  onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperation)=>Promise<unknown>;onClose:()=>void;
+  onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperationV11)=>Promise<unknown>;onClose:()=>void;
 }) {
   const {t,tm}=useLanguage();
-  const [owners,setOwners]=useState<Owner[]>(()=>approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId}))),
+  const active=approach.owners.filter(owner=>!owner.retiredAt),[owners,setOwners]=useState<Owner[]>(()=>active.map(({sectorId,pathId})=>({sectorId,pathId}))),
     [segments,setSegments]=useState<Segment[]>([]),[paths,setPaths]=useState<Path[]>([]),[labels,setLabels]=useState<Record<string,string>>({});
-  const [sector,setSector]=useState<string>(),[entries,setEntries]=useState<Entry[]>([]),[entryId,setEntryId]=useState<string>(),
-    [reusePath,setReusePath]=useState(approach.paths[0]!.pathId),[reuseCount,setReuseCount]=useState(0),[history,setHistory]=useState<ApproachDrawingHistory>();
-  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState<string>();
-  const allOwners=[...approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId})),...owners.filter(o=>!approach.owners.some(p=>p.sectorId===o.sectorId))];
-  const ownerLabel=(id:string)=>labels[id]??workspace?.placeHierarchy.places.find(p=>p.placeId===id)?.name??`Sector ${id.slice(0,8)}`;
-  useEffect(()=>{
-    if(!sector)return;
-    setEntries([]);setEntryId(undefined);setHistory(undefined);
-    if(!online){setEntries(workspace?.access.entryPoints.filter(e=>e.sectorId===sector&&!e.tombstonedAt)??[]);return;}
-    const controller=new AbortController();setLoading(true);setError(undefined);
-    void loadSharedPlaceAccess(sector,controller.signal).then(value=>{if(!controller.signal.aborted)setEntries(value.accessPoints.filter(e=>!e.tombstonedAt));})
-      .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));})
-      .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-    return()=>controller.abort();
-  },[sector,online,workspace]);
-  const prefix=approach.paths.find(p=>p.pathId===reusePath)!.segmentIds.slice(0,reuseCount),
-    selectedEntry=entries.find(e=>e.accessPointId===entryId),start=prefix.length?
-      approach.segments.find(s=>s.segmentId===prefix.at(-1))!.sections.at(-1)!.coordinates.at(-1)!:approach.paths[0]!.coordinates[0]!;
-  const addPath=(sections:ApproachSection[])=>{
-    if(!sector||!selectedEntry)throw Error('Choose this Sector’s named entry first.');
-    const branch=sections.length?{segmentId:crypto.randomUUID(),sections}:undefined;
-    const next:Path={pathId:crypto.randomUUID(),entryPointId:selectedEntry.accessPointId,
+  const [sector,setSector]=useState<string>(),[reusePath,setReusePath]=useState(approach.paths[0]!.pathId),
+    [reuseCount,setReuseCount]=useState(0),[history,setHistory]=useState<ApproachDrawingHistory>();
+  const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const label=(id:string)=>labels[id]??workspace?.placeHierarchy.places.find(place=>place.placeId===id)?.name??`Sector ${id.slice(0,8)}`;
+  const source=approach.paths.find(path=>path.pathId===reusePath)!,prefix=source.segmentIds.slice(0,reuseCount),
+    start=prefix.length?approach.segments.find(segment=>segment.segmentId===prefix.at(-1))!.sections.at(-1)!.coordinates.at(-1)!:
+      source.coordinates[0]!;
+  const addShared=()=>{if(!sector)return;const next={sectorId:sector,pathId:reusePath};
+    if(owners.some(owner=>ownerKey(owner)===ownerKey(next))){setError('This Sector already uses that path.');return;}
+    setOwners(current=>[...current,next]);setSector(undefined);setHistory(undefined);};
+  const addPath=(sections:ApproachSection[])=>{if(!sector)throw Error('Choose an owning Sector first.');
+    const branch=sections.length?{segmentId:crypto.randomUUID(),sections}:undefined,path:Path={pathId:crypto.randomUUID(),
       segmentIds:[...prefix,...(branch?[branch.segmentId]:[])],notes:'',characteristics:[]};
-    if(!next.segmentIds.length)throw Error('Draw a complete path before adding the owner.');
-    if(branch)setSegments(current=>[...current,branch]);setPaths(current=>[...current,next]);
-    setOwners(current=>[...current.filter(o=>o.sectorId!==sector),{sectorId:sector,pathId:next.pathId}]);
-    setSector(undefined);setHistory(undefined);setError(undefined);
-  };
-  const save=async()=>{
-    setBusy(true);setError(undefined);
-    try {
-      if(!owners.length)throw Error('Keep at least one owning Sector, or retire the approach.');
-      const changed=approach.owners.filter(o=>!owners.some(n=>n.sectorId===o.sectorId&&n.pathId===o.pathId));
-      const newPaths=paths.filter(p=>owners.some(o=>o.pathId===p.pathId)),ids=new Set(newPaths.flatMap(p=>p.segmentIds));
-      await onSubmit({kind:'APPROACH_OWNERS',operationId:crypto.randomUUID(),observedAt:new Date().toISOString(),approachId:approach.approachId,
-        expectedMembershipRevision:approach.membershipRevision,owners,newPaths,newSegments:segments.filter(s=>ids.has(s.segmentId)),
-        sharedSegmentRevisions:approach.segments.filter(s=>ids.has(s.segmentId)).map(s=>({segmentId:s.segmentId,expectedRevision:s.revision})),
-        ownerContext:contexts.filter(c=>c.approachId===approach.approachId&&changed.some(o=>o.pathId===c.pathId))});onClose();
-    }catch(error){setError(error instanceof Error?error.message:String(error));}
-    finally{setBusy(false);}
-  };
-  const unchanged=JSON.stringify(owners)===JSON.stringify(approach.owners.map(o=>({sectorId:o.sectorId,pathId:o.pathId})));
-  return <ApproachEditorSurface open={open} title={t("Owning Sectors · {value1}", {value1: approach.name})} width="min(1100px, 96vw)" onCancel={onClose}
-    onOk={()=>void save()} confirmLoading={busy} okText={t("Save owner membership")} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
+    if(!path.segmentIds.length)throw Error('Draw a complete path before adding the association.');
+    if(branch)setSegments(current=>[...current,branch]);setPaths(current=>[...current,path]);
+    setOwners(current=>[...current,{sectorId:sector,pathId:path.pathId}]);setSector(undefined);setHistory(undefined);setError(undefined);};
+  const save=async()=>{setBusy(true);setError(undefined);try{
+    if(!owners.length)throw Error('Keep at least one Sector/path association, or retire the approach.');
+    const removed=active.filter(old=>!owners.some(owner=>ownerKey(owner)===ownerKey(old))),newPaths=paths.filter(path=>owners.some(owner=>owner.pathId===path.pathId)),
+      reused=new Set(newPaths.flatMap(path=>path.segmentIds).filter(id=>approach.segments.some(segment=>segment.segmentId===id)));
+    await onSubmit({kind:'APPROACH_OWNERS',operationId:crypto.randomUUID(),observedAt:new Date().toISOString(),approachId:approach.approachId,
+      expectedMembershipRevision:approach.membershipRevision,owners,newPaths,newSegments:segments.filter(segment=>newPaths.some(path=>path.segmentIds.includes(segment.segmentId))),
+      sharedSegmentRevisions:approach.segments.filter(segment=>reused.has(segment.segmentId)).map(segment=>({segmentId:segment.segmentId,expectedRevision:segment.revision})),
+      ownerContext:contexts.filter(context=>context.approachId===approach.approachId&&removed.some(owner=>ownerKey(owner)===ownerKey(context)))});onClose();
+  }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}};
+  const unchanged=JSON.stringify([...owners].sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))))===
+    JSON.stringify(active.map(({sectorId,pathId})=>({sectorId,pathId})).sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))));
+  return <ApproachEditorSurface open={open} title={t('Sector/path associations · {value1}',{value1:approach.name})} width="min(1100px, 96vw)"
+    onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okText={t('Save associations')} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
       {error?<Alert type="error" showIcon message={tm(error)}/>:null}
-      <Typography.Paragraph>{t("Every owner has one complete path from the same parking to its named entry. Existing paths and preference tiers are retained.")}</Typography.Paragraph>
-      {allOwners.map(o=><Checkbox key={o.sectorId} checked={owners.some(n=>n.sectorId===o.sectorId)} disabled={busy}
-        onChange={e=>{setOwners(current=>e.target.checked?[...current.filter(n=>n.sectorId!==o.sectorId),o]:current.filter(n=>n.sectorId!==o.sectorId));}}>
-        {ownerLabel(o.sectorId)}</Checkbox>)}
-      <SectorPicker online={online} {...(workspace?{workspace}:{})} excluded={owners.map(o=>o.sectorId)}
-        onChange={(id,label)=>{setSector(id);setLabels(current=>({...current,[id]:label}));setReuseCount(0);setHistory(undefined);}}/>
+      <Typography.Paragraph>{t('Each Sector can keep several path alternatives, and the same saved path may serve several Sectors.')}</Typography.Paragraph>
+      {active.map(owner=><Checkbox key={ownerKey(owner)} checked={owners.some(item=>ownerKey(item)===ownerKey(owner))} disabled={busy}
+        onChange={event=>setOwners(current=>event.target.checked?[...current,owner]:current.filter(item=>ownerKey(item)!==ownerKey(owner)))}>
+        {label(owner.sectorId)} · {t('path {value1}',{value1:owner.pathId.slice(0,8)})}</Checkbox>)}
+      <SectorPicker online={online} {...(workspace?{workspace}:{})} excluded={[]}
+        onChange={(id,name)=>{setSector(id);setLabels(current=>({...current,[id]:name}));setReuseCount(0);setHistory(undefined);}}/>
       {sector?<>
-        <Typography.Title level={5}>{t("Complete path for {value1}", {value1: ownerLabel(sector)})}</Typography.Title>
-        <Button onClick={()=>setSector(undefined)}>{t("Cancel added path")}</Button>
-        <Select aria-label={t("New owner’s named entry")} placeholder={t("Choose a named entry")} loading={loading} value={entryId??null}
-          style={{width:'100%'}} options={entries.map(e=>({value:e.accessPointId,label:e.name}))} onChange={value=>{setEntryId(value);setHistory(undefined);}}/>
-        {!loading&&!entries.length?<Alert type="info" message={t("Create a named entry covered by this Sector, then return to add its path.")}/>:null}
-        <Select aria-label={t("Path to reuse from parking")} value={reusePath} style={{width:'100%'}} options={approach.paths.map(p=>({value:p.pathId,
-          label:t("Reuse {value1} path", {value1: ownerLabel(approach.owners.find(o=>o.pathId===p.pathId)!.sectorId)})}))} onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
-        <Select aria-label={t("Reuse path through segment")} value={reuseCount} style={{width:'100%'}} options={[
-          {value:0,label:t("Draw from parking")},...approach.paths.find(p=>p.pathId===reusePath)!.segmentIds.map((id,i)=>({value:i+1,
-            label:t("Reuse through segment {value1} · {value2} m", {value1: i+1, value2: Math.round(approachLength(joinApproachCoordinates(approach.segments.find(s=>s.segmentId===id)!.sections.map(s=>s.coordinates))))})}))]}
+        <Typography.Title level={5}>{t('Add path access for {value1}',{value1:label(sector)})}</Typography.Title>
+        <Button onClick={()=>setSector(undefined)}>{t('Cancel')}</Button>
+        <Select aria-label={t('Existing path')} value={reusePath} style={{width:'100%'}} options={approach.paths.filter(path=>!path.retiredAt)
+          .map(path=>({value:path.pathId,label:t('{value1} m · path {value2}',{value1:Math.round(path.distanceMetres),value2:path.pathId.slice(0,8)})}))}
+          onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
+        <Button type="primary" onClick={addShared}>{t('Share this complete path')}</Button>
+        <Select aria-label={t('Reuse path through segment')} value={reuseCount} style={{width:'100%'}} options={[
+          {value:0,label:t('Draw from parking')},...source.segmentIds.map((id,index)=>({value:index+1,label:t('Reuse through segment {value1} · {value2} m',
+            {value1:index+1,value2:Math.round(approachLength(joinApproachCoordinates(approach.segments.find(segment=>segment.segmentId===id)!.sections.map(section=>section.coordinates))))})}))]}
           onChange={value=>{setReuseCount(value);setHistory(undefined);}}/>
-        {selectedEntry&&start[0]===selectedEntry.location.coordinates[0]&&start[1]===selectedEntry.location.coordinates[1]&&prefix.length?
-          <Button onClick={()=>addPath([])}>{t("Use complete shared path")}</Button>:selectedEntry?
-          <ApproachDrawingEditor key={`${sector}:${entryId}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})}
-            start={start} end={selectedEntry.location.coordinates} initialRadius={radius} {...(history?{initialHistory:history}:{})}
-            onHistory={setHistory} onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>:null}
+        <ApproachDrawingEditor key={`${sector}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})}
+          start={start} initialRadius={radius} {...(history?{initialHistory:history}:{})} onHistory={setHistory}
+          onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>
       </>:null}
     </Space>
   </ApproachEditorSurface>;

@@ -40,12 +40,6 @@ ALTER TABLE rockdev.sector_approach_preference_revisions
 ALTER TABLE rockdev.sector_approach_preference_revisions
   ALTER COLUMN key_version SET DEFAULT 2;
 
-ALTER TABLE rockdev.offline_sync_batches_v9
-  DROP CONSTRAINT offline_sync_batch_version,
-  ADD CONSTRAINT offline_sync_batch_version CHECK(schema_version IN(9,10,11)
-    AND payload->>'schemaVersion'=schema_version::text
-    AND payload->>'contract'='topomare.rockdev.offline-sync.v'||schema_version::text);
-
 -- Link decisions are append-only. The latest decision for a parking/place
 -- tuple is authoritative, so an explicit manual removal survives unchanged
 -- regrouping while an explicit re-add can clear it without erasing history.

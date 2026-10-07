@@ -1,14 +1,15 @@
 import {createHash} from "node:crypto";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { readFileSync } from "node:fs";
-import { loadOfflineWorkspace, submitOfflineFieldBatch,submitOfflineSyncBatchV9,submitOfflineSyncBatchV10 } from "../src/offline-api.js";
+import { loadOfflineWorkspace, submitOfflineFieldBatch,submitOfflineSyncBatchV9,submitOfflineSyncBatchV10,submitOfflineSyncBatchV11 } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV8Schema, RockdevOfflineSyncBatchV9Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,canonicalJson } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import {RockdevOfflineWorkspaceManifestV13Schema,RockdevOfflineSyncBatchV10Schema} from '@topomare/rockdev-contracts';
+import {RockdevOfflineWorkspaceManifestV13Schema,RockdevOfflineSyncBatchV10Schema,
+  RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineSyncBatchV11Schema} from '@topomare/rockdev-contracts';
 import {prepareOfflineApproachRecovery} from '../src/offline-approach-recovery.js';
 
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: vi.fn() }));
@@ -70,7 +71,17 @@ const workspaceV13=()=>{
   return RockdevOfflineWorkspaceManifestV13Schema.parse({...state,snapshot:{snapshotId:crypto.randomUUID(),accountId:id,
     stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
 };
+const workspaceV14=()=>{
+  const {snapshot:_binding,access:_old,...old}=workspaceV13();
+  const state={...old,schemaVersion:14,contract:'topomare.rockdev.offline.v14',access:{approaches:[],parkings:[],
+    ownerContext:[],sectorPreferences:[],networkReleases:[],currentNetwork:null,snapRadiusMetres:25}};
+  return RockdevOfflineWorkspaceManifestV14Schema.parse({...state,snapshot:{snapshotId:crypto.randomUUID(),accountId:id,
+    stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+};
 const approachBatch=()=>RockdevOfflineSyncBatchV10Schema.parse({schemaVersion:10,contract:'topomare.rockdev.offline-sync.v10',
+  batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[{kind:'APPROACH_PREFERENCES',operationId:crypto.randomUUID(),
+    observedAt:timestamp,sectorId:id,expectedRevision:1,preferences:[]}]});
+const approachBatchV11=()=>RockdevOfflineSyncBatchV11Schema.parse({schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11',
   batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[{kind:'APPROACH_PREFERENCES',operationId:crypto.randomUUID(),
     observedAt:timestamp,sectorId:id,expectedRevision:1,preferences:[]}]});
 const fieldBatch=()=>RockdevOfflineSyncBatchV8Schema.parse({
@@ -113,6 +124,22 @@ beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
 afterEach(() => { for (const store of stores.splice(0)) store.close(); vi.unstubAllGlobals(); });
 
 describe("encrypted current offline workspace", () => {
+  it('retains v14 state and v11 receipts without reinterpreting v10 journals',async()=>{
+    const store=await createStore(),workspace=workspaceV14();await store.saveSnapshot({identity:{id,displayName:'Field tester'},
+      cachedAt:timestamp,mediaByPlace:{},workspace});
+    const old={...approachBatch(),accountId:id,sequence:1,submissionState:'NEVER_ATTEMPTED' as const,objects:[]},
+      current={...approachBatchV11(),accountId:id,sequence:2,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};
+    await store.enqueue(old);await store.enqueue(current);await store.markBatchSubmissionAttempted(current.batchId);
+    const operation=current.operations[0]!;
+    await store.recordBatchReceipt(current.batchId,{schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11',batchId:current.batchId,
+      stage:'COMMITTED',replayed:false,acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:id,
+        approachMutation:{schemaVersion:3,contract:'topomare.rockdev.access.v3',mutationId:operation.operationId,
+          resourceKind:'PREFERENCES',resourceId:id,revisions:{preference:2},replayed:false}}]});
+    store.close();const reopened=await RockdevEncryptedOfflineStore.unlock('123456');stores.push(reopened);
+    const entries=await reopened.queueEntries();expect(entries.map(entry=>entry.batch.schemaVersion)).toEqual([10,11]);
+    expect(entries[0]!.batch).toEqual(old);expect(entries[1]!.receipt).toMatchObject({schemaVersion:11,stage:'COMMITTED'});
+    expect((await reopened.loadSnapshot())?.workspace).toEqual(workspace);expect((await reopened.pendingBatches()).map(value=>value.batchId)).toEqual([old.batchId]);
+  });
   it('retains a compared approach recovery, its original receipt and mixed dependencies across restart',async()=>{
     const store=await createStore(),w=workspaceV13(),parkingId=crypto.randomUUID();
     w.access.parkings.push({parkingId,name:'Parking',location:{type:'Point',coordinates:[-9,38]},provenance:{source:'MANUAL'},
@@ -528,6 +555,17 @@ describe("encrypted current offline workspace", () => {
 });
 
 describe("current offline HTTP transport", () => {
+  it('verifies v14 snapshots and sends v11 access operations without journal metadata',async()=>{
+    const workspace=workspaceV14(),request=vi.mocked(apiRequest);request.mockReset();request.mockResolvedValueOnce(new Response(JSON.stringify(workspace)));
+    expect(await loadOfflineWorkspace(undefined,14)).toEqual(workspace);expect(request).toHaveBeenCalledWith('/v14/rockdev/offline/workspace');
+    const saved=approachBatchV11(),operation=saved.operations[0]!;
+    const receipt={schemaVersion:11,contract:'topomare.rockdev.offline-sync.v11',batchId:saved.batchId,stage:'COMMITTED',replayed:false,
+      acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:id,approachMutation:{schemaVersion:3,
+        contract:'topomare.rockdev.access.v3',mutationId:operation.operationId,resourceKind:'PREFERENCES',resourceId:id,
+        revisions:{preference:2},replayed:false}}]};
+    request.mockResolvedValueOnce(new Response(JSON.stringify(receipt)));expect(await submitOfflineSyncBatchV11(saved)).toEqual(receipt);
+    expect(request).toHaveBeenLastCalledWith('/v11/rockdev/offline/batches',expect.objectContaining({body:JSON.stringify(saved)}));
+  });
   it('verifies v13 snapshots and sends original v10 identities without stored metadata',async()=>{
     const workspace=workspaceV13(),request=vi.mocked(apiRequest);request.mockReset();
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspace)));

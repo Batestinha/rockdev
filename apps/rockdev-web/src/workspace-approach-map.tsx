@@ -9,11 +9,18 @@ import {useLanguage} from './language.js';
 export type ApproachMapState={
   center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
-  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;
+  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;
 };
 export type ApproachMapVertex={id:string;coordinate:ApproachCoordinate;label:string;drag?:{section:number;vertex:number}};
 export type WorkspaceApproachDraft={data:GeoJSON.FeatureCollection;vertices:ApproachMapVertex[];
   onDrag:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void};
+export type WorkspaceAccessPathChoice={approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
+export type WorkspaceAccessOverlay={
+  sectorId:string;
+  parkings:{parkingId:string;name:string;coordinate:ApproachCoordinate}[];
+  lines:{lineId:string;coordinates:ApproachCoordinate[];preferred:boolean;choices:WorkspaceAccessPathChoice[]}[];
+  onParking:(parkingId:string)=>void;onPaths:(choices:WorkspaceAccessPathChoice[])=>void;
+};
 export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditing|undefined)=>void)|undefined>(undefined);
 
 export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCollection;vertices:ApproachMapVertex[]}{
@@ -27,7 +34,8 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   if(state.radiusMetres)for(const anchor of state.drawing?.anchors??[])features.push({type:'Feature',properties:{kind:'radius'},geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,state.radiusMetres)]}});
   for(const endpoint of state.endpoints??[])vertices.push({id:endpoint.id,label:endpoint.name,coordinate:endpoint.coordinate});
   state.drawing?.sections.forEach((section,sectionIndex)=>section.coordinates.forEach((coordinate,vertex)=>{
-    if(!state.readOnly&&section.mode==='FREE'&&vertex>0&&vertex<section.coordinates.length-1)
+    if(!state.readOnly&&section.mode==='FREE'&&vertex>0&&(vertex<section.coordinates.length-1||
+      state.freeFinalEndpoint&&sectionIndex===state.drawing!.sections.length-1&&vertex===section.coordinates.length-1))
       vertices.push({id:`section:${sectionIndex}:${vertex}`,coordinate,label:`Free vertex ${vertex+1}: drag or use arrow keys`,drag:{section:sectionIndex,vertex}});
   }));
   state.drawing?.anchors.forEach((coordinate,vertex)=>vertices.push({id:`anchor:${vertex}`,coordinate,label:`Path anchor ${vertex+1}`,

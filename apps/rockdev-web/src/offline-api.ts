@@ -1,5 +1,6 @@
 import {
-  RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,canonicalJson,
+  RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
+  RockdevOfflineWorkspaceManifestV14Schema,canonicalJson,
   RockdevOfflineSyncBatchV8Schema,
   RockdevOfflineSyncResponseV8Schema,
   type RockdevOfflineSyncBatchV8,
@@ -7,6 +8,7 @@ import {
   RockdevOfflineSyncReceiptV9Schema,
   type RockdevOfflineSyncBatchV9,
   RockdevOfflineSyncBatchV10Schema,RockdevOfflineSyncReceiptV10Schema,type RockdevOfflineSyncBatchV10,
+  RockdevOfflineSyncBatchV11Schema,RockdevOfflineSyncReceiptV11Schema,type RockdevOfflineSyncBatchV11,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import {IncrementalSha256} from "./sha256-incremental.js";
@@ -23,15 +25,16 @@ async function responseError(response: Response): Promise<Error> {
   }
 }
 
-export async function loadOfflineWorkspace(projectId?: string,current:boolean|13=false) {
+export async function loadOfflineWorkspace(projectId?: string,current:boolean|13|14=false) {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("projectId", projectId);
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-  const response = await apiRequest(`/${current===13?'v13':current?"v12":"v8"}/rockdev/offline/workspace${suffix}`);
+  const response = await apiRequest(`/${current===14?'v14':current===13?'v13':current?"v12":"v8"}/rockdev/offline/workspace${suffix}`);
   if (!response.ok) throw await responseError(response);
   const body=await response.json();
   if(!current)return parseServerContract(RockdevOfflineWorkspaceManifestV11Schema,body,"offline workspace");
-  const workspace=current===13?parseServerContract(RockdevOfflineWorkspaceManifestV13Schema,body,'offline workspace v13'):
+  const workspace=current===14?parseServerContract(RockdevOfflineWorkspaceManifestV14Schema,body,'offline workspace v14'):
+    current===13?parseServerContract(RockdevOfflineWorkspaceManifestV13Schema,body,'offline workspace v13'):
     parseServerContract(RockdevOfflineWorkspaceManifestV12Schema,body,"offline workspace v12");
   const {snapshot,...state}=workspace;
   const digest=new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex();
@@ -66,4 +69,13 @@ export async function submitOfflineSyncBatchV10(batch:RockdevOfflineSyncBatchV10
     headers:{'content-type':'application/json'},body:JSON.stringify(input),...(signal?{signal}:{})});
   if(!response.ok)throw await responseError(response);
   return parseServerContract(RockdevOfflineSyncReceiptV10Schema,await response.json(),'offline sync v10');
+}
+
+export async function submitOfflineSyncBatchV11(batch:RockdevOfflineSyncBatchV11,signal?:AbortSignal){
+  const input=RockdevOfflineSyncBatchV11Schema.parse({schemaVersion:batch.schemaVersion,
+    contract:batch.contract,batchId:batch.batchId,deviceId:batch.deviceId,createdAt:batch.createdAt,operations:batch.operations});
+  const response=await apiRequest('/v11/rockdev/offline/batches',{method:'POST',
+    headers:{'content-type':'application/json'},body:JSON.stringify(input),...(signal?{signal}:{})});
+  if(!response.ok)throw await responseError(response);
+  return parseServerContract(RockdevOfflineSyncReceiptV11Schema,await response.json(),'offline sync v11');
 }

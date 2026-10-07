@@ -3,6 +3,12 @@ import {describe,expect,it} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevSharedApproachServiceV3} from '../src/rockdev/shared-approach-service-v3.js';
 import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
+import {RockdevOfflineApproachSyncV11} from '../src/rockdev/offline-approach-sync-v11.js';
+import {RockdevOfflineSyncV11Service} from '../src/rockdev/offline-sync-v11-service.js';
+import {RockdevOfflineSyncV9Service} from '../src/rockdev/offline-sync-v9-service.js';
+import {RockdevPlaceService} from '../src/rockdev/place-service.js';
+import {CollaborationService} from '../src/rockdev/collaboration-service.js';
+import type {AccessService} from '../src/access-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('entry-free shared approaches v3',()=>{
@@ -41,6 +47,17 @@ describe.skipIf(!file)('entry-free shared approaches v3',()=>{
       expect(accessA.approaches[0]!.owners.filter(owner=>owner.sectorId===sectorA)).toHaveLength(2);
       expect(accessB.approaches[0]!.owners.filter(owner=>owner.pathId===sharedPath)).toHaveLength(2);
       expect(accessA.approaches[0]!.paths.find(path=>path.pathId===sharedPath)!.coordinates.at(-1)).toEqual([-8.46,40.03]);
+      const allowed={check:async()=>({allowed:true})} as unknown as AccessService,
+        legacySync=new RockdevOfflineSyncV9Service(pool,allowed,new RockdevPlaceService(pool,allowed),new CollaborationService(pool)),
+        offline=new RockdevOfflineSyncV11Service(pool,legacySync,new RockdevOfflineApproachSyncV11(allowed,service)),
+        operationId=randomUUID(),batch={schemaVersion:11 as const,contract:'topomare.rockdev.offline-sync.v11' as const,
+          batchId:randomUUID(),deviceId:randomUUID(),createdAt:'2026-10-07T12:01:00Z',operations:[{kind:'APPROACH_PATH' as const,
+            operationId,observedAt:'2026-10-07T12:01:00Z',approachId,pathId:alternativePath,selectedSectorIds:[sectorA],
+            ownerContext:accessA.ownerContext.filter(context=>context.pathId===alternativePath),notes:{expectedRevision:1,value:'Saved offline'}}]};
+      const synced=await offline.submit(actor,batch);expect(synced).toMatchObject({stage:'COMMITTED',results:[{status:'APPLIED',recordId:alternativePath,
+        approachMutation:{schemaVersion:3,resourceKind:'PATH',resourceId:alternativePath}}]});
+      expect((await offline.submit(actor,batch)).replayed).toBe(true);
+      expect((await service.forPlace(actor,sectorA)).approaches[0]!.paths.find(path=>path.pathId===alternativePath)!.notes).toBe('Saved offline');
       const forked=await service.path(actor,approachId,sharedPath,{...common(),selectedSectorIds:[sectorA],
         ownerContext:accessA.ownerContext,notes:{expectedRevision:1,value:'A-only note'}});
       expect(forked.forkedPathId).toBeDefined();

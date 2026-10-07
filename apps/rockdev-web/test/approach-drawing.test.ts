@@ -29,4 +29,12 @@ describe('mixed approach drawing',()=>{
       for(const point of ring)expect(approachLength([start,point])).toBeCloseTo(radius,3);}
     expect(()=>approachSnapRadiusRing(start,101)).toThrow('1 to 100');
   });
+  it('keeps only the parking start fixed when the final endpoint is free',()=>{
+    const start:ApproachCoordinate=[-9,38],arrival:ApproachCoordinate=[-8.998,38],moved:ApproachCoordinate=[-8.9975,38.0002];
+    let history=approachDrawingHistory(start);history=addApproachAnchor(history,arrival);history=commitApproachSection(history,'FREE');
+    const edited=dragFreeApproachVertex(history,0,1,moved,true);
+    expect(completeApproachDrawing(edited.present,start)[0]!.coordinates).toEqual([start,moved]);
+    expect(()=>completeApproachDrawing(edited.present,start,arrival)).toThrow('shared segment joined');
+    expect(()=>dragFreeApproachVertex(history,0,1,moved)).toThrow('Shared endpoints');
+  });
 });

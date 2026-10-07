@@ -1,5 +1,5 @@
 import {useLanguage} from './language.js';
-import type {WorkspaceApproachDraft} from './workspace-approach-map.js';
+import type {WorkspaceApproachDraft,WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import type {ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
 import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
@@ -619,7 +619,7 @@ export function PlaceMap({
   online = true,
   imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker,
-  geometryDraft, geometryFrame, approachDraft,
+  geometryDraft, geometryFrame, approachDraft,accessOverlay,accessFitRevision=0,
   onDetectorCandidateSelect, onCandidateGroupSelect, candidateGroupExplore, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
@@ -673,6 +673,7 @@ export function PlaceMap({
   draftMarker?: [number, number];
   geometryDraft?: PlaceGeometryDraft;
   approachDraft?:WorkspaceApproachDraft;
+  accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
   onSelect: (placeId: string) => void;
   onDetectorCandidateSelect?: (candidateId: string) => void;
@@ -1150,6 +1151,40 @@ export function PlaceMap({
     }
     return()=>{for(const handle of handles)handle.remove();};
   },[approachDraft,mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    let source=instance.getSource('rockdev-access-overlay') as GeoJSONSource|undefined;
+    const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:(accessOverlay?.lines??[]).map(line=>({type:'Feature',
+      id:line.lineId,properties:{lineId:line.lineId,preferred:line.preferred},geometry:{type:'LineString',coordinates:line.coordinates}}))};
+    if(!source&&accessOverlay){instance.addSource('rockdev-access-overlay',{type:'geojson',data});
+      instance.addLayer({id:'rockdev-access-path-casing',type:'line',source:'rockdev-access-overlay',paint:{'line-color':'#ffffff',
+        'line-opacity':.86,'line-width':['case',['boolean',['get','preferred'],false],8,6]}});
+      instance.addLayer({id:'rockdev-access-paths',type:'line',source:'rockdev-access-overlay',paint:{
+        'line-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a'],
+        'line-width':['case',['boolean',['get','preferred'],false],5,3]}});source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
+    source?.setData(data);
+    const markers:Marker[]=[];
+    for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
+      button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
+      if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();accessOverlay?.onParking(parking.parkingId);});
+      markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
+    const click=(event:maplibregl.MapMouseEvent)=>{if(approachDraft||!accessOverlay)return;
+      const feature=instance.queryRenderedFeatures(event.point,{layers:['rockdev-access-paths']})[0],line=accessOverlay.lines.find(value=>value.lineId===feature?.properties?.lineId);
+      if(line){event.originalEvent.stopPropagation();accessOverlay.onPaths(line.choices);}};
+    const enter=()=>{instance.getCanvas().style.cursor=approachDraft?'crosshair':'pointer';},leave=()=>{instance.getCanvas().style.cursor='';};
+    if(instance.getLayer('rockdev-access-paths')){instance.on('click','rockdev-access-paths',click);instance.on('mouseenter','rockdev-access-paths',enter);instance.on('mouseleave','rockdev-access-paths',leave);}
+    return()=>{for(const marker of markers)marker.remove();if(instance.getLayer('rockdev-access-paths')){
+      instance.off('click','rockdev-access-paths',click);instance.off('mouseenter','rockdev-access-paths',enter);instance.off('mouseleave','rockdev-access-paths',leave);}};
+  },[accessOverlay,approachDraft,mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!accessOverlay||accessFitRevision<=0)return;
+    const coordinates=[...accessOverlay.parkings.map(value=>value.coordinate),...accessOverlay.lines.flatMap(value=>value.coordinates)];
+    if(selectedFootprint)coordinates.push(...selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
+    const bounds=new maplibregl.LngLatBounds();for(const coordinate of coordinates)bounds.extend(coordinate);
+    instance.fitBounds(bounds,{padding:{top:48,right:48,bottom:Math.max(48,mapBottomInset+24),left:48},maxZoom:18,duration:250});
+  },[accessFitRevision,accessOverlay,mapRevision,mapBottomInset,selectedFootprint]);
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!geometryFrame||lastGeometryFrame.current===geometryFrame.key)return;
