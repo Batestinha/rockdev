@@ -1,0 +1,57 @@
+import {z} from 'zod';
+import {UuidSchema} from './common.js';
+import {ApproachNetworkBindingSchema,ApproachNetworkManifestSchema} from './approach-network.js';
+import {ApproachOwnerContextV3Schema,ApproachRecordV3Schema} from './rockdev-access-v3.js';
+import {RockdevParkingRecordSchema} from './rockdev-access.js';
+import {RockdevOfflineWorkspaceManifestV12Schema} from './rockdev-offline-workspace-v12.js';
+import {RockdevOfflineFieldProblemV13Schema} from './rockdev-offline-workspace-v13.js';
+
+export const ROCKDEV_WORKSPACE_V14_CONTRACT='topomare.rockdev.offline.v14' as const;
+export const RockdevOfflineApproachContextV3Schema=z.object({
+  approaches:z.array(ApproachRecordV3Schema).max(10_000),parkings:z.array(RockdevParkingRecordSchema).max(10_000),
+  ownerContext:z.array(ApproachOwnerContextV3Schema).max(50_000),
+  sectorPreferences:z.array(z.object({sectorId:UuidSchema,revision:z.number().int().positive().safe()}).strict()).max(50_000),
+  networkReleases:z.array(z.object({binding:ApproachNetworkBindingSchema,manifest:ApproachNetworkManifestSchema}).strict()).max(128),
+  currentNetwork:ApproachNetworkBindingSchema.nullable(),snapRadiusMetres:z.number().finite().min(1).max(100),
+}).strict().superRefine((access,ctx)=>{
+  const unique=(ids:string[])=>new Set(ids).size===ids.length;
+  if(!unique(access.approaches.map(approach=>approach.approachId))||!unique(access.parkings.map(parking=>parking.parkingId))||
+    !unique(access.ownerContext.map(owner=>`${owner.approachId}:${owner.sectorId}:${owner.pathId}`))||
+    !unique(access.sectorPreferences.map(preference=>preference.sectorId))||!unique(access.networkReleases.map(release=>release.binding.releaseId)))
+    ctx.addIssue({code:'custom',message:'Saved access components and association contexts must be unique'});
+  const parking=new Map(access.parkings.map(value=>[value.parkingId,value])),contexts=new Map(access.ownerContext.map(value=>[
+    `${value.approachId}:${value.sectorId}:${value.pathId}`,value])),preferences=new Map(access.sectorPreferences.map(value=>[value.sectorId,value.revision]));
+  const releases=new Map(access.networkReleases.map(value=>[value.binding.releaseId,value]));
+  for(const release of access.networkReleases)if(release.binding.releaseId!==release.manifest.releaseId)
+    ctx.addIssue({code:'custom',message:'Network manifest must bind its retained release'});
+  if(access.currentNetwork){const current=releases.get(access.currentNetwork.releaseId);
+    if(!current||current.binding.manifestSha256!==access.currentNetwork.manifestSha256)
+      ctx.addIssue({code:'custom',message:'Current authoring network must bind one retained immutable manifest'});}
+  for(const approach of access.approaches){const start=parking.get(approach.parkingId)?.location.coordinates;
+    for(const owner of approach.owners){const path=approach.paths.find(value=>value.pathId===owner.pathId),context=contexts.get(
+        `${approach.approachId}:${owner.sectorId}:${owner.pathId}`);
+      if(!path||!start||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
+        context.preferenceRevision!==owner.preferenceRevision||preferences.get(owner.sectorId)!==owner.preferenceRevision||
+        JSON.stringify(path.coordinates[0])!==JSON.stringify(start))ctx.addIssue({code:'custom',
+          message:'Saved paths require exact parking starts and every affected Sector/path context'});}
+    for(const segment of approach.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
+      const release=releases.get(section.network.releaseId);if(!release||release.binding.manifestSha256!==section.network.manifestSha256)
+        ctx.addIssue({code:'custom',message:'Saved Follow sections must retain their digest-bound network release'});}}
+});
+export type RockdevOfflineApproachContextV3=z.infer<typeof RockdevOfflineApproachContextV3Schema>;
+export const RockdevOfflineWorkspaceManifestV14Schema=RockdevOfflineWorkspaceManifestV12Schema.innerType().extend({
+  schemaVersion:z.literal(14),contract:z.literal(ROCKDEV_WORKSPACE_V14_CONTRACT),
+  fieldProblems:z.array(RockdevOfflineFieldProblemV13Schema).max(50_000),access:RockdevOfflineApproachContextV3Schema,
+}).strict().superRefine((workspace,ctx)=>{
+  const {access,fieldProblems,...legacy}=workspace,checked=RockdevOfflineWorkspaceManifestV12Schema.safeParse({...legacy,schemaVersion:12,
+    contract:'topomare.rockdev.offline.v12',fieldProblems:fieldProblems.map(({drawingStatus:_status,complete:_complete,...problem})=>problem)});
+  if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
+  const sectors=new Set(workspace.placeHierarchy.places.filter(place=>place.kind==='SECTOR').map(place=>place.placeId));
+  if(access.ownerContext.some(owner=>!sectors.has(owner.sectorId)))ctx.addIssue({code:'custom',path:['access'],message:'Saved owners must be workspace Sectors'});
+  const bases=new Map(workspace.drawingBases.map(base=>[base.drawingDocumentId,base]));
+  for(const problem of fieldProblems){const revision=problem.drawingStatus.revision,base=bases.get(problem.drawingDocumentId);
+    if(revision&&(revision.revisionId!==base?.revisionId||revision.revisionNumber!==base.revisionNumber||
+      revision.renderedPngSha256!==base.renderedPngSha256||revision.verifiedAt!==base.verifiedAt))
+      ctx.addIssue({code:'custom',path:['fieldProblems'],message:'Verified problem pixels must bind the saved drawing base'});}
+});
+export type RockdevOfflineWorkspaceManifestV14=z.infer<typeof RockdevOfflineWorkspaceManifestV14Schema>;

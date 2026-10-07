@@ -6,6 +6,7 @@ import {
   ApproachRetireV3Schema,ApproachSegmentPatchV3Schema,RockdevAccessPlaceResponseV3Schema,
   RockdevHistoricalApproachV3Schema,RockdevParkingContextV3Schema,RockdevParkingCreateRequestV3Schema,
   RockdevParkingRetireRequestV3Schema,RockdevParkingUpdateRequestV3Schema,SectorApproachPreferencesV3Schema,
+  RockdevOfflineApproachContextV3Schema,
   approachComponentIdentity,canonicalJson,connectApproachParkingV3,createApproachRecordV3,editApproachIdentityV3,
   editApproachMembershipV3,editApproachPathV3,editApproachSegmentV3,matchesApproachPathFiltersV3,
   requireApproachOwnerContextV3,retireApproachV3,type ApproachOwnerContextV3Schema,type ApproachRecordV3,
@@ -105,6 +106,32 @@ export class RockdevSharedApproachServiceV3{
     await this.pool.query(`INSERT INTO rockdev.account_approach_preferences(actor_user_id,snap_radius_metres) VALUES($1,$2)
       ON CONFLICT(actor_user_id) DO UPDATE SET snap_radius_metres=$2`,[actorUserId,radius]);
     return {snapRadiusMetres:radius};
+  }
+
+  async offlineContext(actorUserId:string,sectorIds:string[],client:PoolClient){
+    await this.requireV3Read(client);
+    const rows=(await client.query<{payload:unknown}>(`SELECT approach.payload FROM rockdev.shared_approaches approach
+      WHERE approach.retired_at IS NULL AND approach.access_schema_version=3 AND EXISTS(
+        SELECT 1 FROM rockdev.shared_approach_owners owner WHERE owner.approach_id=approach.id
+          AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[])) ORDER BY approach.id LIMIT 10001`,[sectorIds])).rows;
+    if(rows.length>10000)throw new Error('Approaches exceed the bounded offline snapshot');
+    const approaches:ApproachRecordV3[]=[];
+    for(const row of rows)approaches.push(await this.hydrate(client,ApproachRecordV3Schema.parse(row.payload)));
+    const {parkings}=await this.legacy.snapshotEndpoints(client);
+    const sectorPreferences=(await client.query<{sector_id:string;revision:string}>(`SELECT sector_id,revision::text
+      FROM rockdev.sector_approach_preferences WHERE sector_id=ANY($1::uuid[]) ORDER BY sector_id`,[sectorIds])).rows;
+    const bindings=new Map<string,{releaseId:string;manifestSha256:string}>(),current=await this.network.current(client);
+    if(current)bindings.set(current.releaseId,current);
+    for(const approach of approaches)for(const segment of approach.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
+      const old=bindings.get(section.network.releaseId);if(old&&old.manifestSha256!==section.network.manifestSha256)
+        throw new Error('Approach release has conflicting pinned manifests');bindings.set(section.network.releaseId,section.network);}
+    const networkReleases=[];
+    for(const binding of bindings.values())networkReleases.push({binding,manifest:(await this.network.manifest(binding.releaseId,binding.manifestSha256,client)).manifest});
+    const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences
+      WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
+    return RockdevOfflineApproachContextV3Schema.parse({approaches,parkings,ownerContext:this.context(approaches),networkReleases,
+      currentNetwork:current,snapRadiusMetres:radius,sectorPreferences:sectorIds.map(sectorId=>({sectorId,
+        revision:Number(sectorPreferences.find(preference=>preference.sector_id===sectorId)?.revision??1)}))});
   }
 
   async create(actorUserId:string,input:z.infer<typeof ApproachCreateRequestV3Schema>){

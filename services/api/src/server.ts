@@ -2,7 +2,9 @@ import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import {localizeContainerNames} from './rockdev/container-names.js';
 import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
 import {RockdevOfflineSyncV10Error,RockdevOfflineSyncV10Service} from './rockdev/offline-sync-v10-service.js';
+import {RockdevOfflineSyncV11Error,RockdevOfflineSyncV11Service} from './rockdev/offline-sync-v11-service.js';
 import {RockdevOfflineApproachSyncV10} from './rockdev/offline-approach-sync-v10.js';
+import {RockdevOfflineApproachSyncV11} from './rockdev/offline-approach-sync-v11.js';
 import {RockdevOfflinePhotoSyncV9} from "./rockdev/offline-photo-sync-v9.js";
 import {RockdevOfflineReplacementSyncV9} from "./rockdev/offline-replacement-sync-v9.js";
 import {RockdevOfflineMarkupSyncV9} from "./rockdev/offline-markup-sync-v9.js";
@@ -366,6 +368,7 @@ export function createServer(input: {
     new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway),new RockdevOfflineMarkupSyncV9(topoWorkflows),
     new RockdevOfflineReplacementSyncV9(photoReplacements,new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway)));
   const offlineSyncV10=new RockdevOfflineSyncV10Service(input.pool,offlineSyncV9,new RockdevOfflineApproachSyncV10(input.access,sharedApproaches));
+  const offlineSyncV11=new RockdevOfflineSyncV11Service(input.pool,offlineSyncV9,new RockdevOfflineApproachSyncV11(input.access,sharedApproachesV3));
   if (input.drawpileActivityToken) {
     server.put("/internal/v1/drawpile/editor-activity", { bodyLimit: 262_144 }, async (request, reply) => {
       if (!tokenMatches(request.headers.authorization, input.drawpileActivityToken!)) {
@@ -505,7 +508,8 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
-    if(error instanceof RockdevOfflineSyncV9Error||error instanceof RockdevOfflineSyncV10Error)return reply.code(error.code==="batch_not_found"?404:409)
+    if(error instanceof RockdevOfflineSyncV9Error||error instanceof RockdevOfflineSyncV10Error||error instanceof RockdevOfflineSyncV11Error)
+      return reply.code(error.code==="batch_not_found"?404:409)
       .send({error:error.code,message:error.message});
     if(error instanceof LnegOgcUnavailableError)return reply.code(503).header('retry-after','60')
       .send({error:error.code});
@@ -1769,6 +1773,13 @@ export function createServer(input: {
       try{return await offline.nationalWorkspaceManifestV13(actor.topomareUserId,sharedApproaches);}
       catch(error){return domainError(error,reply);}
     }));
+  server.get('/v14/rockdev/offline/workspace',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async actor=>{
+      if(input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v11_disabled'});
+      if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+      try{return await offline.nationalWorkspaceManifestV14(actor.topomareUserId,sharedApproachesV3);}
+      catch(error){return domainError(error,reply);}
+    }));
   server.post("/v8/rockdev/offline/field-batches",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const batch=RockdevOfflineSyncBatchV8Schema.parse(request.body);
@@ -1819,6 +1830,21 @@ export function createServer(input: {
       if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
       const {batchId}=z.object({batchId:UuidSchema}).strict().parse(request.params);
       try{return await offlineSyncV10.status(actor.topomareUserId,batchId)??reply.code(404).send({error:'batch_not_found'});}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.post('/v11/rockdev/offline/batches',{bodyLimit:2_097_152},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async(actor,credential)=>{
+      if(input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v11_disabled'});
+      if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+      try{return await offlineSyncV11.submit(actor.topomareUserId,request.body,rockdbCredential(credential));}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get('/v11/rockdev/offline/batches/:batchId',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async actor=>{
+      if(input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v11_disabled'});
+      if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+      const {batchId}=z.object({batchId:UuidSchema}).strict().parse(request.params);
+      try{return await offlineSyncV11.status(actor.topomareUserId,batchId)??reply.code(404).send({error:'batch_not_found'});}
       catch(error){return domainError(error,reply);}
     }));
   server.get("/v9/rockdev/offline/batches/:batchId",async(request,reply)=>
