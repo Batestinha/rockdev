@@ -20,6 +20,8 @@ export const DiscoveryDownloadsSchema=z.object({
     cellId:UuidSchema,jobId:UuidSchema.nullable(),phase:DiscoveryDownloadPhaseSchema,center:z.tuple([z.number(),z.number()]),
     totalFiles:z.number().int().nonnegative(),validatedFiles:z.number().int().nonnegative(),publishedFiles:z.number().int().nonnegative(),
     totalBytes:z.number().nonnegative(),validatedBytes:z.number().nonnegative(),startedAt:IsoDateTimeSchema.nullable(),
+    // Legacy name: this is an unexpired claim with a transfer report, not proof
+    // of a currently running host process. Present it with heartbeatAt.
     lastActivityAt:IsoDateTimeSchema,completedAt:IsoDateTimeSchema.nullable(),heartbeatAt:IsoDateTimeSchema.nullable(),workerAlive:z.boolean(),
     failureCode:z.string().max(128).nullable(),retryAt:IsoDateTimeSchema.nullable(),
     currentFile:z.object({ordinal:z.number().int().nonnegative(),collection:z.string().max(255),name:z.string().max(255),

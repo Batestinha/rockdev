@@ -2,8 +2,8 @@
 
 Discovery exposes authenticated, read-only `/v5/rockdev/detector/progress` and
 `/v7/rockdev/detector/coverage` projections. The first separates acquisition,
-registration, LiDAR scans and imagery scans. A worker is running only while its
-lease is valid and processing is enabled. The second uses indexed footprints,
+registration, LiDAR scans and imagery scans. Worker activity is derived from
+leases and reports, not a direct host process check. The second uses indexed footprints,
 selects fixed native grid cells intersecting the survey and viewport, and coarsens its grid
 to keep responses below 500 features. Coverage describes processed source
 extents; nodata gaps and field suitability are not established by completion.
@@ -22,9 +22,12 @@ heartbeats, completion time, retry time and a map location button. Verified-byte
 progress excludes the file currently in transit. Download evidence remains
 separate from scan completion and field review.
 
-The right panel names the file currently downloading from its frozen inventory.
-Its determinate bar counts verified files; an in-flight file uses an indeterminate
-bar because the existing acquisition evidence does not report partial byte counts.
+The right panel names the last reported file from its frozen inventory and shows
+the last worker report time. Its determinate bar counts verified files. It does
+not animate a live transfer: partial byte counts and physical worker presence are
+not established by the acquisition evidence. A valid lease can outlive a stopped
+worker; the retained `workerAlive` API field is this lease projection, not proof
+that a process is running now.
 **Detection activity** refreshes every five seconds and shows the leased cell,
 source files, reported processing stage and completed-stage count. Stages have
 unequal durations; the bar is not an estimated time percentage. A disconnected or
@@ -44,9 +47,9 @@ coverage concurrency is limited to two reads, and abandoned queued camera
 requests are discarded before acquiring a database connection. Source payloads
 are decoded only for the bounded page; global views preserve the same policy.
 
-The orange **Downloading data now** map state requires a current DGT claim or
+The **Last reported: downloading data** map state requires a current DGT claim or
 heartbeat lease and a downloading event. An expired lease, paused area or failed
-job cannot remain live. Verification has its own state. Current transfers take
+job cannot retain this state. Verification has its own last-reported state. These reports take
 precedence over earlier processed sources in all three coverage source modes;
 the selected area's scan and source measurements remain visible. Global status
 explains when the bounded processing backlog or pending source registration
