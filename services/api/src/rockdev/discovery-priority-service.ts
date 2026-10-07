@@ -134,6 +134,15 @@ export async function advancePriorityEvaluation(pool:DatabasePool,raw:unknown) {
 }
 
 export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:string) {
+  if((await db.query('SELECT 1 WHERE rockdev.scanning_manual_only()')).rowCount){
+    await db.query(`INSERT INTO rockdev.scanning_selection_admissions(selection_id,batch_id,selection_revision,acquisition_cell_id,decision)
+      SELECT link.selection_id,link.batch_id,link.selection_revision,a.id,
+        jsonb_build_object('selectionName',s.name,'selectionRevision',s.revision,'queuePosition',s.queue_position,'inputs',b.inputs)
+      FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
+      JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id JOIN rockdev.national_acquisition_cells a ON a.id=$1
+      WHERE link.active AND rockdev.scanning_manual_ready(b.id) AND rockdev.scanning_acquisition_allowed(a.cell_x,a.cell_y,a.plan_id)
+      ON CONFLICT DO NOTHING`,[cellId]);return;
+  }
   const active=(await db.query<{execution_id:string}>("SELECT execution_id FROM rockdev.scanning_control WHERE execution_id IS NOT NULL")).rows[0];
   if(active){
     const decision=(await db.query(`SELECT jsonb_build_object('ordering',rockdev.discovery_geographic_acquisition_order(a),
@@ -155,13 +164,22 @@ export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:stri
     WHERE a.id=$1 ON CONFLICT DO NOTHING`,[cellId]);
 }
 export async function freezeJobPriority(db:DiscoveryDatabase,jobId:string) {
+  if((await db.query('SELECT 1 WHERE rockdev.scanning_manual_only()')).rowCount){
+    await db.query(`INSERT INTO rockdev.scanning_selection_admissions(selection_id,batch_id,selection_revision,job_id,decision)
+      SELECT link.selection_id,link.batch_id,link.selection_revision,j.id,
+        jsonb_build_object('selectionName',s.name,'selectionRevision',s.revision,'queuePosition',s.queue_position,'inputs',b.inputs,'workSha256',j.work_sha256)
+      FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
+      JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id JOIN rockdev.discovery_jobs j ON j.id=$1
+      WHERE link.active AND rockdev.scanning_manual_ready(b.id) AND j.territory='MAINLAND' AND j.kind IN ('SCAN','REGISTER_SOURCE')
+        AND rockdev.scanning_job_selected(j) ON CONFLICT DO NOTHING`,[jobId]);return;
+  }
   if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
   await db.query(`INSERT INTO rockdev.discovery_priority_job_decisions(job_id,decision)
     SELECT id,rockdev.discovery_job_priority(j)||jsonb_build_object('frozen',true,'geographic',rockdev.discovery_geographic_job_order(j)) FROM rockdev.discovery_jobs j
     WHERE id=$1 AND kind<>'REFRESH_PRIORITIES' ON CONFLICT DO NOTHING`,[jobId]);
 }
 export async function refreshCellPriority(db:DiscoveryDatabase,x:number,y:number) {
-  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return;
   await db.query(`WITH v AS MATERIALIZED (SELECT p.effective_revision revision,
     rockdev.discovery_priority_evaluate($1,$2,r.rules) d FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.effective_revision)
@@ -171,7 +189,7 @@ export async function refreshCellPriority(db:DiscoveryDatabase,x:number,y:number
       unknown_rules=excluded.unknown_rules,matched_rules=excluded.matched_rules,evaluated_at=clock_timestamp()`,[x,y]);
 }
 export async function hasDynamicPriorityRules(db:DiscoveryDatabase) {
-  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return false;
   return Boolean((await db.query(`SELECT 1 FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.effective_revision,
     jsonb_array_elements(r.rules) rule,jsonb_array_elements(rule->'conditions') condition
@@ -204,7 +222,7 @@ async function cacheAcquisitionScores(db:DiscoveryDatabase,revision:number) {
     ORDER BY a.id,s.score DESC,s.cell_x,s.cell_y ON CONFLICT(revision,cell_id) DO UPDATE SET decision=excluded.decision`,[revision]);
 }
 export async function pendingPriorityInputRefresh(db:DiscoveryDatabase) {
-  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return false;
   return Boolean((await db.query(`SELECT 1 FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.current_revision
     WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(r.rules) q WHERE (q->>'enabled')::boolean)
@@ -228,14 +246,14 @@ export async function queuePriorityInputRefresh(pool:DatabasePool) {
   });
 }
 export async function finishPriorityEvaluation(db:DiscoveryDatabase,revision:number) {
-  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return;
   await db.query(`UPDATE rockdev.discovery_priority_control p SET effective_revision=$1 FROM rockdev.discovery_priority_rule_sets r
     WHERE r.revision=$1 AND r.automatic AND p.current_revision=$1`,[revision]);
 }
 async function rejectLegacyPriorityChange(db:DiscoveryDatabase){
   await db.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
-  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)
-    discoveryFail('scanning_plan_active','Edit the Scanning plan to change stage selection and priorities');
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)
+    discoveryFail('scanning_plan_retired','Use persistent manual selections to choose cells and queue order');
 }
 async function cancelObsoleteAutomaticEvaluations(db:DiscoveryDatabase) {
   await db.query(`UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='PRIORITY_INPUTS_SUPERSEDED',lease_id=NULL,lease_until=NULL

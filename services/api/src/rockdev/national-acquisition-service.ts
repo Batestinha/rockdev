@@ -126,7 +126,7 @@ export class NationalAcquisitionService {
             <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;
       if(ordinary||bridge)return ordinary;
     }
-    if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount){
+    if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount){
       // Reduce the national grid to the compiled active frontier before reading
       // queue state. Calling scanning_acquisition_allowed for every national cell
       // repeatedly evaluates manual-stage gates and exceeds the host admission

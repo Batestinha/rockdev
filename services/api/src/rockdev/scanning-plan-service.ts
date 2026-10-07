@@ -34,8 +34,7 @@ async function continueLegacyManualRequests(db:DiscoveryDatabase,inputs:Scanning
     SELECT c.id,c.actor_user_id,c.request_sha256,c.created_at,m.cell_x,m.cell_y
     FROM rockdev.discovery_manual_scan_cells m JOIN rockdev.discovery_manual_scan_commands c ON c.id=m.request_id
     WHERE m.state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')
-    ORDER BY c.created_at,c.id,m.cell_x,m.cell_y LIMIT 101`)).rows;
-  if(rows.length>100)discoveryFail('legacy_manual_bound','Resolve the legacy manual queue before activating the first plan');
+    ORDER BY c.created_at,c.id,m.cell_x,m.cell_y`)).rows;
   const requests=new Set<string>();
   for(const row of rows){
     if(!requests.has(row.id)){
@@ -49,8 +48,8 @@ async function continueLegacyManualRequests(db:DiscoveryDatabase,inputs:Scanning
   }
 }
 export async function scanningInputs(db:DiscoveryDatabase):Promise<ScanningInputs|null>{
-  const row=(await db.query<{inputs:unknown}>(`SELECT r.inputs FROM rockdev.scanning_control c
-    JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision WHERE c.execution_id IS NOT NULL`)).rows[0];
+  const row=(await db.query<{inputs:unknown}>(`SELECT b.inputs FROM rockdev.scanning_manual_batches b
+    WHERE rockdev.scanning_manual_ready(b.id) ORDER BY b.created_at,b.id LIMIT 1`)).rows[0];
   return row?readScanningInputs(row.inputs):null;
 }
 export async function captureScanningInputs(db:DiscoveryDatabase,modalities:ScanningInputs['requiredModalities']):Promise<ScanningInputs>{
@@ -121,27 +120,8 @@ export function orderedScanningStages(plan:ScanningPlan):CompiledStage[]{
 }
 
 export async function seedScanningPlan(db:DiscoveryDatabase):Promise<ScanningPlan>{
-  const boundaries=(await db.query<{id:string;dataset:string;status:string;required:boolean}>(`SELECT DISTINCT ON(dataset) id,dataset,status,required FROM rockdev.discovery_boundary_imports
-    ORDER BY dataset,(status='COMPLETE') DESC,created_at DESC,id`)).rows;
-  const find=(dataset:string)=>boundaries.find(s=>s.dataset===dataset)?.id;
-  const park=find('ARRABIDA');
-  const origin=(await db.query<{point:[number,number]}>(`SELECT ST_AsGeoJSON(ST_Transform(ST_Centroid(ST_UnaryUnion(ST_Transform(geometry,3763))),4326))::jsonb->'coordinates' point
-    FROM rockdev.discovery_boundary_snapshots WHERE dataset='ARRABIDA' ORDER BY created_at DESC,id LIMIT 1`)).rows[0]?.point;
-  if(!origin||!park)discoveryFail('arrabida_boundary_pending','Import the official Arrábida park boundary to calculate the plan origin');
-  const expansion=randomUUID();
-  const required=['SNAC','REN','REFLOA-RF','REFLOA-AICNF'];
-  if(required.some(dataset=>!find(dataset)))discoveryFail('boundary_imports_pending','Create diagnostics for SNAC, REN and both REFLOA imports before seeding');
-  const protectedConditions=required.filter(dataset=>!boundaries.some(s=>s.dataset===dataset&&s.status==='UNAVAILABLE'&&!s.required))
-    .map(dataset=>({kind:'BOUNDARY' as const,snapshotId:find(dataset)!,name:dataset}));
-  return ScanningPlanSchema.parse({schemaVersion:1,name:'Mainland scanning',manual:{pauseAfterCompletion:true},origin,bandMetres:8000,requiredModalities:['LIDAR'],
-    stages:[
-      {id:randomUUID(),parentId:null,name:'Parque Natural da Arrábida, including Sesimbra',kind:'STAGE',enabled:true,pauseAfterCompletion:true,outward:false,rules:[],
-        selector:{kind:'CONDITIONS',match:'ALL',conditions:[{kind:'BOUNDARY',snapshotId:park,name:'Parque Natural da Arrábida'}]}},
-      {id:expansion,parentId:null,name:'Outward expansion from Arrábida',kind:'GROUP',enabled:true,pauseAfterCompletion:true,outward:true,rules:[]},
-      {id:randomUUID(),parentId:expansion,name:'SNAC, REN and REFLOA',kind:'STAGE',enabled:true,pauseAfterCompletion:true,outward:true,rules:[],
-        selector:{kind:'CONDITIONS',match:'ANY',conditions:protectedConditions}},
-      {id:randomUUID(),parentId:expansion,name:'Rest of mainland',kind:'STAGE',enabled:true,pauseAfterCompletion:true,outward:true,rules:[],selector:{kind:'REMAINING'}},
-    ]});
+  void db;
+  return discoveryFail('scanning_plan_retired','Automatic scanning plans were retired; use persistent manual selections');
 }
 
 export async function previewScanningPlan(pool:DatabasePool,actor:string|null,raw:unknown){
@@ -291,7 +271,7 @@ export async function scanningPlanStatus(db:DiscoveryDatabase,previewRevision?:n
   const diagnostics=(await db.query(`SELECT id,dataset,status,required,reason,expected_features "expectedFeatures",
     imported_features "importedFeatures",source_url "sourceUrl",sha256 FROM rockdev.discovery_boundary_imports ORDER BY created_at DESC,id LIMIT 100`)).rows;
   const manualBatches=(await db.query(`WITH batches AS (SELECT b.*,p.completed_at FROM rockdev.scanning_manual_batches b
-      JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id ORDER BY (p.completed_at IS NULL) DESC,b.created_at DESC,b.id LIMIT 100)
+      JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id ORDER BY (p.completed_at IS NULL) DESC,b.created_at DESC,b.id)
     SELECT b.id,b.created_at "createdAt",b.completed_at "completedAt",b.pause_after_completion "pauseAfterCompletion",
       rockdev.scanning_manual_after_stage(b.id) "afterStageId",o.position "queuePosition",
       a.withdrawn_at "withdrawnAt",a.replacement_request_id "replacementRequestId",

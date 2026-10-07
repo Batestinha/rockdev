@@ -16,7 +16,7 @@ import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
-import {scanningInputs,scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
+import {scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
 import {pendingPolygonReplacements,queuePolygonReplacements,polygonCandidateExclusions} from './discovery-polygon-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 import {pendingSettlementRescan,queueSettlementRescan} from './settlement-rescan.js';
@@ -59,7 +59,7 @@ export class DiscoveryService {
         [sha,source.sourceId,source.sourceVersion,registration.modality,registration.territory,JSON.stringify(source),JSON.stringify(registration.geography),actor]);
       const retained=(await c.query<{manifest_sha256:string}>("SELECT manifest_sha256 FROM rockdev.discovery_sources WHERE source_id=$1 AND source_version=$2 AND modality=$3",[source.sourceId,source.sourceVersion,registration.modality])).rows[0];
       if(retained?.manifest_sha256!==sha)discoveryFail("source_conflict","this source version already identifies different immutable bytes");
-      const frozenInputs=registration.territory==='MAINLAND'?await scanningInputs(c):null;
+      const frozenInputs=registration.territory==='MAINLAND';
       const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,"LIDAR"),cells=new Set<string>();
       const policyInputs=await captureScanPolicyInputs(c),settlementSnapshotId=policyInputs.settlementSnapshotId??undefined;
       for(const a of source.assets) {
@@ -145,7 +145,7 @@ export class DiscoveryService {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-single-heavy-work',0))");
       if((await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE lease_until>clock_timestamp() AND state='RUNNING' LIMIT 1")).rowCount)return;
       if(serviceClass==='background'&&(await c.query(`SELECT 1 FROM rockdev.discovery_jobs j
-        WHERE EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL)
+        WHERE rockdev.scanning_manual_only()
           AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
           AND rockdev.discovery_manual_job(j) AND rockdev.scanning_job_allowed(j) LIMIT 1`)).rowCount)return;

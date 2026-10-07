@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "3e854ae882da19ef081d6554dce4a39103d8a69916e92fac3c9941abd7cc0802",
+  "catalogueSha256": "04d2f63751ef1b58f010b930f56597bdc41f2280dac98d70292067dc192a7c7b",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2259,6 +2259,72 @@
       "parameterPatterns": {
         "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.get.v2.scanning.selection-cells",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/selection-cells",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.selections",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/selections",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.source-features",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/source-features",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.sources",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections.control",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections/control",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections.order",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections/order",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh.complete",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh/complete",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh.fail",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh/fail",
+      "parameterPatterns": {}
     }
   ]
 }

@@ -1,6 +1,6 @@
 import {DiscoveryScanPayloadSchema} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
-import {captureScanPolicyInputs,policyMaskForCell,scanningInputs,scanningCellPreparations,scanningLock} from './scanning-plan-service.js';
+import {captureScanPolicyInputs,policyMaskForCell,scanningCellPreparations,scanningLock} from './scanning-plan-service.js';
 import {discoveryDigest,discoveryUuid,type DiscoveryDatabase} from './discovery-support.js';
 
 const pending=`FROM rockdev.discovery_polygon_replacement_requests r JOIN rockdev.discovery_jobs j ON j.id=r.job_id
@@ -15,10 +15,10 @@ export async function queuePolygonReplacements(db:PoolClient){
  await scanningLock(db);
  const rows=(await db.query<{id:string;payload:unknown;territory:string;priority:number}>('SELECT j.id,j.payload,j.territory,j.priority '+pending+' ORDER BY r.requested_at,r.job_id LIMIT 16 FOR UPDATE OF r SKIP LOCKED')).rows;
  if(!rows.length)return 0;
- const inputs=await captureScanPolicyInputs(db),frozen=await scanningInputs(db);let queued=0;
+ const inputs=await captureScanPolicyInputs(db);let queued=0;
  for(const row of rows){
   const previous=DiscoveryScanPayloadSchema.parse(row.payload),terrain=previous.terrain!;
-  const planned=row.territory==='MAINLAND'&&frozen?await scanningCellPreparations(db,Math.floor(terrain.cell.bounds[0]/512),Math.floor(terrain.cell.bounds[1]/512),'LIDAR',terrain.sourceManifestSha256):[null];
+  const planned=row.territory==='MAINLAND'?await scanningCellPreparations(db,Math.floor(terrain.cell.bounds[0]/512),Math.floor(terrain.cell.bounds[1]/512),'LIDAR',terrain.sourceManifestSha256):[null];
   if(!planned.length)continue;
   const choice=planned[0],mask=choice?.mask??await policyMaskForCell(db,terrain.cell.bounds,terrain.source.nativeCrs,terrain.cell.haloMetres,inputs);
   const {settlementMask:_settlementMask,settlementSnapshotId:_settlementSnapshotId,...preparation}=terrain;

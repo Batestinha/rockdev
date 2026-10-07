@@ -13,31 +13,29 @@ export async function resolvePrioritySelection(db:DiscoveryDatabase,raw:unknown)
     await manualBatchForEdit(db,manual.data.manualRequestId);
     const cells=(await db.query(`SELECT cell_x x,cell_y y,concat('512:',cell_x,':',cell_y) id,
       ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(cell_x*512,cell_y*512,(cell_x+1)*512,(cell_y+1)*512,3763),4326))::jsonb geometry
-      FROM rockdev.scanning_manual_cells WHERE request_id=$1 ORDER BY cell_x,cell_y LIMIT 100`,[manual.data.manualRequestId])).rows;
-    return PrioritySelectionResultSchema.parse({count:cells.length,limit:100,oversized:false,cells});
+      FROM rockdev.scanning_manual_cells WHERE request_id=$1 ORDER BY cell_x,cell_y`,[manual.data.manualRequestId])).rows;
+    return PrioritySelectionResultSchema.parse({count:cells.length,limit:null,oversized:false,cells});
   }
   const input=PrioritySelectionGeometrySchema.parse(raw),point='point' in input;
   const geometry=point?{type:'Point',coordinates:input.point}:input.geometry;
   if(JSON.stringify(geometry).length>32000)discoveryFail('selection_geometry_bound','Choose a simpler selection');
-  const bounds=(await db.query(`SELECT ST_IsValid(g) valid,ST_IsEmpty(g) empty,
-    (floor(ST_XMax(g)/512)-floor(ST_XMin(g)/512)+1)*(floor(ST_YMax(g)/512)-floor(ST_YMin(g)/512)+1) cells
-    FROM (SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3763) g) q`,[JSON.stringify(geometry)])).rows[0]!;
+  const bounds=(await db.query(`SELECT ST_IsValid(g) valid,ST_IsEmpty(g) empty
+    FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) g) q`,[JSON.stringify(geometry)])).rows[0]!;
   if(!bounds.valid||bounds.empty)discoveryFail('selection_geometry','Choose a valid selection');
-  if(Number(bounds.cells)>10000)discoveryFail('selection_geometry_bound','This selection exceeds 100 cells. Zoom in or draw a smaller rectangle.');
-  const rows=(await db.query(`WITH q AS (SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3763) g),
+  const rows=(await db.query(`WITH land AS (
+      SELECT boundary,ST_Transform(boundary,3763) g FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
+    clipped AS (SELECT ST_Intersection(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),land.boundary) g FROM land),
+    q AS (SELECT ST_Transform(g,3763) g FROM clipped WHERE NOT ST_IsEmpty(g)),
     cells AS (SELECT grid.i x,grid.j y,grid.geom FROM q CROSS JOIN LATERAL ST_SquareGrid(512,q.g) grid
       WHERE CASE WHEN $2 THEN grid.i=floor(ST_X(q.g)/512) AND grid.j=floor(ST_Y(q.g)/512)
-        ELSE ST_Relate(grid.geom,q.g,'T********') END),
-    land AS (SELECT ST_Transform(boundary,3763) g FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
+        ELSE ST_Relate(grid.geom,q.g,'T********') END)
     SELECT c.x,c.y,concat('512:',c.x,':',c.y) id,ST_AsGeoJSON(ST_Transform(c.geom,4326))::jsonb geometry FROM cells c
-    WHERE EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a
-      WHERE c.x*512<(a.cell_x+1)*8000 AND (c.x+1)*512>a.cell_x*8000 AND c.y*512<(a.cell_y+1)*8000 AND (c.y+1)*512>a.cell_y*8000)
-      AND EXISTS(SELECT 1 FROM land WHERE ST_Relate(c.geom,land.g,'T********')) ORDER BY c.x,c.y`,[JSON.stringify(geometry),point])).rows;
-  return PrioritySelectionResultSchema.parse({count:rows.length,limit:100,oversized:rows.length>100,cells:rows.length>100?[]:rows});
+    WHERE EXISTS(SELECT 1 FROM land WHERE ST_Relate(c.geom,land.g,'T********')) ORDER BY c.x,c.y`,[JSON.stringify(geometry),point])).rows;
+  return PrioritySelectionResultSchema.parse({count:rows.length,limit:null,oversized:false,cells:rows});
 }
 
 export async function previewPrioritySelection(db:DiscoveryDatabase,raw:unknown) {
-  const input=z.union([z.array(PriorityCellSchema).max(100),z.object({manualRequestId:z.string().uuid(),cells:z.array(PriorityCellSchema).max(100)}).strict()]).parse(raw);
+  const input=z.union([z.array(PriorityCellSchema),z.object({manualRequestId:z.string().uuid(),cells:z.array(PriorityCellSchema)}).strict()]).parse(raw);
   const manual=Array.isArray(input)?undefined:await manualBatchForEdit(db,input.manualRequestId),cells=Array.isArray(input)?input:input.cells;
   if(new Set(cells.map(c=>`${c.x}:${c.y}`)).size!==cells.length)discoveryFail('scan_cells_duplicate','Select each cell once');
   const inputs=manual?.inputs??await scanningInputs(db);
@@ -59,7 +57,7 @@ export async function previewPrioritySelection(db:DiscoveryDatabase,raw:unknown)
       rows.push({...cell,status:{state,reason:detail.reason??null,retryAt:null,published:detail.published??0,publicationTotal:detail.requiredScans??0},needs});
     }
     const additional=edited?edited.filter(c=>['PENDING','BLOCKED'].includes(c.state)).length:cells.length;
-    return PrioritySelectionPreviewSchema.parse({pending:pendingCount,additional,limit:100,canSubmit:pendingCount+additional<=100,cells:rows});
+    return PrioritySelectionPreviewSchema.parse({pending:pendingCount,additional,limit:null,canSubmit:true,cells:rows});
   }
   const pendingCount=Number((await db.query(`SELECT count(*) n FROM rockdev.discovery_manual_scan_cells WHERE ${pending}`)).rows[0]!.n);
   const rows=[];let additional=0;
@@ -77,5 +75,5 @@ export async function previewPrioritySelection(db:DiscoveryDatabase,raw:unknown)
     if(!row.pending&&!['READY','SKIPPED','NO_DATA'].includes(state))additional++;
     rows.push({...cell,status:row.status,needs});
   }
-  return PrioritySelectionPreviewSchema.parse({pending:pendingCount,additional,limit:100,canSubmit:pendingCount+additional<=100,cells:rows});
+  return PrioritySelectionPreviewSchema.parse({pending:pendingCount,additional,limit:null,canSubmit:true,cells:rows});
 }

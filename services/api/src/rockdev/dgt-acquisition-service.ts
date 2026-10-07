@@ -136,6 +136,7 @@ const scanningEligibleAcquisitionIdsCtes = `WITH automatic_frontier AS MATERIALI
   SELECT cell.id FROM rockdev.national_acquisition_cells cell
   WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
     AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL)
+    AND NOT rockdev.scanning_manual_only()
   UNION
   SELECT cell.id FROM automatic_frontier f JOIN rockdev.national_acquisition_cells cell
     ON cell.plan_id=f.plan_id AND cell.cell_x=f.cell_x AND cell.cell_y=f.cell_y

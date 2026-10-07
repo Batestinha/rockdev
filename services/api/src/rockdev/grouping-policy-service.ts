@@ -30,12 +30,16 @@ async function state(client:PoolClient):Promise<GroupingState>{
       UNION ALL
       SELECT 'OWNER',approach_id::text||':'||sector_id::text||':'||path_id::text,
         membership_revision::text,rockdev.canonical_json_sha256(jsonb_build_object(
-          'preferenceTier',preference_tier,'retiredAt',retired_at)) FROM rockdev.shared_approach_owners
+          'preferenceTier',preference_tier,'retiredAt',retired_at,'retirementKind',retirement_kind)) FROM rockdev.shared_approach_owners
       UNION ALL
       SELECT 'PARKING_LINK',link.parking_id::text||':'||link.place_id::text,
         parking.aggregate_revision::text,rockdev.canonical_json_sha256(jsonb_build_object(
           'linkedBy',link.linked_by,'parkingRetiredAt',parking.tombstoned_at))
         FROM rockdev.access_parking_place_links link JOIN rockdev.access_parkings parking ON parking.id=link.parking_id
+      UNION ALL
+      SELECT 'PARKING_SUPPRESSION',parking_id::text||':'||place_id::text,'1',
+        rockdev.canonical_json_sha256(jsonb_build_object('mutationId',mutation_id))
+        FROM rockdev.current_access_parking_link_suppressions
       UNION ALL
       SELECT 'PREFERENCE',sector_id::text,revision::text,
         rockdev.canonical_json_sha256(jsonb_build_object('revision',revision)) FROM rockdev.sector_approach_preferences
@@ -88,7 +92,7 @@ export class RockdevGroupingPolicyService {
       const policy=await readGroupingPolicy(client);
       if(policy.revision!==request.expectedRevision)throw new RockdevGroupingPolicyError('revision_conflict','Grouping distances changed; reload before applying');
       const before=await state(client);
-      if(sha(before)!==request.stateSha256)throw new RockdevGroupingPolicyError('preview_stale','Places changed since this preview; preview the distances again');
+      if(sha(before)!==request.stateSha256)throw new RockdevGroupingPolicyError('preview_stale','Places or access options changed since this preview; preview the distances again');
       if(canonicalJson(policy.distances)!==canonicalJson(request.distances))await reconcilePlaceGroups(client,actor,request.mutationId,request.distances);
       const after=await state(client);
       const result=RockdevGroupingPolicyApplyResponseV1Schema.parse({schemaVersion:1,mutationId:request.mutationId,

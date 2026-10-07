@@ -4,7 +4,7 @@ import type {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
 
 describe('national acquisition pending admission',()=>{
-  it('reduces an active scanning plan to its compiled frontier before reading queued cells',async()=>{
+  it('reduces manual-only admission to the eligible frontier before reading queued cells',async()=>{
     const queries:string[]=[];
     const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{
       queries.push(sql);
@@ -12,7 +12,7 @@ describe('national acquisition pending admission',()=>{
       if(sql.includes('discovery_geographic_control'))return {rows:[{plan_id:'10000000-0000-4000-8000-000000000001'}],rowCount:1};
       if(sql.includes("cell.state IN ('PREVIEW','DOWNLOAD','REGISTER')"))return {rows:[],rowCount:0};
       if(sql.includes('discovery_manual_scan_cells'))return {rows:[{pending:false}],rowCount:1};
-      if(sql==='SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')return {rows:[{}],rowCount:1};
+      if(sql==='SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')return {rows:[{}],rowCount:1};
       if(sql.includes('WITH automatic_frontier AS MATERIALIZED'))return {rows:[{pending:true}],rowCount:1};
       return {rows:[],rowCount:null};
     })};

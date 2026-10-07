@@ -15,8 +15,18 @@ const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_times
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
-  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j)`;
-const work=`SELECT j.id,j.kind,j.modality,(SELECT rockdev.discovery_job_priority(original)||jsonb_build_object('reasons',(rockdev.discovery_job_priority(original)->'reasons')||CASE WHEN rockdev.discovery_manual_job(original) OR NOT (rockdev.discovery_geographic_job_order(original) ? 'planId') THEN '[]'::jsonb ELSE jsonb_build_array(CASE (rockdev.discovery_geographic_job_order(original)->>'phase')::int WHEN 0 THEN 'Arrábida park first (including Sesimbra)' WHEN 1 THEN 'SNAC, REN and REFLOA' ELSE concat('Outward from Arrábida · band ',rockdev.discovery_geographic_job_order(original)->>'band') END) END) FROM rockdev.discovery_jobs original WHERE original.id=j.id) priority,CASE WHEN j.kind='PUBLISH_MAP_LAYERS' THEN CASE WHEN j.running THEN 'PUBLISHING' ELSE 'WAITING_PUBLICATION' END WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
+  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j)
+    AND (j.state NOT IN ('QUEUED','RUNNING') OR (j.state='RUNNING' AND j.lease_until>clock_timestamp())
+      OR rockdev.scanning_job_selected(j) OR (j.kind='PUBLISH_MAP_LAYERS' AND EXISTS(
+        SELECT 1 FROM rockdev.discovery_jobs parent WHERE parent.id::text=j.payload->>'scanJobId'
+          AND rockdev.scanning_publication_allowed(parent))))`;
+const work=`SELECT j.id,j.kind,j.modality,(SELECT CASE WHEN admission.batch_id IS NOT NULL OR rockdev.discovery_manual_job(original)
+    THEN jsonb_build_object('source','MANUAL','score',0,'reasons',jsonb_build_array('Explicit manual selection'),
+      'requestedAt',coalesce(admission.created_at,rockdev.discovery_job_request_at(original)),'frozen',admission.batch_id IS NOT NULL)
+    ELSE jsonb_build_object('source','AUTOMATIC','score',0,'reasons',jsonb_build_array('Historical work; no current selection admission'),
+      'requestedAt',NULL,'frozen',true) END FROM rockdev.discovery_jobs original
+    LEFT JOIN LATERAL(SELECT batch_id,created_at FROM rockdev.scanning_selection_admissions WHERE job_id=original.id ORDER BY id DESC LIMIT 1) admission ON true
+    WHERE original.id=j.id) priority,CASE WHEN j.kind='PUBLISH_MAP_LAYERS' THEN CASE WHEN j.running THEN 'PUBLISHING' ELSE 'WAITING_PUBLICATION' END WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
   WHEN j.state='SKIPPED' THEN 'SKIPPED' WHEN j.state='NO_DATA' THEN 'NO_COVERAGE' WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
     WHEN a.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(a.geometry)),ST_Y(ST_PointOnSurface(a.geometry))) ELSE NULL END center,
@@ -47,7 +57,7 @@ export async function discoveryProgress(pool:DatabasePool) {
       ${counts("kind='SCAN' AND modality='LIDAR'")} lidar,${counts("kind='SCAN' AND modality='VISUAL'")} imagery,
       rockdev.discovery_automatic_scanning() "automaticScanning",
       (SELECT paused FROM rockdev.national_processing_control WHERE territory='MAINLAND') paused,
-      (SELECT paused FROM rockdev.scanning_control) "automaticProgressionPaused",
+      false "automaticProgressionPaused",
       (SELECT priority FROM rockdev.national_processing_control WHERE territory='MAINLAND') priority,
       greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id),
         (SELECT max(recorded_at) FROM rockdev.national_acquisition_events)) "lastProgressAt",
@@ -76,7 +86,9 @@ export async function discoveryProgress(pool:DatabasePool) {
       CASE WHEN state='FAILED' THEN NULL ELSE retry_after END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
       FROM areas WHERE failure_code IS NOT NULL ORDER BY updated_at DESC LIMIT 20`)).rows;
     const plans=(await c.query(`SELECT plan_id id,count(*) FILTER(WHERE state='FAILED')::int failed FROM rockdev.national_acquisition_cells GROUP BY plan_id ORDER BY plan_id LIMIT 10`)).rows;
-    const manualCells=(await c.query(`WITH selected AS MATERIALIZED(SELECT * FROM rockdev.discovery_manual_scan_cells
+    // Persistent selections have their own paginated UI. Legacy cells are
+    // historical receipts and must not appear as still-runnable manual work.
+    const manualCells=(await c.query(`WITH selected AS MATERIALIZED(SELECT * FROM rockdev.discovery_manual_scan_cells WHERE NOT rockdev.scanning_manual_only()
       ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')) DESC,requested_at DESC,cell_x,cell_y LIMIT 100),
       details AS MATERIALIZED(SELECT selected.*,rockdev.discovery_cell_status(cell_x,cell_y,request_id) status FROM selected)
       SELECT cell_x x,cell_y y,status->>'state' state,status->>'reason' reason,status,

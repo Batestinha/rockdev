@@ -144,8 +144,6 @@ export async function requestScanningManualBatch(pool:DatabasePool,actor:string,
     await scanningLock(db);
     const previous=(await db.query<{request_sha256:string}>('SELECT request_sha256 FROM rockdev.scanning_manual_batches WHERE id=$1',[request.requestId])).rows[0];
     if(previous){if(previous.request_sha256!==sha)discoveryFail('scan_request_conflict','This request ID identifies another manual batch');return {requestId:request.requestId,requested:request.cells.length};}
-    const outstanding=Number((await db.query<{n:string}>(`SELECT count(*) n FROM rockdev.scanning_manual_cells m WHERE state IN ('PENDING','BLOCKED')`)).rows[0]!.n);
-    if(outstanding+request.cells.length>100)discoveryFail('manual_queue_bound','At most 100 manual batch cells may remain pending');
     const inputs=await scanningInputs(db);
     if(!inputs)discoveryFail('scanning_plan_inactive','Apply a scanning plan before submitting a versioned manual batch');
     if(request.afterStageId)await validateManualStage(db,request.afterStageId);
@@ -191,8 +189,6 @@ export async function recoverUnregisteredManualBatch(pool:DatabasePool,actor:str
     if(!cells.length||cells.some(c=>c.state!=='UNAVAILABLE'||c.reason!=='VERIFIED_NO_USABLE_DATA'||c.detail.requiredScans!==0
       ||c.current.state!=='PENDING'||c.current.reason!=='REQUIRED_INPUT_UNRESOLVED'))
       discoveryFail('manual_recovery_ineligible','Every recovered cell must have an unverified no-data verdict and still need source registration');
-    const outstanding=Number((await db.query(`SELECT count(*) n FROM rockdev.scanning_manual_cells WHERE state IN ('PENDING','BLOCKED')`)).rows[0]!.n);
-    if(outstanding+cells.length>100)discoveryFail('manual_queue_bound','At most 100 manual batch cells may remain pending');
     await db.query(`INSERT INTO rockdev.scanning_manual_batches(id,actor_user_id,request_sha256,pause_after_completion,inputs)
       VALUES($1,$2,$3,$4,$5)`,[request.requestId,actor,sha,original.pause_after_completion,JSON.stringify(original.inputs)]);
     await db.query('INSERT INTO rockdev.scanning_manual_progress(request_id) VALUES($1)',[request.requestId]);

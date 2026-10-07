@@ -11,7 +11,7 @@ export async function manualBatchForEdit(db:DiscoveryDatabase,id:string){
     FROM rockdev.scanning_manual_batches b WHERE b.id=$1`,[id])).rows[0];
   if(!row)discoveryFail('manual_batch_missing','This manual selection no longer exists. Refresh the plan.');
   if(row.withdrawn)discoveryFail('manual_edit_conflict','This selection was edited or removed. Refresh the plan.');
-  const cells=(await db.query<Cell>('SELECT cell_x,cell_y,mask,state,reason,detail FROM rockdev.scanning_manual_cells WHERE request_id=$1 ORDER BY cell_x,cell_y LIMIT 100',[id])).rows;
+  const cells=(await db.query<Cell>('SELECT cell_x,cell_y,mask,state,reason,detail FROM rockdev.scanning_manual_cells WHERE request_id=$1 ORDER BY cell_x,cell_y',[id])).rows;
   return {...row,inputs:readScanningInputs(row.inputs),cells};
 }
 export async function prepareManualEditCells(db:DiscoveryDatabase,batch:Awaited<ReturnType<typeof manualBatchForEdit>>,cells:PriorityCell[]){
@@ -41,10 +41,6 @@ export async function amendScanningManualBatch(pool:DatabasePool,actor:string,ra
     const batch=await manualBatchForEdit(db,request.manualRequestId);
     const next=request.action==='EDIT'?await prepareManualEditCells(db,batch,request.cells):[];
     if(request.action==='EDIT'){
-      const outstanding=Number((await db.query<{n:string}>(`SELECT count(*) n FROM rockdev.scanning_manual_cells
-        WHERE request_id<>$1 AND state IN ('PENDING','BLOCKED')`,[request.manualRequestId])).rows[0]!.n);
-      if(outstanding+next.filter(c=>['PENDING','BLOCKED'].includes(c.state)).length>100)
-        discoveryFail('manual_queue_bound','At most 100 manual batch cells may remain pending');
       await db.query(`INSERT INTO rockdev.scanning_manual_batches(id,actor_user_id,request_sha256,pause_after_completion,inputs)
         VALUES($1,$2,$3,$4,$5)`,[request.requestId,actor,sha,request.pauseAfterCompletion??batch.pause_after_completion,JSON.stringify(batch.inputs)]);
       await db.query('INSERT INTO rockdev.scanning_manual_progress(request_id) VALUES($1)',[request.requestId]);

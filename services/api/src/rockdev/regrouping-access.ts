@@ -9,7 +9,7 @@ type ParkingOption={parkingId:string;sectorId:string;linkedPlaceIds:string[]};
 export type AccessRegroupSnapshot={
   sectorMembers:Map<string,string[]>;associations:Association[];parkings:ParkingOption[];
 };
-type OwnerState={retired:boolean;tier:number|null;membershipRevision:number};
+type OwnerState={retired:boolean;retirementKind:string|null;tier:number|null;membershipRevision:number};
 type TargetAssociation={
   approachId:string;sectorId:string;pathId:string;predecessors:Set<string>;tiers:(number|null)[];
 };
@@ -89,13 +89,16 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
   if(!snapshot)return;
   const memberIds=[...new Set([...snapshot.sectorMembers.values()].flat())];
   const currentMembers=memberIds.length?(await client.query<{id:string;sector_id:string|null}>(`
-    SELECT id,parent_place_id sector_id FROM rockdev.boulders WHERE id=ANY($1::uuid[]) ORDER BY id`,[memberIds])).rows:[];
+    SELECT id,parent_place_id sector_id FROM rockdev.boulders WHERE id=ANY($1::uuid[])
+      AND tombstoned_at IS NULL AND archived_at IS NULL ORDER BY id`,[memberIds])).rows:[];
   const sectorActive=new Set((await client.query<{id:string}>(`SELECT id FROM rockdev.development_place_containers
     WHERE kind='SECTOR' AND tombstoned_at IS NULL ORDER BY id`)).rows.map(row=>row.id));
   const byMember=new Map(currentMembers.map(row=>[row.id,row.sector_id]));
   const successors=new Map<string,Set<string>>();
   for(const [sectorId,members] of snapshot.sectorMembers){const target=new Set<string>();
-    for(const memberId of members){const sectorId=byMember.get(memberId);if(sectorId)target.add(sectorId);}
+    for(const memberId of members){const sectorId=byMember.get(memberId);if(sectorId&&sectorActive.has(sectorId))target.add(sectorId);}
+    // An unchanged empty Sector is not a newly stranded association.
+    if(!members.length&&sectorActive.has(sectorId))target.add(sectorId);
     successors.set(sectorId,target);}
 
   const targets=new Map<string,TargetAssociation>();
@@ -110,13 +113,13 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
   }
   const approachIds=[...new Set(snapshot.associations.map(row=>row.approachId))].sort();
   const ownerRows=approachIds.length?(await client.query<{approach_id:string;sector_id:string;path_id:string;retired_at:Date|null;
-    preference_tier:string|null;membership_revision:string}>(`SELECT approach_id,sector_id,path_id,retired_at,preference_tier::text,membership_revision::text
+    preference_tier:string|null;membership_revision:string;retirement_kind:string|null}>(`SELECT approach_id,sector_id,path_id,retired_at,retirement_kind,preference_tier::text,membership_revision::text
     FROM rockdev.shared_approach_owners WHERE approach_id=ANY($1::uuid[]) ORDER BY approach_id,sector_id,path_id FOR UPDATE`,[approachIds])).rows:[];
   const ownerState=new Map(ownerRows.map(row=>[ownerKey(row.approach_id,row.sector_id,row.path_id),{
-    retired:row.retired_at!==null,tier:row.preference_tier===null?null:Number(row.preference_tier),membershipRevision:Number(row.membership_revision)}]));
+    retired:row.retired_at!==null,retirementKind:row.retirement_kind,tier:row.preference_tier===null?null:Number(row.preference_tier),membershipRevision:Number(row.membership_revision)}]));
   const acceptedTargets=new Map<string,TargetAssociation>();
   for(const [key,target] of targets){const state=ownerState.get(key);
-    if(state?.retired){for(const predecessor of target.predecessors){
+    if(state?.retired&&state.retirementKind!=='REGROUPING'){for(const predecessor of target.predecessors){
       await recordEvent(client,actor,mutationId,'ASSOCIATION_SKIPPED_REMOVED',{predecessorSectorId:predecessor,
         successorSectorId:target.sectorId,approachId:target.approachId,pathId:target.pathId,
         detail:{reason:'SUCCESSOR_ASSOCIATION_WAS_EXPLICITLY_REMOVED'}});}continue;}
@@ -134,22 +137,25 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
   const finalOwners=new Set(ownerRows.filter(row=>row.retired_at===null).map(row=>ownerKey(row.approach_id,row.sector_id,row.path_id)));
   for(const key of retiredSources)finalOwners.delete(key);
   for(const key of acceptedTargets.keys())finalOwners.add(key);
-  const sectorCounts=new Map<string,number>(),approachCounts=new Map<string,number>();
+  const sectorCounts=new Map<string,number>(),approachCounts=new Map<string,number>(),sectorApproaches=new Map<string,Set<string>>();
   for(const key of finalOwners){const [approachId,sectorId]=key.split(':');
-    sectorCounts.set(sectorId!,1+(sectorCounts.get(sectorId!)??0));approachCounts.set(approachId!,1+(approachCounts.get(approachId!)??0));}
+    sectorCounts.set(sectorId!,1+(sectorCounts.get(sectorId!)??0));approachCounts.set(approachId!,1+(approachCounts.get(approachId!)??0));
+    const unique=sectorApproaches.get(sectorId!)??new Set<string>();unique.add(approachId!);sectorApproaches.set(sectorId!,unique);}
   if([...sectorCounts.values(),...approachCounts.values()].some(count=>count>4096))
     throw new Error('Access regrouping exceeds the 4096-association transaction bound');
+  if([...sectorApproaches.values()].some(approaches=>approaches.size>1000))
+    throw new Error('Access regrouping exceeds the 1000-approach Sector response bound');
 
   const changedSectors=new Set<string>(),changedApproaches=new Set<string>();
   for(const key of retiredSources){const [approachId,sectorId,pathId]=key.split(':');
-    await client.query(`UPDATE rockdev.shared_approach_owners SET retired_at=clock_timestamp()
+    await client.query(`UPDATE rockdev.shared_approach_owners SET retired_at=clock_timestamp(),retirement_kind='REGROUPING'
       WHERE approach_id=$1 AND sector_id=$2 AND path_id=$3 AND retired_at IS NULL`,[approachId,sectorId,pathId]);
     changedApproaches.add(approachId!);changedSectors.add(sectorId!);
   }
-  for(const [key,target] of acceptedTargets){const state=ownerState.get(key),tier=lowestTier([...(state?[state.tier]:[]),...target.tiers]);
-    if(!state){changedApproaches.add(target.approachId);changedSectors.add(target.sectorId);}
+  for(const [key,target] of acceptedTargets){const state=ownerState.get(key),tier=lowestTier([...(state&&!state.retired?[state.tier]:[]),...target.tiers]);
+    if(!state||state.retired){changedApproaches.add(target.approachId);changedSectors.add(target.sectorId);}
     else if(state.tier!==tier)changedSectors.add(target.sectorId);
-    ownerState.set(key,{retired:false,tier,membershipRevision:state?.membershipRevision??0});
+    ownerState.set(key,{retired:false,retirementKind:null,tier,membershipRevision:state?.membershipRevision??0});
   }
 
   const approachRows=changedApproaches.size?(await client.query<{id:string;record_revision:string;payload:unknown}>(`
@@ -163,7 +169,8 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
       next.owners.push({approachId:row.id,sectorId:target.sectorId,pathId:target.pathId,membershipRevision:nextMembership,
         preferenceTier:state.tier,preferenceRevision:1,preferred:false});
       await client.query(`INSERT INTO rockdev.shared_approach_owners(approach_id,sector_id,path_id,membership_revision,preference_tier)
-        VALUES($1,$2,$3,$4,$5)`,[row.id,target.sectorId,target.pathId,nextMembership,state.tier]);
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT(approach_id,sector_id,path_id) DO UPDATE
+          SET membership_revision=$4,preference_tier=$5,retired_at=NULL,retirement_kind=NULL`,[row.id,target.sectorId,target.pathId,nextMembership,state.tier]);
     }
     next.membershipRevision=nextMembership;
     next.owners.sort((a,b)=>a.sectorId.localeCompare(b.sectorId)||a.pathId.localeCompare(b.pathId));
@@ -188,10 +195,20 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
   }
 
   const parkingTargets=new Map<string,TargetParking>();
+  const parkingSectors=[...new Set(snapshot.parkings.map(source=>source.sectorId))];
+  const currentAncestors=new Map(parkingSectors.length?(await client.query<{sector_id:string;place_ids:string[]}>(`
+    WITH RECURSIVE ancestors(sector_id,place_id,parent_id) AS (
+      SELECT id,id,parent_id FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[]) AND tombstoned_at IS NULL
+      UNION ALL SELECT child.sector_id,parent.id,parent.parent_id FROM ancestors child
+        JOIN rockdev.development_place_containers parent ON parent.id=child.parent_id AND parent.tombstoned_at IS NULL)
+    SELECT sector_id,array_agg(place_id) place_ids FROM ancestors GROUP BY sector_id`,[parkingSectors])).rows
+    .map(row=>[row.sector_id,new Set(row.place_ids)] as const):[]);
   for(const source of snapshot.parkings){const next=successors.get(source.sectorId)??new Set<string>();
     if(!next.size){await recordEvent(client,actor,mutationId,'PARKING_ORPHANED',{predecessorSectorId:source.sectorId,parkingId:source.parkingId,
       detail:{reason:'NO_ACTIVE_SUCCESSOR',linkedPlaceIds:source.linkedPlaceIds}});continue;}
-    for(const sectorId of next){if(sectorId===source.sectorId)continue;const key=pairKey(source.parkingId,sectorId),target=parkingTargets.get(key)??{
+    for(const sectorId of next){
+      if(sectorId===source.sectorId&&source.linkedPlaceIds.some(id=>currentAncestors.get(sectorId)?.has(id)))continue;
+      const key=pairKey(source.parkingId,sectorId),target=parkingTargets.get(key)??{
         parkingId:source.parkingId,sectorId,predecessors:new Set<string>(),linkedPlaceIds:new Set<string>()};
       target.predecessors.add(source.sectorId);for(const id of source.linkedPlaceIds)target.linkedPlaceIds.add(id);parkingTargets.set(key,target);}
   }
@@ -202,11 +219,27 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
   const suppressed=new Set(parkingIds.length?(await client.query<{parking_id:string;place_id:string}>(`
     SELECT parking_id,place_id FROM rockdev.current_access_parking_link_suppressions WHERE parking_id=ANY($1::uuid[])`,[parkingIds])).rows
     .map(row=>pairKey(row.parking_id,row.place_id)):[]);
+  const projectedLinks=new Set(existingLinks);
+  for(const [key] of parkingTargets)if(!suppressed.has(key))projectedLinks.add(key);
+  const parkingLinkCounts=new Map<string,number>();
+  for(const key of projectedLinks){const parkingId=key.slice(0,key.indexOf(':'));parkingLinkCounts.set(parkingId,1+(parkingLinkCounts.get(parkingId)??0));}
+  if([...parkingLinkCounts.values()].some(count=>count>100))throw new Error('Access regrouping exceeds the 100-place parking association bound');
+  const targetSectors=[...new Set([...parkingTargets.values()].map(target=>target.sectorId))];
+  // Capacity is the complete visible parking set, including unrelated parking
+  // already inherited through the successor's new ancestors.
+  const effectiveLinks=new Set(targetSectors.length?(await client.query<{sector_id:string;parking_id:string}>(`
+    WITH RECURSIVE ancestors(sector_id,place_id,parent_id) AS (
+      SELECT id,id,parent_id FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[]) AND tombstoned_at IS NULL
+      UNION ALL SELECT child.sector_id,parent.id,parent.parent_id FROM ancestors child
+        JOIN rockdev.development_place_containers parent ON parent.id=child.parent_id AND parent.tombstoned_at IS NULL)
+    SELECT DISTINCT ancestors.sector_id,link.parking_id FROM ancestors
+      JOIN rockdev.access_parking_place_links link ON link.place_id=ancestors.place_id
+      JOIN rockdev.access_parkings parking ON parking.id=link.parking_id AND parking.tombstoned_at IS NULL`,[targetSectors])).rows
+    .map(row=>pairKey(row.parking_id,row.sector_id)):[]);
+  for(const [key] of parkingTargets)if(!suppressed.has(key))effectiveLinks.add(key);
   const projectedCounts=new Map<string,number>();
-  for(const link of existingLinks){const sectorId=link.slice(link.indexOf(':')+1);projectedCounts.set(sectorId,1+(projectedCounts.get(sectorId)??0));}
-  for(const [key,target] of parkingTargets)if(!existingLinks.has(key)&&!suppressed.has(key))
-    projectedCounts.set(target.sectorId,1+(projectedCounts.get(target.sectorId)??0));
-  if([...projectedCounts.values()].some(count=>count>16384))throw new Error('Access regrouping exceeds the parking-link transaction bound');
+  for(const link of effectiveLinks){const sectorId=link.slice(link.indexOf(':')+1);projectedCounts.set(sectorId,1+(projectedCounts.get(sectorId)??0));}
+  if([...projectedCounts.values()].some(count=>count>1000))throw new Error('Access regrouping exceeds the 1000-parking Sector response bound');
   const changedParkings=new Set<string>();
   for(const [key,target] of parkingTargets){
     if(suppressed.has(key)){for(const predecessor of target.predecessors)await recordEvent(client,actor,mutationId,'PARKING_SKIPPED_REMOVED',{

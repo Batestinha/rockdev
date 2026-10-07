@@ -11,12 +11,8 @@ import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
 import {LnegMapLegendDrawer} from './LnegMapLegendDrawer.js';
-import {ScanningPlanPanel} from './ScanningPlanPanel.js';
-import {loadScanningPlan} from './scanning-plan-api.js';
-import type {ManualSelectionEdit} from './use-priority-selection.js';
-import type {ScanningCellPreviewSchema,ScanningPlanStatus} from '@topomare/rockdev-contracts';
-import type {z as ScanningZod} from 'zod';
-import type {GeologyContextResponse,LnegContextResponse,LnegMapSummary,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
+import {ManualScanningSelectionsPanel} from './ManualScanningSelectionsPanel.js';
+import type {GeologyContextResponse,LnegContextResponse,LnegMapSummary,MapLayerInspection} from '@topomare/rockdev-contracts';
 import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
@@ -54,7 +50,6 @@ import type {
   RockdevAccessPlaceResponseV3,
 } from "@topomare/rockdev-contracts";
 import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
-import {DiscoveryScanControls} from './DiscoveryScanControls.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
 import {
@@ -512,18 +507,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       ...(browseBoulder?{boulder:browseBoulder}:{})});
     if(next.search!==before)window.history.pushState(null,'',next);
   },[mainView,workspace,offlinePanelOpen,placeTab,selectedPlaceId,selectedDetectorCandidateId,browseMode,browseSort,browseArchive,browseBoulder]);
-  const [editingManual,setEditingManual]=useState<ManualSelectionEdit>();
-  const prioritySelection=usePrioritySelection(offline.online,editingManual?.manualRequestId);
-  const cancelManualEdit=()=>{setEditingManual(undefined);prioritySelection.clear();setSelectingScanCells(false);};
-  const [priorityMapIntent,setPriorityMapIntent]=useState<'AREA'|'POINT'|'SCANNING_ORIGIN'>();
-  const [priorityDrawnArea,setPriorityDrawnArea]=useState<PrioritySelectedCell['geometry']>();
-  const [priorityAreaDraft,setPriorityAreaDraft]=useState<PrioritySelectedCell['geometry']>();
-  const [priorityReference,setPriorityReference]=useState<[number,number]>();
-  const [priorityRulePreview,setPriorityRulePreview]=useState<PriorityRulesStatus['examples']>([]);
-  const [scanningCells,setScanningCells]=useState<ScanningZod.infer<typeof ScanningCellPreviewSchema>['cells']>([]);
-  const [scanningOrigin,setScanningOrigin]=useState<[number,number]>();
-  const [scanningStatus,setScanningStatus]=useState<ScanningPlanStatus>();
-  const [scanningPlanVersion,setScanningPlanVersion]=useState(0);
+  const prioritySelection=usePrioritySelection(offline.online,undefined,false);
   const selectedScanCells=prioritySelection.cells;
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
@@ -1599,14 +1583,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onRasterError={setRasterTileError}
                   inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
-                  scanningCells={scanningCells} {...(priorityMapIntent==='SCANNING_ORIGIN'&&scanningOrigin?{scanningOrigin}:{})} priorityRulePreview={priorityRulePreview} {...((priorityAreaDraft??priorityDrawnArea)?{priorityRuleArea:priorityAreaDraft??priorityDrawnArea!}:{})}
-                  selectionMode={priorityMapIntent?'REPLACE':prioritySelection.mode} onSelectionGesture={g=>{
-                    if(!priorityMapIntent){void prioritySelection.gesture(g);return;}
-                    if('cancel' in g){setPriorityAreaDraft(undefined);return;}
-                    if(priorityMapIntent==='AREA'&&'geometry' in g.geometry){
-                      if(g.preview)setPriorityAreaDraft(g.geometry.geometry);else{setPriorityDrawnArea(g.geometry.geometry);setPriorityAreaDraft(undefined);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
-                    }else if(priorityMapIntent!=='AREA'&&!g.preview&&'point' in g.geometry){setPriorityReference(g.geometry.point);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
-                  }}
+                  selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
                   onScanCoverageSelect={id=>{
                     setWorkspace('discovery');setOfflinePanelOpen(false);
                     openPanelFull();
@@ -1758,31 +1735,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
           ]}/>:null}
-          {workspace==='discovery'&&bootstrap?.capabilities.canAdmin&&discoveryProgress.progress?<DiscoveryScanControls progress={discoveryProgress.progress}
-            {...(editingManual?{manualEdit:editingManual}:{})} onCancelEdit={cancelManualEdit} onRefreshEdit={async()=>{
-              if(!editingManual)return;const next=await loadScanningPlan(),batch=next.manualBatches.find(b=>b.id===editingManual.manualRequestId);
-              if(!batch||batch.withdrawnAt)throw Error('This selection was edited or removed. Cancel this draft and choose its replacement.');
-              setScanningStatus(next);setScanningPlanVersion(v=>v+1);
-              setEditingManual({...editingManual,expectedRevision:next.revision,expectedGeneration:next.manualOrderGeneration??0});
-            }}
-            online={offline.online} manualBatches={scanningStatus?.manualBatches??[]} planStages={scanningStatus?.preview?.plan.stages??[]} {...(scanningStatus?.executionId?{executionId:scanningStatus.executionId}:{})} scanningPlanActive={!!scanningStatus?.executionId} manualPauseDefault={scanningStatus?.manualPauseAfterCompletion??true} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={()=>{discoveryProgress.refresh();setScanningPlanVersion(v=>v+1);}}
-            onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}/>:null}
-          {workspace==='discovery'?<>
-            {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA' ? t("Drag a rectangle for the rule area, then use the drawn area in its condition.") : priorityMapIntent==='SCANNING_ORIGIN' ? t("Click the new scanning center, then use the picked center.") : t("Click the reference point, then use the picked point in its condition.")}
-              action={<Button onClick={()=>{setPriorityMapIntent(undefined);setPriorityAreaDraft(undefined);setSelectingScanCells(false);}}>{t("Cancel")}</Button>}/>:null}
-            <ScanningPlanPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} viewport={viewport} drawnArea={priorityDrawnArea} referencePoint={priorityReference} refreshVersion={scanningPlanVersion} selectedCellCount={selectedScanCells.length}
-              {...(editingManual?{editingManualId:editingManual.manualRequestId}:{})}
-              onManualRemoved={id=>{if(editingManual?.manualRequestId===id)cancelManualEdit();}}
-              onEditManualBatch={async(batch,status)=>{
-                if(selectedScanCells.length&&!window.confirm(t('Replace the unsaved cell selection with this batch?')))return;
-                if(!await prioritySelection.loadBatch(batch.id))return;
-                setEditingManual({manualRequestId:batch.id,expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration??0,pauseAfterCompletion:batch.pauseAfterCompletion});
-                setPriorityMapIntent(undefined);setSelectingScanCells(true);setScanDetailsOpen(false);
-                document.querySelector('.discovery-scan-controls')?.scrollIntoView({block:'nearest'});
-              }}
-              onDrawArea={()=>{setPriorityMapIntent('AREA');setSelectingScanCells(true);}} onPickPoint={()=>{setPriorityReference(undefined);setPriorityMapIntent('POINT');setSelectingScanCells(true);}}
-              onPickOrigin={()=>{setPriorityReference(undefined);setPriorityMapIntent('SCANNING_ORIGIN');setSelectingScanCells(true);}} onPreviewMap={setScanningCells} onOrigin={setScanningOrigin} onStatus={setScanningStatus} onLocate={locateScanArea} onApplied={discoveryProgress.refresh}/>
-          </>:null}
+          {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
+            selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}
+            onChanged={discoveryProgress.refresh}/>:null}
           {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.progressStale} coverageStale={discoveryProgress.coverageStale}
             coverageMode={coverageMode}

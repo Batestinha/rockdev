@@ -1,4 +1,4 @@
-# Local geology and scanning plan release
+# Local geology and configurable scanning sources
 
 Use migrations through `185_scanning_projected_geology_repair.sql` and one
 reviewed source commit on main. Retain the existing signed release, database
@@ -53,8 +53,11 @@ review report, at least three checked controls per sheet, and reviewed legends
 and contacts. Ranking and exclusion are separately qualified. Provisional data
 never excludes scanning; the verified coarse reference remains separately visible.
 
-Acquire SNAC, REN and both REFLOA layers using `acquire-scanning-boundaries.py`.
-Only complete count/identifier/page inventories can become selectable snapshots.
+Acquire administrative boundary sources of operator interest using a configured
+ingestion adapter. `acquire-scanning-boundaries.py` remains a legacy acquisition
+tool for deployments that currently use sources such as SNAC, REN, or REFLOA;
+none of those dataset names is required by the application contract. Only
+complete count/identifier/page inventories can become selectable snapshots.
 Imports resume committed pages, normalize polygon members of collections, and
 retain provenance. Use FeatureServer alternatives when MapServer omits geometry.
 For REN, follow DGT's guidance for the oversized national service: combine the
@@ -105,34 +108,40 @@ bytes and retain previous evidence. Owner release actions have their own audit
 records; they do not borrow a Platform user UUID. API mutations still require an
 opaque authorized user and `rockdev.admin`.
 
-## Preview, apply and verify
+## Release 1 manual selections
 
-Use a new immutable operation packet (and a thin image containing it) for each
-administrative command. Every command retains its exact source/release binding.
+Automatic scanning plans are retired. Their historical records remain readable;
+legacy authoring endpoints reject writes with an explicit upgrade-required or
+plan-retired response. Do not run old SEED_PREVIEW/APPLY operator procedures on
+a Release 1 database.
 
-1. SEED_PREVIEW: include a unique `requestId` and `expectedRevision` from STATUS.
-   The default plan derives Arrábida's centroid in EPSG:3763, uses 8 km outward
-   bands, and keeps all required boundary conditions. Replays reuse its plan.
-2. ADVANCE_PREVIEW: `batches` is bounded to 1–100; each batch has a 20-second SQL
-   deadline. The API also compiles and reconciles in bounded background passes.
-3. STATUS: optionally specify `previewRevision`. Retain READY preview counts,
-   overlaps, unresolved conditions, uncovered cells, masks and the preview SHA.
-   Verify the selected source snapshot IDs, required modalities, park membership,
-   native origin, priority adjustments, and pause options before applying.
-4. APPLY: include `requestId`, `expectedRevision`, `previewRevision` and
-   `previewSha256`. Application, initial stage selection, completion events and
-   pause decisions are atomic. Existing manual requests become finite batches;
-   leases and compatible completed work retain their receipts. Existing automatic
-   pauses and the separate global stop are preserved.
-5. Confirm Arrábida is the current automatic stage with completion pause enabled.
-   Confirm later automatic claims are blocked and new manual requests can run
-   after the current lease during an automatic pause. Verify header notifications,
-   per-user read state, admin resume, local legend/context, and an offline pack.
+1. Configure source packages through `/v2/rockdev/scanning/sources`. The returned
+   adapter capabilities describe file uploads and installed service protocols;
+   dataset identifiers do not select application policy. Uploaded GeoJSON needs
+   stable feature IDs. Live adapters acquire complete inventories and retain
+   page digests. Refresh defaults to 30 days and is configurable per package.
+2. Create named selections through `/v2/rockdev/scanning/selections`. Freely add
+   native mainland 512 m cells, a drawn geometry, a whole source snapshot, or
+   named source features. Source membership is materialized and can then be
+   freely edited. There is no semantic cell-count limit; request byte bounds and
+   paginated reads still apply.
+3. Queue each selection explicitly. Geology and settlement filters default on
+   and are stored per selection. Frozen masks are prepared in bounded background
+   pages before admission. Fresh selections precede maintenance; maintenance
+   cannot extend beyond explicit selections and actually scanned history.
+4. Verify reorder, individual pause/resume/cancel, queue-wide pause and
+   pause-after-completion using revision/generation checks. Running work may
+   finish after withdrawal, but no withdrawn selection authorizes another scan.
+   Existing source versions, batch inputs, admissions and command receipts stay
+   immutable.
+5. Verify a failed, incomplete or stale refresh cannot replace the last complete
+   snapshot or modify existing selections. Source configuration changes fence
+   activation of an older in-flight attempt. Expired worker claims are retried
+   with bounded attempts; uploads remain operator initiated.
 
-The initial plan's counts are snapshot results, never constants. If REN remains
-FAILED, affected later-stage memberships remain unresolved and later progression
-stays blocked. Correct imports and apply a new reviewed revision when ready.
-Already applied memberships cannot change as coverage improves.
+These administrative geometries are selection context, not walking permission
+or prohibition. Non-machine-readable extraction and nature-access reasoning are
+not part of Release 1.
 
 Verified settlement lookups use dedicated partial indexes. A national source can
 contain millions of ordinary building rows; those rows must not be fetched and

@@ -30,10 +30,10 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
   if(progress.automaticProgressionPaused)return 'Automatic progression paused';
   const active=progress.active[0];
   if(active)return active.kind==='REFRESH_PRIORITIES'?'Evaluating priority rules':active.kind==='REGISTER_SOURCE'?'Registering downloaded sources':active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
-  if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING'].includes(c.state)))return 'Automatic scanning off';
   if(progress.acquisition.needsAttention)return 'Some areas need attention';
   if(progress.scans.retrying||progress.acquisition.retrying)return 'Retry scheduled';
   if(progress.scans.queued||progress.acquisition.awaiting||progress.acquisition.preparing||progress.acquisition.downloading)return 'Waiting for a worker';
+  if(!progress.automaticScanning)return 'Manual selections only';
   return progress.scans.completed?'Available scans completed':'Survey not configured';
 }
 export function scanFailure(code:string|null):string {

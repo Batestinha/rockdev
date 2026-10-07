@@ -6,16 +6,16 @@ export const PriorityCellSchema=z.object({x:z.number().int().min(-4000).max(4000
 export const PriorityCellStateSchema=z.enum(['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','READY','SKIPPED','NO_DATA','NEEDS_ATTENTION']);
 export const PriorityCellStatusSchema=z.object({state:PriorityCellStateSchema,reason:z.string().nullable(),retryAt:IsoDateTimeSchema.nullable(),
   published:z.number().int().nonnegative(),publicationTotal:z.number().int().nonnegative()}).strict();
-export const PriorityCellsRequestSchema=z.object({requestId:UuidSchema,cells:z.array(PriorityCellSchema).min(1).max(100)}).strict();
+export const PriorityCellsRequestSchema=z.object({requestId:UuidSchema,cells:z.array(PriorityCellSchema).min(1)}).strict();
 export const PrioritySelectionGeometrySchema=z.union([
   z.object({point:z.tuple([z.number().min(-180).max(180),z.number().min(-85).max(85)])}).strict(),
   z.object({geometry:RockdevGeoJsonAreaSchema}).strict(),
 ]);
 export const PrioritySelectedCellSchema=PriorityCellSchema.extend({id:z.string(),geometry:RockdevGeoJsonAreaSchema});
-export const PrioritySelectionResultSchema=z.object({count:z.number().int().nonnegative(),limit:z.literal(100),oversized:z.boolean(),
-  cells:z.array(PrioritySelectedCellSchema).max(100)}).strict();
-export const PrioritySelectionPreviewSchema=z.object({pending:z.number().int().nonnegative(),additional:z.number().int().nonnegative(),limit:z.literal(100),
-  canSubmit:z.boolean(),cells:z.array(PriorityCellSchema.extend({status:PriorityCellStatusSchema,needs:z.enum(['DOWNLOAD','SCAN','PUBLICATION','READY','EXCLUDED','ATTENTION'])})).max(100)}).strict();
+export const PrioritySelectionResultSchema=z.object({count:z.number().int().nonnegative(),limit:z.number().int().positive().nullable(),oversized:z.boolean(),
+  cells:z.array(PrioritySelectedCellSchema)}).strict();
+export const PrioritySelectionPreviewSchema=z.object({pending:z.number().int().nonnegative(),additional:z.number().int().nonnegative(),limit:z.number().int().positive().nullable(),
+  canSubmit:z.boolean(),cells:z.array(PriorityCellSchema.extend({status:PriorityCellStatusSchema,needs:z.enum(['DOWNLOAD','SCAN','PUBLICATION','READY','EXCLUDED','ATTENTION'])}))}).strict();
 export const PriorityExplanationSchema=z.object({source:z.enum(['MANUAL','RULES','AUTOMATIC']),score:z.number(),
   reasons:z.array(z.string().max(300)).max(32),requestedAt:IsoDateTimeSchema.nullable(),frozen:z.boolean()}).strict();
 export type PriorityCell=z.infer<typeof PriorityCellSchema>;

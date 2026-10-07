@@ -83,6 +83,7 @@ export * from "./rockdev-map-layers.js";
 export * from "./rockdev-promotion-review.js";
 export * from './rockdev-discovery-feedback.js';
 export * from './rockdev-scanning-plan.js';
+export * from './rockdev-scanning-selections.js';
 
 export * from "./lneg-carta-release.js";
 

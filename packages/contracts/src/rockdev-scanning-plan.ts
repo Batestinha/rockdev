@@ -60,23 +60,23 @@ export const ScanningPlanApplyRequestSchema=z.object({
 }).strict();
 export const ScanningResumeRequestSchema=z.object({requestId:UuidSchema,expectedGeneration:z.number().int().nonnegative()}).strict();
 export const ScanningSkipRequestSchema=z.object({
-  requestId:UuidSchema,executionId:UuidSchema.optional(),manualRequestId:UuidSchema.optional(),cells:z.array(PriorityCellSchema).min(1).max(100),
+  requestId:UuidSchema,executionId:UuidSchema.optional(),manualRequestId:UuidSchema.optional(),cells:z.array(PriorityCellSchema).min(1),
   reason:z.string().trim().min(10).max(1000),
 }).strict().refine(v=>Boolean(v.executionId)!==Boolean(v.manualRequestId),'Choose an automatic execution or a manual batch');
 export const ScanningManualRequestSchema=z.object({
-  requestId:UuidSchema,cells:z.array(PriorityCellSchema).min(1).max(100),
+  requestId:UuidSchema,cells:z.array(PriorityCellSchema).min(1),
   pauseAfterCompletion:z.boolean().optional(),
   afterStageId:UuidSchema.nullable().optional(),
 }).strict();
 export const ScanningManualOrderRequestSchema=z.object({
   action:z.literal('REORDER').default('REORDER'),
   requestId:UuidSchema,expectedRevision:z.number().int().positive(),expectedGeneration:z.number().int().nonnegative(),
-  order:z.array(z.object({manualRequestId:UuidSchema,afterStageId:UuidSchema.nullable()}).strict()).min(1).max(100),
+  order:z.array(z.object({manualRequestId:UuidSchema,afterStageId:UuidSchema.nullable()}).strict()).min(1),
 }).strict().refine(v=>new Set(v.order.map(item=>item.manualRequestId)).size===v.order.length,'Choose each manual batch once');
 const ManualAmendment={requestId:UuidSchema,manualRequestId:UuidSchema,
   expectedRevision:z.number().int().positive(),expectedGeneration:z.number().int().nonnegative()};
 export const ScanningManualAmendRequestSchema=z.discriminatedUnion('action',[
-  z.object({...ManualAmendment,action:z.literal('EDIT'),cells:z.array(PriorityCellSchema).min(1).max(100),
+  z.object({...ManualAmendment,action:z.literal('EDIT'),cells:z.array(PriorityCellSchema).min(1),
     pauseAfterCompletion:z.boolean().optional()}).strict(),
   z.object({...ManualAmendment,action:z.literal('REMOVE')}).strict(),
 ]);
@@ -137,8 +137,8 @@ export const ScanningPlanStatusSchema=z.object({
     id:UuidSchema,createdAt:IsoDateTimeSchema,completedAt:IsoDateTimeSchema.nullable(),pauseAfterCompletion:z.boolean(),
     afterStageId:UuidSchema.nullable().optional(),queuePosition:z.number().int().nonnegative().optional(),
     withdrawnAt:IsoDateTimeSchema.nullable().optional(),replacementRequestId:UuidSchema.nullable().optional(),
-    cells:z.array(PriorityCellSchema.extend({state:z.enum(['PENDING','SCANNED','SKIPPED','UNAVAILABLE','BLOCKED']),reason:z.string().nullable()})).max(100).optional(),
-  }).strict()).max(100),
+    cells:z.array(PriorityCellSchema.extend({state:z.enum(['PENDING','SCANNED','SKIPPED','UNAVAILABLE','BLOCKED']),reason:z.string().nullable()})).optional(),
+  }).strict()),
 }).strict();
 export type ScanningPlanStatus=z.infer<typeof ScanningPlanStatusSchema>;
 export const ScanningCellPreviewSchema=z.object({

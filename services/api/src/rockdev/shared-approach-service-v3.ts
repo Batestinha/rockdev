@@ -450,10 +450,10 @@ export class RockdevSharedApproachServiceV3{
     const existing=(await client.query<{sector_id:string;path_id:string}>(`SELECT sector_id,path_id FROM rockdev.shared_approach_owners
       WHERE approach_id=$1 AND retired_at IS NULL FOR UPDATE`,[record.approachId])).rows;
     for(const owner of existing)if(!active.has(associationKey(owner.sector_id,owner.path_id)))await client.query(`UPDATE rockdev.shared_approach_owners
-      SET retired_at=clock_timestamp() WHERE approach_id=$1 AND sector_id=$2 AND path_id=$3`,[record.approachId,owner.sector_id,owner.path_id]);
+      SET retired_at=clock_timestamp(),retirement_kind='USER' WHERE approach_id=$1 AND sector_id=$2 AND path_id=$3`,[record.approachId,owner.sector_id,owner.path_id]);
     if(!record.retiredAt)for(const owner of record.owners)await client.query(`INSERT INTO rockdev.shared_approach_owners
       (approach_id,sector_id,path_id,membership_revision,preference_tier) VALUES($1,$2,$3,$4,$5)
-      ON CONFLICT(approach_id,sector_id,path_id) DO UPDATE SET membership_revision=$4,preference_tier=$5,retired_at=NULL`,
+      ON CONFLICT(approach_id,sector_id,path_id) DO UPDATE SET membership_revision=$4,preference_tier=$5,retired_at=NULL,retirement_kind=NULL`,
       [record.approachId,owner.sectorId,owner.pathId,owner.membershipRevision,owner.preferenceTier]);
     const current=record.retiredAt?record:await this.hydrate(client,record),bytes=canonicalJson(current);
     await client.query(`INSERT INTO rockdev.shared_approach_revisions(approach_id,record_revision,actor_user_id,mutation_id,payload,payload_sha256)

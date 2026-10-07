@@ -1,4 +1,5 @@
 import {startScanningMaintenance} from './rockdev/scanning-maintenance.js';
+import {startScanningSourceMaintenance} from './rockdev/scanning-source-maintenance.js';
 import { AccessService } from "./access-service.js";
 import { loadConfig, readPlatformClientSecret } from "./config.js";
 import { createDatabasePool } from "./database.js";
@@ -121,6 +122,7 @@ const server = createServer({
 });
 
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
+const stopScanningSourceMaintenance=startScanningSourceMaintenance(pool,error=>server.log.error({err:error},'Scanning source refresh scheduling failed; active snapshot retained'));
 const stopManagedCatalogWorker=startManagedCatalogWorker(
   new RockdevManagedCatalogService(pool,managedCatalog),
   error=>server.log.error({err:error},'Managed RockDB publication failed; pending work retained'),
@@ -134,6 +136,7 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
   : async () => undefined;
 const shutdown = async (): Promise<void> => {
   await stopScanningMaintenance();
+  await stopScanningSourceMaintenance();
   await stopManagedCatalogWorker();
   await stopDrawingRevisionWorker();
   await server.close();
