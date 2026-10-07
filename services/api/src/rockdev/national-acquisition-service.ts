@@ -89,12 +89,17 @@ export class NationalAcquisitionService {
       // A national plan can cover hundreds of thousands of geographic cells.
       // Probe in-flight states first; the ordered frontier below decides which
       // queued automatic cell can advance after the backlog check.
-      const active=(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+      const active=(await db.query<{state:'PREVIEW'|'DOWNLOAD'|'REGISTER'}>(`SELECT cell.state FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
-        WHERE cell.state IN ('PREVIEW','DOWNLOAD') AND NOT p.paused
+        WHERE cell.state IN ('PREVIEW','DOWNLOAD','REGISTER') AND NOT p.paused
           AND cell.retry_after<=clock_timestamp() AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
-          AND rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)) pending`)).rows[0]!.pending;
-      if(active)return true;
+          AND rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)
+        ORDER BY (cell.state='REGISTER'),cell.updated_at,cell.id LIMIT 1`)).rows[0];
+      // PREVIEW/DOWNLOAD belongs to this worker. REGISTER is deliberately
+      // advertised by pending(true) to the discovery worker, which queues the
+      // registration job. Returning here also avoids evaluating the much
+      // larger queued frontier while an active registration blocks it.
+      if(active)return active.state!=='REGISTER';
       const manualWork=(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_cells
         WHERE state IN ('WAITING_DATA','QUEUED','RUNNING')) OR EXISTS(SELECT 1 FROM rockdev.scanning_manual_cells
         WHERE state IN ('PENDING','BLOCKED')) pending`)).rows[0]!.pending;
