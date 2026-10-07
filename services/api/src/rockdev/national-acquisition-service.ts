@@ -72,6 +72,15 @@ export class NationalAcquisitionService {
     } finally {client.release();}
   }
   private async pendingWith(db:Pick<DatabasePool,'query'>,bridge:boolean) {
+    // A provider job can recover after a transient quarantine. The immutable
+    // receipt is authoritative, so wake the acquisition worker to reconcile a
+    // parent cell that observed the quarantine before the late completion.
+    if(!bridge&&(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1
+      FROM rockdev.national_acquisition_cells cell
+      JOIN rockdev.dgt_acquisition_receipts receipt ON receipt.job_id=cell.acquisition_job_id
+      WHERE cell.state='FAILED'
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions association WHERE association.cell_id=cell.id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control control WHERE control.territory='MAINLAND' AND control.paused)) pending`)).rows[0]!.pending)return true;
     if(bridge&&(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
       WHERE ${needsInputPreparation}) pending`)).rows[0]!.pending)return true;
     const geographicPlan=(await db.query<{plan_id:string|null}>(
@@ -188,6 +197,21 @@ export class NationalAcquisitionService {
     try {
       locked=(await c.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended('national-acquisition-advance',0)) locked")).rows[0]!.locked;
       if(!locked)return;
+      const recovered=(await c.query<{id:string;job_id:string}>(`WITH candidate AS MATERIALIZED (
+        SELECT cell.id,cell.acquisition_job_id job_id
+        FROM rockdev.national_acquisition_cells cell
+        JOIN rockdev.dgt_acquisition_receipts receipt ON receipt.job_id=cell.acquisition_job_id
+        WHERE cell.state='FAILED'
+          AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions association WHERE association.cell_id=cell.id)
+          AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control control WHERE control.territory='MAINLAND' AND control.paused)
+        ORDER BY cell.updated_at,cell.id LIMIT 1
+      ) UPDATE rockdev.national_acquisition_cells cell
+        SET state='REGISTER',failure_code=NULL,lease_id=NULL,lease_until=NULL,retry_after='epoch',updated_at=clock_timestamp()
+        FROM candidate WHERE cell.id=candidate.id RETURNING cell.id,candidate.job_id`)).rows[0];
+      if(recovered){
+        await this.event(recovered.id,'LATE_DOWNLOAD_COMPLETION_RECOVERED',{jobId:recovered.job_id},c);
+        return;
+      }
       const row=(await c.query<{id:string;cell_x:number;cell_y:number;state:string;preview_id:string|null;acquisition_job_id:string|null;
         actor_user_id:string;attempts:number;manual:boolean;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
@@ -207,7 +231,7 @@ export class NationalAcquisitionService {
           const receipt=(await c.query<{receipt_sha256:string}>("SELECT receipt_sha256 FROM rockdev.dgt_acquisition_receipts WHERE job_id=$1",[row.acquisition_job_id])).rows[0];
           if(receipt){await c.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER',updated_at=clock_timestamp(),failure_code=NULL WHERE id=$1",[row.id]);return;}
           const job=await this.dgt.readJob(row.actor_user_id,row.acquisition_job_id!);
-          if(['FAILED','QUARANTINED','CANCELLED'].includes(job.state)) {
+          if(['FAILED','CANCELLED'].includes(job.state)) {
             await c.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code=$2,updated_at=clock_timestamp() WHERE id=$1",[row.id,`dgt_${job.state.toLowerCase()}`]);
             await this.event(row.id,'DOWNLOAD_STOPPED',{jobId:row.acquisition_job_id,state:job.state});
           }
