@@ -218,6 +218,12 @@ test("geospatial Node targets retain and resolve workspace runtime packages", as
     assert.match(stage,
       /RUN node --input-type=module -e 'await import\("@topomare\/rockdev-contracts"\)'/u,
       `${target} omits the workspace import smoke test`);
+    if (target === "dgt-acquisition-agent") {
+      assert.match(stage, /ARG ROCKDEV_SOURCE_COMMIT\nARG ROCKDEV_SOURCE_TREE\nLABEL org\.opencontainers\.image\.revision=\$\{ROCKDEV_SOURCE_COMMIT\}/u,
+        "DGT image must replace inherited geospatial source provenance");
+      assert.match(stage, /de\.topomare\.rockdev\.source-tree=\$\{ROCKDEV_SOURCE_TREE\}/u,
+        "DGT image must bind its Rockdev source tree");
+    }
   }
 });
 
