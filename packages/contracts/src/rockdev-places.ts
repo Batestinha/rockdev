@@ -11,7 +11,9 @@ import { CatalogStoredProposalEnvelopeSchema, CatalogVisibilitySchema } from "./
 import { CatalogCharacteristicV3Schema, CatalogProposalEnvelopeV3Schema } from "./catalog-v3.js";
 import { CatalogProposalEnvelopeV4Schema } from "./catalog-v4.js";
 import { CatalogProposalEnvelopeV5Schema } from "./catalog-v5.js";
+import { CatalogProposalEnvelopeV6Schema } from "./catalog-v6.js";
 import { ApproachRecordSchema } from "./rockdev-access-v2.js";
+import { ApproachRecordV3Schema } from "./rockdev-access-v3.js";
 import { RockdevParkingRecordSchema, RockdevSectorAccessPointRecordSchema } from "./rockdev-access.js";
 import { CharacteristicFilterListSchema, CharacteristicFilterQuerySchema, CharacteristicReadValueSchema, PlaceCharacteristicFilterQuerySchema } from "./characteristics.js";
 import { RockdevPhotoRecordSchema } from "./rockdev.js";
@@ -679,6 +681,8 @@ export const RockdevPlacePromotionV5RequestSchema = RockdevPlacePromotionV2Reque
   scope: z.enum(["ALL", "APPROACHES"]).default("ALL"),
 }).strict();
 export type RockdevPlacePromotionV5Request = z.infer<typeof RockdevPlacePromotionV5RequestSchema>;
+export const RockdevPlacePromotionV6RequestSchema = RockdevPlacePromotionV5RequestSchema;
+export type RockdevPlacePromotionV6Request = z.infer<typeof RockdevPlacePromotionV6RequestSchema>;
 
 export const RockdevPlacePromotionSubmitRequestSchema = z.object({
   mutationId: UuidSchema,
@@ -844,17 +848,40 @@ export const RockdevPlacePromotionSnapshotV5Schema = RockdevPlacePromotionSnapsh
   }
 });
 export type RockdevPlacePromotionSnapshotV5 = z.infer<typeof RockdevPlacePromotionSnapshotV5Schema>;
+export const RockdevPlacePromotionAccessV3Schema = z.object({
+  parkings:z.array(RockdevParkingRecordSchema).max(128),
+  approaches:z.array(ApproachRecordV3Schema).max(128),
+}).strict().superRefine((value,context)=>{
+  for(const [path,ids] of [
+    ['parkings',value.parkings.map(parking=>parking.parkingId)],
+    ['approaches',value.approaches.map(approach=>approach.approachId)],
+  ] as const)if(new Set(ids).size!==ids.length)context.addIssue({
+    code:'custom',path:[path],message:'Publication access identities must be unique',
+  });
+});
+export type RockdevPlacePromotionAccessV3=z.infer<typeof RockdevPlacePromotionAccessV3Schema>;
+export const RockdevPlacePromotionSnapshotV6Schema=RockdevPlacePromotionSnapshotV4Schema.extend({
+  schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.place-promotion.v6'),
+  scope:z.enum(['ALL','APPROACHES']),access:RockdevPlacePromotionAccessV3Schema,
+  envelope:CatalogProposalEnvelopeV6Schema,
+}).strict().superRefine((snapshot,context)=>{
+  if(snapshot.scope==='APPROACHES'&&(snapshot.media.photos.length||snapshot.media.exports.length||
+      snapshot.envelope.changes.some(change=>!['PLACE','ACCESS_FEATURE'].includes(change.entityKind))))
+    context.addIssue({code:'custom',message:'An approach-only snapshot cannot include unrelated media or climbing problems'});
+});
+export type RockdevPlacePromotionSnapshotV6=z.infer<typeof RockdevPlacePromotionSnapshotV6Schema>;
 export const RockdevCurrentPlacePromotionSnapshotSchema = z.union([
-  RockdevPlacePromotionSnapshotV4Schema, RockdevPlacePromotionSnapshotV5Schema,
+  RockdevPlacePromotionSnapshotV4Schema, RockdevPlacePromotionSnapshotV5Schema, RockdevPlacePromotionSnapshotV6Schema,
 ]);
 export type RockdevCurrentPlacePromotionSnapshot = z.infer<typeof RockdevCurrentPlacePromotionSnapshotSchema>;
 export type RockdevRetainedPlacePromotionSnapshot = RockdevPlacePromotionSnapshotV2 |
-  RockdevPlacePromotionSnapshotV3 | RockdevPlacePromotionSnapshotV4 | RockdevPlacePromotionSnapshotV5;
+  RockdevPlacePromotionSnapshotV3 | RockdevPlacePromotionSnapshotV4 | RockdevPlacePromotionSnapshotV5 | RockdevPlacePromotionSnapshotV6;
 export const RockdevRetainedPlacePromotionSnapshotSchema: z.ZodType<RockdevRetainedPlacePromotionSnapshot, z.ZodTypeDef, unknown> = z.union([
   RockdevPlacePromotionSnapshotV2Schema,
   RockdevPlacePromotionSnapshotV3Schema,
   RockdevPlacePromotionSnapshotV4Schema,
   RockdevPlacePromotionSnapshotV5Schema,
+  RockdevPlacePromotionSnapshotV6Schema,
 ]);
 
 export const RockdevPlacePromotionSubmissionResponseSchema = z.object({

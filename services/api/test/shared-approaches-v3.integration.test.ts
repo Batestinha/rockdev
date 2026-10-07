@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {canonicalJson} from '@topomare/rockdev-contracts';
+import {canonicalJson,RockdevPromotionPlaceV4Schema} from '@topomare/rockdev-contracts';
 import {describe,expect,it} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevSharedApproachServiceV3} from '../src/rockdev/shared-approach-service-v3.js';
@@ -12,6 +12,7 @@ import {RockdevOfflineSyncV9Service} from '../src/rockdev/offline-sync-v9-servic
 import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {CollaborationService} from '../src/rockdev/collaboration-service.js';
+import {loadPlacePromotionSharedAccessV3} from '../src/rockdev/promotion-shared-access-v3.js';
 import type {AccessService} from '../src/access-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -51,6 +52,18 @@ describe.skipIf(!file)('entry-free shared approaches v3',()=>{
       expect(accessA.approaches[0]!.owners.filter(owner=>owner.sectorId===sectorA)).toHaveLength(2);
       expect(accessB.approaches[0]!.owners.filter(owner=>owner.pathId===sharedPath)).toHaveLength(2);
       expect(accessA.approaches[0]!.paths.find(path=>path.pathId===sharedPath)!.coordinates.at(-1)).toEqual([-8.46,40.03]);
+      const promoted=await loadPlacePromotionSharedAccessV3(owner,[
+        [sectorA,'Sector A',[-8.50,40] as [number,number],[-8.51,39.99,-8.49,40.01] as const],
+        [sectorB,'Sector B',[-8.48,40] as [number,number],[-8.49,39.99,-8.47,40.01] as const],
+      ].map(([placeId,name,label,[west,south,east,north]])=>RockdevPromotionPlaceV4Schema.parse({placeId,kind:'SECTOR',name,
+        parentPlaceId:null,depth:0,lifecycle:'DEVELOPMENT_STARTED',source:'DIRECT',aggregateRevision:1,geometryRevision:1,
+        labelPoint:{type:'Point',coordinates:label},footprint:{type:'Polygon',coordinates:[[[west,south],[east,south],[east,north],[west,north],[west,south]]]},
+        footprintMode:'AUTOMATIC',characteristics:[]})),true);
+      const promotedApproach=promoted.changes.find(change=>'paths' in change);
+      expect(promoted.access).toMatchObject({parkings:[{parkingId:parking}],approaches:[{approachId,owners:expect.any(Array)}]});
+      expect(promoted.changes.some(change=>'featureKind' in change&&change.featureKind==='SECTOR_MARKER')).toBe(false);
+      expect(promotedApproach&&'paths' in promotedApproach&&promotedApproach.paths.every(path=>!('entryPoint' in path))).toBe(true);
+      expect(promotedApproach&&'owners' in promotedApproach&&promotedApproach.owners).toHaveLength(3);
       const allowed={check:async()=>({allowed:true})} as unknown as AccessService,
         legacySync=new RockdevOfflineSyncV9Service(pool,allowed,new RockdevPlaceService(pool,allowed),new CollaborationService(pool)),
         offline=new RockdevOfflineSyncV11Service(pool,legacySync,new RockdevOfflineApproachSyncV11(allowed,service)),

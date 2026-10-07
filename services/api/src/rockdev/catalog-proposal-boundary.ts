@@ -3,13 +3,13 @@ import {
   canonicalJson,
   CatalogPublicationReceiptV1Schema,type CatalogPublicationReceiptV1,
   CatalogProposalStateSchema,
-  CatalogProposalEnvelopeV4Schema, CatalogProposalEnvelopeV5Schema,
-  requireCatalogCapabilitiesV4, requireCatalogCapabilitiesV5,
+  CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV5Schema,CatalogProposalEnvelopeV6Schema,
+  requireCatalogCapabilitiesV4,requireCatalogCapabilitiesV5,requireCatalogCapabilitiesV6,
   RockdbApiBaseUrlSchema,
   RockdevCurrentPlacePromotionSnapshotSchema,
   Sha256Schema,
   UuidSchema,
-  type CatalogProposalEnvelopeV4, type CatalogProposalEnvelopeV5,
+  type CatalogProposalEnvelopeV4,type CatalogProposalEnvelopeV5,type CatalogProposalEnvelopeV6,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -30,7 +30,7 @@ export interface RockdbRequestCredential {
 }
 
 export interface RockdevCatalogProposalSubmitter {
-  loadPublicationReceipt(proposalId:string,credential:RockdbRequestCredential):Promise<CatalogPublicationReceiptV1>;
+  loadPublicationReceipt(proposalId:string,credential:RockdbRequestCredential,version?:5|6):Promise<CatalogPublicationReceiptV1>;
   submitSealedPlaceSnapshot(
     client: PoolClient,
     snapshotId: string,
@@ -136,10 +136,10 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     }
   }
 
-  async loadPublicationReceipt(proposalIdInput:string,credential:RockdbRequestCredential):Promise<CatalogPublicationReceiptV1> {
+  async loadPublicationReceipt(proposalIdInput:string,credential:RockdbRequestCredential,version:5|6=5):Promise<CatalogPublicationReceiptV1> {
     const proposalId=UuidSchema.parse(proposalIdInput);
     try {
-      const response=await this.fetchImplementation(`${this.#origin}/v5/catalog/proposals/${proposalId}/publication`,{
+      const response=await this.fetchImplementation(`${this.#origin}/v${version}/catalog/proposals/${proposalId}/publication`,{
         method:'GET',redirect:'error',headers:requestHeaders(credential),signal:AbortSignal.timeout(this.timeoutMs),
       });
       if(response.status===409){
@@ -200,10 +200,11 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     if (!payload.media) {
       throw new RockdevCatalogProposalConflictError("a new RockDB submission requires a current media-bound snapshot");
     }
-    if (![4,5].includes(payload.envelope.schemaVersion)) {
+    if(![4,5,6].includes(payload.envelope.schemaVersion)){
       throw new RockdevCatalogProposalConflictError("Historical RockDB proposals are read-only; seal a current snapshot before submitting");
     }
-    const envelope = payload.schemaVersion===5?CatalogProposalEnvelopeV5Schema.parse(payload.envelope):CatalogProposalEnvelopeV4Schema.parse(payload.envelope);
+    const envelope=payload.schemaVersion===6?CatalogProposalEnvelopeV6Schema.parse(payload.envelope):
+      payload.schemaVersion===5?CatalogProposalEnvelopeV5Schema.parse(payload.envelope):CatalogProposalEnvelopeV4Schema.parse(payload.envelope);
     if (envelope.sourceSystem !== "ROCKDEV" ||
         envelope.submittedByUserId !== row.created_by ||
         digest(envelope) !== expectedPayloadSha256) {
@@ -213,7 +214,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
   }
 
   async #submitEnvelope(
-    envelope: CatalogProposalEnvelopeV4 | CatalogProposalEnvelopeV5,
+    envelope:CatalogProposalEnvelopeV4|CatalogProposalEnvelopeV5|CatalogProposalEnvelopeV6,
     expectedPayloadSha256: string,
     credential: RockdbRequestCredential,
   ): Promise<StoredProposal> {
@@ -231,8 +232,9 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
         throw new RockdevCatalogProposalUnavailableError(`RockDB capability check returned ${advertised.status}`);
       }
       try { const capabilities=await boundedJsonResponse(advertised);
-        if(envelope.schemaVersion===5)requireCatalogCapabilitiesV5(envelope,capabilities);
-        else requireCatalogCapabilitiesV4(envelope,capabilities); }
+        if(envelope.schemaVersion===6)requireCatalogCapabilitiesV6(envelope,capabilities);
+        else if(envelope.schemaVersion===5)requireCatalogCapabilitiesV5(envelope,capabilities);
+        else requireCatalogCapabilitiesV4(envelope,capabilities);}
       catch (error) {
         throw new RockdevCatalogProposalUnavailableError(error instanceof z.ZodError
           ? `RockDB does not advertise the exact publication v${envelope.schemaVersion} and characteristic-registry contract`

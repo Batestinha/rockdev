@@ -70,6 +70,7 @@ import {
   RockdevFieldProjectionRetryRequestSchema,
   RockdevPlacePromotionV2RequestSchema,
   RockdevPlacePromotionV5RequestSchema,
+  RockdevPlacePromotionV6RequestSchema,
   RockdevPlacePromotionSubmitRequestSchema,
   RockdevDgtCredentialValidationRequestSchema,
   RockdevDgtCollectionPolicyCreateRequestSchema,
@@ -1555,8 +1556,8 @@ export function createServer(input: {
     }));
   server.post('/v5/rockdev/place-promotion-snapshots',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
-    try{return reply.code(201).send(await promotions.createPlaceSnapshot(actor.topomareUserId,RockdevPlacePromotionV5RequestSchema.parse(request.body),5));}
-    catch(error){return domainError(error,reply);}
+    RockdevPlacePromotionV5RequestSchema.parse(request.body);
+    return reply.code(409).send({error:'upgrade_required',message:'Entry-point publication is read-only; upgrade to Rockdev promotion v6.'});
   }));
   server.get('/v5/rockdev/place-promotion-snapshots/:snapshotId',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'shared_approach_publication_disabled'});
@@ -1574,6 +1575,41 @@ export function createServer(input: {
     const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
     try{const result=await promotions.submitPlaceSnapshot(actor.topomareUserId,snapshotId,
       RockdevPlacePromotionSubmitRequestSchema.parse(request.body),rockdbCredential(credential),5);
+      return reply.code(result.replayed?200:201).send(result);
+    }catch(error){return domainError(error,reply);}
+  }));
+
+  for(const action of ['readiness','history'] as const)server.get(`/v6/rockdev/places/:placeId/catalog-${action}`,
+    async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+      if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'entry_free_approach_publication_disabled'});
+      const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
+      try{
+        if(action==='history')return await promotions.history(actor.topomareUserId,placeId,6);
+        const {scope}=z.object({scope:z.enum(['ALL','APPROACHES']).default('ALL')}).strict().parse(request.query);
+        return await promotions.readiness(actor.topomareUserId,placeId,scope,6);
+      }catch(error){return domainError(error,reply);}
+    }));
+  server.post('/v6/rockdev/place-promotion-snapshots',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'entry_free_approach_publication_disabled'});
+    try{return reply.code(201).send(await promotions.createPlaceSnapshot(actor.topomareUserId,RockdevPlacePromotionV6RequestSchema.parse(request.body),6));}
+    catch(error){return domainError(error,reply);}
+  }));
+  server.get('/v6/rockdev/place-promotion-snapshots/:snapshotId',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'entry_free_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{return await promotions.readPlaceSnapshot(actor.topomareUserId,snapshotId,6);}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v6/rockdev/place-promotion-snapshots/:snapshotId/catalog-bindings',async(request,reply)=>authorized(request,reply,'rockdev.curate',async(actor,credential)=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'entry_free_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{return await catalogBindings.reconcile(actor.topomareUserId,snapshotId,RockdevCatalogBindingsRequestSchema.parse(request.body),rockdbCredential(credential));}
+    catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v6/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission',async(request,reply)=>authorized(request,reply,'rockdev.curate',async(actor,credential)=>{
+    if(!input.featureFlags?.spatialEpoch||!input.featureFlags?.offlineSyncV10)return reply.code(503).send({error:'entry_free_approach_publication_disabled'});
+    const {snapshotId}=z.object({snapshotId:UuidSchema}).strict().parse(request.params);
+    try{const result=await promotions.submitPlaceSnapshot(actor.topomareUserId,snapshotId,
+      RockdevPlacePromotionSubmitRequestSchema.parse(request.body),rockdbCredential(credential),6);
       return reply.code(result.replayed?200:201).send(result);
     }catch(error){return domainError(error,reply);}
   }));
