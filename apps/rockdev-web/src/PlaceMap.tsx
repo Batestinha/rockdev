@@ -5,6 +5,7 @@ import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
+import {attachAccessOverlayEvents} from './access-overlay-events.js';
 import {rockTypeProtocol,disposeRockTypeRenderer} from './rock-type-protocol.js';
 import type {
   DiscoveryMapMarker, PrioritySelectedCell, PriorityRulesStatus,
@@ -1173,9 +1174,8 @@ export function PlaceMap({
       const feature=instance.queryRenderedFeatures(event.point,{layers:['rockdev-access-paths']})[0],line=accessOverlay.lines.find(value=>value.lineId===feature?.properties?.lineId);
       if(line){event.originalEvent.stopPropagation();accessOverlay.onPaths(line.choices);}};
     const enter=()=>{instance.getCanvas().style.cursor=approachDraft?'crosshair':'pointer';},leave=()=>{instance.getCanvas().style.cursor='';};
-    if(instance.getLayer('rockdev-access-paths')){instance.on('click','rockdev-access-paths',click);instance.on('mouseenter','rockdev-access-paths',enter);instance.on('mouseleave','rockdev-access-paths',leave);}
-    return()=>{for(const marker of markers)marker.remove();if(instance.getLayer('rockdev-access-paths')){
-      instance.off('click','rockdev-access-paths',click);instance.off('mouseenter','rockdev-access-paths',enter);instance.off('mouseleave','rockdev-access-paths',leave);}};
+    const detachEvents=attachAccessOverlayEvents(instance,{click,enter,leave});
+    return()=>{for(const marker of markers)marker.remove();detachEvents();};
   },[accessOverlay,approachDraft,mapRevision]);
 
   useEffect(()=>{

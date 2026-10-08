@@ -1,0 +1,53 @@
+# Frontend-only repair on the qualified Release 1 application cohort. The
+# publisher verifies unchanged dependencies, backend source and runtime layers.
+ARG ROCKDEV_BUILD_IMAGE
+ARG ROCKDEV_RELEASE_BASE_IMAGE
+FROM ${ROCKDEV_RELEASE_BASE_IMAGE} AS runtime
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+
+FROM runtime AS operator
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/PlaceMap.tsx apps/rockdev-web/src/access-overlay-events.ts /src/apps/rockdev-web/src/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts /src/apps/rockdev-web/test/
+COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.access-overlay-repair /src/ops/images/
+
+FROM ${ROCKDEV_BUILD_IMAGE} AS build
+USER 0:0
+WORKDIR /src
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/PlaceMap.tsx apps/rockdev-web/src/access-overlay-events.ts /src/apps/rockdev-web/src/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts /src/apps/rockdev-web/test/
+ARG VITE_ROCKDEV_SHARED_APPROACHES_ENABLED
+ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
+ARG VITE_DRAWPILE_EXTAUTH_GROUP
+ARG VITE_ROCKDEV_MERGIN_URL
+ARG VITE_ROCKDEV_DRAWPILE_CLIENT_URL
+ARG VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_ATTRIBUTION
+ARG VITE_ROCKDEV_MAP_PMTILES_URL
+ARG VITE_ROCKDEV_MAP_SOURCE_VERSION
+ENV NODE_ENV=production \
+    VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false \
+    VITE_ROCKDEV_SHARED_APPROACHES_ENABLED=${VITE_ROCKDEV_SHARED_APPROACHES_ENABLED} \
+    VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=${VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED} \
+    VITE_DRAWPILE_EXTAUTH_GROUP=${VITE_DRAWPILE_EXTAUTH_GROUP} \
+    VITE_ROCKDEV_MERGIN_URL=${VITE_ROCKDEV_MERGIN_URL} \
+    VITE_ROCKDEV_DRAWPILE_CLIENT_URL=${VITE_ROCKDEV_DRAWPILE_CLIENT_URL} \
+    VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=${VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=${VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${VITE_ROCKDEV_MAP_TILE_ATTRIBUTION} \
+    VITE_ROCKDEV_MAP_PMTILES_URL=${VITE_ROCKDEV_MAP_PMTILES_URL} \
+    VITE_ROCKDEV_MAP_SOURCE_VERSION=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
+RUN npm --workspace @topomare/rockdev-web run typecheck \
+    && NODE_ENV=test npm --workspace @topomare/rockdev-web test -- --maxWorkers=1 --minWorkers=1 --no-file-parallelism \
+    && npm --workspace @topomare/rockdev-web run build \
+    && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+
+FROM runtime AS web
+USER 0:0
+RUN rm -rf /usr/share/nginx/html
+COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
+USER 101:101
