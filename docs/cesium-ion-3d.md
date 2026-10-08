@@ -48,6 +48,8 @@ offline operation, unsupported WebGL or startup failure. Drawpile's cross-origin
 isolation remains enabled. Cesium runtime assets are excluded from PWA precaching.
 Startup completes after a visible, depth-backed mesh frame; ongoing higher-detail
 tile refinement does not leave the usable map behind a loading indicator.
+Implausible coarse-globe depths cannot anchor the camera or supply edit points.
+Provider credits remain above the separate workspace attribution strip.
 
 ## Tests and deployment
 

@@ -1,17 +1,26 @@
 import {Cartesian2,Cartesian3,Cartographic,HeadingPitchRange,Matrix4,Math as CMath,Rectangle,type Viewer} from 'cesium';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 const circumference=40075016.68557849;
+// Coarse globe triangles and transient depth passes are not usable ground.
+// Keep navigation/editing within the physical above-ground Earth envelope.
+function usableHeight(height:number|undefined):height is number{
+  return height!==undefined&&Number.isFinite(height)&&height>=-1000&&height<=10000;
+}
 export function cameraRange(camera:MapCamera,height:number,fov=Math.PI/3){
   return circumference*Math.cos(CMath.toRadians(camera.center[1]))/512/2**camera.zoom*
     Math.max(1,height)/(2*Math.tan(fov/2));
 }
 /** Only depth-backed scene positions are acceptable for edits. Never silently
  * save ellipsoid intersections where mesh/terrain has not loaded or in sky. */
-export function pickSceneCoordinate(viewer:Viewer,point:Cartesian2):[number,number]|undefined{
+export function pickSceneSurface(viewer:Viewer,point:Cartesian2):Cartographic|undefined{
   if(!viewer.scene.pickPositionSupported)return;
   const value=viewer.scene.pickPosition(point);if(!value)return;
   const coordinate=Cartographic.fromCartesian(value);
-  if(!coordinate||!Number.isFinite(coordinate.longitude)||Math.abs(coordinate.latitude)>CMath.toRadians(85))return;
+  if(!coordinate||!Number.isFinite(coordinate.longitude)||!Number.isFinite(coordinate.latitude)||Math.abs(coordinate.latitude)>CMath.toRadians(85)||!usableHeight(coordinate.height))return;
+  return coordinate;
+}
+export function pickSceneCoordinate(viewer:Viewer,point:Cartesian2):[number,number]|undefined{
+  const coordinate=pickSceneSurface(viewer,point);if(!coordinate)return;
   return [CMath.toDegrees(coordinate.longitude),CMath.toDegrees(coordinate.latitude)];
 }
 /** drillPick/height sampling use offscreen passes. Read editor coordinates only
@@ -28,7 +37,8 @@ export function pickSceneCoordinateAfterRender(viewer:Viewer,point:Cartesian2):P
 export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA):MapCamera{
   const canvas=viewer.canvas,point=new Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2);
   // Ellipsoid is appropriate for navigation only, never for editor callbacks.
-  const target=viewer.scene.pickPositionSupported?viewer.scene.pickPosition(point):undefined;
+  const surface=pickSceneSurface(viewer,point);
+  const target=surface?Cartesian3.fromRadians(surface.longitude,surface.latitude,surface.height):undefined;
   const ground=target??viewer.camera.pickEllipsoid(point);
   if(!ground)return previous;
   const cartographic=Cartographic.fromCartesian(ground),center:[number,number]=[CMath.toDegrees(cartographic.longitude),CMath.toDegrees(cartographic.latitude)];
@@ -37,13 +47,13 @@ export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA):
   const zoom=Math.log2(circumference*Math.cos(cartographic.latitude)*Math.max(1,canvas.clientHeight)/(1024*Math.max(1,distance)*Math.tan(fov/2)));
   return {center,zoom:Math.max(0,Math.min(22,zoom)),bearing:CMath.toDegrees(viewer.camera.heading)};
 }
-export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera.pitch){
+export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera.pitch,heightHint?:number){
   const frustum=viewer.camera.frustum,fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
   const center=Cartesian3.fromDegrees(...next.center);
   // sampleHeight queries only the already rendered scene to place the camera,
   // not to derive or persist terrain measurements.
-  const height=viewer.scene.sampleHeightSupported?viewer.scene.sampleHeight(Cartographic.fromDegrees(...next.center)):undefined;
-  const target=height===undefined?center:Cartesian3.fromDegrees(...next.center,height);
+  const height=heightHint??(viewer.scene.sampleHeightSupported?viewer.scene.sampleHeight(Cartographic.fromDegrees(...next.center)):undefined);
+  const target=usableHeight(height)?Cartesian3.fromDegrees(...next.center,height):center;
   viewer.camera.lookAt(target,new HeadingPitchRange(CMath.toRadians(next.bearing),
     Math.max(-Math.PI/2,Math.min(-Math.PI/12,pitch)),Math.max(8,cameraRange(next,viewer.canvas.clientHeight,fov))));
   viewer.camera.lookAtTransform(Matrix4.IDENTITY);viewer.scene.requestRender();

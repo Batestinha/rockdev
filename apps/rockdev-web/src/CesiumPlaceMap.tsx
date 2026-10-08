@@ -127,12 +127,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           const quota=/\b429\b/u.test(error.message??'');
           if(quota||++failures>=3)fail(quota?'QUOTA_EXCEEDED':'NETWORK_ERROR');
         }));
-        disposeListeners.push(attachCesiumReadiness(v,tileset,()=>!!latest.current.active&&!document.hidden,()=>{
-          // Height sampling changes offscreen depth state. Re-anchor after the
-          // completed frame, then report the camera from the next main frame.
+        disposeListeners.push(attachCesiumReadiness(v,tileset,()=>!!latest.current.active&&!document.hidden,height=>{
+          // Reuse the fresh visible depth, never an offscreen coarse-height
+          // sample. Re-anchor and report only after the next main-view frame.
           queueMicrotask(()=>{
             if(disposed||ready||failedOnce)return;ready=true;clearInterval(timeout);
-            moveSceneCamera(v!,camera.current,v!.camera.pitch);
+            moveSceneCamera(v!,camera.current,v!.camera.pitch,height);
             const remove=v!.scene.postRender.addEventListener(()=>{
               remove();if(disposed||failedOnce)return;report();
               latest.current.onLoading(false);latest.current.onReady?.();

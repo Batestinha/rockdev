@@ -38,7 +38,7 @@ await mkdir(args.output,{mode:0o700});
 const engine={chromium,firefox}[args.browser];
 let browser,context,page,stage='launch',authenticated=false,failed=false;
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
-const record=(name,detail)=>checks.push({name,passed:true,detail});
+const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true,role:args.role}));};
 try{
   browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
     ...(args.browser==='chromium'?{...(process.env.ROCKDEV_TEST_CHROMIUM?{executablePath:process.env.ROCKDEV_TEST_CHROMIUM}:{}),
@@ -52,6 +52,7 @@ try{
     localStorage.setItem('rockdev-language-v1','en');
   });
   page=await context.newPage();
+  page.setDefaultTimeout(20000);page.setDefaultNavigationTimeout(45000);
   page.on('response',response=>{const u=new URL(response.url());if(u.hostname==='tile.googleapis.com')tileResults.push({status:response.status(),kind:u.pathname.endsWith('.json')?'metadata':'tile'});});
   page.on('requestfailed',request=>{const u=new URL(request.url());if(u.pathname.startsWith('/cesium/')||u.hostname==='tile.googleapis.com')assetFailures.push({origin:u.origin,kind:u.pathname.startsWith('/cesium/')?'engine':'tile'});});
   page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name});});
@@ -115,9 +116,15 @@ try{
   await page.getByText('Loading Cesium 3D…',{exact:true}).waitFor({state:'hidden',timeout:60000});
   await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),{},{timeout:60000});
   assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
-  await page.waitForTimeout(2500);await page.screenshot({path:join(args.output,'map-3d.png')});
+  await page.waitForTimeout(2500);
+  assert.equal(await toggle.isChecked(),true,'3D must not silently fall back');
+  assert.equal(await page.getByLabel('Cesium 3D map canvas',{exact:true}).isVisible(),true);
+  assert.equal(await page.locator('.cesium-widget-credits').isVisible(),true);
+  assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
+  record('live-google-stream-ready');
+  await page.screenshot({path:join(args.output,'map-3d.png'),timeout:20000});
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
-  await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1);
+  await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1,`Camera zoom changed from ${before[2]} to ${camera()[2]}`);
   record('cesium-3d-and-return',{zoomPreserved:true,attributionVisible:true,isolationPreserved:true});
   stage='offline-and-network-recovery';await context.setOffline(true);
   await page.waitForTimeout(1200);assert.equal(await toggle.isEnabled(),false);
@@ -148,7 +155,7 @@ try{
   }).catch(()=>({unavailable:true}))});
   // Never capture the login form or include Playwright's credential-bearing call log.
   if(authenticated&&new URL(page.url()).origin===origin)
-    await page.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
+    await page.screenshot({path:join(args.output,'failure.png'),timeout:10000}).catch(()=>{});
 }finally{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
   const report={browser:args.browser,role:args.role,mobile,authenticated,failed,checks,errors,blockedWrites,

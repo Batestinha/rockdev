@@ -7,8 +7,9 @@
 .cesium-map-navigation button { display: block; width: 32px; height: 32px; border: 0; background: transparent; color: #172b36; cursor: pointer; }
 .cesium-map-navigation button + button { border-top: 1px solid #ddd; }
 .cesium-map-status { position: absolute; top: 12px; left: 12px; right: 58px; z-index: 4; background: #fffef0ee; color: #172b36; border-radius: 5px; padding: 8px 12px; pointer-events: none; }
-.cesium-place-map .cesium-viewer-bottom { left: 0; right: 0; padding: 3px 8px; background: #fffD; color: #172b36; }
-.cesium-place-map .cesium-credit-textContainer, .cesium-place-map .cesium-credit-textContainer a { color: #172b36; }
+.cesium-place-map .cesium-viewer-bottom { left: 0; right: 0; bottom: 24px; z-index: 5; padding: 3px 8px; background: #172b36ed; color: white; }
+.cesium-place-map .cesium-credit-textContainer { min-width: 0; white-space: normal; overflow-wrap: anywhere; color: white; }
+.cesium-place-map .cesium-credit-textContainer a { color: #c4e6ff; }
 .cesium-place-map .cesium-widget-credits { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; }
 .cesium-place-map .cesium-credit-logoContainer { display: inline-block; }
 .cesium-account-probe { height: 320px; position: relative; }

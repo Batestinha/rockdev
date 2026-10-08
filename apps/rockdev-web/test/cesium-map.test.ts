@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Cartesian2,Cartesian3,Event} from 'cesium';
-import {cameraRange,pickSceneCoordinate,pickSceneCoordinateAfterRender} from '../src/cesium-map-camera.js';
+import {Cartesian2,Cartesian3,Cartographic,Event} from 'cesium';
+import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender} from '../src/cesium-map-camera.js';
 import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
 import {attachCesiumReadiness} from '../src/cesium-readiness.js';
 
@@ -14,6 +14,8 @@ describe('Cesium native map boundaries',()=>{
     const dispose=attachCesiumReadiness(viewer as never,{tileVisible} as never,()=>active,ready);
     preRender.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
     tileVisible.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
+    depth=Cartesian3.fromDegrees(-9,39,-30000);
+    postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
     depth=Cartesian3.fromDegrees(-9,39,100);active=false;
     postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();active=true;
     preRender.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
@@ -38,6 +40,18 @@ describe('Cesium native map boundaries',()=>{
     viewer.scene.pickPosition=(()=>Cartesian3.fromDegrees(-9,39,100)) as never;
     const coordinate=pickSceneCoordinate(viewer as never,new Cartesian2(1,1))!;
     expect(coordinate[0]).toBeCloseTo(-9);expect(coordinate[1]).toBeCloseTo(39);
+  });
+  it('rejects coarse globe depths for editing and camera anchoring',()=>{
+    const lookAt=vi.fn(),sampleHeight=vi.fn(()=>-30000);
+    const viewer={canvas:{clientHeight:600},scene:{pickPositionSupported:true,pickPosition:()=>Cartesian3.fromDegrees(-9,39,-30000),sampleHeightSupported:true,sampleHeight,requestRender:vi.fn()},
+      camera:{pitch:-Math.PI/4,frustum:{fovy:Math.PI/3},lookAt,lookAtTransform:vi.fn()}};
+    expect(pickSceneCoordinate(viewer as never,new Cartesian2())).toBeUndefined();
+    const camera={center:[-9,39] as [number,number],zoom:17,bearing:0};
+    moveSceneCamera(viewer as never,camera);
+    expect(Cartographic.fromCartesian(lookAt.mock.calls[0]![0]).height).toBeCloseTo(0);
+    sampleHeight.mockClear();moveSceneCamera(viewer as never,camera,-Math.PI/4,125);
+    expect(sampleHeight).not.toHaveBeenCalled();
+    expect(Cartographic.fromCartesian(lookAt.mock.calls[1]![0]).height).toBeCloseTo(125);
   });
   it('reads coordinates after a fresh render, detaching the callback afterwards',async()=>{
     const postRender=new Event(),pickPosition=vi.fn(()=>Cartesian3.fromDegrees(-9,39,100)),requestRender=vi.fn();
