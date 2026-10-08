@@ -37,7 +37,7 @@ function totp(seed){
 await mkdir(args.output,{mode:0o700});
 const engine={chromium,firefox}[args.browser];
 let browser,context,page,stage='launch',authenticated=false,failed=false;
-const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[];
+const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
 const record=(name,detail)=>checks.push({name,passed:true,detail});
 try{
   browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
@@ -52,6 +52,8 @@ try{
     localStorage.setItem('rockdev-language-v1','en');
   });
   page=await context.newPage();
+  page.on('response',response=>{const u=new URL(response.url());if(u.hostname==='tile.googleapis.com')tileResults.push({status:response.status(),kind:u.pathname.endsWith('.json')?'metadata':'tile'});});
+  page.on('requestfailed',request=>{const u=new URL(request.url());if(u.pathname.startsWith('/cesium/')||u.hostname==='tile.googleapis.com')assetFailures.push({origin:u.origin,kind:u.pathname.startsWith('/cesium/')?'engine':'tile'});});
   page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name});});
   stage='machine-login';await page.goto(origin,{waitUntil:'domcontentloaded',timeout:45000});
   for(let i=0;i<12;i++){
@@ -109,6 +111,7 @@ try{
   const toggle=page.getByRole('switch',{name:'Enable Cesium 3D view',exact:true});
   assert(await toggle.isEnabled());await toggle.click();
   await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor({state:'visible',timeout:60000});
+  record('cesium-canvas-visible');
   await page.getByText('Loading Cesium 3D…',{exact:true}).waitFor({state:'hidden',timeout:60000});
   await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),{},{timeout:60000});
   assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
@@ -123,14 +126,34 @@ try{
   record('offline-and-network-recovery',{mapStateRetained:!!camera()});
   assert.deepEqual(errors,[]);assert.deepEqual(blockedWrites,[]);
 }catch(error){
-  failed=true;checks.push({name:stage,passed:false,error:error.name});
+  let diagnostic=String(error.message??'').split('\n')[0];
+  for(const secret of Object.values(credential??{}))if(typeof secret==='string'&&secret)diagnostic=diagnostic.replaceAll(secret,'[private]');
+  diagnostic=diagnostic.replace(/https?:\/\/[^\s)]+/gu,value=>{try{const u=new URL(value);return u.origin+u.pathname;}catch{return '[URL]';}}).slice(0,240);
+  failed=true;checks.push({name:stage,passed:false,error:error.name,diagnostic});
+  if(page)checks.push({name:'failure-location',passed:false,detail:await page.evaluate(()=>({origin:location.origin,path:location.pathname,
+    forms:[...document.forms].map(f=>f.id),canvas:document.querySelectorAll('canvas').length,
+    inputs:[...document.querySelectorAll('input')].map(e=>({id:e.id,name:e.name,type:e.type}))})).catch(()=>({unavailable:true}))});
+  if(authenticated)checks.push({name:'scene-diagnostics',passed:false,detail:await page.evaluate(()=>{
+    const host=document.querySelector('.cesium-map-host'),canvas=host?.querySelector('canvas');
+    let fiber=host?.[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+    for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+      const v=h.memoizedState?.current;
+      try{if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function'){
+        const tiles=[];for(let i=0;i<v.scene.primitives.length;i++){const p=v.scene.primitives.get(i);if(p.statistics)tiles.push({loaded:p.tilesLoaded,show:p.show,selected:p.statistics.selected,pending:p.statistics.numberOfPendingRequests,processing:p.statistics.numberOfTilesProcessing,imagery:p.imageryLayers?.length});}
+        return {camera:v.camera.positionCartographic,pitch:v.camera.pitch,loop:v.useDefaultRenderLoop,hidden:document.hidden,tiles,
+          surface:!!v.scene.pickPosition({x:canvas.clientWidth/2,y:canvas.clientHeight/2}),
+          loading:[...document.querySelectorAll('[role=status]')].map(n=>n.textContent).filter(s=>s.includes('Cesium'))};
+      }}catch{}
+    }return {found:false};
+  }).catch(()=>({unavailable:true}))});
   // Never capture the login form or include Playwright's credential-bearing call log.
   if(authenticated&&new URL(page.url()).origin===origin)
     await page.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
 }finally{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
   const report={browser:args.browser,role:args.role,mobile,authenticated,failed,checks,errors,blockedWrites,
-    mapRuntimeRequests,fieldWrites:0,fixtureResponses:false};
+    mapRuntimeRequests,tileResults:tileResults.reduce((counts,r)=>{const key=r.kind+':'+r.status;counts[key]=(counts[key]??0)+1;return counts;},{}),assetFailures,
+    fieldWrites:0,fixtureResponses:false};
   await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(report));if(failed)process.exitCode=1;
 }

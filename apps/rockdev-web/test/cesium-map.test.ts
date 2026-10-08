@@ -2,9 +2,29 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {Cartesian2,Cartesian3,Event} from 'cesium';
 import {cameraRange,pickSceneCoordinate,pickSceneCoordinateAfterRender} from '../src/cesium-map-camera.js';
 import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
+import {attachCesiumReadiness} from '../src/cesium-readiness.js';
 
 afterEach(()=>vi.useRealTimers());
 describe('Cesium native map boundaries',()=>{
+  it('requires visible mesh and depth in the same active frame, without waiting for refinement',()=>{
+    const preRender=new Event(),postRender=new Event(),tileVisible=new Event(),ready=vi.fn();
+    let depth:Cartesian3|undefined,active=true;
+    const viewer={isDestroyed:()=>false,canvas:{clientWidth:800,clientHeight:600},
+      scene:{preRender,postRender,pickPositionSupported:true,pickPosition:()=>depth}};
+    const dispose=attachCesiumReadiness(viewer as never,{tileVisible} as never,()=>active,ready);
+    preRender.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
+    tileVisible.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
+    depth=Cartesian3.fromDegrees(-9,39,100);active=false;
+    postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();active=true;
+    preRender.raiseEvent();postRender.raiseEvent();expect(ready).not.toHaveBeenCalled();
+    tileVisible.raiseEvent();postRender.raiseEvent();postRender.raiseEvent();expect(ready).toHaveBeenCalledOnce();
+    dispose();expect(preRender.numberOfListeners+postRender.numberOfListeners+tileVisible.numberOfListeners).toBe(0);
+  });
+  it('detaches unfinished readiness checks when a view is destroyed',()=>{
+    const preRender=new Event(),postRender=new Event(),tileVisible=new Event();
+    const dispose=attachCesiumReadiness({scene:{preRender,postRender}} as never,{tileVisible} as never,()=>true,vi.fn());
+    dispose();expect(preRender.numberOfListeners+postRender.numberOfListeners+tileVisible.numberOfListeners).toBe(0);
+  });
   it('matches screen scale across zoom levels and latitudes',()=>{
     const camera={center:[-9,39] as [number,number],zoom:15,bearing:0};
     expect(cameraRange({...camera,zoom:16},600)).toBeCloseTo(cameraRange(camera,600)/2);

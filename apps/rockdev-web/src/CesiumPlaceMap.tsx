@@ -14,6 +14,7 @@ import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {loadOsmSceneFeatures} from './osm-overlay-features.js';
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import {useLanguage} from './language.js';
+import {attachCesiumReadiness} from './cesium-readiness.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -126,10 +127,17 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           const quota=/\b429\b/u.test(error.message??'');
           if(quota||++failures>=3)fail(quota?'QUOTA_EXCEEDED':'NETWORK_ERROR');
         }));
-        disposeListeners.push(tileset.initialTilesLoaded.addEventListener(()=>{
-          if(disposed||ready)return;ready=true;clearInterval(timeout);
-          moveSceneCamera(v!,camera.current,v!.camera.pitch);report();
-          latest.current.onLoading(false);latest.current.onReady?.();
+        disposeListeners.push(attachCesiumReadiness(v,tileset,()=>!!latest.current.active&&!document.hidden,()=>{
+          // Height sampling changes offscreen depth state. Re-anchor after the
+          // completed frame, then report the camera from the next main frame.
+          queueMicrotask(()=>{
+            if(disposed||ready||failedOnce)return;ready=true;clearInterval(timeout);
+            moveSceneCamera(v!,camera.current,v!.camera.pitch);
+            const remove=v!.scene.postRender.addEventListener(()=>{
+              remove();if(disposed||failedOnce)return;report();
+              latest.current.onLoading(false);latest.current.onReady?.();
+            });disposeListeners.push(remove);v!.scene.requestRender();
+          });
         }));
         // Count only visible loading time; hiding a tab must neither fail it nor
         // silently remove its timeout for the next visit.

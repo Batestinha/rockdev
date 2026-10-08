@@ -46,6 +46,8 @@ export, offline download or service-worker caching is introduced.
 The viewer starts lazily, suspends while hidden, and falls back to MapLibre for
 offline operation, unsupported WebGL or startup failure. Drawpile's cross-origin
 isolation remains enabled. Cesium runtime assets are excluded from PWA precaching.
+Startup completes after a visible, depth-backed mesh frame; ongoing higher-detail
+tile refinement does not leave the usable map behind a loading indicator.
 
 ## Tests and deployment
 

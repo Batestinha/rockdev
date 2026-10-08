@@ -5,6 +5,9 @@ export class Cesium3DTileset extends RealTileset {
   static async fromUrl(...args){
     try{
       const result=await RealTileset.fromUrl(...args);
+      // Model a continuously refining live stream: startup must use a rendered
+      // surface, not wait for the all-detail initialTilesLoaded notification.
+      result.initialTilesLoaded.raiseEvent=()=>{window.cesiumFixture.suppressedRefinementReady=true;};
       window.cesiumFixture.tilesets=(window.cesiumFixture.tilesets??[]).concat(result);
       result.tileFailed.addEventListener(error=>window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(String(error.message)));
       return result;

@@ -85,6 +85,7 @@ try{
     await page.screenshot({path:join(scratch,'scene.png')});console.log('scene screenshot',join(scratch,'scene.png'));
   }
   await until('cesiumFixture.viewers.length===1 && !cesiumFixture.loading');
+  assert.equal(await evaluate('cesiumFixture.suppressedRefinementReady'),true,'Readiness does not depend on completed refinement');
   assert.deepEqual(await evaluate('cesiumFixture.failures'),[],JSON.stringify(await evaluate('({diagnostics:cesiumFixture.diagnostics,tilesets:cesiumFixture.tilesets?.length})')));
   assert.equal(starts,1);
   assert.equal(await evaluate('crossOriginIsolated'),true,'Preserve Drawpile cross-origin isolation');
