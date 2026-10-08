@@ -1,0 +1,18 @@
+# Narrow query repair on digest-qualified R1 images. The payload contains only
+# the three changed modules' tested JS, declarations and source maps. Package
+# manifests, dependencies, migrations, web assets and native roles are unchanged.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS runtime
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM runtime AS api
+COPY --from=payload --chown=62004:62004 /api/ /app/services/api/dist/
+
+FROM runtime AS operator
+COPY --chown=0:0 --chmod=0644 services/api/src/rockdev/discovery-selection-service.ts services/api/src/rockdev/scanning-selection-service.ts services/api/src/rockdev/scanning-selection-geometry.ts /src/services/api/src/rockdev/
+COPY --chown=0:0 --chmod=0644 services/api/test/discovery-priority.integration.test.ts services/api/test/scanning-selection-geometry.integration.test.ts /src/services/api/test/
+COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.selection-query-repair /src/ops/images/

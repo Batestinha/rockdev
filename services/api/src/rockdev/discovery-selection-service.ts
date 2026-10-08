@@ -5,6 +5,7 @@ import type {DiscoveryDatabase} from './discovery-support.js';
 import {discoveryFail} from './discovery-support.js';
 import {scanningInputs,policyMaskForCell} from './scanning-plan-service.js';
 import {manualBatchForEdit,prepareManualEditCells} from './scanning-manual-edit-service.js';
+import {mainlandSelectionCellCtes} from './scanning-selection-geometry.js';
 
 const pending="state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')";
 export async function resolvePrioritySelection(db:DiscoveryDatabase,raw:unknown) {
@@ -22,15 +23,22 @@ export async function resolvePrioritySelection(db:DiscoveryDatabase,raw:unknown)
   const bounds=(await db.query(`SELECT ST_IsValid(g) valid,ST_IsEmpty(g) empty
     FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) g) q`,[JSON.stringify(geometry)])).rows[0]!;
   if(!bounds.valid||bounds.empty)discoveryFail('selection_geometry','Choose a valid selection');
-  const rows=(await db.query(`WITH land AS (
-      SELECT boundary,ST_Transform(boundary,3763) g FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
-    clipped AS (SELECT ST_Intersection(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),land.boundary) g FROM land),
-    q AS (SELECT ST_Transform(g,3763) g FROM clipped WHERE NOT ST_IsEmpty(g)),
-    cells AS (SELECT grid.i x,grid.j y,grid.geom FROM q CROSS JOIN LATERAL ST_SquareGrid(512,q.g) grid
-      WHERE CASE WHEN $2 THEN grid.i=floor(ST_X(q.g)/512) AND grid.j=floor(ST_Y(q.g)/512)
-        ELSE ST_Relate(grid.geom,q.g,'T********') END)
-    SELECT c.x,c.y,concat('512:',c.x,':',c.y) id,ST_AsGeoJSON(ST_Transform(c.geom,4326))::jsonb geometry FROM cells c
-    WHERE EXISTS(SELECT 1 FROM land WHERE ST_Relate(c.geom,land.g,'T********')) ORDER BY c.x,c.y`,[JSON.stringify(geometry),point])).rows;
+  const requested=`requested AS MATERIALIZED (
+    SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3763) geometry)`;
+  const pointCells=`land AS MATERIALIZED (
+    SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1
+  ), cells AS (
+    SELECT grid.i cell_x,grid.j cell_y
+    FROM requested r CROSS JOIN land CROSS JOIN LATERAL ST_SquareGrid(512,r.geometry) grid
+    WHERE grid.i=floor(ST_X(r.geometry)/512) AND grid.j=floor(ST_Y(r.geometry)/512) AND EXISTS(
+      SELECT 1 FROM rockdev.scanning_mainland_fragments f WHERE f.boundary_id=land.id
+        AND f.geometry && r.geometry AND ST_Covers(f.geometry,r.geometry)
+        AND ST_Relate(grid.geom,f.geometry,'T********'))
+  )`;
+  const rows=(await db.query(`WITH ${requested},${point?pointCells:mainlandSelectionCellCtes}
+    SELECT cell_x x,cell_y y,concat('512:',cell_x,':',cell_y) id,
+      ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(cell_x*512,cell_y*512,(cell_x+1)*512,(cell_y+1)*512,3763),4326))::jsonb geometry
+    FROM cells ORDER BY cell_x,cell_y`,[JSON.stringify(geometry)])).rows;
   return PrioritySelectionResultSchema.parse({count:rows.length,limit:null,oversized:false,cells:rows});
 }
 

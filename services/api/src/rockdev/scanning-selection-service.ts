@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {mainlandSelectionCellCtes} from './scanning-selection-geometry.js';
 import {z} from 'zod';
 import {
   ScanPolicyMaskSchema,ScanningSelectionCellPageSchema,ScanningSelectionCommandSchema,ScanningSelectionListSchema,
@@ -315,19 +316,20 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
 async function insertCells(db:DiscoveryDatabase,row:SelectionRow,cells:{x:number;y:number}[],origin:'FREE'|'GEOMETRY'|'SOURCE'){
   if(new Set(cells.map(cell=>`${cell.x}:${cell.y}`)).size!==cells.length)discoveryFail('scan_cells_duplicate','Select each cell once per command');
   const result=await db.query(`WITH requested AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS cell(x integer,y integer)),
-    land AS (SELECT ST_Transform(boundary,3763) geometry FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
+    land AS MATERIALIZED (SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.x,cell.y,$3 FROM requested cell,land
-    WHERE ST_Relate(ST_MakeEnvelope(cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512,3763),land.geometry,'T********')
+    WHERE EXISTS(SELECT 1 FROM rockdev.scanning_mainland_fragments f WHERE f.boundary_id=land.id
+      AND f.geometry && ST_MakeEnvelope(cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512,3763)
+      AND ST_Relate(ST_MakeEnvelope(cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512,3763),f.geometry,'T********'))
       AND ($4='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage WHERE lineage.cell_x=cell.x AND lineage.cell_y=cell.y))
     ON CONFLICT DO NOTHING`,[row.id,JSON.stringify(cells),origin,row.kind]);
   return result.rowCount;
 }
 async function insertGeometry(db:DiscoveryDatabase,row:SelectionRow,geometry:unknown){
-  const result=await db.query(`WITH land AS (SELECT boundary FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
-    requested AS (SELECT ST_Transform(ST_CollectionExtract(ST_Intersection(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($2),4326)),land.boundary),3),3763) geometry FROM land),
-    cells AS (SELECT grid.i cell_x,grid.j cell_y,grid.geom FROM requested CROSS JOIN LATERAL ST_SquareGrid(512,requested.geometry) grid
-      WHERE ST_Relate(grid.geom,requested.geometry,'T********'))
+  const result=await db.query(`WITH requested AS MATERIALIZED (
+      SELECT ST_Transform(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($2),4326)),3),3763) geometry
+    ),${mainlandSelectionCellCtes}
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.cell_x,cell.cell_y,'GEOMETRY' FROM cells cell
       WHERE ($3='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage
@@ -351,13 +353,10 @@ async function insertSource(db:DiscoveryDatabase,row:SelectionRow,snapshotId:str
       ON CONFLICT DO NOTHING`,[row.id,snapshotId,featureIds]);
     void inserted;
   }
-  const result=await db.query(`WITH land AS (SELECT boundary FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
-    chosen AS MATERIALIZED (
-      SELECT ST_CollectionExtract(ST_Intersection(f.geometry,land.boundary),3) geometry FROM rockdev.scanning_source_features f,land
-      WHERE snapshot_id=$2 AND ($3::text[] IS NULL OR feature_key=ANY($3)) AND f.geometry&&land.boundary),
-    bounds AS (SELECT ST_Transform(ST_UnaryUnion(ST_Collect(geometry)),3763) geometry FROM chosen),
-    cells AS (SELECT grid.i cell_x,grid.j cell_y,grid.geom FROM bounds CROSS JOIN LATERAL ST_SquareGrid(512,bounds.geometry) grid
-      WHERE ST_Relate(grid.geom,bounds.geometry,'T********'))
+  const result=await db.query(`WITH requested AS MATERIALIZED (
+      SELECT ST_Transform(geometry,3763) geometry FROM rockdev.scanning_source_features
+      WHERE snapshot_id=$2 AND ($3::text[] IS NULL OR feature_key=ANY($3))
+    ),${mainlandSelectionCellCtes}
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.cell_x,cell.cell_y,'SOURCE' FROM cells cell
       WHERE ($4='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage
