@@ -96,7 +96,7 @@ try{
     const progress=await fetch('/api/v5/rockdev/detector/progress',{credentials:'same-origin',cache:'no-store'});
     const data=await progress.json();
     const feedback=await fetch('/api/v5/rockdev/detector/feedback',{credentials:'same-origin',cache:'no-store'});
-    const accounts=await fetch('/api/v1/rockdev/provider-accounts/cesium-ion',{credentials:'same-origin',cache:'no-store'});
+    const accounts=await fetch('/platform-api/v1/applications/rockdev/provider-accounts/cesium-ion',{credentials:'same-origin',cache:'no-store'});
     return {progress:progress.status,scans:data.scans,feedback:feedback.status,accounts:accounts.status};
   });
   assert.equal(status.progress,200);assert.equal(status.feedback,args.role==='admin'?200:403);

@@ -18,4 +18,5 @@ FROM retained AS web
 COPY --from=payload --chown=0:0 / /usr/share/nginx/html/
 
 FROM retained AS operator
-COPY --from=payload --chown=0:0 /272_cesium_3d_runtime_accounts.sql /app/db/migrations/272_cesium_3d_runtime_accounts.sql
+# The retained operator runs from /src, unlike the compiled API under /app.
+COPY --link --from=payload --chown=0:0 /272_cesium_3d_runtime_accounts.sql /src/db/migrations/272_cesium_3d_runtime_accounts.sql
