@@ -11,7 +11,7 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   const quality=(motion:boolean)=>{
     if(disposed||viewer.isDestroyed())return;
     uploads.setMoving(motion);
-    const scale=motion?.75:1,error=motion?restingError*2:restingError;
+    const scale=motion?(mobile?.75:.5):1,error=motion?restingError*2:restingError;
     if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
     viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;
     viewer.scene.requestRender();
@@ -19,7 +19,9 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   const removeMotion=observeCesiumCameraMotion(viewer,value=>{moving=value;if(value||!pressed)quality(value);});
   // A click/edit is not a camera gesture. Resizing its depth buffer before the
   // click handler runs would invalidate surface picking in that same frame.
-  const down=()=>{pressed=true;};
+  // Bound upload work before the first camera frame as well. Unlike a drawing
+  // buffer resize, changing this budget cannot invalidate click/depth picking.
+  const down=()=>{pressed=true;uploads.setMoving(true);};
   const up=()=>{pressed=false;if(!moving)quality(false);};
   const blur=()=>{pressed=false;quality(false);};
   const hidden=()=>{if(document.hidden)blur();};

@@ -83,7 +83,8 @@ instancing and vertical exaggeration use the unfiltered query. Its CPU buffers
 and bounds share the same byte budget. Native-height comparisons and real WebGL
 readback-count tests pin the private 1.146 seams.
 
-During physical camera motion, including inertia, resolution is 0.75 and screen
+During physical camera motion, including inertia, resolution is 0.5 desktop /
+0.75 mobile and screen
 space error is 32 desktop / 48 mobile. After 300 ms of settled pose, resolution
 returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
 events and sub-millimetre collision corrections cannot keep this profile stuck.
@@ -96,6 +97,18 @@ and parent-owned layer/edit state. During motion the pinned native Cesium GPU
 job scheduler has a 6 ms budget (2 ms per job type), then restores its original
 50 ms budget at rest. Native queue priorities and progress rules are retained.
 This bounds scheduled work, not the execution time of an indivisible GPU upload.
+The upload budget takes effect on pointer-down, protecting the first camera
+frame without changing a click's drawing buffer or invalidating its depth pick.
+OSM decoding yields in small slices, and optional overlay work pauses during
+pointer gestures, camera motion and inertia. Native entities are reconciled by
+feature identity instead of removed and rebuilt on each viewport refresh;
+changed entities are applied in at most 24-operation / 4 ms idle batches.
+Settled viewport publication uses a React transition so sidebar updates can
+yield to new input. Labels and POIs remain visible during navigation.
+The pinned native label/billboard visualizers reuse a successful unchanged
+static-property update during motion. Collection/position/style changes
+invalidate it; dynamic properties, availability and external parents bypass it.
+Geometry visualizers, rendering and screen-space decluttering are not skipped.
 
 One 45-second visible-time deadline covers admission, engine, root metadata,
 surface and first validated frame. Root/tile transport retries reuse the same
@@ -125,10 +138,14 @@ mesh-scan count. Both sustained pan and middle-button rotate/tilt send 135 real
 pointer moves each, assert camera motion, zero drag-time hover picks and frame
 budgets (software fixture: 200 ms median / 350 ms p95 / 1 s maximum).
 The additional owned city contains 172,032 triangles, two refinement levels,
-16 blocks, high ground and actual tile unloads. Its triangle normals are checked
+16 blocks, 1,800 decoded OSM labels/POIs, high ground and actual tile unloads.
+Unchanged OSM entities must survive viewport refreshes by identity. The dense
+fixture uses the same 1440×1000 desktop viewport as live acceptance. Its triangle normals are checked
 and its collision heights compared against the unmodified engine. Use
 `CESIUM_DENSE_FIXTURE=1` for this scenario. Both fixtures remain diagnostic-only,
 even with `ROCKDEV_TEST_GPU=hardware` (headed hardware qualification).
+Hardware fixtures enforce the live frame budgets; only explicitly software
+fixtures use the wider software budgets.
 
 The separately authorized machine-E2E live runner uses no response fixtures. It
 checks real ion-brokered Google tiles and textures, independent raster settings,

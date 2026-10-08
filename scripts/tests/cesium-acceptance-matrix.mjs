@@ -33,6 +33,7 @@ export function validateCesiumCase(expected,report,commit){
     const name=`navigation-${pitch}-${gesture}-${repeat}`,check=report.checks.find(check=>check.name===name);
     assert(check?.passed,`Missing required navigation: ${name}`);assertNavigationBudget(check.detail);
     assert.equal(check.detail.restoredResolutionScale,1);assert.equal(check.detail.dragPickCalls,0);
+    assert.equal(check.detail.minimumResolutionScale,expected.mobile?.75:.5,'Only the fixed motion quality profile is admissible');
     assert.equal(check.detail.minimumUploadBudgetMs,6);assert.equal(check.detail.restoredUploadBudgetMs,50);
   }
   assert(!report.runtimeDiagnostics?.events.some(event=>['AUTH','QUOTA'].includes(event.failure)));

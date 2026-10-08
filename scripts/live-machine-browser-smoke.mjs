@@ -10,6 +10,7 @@ import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} 
 import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
 import {mapPixels,pixelDifference} from './tests/browser-map-pixels.mjs';
 import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
+import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
 
 process.umask(0o077);
 const args={};
@@ -22,7 +23,7 @@ assert(['chromium','firefox'].includes(args.browser));
 assert(['viewer','contributor_a','contributor_b','admin'].includes(args.role));
 assert(args.mobile===undefined||['true','false'].includes(args.mobile));
 assert(args.suite===undefined||['full','startup','dgt-transport'].includes(args.suite));
-assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height','profile-render'].includes(args.performance));
+assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height','profile-render','profile-navigation'].includes(args.performance));
 for(const key of ['credentials','output'])assert(args[key]&&args[key]===resolve(args[key]));
 const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
 const requestedCamera=(args.camera??'-9.1427,38.7369,17,0').split(',').map(Number);
@@ -219,6 +220,41 @@ try{
   if(args.suite!=='startup'){
   stage='sustained-real-pointer-panning';
   if(args.performance?.startsWith('profile')){
+    if(args.performance==='profile-navigation'){
+      if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
+      await installNavigationProfile(page);
+      const restoreView=await preserveMapView(page);
+      try{
+        for(const variant of ['normal','no-osm']){
+          if(variant==='no-osm'){
+            if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
+            for(const name of ['Show OSM labels','Show OSM points of interest','Show OSM trails']){
+              const control=page.locator(`.rockdev-map-legend [role="switch"][aria-label="${name}"]`);
+              if(await control.isEnabled()&&await control.getAttribute('aria-checked')==='true')await control.click();
+            }
+            await summary.click();await page.waitForTimeout(1500);
+          }
+          await page.evaluate(variant=>{
+            window.__navigationProfile.continuous(variant==='continuous');
+            window.__navigationProfile.overlays(variant!=='no-overlays');
+            window.__navigationProfile.halfResolution(variant==='half-resolution');
+          },variant);
+          for(const pitch of [45,15]){
+            await restoreView();await setMapPitch(page,pitch);
+            for(const [gesture,measure] of [['pan',measureMapPan],['rotation',measureMapRotation]]){
+              await page.evaluate(()=>window.__navigationProfile.reset());
+              const cpu=args.browser==='chromium'&&variant==='normal'?await context.newCDPSession(page):undefined;
+              if(cpu){await cpu.send('Profiler.enable');await cpu.send('Profiler.start');}
+              const navigation=await measure(page),timings=await page.evaluate(()=>window.__navigationProfile.snapshot());
+              let sampling;if(cpu){const {profile}=await cpu.send('Profiler.stop');sampling=summarizeCpuProfile(profile);await cpu.detach();}
+              record(`diagnostic-${variant}-${pitch}-${gesture}`,{diagnosticOnly:true,navigation,timings,sampling});
+              console.log(JSON.stringify({diagnostic:variant,pitch,gesture,navigation,timings,sampling}));
+            }
+          }
+        }
+      }finally{await page.evaluate(()=>window.__navigationProfile.finish());}
+      throw Error('Diagnostic navigation profile complete; not an acceptance run');
+    }
     if(args.performance==='profile-render'){
       const settings=await page.evaluate(()=>{
         const host=document.querySelector('.cesium-map-host'),canvas=host.querySelector('canvas');

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {startTransition,useEffect,useRef,useState} from 'react';
 import {Cartesian2,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './cesium-map.css';
@@ -60,8 +60,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       if(v.isDestroyed()||!latest.current.active)return;
       // Camera moves/height sampling may leave offscreen depth buffers active.
       // Publish only a fresh main-frame camera, never that transient depth.
-      if(renderReady.current){camera.current=viewCamera(v,camera.current);latest.current.onCameraChange?.(camera.current);}
-      const bounds=sceneViewport(v,camera.current);latest.current.onViewportChange?.(bounds);setView(bounds);
+      if(renderReady.current)camera.current=viewCamera(v,camera.current);
+      const bounds=sceneViewport(v,camera.current);
+      // Sidebar/query updates are not input work. Let React yield if a fresh
+      // gesture starts while the settled viewport propagates through the app.
+      startTransition(()=>{if(renderReady.current)latest.current.onCameraChange?.(camera.current);
+        latest.current.onViewportChange?.(bounds);setView(bounds);});
     });pendingReport.current=remove;v.scene.requestRender();
   };
   const context=async(x:number,y:number)=>{
@@ -279,8 +283,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     if(!renderReady.current||!overlays.current||!props.active||!props.mapCatalog||!view)return;
     const abort=new AbortController();setOsmMessage(undefined);
     void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{pois:props.poisEnabled!==false,
-      names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal)
-      .then(result=>{if(!abort.signal.aborted){overlays.current?.syncOsm(result.features,latest.current);
+      names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal,
+      ()=>overlays.current?.yieldForOsm(abort.signal)??Promise.resolve())
+      .then(async result=>{if(!abort.signal.aborted){await overlays.current?.syncOsm(result.features,latest.current,abort.signal);
         if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');}})
       .catch(()=>{if(!abort.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
     return()=>abort.abort();

@@ -17,6 +17,8 @@ import {buildingMapFacts,poiCategory} from './map-annotations.js';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import {OSM_CREDIT_HTML} from './map-credit.js';
 import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
+import {CesiumIdleWork} from './cesium-idle-work.js';
+import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
 
 type Point=readonly number[];
 type Action={priority:number;run:()=>void};
@@ -34,8 +36,15 @@ export class CesiumSceneOverlays {
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
   private readonly anchors:CesiumSurfaceAnchors;
+  private readonly idle:CesiumIdleWork;
+  private osmUpdate:AbortController|undefined;
+  private readonly osmRecords=new Map<string,{signature:string;ids:string[]}>();
+  private osmProps:WorkspaceMapProps|undefined;
+  private removeStaticSymbols:(()=>void)|undefined;
+  private destroyed=false;
   constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
     this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
+    this.idle=new CesiumIdleWork(viewer);
     // Native screen-space decluttering retains representative POI icons and
     // the original source entities/category filtering.
     const clustering=this.osm.clustering;
@@ -53,7 +62,8 @@ export class CesiumSceneOverlays {
       cluster.label.pixelOffset=new Cartesian2(0,icon?14:0);cluster.label.verticalOrigin=VerticalOrigin.TOP;
       cluster.label.disableDepthTestDistance=Number.POSITIVE_INFINITY;
     });
-    void viewer.dataSources.add(this.data);void viewer.dataSources.add(this.osm);
+    void viewer.dataSources.add(this.data);
+    void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed)this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);});
   }
   action(picks:unknown[]){
     return picks.flatMap(p=>{const id=(p as {id?:Entity})?.id?.id;const action=id?(this.actions.get(id)??this.osmActions.get(id)):undefined;
@@ -76,7 +86,7 @@ export class CesiumSceneOverlays {
     });
   }
   private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement,size=36,label=false){
-    return source.entities.add({id,name:title,...this.anchors.at(coordinate),
+    return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':undefined),
       billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
         heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
       ...(label?{label:{text:title,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
@@ -204,38 +214,65 @@ export class CesiumSceneOverlays {
       }
     }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
   }
-  syncOsm(features:OsmSceneFeature[],props:WorkspaceMapProps){
+  yieldForOsm(signal:AbortSignal){return this.idle.yield(signal);}
+  async syncOsm(features:OsmSceneFeature[],props:WorkspaceMapProps,requestSignal?:AbortSignal){
+    this.osmUpdate?.abort();const update=this.osmUpdate=new AbortController();this.osmProps=props;
+    const signal=requestSignal?AbortSignal.any([requestSignal,update.signal]):update.signal;
+    const source=this.osm,retained=new Set(features.map(feature=>'osm:'+feature.key));
+    await this.idle.yield(signal);
+    // Register the complete ownership set before any batch can yield. Another
+    // workspace update must not evict an unchanged OSM position in between.
     this.anchors.begin('osm');
-    const source=this.osm;source.entities.suspendEvents();
+    for(const feature of features){const g=feature.geometry;
+      if(feature.kind==='TRAIL'||feature.kind==='BUILDING')continue;
+      const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
+      if(point)this.anchors.at(point);
+    }
+    this.anchors.end();
     if(features.length)this.viewer.creditDisplay.addStaticCredit(this.osmCredit);
-    else this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
-    try{source.entities.removeAll();this.osmActions.clear();
-      for(const feature of features){
+    let sliceStarted=performance.now(),operations=0;
+    const yieldBatch=async()=>{
+      if(++operations<24&&performance.now()-sliceStarted<4)return;
+      this.viewer.scene.requestRender();await this.idle.yield(signal);operations=0;sliceStarted=performance.now();
+    };
+    for(const [id,record] of this.osmRecords){if(retained.has(id))continue;
+      for(const entityId of record.ids){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
+      this.osmRecords.delete(id);await yieldBatch();
+    }
+    for(const feature of features){
+        signal.throwIfAborted();
         const id='osm:'+feature.key,p=feature.properties,g=feature.geometry,name=String(p.name??p['name:pt']??p.kind??'');
+        const signature=JSON.stringify([feature.kind,p,g,props.namesEnabled!==false]),previous=this.osmRecords.get(id);
+        if(previous?.signature===signature){if(performance.now()-sliceStarted>=4)await yieldBatch();continue;}
+        for(const entityId of previous?.ids??[]){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
+        const start=source.entities.values.length;
         if(feature.kind==='TRAIL'&&g.type==='LineString'){
           const style=trailPresentation[p.trailClass as keyof typeof trailPresentation]??trailPresentation.PATH;
           const restricted=p.accessClass==='PRIVATE'||p.accessClass==='PROHIBITED';
           if(restricted)this.line(source,id+':casing',g.coordinates,RESTRICTED_TRAIL_CASING,6);
           this.line(source,id,g.coordinates,style.color,3,style.dash[1]!==0);
-          this.osmActions.set(id,{priority:-10,run:()=>props.onTrailSegment?.(p)});
+          this.osmActions.set(id,{priority:-10,run:()=>this.osmProps?.onTrailSegment?.(p)});
         }else if(feature.kind==='BUILDING'&&g.type==='Polygon'){
-          this.area(source,id,g,'#c9c6be',.2,1,'#c9c6be',{priority:-30,run:()=>props.onBuildingSelect?.(buildingMapFacts(p))});
+          this.area(source,id,g,'#c9c6be',.2,1,'#c9c6be',{priority:-30,run:()=>this.osmProps?.onBuildingSelect?.(buildingMapFacts(p))});
         }else{
           const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
           if(!point)continue;
           if(feature.kind==='POI'){
             const glyph={OUTDOORS:'◇',TRANSPORT:'↔',FACILITIES:'i',FOOD:'☕',STAY:'⌂',OTHER:'·'}[poiCategory(String(p.kind??''))];
             this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name)&&props.namesEnabled!==false);
-          }else source.entities.add({id,...this.anchors.at(point),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
+          }else source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
             heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
         }
-      }
-    }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
+        this.osmRecords.set(id,{signature,ids:source.entities.values.slice(start).map(entity=>entity.id)});
+        await yieldBatch();
+    }
+    signal.throwIfAborted();if(!features.length)this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
+    this.viewer.scene.requestRender();
   }
   refineHeights(){this.anchors.refine();}
-  setActive(active:boolean){this.anchors.setActive(active);}
-  destroy(){if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
+  setActive(active:boolean){this.anchors.setActive(active);this.idle.setActive(active);}
+  destroy(){this.destroyed=true;this.osmUpdate?.abort();this.removeStaticSymbols?.();this.idle.destroy();this.osmRecords.clear();if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
     this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);}
     this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.images.clear();}
 }

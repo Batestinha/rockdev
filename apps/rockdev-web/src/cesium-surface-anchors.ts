@@ -18,8 +18,8 @@ export class CesiumSurfaceAnchors {
     this.remove=[observeCesiumCameraMotion(viewer,moving=>{this.moving=moving;if(moving)this.cancel();else this.refine();})];
   }
   begin(owner:string){this.current=new Set();this.owners.set(owner,this.current);}
-  at(coordinate:readonly number[]){
-    const key=coordinate[0]+','+coordinate[1];this.current.add(key);
+  at(coordinate:readonly number[],owner?:string){
+    const key=coordinate[0]+','+coordinate[1];(owner?this.owners.get(owner)??this.current:this.current).add(key);
     let anchor=this.anchors.get(key);
     if(!anchor){anchor={point:Cartographic.fromDegrees(coordinate[0]!,coordinate[1]!),
       position:new ConstantPositionProperty(),pending:true};this.anchors.set(key,anchor);}

@@ -11,6 +11,7 @@ import {cesiumCityFixture} from './cesium-city-fixture.mjs';
 import {measureMapPan,measureMapRotation,assertNavigationBudget} from './browser-map-pan.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
+import {installNavigationProfile} from './browser-navigation-profile.mjs';
 
 function png(r,g,b,a=255){
   const chunk=(type,data)=>{
@@ -43,7 +44,7 @@ try{
   }else browser=browserName==='firefox'?await firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}}):
     await chromium.launch({executablePath:process.env.ROCKDEV_TEST_CHROMIUM??'/home/sidecar/.local/bin/chromium',headless:true,
       args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--disable-background-networking']});
-  const page=await browser.newPage({viewport:{width:1100,height:800}});
+  const page=await browser.newPage({viewport:dense?{width:1440,height:1000}:{width:1100,height:800}});
   const failures=[],external=[],observations=[];let starts=0,rasters=0,roots=0;
   const failedAssets=[];
   page.on('response',response=>{if(response.status()>=400&&response.url().includes('/cesium/'))failedAssets.push([new URL(response.url()).pathname,response.status()]);});
@@ -276,7 +277,7 @@ try{
   const rotation=await measureMapRotation(page);console.log(JSON.stringify({rotation}));
   // The isolated Chromium fixture deliberately uses software WebGL. The live
   // hardware suite has the stricter 33.3/66.7/250 ms acceptance budgets.
-  for(const result of [panning,rotation])assertNavigationBudget(result,{median:200,p95:350,longest:1000,inputP95:1000});
+  for(const result of [panning,rotation])assertNavigationBudget(result,process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
   }else{
     assert(fixture.triangles>=170000);
     const height=await evaluate('cesiumFixture.pick(550,400)?.[2]');
@@ -291,13 +292,30 @@ try{
       await until('cesiumFixture.tilesets[0].tilesLoaded');await page.waitForTimeout(500);
     }
     await until('cesiumFixture.unloaded>0');
+    // Exercise vector decoding and 1,800 native labels/POIs together with the
+    // city mesh. A dense mesh with a handful of labels missed this regression.
+    await evaluate("cesiumFixture.osmDensity=900;cesiumFixture.change({mapCatalog:{schemaVersion:4,catalogVersion:'dense-osm',sources:cesiumFixture.osmSources},overlaySourceIds:['portugal-trails'],poisEnabled:true});cesiumFixture.labels(true)");
+    await until('cesiumFixture.osmEntities().values.length>=1799');
+    await until('cesiumFixture.osmEntities().values.filter(e=>e.position?.getValue(cesiumFixture.viewers[0].clock.currentTime)).length>=1750');
+    await evaluate('cesiumFixture.retainedOsm=new Map(cesiumFixture.osmEntities().values.map(e=>[e.id,e]))');
+    if(process.env.CESIUM_PROFILE_NAV==='1'){
+      await installNavigationProfile(page);
+      if(process.env.CESIUM_HALF_RESOLUTION==='1')await page.evaluate(()=>window.__navigationProfile.halfResolution(true));
+    }
     for(const pitch of [45,15]){
       await evaluate(`cesiumFixture.setPitch(${pitch})`);
       await until('window.__rockdevCesiumDiagnostics().scene.resolutionScale===1');
       const pan=await measureMapPan(page),rotation=await measureMapRotation(page);
-      for(const metrics of [pan,rotation])assertNavigationBudget(metrics,{median:200,p95:350,longest:1000,inputP95:1000});
+      if(process.env.CESIUM_PROFILE_NAV==='1'){
+        console.log(JSON.stringify({fixtureProfile:pitch,timings:await page.evaluate(()=>window.__navigationProfile.snapshot())}));
+        await page.evaluate(()=>window.__navigationProfile.reset());
+      }
+      for(const metrics of [pan,rotation])assertNavigationBudget(metrics,process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
       assert.equal(await evaluate('cesiumFixture.currentMode'),'CESIUM_3D');
     }
+    const stable=await evaluate('(()=>{const current=cesiumFixture.osmEntities().values;return {entities:current.length,retained:current.filter(e=>cesiumFixture.retainedOsm.get(e.id)===e).length};})()');
+    assert(stable.retained>=1000,'Viewport refresh must retain unchanged native entities: '+JSON.stringify(stable));
+    console.log(JSON.stringify({denseOsmOverlay:stable,diagnosticOnly:true}));
     console.log(JSON.stringify({denseCity:true,diagnosticOnly:true,triangles:fixture.triangles,
       unloaded:await evaluate('cesiumFixture.unloaded'),runtime:await evaluate('window.__rockdevCesiumDiagnostics()')}));
   }
@@ -306,7 +324,7 @@ try{
   assert.deepEqual(failures,[]);
   assert.equal(observations.filter(o=>o.result==='VALID').length,1);
   console.log(JSON.stringify({passed:true,diagnosticOnly:true,dense,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:dense?
-    ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','45 and 15 degree navigation','root retry without readmission']:[
+    ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','1800 OSM entities and retained identity','45 and 15 degree navigation','root retry without readmission']:[
     'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','bounded exact collision GPU readbacks','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',

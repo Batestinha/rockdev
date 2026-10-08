@@ -1,9 +1,11 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
+import {Event as CesiumEvent} from 'cesium';
 // @ts-expect-error Pinned Cesium runtime exports omit private type declarations.
 import {JobScheduler,JobType} from 'cesium';
 import {cesiumUploadBudget} from '../src/cesium-upload-budget.js';
+import {attachCesiumMotionQuality} from '../src/cesium-motion-quality.js';
 
-afterEach(()=>vi.restoreAllMocks());
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe('native Cesium GPU upload scheduling',()=>{
   it('bounds motion work and restores the exact original per-viewer budgets',()=>{
     const scheduler=new JobScheduler(),other=new JobScheduler();
@@ -29,5 +31,16 @@ describe('native Cesium GPU upload scheduling',()=>{
     const scheduler={_totalBudget:50,_budgets:[{total:50}]};
     const budget=cesiumUploadBudget({scene:{jobScheduler:scheduler}} as never);
     budget.setMoving(true);expect(scheduler._totalBudget).toBe(50);expect(budget.snapshot()).toBeUndefined();budget.dispose();
+  });
+  it('protects the first pointer frame without resizing a click depth buffer',()=>{
+    vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',new EventTarget());
+    const scheduler=new JobScheduler(),viewer={canvas:new EventTarget(),resolutionScale:1,isDestroyed:()=>false,
+      scene:{jobScheduler:scheduler,postUpdate:new CesiumEvent(),requestRender:vi.fn()},
+      camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
+    const remove=attachCesiumMotionQuality(viewer as never,{maximumScreenSpaceError:16} as never,false);
+    viewer.canvas.dispatchEvent(new Event('pointerdown'));expect(scheduler.totalBudget).toBe(6);expect(viewer.resolutionScale).toBe(1);
+    window.dispatchEvent(new Event('pointerup'));expect(scheduler.totalBudget).toBe(50);expect(viewer.resolutionScale).toBe(1);
+    viewer.canvas.dispatchEvent(new Event('pointerdown'));window.dispatchEvent(new Event('blur'));expect(scheduler.totalBudget).toBe(50);
+    remove();
   });
 });

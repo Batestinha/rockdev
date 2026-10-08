@@ -25,7 +25,8 @@ export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport
   const result=await loadOsmSceneFeatures(catalog,view,overlayIds,{pois,names:false,buildings:false},signal);
   return {limited:result.limited,features:result.features.flatMap(f=>f.geometry.type==='Polygon'?[]:[{...f,geometry:f.geometry}])};
 }
-export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],preferences:OsmScenePreferences,signal:AbortSignal):Promise<{features:OsmSceneFeature[];limited:boolean}> {
+export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],preferences:OsmScenePreferences,signal:AbortSignal,
+  yieldForWork:()=>Promise<void>=()=>new Promise(resolve=>setTimeout(resolve,0))):Promise<{features:OsmSceneFeature[];limited:boolean}> {
   const sources=catalog.sources.filter(s=>(view.zoom>=10&&s.kind==='VECTOR_TRAILS_PMTILES'&&overlayIds.includes(s.sourceId))||
     ((preferences.pois||preferences.names||preferences.buildings)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
   const features:OsmSceneFeature[]=[],seen=new Set<string>();let limited=false,totalCoordinates=0;
@@ -43,10 +44,14 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
       while(next<tiles.length){signal.throwIfAborted();const tile=tiles[next++]!;
         const result=await archive.getZxy(tile.z,tile.x,tile.y,signal);if(!result)continue;
         if(result.data.byteLength>8*1024**2)throw Error('OSM tile exceeds its display budget');
+        await yieldForWork();signal.throwIfAborted();let sliceStarted=performance.now();
         const decoded=new VectorTile(new Pbf(result.data));
         for(const {name,kind} of layers){
           const layer=decoded.layers[name];if(!layer)continue;
           for(let i=0;i<Math.min(layer.length,20000);i++){
+            if(i%16===0&&performance.now()-sliceStarted>=2){
+              await yieldForWork();signal.throwIfAborted();sliceStarted=performance.now();
+            }
             if(features.length>=1800||totalCoordinates>=100000){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
             if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;

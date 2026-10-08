@@ -1,0 +1,48 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {Event as CesiumEvent} from 'cesium';
+import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
+import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
+function setup(){
+  vi.useFakeTimers();vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
+  const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
+    scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
+    dataSources:{add:vi.fn(async()=>{}),remove:vi.fn()},camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
+  return {viewer,overlays:new CesiumSceneOverlays(viewer as never,()=>125)};
+}
+const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
+  geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
+describe('incremental OSM entities',()=>{
+  it('bounds dense batches, preserves unchanged entity identity, and removes stale entities',async()=>{
+    const {overlays,viewer}=setup(),source=overlays.osm.entities,input=features(1800);
+    const first=overlays.syncOsm(input,{} as never);await vi.advanceTimersByTimeAsync(16);
+    expect(source.values.length).toBeGreaterThan(0);expect(source.values.length).toBeLessThanOrEqual(24);
+    viewer.canvas.dispatchEvent(new Event('pointerdown'));const partial=source.values.length;
+    await vi.advanceTimersByTimeAsync(1000);expect(source.values.length).toBe(partial);
+    window.dispatchEvent(new Event('pointerup'));await vi.runAllTimersAsync();await first;expect(source.values).toHaveLength(1800);
+    const retained=source.getById('osm:1'),changed=source.getById('osm:2');
+    const next=input.slice(1);next[1]={...next[1]!,properties:{name:'Renamed'}};
+    const refresh=overlays.syncOsm(next,{} as never);await vi.runAllTimersAsync();await refresh;
+    expect(source.values).toHaveLength(1799);expect(source.getById('osm:0')).toBeUndefined();
+    expect(source.getById('osm:1')).toBe(retained);expect(source.getById('osm:2')).not.toBe(changed);
+    overlays.destroy();expect(vi.getTimerCount()).toBe(0);
+  });
+  it('latest viewport supersedes pending batches and teardown cancels them',async()=>{
+    const {overlays}=setup();const first=overlays.syncOsm(features(1800),{} as never),cancelled=expect(first).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(16);const final=overlays.syncOsm(features(2),{} as never);
+    await vi.runAllTimersAsync();await cancelled;await final;expect(overlays.osm.entities.values).toHaveLength(2);
+    const pending=expect(overlays.syncOsm(features(1800),{} as never)).rejects.toThrow();overlays.destroy();await pending;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('keeps attribution until the last old entity is removed and cancels stale view requests',async()=>{
+    const {overlays,viewer}=setup(),initial=overlays.syncOsm(features(100),{} as never);
+    await vi.runAllTimersAsync();await initial;
+    const cleared=overlays.syncOsm([],{} as never);await vi.advanceTimersByTimeAsync(16);
+    expect(overlays.osm.entities.values.length).toBeGreaterThan(0);
+    expect(viewer.creditDisplay.removeStaticCredit).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();await cleared;expect(viewer.creditDisplay.removeStaticCredit).toHaveBeenCalledOnce();
+    const request=new AbortController(),pending=overlays.syncOsm(features(100),{} as never,request.signal);
+    const cancelled=expect(pending).rejects.toThrow();request.abort();await cancelled;
+    expect(overlays.osm.entities.values).toHaveLength(0);overlays.destroy();
+  });
+});
