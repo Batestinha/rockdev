@@ -32,9 +32,9 @@ export async function verifyWebRelease(directory,environment=process.env){
     'Web release must not open Drawpile in a new browser tab');
   const worker=await boundedText(resolve(root,'sw.js'),33_554_432);
   assert.ok(worker.includes('index.html'),'Web release must retain its offline navigation shell');
-  assert.ok(javascript.includes('/v1/rockdev/maps/google-3d/')&&javascript.includes('"configuration?version=2"')&&
-    javascript.includes('rockdev-google-3d-allowance-denied'),
-    'Web release must retain quota-aware runtime Google 3D configuration');
+  assert.ok(javascript.includes('/v1/rockdev/maps/cesium-3d/')&&javascript.includes('cesium_3d_limit_reached')&&
+    javascript.includes('rockdev-cesium-3d-allowance-denied'),
+    'Web release must retain quota-aware runtime Cesium 3D configuration');
   assert.doesNotMatch(javascript,/AIza[\w-]{35}/u,
     'Web release must not embed a Google API key');
   assert.ok(javascript.includes('rocktypes://')&&javascript.includes('rock-type-layer-status'),

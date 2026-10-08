@@ -8,7 +8,7 @@ export async function sampleCameraHeight(viewer:Viewer,center:readonly [number,n
   let timer:ReturnType<typeof setInterval>|undefined,abort=()=>{};
   const bounded=new Promise<undefined>(resolve=>{
     let remaining=30000,last=performance.now();
-    timer=setInterval(()=>{const now=performance.now();if(active())remaining-=Math.min(1000,now-last);last=now;
+    timer=setInterval(()=>{const now=performance.now();if(active())remaining-=now-last;last=now;
       if(remaining<=0)resolve(undefined);},1000);abort=()=>resolve(undefined);
     signal.addEventListener('abort',abort,{once:true});
   });

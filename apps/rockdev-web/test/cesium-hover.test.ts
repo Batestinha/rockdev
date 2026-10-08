@@ -7,11 +7,12 @@ afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function fixture(){
   vi.useFakeTimers();const win=new EventTarget();vi.stubGlobal('window',win);
   const canvas=Object.assign(new EventTarget(),{style:{cursor:''},getBoundingClientRect:()=>({left:10,top:20})});
-  const camera={moveStart:new CesiumEvent(),moveEnd:new CesiumEvent()},hit=vi.fn(()=>true);
+  const camera={moveStart:new CesiumEvent(),moveEnd:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0},hit=vi.fn(()=>true);
+  const scene={postUpdate:new CesiumEvent()};
   let enabled=true,cursor='';
-  const dispose=attachCesiumHover({canvas,camera} as never,()=>enabled,()=>cursor,hit);
+  const dispose=attachCesiumHover({canvas,camera,scene} as never,()=>enabled,()=>cursor,hit);
   const pointer=(type:string,buttons=0)=>canvas.dispatchEvent(Object.assign(new Event(type),{clientX:100,clientY:200,buttons}));
-  return {canvas,camera,hit,dispose,pointer,win,enabled:(value:boolean)=>enabled=value,cursor:(value:string)=>cursor=value};
+  return {canvas,camera,scene,hit,dispose,pointer,win,enabled:(value:boolean)=>enabled=value,cursor:(value:string)=>cursor=value};
 }
 describe('Cesium interaction cost',()=>{
   it('keeps Google Maps attribution legible without a blocked cross-origin logo',()=>{
@@ -29,11 +30,13 @@ describe('Cesium interaction cost',()=>{
     expect(f.canvas.style.cursor).toBe('pointer');f.dispose();expect(vi.getTimerCount()).toBe(0);
   });
   it('does no GPU hover work during a sustained drag or camera inertia',()=>{
-    const f=fixture();f.pointer('pointermove');f.pointer('pointerdown',1);f.camera.moveStart.raiseEvent();
-    for(let i=0;i<100;i++){f.pointer('pointermove',1);vi.advanceTimersByTime(200);}
+    const f=fixture();f.pointer('pointermove');f.pointer('pointerdown',1);f.camera.positionWC.x++;f.camera.moveStart.raiseEvent();
+    for(let i=0;i<100;i++){f.pointer('pointermove',1);vi.advanceTimersByTime(200);f.camera.heading+=.01;f.scene.postUpdate.raiseEvent();}
     expect(f.hit).not.toHaveBeenCalled();expect(f.canvas.style.cursor).toBe('grabbing');
-    f.win.dispatchEvent(new Event('pointerup'));vi.advanceTimersByTime(1000);expect(f.hit).not.toHaveBeenCalled();
-    f.camera.moveEnd.raiseEvent();vi.advanceTimersByTime(120);expect(f.hit).toHaveBeenCalledOnce();f.dispose();
+    f.win.dispatchEvent(new Event('pointerup'));
+    for(let i=0;i<10;i++){vi.advanceTimersByTime(100);f.camera.heading+=.001;f.scene.postUpdate.raiseEvent();}
+    expect(f.hit).not.toHaveBeenCalled();vi.advanceTimersByTime(419);expect(f.hit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);expect(f.hit).toHaveBeenCalledOnce();f.dispose();
   });
   it('cancels picks outside the canvas, while hidden, during tools and on teardown',()=>{
     const f=fixture();f.pointer('pointermove');f.pointer('pointerleave');vi.advanceTimersByTime(200);expect(f.hit).not.toHaveBeenCalled();

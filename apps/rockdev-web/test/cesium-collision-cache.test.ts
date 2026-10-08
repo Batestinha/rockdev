@@ -24,6 +24,17 @@ describe('static tile collision buffer reuse',()=>{
   it('enforces a byte budget without replacing results with approximations',()=>{
     const f=setup(8);f.query();f.query();expect(f.attribute).toHaveBeenCalledTimes(2);expect(f.indices).toHaveBeenCalledOnce();f.dispose();
   });
+  it('unloading one model leaves unrelated exact collision buffers warm',()=>{
+    const f=setup(),modelA={},modelB={};
+    const each=(_model:object,_options:unknown,callback:()=>void)=>callback();
+    Object.assign(f.reader,{forEachPrimitive:each});
+    const reader=f.reader as typeof f.reader&{forEachPrimitive:typeof each};
+    f.original.mockImplementation(()=>{reader.forEachPrimitive(modelA,{},()=>reader.readAttributeAsTypedArray(f.point));
+      reader.forEachPrimitive(modelB,{},()=>reader.readIndicesAsTypedArray(f.faces));return 123;});
+    f.query();f.tiles.tileUnload.raiseEvent({content:{_model:modelA}});f.query();
+    expect(f.attribute).toHaveBeenCalledTimes(2);expect(f.indices).toHaveBeenCalledOnce();
+    expect(reader.forEachPrimitive).toBe(each);f.dispose();
+  });
   it('restores the engine reader on failures and releases all state on teardown',()=>{
     const f=setup();f.original.mockImplementationOnce(()=>{throw Error('Synthetic collision failure');});
     expect(f.query).toThrow('Synthetic collision failure');expect(f.reader.readAttributeAsTypedArray).toBe(f.attribute);

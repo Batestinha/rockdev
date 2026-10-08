@@ -5,8 +5,8 @@ afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function setup(){
   vi.useFakeTimers();vi.stubGlobal('document',{hidden:false});
   const getHeight=vi.fn(()=>125 as number|undefined),requestRender=vi.fn();
-  const viewer={isDestroyed:()=>false,useDefaultRenderLoop:true,scene:{getHeight,requestRender},
-    camera:{moveStart:new CesiumEvent(),moveEnd:new CesiumEvent()}};
+  const viewer={isDestroyed:()=>false,useDefaultRenderLoop:true,scene:{getHeight,requestRender,postUpdate:new CesiumEvent()},
+    camera:{moveStart:new CesiumEvent(),moveEnd:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
   return {anchors:new CesiumSurfaceAnchors(viewer as never,getHeight),viewer,getHeight,requestRender};
 }
 describe('bounded symbol surface anchoring',()=>{
@@ -21,8 +21,9 @@ describe('bounded symbol surface anchoring',()=>{
     const {anchors,viewer,getHeight}=setup();anchors.begin('osm');
     for(let i=0;i<100;i++)anchors.at([-9+i*.001,39]);anchors.end();
     await vi.advanceTimersByTimeAsync(32);expect(getHeight).toHaveBeenCalledTimes(2);
-    viewer.camera.moveStart.raiseEvent();await vi.advanceTimersByTimeAsync(30000);expect(getHeight).toHaveBeenCalledTimes(2);
-    viewer.camera.moveEnd.raiseEvent();await vi.advanceTimersByTimeAsync(32);expect(getHeight).toHaveBeenCalledTimes(4);
+    for(let i=0;i<300;i++){viewer.camera.positionWC.x++;viewer.scene.postUpdate.raiseEvent();await vi.advanceTimersByTimeAsync(100);}
+    expect(getHeight).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(232);expect(getHeight).toHaveBeenCalledTimes(4);
     anchors.destroy();expect(vi.getTimerCount()).toBe(0);
   });
   it('drops removed sources, shares retained owners and suspends hidden maps',async()=>{

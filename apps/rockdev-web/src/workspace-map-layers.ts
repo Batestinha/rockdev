@@ -25,7 +25,7 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
   if(source&&(source.kind==='XYZ_RASTER'||source.kind==='WMS_RASTER'||source.kind==='RASTER_PMTILES'||source.kind==='COMPOSITE_IMAGERY')) {
     const raster=mapLibreRasterSource(source),tiles=String(raster.url??(raster.tiles as string[])[0]);
     const saved=tiles.startsWith('pmtiles://');
-    layers.push({id:'ortofotos',title:'DGT orthophotos',kind:'IMAGERY',modality:null,revision:'1',availability:'READY',
+    layers.push({id:'ortofotos',title:'DGT orthophotos',kind:'IMAGERY',modality:null,revision:source.sourceVersion,availability:'READY',
       minimumZoom:Number(raster.minzoom),maximumZoom:Math.min(19,Number(raster.maxzoom)),tiles,
       legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:saved,delivery:saved?'IMMUTABLE':'LIVE',
       provider:{title:source.title,attribution:source.attribution.text,url:source.attribution.url,

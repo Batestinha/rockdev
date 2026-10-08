@@ -75,9 +75,34 @@ existing vertex/index buffers (64 MiB desktop / 32 MiB mobile), avoiding a GPU
 readback on every camera step. The original exact triangle query still runs;
 camera heights are not approximated or reused across positions. This
 Cesium-1.146-specific reader adapter is scoped to synchronous queries of the
-static photogrammetry tileset, cleared on tile unload/teardown and covered by
-real WebGL readback-count tests. Single-sample rendering with FXAA avoids the
-cost of four-sample MSAA while retaining full-resolution textures.
+static photogrammetry tileset, cleared per owning tile on unload and on teardown.
+A conservative spatial broad phase excludes only triangle groups whose bounds
+cannot intersect the actual native collision ray; Cesium still computes the
+exact world-space intersections in original order. Unsupported transforms,
+instancing and vertical exaggeration use the unfiltered query. Its CPU buffers
+and bounds share the same byte budget. Native-height comparisons and real WebGL
+readback-count tests pin the private 1.146 seams.
+
+During physical camera motion, including inertia, resolution is 0.75 and screen
+space error is 32 desktop / 48 mobile. After 300 ms of settled pose, resolution
+returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
+events and sub-millimetre collision corrections cannot keep this profile stuck.
+Hover, viewport publication and bounded label sampling share that motion state.
+Single-sample rendering with FXAA remains enabled; collision is never disabled.
+
+One 45-second visible-time deadline covers admission, engine, root metadata,
+surface and first validated frame. Root/tile transport retries reuse the same
+admission; transient errors retry twice with 500/1500 ms backoff. A ready map
+survives optional refinement failures with an explicit degraded status. Auth
+and quota failures are terminal for retries and never trigger browser-directed
+account rotation. A bounded, redacted in-memory phase trace supports diagnosis.
+
+Raster fetch/decode has a 20-second deadline and bounded retries. HTTP/auth,
+quota, invalid ranges, decode failures and cancellation are not successful
+transparent tiles. Only genuine empty content is transparent. Errors clear
+when the failed tile recovers or its layer generation is replaced. Optional
+PMTiles persistence cannot discard or block valid network bytes; ETags, exact
+ranges and source revisions prevent mixed archives and stale offline fallback.
 
 ## Tests and deployment
 
@@ -92,12 +117,21 @@ pixels and their restoration after raster removal. Dense glyphs have a bounded
 mesh-scan count. Both sustained pan and middle-button rotate/tilt send 135 real
 pointer moves each, assert camera motion, zero drag-time hover picks and frame
 budgets (software fixture: 200 ms median / 350 ms p95 / 1 s maximum).
+The additional owned city contains 172,032 triangles, two refinement levels,
+16 blocks, high ground and actual tile unloads. Its triangle normals are checked
+and its collision heights compared against the unmodified engine. Use
+`CESIUM_DENSE_FIXTURE=1` for this scenario. Both fixtures remain diagnostic-only,
+even with `ROCKDEV_TEST_GPU=hardware` (headed hardware qualification).
 
 The separately authorized machine-E2E live runner uses no response fixtures. It
 checks real ion-brokered Google tiles and textures, independent raster settings,
 visible loaded attribution with no control overlap, editing and network recovery.
-Live Chromium and Firefox pan **and rotation** must stay within 50 ms median, 100 ms p95
-and 1 s maximum; startup-only smoke checks do not establish responsiveness.
+Live Chromium and Firefox pan **and rotation** must stay within 33.3 ms median,
+66.7 ms p95 and 250 ms maximum; p95 pointer-to-camera-frame latency must be at
+most 100 ms. Three consecutive runs at 45 and 15 degrees each retain their own
+gate; averages never hide a slow run. Dispatch cadence, streaming traffic,
+collision work and resolution restoration are recorded. Startup-only smoke
+checks do not establish responsiveness.
 Credit text must stay readable at 9–11 px, with one footer no taller than 48 px
 on desktop / 96 px on mobile, clear of the expanded layer controls.
 Diagnostic `--performance profile*` runs are explicitly not acceptance results.
@@ -108,8 +142,16 @@ The live runner records performance and raster failures without skipping the
 independent checks that follow, and still exits nonzero. Baseline/software-only
 runs cannot report `accepted: true`. Draft tests open the actual tool foldout,
 keep the pointer target clear of the legend, and assert changed coordinates.
+`live-machine-browser-matrix.mjs` requires a private machine-lease renewal hook
+and one exact source commit. Its 24 cases include five fresh desktop starts per
+browser/location (Lisbon and Sesimbra) plus four mobile confirmations. Missing,
+software, headless, unverified, failed or mixed-build cases fail the aggregate.
+It stops at the first failed candidate without spending the remaining budget.
+DGT success requires actual decoded imagery and changed rendered ground pixels;
+removing it must restore native pixels. `--suite dgt-transport` is a read-only,
+zero-3D-admission diagnostic, not acceptance.
 
-**Live acceptance is not green (2026-10-08).** The 438 web unit tests and both
+**The preceding v9 live acceptance was not green (2026-10-08).** The 438 web unit tests and both
 native-engine fixture browsers pass, but live Firefox still exceeds pan/rotation
 budgets (latest medians 62.9 / 72.02 ms; p95 198.42 / 240.46 ms). Explicit DGT
 overlays report a raster error in live Chromium and Firefox. One fresh Chromium
@@ -120,7 +162,9 @@ does not imply performance or provider acceptance. A Sesimbra sample near the
 user's screenshot was inspected, but its exact saved viewpoint was not supplied.
 The final 390 × 844 Chromium run passed all 20 live checks, including explicit
 DGT imagery and its 86.6 px wrapped credit footer; this does not waive desktop
-failures.
+failures. The recovery candidate adds the stricter gates above; only its complete
+same-build machine-browser receipt establishes a clean handoff. Fixture or unit
+passes do not waive those live gates.
 
 1. Apply Platform migration `079_rockdev_cesium_ion.sql`, then RockDev migration
    `272_cesium_3d_runtime_accounts.sql`. Neither resets usage or existing accounts.

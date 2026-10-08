@@ -7,7 +7,10 @@ import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
+import {cesiumCityFixture} from './cesium-city-fixture.mjs';
 import {measureMapPan,measureMapRotation,assertNavigationBudget} from './browser-map-pan.mjs';
+import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './browser-rendering-profile.mjs';
+import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 
 function png(r,g,b,a=255){
   const chunk=(type,data)=>{
@@ -23,19 +26,25 @@ console.log(JSON.stringify({ownedScratch:scratch,removalCondition:'runner finall
 let server,browser;
 try{
   server=await createServer({root:resolve('apps/rockdev-web'),configFile:resolve('apps/rockdev-web/vite.config.ts'),
-    cacheDir:join(scratch,'vite-cache'),logLevel:'error',server:{host:'127.0.0.1',port:0,headers:{
+    cacheDir:join(scratch,'vite-cache'),logLevel:'error',server:{host:'127.0.0.1',port:0,hmr:false,watch:null,headers:{
       'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}},
     resolve:{alias:[{find:/^cesium$/u,replacement:resolve('apps/rockdev-web/test/browser-cesium-engine.mjs')},
       {find:'cesium-test-engine',replacement:resolve('node_modules/cesium/Source/Cesium.js')}]},
   });
-  await server.listen();const base='http://127.0.0.1:'+server.httpServer.address().port,fixture=cesiumFixture(base);
+  await server.listen();const base='http://127.0.0.1:'+server.httpServer.address().port,dense=process.env.CESIUM_DENSE_FIXTURE==='1',
+    fixture=dense?cesiumCityFixture(base,{height:2000}):cesiumFixture(base);
   const browserName=process.env.ROCKDEV_TEST_BROWSER??'chromium';
   assert.ok(['chromium','firefox'].includes(browserName));
-  browser=browserName==='firefox'?await firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}}):
+  if(process.env.ROCKDEV_TEST_GPU==='hardware'){
+    const firefoxPort=browserName==='firefox'?await unusedLoopbackPort():undefined;
+    browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed:true,firefoxPort}));
+    const profile=await inspectBrowserRendering(browser,browserName,{headed:true,firefoxPort});requireHardwareAcceptance(profile);
+    console.log(JSON.stringify({fixtureRenderingProfile:profile,diagnosticOnly:true}));
+  }else browser=browserName==='firefox'?await firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}}):
     await chromium.launch({executablePath:process.env.ROCKDEV_TEST_CHROMIUM??'/home/sidecar/.local/bin/chromium',headless:true,
       args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--disable-background-networking']});
   const page=await browser.newPage({viewport:{width:1100,height:800}});
-  const failures=[],external=[],observations=[];let starts=0,rasters=0;
+  const failures=[],external=[],observations=[];let starts=0,rasters=0,roots=0;
   const failedAssets=[];
   page.on('response',response=>{if(response.status()>=400&&response.url().includes('/cesium/'))failedAssets.push([new URL(response.url()).pathname,response.status()]);});
   page.on('requestfailed',request=>{if(request.url().includes('/cesium/'))failedAssets.push([new URL(request.url()).pathname,request.failure()?.errorText]);});
@@ -45,11 +54,18 @@ try{
     const request=route.request(),url=new URL(request.url());
     const headers={'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'};
     if(url.hostname==='tile.googleapis.com'&&url.pathname==='/v1/3dtiles/root.json'){
+      // Transient root failures must recover inside the original admission.
+      if(++roots<=2)return route.fulfill({status:503,body:'Owned transient root failure',headers});
       return route.fulfill({json:fixture.tileset,headers});
     }
     if(request.url().startsWith(base)){
+      if(fixture.assets?.has(url.pathname)){
+        if(url.pathname.endsWith('-fine.glb'))await new Promise(resolve=>setTimeout(resolve,150));
+        return route.fulfill({body:fixture.assets.get(url.pathname),contentType:'model/gltf-binary',headers});
+      }
       if(url.pathname==='/fixture/surface.glb')return route.fulfill({body:fixture.glb,contentType:'model/gltf-binary',headers});
-      if(url.pathname.startsWith('/fixture/red/')){rasters++;return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
+      if(url.pathname.startsWith('/fixture/red/')){rasters++;if(rasters===1)return route.fulfill({status:503});
+        return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
       if(url.pathname.startsWith('/fixture/blue/')){rasters++;return route.fulfill({body:png(0,0,255),contentType:'image/png'});}
       if(url.pathname==='/fixture/facade.png')return route.fulfill({body:png(180,40,160),contentType:'image/png'});
       if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/starts'){
@@ -96,6 +112,7 @@ try{
   assert.equal(await evaluate('crossOriginIsolated'),true,'Preserve Drawpile cross-origin isolation');
   assert.match(await page.locator('.cesium-widget-credits').innerText(),/Synthetic Google tile attribution/u);
   await until('cesiumFixture.tilesets[0].tilesLoaded');
+  if(!dense){
   const nativeFacade=await evaluate('cesiumFixture.facadePixel()');
   assert(nativeFacade&&nativeFacade[0]>nativeFacade[1]*2&&nativeFacade[2]>nativeFacade[1]*2,
     'The oblique vertical facade must show its native texture: '+nativeFacade);
@@ -107,6 +124,11 @@ try{
   assert(collisionReads.exact&&collisionReads.queries===135,'Every distinct collision query must retain the exact mesh height');
   assert(collisionReads.reads<=4,'Camera navigation must not read mesh buffers back from the GPU per step: '+JSON.stringify(collisionReads));
   console.log(JSON.stringify({collisionReads}));
+  assert.equal(roots,3,'Root metadata retries must be bounded and reuse the admission');
+  await evaluate(`(()=>{for(let i=0;i<4;i++)cesiumFixture.tilesets[0].tileFailed.raiseEvent({message:'Request has failed. Status Code: 503'});})()`);
+  await page.waitForTimeout(100);
+  assert.equal(await evaluate('cesiumFixture.currentMode'),'CESIUM_3D','Optional refinement failures must not destroy a ready viewer');
+  assert.equal(starts,1);
   await until('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   const position=await evaluate('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   assert.ok(Math.abs(position[0]+9.15)<.002&&Math.abs(position[1]-38.75)<.002&&Math.abs(position[2]-100)<3,'Depth picking must hit the synthetic surface');
@@ -248,13 +270,38 @@ try{
   const panning=await measureMapPan(page);console.log(JSON.stringify({panning}));
   const rotation=await measureMapRotation(page);console.log(JSON.stringify({rotation}));
   // The isolated Chromium fixture deliberately uses software WebGL. The live
-  // hardware suite has the stricter 50/100/1000 ms acceptance budgets.
-  for(const result of [panning,rotation])assertNavigationBudget(result,{median:200,p95:350,longest:1000});
+  // hardware suite has the stricter 33.3/66.7/250 ms acceptance budgets.
+  for(const result of [panning,rotation])assertNavigationBudget(result,{median:200,p95:350,longest:1000,inputP95:1000});
+  }else{
+    assert(fixture.triangles>=170000);
+    const height=await evaluate('cesiumFixture.pick(550,400)?.[2]');
+    assert(height>1900&&height<2100,'High-ground startup must reach the elevated mesh');
+    const exact=await evaluate('cesiumFixture.compareCollisionHeights()');
+    assert(exact.exact&&exact.hits>0&&exact.compared===40,'Spatial filtering must preserve native collision heights: '+JSON.stringify(exact));
+    console.log(JSON.stringify({nativeCollisionComparison:exact}));
+    await evaluate(`(()=>{const t=cesiumFixture.tilesets[0];cesiumFixture.unloaded=0;
+      t.tileUnload.addEventListener(()=>cesiumFixture.unloaded++);t.cacheBytes=1024*1024;})()`);
+    for(const [revision,lng] of [[1,-9.136],[2,-9.164],[3,-9.15]]){
+      await evaluate(`cesiumFixture.change({discoveryLocate:{coordinate:[${lng},38.75],revision:${revision}}})`);
+      await until('cesiumFixture.tilesets[0].tilesLoaded');await page.waitForTimeout(500);
+    }
+    await until('cesiumFixture.unloaded>0');
+    for(const pitch of [45,15]){
+      await evaluate(`cesiumFixture.setPitch(${pitch})`);
+      await until('window.__rockdevCesiumDiagnostics().scene.resolutionScale===1');
+      const pan=await measureMapPan(page),rotation=await measureMapRotation(page);
+      for(const metrics of [pan,rotation])assertNavigationBudget(metrics,{median:200,p95:350,longest:1000,inputP95:1000});
+      assert.equal(await evaluate('cesiumFixture.currentMode'),'CESIUM_3D');
+    }
+    console.log(JSON.stringify({denseCity:true,diagnosticOnly:true,triangles:fixture.triangles,
+      unloaded:await evaluate('cesiumFixture.unloaded'),runtime:await evaluate('window.__rockdevCesiumDiagnostics()')}));
+  }
   assert.deepEqual(external,[],'No default imagery, geocoder, ion token, or unrelated network request');
   assert.deepEqual(failedAssets,[],'All Cesium workers and assets must load under cross-origin isolation');
   assert.deepEqual(failures,[]);
   assert.equal(observations.filter(o=>o.result==='VALID').length,1);
-  console.log(JSON.stringify({passed:true,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:[
+  console.log(JSON.stringify({passed:true,diagnosticOnly:true,dense,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:dense?
+    ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','45 and 15 degree navigation','root retry without readmission']:[
     'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','bounded exact collision GPU readbacks','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',

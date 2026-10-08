@@ -22,8 +22,8 @@ import {
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES_BUILD_KEY]:'true' };
 const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
-  'const google3d="/v1/rockdev/maps/google-3d/";fetch(google3d+"configuration?version=2");'+
-  'addEventListener("rockdev-google-3d-allowance-denied",blockNewStarts);'+
+  'const cesium3d="/v1/rockdev/maps/cesium-3d/";fetch(cesium3d+"configuration");'+
+  'addEventListener("rockdev-cesium-3d-allowance-denied",blockNewStarts);const limit="cesium_3d_limit_reached";'+
   'render("rocktypes://", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
   'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
@@ -80,8 +80,10 @@ test("compiled web releases reject development mode and missing offline shell re
       await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
       await assert.rejects(verifyWebRelease(directory,modalEnvironment),/persistent manual selections and modular source packages/u);
     }
-    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('configuration?version=2','configuration'));
-    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Google 3D configuration/u);
+    for(const marker of ['/v1/rockdev/maps/cesium-3d/','cesium_3d_limit_reached','rockdev-cesium-3d-allowance-denied']){
+      await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
+      await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Cesium 3D configuration/u);
+    }
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
     await assert.rejects(verifyWebRelease(directory,{...modalEnvironment,[SHARED_APPROACHES_BUILD_KEY]:'false'}),/must be explicitly true/u);
     const handoff=resolve(directory,'drawpile-auth/handoff.js'),source=await readFile(handoff);

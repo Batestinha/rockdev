@@ -1,4 +1,5 @@
 import {Cartesian3,Cartographic,ConstantPositionProperty,type Viewer} from 'cesium';
+import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 
 type Anchor={point:Cartographic;position:ConstantPositionProperty;pending:boolean};
 /** One terrain anchor per symbol position, not per label glyph. Native glyph
@@ -14,8 +15,7 @@ export class CesiumSurfaceAnchors {
   private destroyed=false;
   private readonly remove:(()=>void)[];
   constructor(private readonly viewer:Viewer,private readonly getHeight:(point:Cartographic)=>number|undefined){
-    this.remove=[viewer.camera.moveStart.addEventListener(()=>{this.moving=true;this.cancel();}),
-      viewer.camera.moveEnd.addEventListener(()=>{this.moving=false;this.refine();})];
+    this.remove=[observeCesiumCameraMotion(viewer,moving=>{this.moving=moving;if(moving)this.cancel();else this.refine();})];
   }
   begin(owner:string){this.current=new Set();this.owners.set(owner,this.current);}
   at(coordinate:readonly number[]){

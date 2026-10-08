@@ -7,7 +7,8 @@ import {
   type RockdevMapCatalogV4,
 } from "@topomare/rockdev-contracts";
 import { clearPortableImagery, mountPortableImagery, replacePortableMapSources } from "./portable-map-registry.js";
-import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
+import { PMTiles, Protocol, EtagMismatch, type RangeResponse, type Source } from "pmtiles";
+import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapWithAbort} from './map-resource-error.js';
 import { storeGeographicSearchRegion } from "./geographic-search-offline.js";
 import {verifyApproachShardBlob} from './approach-network-worker-core.js';
 import {mountPortableApproachNetworks} from './approach-network-offline.js';
@@ -16,30 +17,30 @@ const RANGE_CACHE = "topomare-rockdev-pmtiles-ranges-v1";
 const MAXIMUM_RANGE_BYTES = 32 * 1024 * 1024;
 const USTAR_BLOCK_BYTES = 512;
 
-async function readExactRange(response: Response, expectedBytes: number): Promise<ArrayBuffer> {
+async function readExactRange(response: Response, expectedBytes: number,signal?:AbortSignal): Promise<ArrayBuffer> {
   const declared = response.headers.get("content-length");
   if (declared !== null && Number(declared) !== expectedBytes) {
-    throw new Error("PMTiles range content length differs");
+    throw new MapResourceError('INVALID_RANGE');
   }
-  if (!response.body) throw new Error("PMTiles range response has no body");
+  if (!response.body) throw new MapResourceError('INVALID_RANGE');
   const reader = response.body.getReader();
   const result = new Uint8Array(expectedBytes);
   let offset = 0;
   try {
     while (true) {
-      const next = await reader.read();
+      const next = await (signal?mapWithAbort(reader.read(),signal):reader.read());
       if (next.done) break;
       if (offset + next.value.byteLength > expectedBytes) {
-        throw new Error("PMTiles range response exceeded its bound");
+        throw new MapResourceError('INVALID_RANGE');
       }
       result.set(next.value, offset);
       offset += next.value.byteLength;
     }
   } catch (error) {
-    await reader.cancel().catch(() => undefined);
+    void reader.cancel().catch(() => undefined);
     throw error;
-  }
-  if (offset !== expectedBytes) throw new Error("PMTiles range length differs");
+  }finally{reader.releaseLock();}
+  if (offset !== expectedBytes) throw new MapResourceError('INVALID_RANGE');
   return result.buffer;
 }
 
@@ -57,12 +58,17 @@ class PersistentRangeSource implements Source {
     signal?: AbortSignal,
     etag?: string,
   ): Promise<RangeResponse> {
+    signal=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
     if (!Number.isSafeInteger(offset) || offset < 0 ||
         !Number.isSafeInteger(length) || length < 1 || length > MAXIMUM_RANGE_BYTES) {
       throw new Error("PMTiles requested an invalid or oversized byte range");
     }
-    const cache = await caches.open(RANGE_CACHE);
+    abortMapRequest(signal);
+    // Persistence is optional while online. CacheStorage can be unavailable,
+    // full, or blocked; none of those may discard a valid network response.
+    const openedCache=mapWithAbort(Promise.resolve().then(()=>caches.open(RANGE_CACHE)),signal).catch(()=>undefined);
     const cacheRequest = new Request(this.cacheKey(offset, length));
+    let networkError:MapResourceError|undefined;
     if (navigator.onLine) {
       try {
         const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
@@ -72,24 +78,45 @@ class PersistentRangeSource implements Source {
           redirect: "error",
           ...(signal ? { signal } : {}),
         });
-        if (response.status !== 206) throw new Error(`PMTiles range returned ${response.status}`);
-        const bytes = await readExactRange(response, length);
+        if(response.status===412||response.status===416){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
+        if(response.status!==206){await response.body?.cancel();throw httpMapError(response.status);}
         const returnedEtag = response.headers.get("etag") ?? undefined;
-        await cache.put(cacheRequest, new Response(bytes, {
+        if(etag&&returnedEtag!==etag){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
+        const range=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(response.headers.get('content-range')??'');
+        const start=Number(range?.[1]),end=Number(range?.[2]),total=Number(range?.[3]);
+        if(!range||![start,end,total].every(Number.isSafeInteger)||start!==offset||end<start||
+          total<=end||end!==Math.min(offset+length-1,total-1)){
+          await response.body?.cancel();throw new MapResourceError('INVALID_RANGE');
+        }
+        const bytes = await readExactRange(response,end-start+1,signal);
+        abortMapRequest(signal);
+        // Optional persistence must not delay valid online bytes, even if the
+        // browser's CacheStorage is blocked rather than explicitly rejecting.
+        void openedCache.then(cache=>cache?.put(cacheRequest, new Response(bytes, {
           headers: {
             "content-type": "application/octet-stream",
+            'content-range':response.headers.get('content-range')!,
             ...(returnedEtag ? { etag: returnedEtag } : {}),
           },
-        }));
+        }))).catch(()=>undefined);
         return { data: bytes, ...(returnedEtag ? { etag: returnedEtag } : {}) };
       } catch (error) {
-        if (signal?.aborted) throw error;
+        abortMapRequest(signal);
+        if(error instanceof EtagMismatch||!transientMapError(error))throw error;
+        networkError=safeMapError(error);
       }
     }
-    const cached = await cache.match(cacheRequest);
-    if (!cached) throw new Error("This map tile is not in the saved offline region");
+    const cache=await mapWithAbort(openedCache,signal);
+    const cached=cache?await mapWithAbort(cache.match(cacheRequest),signal).catch(()=>undefined):undefined;
+    abortMapRequest(signal);
+    if (!cached) throw networkError??new MapResourceError('OFFLINE_MISS');
+    const cachedEtag=cached.headers.get('etag')??undefined;
+    if(etag&&cachedEtag!==etag){await cached.body?.cancel();throw new EtagMismatch('Saved map archive changed');}
+    const savedRange=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(cached.headers.get('content-range')??'');
+    const expected=savedRange?Number(savedRange[2])-Number(savedRange[1])+1:length;
+    if(savedRange&&(Number(savedRange[1])!==offset||expected<1||expected>length))throw new MapResourceError('INVALID_RANGE');
     return {
-      data: await cached.arrayBuffer(),
+      data: await readExactRange(cached,expected,signal),
       ...(cached.headers.get("etag") ? { etag: cached.headers.get("etag")! } : {}),
     };
   }

@@ -20,9 +20,13 @@ import {attachCesiumHover} from './cesium-hover.js';
 import {mapCreditHtml,cesiumCreditHtml} from './map-credit.js';
 import {shareCesiumFrameHeights} from './cesium-frame-heights.js';
 import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
+import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
+import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
+import type {CesiumRuntimeState} from './cesium-runtime-state.js';
+import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
-  endpoint:Cesium3DEndpoint;onReady?:()=>void;onLoading:(loading:boolean)=>void;
+  endpoint:Cesium3DEndpoint;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
   onFailure:(message:string,result?:Cesium3DObservation['result'])=>void;
 };
 const missingSurface='The 3D surface is not ready here. Zoom in or wait for tiles before placing a point.';
@@ -36,6 +40,8 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const camera=useRef<MapCamera>(props.cameraRequest??DEFAULT_MAP_CAMERA),handedOff=useRef<number|undefined>(undefined);
   const [revision,setRevision]=useState(0),[view,setView]=useState<MapViewport>();
   const [message,setMessage]=useState<string>(),[osmMessage,setOsmMessage]=useState<string>();
+  const [streamMessage,setStreamMessage]=useState<string>();
+  const rasterProvider=useRef<CompositeRasterProvider|undefined>(undefined);
   const [profile,setProfile]=useState<[number,number][]>([]),profileStart=useRef<[number,number]|undefined>(undefined);
   const measurement=useRef(0);
   // Handoff already contains the camera reached by the other renderer. Only
@@ -68,11 +74,11 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const touchRef=useRef(touch);touchRef.current=touch;
   useEffect(()=>{
     if(!host.current)return;let disposed=false,v:Viewer|undefined,handler:ScreenSpaceEventHandler|undefined;
-    let resize:ResizeObserver|undefined,timeout:ReturnType<typeof setInterval>|undefined,failedOnce=false,ready=false;
-    const navigationAbort=new AbortController();renderReady.current=false;
+    let resize:ResizeObserver|undefined,failedOnce=false,ready=false;
+    const navigationAbort=new AbortController(),heightAbort=new AbortController();renderReady.current=false;
     const disposeListeners:(()=>void)[]=[];
     const fail=(result:Cesium3DObservation['result']='UNKNOWN_ERROR')=>{
-      if(disposed||failedOnce)return;failedOnce=true;clearInterval(timeout);latest.current.onLoading(false);
+      if(disposed||failedOnce)return;failedOnce=true;props.runtime.enter('failed');latest.current.onLoading(false);
       latest.current.onFailure(result==='BROWSER_UNSUPPORTED'?'This browser cannot render the 3D map. Continue in 2D.':failed,result);
     };
     const suspend=()=>{if(!v||v.isDestroyed())return;const active=!!latest.current.active&&!document.hidden;
@@ -80,6 +86,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     latest.current.onLoading(true);
     void (async()=>{
       try{
+        props.runtime.enter('engine');
         v=new Viewer(host.current!,{baseLayer:false,globe:false,geocoder:false,baseLayerPicker:false,creditContainer:props.creditContainer??credits.current!,
           animation:false,timeline:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,
           fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false,
@@ -92,9 +99,10 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         if(!v.scene.pickPositionSupported){fail('BROWSER_UNSUPPORTED');return;}
         v.canvas.setAttribute('aria-label','Cesium 3D map canvas');v.canvas.tabIndex=0;
         v.scene.requestRenderMode=true;v.camera.percentageChanged=.02;
-        disposeListeners.push(v.scene.renderError.addEventListener(()=>fail()));
-        disposeListeners.push(v.camera.moveEnd.addEventListener(report));
-        disposeListeners.push(v.camera.moveStart.addEventListener(()=>latest.current.onMapContextMenu?.(undefined)));
+        disposeListeners.push(v.scene.renderError.addEventListener(()=>{props.runtime.fault(new MapResourceError('DECODE'));fail();}));
+        disposeListeners.push(observeCesiumCameraMotion(v,moving=>{
+          if(moving)latest.current.onMapContextMenu?.(undefined);else report();
+        }));
         const lost=(event:Event)=>{event.preventDefault();fail('BROWSER_UNSUPPORTED');};
         v.canvas.addEventListener('webglcontextlost',lost);disposeListeners.push(()=>v?.canvas.removeEventListener('webglcontextlost',lost));
         moveCamera(camera.current,-Math.PI/4);
@@ -144,42 +152,75 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         const mobile=window.matchMedia('(max-width: 800px)').matches;
         // Resource supports credits in pinned Cesium 1.146 (as used by
         // IonResource); its ConstructorOptions declaration omits that field.
-        const resourceOptions={url:props.endpoint.url,credits:props.endpoint.attributions.map(a=>new Credit(cesiumCreditHtml(a.html),a.showOnScreen))};
-        const tileset=await Cesium3DTileset.fromUrl(new Resource(resourceOptions),
+        const retries=new WeakMap<Resource,number>();
+        const resourceOptions={url:props.endpoint.url,credits:props.endpoint.attributions.map(a=>new Credit(cesiumCreditHtml(a.html),a.showOnScreen)),
+          retryAttempts:2,retryCallback:async(resource:Resource|undefined,error:unknown)=>{
+            const failure=props.runtime.fault(error);
+            if(!resource||disposed||navigationAbort.signal.aborted||!transientMapError(failure))return false;
+            const count=(retries.get(resource)??0)+1;retries.set(resource,count);
+            try{await mapRetryDelay(count===1?500:1500,navigationAbort.signal);return !disposed;}catch{return false;}
+          }};
+        const resource=new Resource(resourceOptions);
+        disposeListeners.push(()=>resource.request.cancelFunction?.());props.runtime.enter('root');
+        const tileset=await Cesium3DTileset.fromUrl(resource,
           {showCreditsOnScreen:true,enableCollision:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
-        if(disposed){tileset.destroy();return;}
+        if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
         const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
         disposeListeners.push(()=>{releaseFrameHeights();releaseCollisionReads();});
         tiles.current=tileset;v.scene.primitives.add(tileset);
-        disposeListeners.push(tileset.allTilesLoaded.addEventListener(()=>overlays.current?.refineHeights()));
-        let failures=0;
+        const releaseMotion=attachCesiumMotionQuality(v,tileset,mobile);disposeListeners.push(releaseMotion);
+        // Statistics are a read-only private diagnostic seam in pinned 1.146.
+        const statistics=()=> (tileset as Cesium3DTileset&{statistics:{texturesByteLength:number;selected:number}}).statistics;
+        props.runtime.inspect=()=>!v||v.isDestroyed()?{}:{
+          resolutionScale:v.resolutionScale,maximumScreenSpaceError:tileset.maximumScreenSpaceError,
+          motion:releaseMotion.snapshot(),
+          collision:{...releaseCollisionReads.stats,enabled:tileset.enableCollision&&v.scene.screenSpaceCameraController.enableCollisionDetection},
+          raster:rasterProvider.current?{...rasterProvider.current.diagnostics,lastFailure:rasterProvider.current.diagnostics.lastFailure?
+            {kind:rasterProvider.current.diagnostics.lastFailure.kind,status:rasterProvider.current.diagnostics.lastFailure.status}:undefined}:undefined,
+          imageryLayers:tileset.imageryLayers.length,textureBytes:statistics().texturesByteLength,
+          selectedTiles:statistics().selected,pitch:v.camera.pitch,
+        };
+        disposeListeners.push(tileset.allTilesLoaded.addEventListener(()=>{
+          overlays.current?.refineHeights();if(ready){setStreamMessage(undefined);if(props.runtime.phase==='degraded')props.runtime.enter('ready');}
+        }));
         disposeListeners.push(tileset.tileFailed.addEventListener((error:{message?:string})=>{
           // Never log or display Cesium's credential-bearing URL/error object.
-          const quota=/\b429\b/u.test(error.message??'');
-          if(quota||++failures>=3)fail(quota?'QUOTA_EXCEEDED':'NETWORK_ERROR');
+          const status=/(?:Status Code:\s*|HTTP\s+)([45]\d{2})\b/iu.exec(error.message??'');
+          const failure=props.runtime.fault(status?httpMapError(Number(status[1])):new MapResourceError('NETWORK'));
+          if(ready){props.runtime.enter('degraded');setStreamMessage(failure.kind==='QUOTA'?
+            '3D tile quota reached. Loaded detail remains visible; accounts will not be rotated.':
+            failure.kind==='AUTH'?'Some 3D tiles could not be authorized. Loaded detail remains visible.':
+            'Some 3D detail could not load. Loaded detail remains visible; move the map or retry 3D.');
+          }else if(failure.kind==='QUOTA'||failure.kind==='AUTH')fail(failure.kind==='QUOTA'?'QUOTA_EXCEEDED':'NETWORK_ERROR');
         }));
-        const height=await sampleCameraHeight(v,camera.current.center,navigationAbort.signal,()=>!!latest.current.active&&!document.hidden);
-        if(disposed||failedOnce)return;
-        if(height===undefined){fail('NETWORK_ERROR');return;}
-        moveCamera(camera.current,latest.current.selectingScanCells?-Math.PI/2:-Math.PI/4,height);
-        disposeListeners.push(attachCesiumReadiness(v,tileset,()=>!!latest.current.active&&!document.hidden,()=>{
-          if(disposed||ready||failedOnce)return;ready=true;renderReady.current=true;clearInterval(timeout);
+        props.runtime.enter('surface');
+        let positioned=false;
+        const position=(height:number)=>{if(positioned)return;positioned=true;
+          moveCamera(camera.current,latest.current.selectingScanCells?-Math.PI/2:-Math.PI/4,height);props.runtime.enter('frame');};
+        const complete=()=>{
+          if(disposed||ready||failedOnce)return;ready=true;renderReady.current=true;heightAbort.abort();
           v!.scene.screenSpaceCameraController.enableInputs=!latest.current.selectingScanCells;
           report();latest.current.onLoading(false);latest.current.onReady?.();
+        };
+        disposeListeners.push(attachCesiumReadiness(v,tileset,()=>!!latest.current.active&&!document.hidden,height=>{
+          if(disposed||failedOnce)return;
+          if(positioned){complete();return;}
+          position(height);
+          // Validate another real frame after correcting the initial camera.
+          disposeListeners.push(attachCesiumReadiness(v!,tileset,()=>!!latest.current.active&&!document.hidden,complete));
         }));
-        // Count only visible loading time; hiding a tab must neither fail it nor
-        // silently remove its timeout for the next visit.
-        let visibleLoadingMs=0,lastTick=performance.now();
-        timeout=setInterval(()=>{const now=performance.now(),elapsed=Math.min(1000,now-lastTick);lastTick=now;
-          if(!ready&&latest.current.active&&!document.hidden){visibleLoadingMs+=elapsed;if(visibleLoadingMs>=45000)fail('NETWORK_ERROR');}
-        },1000);
+        void sampleCameraHeight(v,camera.current.center,heightAbort.signal,()=>!!latest.current.active&&!document.hidden).then(height=>{
+          if(!disposed&&!failedOnce&&!ready&&height!==undefined)position(height);
+          // An unavailable maximum-detail anchor is not a failed visible mesh.
+        });
         setRevision(n=>n+1);suspend();report();
-      }catch{fail(v?'NETWORK_ERROR':'BROWSER_UNSUPPORTED');}
+      }catch(error){props.runtime.fault(error);if(!props.runtime.abort.signal.aborted)fail(v?'NETWORK_ERROR':'BROWSER_UNSUPPORTED');}
     })();
-    return()=>{disposed=true;navigationAbort.abort();renderReady.current=false;pendingReport.current?.();pendingReport.current=undefined;
-      measurement.current++;clearInterval(timeout);resize?.disconnect();
+    return()=>{disposed=true;navigationAbort.abort();heightAbort.abort();props.runtime.inspect=undefined;
+      renderReady.current=false;pendingReport.current?.();pendingReport.current=undefined;
+      measurement.current++;resize?.disconnect();
       document.removeEventListener('visibilitychange',suspend);disposeListeners.forEach(remove=>remove());handler?.destroy();
       overlays.current?.destroy();overlays.current=undefined;
       if(v&&!v.isDestroyed())v.destroy();viewer.current=undefined;tiles.current=undefined;};
@@ -216,8 +257,10 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     props.onRasterError?.(undefined);
     if(!compositeRasterStack(props.rasterLayers??[],props.rasterStates??[]).length)return;
     const provider=new CompositeRasterProvider(props.rasterLayers??[],props.rasterStates??[],message=>latest.current.onRasterError?.(message));
+    rasterProvider.current=provider;
     const layer=tileset.imageryLayers.addImageryProvider(provider);v.scene.requestRender();
-    return()=>{provider.destroy();if(!tileset.isDestroyed())tileset.imageryLayers.remove(layer,true);if(!v.isDestroyed())v.scene.requestRender();};
+    return()=>{if(rasterProvider.current===provider)rasterProvider.current=undefined;
+      provider.destroy();if(!tileset.isDestroyed())tileset.imageryLayers.remove(layer,true);if(!v.isDestroyed())v.scene.requestRender();};
   },[rasterSignature,revision,props.active]);
   useEffect(()=>{
     if(!viewer.current||!handles.current||!props.active)return;
@@ -290,6 +333,6 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       <button type="button" aria-label={t('Zoom out')} onClick={()=>navigate(-1)}>−</button>
       <button type="button" aria-label={t('Reset bearing to north')} onClick={()=>navigate(0,true)}>▲</button>
     </div>
-    {message||osmMessage?<div className="cesium-map-status" role="status">{t(message??osmMessage!)}</div>:null}
+    {message||osmMessage||streamMessage?<div className="cesium-map-status" role="status">{t(message??osmMessage??streamMessage!)}</div>:null}
   </div>{!props.creditContainer&&<div ref={credits} className="cesium-map-credits"/>}</div>;
 }

@@ -21,9 +21,55 @@ export async function inspectMapScene(page){
 // tiles, application responses, or camera behavior. Works on fixtures and live.
 export const measureMapPan=(page,options)=>measureMapNavigation(page,{...options,gesture:'pan'});
 export const measureMapRotation=(page,options)=>measureMapNavigation(page,{...options,gesture:'rotation'});
-export function assertNavigationBudget(result,{median=50,p95=100,longest=1000}={}){
+export async function preserveMapView(page){
+  const view=await page.evaluate(()=>{
+    const host=document.querySelector('.cesium-map-host'),canvas=host?.querySelector('canvas');
+    let viewer=window.cesiumFixture?.viewers?.[0],fiber=host?.[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+    for(;fiber&&!viewer;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+      const v=h.memoizedState?.current;if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function')viewer=v;
+    }
+    if(!viewer)throw Error('No real map viewer');
+    const point=p=>({x:p.x,y:p.y,z:p.z});return {destination:point(viewer.camera.positionWC),
+      orientation:{direction:point(viewer.camera.directionWC),up:point(viewer.camera.upWC)}};
+  });
+  return async()=>{
+    await page.evaluate(view=>{
+      const host=document.querySelector('.cesium-map-host'),canvas=host?.querySelector('canvas');
+      let viewer=window.cesiumFixture?.viewers?.[0],fiber=host?.[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+      for(;fiber&&!viewer;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+        const v=h.memoizedState?.current;if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function')viewer=v;
+      }
+      if(!viewer)throw Error('No real map viewer');viewer.camera.setView(view);viewer.scene.requestRender();
+    },view);
+    await page.waitForFunction(()=>{const s=window.__rockdevCesiumDiagnostics?.().scene;return s?.resolutionScale===1&&!s.motion.moving;});
+  };
+}
+// Set up an explicit oblique viewpoint using the real rendered surface. Input
+// during the measurement itself is always native pointer input, not this API.
+export async function setMapPitch(page,degrees){
+  assert([15,45].includes(degrees));
+  await page.evaluate(degrees=>{
+    const host=document.querySelector('.cesium-map-host'),canvas=host?.querySelector('canvas');
+    let viewer=window.cesiumFixture?.viewers?.[0],fiber=host?.[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+    for(;fiber&&!viewer;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+      const v=h.memoizedState?.current;if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function')viewer=v;
+    }
+    if(!viewer)throw Error('No real map viewer');
+    const target=viewer.scene.pickPosition({x:canvas.clientWidth/2,y:canvas.clientHeight/2});
+    if(!target)throw Error('Pitch setup requires a rendered surface');
+    const c=viewer.camera,p=c.positionWC,range=Math.hypot(p.x-target.x,p.y-target.y,p.z-target.z);
+    c.lookAt(target,{heading:c.heading,pitch:-degrees*Math.PI/180,range});c.lookAtTransform(c.transform.constructor.IDENTITY);
+    viewer.scene.requestRender();
+  },degrees);
+  await page.waitForFunction(degrees=>{
+    const scene=window.__rockdevCesiumDiagnostics?.().scene;
+    return scene?.resolutionScale===1&&!scene.motion.moving&&Math.abs(scene.pitch+degrees*Math.PI/180)<.02;
+  },degrees,{timeout:15000});
+}
+export function assertNavigationBudget(result,{median=33.3,p95=66.7,longest=250,inputP95=100}={}){
   assert(result.medianFrameMs<=median&&result.p95FrameMs<=p95&&result.longestFrameMs<=longest,
     'Navigation frame budget exceeded: '+JSON.stringify(result));
+  assert(result.p95InputToFrameMs<=inputP95,'Navigation input response budget exceeded: '+JSON.stringify(result));
 }
 async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
   const canvas=page.getByLabel('Cesium 3D map canvas',{exact:true});
@@ -37,25 +83,44 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
       if(candidate?.scene?.canvas===canvas&&typeof candidate.isDestroyed==='function')viewer=candidate;
     }
     if(!viewer)throw new Error('Cesium viewer unavailable for pan timing');
-    const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[];
-    let dragging=false,last,downCount=0,moves=0;
-    const down=()=>{dragging=true;last=undefined;downCount++;};
-    const up=()=>{dragging=false;last=undefined;};
-    const move=()=>{if(dragging)moves++;};
+    const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[],responses=[],queue=[],cadence=[];
+    let dragging=false,last,downCount=0,moves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,inertiaFrames=0,lastMotionAt=-Infinity;
+    let prior={x:viewer.camera.positionWC.x,y:viewer.camera.positionWC.y,z:viewer.camera.positionWC.z,h:viewer.camera.heading,p:viewer.camera.pitch};
+    const stamp=event=>event.timeStamp>1e12?event.timeStamp-performance.timeOrigin:event.timeStamp;
+    const down=event=>{dragging=true;last=stamp(event);queue.push(last);downCount++;};
+    const up=()=>{dragging=false;};
+    const move=event=>{if(dragging){moves++;const at=stamp(event);queue.push(at);if(previousInput!==undefined)cadence.push(at-previousInput);previousInput=at;}};
     canvas.addEventListener('pointerdown',down);window.addEventListener('pointerup',up);canvas.addEventListener('pointermove',move);
-    const remove=scene.postRender.addEventListener(()=>{const now=performance.now();if(dragging){if(last!==undefined)frames.push(now-last);last=now;}});
+    const remove=scene.postRender.addEventListener(()=>{
+      const now=performance.now(),p=viewer.camera.positionWC;
+      const angle=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+      const changed=Math.hypot(p.x-prior.x,p.y-prior.y,p.z-prior.z)>=.001||angle(viewer.camera.heading,prior.h)>=1e-7||angle(viewer.camera.pitch,prior.p)>=1e-7;
+      if(changed){lastMotionAt=now;moving=true;}
+      else if(now-lastMotionAt>=300)moving=false;
+      minimumScale=Math.min(minimumScale,viewer.resolutionScale);
+      if(dragging||changed){if(last!==undefined)frames.push(now-last);last=now;if(!dragging&&changed)inertiaFrames++;}
+      else last=undefined; // A deliberately idle request-render gap is not a stall.
+      if(changed)for(const at of queue.splice(0))responses.push(now-at);
+      if(changed)prior={x:p.x,y:p.y,z:p.z,h:viewer.camera.heading,p:viewer.camera.pitch};
+    });
     scene.drillPick=function(...args){const start=performance.now();try{return original.apply(this,args);}finally{
-      picks.push({ms:performance.now()-start,dragging,limit:args[1]});
+      picks.push({ms:performance.now()-start,dragging:dragging||performance.now()-lastMotionAt<300,limit:args[1]});
     }};
     scene.pick=function(...args){const start=performance.now();try{return originalPick.apply(this,args);}finally{
-      picks.push({ms:performance.now()-start,dragging,limit:'single'});
+      picks.push({ms:performance.now()-start,dragging:dragging||performance.now()-lastMotionAt<300,limit:'single'});
     }};
     const startPosition=viewer.camera.positionWC.clone(),startHeading=viewer.camera.heading,startPitch=viewer.camera.pitch;
-    window.__rockdevPanProbe={finish:()=>{
+    window.__rockdevPanProbe={settled:()=>!dragging&&performance.now()-lastMotionAt>=300&&viewer.resolutionScale===1,finish:()=>{
+      moving=performance.now()-lastMotionAt<300;
       scene.drillPick=original;scene.pick=originalPick;remove();canvas.removeEventListener('pointerdown',down);window.removeEventListener('pointerup',up);canvas.removeEventListener('pointermove',move);
       const sorted=frames.toSorted((a,b)=>a-b),dragPicks=picks.filter(p=>p.dragging),hover=picks.filter(p=>p.limit===8||p.limit==='single');
+      const input=responses.toSorted((a,b)=>a-b),delivery=cadence.toSorted((a,b)=>a-b);
       const end=viewer.camera.positionWC;
       return {frames:frames.length,medianFrameMs:sorted[Math.floor(sorted.length*.5)],p95FrameMs:sorted[Math.floor(sorted.length*.95)],
+        p95InputToFrameMs:input[Math.floor(input.length*.95)],maximumInputToFrameMs:input.at(-1),inputSamples:input.length,
+        inputCadenceMedianMs:delivery[Math.floor(delivery.length*.5)],inputCadenceP95Ms:delivery[Math.floor(delivery.length*.95)],
+        inertiaFrames,minimumResolutionScale:minimumScale,restoredResolutionScale:viewer.resolutionScale,
+        motionActive:moving,diagnostics:window.__rockdevCesiumDiagnostics?.().scene,
         longestFrameMs:sorted.at(-1),dragPickCalls:dragPicks.length,dragPickMs:dragPicks.reduce((n,p)=>n+p.ms,0),
         hoverPickCalls:hover.length,hoverPickMs:hover.reduce((n,p)=>n+p.ms,0),downCount,moves,
         cameraMovedMetres:Math.hypot(end.x-startPosition.x,end.y-startPosition.y,end.z-startPosition.z),
@@ -63,7 +128,7 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
         pitchChangedRadians:Math.abs(viewer.camera.pitch-startPitch)};
     }};
   });
-  let result;
+  let result;const dispatchLateMs=[];
   try{
     // Keep clear of the legend on desktop and mobile. Three sustained drags,
     // alternating direction, leave a measurable final camera displacement.
@@ -72,20 +137,27 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
     for(let round=0;round<3;round++){
       const from=x+(round%2?dx:0),to=x+(round%2?0:dx);
       await page.mouse.move(from,y);await page.mouse.down({button});
+      const started=performance.now();
       for(let step=1;step<=45;step++){
+        const due=started+step*(1000/60),remaining=due-performance.now();
+        if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
+        dispatchLateMs.push(Math.max(0,performance.now()-due));
         await page.mouse.move(from+(to-from)*step/45,y+(rotation?(round%2?10:-10)*step/45:Math.sin(step/45*Math.PI)*12));
-        await page.waitForTimeout(16);
       }
-      await page.mouse.up({button});await page.waitForTimeout(600);
+      await page.mouse.up({button});
+      await page.waitForFunction(()=>window.__rockdevPanProbe.settled(),{},{timeout:15000});
       console.log(JSON.stringify({gesture,round:round+1,realPointerInput:true}));
     }
   }finally{
     await page.mouse.up({button:gesture==='rotation'?'middle':'left'}).catch(()=>{});
     result=await page.evaluate(()=>{const result=window.__rockdevPanProbe.finish();delete window.__rockdevPanProbe;return result;});
+    console.log(JSON.stringify({navigationProbe:result}));
   }
-  result.gesture=gesture;console.log(JSON.stringify({navigationMetrics:result}));
+  result.gesture=gesture;result.dispatchLatenessMaxMs=Math.max(...dispatchLateMs);console.log(JSON.stringify({navigationMetrics:result}));
   assert.equal(result.downCount,3,JSON.stringify(result));assert(result.moves>=130,'Real pointer moves must reach canvas: '+JSON.stringify(result));
   assert(result.frames>=10,'Camera must render throughout sustained navigation');
+  assert(result.inputSamples>=10,'Input must reach an actual camera-changing frame');
+  assert.equal(result.restoredResolutionScale,1,'Full quality must return after navigation');
   assert(result.cameraMovedMetres>1,'Navigation must actually move the camera');
   if(gesture==='rotation'){
     assert(result.headingChangedRadians>.01,'Rotation must actually change camera heading');

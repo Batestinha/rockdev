@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {cesiumAcceptanceCases,summarizeCesiumMatrix} from '../tests/cesium-acceptance-matrix.mjs';
+const commit='a'.repeat(40);
+function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>{
+  const names=['fresh-machine-login','public-progress-and-role-boundary','fresh-startup-deadline',
+    'native-photorealistic-oblique-textures-and-readable-logos','compact-credits-clear-of-expanded-controls',
+    'cesium-3d-and-return','2d-raster-preferences-restored','offline-and-network-recovery',
+    'live-draft-context-keyboard-and-drag','live-dgt-raster-render','raster-credits-clear-of-expanded-controls',
+    'native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation'];
+  for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++)names.push(`navigation-${pitch}-${gesture}-${repeat}`);
+  const checks=names.map(name=>({name,passed:true,detail:{medianFrameMs:16,p95FrameMs:32,longestFrameMs:100,p95InputToFrameMs:40,
+    restoredResolutionScale:1,dragPickCalls:0}}));
+  return [item.id,{...item,camera:item.camera.split(',').map(Number),sourceCommit:commit,accepted:true,failed:false,diagnosticOnly:false,
+    renderingProfile:{requested:'hardware',headed:true,compositor:'hardware',webgl:'hardware'},authenticated:true,fixtureResponses:false,fieldWrites:0,
+    errors:[],blockedWrites:[],mapRuntimeRequests:[{path:'/api/v1/rockdev/maps/cesium-3d/starts'}],tileResults:{'tile:200':1},checks}];
+}));}
+test('requires all 24 cases, five independent desktop starts per browser/location and native hardware',()=>{
+  const cases=cesiumAcceptanceCases();assert.equal(cases.length,24);
+  for(const browser of ['chromium','firefox'])for(const location of ['lisbon','sesimbra'])
+    assert.equal(cases.filter(c=>c.browser===browser&&c.location===location&&!c.mobile).length,5);
+  assert(summarizeCesiumMatrix(complete(),commit).accepted);
+  for(const mutate of [r=>delete r[Object.keys(r)[0]],r=>{r[Object.keys(r)[0]].renderingProfile.compositor='software';},
+    r=>{r[Object.keys(r)[0]].sourceCommit='b'.repeat(40);},r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='live-dgt-raster-render');},
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95FrameMs=67;}]){
+    const reports=complete();mutate(reports);assert.equal(summarizeCesiumMatrix(reports,commit).accepted,false);
+  }
+});

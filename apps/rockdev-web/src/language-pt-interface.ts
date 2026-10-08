@@ -1,5 +1,7 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "History ({count})": "Histórico ({count})",
+  "No active selections.": "Sem seleções ativas.",
   "Cesium 3D locations map": "Mapa Cesium 3D de locais",
   "Enable Cesium 3D view": "Ativar vista Cesium 3D",
   "Loading Cesium 3D…": "A carregar Cesium 3D…",

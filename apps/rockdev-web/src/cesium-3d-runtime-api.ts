@@ -17,9 +17,9 @@ export function cesium3DUnavailableReason(configuration:Cesium3DConfiguration|un
   if(!configuration.available)return 'No Cesium ion account is enabled. Configure one in Administration → Provider accounts.';
   return hasAdmittedMap?undefined:cesium3DLimitMessage(configuration.allowance);
 }
-async function unsafeRequest(path:string,body?:unknown){
+async function unsafeRequest(path:string,body?:unknown,signal?:AbortSignal){
   const response=await apiRequest('/v1/rockdev/maps/cesium-3d/'+path,{
-    method:body===undefined?'GET':'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000),
+    method:body===undefined?'GET':'POST',cache:'no-store',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000),
     headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),
   });
   const reader=response.body?.getReader();let size=0,text='';const decoder=new TextDecoder();
@@ -48,7 +48,7 @@ async function safe<T>(work:()=>Promise<T>):Promise<T>{
   try{return await work();}catch(error){throw error instanceof Cesium3DRequestError?error:new Cesium3DRequestError(unavailable);}
 }
 export const loadCesium3DConfiguration=()=>safe(async()=>Cesium3DConfigurationSchema.parse(await unsafeRequest('configuration')));
-export const startCesium3D=(input:Cesium3DStartRequest)=>safe(async()=>Cesium3DAttemptSchema.parse(await unsafeRequest('starts',input)));
+export const startCesium3D=(input:Cesium3DStartRequest,signal?:AbortSignal)=>safe(async()=>Cesium3DAttemptSchema.parse(await unsafeRequest('starts',input,signal)));
 export const testCesium3D=(input:Cesium3DTestRequest)=>safe(async()=>Cesium3DAttemptSchema.parse(await unsafeRequest('tests',input)));
 export const observeCesium3D=(input:Cesium3DObservation)=>safe(async()=>{await unsafeRequest('observations',input);});
 

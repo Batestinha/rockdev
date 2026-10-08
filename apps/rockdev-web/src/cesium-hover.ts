@@ -1,4 +1,5 @@
 import {Cartesian2,type Viewer} from 'cesium';
+import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 
 /** Picking is a synchronous offscreen GPU render. Never put it in the camera
  * drag path; resolve the cursor only after the pointer and camera settle. */
@@ -25,9 +26,9 @@ export function attachCesiumHover(viewer:Viewer,enabled:()=>boolean,toolCursor:(
   canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerdown',down);
   canvas.addEventListener('pointerleave',leave);canvas.addEventListener('wheel',leave,{passive:true});
   window.addEventListener('pointerup',up);window.addEventListener('pointercancel',blur);window.addEventListener('blur',blur);
-  const start=viewer.camera.moveStart.addEventListener(()=>{moving=true;cancel();canvas.style.cursor=toolCursor()||(pressed?'grabbing':'');});
-  const end=viewer.camera.moveEnd.addEventListener(()=>{moving=false;schedule();});
-  return()=>{cancel();start();end();canvas.style.cursor='';
+  const removeMotion=observeCesiumCameraMotion(viewer,value=>{moving=value;
+    if(moving){cancel();canvas.style.cursor=toolCursor()||(pressed?'grabbing':'');}else schedule();});
+  return()=>{cancel();removeMotion();canvas.style.cursor='';
     canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerdown',down);
     canvas.removeEventListener('pointerleave',leave);canvas.removeEventListener('wheel',leave);
     window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',blur);window.removeEventListener('blur',blur);

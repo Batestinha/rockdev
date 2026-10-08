@@ -10,6 +10,12 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('carries the actual DGT source revision into the raster cache boundary',()=>{
+    const source={sourceId:'ortofotos',sourceVersion:'2026-10-review-2',kind:'RASTER_PMTILES',title:'DGT',
+      minimumZoom:0,maximumZoom:19,tileSize:256,archiveUrl:'https://example.test/dgt.pmtiles',
+      attribution:{text:'DGT',url:'https://example.test'}};
+    expect(workspaceRasterLayers([],{sources:[source]} as never)[0]?.revision).toBe(source.sourceVersion);
+  });
   it('does not drape top-down imagery or thematic rasters over the native 3D textures by default',()=>{
     for(const item of [layer('ortofotos','IMAGERY'),layer('discovery-imagery','IMAGERY'),layer('lneg-rock-types','GEOLOGY')]){
       expect(defaultRasterState(item,true).visible).toBe(false);

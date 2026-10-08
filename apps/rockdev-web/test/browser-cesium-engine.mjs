@@ -1,10 +1,20 @@
 // Test-only wrapper: the production renderer still uses the real pinned engine.
 export * from 'cesium-test-engine';
-import {Viewer as RealViewer,Cesium3DTileset as RealTileset,Cartesian2,Cartesian3,SceneTransforms,Cartographic,Math as CMath,Matrix4,CustomDataSource,HeightReference} from 'cesium-test-engine';
+import {Viewer as RealViewer,Cesium3DTileset as RealTileset,Cartesian2,Cartesian3,SceneTransforms,Cartographic,Math as CMath,Matrix4,CustomDataSource,HeightReference,HeadingPitchRange} from 'cesium-test-engine';
 export class Cesium3DTileset extends RealTileset {
   static async fromUrl(...args){
     try{
       const result=await RealTileset.fromUrl(...args);
+      const nativeHeight=result.getHeight;
+      window.cesiumFixture.compareCollisionHeights=()=>{
+        const v=window.cesiumFixture.viewers[0];let compared=0,hits=0,maxError=0;
+        for(let i=0;i<40;i++){
+          const p=Cartographic.fromDegrees(-9.154+(i%8)*.001,38.747+Math.floor(i/8)*.001);
+          const native=nativeHeight.call(result,p,v.scene),accelerated=result.getHeight(p,v.scene);
+          if((native===undefined)!==(accelerated===undefined))return {exact:false,compared,hits,maxError};
+          if(native!==undefined){hits++;maxError=Math.max(maxError,Math.abs(native-accelerated));}compared++;
+        }return {exact:maxError===0,compared,hits,maxError};
+      };
       // Model a continuously refining live stream: startup must use a rendered
       // surface, not wait for the all-detail initialTilesLoaded notification.
       result.initialTilesLoaded.raiseEvent=()=>{window.cesiumFixture.suppressedRefinementReady=true;};
@@ -49,6 +59,13 @@ export class Cesium3DTileset extends RealTileset {
 export class Viewer extends RealViewer {
   destroy(...args){window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(new Error('Fixture viewer destroyed').stack);return super.destroy(...args);}
   constructor(...args){super(...args);window.cesiumFixture.viewers.push(this);
+    window.cesiumFixture.setPitch=degrees=>{
+      const target=this.scene.pickPosition(new Cartesian2(this.canvas.clientWidth/2,this.canvas.clientHeight/2));
+      if(!target)throw Error('Fixture pitch requires a real surface');
+      const range=Cartesian3.distance(this.camera.positionWC,target);
+      this.camera.lookAt(target,new HeadingPitchRange(this.camera.heading,-CMath.toRadians(degrees),range));
+      this.camera.lookAtTransform(Matrix4.IDENTITY);this.scene.requestRender();
+    };
     this.scene.renderError.addEventListener((_scene,error)=>{
       window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(String(error?.stack??error));
     });
