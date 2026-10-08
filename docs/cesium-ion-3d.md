@@ -104,6 +104,21 @@ Diagnostic `--performance profile*` runs are explicitly not acceptance results.
 The historical `map-views-browser.mjs` targets the retired Google UI;
 `test:google-map-regressions` now tests retained compatibility helpers only.
 
+The live runner records performance and raster failures without skipping the
+independent checks that follow, and still exits nonzero. Baseline/software-only
+runs cannot report `accepted: true`. Draft tests open the actual tool foldout,
+keep the pointer target clear of the legend, and assert changed coordinates.
+
+**Live acceptance is not green (2026-10-08).** The 438 web unit tests and both
+native-engine fixture browsers pass, but live Firefox still exceeds pan/rotation
+budgets (latest medians 62.9 / 72.02 ms; p95 198.42 / 240.46 ms). Explicit DGT
+overlays report a raster error in live Chromium and Firefox. One fresh Chromium
+session also timed out loading 3D. These failures are retained, not waived.
+Native Google facade textures, compact desktop/mobile credits, editing, 2D
+preference restoration and offline recovery have separate checks; passing them
+does not imply performance or provider acceptance. A Sesimbra sample near the
+user's screenshot was inspected, but its exact saved viewpoint was not supplied.
+
 1. Apply Platform migration `079_rockdev_cesium_ion.sql`, then RockDev migration
    `272_cesium_3d_runtime_accounts.sql`. Neither resets usage or existing accounts.
 2. Deploy matching Platform provider routes, integration catalogue and gateway
