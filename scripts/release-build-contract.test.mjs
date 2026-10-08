@@ -24,7 +24,8 @@ const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES
 const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
   'const google3d="/v1/rockdev/maps/google-3d/";fetch(google3d+"configuration?version=2");'+
   'addEventListener("rockdev-google-3d-allowance-denied",blockNewStarts);'+
-  'render("rocktypes://", "rock-type-layer-status", "/v2/rockdev/access", "Draw approach");';
+  'render("rocktypes://", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
+  'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
 test('production rejects the retired approach editor in build inputs and image metadata',()=>{
   requireProductionSharedApproaches('true');validateSharedApproachesImageLabels({[SHARED_APPROACHES_IMAGE_LABEL]:'true'});
@@ -71,6 +72,14 @@ test("compiled web releases reject development mode and missing offline shell re
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).drawpileModal, true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).google3D, 'runtime');
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).sharedApproaches,true);
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).accessContractVersion,3);
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).manualSelections,true);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('/v3/rockdev/access','/v2/rockdev/access'));
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/entry-free v3 Sector approach editor/u);
+    for(const marker of ['/v2/rockdev/scanning/selections','/v2/rockdev/scanning/sources']){
+      await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
+      await assert.rejects(verifyWebRelease(directory,modalEnvironment),/persistent manual selections and modular source packages/u);
+    }
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('configuration?version=2','configuration'));
     await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Google 3D configuration/u);
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript);

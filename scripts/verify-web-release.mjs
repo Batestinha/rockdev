@@ -39,8 +39,11 @@ export async function verifyWebRelease(directory,environment=process.env){
     'Web release must not embed a Google API key');
   assert.ok(javascript.includes('rocktypes://')&&javascript.includes('rock-type-layer-status'),
     'Web release must retain the rock-type raster renderer and its layer control');
-  assert.ok(javascript.includes('/v2/rockdev/access')&&javascript.includes('Draw approach'),
-    'Web release must retain the active shared Sector approach editor');
+  assert.ok(javascript.includes('/v3/rockdev/access')&&javascript.includes('Draw approach'),
+    'Web release must retain the entry-free v3 Sector approach editor');
+  assert.ok(javascript.includes('/v2/rockdev/scanning/selections')&&
+    javascript.includes('/v2/rockdev/scanning/sources')&&javascript.includes('Manual scanning selections'),
+    'Web release must retain persistent manual selections and modular source packages');
   const drawpileHandoff={};
   for(const name of ['index.html','handoff.js','style.css']){
     const bytes=await boundedText(resolve(root,'drawpile-auth',name),262144).catch(()=>{throw Error(`Web release is missing Drawpile login handoff asset: ${name}`);});
@@ -49,7 +52,8 @@ export async function verifyWebRelease(directory,environment=process.env){
     drawpileHandoff[name]=createHash('sha256').update(bytes).digest('hex');
   }
   assert.doesNotMatch(worker,/url:["']drawpile-auth\//u,'Drawpile login handoff must never be precached');
-  return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,google3D:'runtime',rockTypeRaster:true};
+  return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
+    accessContractVersion:3,manualSelections:true,google3D:'runtime',rockTypeRaster:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   assert.equal(process.argv.length,3,'Pass the compiled web directory');
