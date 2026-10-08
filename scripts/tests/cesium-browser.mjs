@@ -103,6 +103,10 @@ try{
   assert(heightWork.collision,'Height-query sharing must preserve native collision detection');
   assert(heightWork.maxMeshScansPerFrame<=12,'Clamped label glyphs must share surface queries: '+JSON.stringify(heightWork));
   console.log(JSON.stringify({nativeFacade,heightWork}));
+  const collisionReads=await evaluate('cesiumFixture.probeCollisionBufferReads()');
+  assert(collisionReads.exact&&collisionReads.queries===135,'Every distinct collision query must retain the exact mesh height');
+  assert(collisionReads.reads<=4,'Camera navigation must not read mesh buffers back from the GPU per step: '+JSON.stringify(collisionReads));
+  console.log(JSON.stringify({collisionReads}));
   await until('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   const position=await evaluate('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   assert.ok(Math.abs(position[0]+9.15)<.002&&Math.abs(position[1]-38.75)<.002&&Math.abs(position[2]-100)<3,'Depth picking must hit the synthetic surface');
@@ -247,7 +251,7 @@ try{
   assert.deepEqual(failures,[]);
   assert.equal(observations.filter(o=>o.result==='VALID').length,1);
   console.log(JSON.stringify({passed:true,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:[
-    'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','attribution','depth-backed picking','place selection','marker drafting',
+    'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','bounded exact collision GPU readbacks','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',
     'OSM trails, labels, categories and attribution','scan rectangle + modifiers','hidden suspension','camera/draft handoff',

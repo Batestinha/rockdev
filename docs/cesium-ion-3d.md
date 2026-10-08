@@ -70,6 +70,14 @@ movement; tile refinement and move-end refresh positions. Camera collision
 protection remains enabled. Repeated exact height queries share only in-memory,
 frame-phase results and are invalidated around traversal/rendering; these values
 are never saved as terrain or evidence data.
+Static tile collision queries also share a bounded CPU-side decoding of their
+existing vertex/index buffers (64 MiB desktop / 32 MiB mobile), avoiding a GPU
+readback on every camera step. The original exact triangle query still runs;
+camera heights are not approximated or reused across positions. This
+Cesium-1.146-specific reader adapter is scoped to synchronous queries of the
+static photogrammetry tileset, cleared on tile unload/teardown and covered by
+real WebGL readback-count tests. Single-sample rendering with FXAA avoids the
+cost of four-sample MSAA while retaining full-resolution textures.
 
 ## Tests and deployment
 

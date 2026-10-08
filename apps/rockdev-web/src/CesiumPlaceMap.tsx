@@ -19,6 +19,7 @@ import {sampleCameraHeight} from './cesium-camera-height.js';
 import {attachCesiumHover} from './cesium-hover.js';
 import {mapCreditHtml,cesiumCreditHtml} from './map-credit.js';
 import {shareCesiumFrameHeights} from './cesium-frame-heights.js';
+import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -82,9 +83,11 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         v=new Viewer(host.current!,{baseLayer:false,globe:false,geocoder:false,baseLayerPicker:false,creditContainer:props.creditContainer??credits.current!,
           animation:false,timeline:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,
           fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false,
+          msaaSamples:1,
           requestRenderMode:true,maximumRenderTimeChange:Infinity,showRenderLoopErrors:false,
           contextOptions:{webgl:{alpha:false,antialias:!window.matchMedia('(max-width: 800px)').matches}}});
         viewer.current=v;
+        v.scene.postProcessStages.fxaa.enabled=true;
         v.scene.screenSpaceCameraController.enableInputs=false;
         if(!v.scene.pickPositionSupported){fail('BROWSER_UNSUPPORTED');return;}
         v.canvas.setAttribute('aria-label','Cesium 3D map canvas');v.canvas.tabIndex=0;
@@ -146,7 +149,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           {showCreditsOnScreen:true,enableCollision:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed){tileset.destroy();return;}
-        disposeListeners.push(shareCesiumFrameHeights(tileset,v.scene));
+        const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
+        const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
+        disposeListeners.push(()=>{releaseFrameHeights();releaseCollisionReads();});
         tiles.current=tileset;v.scene.primitives.add(tileset);
         disposeListeners.push(tileset.allTilesLoaded.addEventListener(()=>overlays.current?.refineHeights()));
         let failures=0;

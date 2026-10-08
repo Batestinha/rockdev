@@ -18,6 +18,14 @@ export class Cesium3DTileset extends RealTileset {
           resolve([...pixel]);
         });v.scene.requestRender();
       });
+      window.cesiumFixture.probeCollisionBufferReads=()=>{
+        const v=window.cesiumFixture.viewers[0],gl=v.canvas.getContext('webgl2'),original=gl.getBufferSubData;
+        let reads=0;const heights=[];
+        gl.getBufferSubData=function(...args){reads++;return original.apply(this,args);};
+        try{for(let i=0;i<135;i++)heights.push(result.getHeight(Cartographic.fromDegrees(-9.15+i*1e-7,38.75),v.scene));}
+        finally{gl.getBufferSubData=original;}
+        return {reads,queries:heights.length,exact:heights.every(height=>height!==undefined&&Math.abs(height-100)<3)};
+      };
       window.cesiumFixture.probeLabelHeightWork=async()=>{
         const v=window.cesiumFixture.viewers[0],source=new CustomDataSource('Owned label-height regression'),original=result.pick;
         let calls=0,maxCalls=0,frames=0;

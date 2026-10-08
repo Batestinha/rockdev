@@ -12,14 +12,17 @@ const args={};
 assert.equal((process.argv.length-2)%2,0);
 for(let i=2;i<process.argv.length;i+=2){
   const key=process.argv[i].replace(/^--/u,'');
-  assert(['credentials','output','browser','role','mobile','performance'].includes(key)&&!args[key]);args[key]=process.argv[i+1];
+  assert(['credentials','output','browser','role','mobile','performance','camera'].includes(key)&&!args[key]);args[key]=process.argv[i+1];
 }
 assert(['chromium','firefox'].includes(args.browser));
 assert(['viewer','contributor_a','contributor_b','admin'].includes(args.role));
 assert(args.mobile===undefined||['true','false'].includes(args.mobile));
-assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height'].includes(args.performance));
+assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height','profile-render'].includes(args.performance));
 for(const key of ['credentials','output'])assert(args[key]&&args[key]===resolve(args[key]));
 const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
+const requestedCamera=(args.camera??'-9.1427,38.7369,17,0').split(',').map(Number);
+assert(requestedCamera.length===4&&requestedCamera.every(Number.isFinite)&&Math.abs(requestedCamera[0])<=180&&Math.abs(requestedCamera[1])<=85&&
+  requestedCamera[2]>=12&&requestedCamera[2]<=21&&Math.abs(requestedCamera[3])<=360,'Expected longitude,latitude,zoom,bearing');
 const file=await open(join(args.credentials,`${args.role}.json`),constants.O_RDONLY|constants.O_NOFOLLOW);
 let credential;
 try{
@@ -93,12 +96,12 @@ try{
     }
     return route.continue();
   });
-  stage='saved-map-camera';await page.goto(origin+'/?view=map&map=-9.1427,38.7369,17,0',{waitUntil:'domcontentloaded'});
+  stage='saved-map-camera';await page.goto(origin+'/?view=map&map='+requestedCamera.join(','),{waitUntil:'domcontentloaded'});
   await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   await page.locator('.rockdev-map-legend > summary').waitFor({state:'visible',timeout:45000});
   await page.waitForTimeout(1800);
   const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
-  const before=camera();assert(before&&Math.abs(before[2]-17)<0.02);record('saved-map-camera',{zoom:before[2]});
+  const before=camera();assert(before&&Math.abs(before[2]-requestedCamera[2])<0.02);record('saved-map-camera',{camera:before});
   const twoDPreferences=await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-map-layers-v2')));
   stage='public-progress-and-role-boundary';
   const status=await page.evaluate(async()=>{
@@ -155,6 +158,26 @@ try{
   await page.screenshot({path:join(args.output,'map-3d.png'),timeout:20000});
   stage='sustained-real-pointer-panning';
   if(args.performance?.startsWith('profile')){
+    if(args.performance==='profile-render'){
+      const settings=await page.evaluate(()=>{
+        const host=document.querySelector('.cesium-map-host'),canvas=host.querySelector('canvas');
+        let fiber=host[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+        for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+          const v=h.memoizedState?.current;if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function'){
+            const before={msaa:v.scene.msaaSamples,scale:v.resolutionScale,fxaa:v.scene.postProcessStages.fxaa.enabled};
+            v.scene.msaaSamples=1;v.scene.postProcessStages.fxaa.enabled=true;v.scene.requestRender();
+            window.__renderProfileViewer=v;
+            return before;
+          }
+        }throw Error('Viewer unavailable');
+      });
+      await page.waitForTimeout(1500);await summary.click();
+      record('profile-single-sample-with-fxaa',{settings,pan:await measureMapPan(page),rotation:await measureMapRotation(page)});
+      await page.evaluate(()=>{window.__renderProfileViewer.resolutionScale=.75;window.__renderProfileViewer.scene.requestRender();});
+      await page.waitForTimeout(500);
+      record('profile-three-quarter-resolution',{pan:await measureMapPan(page),rotation:await measureMapRotation(page)});
+      throw new Error('Diagnostic rendering profile complete; not an acceptance run');
+    }
     if(args.performance==='profile-height'){
       const {transform}=await import('esbuild');
       const code=await transform(await readFile(new URL('../apps/rockdev-web/src/cesium-frame-heights.ts',import.meta.url),'utf8'),
@@ -219,15 +242,29 @@ try{
       for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
         const v=h.memoizedState?.current;
         if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function'){
-          const before=v.scene.screenSpaceCameraController.enableCollisionDetection;
-          v.scene.screenSpaceCameraController.enableCollisionDetection=false;
-          window.__restoreCollision=()=>{v.scene.screenSpaceCameraController.enableCollisionDetection=before;delete window.__restoreCollision;};
-          return {before,sources:Array.from({length:v.dataSources.length},(_,i)=>{const s=v.dataSources.get(i);return {name:s.name,entities:s.entities.values.length};})};
+          const restore=[];for(let i=0;i<v.scene.primitives.length;i++){const p=v.scene.primitives.get(i);if(p.statistics){
+            const before=p.enableCollision;p.enableCollision=false;restore.push(()=>{p.enableCollision=before;});
+          }}
+          window.__restoreCollision=()=>{restore.forEach(r=>r());delete window.__restoreCollision;};
+          return {diagnosticTileCollisionDisabled:true,sources:Array.from({length:v.dataSources.length},(_,i)=>{const s=v.dataSources.get(i);return {name:s.name,entities:s.entities.values.length};})};
         }
       }throw new Error('Viewer not found');
     });
-    try{record('profile-camera-collision-disabled',{...collisionProfile,pan:await measureMapPan(page),timings:await page.evaluate(()=>window.__coreProfile.stats)});}
+    try{record('profile-tile-collision-disabled',{...collisionProfile,pan:await measureMapPan(page),timings:await page.evaluate(()=>window.__coreProfile.stats)});}
     finally{await page.evaluate(()=>window.__restoreCollision?.());}
+    await page.evaluate(()=>{
+      window.__coreProfile.reset();
+      const host=document.querySelector('.cesium-map-host'),canvas=host.querySelector('canvas');
+      let fiber=host[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];
+      for(;fiber;fiber=fiber.return)for(let h=fiber.memoizedState;h&&typeof h==='object';h=h.next){
+        const v=h.memoizedState?.current;if(v?.scene?.canvas===canvas&&typeof v.isDestroyed==='function'){
+          const samples=v.scene.msaaSamples;v.scene.msaaSamples=1;
+          window.__restoreMsaa=()=>{v.scene.msaaSamples=samples;delete window.__restoreMsaa;};return;
+        }
+      }
+    });
+    try{record('profile-msaa-disabled-collision-retained',{pan:await measureMapPan(page),timings:await page.evaluate(()=>window.__coreProfile.stats)});}
+    finally{await page.evaluate(()=>window.__restoreMsaa?.());}
     await page.evaluate(()=>window.__coreProfile.finish());
     await page.screenshot({path:join(args.output,'profile-bare-3d.png')});
     throw new Error('Diagnostic profile complete; not an acceptance run');
@@ -255,7 +292,9 @@ try{
     await page.mouse.click(box.x+box.width*.45,box.y+box.height*.53,{button:'right'});
     const menu=page.getByRole('menu',{name:'Actions at map coordinates',exact:true});await menu.waitFor();
     const coordinateText=await menu.locator('.map-context-coordinate').innerText();
-    assert.match(coordinateText,/^38\.\d+, -9\.\d+$/u,'Context coordinates must hit the live Lisbon mesh');
+    const picked=coordinateText.split(',').map(Number);
+    assert(picked.length===2&&picked.every(Number.isFinite)&&Math.abs(picked[1]-requestedCamera[0])<.2&&Math.abs(picked[0]-requestedCamera[1])<.2,
+      'Context coordinates must hit the requested live map area');
     await menu.getByRole('menuitem',{name:'Place a marker here',exact:true}).click();
     const handle=page.getByRole('button',{name:'Draft position: drag or use arrow keys',exact:true});await handle.waitFor();
     await handle.focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
