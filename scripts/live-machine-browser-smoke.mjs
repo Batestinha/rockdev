@@ -45,6 +45,17 @@ let browser,context,page,stage='launch',authenticated=false,failed=false;
 process.once('SIGTERM',()=>{stage+='-timeout';void browser?.close();});
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
 const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true,role:args.role}));};
+const recordNavigation=(name,metrics)=>{
+  try{
+    if(args.performance!=='baseline'&&process.env.ROCKDEV_TEST_GPU!=='software')assertNavigationBudget(metrics);
+    record(name,metrics);
+  }catch(error){
+    // Keep the failed gate and a failing exit status, while still testing the
+    // independent edit/layout/raster regressions in this admitted live session.
+    failed=true;checks.push({name,passed:false,error:error.name,detail:metrics});
+    console.log(JSON.stringify({check:name,passed:false,detail:metrics}));
+  }
+};
 const checkCredits=async()=>{
   const layout=await page.evaluate(()=>{
     const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
@@ -278,16 +289,12 @@ try{
   }
   if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
   const pan=await measureMapPan(page,{regression:args.performance!=='baseline'});
-  if(args.performance!=='baseline'&&process.env.ROCKDEV_TEST_GPU!=='software'){
-    assertNavigationBudget(pan);
-  }
-  record(stage,pan);
+  recordNavigation(stage,pan);
   if(args.performance!=='baseline'){
     stage='sustained-real-pointer-rotation';
     const rotation=await measureMapRotation(page);
-    if(process.env.ROCKDEV_TEST_GPU!=='software')assertNavigationBudget(rotation);
     assert.equal(await toggle.getAttribute('aria-checked'),'true','Navigation must stay in 3D');
-    record(stage,rotation);
+    recordNavigation(stage,rotation);
     const scene=await inspectMapScene(page);
     assert(scene.collision&&scene.active,'Navigation must retain collision protection and an active 3D map');
     assert(scene.heightCallbacks<=2,'Labels must not register per-glyph terrain callbacks: '+JSON.stringify(scene));
