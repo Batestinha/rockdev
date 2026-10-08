@@ -310,16 +310,35 @@ try{
     assert(picked.length===2&&picked.every(Number.isFinite)&&Math.abs(picked[1]-requestedCamera[0])<.2&&Math.abs(picked[0]-requestedCamera[1])<.2,
       'Context coordinates must hit the requested live map area');
     await menu.getByRole('menuitem',{name:'Place a marker here',exact:true}).click();
+    const draft=page.locator('.draft-marker-sheet');
+    const draftCoordinate=()=>draft.locator('.ant-typography-secondary').first().textContent();
+    const waitForDraftMove=previous=>page.waitForFunction(value=>{
+      const current=document.querySelector('.draft-marker-sheet .ant-typography-secondary')?.textContent;
+      return current&&current!==value;
+    },previous);
+    stage='live-draft-repeated-keyboard-edits';
     const handle=page.getByRole('button',{name:'Draft position: drag or use arrow keys',exact:true});await handle.waitFor();
+    const beforeKeyboard=await draftCoordinate();
+    if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
     await handle.focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
+    await waitForDraftMove(beforeKeyboard);
     assert(await handle.evaluate(el=>el===document.activeElement),'Repeated edits must retain keyboard focus');
+    stage='live-draft-pointer-drag';
+    const beforeDrag=await draftCoordinate();
+    if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
+    assert(await handle.evaluate(el=>{const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el;}),
+      'The drag must target the visible handle, not the expanded layer legend');
     const position=await handle.boundingBox();await page.mouse.move(position.x+position.width/2,position.y+position.height/2);
     await page.mouse.down();await page.mouse.move(position.x+position.width/2+20,position.y+position.height/2+10,{steps:8});await page.mouse.up();
+    await waitForDraftMove(beforeDrag);
     assert(await handle.isVisible());assert.equal(await toggle.getAttribute('aria-checked'),'true');
+    stage='live-draft-removal';
     if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-    const draft=page.locator('.draft-marker-sheet');await draft.waitFor();
+    const toolsGroup=page.locator('.rockdev-map-legend .legend-control-group').filter({has:page.locator('.draft-marker-sheet')});
+    if(!await toolsGroup.evaluate(el=>el.open))await toolsGroup.locator(':scope > summary').click();
+    await draft.waitFor();
     await draft.getByRole('button',{name:'Remove',exact:true}).click();await handle.waitFor({state:'hidden'});
-    record(stage,{nativeMeshContext:true,repeatedKeyboardEdit:true,drag:true,draftRemoved:true,persistedWrites:0});
+    record('live-draft-context-keyboard-and-drag',{nativeMeshContext:true,repeatedKeyboardEdit:true,drag:true,draftRemoved:true,persistedWrites:0});
     stage='live-label-and-raster-controls';
     const labels=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show OSM labels"]');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'false');
