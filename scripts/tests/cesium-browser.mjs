@@ -115,6 +115,10 @@ try{
     if(process.env.CESIUM_BROWSER_DEBUG==='1')console.log('click before',button,point,await evaluate(`(()=>{const v=cesiumFixture.viewers[0],r=v.canvas.getBoundingClientRect();return {rect:[r.left,r.top],pick:cesiumFixture.pick(${point.x}-r.left,${point.y}-r.top),camera:v.camera.positionCartographic}})()`));
     await page.mouse.click(point.x,point.y,{button});return point;
   };
+  // Surface anchors and the billboard atlas finish after mesh readiness. Wait
+  // for the actual native pick target, not an arbitrary startup sleep; a missing
+  // marker still fails this check before exercising the real pointer click.
+  await until("cesiumFixture.drill(-9.151,38.751).includes('place:'+cesiumFixture.place.placeId)");
   await click(-9.151,38.751);await until("cesiumFixture.events.some(e=>e.kind==='node')");
   await evaluate('cesiumFixture.change({markerPlacementEnabled:true});cesiumFixture.resetEvents()');
   await click(-9.15,38.75);await until("cesiumFixture.events.some(e=>e.kind==='draft')");
