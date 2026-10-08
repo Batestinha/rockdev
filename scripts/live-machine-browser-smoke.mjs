@@ -45,6 +45,21 @@ let browser,context,page,stage='launch',authenticated=false,failed=false;
 process.once('SIGTERM',()=>{stage+='-timeout';void browser?.close();});
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
 const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true,role:args.role}));};
+const checkCredits=async()=>{
+  const layout=await page.evaluate(()=>{
+    const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
+    const footer=document.querySelector('.map-unified-attribution').getBoundingClientRect();
+    const legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
+    return {visible:credits.width>0&&credits.height>0,oneFooter:document.querySelectorAll('.cesium-widget-credits').length===1,
+      clear:legend.bottom+4<=footer.top,withinViewport:footer.bottom<=innerHeight+1&&footer.top>=0,
+      height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
+  });
+  assert(layout.visible&&layout.oneFooter&&layout.clear&&layout.withinViewport,JSON.stringify(layout));
+  assert(Number.parseFloat(layout.fontSize)>=9&&Number.parseFloat(layout.fontSize)<=11,
+    'Required credits must remain readable and compact: '+JSON.stringify(layout));
+  assert(layout.height<=(mobile?96:48),'Credit footer must not take over the map: '+JSON.stringify(layout));
+  return layout;
+};
 try{
   browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
     ...(args.browser==='chromium'?{...(process.env.ROCKDEV_TEST_CHROMIUM?{executablePath:process.env.ROCKDEV_TEST_CHROMIUM}:{}),
@@ -134,18 +149,7 @@ try{
   assert.equal(await page.getByLabel('Cesium 3D map canvas',{exact:true}).isVisible(),true);
   assert.equal(await page.locator('.cesium-widget-credits').isVisible(),true);
   if(args.performance!=='baseline'){
-    const creditsClear=await page.evaluate(()=>{
-      const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
-      const footer=document.querySelector('.map-unified-attribution').getBoundingClientRect();
-      const legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
-      return {visible:credits.width>0&&credits.height>0,oneFooter:document.querySelectorAll('.cesium-widget-credits').length===1,
-        clear:legend.bottom+4<=footer.top,withinViewport:footer.bottom<=innerHeight+1&&footer.top>=0,
-        height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
-    });assert(creditsClear.visible&&creditsClear.oneFooter&&creditsClear.clear&&creditsClear.withinViewport,JSON.stringify(creditsClear));
-    assert(Number.parseFloat(creditsClear.fontSize)>=9&&Number.parseFloat(creditsClear.fontSize)<=11,
-      'Required credits must remain readable and compact: '+JSON.stringify(creditsClear));
-    assert(creditsClear.height<=(mobile?96:48),'Credit footer must not take over the map: '+JSON.stringify(creditsClear));
-    record('compact-credits-clear-of-expanded-controls',creditsClear);
+    record('compact-credits-clear-of-expanded-controls',await checkCredits());
   }
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
   record('live-google-stream-ready');
@@ -305,7 +309,7 @@ try{
     const position=await handle.boundingBox();await page.mouse.move(position.x+position.width/2,position.y+position.height/2);
     await page.mouse.down();await page.mouse.move(position.x+position.width/2+20,position.y+position.height/2+10,{steps:8});await page.mouse.up();
     assert(await handle.isVisible());assert.equal(await toggle.getAttribute('aria-checked'),'true');
-    await summary.click();
+    if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
     const draft=page.locator('.draft-marker-sheet');await draft.waitFor();
     await draft.getByRole('button',{name:'Remove',exact:true}).click();await handle.waitFor({state:'hidden'});
     record(stage,{nativeMeshContext:true,repeatedKeyboardEdit:true,drag:true,draftRemoved:true,persistedWrites:0});
@@ -318,6 +322,7 @@ try{
     await page.waitForTimeout(3000);
     assert.equal((await inspectMapScene(page)).imageryLayers,1,'An explicit raster selection must actually attach imagery');
     assert.equal(await page.getByText('DGT orthophotos could not render. Toggle the layer to retry.',{exact:true}).isVisible(),false);
+    record('raster-credits-clear-of-expanded-controls',await checkCredits());
     await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'false');
     await page.waitForTimeout(500);assert.equal((await inspectMapScene(page)).imageryLayers,0,'Disabling overlays must restore native textures');
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-map-layers-v2'))),twoDPreferences,
