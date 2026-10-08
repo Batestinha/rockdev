@@ -11,14 +11,14 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
 
 FROM runtime AS operator
 COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/PlaceMap.tsx apps/rockdev-web/src/access-overlay-events.ts /src/apps/rockdev-web/src/
-COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts /src/apps/rockdev-web/test/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts apps/rockdev-web/test/promotion-api.test.ts /src/apps/rockdev-web/test/
 COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.access-overlay-repair /src/ops/images/
 
 FROM ${ROCKDEV_BUILD_IMAGE} AS build
 USER 0:0
 WORKDIR /src
 COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/PlaceMap.tsx apps/rockdev-web/src/access-overlay-events.ts /src/apps/rockdev-web/src/
-COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts /src/apps/rockdev-web/test/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/access-overlay-events.test.ts apps/rockdev-web/test/promotion-api.test.ts /src/apps/rockdev-web/test/
 ARG VITE_ROCKDEV_SHARED_APPROACHES_ENABLED
 ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
 ARG VITE_DRAWPILE_EXTAUTH_GROUP
