@@ -67,11 +67,12 @@ try{
   });
   const evaluate=expression=>page.evaluate(expression);
   const until=async(expression)=>{try{return await page.waitForFunction(expression,{},{timeout:60000});}
-    catch(error){await page.waitForTimeout(100);console.log('synthetic browser failure',expression,failures,await page.evaluate(()=>({failures:window.cesiumFixture?.failures,
+    catch(error){await page.waitForTimeout(100);console.log('synthetic browser failure',expression,failures,JSON.stringify(await page.evaluate(()=>({failures:window.cesiumFixture?.failures,
       diagnostics:window.cesiumFixture?.diagnostics,mode:window.cesiumFixture?.currentMode,
       events:window.cesiumFixture?.events,status:document.querySelector('.cesium-map-status')?.textContent,
-      scene:window.cesiumFixture?.viewers.map(v=>({camera:v.camera.positionCartographic,pitch:v.camera.pitch,loop:v.useDefaultRenderLoop})),
-      viewers:window.cesiumFixture?.viewers.map(v=>({destroyed:v.isDestroyed(),widget:!!v._cesiumWidget,keys:Object.keys(v).slice(0,12)}))})));throw error;}};
+      scene:window.cesiumFixture?.viewers.map(v=>({camera:v.camera.positionCartographic,pitch:v.camera.pitch,loop:v.useDefaultRenderLoop,
+        center:window.cesiumFixture?.pick(v.canvas.clientWidth/2,v.canvas.clientHeight/2),start:window.cesiumFixture?.project(-9.1505,38.7495)})),
+      viewers:window.cesiumFixture?.viewers.map(v=>({destroyed:v.isDestroyed(),widget:!!v._cesiumWidget,keys:Object.keys(v).slice(0,12)}))}))));throw error;}};
   await page.goto(base+'/test/browser-cesium.html?map=-9.15,38.75,16,0');
   await until('!!window.cesiumFixture?.change');
   assert.equal(await evaluate('cesiumFixture.viewers.length'),0,'2D must not initialize Cesium');
@@ -186,7 +187,9 @@ try{
   await evaluate('cesiumFixture.change({rasterStates:[],selectingScanCells:true});cesiumFixture.resetEvents()');
   await until('!cesiumFixture.viewers[0].scene.screenSpaceCameraController.enableInputs && Math.abs(cesiumFixture.viewers[0].camera.pitch+Math.PI/2)<.001');
   await evaluate(`new Promise(resolve=>{const v=cesiumFixture.viewers[0],remove=v.scene.postRender.addEventListener(()=>{remove();resolve();});v.scene.requestRender();})`);
+  await until('(()=>{const v=cesiumFixture.viewers[0],p=cesiumFixture.pick(v.canvas.clientWidth/2,v.canvas.clientHeight/2);return p&&Math.abs(p[0]+9.15)<.0001&&Math.abs(p[1]-38.75)<.0001;})()');
   const start=await evaluate('cesiumFixture.project(-9.1505,38.7495)'),end=await evaluate('cesiumFixture.project(-9.1495,38.7505)');
+  assert.equal(await page.evaluate(p=>document.elementFromPoint(p.x,p.y)?.tagName,start),'CANVAS','Selection start must be on the visible map');
   if(process.env.CESIUM_BROWSER_DEBUG==='1')console.log('selection points',start,end,await evaluate(`(()=>{const v=cesiumFixture.viewers[0];return {camera:v.camera.positionCartographic,pitch:v.camera.pitch,rect:v.canvas.getBoundingClientRect().toJSON(),startTarget:document.elementFromPoint(${start.x},${start.y})?.className,endTarget:document.elementFromPoint(${end.x},${end.y})?.className}})()`));
   await page.keyboard.down('Shift');await page.mouse.move(start.x,start.y);await page.mouse.down();
   await page.mouse.move(end.x,end.y,{steps:8});await page.mouse.up();await page.keyboard.up('Shift');

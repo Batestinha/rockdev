@@ -1,14 +1,15 @@
 import {Cartesian2,Cartesian3,type Viewer} from 'cesium';
 import {selectionOperation,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
-import {moveSceneCamera,pickSceneCoordinateAfterRender,viewCamera} from './cesium-map-camera.js';
+import {moveSceneCamera,pickSceneCoordinateAfterRender} from './cesium-map-camera.js';
+import type {MapCamera} from './map-view-policy.js';
 
 export function attachCesiumPrioritySelection(viewer:Viewer,mode:()=>SelectionOperation,
-  send:(gesture:SelectionGesture)=>void,unavailable:()=>void){
+  send:(gesture:SelectionGesture)=>void,unavailable:()=>void,camera:MapCamera){
   const canvas=viewer.canvas,controller=viewer.scene.screenSpaceCameraController,cursor=canvas.style.cursor;
   const original={destination:Cartesian3.clone(viewer.camera.positionWC),orientation:{
     direction:Cartesian3.clone(viewer.camera.directionWC),up:Cartesian3.clone(viewer.camera.upWC)}};
   const previous=controller.enableInputs;controller.enableInputs=false;
-  moveSceneCamera(viewer,{...viewCamera(viewer),bearing:0},-Math.PI/2);canvas.style.cursor='crosshair';
+  moveSceneCamera(viewer,{...camera,bearing:0},-Math.PI/2);canvas.style.cursor='crosshair';
   const rectangle=document.createElement('div');rectangle.className='priority-selection-rectangle';rectangle.hidden=true;canvas.parentElement!.append(rectangle);
   let start:{point:Cartesian2;pointerId:number;operation:SelectionOperation}|undefined,space=false,last=0,disposed=false;
   const point=(event:PointerEvent)=>{const rect=canvas.getBoundingClientRect();return new Cartesian2(event.clientX-rect.left,event.clientY-rect.top);};
