@@ -120,16 +120,25 @@ try{
   assert.equal(await toggle.isChecked(),true,'3D must not silently fall back');
   assert.equal(await page.getByLabel('Cesium 3D map canvas',{exact:true}).isVisible(),true);
   assert.equal(await page.locator('.cesium-widget-credits').isVisible(),true);
+  const creditsClear=await page.evaluate(()=>{
+    const credits=document.querySelector('.cesium-viewer-bottom').getBoundingClientRect();
+    const footer=document.querySelector('.map-edge-attribution')?.getBoundingClientRect();
+    return credits.width>0&&credits.height>0&&(!footer||credits.bottom<=footer.top);
+  });assert(creditsClear,'Provider credits must remain above the workspace attribution footer');
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
   record('live-google-stream-ready');
   await page.screenshot({path:join(args.output,'map-3d.png'),timeout:20000});
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1,`Camera zoom changed from ${before[2]} to ${camera()[2]}`);
   record('cesium-3d-and-return',{zoomPreserved:true,attributionVisible:true,isolationPreserved:true});
-  stage='offline-and-network-recovery';await context.setOffline(true);
-  await page.waitForTimeout(1200);assert.equal(await toggle.isEnabled(),false);
-  await context.setOffline(false);await page.waitForTimeout(1500);
-  assert.equal(await toggle.isEnabled(),true);
+  const waitForToggle=async(enabled)=>{
+    const deadline=Date.now()+25000;
+    while(Date.now()<deadline){if(await toggle.isEnabled()===enabled)return;await page.waitForTimeout(250);}
+    assert.equal(await toggle.isEnabled(),enabled,`3D toggle did not become ${enabled?'enabled after recovery':'disabled while offline'}`);
+  };
+  stage='offline-disable';await context.setOffline(true);await waitForToggle(false);
+  record('offline-disable',{navigatorOnline:await page.evaluate(()=>navigator.onLine)});
+  stage='network-recovery';await context.setOffline(false);await waitForToggle(true);
   record('offline-and-network-recovery',{mapStateRetained:!!camera()});
   assert.deepEqual(errors,[]);assert.deepEqual(blockedWrites,[]);
 }catch(error){

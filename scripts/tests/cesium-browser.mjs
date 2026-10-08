@@ -175,6 +175,7 @@ try{
   await evaluate("cesiumFixture.change({showDetectorCandidates:false,selectedDetectorCandidateId:undefined,mapCatalog:{schemaVersion:4,catalogVersion:'fixture',sources:cesiumFixture.osmSources},overlaySourceIds:['portugal-trails'],poisEnabled:true});cesiumFixture.labels(true)");
   await until("cesiumFixture.osmEntities()?.values.some(e=>e.name==='Fixture viewpoint')");
   await until("cesiumFixture.osmEntities().values.some(e=>e.label?.text?.getValue()==='Fixture village')");
+  assert.equal(await evaluate("cesiumFixture.viewers[0].dataSources.getByName('OpenStreetMap')[0].clustering.enabled"),true,'Native OSM labels must declutter');
   assert.match(await page.locator('.cesium-widget-credits').innerText(),/OpenStreetMap contributors/u);
   await evaluate("cesiumFixture.change({poiCategories:['FOOD'],overlaySourceIds:[]});cesiumFixture.labels(false)");
   await until('cesiumFixture.osmEntities().values.length===0');

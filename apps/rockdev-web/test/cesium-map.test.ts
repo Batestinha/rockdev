@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Cartesian2,Cartesian3,Cartographic,Event} from 'cesium';
-import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender} from '../src/cesium-map-camera.js';
+import {Cartesian2,Cartesian3,Cartographic,Event,Ray} from 'cesium';
+import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender,sceneViewport} from '../src/cesium-map-camera.js';
 import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
 import {attachCesiumReadiness} from '../src/cesium-readiness.js';
 
@@ -52,6 +52,17 @@ describe('Cesium native map boundaries',()=>{
     sampleHeight.mockClear();moveSceneCamera(viewer as never,camera,-Math.PI/4,125);
     expect(sampleHeight).not.toHaveBeenCalled();
     expect(Cartographic.fromCartesian(lookAt.mock.calls[1]![0]).height).toBeCloseTo(125);
+  });
+  it('bounds local overlay queries to the camera footprint, not the ellipsoid horizon',()=>{
+    const center:[number,number]=[-9,39],target=Cartesian3.fromDegrees(...center,100),origin=Cartesian3.fromDegrees(...center,800);
+    const direction=Cartesian3.normalize(Cartesian3.subtract(target,origin,new Cartesian3()),new Cartesian3());
+    const computeViewRectangle=vi.fn();
+    const viewer={canvas:{clientWidth:1000,clientHeight:600},scene:{pickPositionSupported:true,pickPosition:()=>target},
+      camera:{getPickRay:()=>new Ray(origin,direction),computeViewRectangle}};
+    const view=sceneViewport(viewer as never,{center,zoom:17,bearing:0});
+    expect(computeViewRectangle).not.toHaveBeenCalled();
+    expect(view.east-view.west).toBeLessThan(.1);expect(view.north-view.south).toBeLessThan(.1);
+    expect(view.west).toBeLessThan(-9);expect(view.east).toBeGreaterThan(-9);
   });
   it('reads coordinates after a fresh render, detaching the callback afterwards',async()=>{
     const postRender=new Event(),pickPosition=vi.fn(()=>Cartesian3.fromDegrees(-9,39,100)),requestRender=vi.fn();

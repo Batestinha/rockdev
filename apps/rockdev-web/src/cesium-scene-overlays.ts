@@ -31,7 +31,22 @@ export class CesiumSceneOverlays {
   private readonly images=new Map<string,HTMLCanvasElement>();
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',true);
-  constructor(private readonly viewer:Viewer){void viewer.dataSources.add(this.data);void viewer.dataSources.add(this.osm);}
+  constructor(private readonly viewer:Viewer){
+    // Native screen-space label decluttering; keep POI icons independently
+    // visible and retain the original source entities/category filtering.
+    const clustering=this.osm.clustering;
+    clustering.enabled=true;clustering.pixelRange=12;clustering.minimumClusterSize=2;
+    clustering.clusterBillboards=false;clustering.clusterPoints=false;clustering.clusterLabels=true;
+    clustering.clusterEvent.addEventListener((entities:Entity[],cluster)=>{
+      cluster.billboard.show=false;cluster.point.show=false;
+      cluster.label.text=entities.find(entity=>entity.label)?.label?.text?.getValue(viewer.clock.currentTime)??'';
+      cluster.label.show=!!cluster.label.text;cluster.label.font='13px sans-serif';
+      cluster.label.style=LabelStyle.FILL_AND_OUTLINE;cluster.label.fillColor=color('#172b36');
+      cluster.label.outlineColor=Color.WHITE;cluster.label.outlineWidth=3;
+      cluster.label.disableDepthTestDistance=Number.POSITIVE_INFINITY;
+    });
+    void viewer.dataSources.add(this.data);void viewer.dataSources.add(this.osm);
+  }
   action(picks:unknown[]){
     return picks.flatMap(p=>{const id=(p as {id?:Entity})?.id?.id;const action=id?(this.actions.get(id)??this.osmActions.get(id)):undefined;
       return action?[action]:[];}).sort((a,b)=>b.priority-a.priority)[0];
@@ -200,7 +215,7 @@ export class CesiumSceneOverlays {
           if(!point)continue;
           if(feature.kind==='POI'){
             const glyph={OUTDOORS:'◇',TRANSPORT:'↔',FACILITIES:'i',FOOD:'☕',STAY:'⌂',OTHER:'·'}[poiCategory(String(p.kind??''))];
-            this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name));
+            this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name)&&props.namesEnabled!==false);
           }else source.entities.add({id,position:position(point),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
             heightReference:HeightReference.CLAMP_TO_GROUND,disableDepthTestDistance:Number.POSITIVE_INFINITY}});

@@ -35,6 +35,8 @@ menus, scan point/rectangle modifiers, coverage/mask/rule polygons with holes,
 access paths/parking, hierarchy/candidate clusters and footprint/locate actions.
 Ordinary markers use GPU billboards; only editor handles use DOM elements.
 OSM trails, names and POI categories use bounded published PMTiles reads.
+Local overlay queries use the camera's ground footprint instead of its distant
+ellipsoid horizon, and OSM labels use native screen-space decluttering.
 
 XYZ, WMS EPSG:3857, PMTiles and rock-type rasters share ordered alpha composition,
 revision replacement, clipping and overzoom. Draping uses the pinned engine's

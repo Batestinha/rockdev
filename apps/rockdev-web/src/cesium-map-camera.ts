@@ -1,4 +1,4 @@
-import {Cartesian2,Cartesian3,Cartographic,HeadingPitchRange,Matrix4,Math as CMath,Rectangle,type Viewer} from 'cesium';
+import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,Rectangle,type Viewer} from 'cesium';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 const circumference=40075016.68557849;
 // Coarse globe triangles and transient depth passes are not usable ground.
@@ -59,12 +59,24 @@ export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera
   viewer.camera.lookAtTransform(Matrix4.IDENTITY);viewer.scene.requestRender();
 }
 export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
-  const rect=viewer.camera.computeViewRectangle();
-  if(rect&&rect.width<Math.PI)return {west:CMath.toDegrees(rect.west),south:Math.max(-85,CMath.toDegrees(rect.south)),
-    east:CMath.toDegrees(rect.east),north:Math.min(85,CMath.toDegrees(rect.north)),zoom:camera.zoom};
-  const span=Math.min(170,360*viewer.canvas.clientHeight/(512*2**camera.zoom));
-  return {west:Math.max(-180,camera.center[0]-span),east:Math.min(180,camera.center[0]+span),
-    south:Math.max(-85,camera.center[1]-span),north:Math.min(85,camera.center[1]+span),zoom:camera.zoom};
+  // computeViewRectangle includes the ellipsoid horizon, not just the local
+  // photorealistic view. Query the frustum's tangent-plane footprint instead.
+  const {clientWidth:width,clientHeight:height}=viewer.canvas;
+  const surface=pickSceneSurface(viewer,new Cartesian2(width/2,height/2));
+  const target=Cartesian3.fromDegrees(...camera.center,surface?.height??0);
+  const plane=Plane.fromPointNormal(target,Ellipsoid.WGS84.geodeticSurfaceNormal(target));
+  const points:[number,number][]=[camera.center];
+  for(const x of [0,width])for(const y of [0,height]){
+    const ray=viewer.camera.getPickRay(new Cartesian2(x,y));
+    const hit=ray?IntersectionTests.rayPlane(ray,plane):undefined;
+    if(hit){const c=Cartographic.fromCartesian(hit);points.push([CMath.toDegrees(c.longitude),CMath.toDegrees(c.latitude)]);}
+  }
+  const span=Math.min(170,360*Math.max(width,height)/(512*2**camera.zoom)*4);
+  const pad=Math.max(.001,span/40),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  return {west:Math.max(-180,camera.center[0]-span,Math.min(...xs)-pad),
+    east:Math.min(180,camera.center[0]+span,Math.max(...xs)+pad),
+    south:Math.max(-85,camera.center[1]-span,Math.min(...ys)-pad),
+    north:Math.min(85,camera.center[1]+span,Math.max(...ys)+pad),zoom:camera.zoom};
 }
 export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0){
   if(!coordinates.length)return;
