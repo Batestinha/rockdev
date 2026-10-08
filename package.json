@@ -23,6 +23,7 @@
     "test:integration": "npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration",
     "test:drawpile-browser": "node apps/rockdev-web/test/drawpile-workflow-browser.mjs",
     "test:main-map-access-browser": "node apps/rockdev-web/test/main-map-access-browser.mjs",
+    "test:access-v3-upgrade": "node --experimental-strip-types --test scripts/tests/access-v3-retired-upgrade.mjs",
     "test:workspace-ui-regressions": "node scripts/tests/workspace-ui-regressions.mjs",
     "test:google-map-regressions": "npm run build --workspace @topomare/rockdev-contracts && npm run build --workspace @topomare/rockdev-web-ui && npm test --workspace @topomare/rockdev-web -- test/google-cluster-identity.test.ts test/google-map-clusters.test.ts test/google-map-session.test.ts test/google-coverage-polygons.test.ts test/google-3d-load-api.test.ts test/detector-map-loading.test.ts test/map-view-policy.test.ts test/map-source-data.test.ts && node scripts/tests/map-views-browser.mjs",
     "test:integration:isolated": "./scripts/integration-test.sh",
