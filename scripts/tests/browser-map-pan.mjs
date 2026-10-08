@@ -14,7 +14,7 @@ export async function measureMapPan(page,{regression=true}={}){
       if(candidate?.scene?.canvas===canvas&&typeof candidate.isDestroyed==='function')viewer=candidate;
     }
     if(!viewer)throw new Error('Cesium viewer unavailable for pan timing');
-    const scene=viewer.scene,original=scene.drillPick,frames=[],picks=[];
+    const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[];
     let dragging=false,last,downCount=0,moves=0;
     const down=()=>{dragging=true;last=undefined;downCount++;};
     const up=()=>{dragging=false;last=undefined;};
@@ -24,10 +24,13 @@ export async function measureMapPan(page,{regression=true}={}){
     scene.drillPick=function(...args){const start=performance.now();try{return original.apply(this,args);}finally{
       picks.push({ms:performance.now()-start,dragging,limit:args[1]});
     }};
+    scene.pick=function(...args){const start=performance.now();try{return originalPick.apply(this,args);}finally{
+      picks.push({ms:performance.now()-start,dragging,limit:'single'});
+    }};
     const startPosition=viewer.camera.positionWC.clone();
     window.__rockdevPanProbe={finish:()=>{
-      scene.drillPick=original;remove();canvas.removeEventListener('pointerdown',down);window.removeEventListener('pointerup',up);canvas.removeEventListener('pointermove',move);
-      const sorted=frames.toSorted((a,b)=>a-b),dragPicks=picks.filter(p=>p.dragging),hover=picks.filter(p=>p.limit===8);
+      scene.drillPick=original;scene.pick=originalPick;remove();canvas.removeEventListener('pointerdown',down);window.removeEventListener('pointerup',up);canvas.removeEventListener('pointermove',move);
+      const sorted=frames.toSorted((a,b)=>a-b),dragPicks=picks.filter(p=>p.dragging),hover=picks.filter(p=>p.limit===8||p.limit==='single');
       const end=viewer.camera.positionWC;
       return {frames:frames.length,medianFrameMs:sorted[Math.floor(sorted.length*.5)],p95FrameMs:sorted[Math.floor(sorted.length*.95)],
         longestFrameMs:sorted.at(-1),dragPickCalls:dragPicks.length,dragPickMs:dragPicks.reduce((n,p)=>n+p.ms,0),

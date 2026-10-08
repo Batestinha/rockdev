@@ -127,7 +127,10 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         disposeListeners.push(attachCesiumHover(v,()=>renderReady.current&&!!latest.current.active&&!document.hidden,()=>{
           const p=latest.current;return p.selectingScanCells||p.coordinatePicking||p.markerPlacementEnabled||p.inspectCoordinate||p.terrainTool!=='NONE'?'crosshair':'';
         },point=>{
-          try{return !!overlays.current?.action(v!.scene.drillPick(point,8));}
+          // Cursor feedback only needs the topmost object. Multi-layer drill
+          // picking hides/rebuilds clustered entities between passes and is
+          // reserved for deliberate priority-selection clicks.
+          try{return !!overlays.current?.action([v!.scene.pick(point)]);}
           // Restore main-view depth after the offscreen hover pass before the
           // native camera controller handles the next drag.
           finally{v!.scene.requestRender();}
