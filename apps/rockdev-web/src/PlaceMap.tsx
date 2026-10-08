@@ -695,9 +695,13 @@ export function PlaceMap({
 
 
   useEffect(() => {
-    if (!container.current) return;
+    // A hidden MapLibre canvas still loads tiles, paints and retains GPU memory.
+    // Dispose the native renderer while inactive; React refs and parent-owned
+    // layer/edit state survive, and the next activation recreates one map.
+    if (!container.current || !active) return;
     const terrainActive = terrainActiveRef.current;
-    const initialView = viewState.current;
+    const handoff = cameraRequest && cameraRequest.revision !== handoffRevision.current ? cameraRequest : undefined;
+    const initialView = handoff ? {...handoff,pitch:0} : viewState.current;
     const instance = new maplibregl.Map({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
@@ -935,7 +939,7 @@ export function PlaceMap({
       instance.remove();
       map.current = null;
     };
-  }, [styleIdentity]);
+  }, [styleIdentity, active]);
 
   useEffect(() => {
     const instance = map.current;

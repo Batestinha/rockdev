@@ -92,7 +92,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false,
           msaaSamples:1,
           requestRenderMode:true,maximumRenderTimeChange:Infinity,showRenderLoopErrors:false,
-          contextOptions:{webgl:{alpha:false,antialias:!window.matchMedia('(max-width: 800px)').matches}}});
+          // FXAA is applied once below. Native canvas MSAA would add another
+          // multisampled resolve even when scene.msaaSamples is already one.
+          contextOptions:{webgl:{alpha:false,antialias:false}}});
         viewer.current=v;
         v.scene.postProcessStages.fxaa.enabled=true;
         v.scene.screenSpaceCameraController.enableInputs=false;

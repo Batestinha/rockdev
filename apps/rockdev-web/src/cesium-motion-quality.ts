@@ -1,13 +1,16 @@
 import type {Cesium3DTileset,Viewer} from 'cesium';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
+import {cesiumUploadBudget} from './cesium-upload-budget.js';
 
 /** Two fixed quality profiles. Physical camera motion includes inertia; the
  * shared tracker restores full quality after 300 ms of settled pose. */
 export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mobile:boolean){
   const restingError=mobile?24:16;
+  const uploads=cesiumUploadBudget(viewer);
   let moving=false,pressed=false,disposed=false;
   const quality=(motion:boolean)=>{
     if(disposed||viewer.isDestroyed())return;
+    uploads.setMoving(motion);
     const scale=motion?.75:1,error=motion?restingError*2:restingError;
     if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
     viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;
@@ -22,7 +25,7 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   const hidden=()=>{if(document.hidden)blur();};
   viewer.canvas.addEventListener('pointerdown',down);window.addEventListener('pointerup',up);
   window.addEventListener('pointercancel',up);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',hidden);
-  return Object.assign(()=>{removeMotion();quality(false);disposed=true;viewer.canvas.removeEventListener('pointerdown',down);
+  return Object.assign(()=>{removeMotion();quality(false);uploads.dispose();disposed=true;viewer.canvas.removeEventListener('pointerdown',down);
     window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);window.removeEventListener('blur',blur);
-    document.removeEventListener('visibilitychange',hidden);},{snapshot:()=>({moving,pressed,restorationPending:moving&&!pressed})});
+    document.removeEventListener('visibilitychange',hidden);},{snapshot:()=>({moving,pressed,restorationPending:moving&&!pressed,uploadBudgetMs:uploads.snapshot()})});
 }

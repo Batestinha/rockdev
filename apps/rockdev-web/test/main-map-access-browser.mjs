@@ -85,6 +85,23 @@ try{
       await panel.getByRole('button',{name:'Save complete path',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.saved.length===2);
       assert.deepEqual((await state()).saved[1],saved);checks.push('Existing path reopens and redraw/undo preserves saved geometry');
       await singleMap();assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
+      await page.evaluate(()=>{const f=window.accessFixture;f.retired=f.map;f.retiredGl=f.map.painter.context.gl;f.activate(false);});
+      await page.waitForFunction(()=>document.querySelectorAll('canvas.maplibregl-canvas').length===0&&window.accessFixture.retired._removed);
+      assert(await page.evaluate(()=>window.accessFixture.retiredGl.isContextLost()),'Hidden renderer must release its GPU context');
+      const handoff={center:[-9.08,38.432],zoom:16,bearing:17};
+      await page.evaluate(camera=>{window.accessFixture.handoff(camera);window.accessFixture.activate(true);},handoff);
+      await page.waitForFunction(()=>window.accessFixture.maps===2&&window.accessFixture.map.loaded());
+      const readCamera=()=>page.evaluate(()=>{const m=window.accessFixture.map;return {center:m.getCenter().toArray(),zoom:m.getZoom(),bearing:m.getBearing()};});
+      const assertCamera=actual=>{assert(Math.abs(actual.center[0]-handoff.center[0])<1e-7&&Math.abs(actual.center[1]-handoff.center[1])<1e-7);
+        assert(Math.abs(actual.zoom-handoff.zoom)<1e-7&&Math.abs(actual.bearing-handoff.bearing)<1e-7);};
+      assertCamera(await readCamera());assert.deepEqual((await state()).saved[1],saved);
+      await page.evaluate(()=>window.accessFixture.activate(false));
+      await page.waitForFunction(()=>document.querySelectorAll('canvas.maplibregl-canvas').length===0);
+      await page.evaluate(()=>window.accessFixture.activate(true));
+      await page.waitForFunction(()=>window.accessFixture.maps===3&&window.accessFixture.map.loaded());
+      assertCamera(await readCamera());assert.equal(await page.locator('canvas.maplibregl-canvas').count(),1);
+      assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
+      checks.push('Inactive 2D renderer releases its GPU context, then restores the handoff camera and saved edits exactly once');
       reports.push({viewport,checks});
     }catch(error){
       const page=context.pages()[0];console.error(JSON.stringify({failure:String(error),errors,body:await page.locator('body').innerText(),

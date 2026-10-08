@@ -106,6 +106,8 @@ try{
     await page.screenshot({path:join(scratch,'scene.png')});console.log('scene screenshot',join(scratch,'scene.png'));
   }
   await until('cesiumFixture.viewers.length===1 && !cesiumFixture.loading');
+  assert.equal(await page.locator('canvas.maplibregl-canvas').count(),0,'Inactive 2D renderer must release its canvas and GPU resources');
+  assert.equal(await evaluate("cesiumFixture.viewers[0].canvas.getContext('webgl2').getContextAttributes().antialias"),false,'FXAA must not be combined with native canvas MSAA');
   assert.equal(await evaluate('cesiumFixture.suppressedRefinementReady'),true,'Readiness does not depend on completed refinement');
   assert.deepEqual(await evaluate('cesiumFixture.failures'),[],JSON.stringify(await evaluate('({diagnostics:cesiumFixture.diagnostics,tilesets:cesiumFixture.tilesets?.length})')));
   assert.equal(starts,1);
@@ -247,8 +249,11 @@ try{
   await until('!cesiumFixture.viewers[0].useDefaultRenderLoop');
   await evaluate("cesiumFixture.active(true);cesiumFixture.mode('DGT_2D')");
   await until('!cesiumFixture.viewers[0].useDefaultRenderLoop');
+  await page.locator('canvas.maplibregl-canvas').waitFor({state:'visible'});
+  assert.equal(await page.locator('canvas.maplibregl-canvas').count(),1,'Returning to 2D recreates exactly one renderer');
   await evaluate("cesiumFixture.mode('CESIUM_3D')");
   await until('cesiumFixture.viewers[0].useDefaultRenderLoop');
+  await until("document.querySelectorAll('canvas.maplibregl-canvas').length===0");
   assert.equal(starts,1);assert.equal(await evaluate('cesiumFixture.viewers.length'),1,'View toggles reuse the admitted viewer');
   assert.ok(await evaluate('!!cesiumFixture.draft'),'Draft survives 2D/3D handoff');
   await page.setViewportSize({width:390,height:800});

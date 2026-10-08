@@ -9,6 +9,7 @@ import {ApproachMap} from '../src/ApproachMap.js';
 import {ApproachDrawingEditor} from '../src/ApproachDrawingEditor.js';
 import {ApproachEditorSurface,WorkspaceApproachMapContext,type WorkspaceAccessOverlay} from '../src/workspace-approach-map.js';
 import type {WorkspaceMapEditing} from '../src/workspace-map-editing.js';
+import type {MapCamera} from '../src/map-view-policy.js';
 import {LanguageProvider} from '../src/language.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 import '../src/styles.css';
@@ -16,7 +17,7 @@ import '../src/styles.css';
 const center:ApproachCoordinate=[-9.09,38.44];
 const fixture={map:undefined as maplibregl.Map|undefined,maps:0,errors:[] as string[],saved:[] as ApproachSection[][],
   point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
-  overlaySector:'sector-a'};
+  overlaySector:'sector-a',activate:(_active:boolean)=>{},handoff:(_camera:MapCamera)=>{}};
 Object.assign(window,{accessFixture:fixture});
 const addControl=maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl=function(...args){
@@ -24,6 +25,8 @@ maplibregl.Map.prototype.addControl=function(...args){
   return addControl.apply(this,args);
 };
 function Fixture(){
+  const [active,setActive]=useState(true),[camera,setCamera]=useState({center,zoom:17,bearing:0,revision:1});
+  fixture.activate=setActive;fixture.handoff=value=>setCamera(previous=>({...value,revision:previous.revision+1}));
   const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'path'>();
   const [point,setPoint]=useState<ApproachCoordinate>(),[saved,setSaved]=useState<ApproachSection[]>([]),[sector,setSector]=useState<'a'|'b'|'none'>('a'),
     [fitRevision,setFitRevision]=useState(0);
@@ -42,9 +45,9 @@ function Fixture(){
   },[sector]);
   const cancel=()=>setTool(undefined);fixture.point=point;fixture.editing=Boolean(mapEditing);fixture.overlaySector=`sector-${sector}`;
   return <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><main className="access-browser-fixture">
-    <div className="fixture-map"><PlaceMap hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
+    <div className="fixture-map" hidden={!active}><PlaceMap active={active} hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} coordinatePicking={Boolean(mapEditing)} online={false} onSelect={()=>undefined}
-      cameraRequest={{center,zoom:17,bearing:0,revision:1}} onCoordinatePick={(lng,lat)=>mapEditing?.onCoordinatePick(lng,lat)}
+      cameraRequest={camera} onCoordinatePick={(lng,lat)=>mapEditing?.onCoordinatePick(lng,lat)}
       {...(accessOverlay?{accessOverlay,accessFitRevision:fitRevision}:{})}
       {...(mapEditing?.approachDraft?{approachDraft:mapEditing.approachDraft}:{})}
       {...(mapEditing?.geometryFrame?{geometryFrame:mapEditing.geometryFrame}:{})}/></div>

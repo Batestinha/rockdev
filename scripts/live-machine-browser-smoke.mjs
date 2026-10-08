@@ -9,6 +9,7 @@ import {measureMapPan,measureMapRotation,assertNavigationBudget,inspectMapScene,
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './tests/browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
 import {mapPixels,pixelDifference} from './tests/browser-map-pixels.mjs';
+import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 
 process.umask(0o077);
 const args={};
@@ -197,6 +198,9 @@ try{
   }
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
   record('live-google-stream-ready');
+  assert.equal(await page.locator('canvas.maplibregl-canvas').count(),0,'The inactive 2D renderer must release its WebGL resources');
+  assert.equal(await page.locator('.cesium-map-host canvas').evaluate(canvas=>canvas.getContext('webgl2').getContextAttributes().antialias),false);
+  record('single-active-map-renderer');
   const startup=await page.evaluate(()=>window.__rockdevCesiumDiagnostics?.());
   assert(startup&&['ready','degraded'].includes(startup.phase),'Startup must reach a real validated mesh frame');
   const ready=startup.events.find(event=>event.phase==='ready');
@@ -291,7 +295,10 @@ try{
       }}
       window.__coreProfile={stats,reset:()=>{for(const key of Object.keys(stats))delete stats[key];},finish:()=>{restore.forEach(r=>r());delete window.__coreProfile;}};
     });
+    const cpu=args.browser==='chromium'?await context.newCDPSession(page):undefined;
+    if(cpu){await cpu.send('Profiler.enable');await cpu.send('Profiler.start');}
     const bare=await measureMapPan(page);record('profile-no-osm-no-raster',{pan:bare,timings:await page.evaluate(()=>window.__coreProfile.stats)});
+    if(cpu){const {profile}=await cpu.send('Profiler.stop');record('diagnostic-cpu-sampling',summarizeCpuProfile(profile));await cpu.detach();}
     await page.evaluate(()=>window.__coreProfile.reset());
     const collisionProfile=await page.evaluate(()=>{
       const host=document.querySelector('.cesium-map-host'),canvas=host.querySelector('canvas');

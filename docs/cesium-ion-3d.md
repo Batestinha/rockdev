@@ -89,6 +89,13 @@ returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
 events and sub-millimetre collision corrections cannot keep this profile stuck.
 Hover, viewport publication and bounded label sampling share that motion state.
 Single-sample rendering with FXAA remains enabled; collision is never disabled.
+Native canvas MSAA is also disabled so FXAA is not combined with a second
+antialiasing pass. The inactive MapLibre renderer is disposed, releasing its
+workers, pending rendering and GPU resources; reactivation restores its camera
+and parent-owned layer/edit state. During motion the pinned native Cesium GPU
+job scheduler has a 6 ms budget (2 ms per job type), then restores its original
+50 ms budget at rest. Native queue priorities and progress rules are retained.
+This bounds scheduled work, not the execution time of an indivisible GPU upload.
 
 One 45-second visible-time deadline covers admission, engine, root metadata,
 surface and first validated frame. Root/tile transport retries reuse the same
@@ -147,6 +154,8 @@ and one exact source commit. Its 24 cases include five fresh desktop starts per
 browser/location (Lisbon and Sesimbra) plus four mobile confirmations. Missing,
 software, headless, unverified, failed or mixed-build cases fail the aggregate.
 It stops at the first failed candidate without spending the remaining budget.
+Each 3D case also requires the inactive 2D canvas to be absent and verifies that
+the real WebGL context does not enable a second native antialiasing pass.
 DGT success requires actual decoded imagery and changed rendered ground pixels;
 removing it must restore native pixels. `--suite dgt-transport` is a read-only,
 zero-3D-admission diagnostic, not acceptance.

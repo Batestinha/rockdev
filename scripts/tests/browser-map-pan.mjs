@@ -84,7 +84,8 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
     }
     if(!viewer)throw new Error('Cesium viewer unavailable for pan timing');
     const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[],responses=[],queue=[],cadence=[];
-    let dragging=false,last,downCount=0,moves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,inertiaFrames=0,lastMotionAt=-Infinity;
+    let dragging=false,last,downCount=0,moves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,
+      minimumUploadBudget=scene.jobScheduler.totalBudget,inertiaFrames=0,lastMotionAt=-Infinity;
     let prior={x:viewer.camera.positionWC.x,y:viewer.camera.positionWC.y,z:viewer.camera.positionWC.z,h:viewer.camera.heading,p:viewer.camera.pitch};
     const stamp=event=>event.timeStamp>1e12?event.timeStamp-performance.timeOrigin:event.timeStamp;
     const down=event=>{dragging=true;last=stamp(event);queue.push(last);downCount++;};
@@ -98,6 +99,7 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
       if(changed){lastMotionAt=now;moving=true;}
       else if(now-lastMotionAt>=300)moving=false;
       minimumScale=Math.min(minimumScale,viewer.resolutionScale);
+      minimumUploadBudget=Math.min(minimumUploadBudget,scene.jobScheduler.totalBudget);
       if(dragging||changed){if(last!==undefined)frames.push(now-last);last=now;if(!dragging&&changed)inertiaFrames++;}
       else last=undefined; // A deliberately idle request-render gap is not a stall.
       if(changed)for(const at of queue.splice(0))responses.push(now-at);
@@ -120,6 +122,7 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
         p95InputToFrameMs:input[Math.floor(input.length*.95)],maximumInputToFrameMs:input.at(-1),inputSamples:input.length,
         inputCadenceMedianMs:delivery[Math.floor(delivery.length*.5)],inputCadenceP95Ms:delivery[Math.floor(delivery.length*.95)],
         inertiaFrames,minimumResolutionScale:minimumScale,restoredResolutionScale:viewer.resolutionScale,
+        minimumUploadBudgetMs:minimumUploadBudget,restoredUploadBudgetMs:scene.jobScheduler.totalBudget,
         motionActive:moving,diagnostics:window.__rockdevCesiumDiagnostics?.().scene,
         longestFrameMs:sorted.at(-1),dragPickCalls:dragPicks.length,dragPickMs:dragPicks.reduce((n,p)=>n+p.ms,0),
         hoverPickCalls:hover.length,hoverPickMs:hover.reduce((n,p)=>n+p.ms,0),downCount,moves,
@@ -158,6 +161,8 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
   assert(result.frames>=10,'Camera must render throughout sustained navigation');
   assert(result.inputSamples>=10,'Input must reach an actual camera-changing frame');
   assert.equal(result.restoredResolutionScale,1,'Full quality must return after navigation');
+  assert.equal(result.minimumUploadBudgetMs,6,'Motion must bound scheduled GPU upload work');
+  assert.equal(result.restoredUploadBudgetMs,50,'The normal GPU upload budget must return at rest');
   assert(result.cameraMovedMetres>1,'Navigation must actually move the camera');
   if(gesture==='rotation'){
     assert(result.headingChangedRadians>.01,'Rotation must actually change camera heading');
