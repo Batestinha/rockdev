@@ -347,7 +347,10 @@ try{
     await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'true');
     await page.waitForTimeout(3000);
     assert.equal((await inspectMapScene(page)).imageryLayers,1,'An explicit raster selection must actually attach imagery');
-    assert.equal(await page.getByText('DGT orthophotos could not render. Toggle the layer to retry.',{exact:true}).isVisible(),false);
+    if(await page.getByText('DGT orthophotos could not render. Toggle the layer to retry.',{exact:true}).isVisible()){
+      failed=true;checks.push({name:'live-dgt-raster-render',passed:false,diagnostic:'DGT raster reports a rendering error'});
+      console.log(JSON.stringify({check:'live-dgt-raster-render',passed:false}));
+    }else record('live-dgt-raster-render');
     record('raster-credits-clear-of-expanded-controls',await checkCredits());
     await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'false');
     await page.waitForTimeout(500);assert.equal((await inspectMapScene(page)).imageryLayers,0,'Disabling overlays must restore native textures');
@@ -389,7 +392,8 @@ try{
   let diagnostic=String(error.message??'').split('\n')[0];
   for(const secret of Object.values(credential??{}))if(typeof secret==='string'&&secret)diagnostic=diagnostic.replaceAll(secret,'[private]');
   diagnostic=diagnostic.replace(/https?:\/\/[^\s)]+/gu,value=>{try{const u=new URL(value);return u.origin+u.pathname;}catch{return '[URL]';}}).slice(0,240);
-  failed=true;checks.push({name:stage,passed:false,error:error.name,diagnostic});
+  failed=true;checks.push({name:stage,passed:false,error:error.name,diagnostic,
+    runnerLocation:String(error.stack??'').match(/live-machine-browser-smoke\.mjs:\d+:\d+/u)?.[0]});
   if(page)checks.push({name:'failure-location',passed:false,detail:await page.evaluate(()=>({origin:location.origin,path:location.pathname,
     forms:[...document.forms].map(f=>f.id),canvas:document.querySelectorAll('canvas').length,
     inputs:[...document.querySelectorAll('input')].map(e=>({id:e.id,name:e.name,type:e.type}))})).catch(()=>({unavailable:true}))});
