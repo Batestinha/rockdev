@@ -6,6 +6,7 @@ import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
+import {createGoogleParkingMarker} from './google-parking-marker.js';
 import type {Google3DObservation} from '@topomare/rockdev-contracts';
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
@@ -383,13 +384,7 @@ export function GooglePlaceMap(props: Props) {
       drawsOccludedSegments:true,strokeColor:line.preferred?'#f59e0b':'#2f855a',strokeWidth:line.preferred?7:4,zIndex:line.preferred?320:300});
       element.setAttribute('aria-label',line.choices.map(choice=>choice.name).join(', '));
       if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();overlay.onPaths(line.choices);});created.push(element);}
-    const frameDocument=(props.frameWindow??window).document;
-    for(const parking of overlay.parkings){const element=new sdk.Marker3DInteractiveElement({altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
-      collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',sizePreserved:true,drawsWhenOccluded:true});
-      element.position={lng:parking.coordinate[0],lat:parking.coordinate[1]};element.title=parking.name;element.zIndex=340;
-      const badge=frameDocument.createElement('div');badge.textContent='P';badge.title=parking.name;badge.setAttribute('aria-label',`Parking: ${parking.name}`);
-      Object.assign(badge.style,{width:'30px',height:'30px',border:'2px solid white',borderRadius:'50%',background:'#1f2937',color:'white',
-        fontWeight:'800',display:'grid',placeItems:'center',boxShadow:'0 2px 7px #0008'});element.append(badge);
+    for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking);
       if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();overlay.onParking(parking.parkingId);});created.push(element);}
     if(created.length)instance.append(...created);accessElements.current=created;
     return()=>{for(const element of created)element.remove();accessElements.current=[];};

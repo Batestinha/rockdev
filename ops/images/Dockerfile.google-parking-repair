@@ -1,0 +1,14 @@
+# Preserve qualified runtime layers; only the verified web bundle and operator
+# source below change. Manifests, dependencies, backend and migrations do not.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS runtime
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM runtime AS operator
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/GooglePlaceMap.tsx apps/rockdev-web/src/google-parking-marker.ts /src/apps/rockdev-web/src/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/google-parking-marker.test.ts /src/apps/rockdev-web/test/
+COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.google-parking-repair /src/ops/images/
