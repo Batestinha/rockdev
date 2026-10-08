@@ -26,8 +26,10 @@ test('retired access upgrade preserves evidence, rejects other writes and rolls 
     assert.match(container,/^[a-f0-9]{64}$/u);t.diagnostic(JSON.stringify({container,name,image}));
     docker(['start',container]);
     for(let n=0;n<60;n++){
+      const main=spawnSync('docker',['exec',container,'cat','/proc/1/comm'],{encoding:'utf8'});
       const ready=spawnSync('docker',['exec',container,'psql','-X','-U','rockdev_owner','-d','rockdev','-Atqc','SELECT 1'],{encoding:'utf8'});
-      if(ready.status===0)break;if(n===59)throw Error('Disposable PostgreSQL did not start');await setTimeout(500);
+      if(main.status===0&&main.stdout.trim()==='postgres'&&ready.status===0)break;
+      if(n===59)throw Error('Disposable PostgreSQL did not start');await setTimeout(500);
     }
     const roles=['api','operator','media_retention_worker','map_pack_worker','mergin_worker',
       'mergin_attachment_worker','drawpile_worker','drawpile_export_worker','recording_provider'];
@@ -44,7 +46,21 @@ test('retired access upgrade preserves evidence, rejects other writes and rolls 
     const frontier=all.findIndex(m=>m.version==='26301_discovery_candidate_projection.sql');assert(frontier>0);
     const before=all.slice(0,frontier+1);
     const migrate=m=>`BEGIN;\n${m.runnerSql}\nINSERT INTO rockdev.schema_migrations(version,sha256) VALUES('${m.version}','${m.sha256}');\nCOMMIT;`;
-    sql(before.map(migrate).join('\n'));
+    const boundary=randomUUID();
+    // Historical migration 236 requires an existing boundary even in an empty
+    // database. This synthetic geometry exists only in this disposable fixture.
+    const historicalFixture=`BEGIN;
+      INSERT INTO rockdev.discovery_boundary_imports(id,dataset,source_url,status,expected_features,sha256)
+        VALUES('${boundary}','ARRABIDA','https://fixture.invalid/access-upgrade-boundary','IMPORTING',1,repeat('a',64));
+      INSERT INTO rockdev.discovery_boundary_features(import_id,feature_id,properties,geometry)
+        VALUES('${boundary}','fixture','{}',ST_Multi(ST_MakeEnvelope(-9,38,-8,39,4326)));
+      INSERT INTO rockdev.discovery_boundary_pages(import_id,page_key,source_url,sha256,identifiers,feature_count,acquired_at)
+        VALUES('${boundary}','fixture','https://fixture.invalid/access-upgrade-boundary',repeat('a',64),'["fixture"]',1,clock_timestamp());
+      UPDATE rockdev.discovery_boundary_imports SET status='COMPLETE' WHERE id='${boundary}';
+      INSERT INTO rockdev.discovery_boundary_snapshots(id,dataset,name,sha256,feature_count,metadata,geometry)
+        VALUES('${boundary}','ARRABIDA','Synthetic upgrade prerequisite',repeat('a',64),1,'{}',ST_Multi(ST_MakeEnvelope(-9,38,-8,39,4326)));
+      COMMIT;`;
+    sql(before.map(m=>(m.version==='236_purge_outside_arrabida_lidar_history.sql'?historicalFixture+'\n':'')+migrate(m)).join('\n'));
     const actor=randomUUID(),parking=randomUUID(),sector=randomUUID(),retired=randomUUID(),active=randomUUID();
     const payload=id=>({approachId:id,parkingId:parking,name:'Retained upgrade fixture',identityRevision:1,membershipRevision:1,
       segments:[{segmentId:'aaaaaaaa-0000-4000-8000-000000000001',revision:4,
