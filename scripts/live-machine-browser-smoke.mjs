@@ -41,7 +41,9 @@ const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[];
 const record=(name,detail)=>checks.push({name,passed:true,detail});
 try{
   browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
-    ...(args.browser==='chromium'?{args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']}: {})});
+    ...(args.browser==='chromium'?{...(process.env.ROCKDEV_TEST_CHROMIUM?{executablePath:process.env.ROCKDEV_TEST_CHROMIUM}:{}),
+      args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']}:
+      {firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}})});
   context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},
     locale:'en-US',...(mobile?{hasTouch:true,...(args.browser==='chromium'?{isMobile:true}:{})}:{})});
   await context.addInitScript(()=>{
@@ -75,41 +77,50 @@ try{
   await context.route('**/api/**',route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin===origin&&!['GET','HEAD','OPTIONS'].includes(request.method())){
-      if(request.method()==='POST'&&['/api/v1/rockdev/maps/google-3d/starts',
-        '/api/v1/rockdev/maps/google-3d/observations'].includes(url.pathname)){
+      if(request.method()==='POST'&&['/api/v1/rockdev/maps/cesium-3d/starts',
+        '/api/v1/rockdev/maps/cesium-3d/observations'].includes(url.pathname)){
         mapRuntimeRequests.push({method:request.method(),path:url.pathname});return route.continue();
       }
       blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
     }
     return route.continue();
   });
-  stage='saved-map-camera';await page.goto(origin+'/?view=map&map=-9.09071,38.4402,12,0',{waitUntil:'domcontentloaded'});
+  stage='saved-map-camera';await page.goto(origin+'/?view=map&map=-9.1427,38.7369,17,0',{waitUntil:'domcontentloaded'});
   await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   await page.locator('.rockdev-map-legend > summary').waitFor({state:'visible',timeout:45000});
   await page.waitForTimeout(1800);
   const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
-  const before=camera();assert(before&&Math.abs(before[2]-12)<0.02);record('saved-map-camera',{zoom:before[2]});
+  const before=camera();assert(before&&Math.abs(before[2]-17)<0.02);record('saved-map-camera',{zoom:before[2]});
   stage='public-progress-and-role-boundary';
   const status=await page.evaluate(async()=>{
     const progress=await fetch('/api/v5/rockdev/detector/progress',{credentials:'same-origin',cache:'no-store'});
     const data=await progress.json();
     const feedback=await fetch('/api/v5/rockdev/detector/feedback',{credentials:'same-origin',cache:'no-store'});
-    return {progress:progress.status,scans:data.scans,feedback:feedback.status};
+    const accounts=await fetch('/api/v1/rockdev/provider-accounts/cesium-ion',{credentials:'same-origin',cache:'no-store'});
+    return {progress:progress.status,scans:data.scans,feedback:feedback.status,accounts:accounts.status};
   });
   assert.equal(status.progress,200);assert.equal(status.feedback,args.role==='admin'?200:403);
+  assert.equal(status.accounts,args.role==='admin'?200:403);
   record('public-progress-and-role-boundary',status);
   await page.screenshot({path:join(args.output,'map-2d.png')});
-  stage='google-3d-and-return';
+  stage='cesium-3d-and-return';
   const summary=page.locator('.rockdev-map-legend > summary');
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-  const toggle=page.getByRole('switch',{name:'Enable Google 3D view',exact:true});
+  const toggle=page.getByRole('switch',{name:'Enable Cesium 3D view',exact:true});
   assert(await toggle.isEnabled());await toggle.click();
-  await page.frameLocator('iframe[title="Google 3D map"]').locator('gmp-map-3d').waitFor({state:'visible',timeout:45000});
-  await page.getByText('Loading Google 3D…',{exact:true}).waitFor({state:'hidden',timeout:45000});
-  await page.waitForTimeout(2000);await page.screenshot({path:join(args.output,'map-3d.png')});
+  await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor({state:'visible',timeout:60000});
+  await page.getByText('Loading Cesium 3D…',{exact:true}).waitFor({state:'hidden',timeout:60000});
+  await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),{},{timeout:60000});
+  assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
+  await page.waitForTimeout(2500);await page.screenshot({path:join(args.output,'map-3d.png')});
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1);
-  record('google-3d-and-return',{zoomPreserved:true});
+  record('cesium-3d-and-return',{zoomPreserved:true,attributionVisible:true,isolationPreserved:true});
+  stage='offline-and-network-recovery';await context.setOffline(true);
+  await page.waitForTimeout(1200);assert.equal(await toggle.isEnabled(),false);
+  await context.setOffline(false);await page.waitForTimeout(1500);
+  assert.equal(await toggle.isEnabled(),true);
+  record('offline-and-network-recovery',{mapStateRetained:!!camera()});
   assert.deepEqual(errors,[]);assert.deepEqual(blockedWrites,[]);
 }catch(error){
   failed=true;checks.push({name:stage,passed:false,error:error.name});
