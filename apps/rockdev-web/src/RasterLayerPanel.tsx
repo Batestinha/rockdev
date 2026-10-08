@@ -41,11 +41,11 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
     {children}
     <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={tm(error)}/>:null}
-    {threeD?<Typography.Paragraph type="secondary">{t("Raster settings are retained for 2D.")}</Typography.Paragraph>:null}
+    {threeD?<Typography.Paragraph type="secondary">{t("Layers are draped on the 3D surface. Measurements use retained source data.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>
       <Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>
       {group.states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
-      const unavailable=threeD||layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
+      const unavailable=layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
           <Switch size="small" aria-label={t("Show {layer}",{layer:t(layer.title)})} checked={state.visible} onChange={(visible:boolean)=>update(state.id,{visible})}/></div>
@@ -53,7 +53,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
           {rockTypes.selection.length===ROCK_TYPE_LEAVES.length?t('All rock types selected'):t('{count} rock types selected',{count:rockTypes.selection.length})}
           {' · '}{t(!state.visible?'Layer off':unavailable?'Shading unavailable':error?.includes('Rock types')?'Tile loading failed':rockTypes.selection.length===0?'No shading':state.opacity===0?'Opacity is zero':viewport&&viewport.zoom<layer.minimumZoom?'Zoom in to see shading':'Layer on')}
         </Typography.Paragraph>:null}
-        {unavailable?<Typography.Text role="status" type="secondary">{t(threeD?'Shown in 2D':!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
+        {unavailable?<Typography.Text role="status" type="secondary">{t(!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={t("{layer} opacity",{layer:t(layer.title)})}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
           <Space wrap><Button size="small" disabled={index===0} aria-label={t("Move {layer} up",{layer:t(layer.title)})} onClick={()=>move(group.states,index,-1)}>↑</Button>

@@ -12,6 +12,10 @@ export const POI_CATEGORIES = [
   { value: "OTHER", label: "Other landmarks", kinds: [] },
 ] as const;
 export const DEFAULT_POI_CATEGORIES = POI_CATEGORIES.map(category => category.value);
+export function poiCategory(kind:string){
+  return POI_CATEGORIES.find(c=>(c.kinds as readonly string[]).includes(kind))?.value??'OTHER';
+}
+export function poiCategoryVisible(kind:string,categories:readonly string[]){return categories.includes(poiCategory(kind));}
 export interface MapAnnotationPreferences {
   namesEnabled: boolean; poisEnabled: boolean; poiCategories: readonly string[]; buildingsEnabled: boolean;
 }

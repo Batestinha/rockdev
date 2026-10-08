@@ -4,6 +4,13 @@ import {offlineRockTypeRegion,offlineRockTypeGeneration} from './offline-geology
 import type {AddProtocolAction} from 'maplibre-gl';
 import RockTypeWorker from './rock-type-worker.ts?worker&inline';
 let worker:Worker|undefined,nextId=0,regionGeneration=-1,generation=0;
+let rendererUsers=0;
+/** Shared by simultaneous 2D/3D adapters. One adapter must not tear down the
+ * other's outstanding geology requests. */
+export function retainRockTypeRenderer(){
+  rendererUsers++;let released=false;
+  return ()=>{if(released)return;released=true;if(--rendererUsers===0)disposeRockTypeRenderer();};
+}
 const jobs=new Map<number,{resolve:(data:ArrayBuffer)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();
 const packets=new Map<string,{until:number;packet:RockTypeTileV1}>(),pending=new Map<string,Promise<RockTypeTileV1>>();
 let activeReads=0;

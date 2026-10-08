@@ -1,4 +1,4 @@
-export type MapViewMode = "DGT_2D" | "GOOGLE_3D";
+export type MapViewMode = "DGT_2D" | "CESIUM_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number }
 export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }

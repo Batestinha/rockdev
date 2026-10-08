@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {resolve,join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {deflateSync} from 'node:zlib';
+import {createServer} from 'vite';
+import {chromium,firefox} from 'playwright-core';
+import {cesiumFixture} from './cesium-fixture.mjs';
+
+function png(r,g,b,a=255){
+  const chunk=(type,data)=>{
+    const name=Buffer.from(type),size=Buffer.alloc(4),crcBytes=Buffer.alloc(4);size.writeUInt32BE(data.length);
+    let crc=0xffffffff;for(const value of Buffer.concat([name,data])){crc^=value;for(let k=0;k<8;k++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+    crcBytes.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([size,name,data,crcBytes]);
+  };
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(1,0);ihdr.writeUInt32BE(1,4);ihdr[8]=8;ihdr[9]=6;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.from([0,r,g,b,a]))),chunk('IEND',Buffer.alloc(0))]);
+}
+const scratch=await mkdtemp(join(tmpdir(),'rockdev-cesium-browser-'));
+console.log(JSON.stringify({ownedScratch:scratch,removalCondition:'runner finally'}));
+let server,browser;
+try{
+  server=await createServer({root:resolve('apps/rockdev-web'),configFile:resolve('apps/rockdev-web/vite.config.ts'),
+    cacheDir:join(scratch,'vite-cache'),logLevel:'error',server:{host:'127.0.0.1',port:0,headers:{
+      'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp'}},
+    resolve:{alias:[{find:/^cesium$/u,replacement:resolve('apps/rockdev-web/test/browser-cesium-engine.mjs')},
+      {find:'cesium-test-engine',replacement:resolve('node_modules/cesium/Source/Cesium.js')}]},
+  });
+  await server.listen();const base='http://127.0.0.1:'+server.httpServer.address().port,fixture=cesiumFixture(base);
+  const browserName=process.env.ROCKDEV_TEST_BROWSER??'chromium';
+  assert.ok(['chromium','firefox'].includes(browserName));
+  browser=browserName==='firefox'?await firefox.launch({headless:true,firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}}):
+    await chromium.launch({executablePath:process.env.ROCKDEV_TEST_CHROMIUM??'/home/sidecar/.local/bin/chromium',headless:true,
+      args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--disable-background-networking']});
+  const page=await browser.newPage({viewport:{width:1100,height:800}});
+  const failures=[],external=[],observations=[];let starts=0,rasters=0;
+  const failedAssets=[];
+  page.on('response',response=>{if(response.status()>=400&&response.url().includes('/cesium/'))failedAssets.push([new URL(response.url()).pathname,response.status()]);});
+  page.on('requestfailed',request=>{if(request.url().includes('/cesium/'))failedAssets.push([new URL(request.url()).pathname,request.failure()?.errorText]);});
+  page.on('pageerror',error=>failures.push(error.message));
+  page.on('console',message=>{if(message.type()==='error'&&!/404|ERR_ABORTED|Failed to fetch/u.test(message.text()))console.log('browser:',message.text().slice(0,500));});
+  await page.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    const headers={'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'};
+    if(url.hostname==='tile.googleapis.com'&&url.pathname==='/v1/3dtiles/root.json'){
+      return route.fulfill({json:fixture.tileset,headers});
+    }
+    if(request.url().startsWith(base)){
+      if(url.pathname==='/fixture/surface.glb')return route.fulfill({body:fixture.glb,contentType:'model/gltf-binary',headers});
+      if(url.pathname.startsWith('/fixture/red/')){rasters++;return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
+      if(url.pathname.startsWith('/fixture/blue/')){rasters++;return route.fulfill({body:png(0,0,255),contentType:'image/png'});}
+      if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/starts'){
+        starts++;return route.fulfill({json:{attemptId:randomUUID(),accountId:'00000000-0000-4000-8000-000000000001',
+          selectionRevision:1,credentialVersion:1,label:'Synthetic ion account',expiresAt:new Date(Date.now()+1200000).toISOString(),
+          endpoint:{url:'https://tile.googleapis.com/v1/3dtiles/root.json?key=synthetic-test-key',
+            attributions:[{html:'Synthetic Google tile attribution',showOnScreen:true}]}}});
+      }
+      if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/observations'){observations.push(request.postDataJSON());return route.fulfill({status:204});}
+      if(url.pathname.endsWith('/inspect')){
+        const body=request.postDataJSON();return route.fulfill({json:{layerId:'fixture-elevation',revision:'1',
+          samples:body.coordinates.map(coordinate=>({coordinate,status:'COMPLETE',value:432.1}))}});
+      }
+      return route.continue();
+    }
+    external.push(url.origin+url.pathname);return route.abort();
+  });
+  const evaluate=expression=>page.evaluate(expression);
+  const until=async(expression)=>{try{return await page.waitForFunction(expression,{},{timeout:60000});}
+    catch(error){await page.waitForTimeout(100);console.log('synthetic browser failure',failures,await page.evaluate(()=>({failures:window.cesiumFixture?.failures,
+      diagnostics:window.cesiumFixture?.diagnostics,mode:window.cesiumFixture?.currentMode,
+      viewers:window.cesiumFixture?.viewers.map(v=>({destroyed:v.isDestroyed(),widget:!!v._cesiumWidget,keys:Object.keys(v).slice(0,12)}))})));throw error;}};
+  await page.goto(base+'/test/browser-cesium.html?map=-9.15,38.75,16,0');
+  await until('!!window.cesiumFixture?.change');
+  assert.equal(await evaluate('cesiumFixture.viewers.length'),0,'2D must not initialize Cesium');
+  assert.equal(starts,0,'2D must not reserve an admission');
+  await evaluate("cesiumFixture.mode('CESIUM_3D')");
+  if(process.env.CESIUM_BROWSER_DEBUG==='1'){
+    await page.waitForTimeout(12000);
+    console.log('scene diagnostics',await evaluate(`(()=>{const v=cesiumFixture.viewers[0],t=cesiumFixture.tilesets?.[0];return {
+      failures:cesiumFixture.failures,diagnostics:cesiumFixture.diagnostics,loop:v?.useDefaultRenderLoop,canvas:[v?.canvas.clientWidth,v?.canvas.clientHeight],
+      position:v?.camera.positionCartographic,tilesLoaded:t?.tilesLoaded,show:t?.show,selected:t?._selectedTiles?.length,
+      stats:t?.statistics,root:t?.root?.boundingSphere
+    };})()`));
+    await page.screenshot({path:join(scratch,'scene.png')});console.log('scene screenshot',join(scratch,'scene.png'));
+  }
+  await until('cesiumFixture.viewers.length===1 && !cesiumFixture.loading');
+  assert.deepEqual(await evaluate('cesiumFixture.failures'),[],JSON.stringify(await evaluate('({diagnostics:cesiumFixture.diagnostics,tilesets:cesiumFixture.tilesets?.length})')));
+  assert.equal(starts,1);
+  assert.equal(await evaluate('crossOriginIsolated'),true,'Preserve Drawpile cross-origin isolation');
+  assert.match(await page.locator('.cesium-widget-credits').innerText(),/Synthetic Google tile attribution/u);
+  await until('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
+  const position=await evaluate('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
+  assert.ok(Math.abs(position[0]+9.15)<.002&&Math.abs(position[1]-38.75)<.002&&Math.abs(position[2]-100)<3,'Depth picking must hit the synthetic surface');
+  const click=async(lng,lat,button='left')=>{
+    const point=await evaluate(`cesiumFixture.project(${lng},${lat})`);assert.ok(point,'Projected point must be visible');
+    if(process.env.CESIUM_BROWSER_DEBUG==='1')console.log('click before',button,point,await evaluate(`(()=>{const v=cesiumFixture.viewers[0],r=v.canvas.getBoundingClientRect();return {rect:[r.left,r.top],pick:cesiumFixture.pick(${point.x}-r.left,${point.y}-r.top),camera:v.camera.positionCartographic}})()`));
+    await page.mouse.click(point.x,point.y,{button});return point;
+  };
+  await click(-9.151,38.751);await until("cesiumFixture.events.some(e=>e.kind==='node')");
+  await evaluate('cesiumFixture.change({markerPlacementEnabled:true});cesiumFixture.resetEvents()');
+  await click(-9.15,38.75);await until("cesiumFixture.events.some(e=>e.kind==='draft')");
+  assert.equal(await evaluate('cesiumFixture.currentMode'),'CESIUM_3D','Editing must stay in 3D');
+  await evaluate('cesiumFixture.change({markerPlacementEnabled:false,coordinatePicking:true});cesiumFixture.resetEvents()');
+  await click(-9.149,38.749);await until("cesiumFixture.events.some(e=>e.kind==='coordinate')");
+  await evaluate('cesiumFixture.change({coordinatePicking:false,inspectCoordinate:true});cesiumFixture.resetEvents()');
+  await click(-9.149,38.749);await until("cesiumFixture.events.some(e=>e.kind==='inspect')");
+  await evaluate('cesiumFixture.change({inspectCoordinate:false});cesiumFixture.resetEvents()');
+  await page.waitForTimeout(100);
+  if(process.env.CESIUM_BROWSER_DEBUG==='1')await evaluate(`document.addEventListener('contextmenu',e=>console.log('context target',e.target.className,e.clientX,e.clientY),true)`);
+  const contextPoint=await click(-9.149,38.749,'right');
+  await page.waitForTimeout(200);
+  if(process.env.CESIUM_BROWSER_DEBUG==='1')console.log('context diagnostics',await evaluate(`({events:cesiumFixture.events,status:document.querySelector('.cesium-map-status')?.textContent,target:document.elementFromPoint(${contextPoint.x},${contextPoint.y})?.outerHTML.slice(0,300),pick:cesiumFixture.pick(${contextPoint.x}-1,${contextPoint.y}-1),failures:cesiumFixture.failures})`));
+  await until("cesiumFixture.events.some(e=>e.kind==='context')");
+  // Numeric sampling must use the RockDev inspection API, not mesh height 100m.
+  await evaluate("cesiumFixture.change({terrainTool:'ELEVATION',rasterLayers:[{...cesiumFixture.layer,id:'fixture-elevation',kind:'ELEVATION'}]});cesiumFixture.resetEvents()");
+  await click(-9.149,38.749);await until("cesiumFixture.events.some(e=>e.kind==='measurement')");
+  assert.equal(await evaluate("cesiumFixture.events.find(e=>e.kind==='measurement').data[0].elevationMetres"),432.1);
+  await evaluate("cesiumFixture.change({terrainTool:'PROFILE'});cesiumFixture.resetEvents()");
+  await click(-9.149,38.749);await click(-9.1485,38.7495);
+  await until("cesiumFixture.events.some(e=>e.kind==='measurement')");
+  assert.equal(await evaluate("cesiumFixture.events.find(e=>e.kind==='measurement').data[0].samples.length"),64);
+  await evaluate("cesiumFixture.change({terrainTool:'NONE',rasterLayers:[cesiumFixture.layer],rasterStates:[{id:'fixture-raster',visible:true,opacity:1}]})");
+  await until('cesiumFixture.tilesets[0].imageryLayers.length===1');
+  // Read inside postRender, before the browser discards the drawing buffer.
+  await evaluate(`cesiumFixture.pixel=()=>new Promise(resolve=>{
+    const v=cesiumFixture.viewers[0],remove=v.scene.postRender.addEventListener(()=>{
+      remove();const gl=v.canvas.getContext('webgl2'),pixel=new Uint8Array(4);
+      gl.readPixels(Math.floor(v.canvas.width*.65),Math.floor(v.canvas.height*.45),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);resolve([...pixel]);
+    });v.scene.requestRender();
+  })`);
+  await until("cesiumFixture.tilesets[0].tilesLoaded");
+  let pixel;for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[0]>pixel[1]*2&&pixel[0]>pixel[2]*2)break;await page.waitForTimeout(100);}
+  assert.ok(pixel[0]>pixel[1]*2&&pixel[0]>pixel[2]*2,'Real tile rendering must show the red raster: '+pixel);
+  assert.ok(rasters>0);assert.equal(starts,1,'Raster changes must not consume a new map admission');
+  await evaluate("cesiumFixture.change({rasterLayers:[{...cesiumFixture.layer,revision:'2',tiles:'/fixture/blue/{z}/{x}/{y}.png'}]})");
+  for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2)break;await page.waitForTimeout(100);}
+  assert.ok(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2,'A new raster revision must replace pixels: '+pixel);
+  await evaluate('cesiumFixture.change({rasterStates:[]});cesiumFixture.editApproach();cesiumFixture.resetEvents()');
+  const handle=page.getByRole('button',{name:'Approach vertex',exact:true});await handle.waitFor({state:'visible'});
+  await handle.focus();await page.keyboard.press('ArrowRight');
+  await until("cesiumFixture.events.some(e=>e.kind==='approach')");
+  await page.keyboard.press('ArrowRight');
+  await until("cesiumFixture.events.filter(e=>e.kind==='approach').length===2");
+  assert.equal(await handle.evaluate(node=>document.activeElement===node),true,'Editing preserves keyboard focus');
+  const handleBox=await handle.boundingBox(),destination=await evaluate('cesiumFixture.project(-9.1488,38.7506)');
+  await page.mouse.move(handleBox.x+handleBox.width/2,handleBox.y+handleBox.height/2);await page.mouse.down();
+  await page.mouse.move(destination.x,destination.y,{steps:8});await page.mouse.up();
+  await until("cesiumFixture.events.filter(e=>e.kind==='approach').length===3");
+  const dragged=await evaluate("cesiumFixture.events.filter(e=>e.kind==='approach').at(-1).data[2]");
+  assert.ok(Math.abs(dragged[0]+9.1488)<.00005&&Math.abs(dragged[1]-38.7506)<.00005,'Approach drag resolves the visible surface');
+  await evaluate('cesiumFixture.change({approachDraft:undefined,scanCoverage:cesiumFixture.coverage,showScanCoverage:true});cesiumFixture.resetEvents()');
+  await until("cesiumFixture.entities().getById('coverage:fixture-cell:0')");
+  assert.equal(await evaluate("cesiumFixture.entities().getById('coverage:fixture-cell:0').polygon.hierarchy.getValue().holes.length"),1);
+  if(process.env.CESIUM_BROWSER_DEBUG==='1'){
+    await page.waitForTimeout(2000);
+    console.log('coverage diagnostics',await evaluate(`(()=>{const v=cesiumFixture.viewers[0],s=v.dataSources.getByName('RockDev workspace')[0];return {
+      point:cesiumFixture.project(-9.1515,38.7505),picks:cesiumFixture.drill(-9.1515,38.7505),ground:s._groundPrimitives.length,
+      groundState:JSON.stringify(s._groundPrimitives._collectionsArray.map(c=>c._primitives.map(p=>({type:p.constructor.name,ready:p.ready,show:p.show,min:p._minHeight,max:p._maxHeight,classification:p.classificationType,bounds:p._boundingVolumes2D?.length,innerReady:p._primitive?.ready,state:p._primitive?._state,deepState:p._primitive?._primitive?._state})))),
+      ready:v.dataSourceDisplay.ready,entity:s.entities.getById('coverage:fixture-cell:0').polygon.material.getValue(),camera:v.camera.positionCartographic};})()`));
+    await page.screenshot({path:join(scratch,'coverage.png')});console.log('coverage screenshot',join(scratch,'coverage.png'),'failed assets',failedAssets);
+  }
+  await until("cesiumFixture.drill(-9.1515,38.7505).some(id=>typeof id==='string'&&id.startsWith('coverage:'))");
+  await click(-9.1515,38.7505);await until("cesiumFixture.events.some(e=>e.kind==='coverage')");
+  await evaluate("cesiumFixture.change({showScanCoverage:false,showDetectorCandidates:true,detectorCandidates:Array.from({length:5000},(_,i)=>({candidateId:'candidate-'+i,candidateKind:'BOULDER',status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9.1495+(i%10)*.000001,38.751]}}))});cesiumFixture.resetEvents()");
+  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:'))");
+  const clusterId=await evaluate("cesiumFixture.entities().values.find(e=>e.id.startsWith('candidate-group:')).id");
+  await until("cesiumFixture.drill(-9.1495,38.751).some(id=>typeof id==='string'&&id.startsWith('candidate-group:'))");
+  await click(-9.1495,38.751);await until("cesiumFixture.events.some(e=>e.kind==='cluster')");
+  assert.equal(await evaluate("cesiumFixture.events.find(e=>e.kind==='cluster').data[0].ids.length"),5000);
+  assert.ok(await page.locator('.cesium-edit-handle').count()<5,'Thousands of candidates must not become DOM markers');
+  await evaluate("cesiumFixture.change({selectedDetectorCandidateId:'candidate-0'})");
+  await until(`cesiumFixture.entities().getById(${JSON.stringify(clusterId)})?.billboard`);
+  await evaluate("cesiumFixture.change({showDetectorCandidates:false,selectedDetectorCandidateId:undefined,mapCatalog:{schemaVersion:4,catalogVersion:'fixture',sources:cesiumFixture.osmSources},overlaySourceIds:['portugal-trails'],poisEnabled:true});cesiumFixture.labels(true)");
+  await until("cesiumFixture.osmEntities()?.values.some(e=>e.name==='Fixture viewpoint')");
+  await until("cesiumFixture.osmEntities().values.some(e=>e.label?.text?.getValue()==='Fixture village')");
+  assert.match(await page.locator('.cesium-widget-credits').innerText(),/OpenStreetMap contributors/u);
+  await evaluate("cesiumFixture.change({poiCategories:['FOOD'],overlaySourceIds:[]});cesiumFixture.labels(false)");
+  await until('cesiumFixture.osmEntities().values.length===0');
+  // Return to the center after the selected-candidate locate action.
+  await evaluate('cesiumFixture.change({discoveryLocate:{coordinate:[-9.15,38.75],revision:1}})');
+  await evaluate('cesiumFixture.change({rasterStates:[],selectingScanCells:true});cesiumFixture.resetEvents()');
+  await page.waitForTimeout(300);
+  const start=await evaluate('cesiumFixture.project(-9.1505,38.7495)'),end=await evaluate('cesiumFixture.project(-9.1495,38.7505)');
+  if(process.env.CESIUM_BROWSER_DEBUG==='1')console.log('selection points',start,end,await evaluate(`(()=>{const v=cesiumFixture.viewers[0];return {camera:v.camera.positionCartographic,pitch:v.camera.pitch,rect:v.canvas.getBoundingClientRect().toJSON(),startTarget:document.elementFromPoint(${start.x},${start.y})?.className,endTarget:document.elementFromPoint(${end.x},${end.y})?.className}})()`));
+  await page.keyboard.down('Shift');await page.mouse.move(start.x,start.y);await page.mouse.down();
+  await page.mouse.move(end.x,end.y,{steps:8});await page.mouse.up();await page.keyboard.up('Shift');
+  if(process.env.CESIUM_BROWSER_DEBUG==='1'){await page.waitForTimeout(2200);console.log('selection result',await evaluate(`({events:cesiumFixture.events,status:document.querySelector('.cesium-map-status')?.textContent,rectangle:document.querySelector('.priority-selection-rectangle')?.outerHTML})`));}
+  await until("cesiumFixture.events.some(e=>e.kind==='selection'&&e.data[0].preview===false)");
+  assert.equal(await evaluate("cesiumFixture.events.find(e=>e.kind==='selection'&&e.data[0].preview===false).data[0].operation"),'ADD');
+  await evaluate('cesiumFixture.change({selectingScanCells:false});cesiumFixture.active(false)');
+  await until('!cesiumFixture.viewers[0].useDefaultRenderLoop');
+  await evaluate("cesiumFixture.active(true);cesiumFixture.mode('DGT_2D')");
+  await until('!cesiumFixture.viewers[0].useDefaultRenderLoop');
+  await evaluate("cesiumFixture.mode('CESIUM_3D')");
+  await until('cesiumFixture.viewers[0].useDefaultRenderLoop');
+  assert.equal(starts,1);assert.equal(await evaluate('cesiumFixture.viewers.length'),1,'View toggles reuse the admitted viewer');
+  assert.ok(await evaluate('!!cesiumFixture.draft'),'Draft survives 2D/3D handoff');
+  await page.setViewportSize({width:390,height:800});
+  await until('cesiumFixture.viewers[0].canvas.clientWidth<400');
+  await evaluate('cesiumFixture.resetEvents()');
+  const mobilePoint=await evaluate('cesiumFixture.project(-9.1503,38.7503)');
+  if(browserName==='chromium'){
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:mobilePoint.x,y:mobilePoint.y}]});
+    await page.waitForTimeout(750);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+  }else{
+    const canvas=page.getByLabel('Cesium 3D map canvas'),pointer={pointerId:1,pointerType:'touch',isPrimary:true,clientX:mobilePoint.x,clientY:mobilePoint.y};
+    await canvas.dispatchEvent('pointerdown',pointer);await page.waitForTimeout(750);await canvas.dispatchEvent('pointerup',pointer);
+  }
+  await until("cesiumFixture.events.some(e=>e.kind==='context')");
+  assert.deepEqual(external,[],'No default imagery, geocoder, ion token, or unrelated network request');
+  assert.deepEqual(failedAssets,[],'All Cesium workers and assets must load under cross-origin isolation');
+  assert.deepEqual(failures,[]);
+  assert.equal(observations.filter(o=>o.result==='VALID').length,1);
+  console.log(JSON.stringify({passed:true,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:[
+    'lazy 3D admission','real GLB rendering','attribution','depth-backed picking','place selection','marker drafting',
+    'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
+    'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',
+    'OSM trails, labels, categories and attribution','scan rectangle + modifiers','hidden suspension','camera/draft handoff',
+    'mobile long press','no external services','cross-origin isolation']}));
+}finally{await browser?.close();await server?.close();await rm(scratch,{recursive:true,force:true});}

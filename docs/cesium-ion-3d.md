@@ -1,0 +1,75 @@
+# Cesium ion 3D view
+
+The active renderer uses CesiumJS 1.146.0 and Google Photorealistic 3D Tiles,
+ion asset **2275207**. MapLibre remains the 2D/offline renderer. Legacy Google
+Maps code, contracts and encrypted accounts remain for one-release rollback;
+the new UI does not select that renderer.
+
+## Accounts and credentials
+
+Administration → Accounts exposes Cesium ion in place of Google Maps. Platform
+encrypts the token and supports up to 32 accounts per provider, with ordering,
+preferred selection, enable/disable, rotation and exact-account tests. Tests do
+not enable accounts. DGT and existing Google accounts are not deleted or changed.
+
+RockDev leases the token over Platform's authenticated provider boundary and
+resolves only the fixed ion asset. The browser receives a delegated Google
+streaming URL and attribution, never the ion token. That URL is also a credential:
+never log it or persist it in analytics, projects or offline bundles. Broker
+requests have fixed destinations, bounded bodies/time and no redirects.
+
+The existing 150/day and 4,500/month admission ledger is shared with legacy 3D;
+it is an application safety limit, not a provider billing guarantee. Tests and
+failed starts count. A session can try at most three accounts, and only a
+broker-confirmed authentication failure permits fallback. Quota, network,
+schema and browser errors never rotate accounts. Browser observations cannot
+declare credentials invalid. Account configuration revisions invalidate stale
+selections, and replayed requests retain their original admission and account.
+
+## MapLibre parity
+
+Both renderers consume `WorkspaceMapProps`. Drafts, filters, selected records,
+camera URLs and tools remain workspace state. Cesium provides native coordinate
+editing, marker/approach drafting, keyboard/drag handles, inspection, context
+menus, scan point/rectangle modifiers, coverage/mask/rule polygons with holes,
+access paths/parking, hierarchy/candidate clusters and footprint/locate actions.
+Ordinary markers use GPU billboards; only editor handles use DOM elements.
+OSM trails, names and POI categories use bounded published PMTiles reads.
+
+XYZ, WMS EPSG:3857, PMTiles and rock-type rasters share ordered alpha composition,
+revision replacement, clipping and overzoom. Draping uses the pinned engine's
+experimental tileset imagery API; engine upgrades require real-pixel regression
+tests. Numerical elevation/profiles use retained RockDev sources, never extracted
+Google geometry. Provider attribution stays visible. No Google mesh analysis,
+export, offline download or service-worker caching is introduced.
+
+The viewer starts lazily, suspends while hidden, and falls back to MapLibre for
+offline operation, unsupported WebGL or startup failure. Drawpile's cross-origin
+isolation remains enabled. Cesium runtime assets are excluded from PWA precaching.
+
+## Tests and deployment
+
+Run `npm run test:cesium-map-regressions` and the `cesium-*` API/contract tests.
+The real-browser suite uses an owned synthetic GLB and local raster pixels,
+blocks unrelated network requests and requires no live provider account.
+Set `ROCKDEV_TEST_BROWSER=firefox` to run it with Playwright Firefox; the default
+is Chromium (override its executable with `ROCKDEV_TEST_CHROMIUM`). The suite
+checks actual rendered raster pixels, mesh picking and native editing in both.
+The historical `map-views-browser.mjs` targets the retired Google UI;
+`test:google-map-regressions` now tests retained compatibility helpers only.
+
+1. Apply Platform migration `079_rockdev_cesium_ion.sql`, then RockDev migration
+   `272_cesium_3d_runtime_accounts.sql`. Neither resets usage or existing accounts.
+2. Deploy matching Platform provider routes, integration catalogue and gateway
+   allowlists, then RockDev's API/frontend, through scoped signed releases.
+3. Use Accounts or Platform's `compose.cesium-ion-import.yaml` private-file
+   consumer to commission the supplied token. The importer is idempotent and
+   audits a non-human service principal, with no Keycloak or owner-login authority.
+   Use operator-owned 0400/0600 input copies; remove them immediately afterwards.
+   Prefer an asset-read-only token, but do not rotate a supplied token implicitly.
+4. Enable `ROCKDEV_CESIUM_3D_ENABLED=true` only after migrations/account setup,
+   then run bounded live browser acceptance with an owned machine-E2E lease.
+
+Rollback disables that flag and activates the previous signed RockDev/Platform
+release. Preserve both additive migrations, account pools and usage history.
+Do not restore a whole database just to roll back the renderer.

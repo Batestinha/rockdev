@@ -12,7 +12,8 @@ const synthetic=(p:PMTiles)=>p.source.getKey().startsWith('https://browser-fixtu
 PMTiles.prototype.getHeader=async function(){return synthetic(this)?{minZoom:10,maxZoom:15,minLon:-9.6,minLat:36.9,maxLon:-6.1,maxLat:42.2,centerZoom:14,centerLon:-9.091,centerLat:38.441,tileType:1} as any:header.call(this);};
 PMTiles.prototype.getMetadata=async function(){return synthetic(this)?{vector_layers:['trails','pois','earth','landcover','landuse','water','buildings','boundaries','roads','places'].map(id=>({id,fields:{}}))}:metadata.call(this);};
 function mvt(z:number,x:number,y:number) {
-  const lon=-9.091,lat=38.441,n=2**z,px=(lon+180)/360*n,py=(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n;
+  const [lon,lat]=((globalThis as any).cesiumFixture?.osmCenter??[-9.091,38.441]) as [number,number];
+  const n=2**z,px=(lon+180)/360*n,py=(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n;
   if(Math.floor(px)!==x||Math.floor(py)!==y)return;
   const cx=Math.round((px-x)*4096),cy=Math.round((py-y)*4096),p=new Pbf();
   const layer=(name:string,type:number,props:Record<string,string|number>,geometry:number[])=>p.writeMessage(3,(_,l)=>{
@@ -23,6 +24,7 @@ function mvt(z:number,x:number,y:number) {
   },null);
   layer('trails',2,{name:'Fixture trail',trailClass:'PATH',accessClass:'PUBLIC'},[9,(cx-100)*2,cy*2,10,400,0]);
   layer('pois',1,{name:'Fixture viewpoint',kind:'viewpoint',min_zoom:10},[9,cx*2,cy*2]);
+  layer('places',1,{name:'Fixture village',kind:'village',min_zoom:10},[9,(cx+100)*2,(cy+100)*2]);
   return p.finish().slice().buffer;
 }
 PMTiles.prototype.getZxy=async function(z,x,y,signal){if(!synthetic(this))return tile.call(this,z,x,y,signal);const data=mvt(z,x,y);return data?{data}:undefined;};

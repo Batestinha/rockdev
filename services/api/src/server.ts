@@ -12,6 +12,7 @@ import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
 import {Google3DRuntimeService,GoogleRuntimeError} from './rockdev/google-3d-runtime-service.js';
+import {Cesium3DRuntimeService,CesiumRuntimeError} from './rockdev/cesium-3d-runtime-service.js';
 import type {PlatformProviderAccounts} from './platform-provider-accounts.js';
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
 import { NationalAcquisitionService } from "./rockdev/national-acquisition-service.js";
@@ -299,6 +300,7 @@ export function createServer(input: {
     merginPlaceCommands?: boolean;
     offlineSyncV9?: boolean;
     offlineSyncV10?:boolean;
+    cesium3D?:boolean;
   };
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
@@ -605,6 +607,28 @@ export function createServer(input: {
   };
 
   const google3DLoads = new Google3DLoadService(input.pool);
+  const cesiumRuntime=input.providerAccounts&&input.featureFlags?.cesium3D===true
+    ?new Cesium3DRuntimeService(input.pool,input.providerAccounts):undefined;
+  const cesiumResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
+    reply.header('cache-control','private, no-store').header('pragma','no-cache').header('referrer-policy','no-referrer');
+    if(!cesiumRuntime)return reply.code(503).send({error:'provider_accounts_unavailable'});
+    try{return await work();}catch(error){
+      if(error instanceof z.ZodError)return reply.code(400).send({error:'invalid_cesium_3d_request'});
+      if(error instanceof CesiumRuntimeError)return reply.code(error.code==='limit_reached'?429:409)
+        .send({error:'cesium_3d_'+error.code,...(error.allowance?{allowance:error.allowance}:{})});
+      return reply.code(503).send({error:'cesium_3d_runtime_unavailable'});
+    }
+  };
+  server.get('/v1/rockdev/maps/cesium-3d/configuration',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',()=>cesiumResponse(reply,()=>cesiumRuntime!.configuration())));
+  server.post('/v1/rockdev/maps/cesium-3d/starts',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',actor=>cesiumResponse(reply,()=>cesiumRuntime!.start(actor.topomareUserId,request.body))));
+  server.post('/v1/rockdev/maps/cesium-3d/tests',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.admin',actor=>cesiumResponse(reply,()=>cesiumRuntime!.start(actor.topomareUserId,request.body,true))));
+  server.post('/v1/rockdev/maps/cesium-3d/observations',{bodyLimit:1024},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',actor=>cesiumResponse(reply,async()=>{
+      await cesiumRuntime!.observe(actor.topomareUserId,request.body);return reply.code(204).send();
+    })));
   const googleRuntime=input.providerAccounts?new Google3DRuntimeService(input.pool,input.providerAccounts):undefined;
   const googleResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
     reply.header('cache-control','private, no-store').header('pragma','no-cache');

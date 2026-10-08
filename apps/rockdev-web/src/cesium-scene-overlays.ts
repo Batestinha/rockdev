@@ -1,0 +1,214 @@
+import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
+  LabelStyle,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
+  type Entity,type Viewer} from 'cesium';
+import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
+import type {WorkspaceMapProps} from './workspace-map-types.js';
+import type {MapViewport} from './map-view-policy.js';
+import {markerImage,lifecyclePresentation,candidatePresentation,candidateStatusPresentation,
+  candidateClusterColor,trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
+import {discoveryMarkerImage} from './discovery-marker.js';
+import {isCurrentDetectorCandidate} from './detector-map-policy.js';
+import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
+import {GoogleClusterIdentity} from './google-cluster-identity.js';
+import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
+import {geometryDraftGeoJson} from './place-geometry-map.js';
+import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
+import {buildingMapFacts,poiCategory} from './map-annotations.js';
+import type {OsmSceneFeature} from './osm-overlay-features.js';
+
+type Point=readonly number[];
+type Action={priority:number;run:()=>void};
+const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
+const color=(value:string,alpha=1)=>Color.fromCssColorString(value).withAlpha(alpha);
+
+/** Entity collections batch markers into GPU billboards, not thousands of DOM
+ * nodes. RockDev/OSM data only: never sample/export Google's mesh as evidence. */
+export class CesiumSceneOverlays {
+  readonly data=new CustomDataSource('RockDev workspace');
+  readonly osm=new CustomDataSource('OpenStreetMap');
+  private readonly actions=new Map<string,Action>();
+  private readonly osmActions=new Map<string,Action>();
+  private readonly images=new Map<string,HTMLCanvasElement>();
+  private readonly clusters=new GoogleClusterIdentity();
+  private readonly osmCredit=new Credit('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',true);
+  constructor(private readonly viewer:Viewer){void viewer.dataSources.add(this.data);void viewer.dataSources.add(this.osm);}
+  action(picks:unknown[]){
+    return picks.flatMap(p=>{const id=(p as {id?:Entity})?.id?.id;const action=id?(this.actions.get(id)??this.osmActions.get(id)):undefined;
+      return action?[action]:[];}).sort((a,b)=>b.priority-a.priority)[0];
+  }
+  private image(key:string,pixels:()=>ImageData){
+    const previous=this.images.get(key);if(previous)return previous;
+    const data=pixels(),canvas=document.createElement('canvas');canvas.width=data.width;canvas.height=data.height;
+    canvas.getContext('2d')!.putImageData(data,0,0);
+    if(this.images.size>=512)this.images.delete(this.images.keys().next().value!);
+    this.images.set(key,canvas);return canvas;
+  }
+  private glyph(text:string,fill='#fffdf7',selected=false){
+    return this.image('glyph:'+text+fill+selected,()=>{
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=80;const ctx=canvas.getContext('2d')!;
+      ctx.beginPath();ctx.arc(40,40,34,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();
+      ctx.lineWidth=selected?7:4;ctx.strokeStyle=selected?'#102a43':'#fff';ctx.stroke();
+      ctx.fillStyle='#102a43';ctx.font='bold 26px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,40,41);
+      return ctx.getImageData(0,0,80,80);
+    });
+  }
+  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement,size=36,label=false){
+    return source.entities.add({id,name:title,position:position(coordinate),
+      billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
+        heightReference:HeightReference.CLAMP_TO_GROUND,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+      ...(label?{label:{text:title,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
+        fillColor:Color.fromCssColorString('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
+        heightReference:HeightReference.CLAMP_TO_GROUND,pixelOffset:new Cartesian2(0,size/2+7),
+        verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
+        disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
+  }
+  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed=false,restricted=false){
+    if(coordinates.length<2)return;
+    source.entities.add({id,polyline:{positions:coordinates.map(position),width,clampToGround:true,
+      classificationType:ClassificationType.CESIUM_3D_TILE,
+      material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:12}):
+        restricted?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(RESTRICTED_TRAIL_CASING),outlineWidth:2}):color(stroke)}});
+  }
+  private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
+    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false){
+    const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
+    polygons.forEach((rings,index)=>{
+      if(!rings[0]?.length)return;const key=id+':'+index;
+      if(opacity>0)source.entities.add({id:key,polygon:{
+        hierarchy:new PolygonHierarchy(rings[0].map(position),rings.slice(1).map(ring=>new PolygonHierarchy(ring.map(position)))),
+        material:color(fill,opacity),classificationType:ClassificationType.CESIUM_3D_TILE,
+      }});
+      if(action)(source===this.osm?this.osmActions:this.actions).set(key,action);
+      rings.forEach((ring,i)=>{if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed);
+        if(action)(source===this.osm?this.osmActions:this.actions).set(key+':edge:'+i,action);});
+    });
+  }
+  sync(props:WorkspaceMapProps,view:MapViewport,profile:Point[]=[]){
+    const source=this.data;source.entities.suspendEvents();
+    try{
+      source.entities.removeAll();this.actions.clear();
+      const places=new Map(props.hierarchyPlaces.map(p=>[p.placeId,p]));
+      const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
+      const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view);
+      for(const node of nodes){
+        if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place)continue;
+        const kind=place.kind==='BOULDER'?place.featureKind:place.kind,key='place:'+place.placeId,active=selected.has(place.placeId);
+        this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
+          this.image(kind+place.lifecycle,()=>markerImage(kind,place.lifecycle)),active?44:36,props.namesEnabled??true);
+        this.actions.set(key,{priority:mapPlacePriority(place,active),run:()=>{
+          const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
+          const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
+          if(props.onNodeSelect)props.onNodeSelect(overlap??node);else props.onSelect(place.placeId);
+        }});
+      }
+      const candidates=props.showDetectorCandidates?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[];
+      const byId=new Map(candidates.map(c=>[c.candidateId,c]));
+      // Same 30px radius and final expansion level as MapLibre.
+      const index=googleMarkerClusterIndex(candidates.map(c=>({type:'Feature',geometry:c.location,
+        properties:{id:c.candidateId,selected:c.candidateId===props.selectedDetectorCandidateId}})),30,20);
+      const clustered=googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom);
+      const groups=clustered.filter(c=>c.kind==='cluster').map(result=>({result,members:googleClusterLeafIds(index,result.clusterId)}));
+      const stableIds=this.clusters.reconcile(groups),groupById=new Map(groups.map((g,i)=>[g.result.clusterId,{...g,id:stableIds[i]!}]));
+      for(const item of clustered){
+        if(item.kind==='cluster'){
+          const group=groupById.get(item.clusterId)!,active=group.members.includes(props.selectedDetectorCandidateId??'');
+          const id='candidate-group:'+group.id;
+          this.marker(source,id,item.coordinate,item.count+' discovery candidates',this.glyph(item.abbreviatedCount,candidateClusterColor(item.count),active),
+            item.count<25?32:item.count<100?42:54);
+          this.actions.set(id,{priority:active?110:30,run:()=>props.onCandidateGroupSelect?.({
+            ids:group.members,coordinate:item.coordinate,zoom:index.getClusterExpansionZoom(item.clusterId)})});
+        }else{
+          const candidate=byId.get(item.id)!;const id='candidate:'+candidate.candidateId,active=candidate.candidateId===props.selectedDetectorCandidateId;
+          this.marker(source,id,candidate.location.coordinates,candidatePresentation[candidate.candidateKind].label+' · '+candidateStatusPresentation[candidate.status].label,
+            this.image(candidate.candidateKind+candidate.status,()=>discoveryMarkerImage(candidate.candidateKind,candidate.status)),active?44:36);
+          this.actions.set(id,{priority:active?100:1,run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
+        }
+      }
+      if(props.fanNode?.kind==='COUNT_GROUP'){
+        const children=props.fanNode.children.slice(0,32),radius=Math.min(110,Math.max(48,children.length*12));
+        const scale=360/(512*2**view.zoom);
+        children.forEach((child,i)=>{
+          const angle=-Math.PI/2+i*2*Math.PI/children.length,center=props.fanNode!.point,
+            coordinate:[number,number]=[center[0]+Math.cos(angle)*radius*scale,center[1]-Math.sin(angle)*radius*scale*Math.cos(center[1]*Math.PI/180)],
+            key='fan:'+child.placeId,place=places.get(child.placeId),kind=place?.kind==='BOULDER'?place.featureKind:child.kind,
+            lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
+          this.marker(source,key,coordinate,child.name,this.image(kind+lifecycle,()=>markerImage(kind,lifecycle)),36,true);
+          this.line(source,key+':line',[child.point,coordinate],'#102a43',2);
+          this.actions.set(key,{priority:600,run:()=>props.onSelect(child.placeId)});
+        });
+      }
+      if(props.geographicSelection)this.marker(source,'geographic',props.geographicSelection.location.coordinates,
+        props.geographicSelection.name,this.glyph('⌖'),40,true);
+      if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
+      if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
+      if(props.selectedFootprint)this.area(source,'footprint',props.selectedFootprint.footprint,'#facc15',.16,4);
+      const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
+        props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
+      for(const f of coverage.features)if(f.geometry.type==='Polygon'||f.geometry.type==='MultiPolygon'){
+        const p=f.properties!;this.area(source,'coverage:'+f.id,f.geometry,p.selected?'#facc15':String(p.borderColor),
+          Number(p.opacity),p.selected?5:Number(p.borderWidth),String(p.color),
+          {priority:-20,run:()=>props.onScanCoverageSelect?.(String(f.id))});
+      }
+      for(const cell of props.prioritySelection??[])this.area(source,'selection:'+cell.id,cell.geometry,'#facc15',0,5);
+      (props.priorityRulePreview??[]).forEach((cell,i)=>this.area(source,'rule:'+i,cell.geometry,'#06b6d4',0,3,'#06b6d4',undefined,true));
+      if(props.priorityRuleArea)this.area(source,'rule-area',props.priorityRuleArea,'#06b6d4',0,3,'#06b6d4',undefined,true);
+      if(props.geologyOutline)this.area(source,'geology-outline',props.geologyOutline,'#e11d48',0,3);
+      for(const cell of props.scanningCells??[]){
+        const key='scan:'+cell.x+':'+cell.y;this.area(source,key,cell.geometry,cell.unknown.length?'#d97706':cell.stageId?'#0891b2':'#64748b',0,2);
+        cell.mask.components.forEach((part,i)=>{if(part.geometry)this.area(source,key+':mask:'+i,part.geometry,
+          part.kind==='URBAN'?'#b45309':'#7e22ce',.25,0);});
+      }
+      const drafts=[...geometryDraftGeoJson(props.geometryDraft).features,...(props.approachDraft?.data.features??[])];
+      drafts.forEach((feature,i)=>{
+        const p=feature.properties??{},g=feature.geometry,key='geometry:'+i,stroke=p.kind==='candidate'?'#eab308':p.kind==='radius'?'#06b6d4':'#7c3aed';
+        if(g.type==='Point')this.marker(source,key,g.coordinates,String(p.name??p.kind),this.glyph(
+          p.index===undefined?'•':String(Number(p.index)+1),p.selected?'#facc15':'#fffdf7'),p.selected?28:22);
+        else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.kind==='anchors'||p.kind==='candidate');
+        else if(g.type==='Polygon'||g.type==='MultiPolygon')this.area(source,key,g,stroke,.12,2);
+      });
+      this.line(source,'profile',profile,'#d4380d',3,true);
+      if(props.accessOverlay){
+        const overlay=props.accessOverlay;
+        for(const line of overlay.lines){
+          const key='access:'+line.lineId;this.line(source,key,line.coordinates,line.preferred?'#15803d':'#64748b',line.preferred?6:4);
+          if(!props.approachDraft)this.actions.set(key,{priority:150,run:()=>overlay.onPaths(line.choices)});
+        }
+        for(const parking of overlay.parkings){
+          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.glyph('P','#bfdbfe'),32,true);
+          if(!props.approachDraft)this.actions.set(key,{priority:160,run:()=>overlay.onParking(parking.parkingId)});
+        }
+      }
+    }finally{source.entities.resumeEvents();this.viewer.scene.requestRender();}
+  }
+  syncOsm(features:OsmSceneFeature[],props:WorkspaceMapProps){
+    const source=this.osm;source.entities.suspendEvents();
+    if(features.length)this.viewer.creditDisplay.addStaticCredit(this.osmCredit);
+    else this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
+    try{source.entities.removeAll();this.osmActions.clear();
+      for(const feature of features){
+        const id='osm:'+feature.key,p=feature.properties,g=feature.geometry,name=String(p.name??p['name:pt']??p.kind??'');
+        if(feature.kind==='TRAIL'&&g.type==='LineString'){
+          const style=trailPresentation[p.trailClass as keyof typeof trailPresentation]??trailPresentation.PATH;
+          const restricted=p.accessClass==='PRIVATE'||p.accessClass==='PROHIBITED';
+          if(restricted)this.line(source,id+':casing',g.coordinates,RESTRICTED_TRAIL_CASING,6);
+          this.line(source,id,g.coordinates,style.color,3,style.dash[1]!==0);
+          this.osmActions.set(id,{priority:-10,run:()=>props.onTrailSegment?.(p)});
+        }else if(feature.kind==='BUILDING'&&g.type==='Polygon'){
+          this.area(source,id,g,'#c9c6be',.2,1,'#c9c6be',{priority:-30,run:()=>props.onBuildingSelect?.(buildingMapFacts(p))});
+        }else{
+          const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
+          if(!point)continue;
+          if(feature.kind==='POI'){
+            const glyph={OUTDOORS:'◇',TRANSPORT:'↔',FACILITIES:'i',FOOD:'☕',STAY:'⌂',OTHER:'·'}[poiCategory(String(p.kind??''))];
+            this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name));
+          }else source.entities.add({id,position:position(point),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
+            fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
+            heightReference:HeightReference.CLAMP_TO_GROUND,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+        }
+      }
+    }finally{source.entities.resumeEvents();this.viewer.scene.requestRender();}
+  }
+  destroy(){if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
+    this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);}
+    this.actions.clear();this.osmActions.clear();this.images.clear();}
+}

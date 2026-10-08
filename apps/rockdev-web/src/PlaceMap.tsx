@@ -6,7 +6,7 @@ import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
 import {attachAccessOverlayEvents} from './access-overlay-events.js';
-import {rockTypeProtocol,disposeRockTypeRenderer} from './rock-type-protocol.js';
+import {rockTypeProtocol,retainRockTypeRenderer} from './rock-type-protocol.js';
 import type {
   DiscoveryMapMarker, PrioritySelectedCell, PriorityRulesStatus,
   DiscoveryCoverageMode, MapLayerDescriptor, MapLayerState,
@@ -76,38 +76,8 @@ import {
   installPoiIcons, mapAnnotationLayers, MAP_FONT, MAP_GLYPH_URL, type BuildingMapFacts, type MapAnnotationPreferences,
 } from "./map-annotations.js";
 
-export type TerrainMeasurement = {
-  kind: "ELEVATION";
-  status: TerrainSampleStatus;
-  coordinate: [number, number];
-  elevationMetres?: number;
-  sourceId?: string;
-  nativeResolutionMetres?: number;
-  samplingResolutionMetres?:number;
-  verticalDatum?:string;
-  surfaceModel?:boolean;
-  sourceTitle?:string;
-} | {
-  kind: "PROFILE";
-  status: TerrainSampleStatus;
-  from: [number, number];
-  to: [number, number];
-  samples: TerrainProfileSample['samples'];
-  sourceId?: string;
-  nativeResolutionMetres?: number;
-  verticalDatum?:string;
-  surfaceModel?:boolean;
-  sourceTitle?:string;
-};
-
-export interface TrailSegmentFacts {
-  osmWayId?: string;
-  trailClass?: string;
-  name?: string;
-  ref?: string;
-  surface?: string;
-  accessClass?: string;
-}
+export type {TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
+import type {WorkspaceMapProps,TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
 const EMPTY_SELECTED_NODE_IDS:readonly string[]=[];
 
 function sourceName(_catalog: RockdevMapCatalog, source: RockdevMapSource): string {
@@ -628,76 +598,7 @@ export function PlaceMap({
   onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
   coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
-}: {
-  rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
-  onRasterError?:(message:string|undefined)=>void;
-  inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
-  coverageMode?:DiscoveryCoverageMode;coverageOpacity?:number;
-  scanCoverage?:DiscoveryCoverage;
-  geologyOutline?:PrioritySelectedCell['geometry'];
-  scanningOrigin?:[number,number];scanningCells?:ScanningZod.infer<typeof ScanningCellPreviewSchema>['cells'];
-  priorityRulePreview?:PriorityRulesStatus['examples'];priorityRuleArea?:PrioritySelectedCell['geometry'];
-  prioritySelection?:readonly PrioritySelectedCell[];selectionMode?:SelectionOperation;onSelectionGesture?:(gesture:SelectionGesture)=>void;
-  selectingScanCells?:boolean;selectedScanCellIds?:readonly string[];
-  showScanCoverage?:boolean;
-  scanCoverageStale?:boolean;
-  onScanCoverageSelect?:(id:string)=>void;
-  active?: boolean;
-  cameraRequest?: MapCameraRequest;
-  mapRevealRevision?:number;
-  onCameraChange?: (camera: MapCamera) => void;
-  mapBottomInset?: number;
-  hierarchyPlaces: RockdevPlaceV4[];
-  selectedPlaceId?: string;
-  selectedNodeKey?:string;
-  selectedNodePlaceIds?:readonly string[];
-  onNodeSelect?:(node:MapNodeV1)=>void;
-  exploreNode?:{node:MapNodeV1;revision:number};
-  fanNode?:MapNodeV1;
-  selectedFootprint?: ContainerPlace;
-  footprintFocusRevision?: number;
-  imageryRefresh?:number;
-  detectorCandidates?: DiscoveryMapMarker[];
-  showDetectorCandidates?: boolean;
-  selectedDetectorCandidateId?: string;
-  mapCatalog?: RockdevMapCatalog;
-  baseSourceId?: string;
-  overlaySourceIds: string[];
-  portablePackRevision?: string;
-  imageryArchiveRevision?: string;
-  geologyArchiveRevision?: string;
-  terrainEnabled: boolean;
-  terrainTool: TerrainTool;
-  coordinatePicking: boolean;
-  online?: boolean;
-  markerPlacementEnabled?: boolean;
-  draftMarker?: [number, number];
-  geometryDraft?: PlaceGeometryDraft;
-  approachDraft?:WorkspaceApproachDraft;
-  accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
-  geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
-  onSelect: (placeId: string) => void;
-  onDetectorCandidateSelect?: (candidateId: string) => void;
-  onCandidateGroupSelect?: (choice: DiscoveryCandidateChoice) => void;
-  candidateGroupExplore?: {coordinate:[number,number];zoom:number;revision:number};
-  onCoordinatePick: (longitude: number, latitude: number) => void;
-  onDraftMarkerChange?: (coordinate: [number, number]) => void;
-  onMapContextMenu?: (point:MapContextPoint|undefined)=>void;
-  onTrailSegment?: (facts: TrailSegmentFacts) => void;
-  onTerrainMeasurement?: (measurement: TerrainMeasurement) => void;
-  onViewportChange?: (viewport: {
-    west: number; south: number; east: number; north: number; zoom: number;
-  }) => void;
-  namesEnabled?: boolean;
-  poisEnabled?: boolean;
-  poiCategories?: readonly string[];
-  buildingsEnabled?: boolean;
-  hillshadeEnabled?: boolean;
-  geographicSelection?: GeographicSearchEntry;
-  geographicLocateRevision?: number;
-  discoveryLocate?: { coordinate: [number, number]; revision: number };
-  onBuildingSelect?: (facts: BuildingMapFacts) => void;
-}) {
+}: WorkspaceMapProps) {
   const {t}=useLanguage();
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
@@ -1082,7 +983,7 @@ export function PlaceMap({
     if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity);
   },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);
 
-  useEffect(()=>()=>{maplibregl.removeProtocol('rocktypes');disposeRockTypeRenderer();},[]);
+  useEffect(()=>{const release=retainRockTypeRenderer();return()=>{maplibregl.removeProtocol('rocktypes');release();};},[]);
   useEffect(()=>{
     if(!map.current||!loaded.current)return;
     maplibregl.addProtocol('rocktypes',rockTypeProtocol);

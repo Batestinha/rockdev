@@ -1,0 +1,69 @@
+import {Cartesian2,Cartesian3,Cartographic,HeadingPitchRange,Matrix4,Math as CMath,Rectangle,type Viewer} from 'cesium';
+import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
+const circumference=40075016.68557849;
+export function cameraRange(camera:MapCamera,height:number,fov=Math.PI/3){
+  return circumference*Math.cos(CMath.toRadians(camera.center[1]))/512/2**camera.zoom*
+    Math.max(1,height)/(2*Math.tan(fov/2));
+}
+/** Only depth-backed scene positions are acceptable for edits. Never silently
+ * save ellipsoid intersections where mesh/terrain has not loaded or in sky. */
+export function pickSceneCoordinate(viewer:Viewer,point:Cartesian2):[number,number]|undefined{
+  if(!viewer.scene.pickPositionSupported)return;
+  const value=viewer.scene.pickPosition(point);if(!value)return;
+  const coordinate=Cartographic.fromCartesian(value);
+  if(!coordinate||!Number.isFinite(coordinate.longitude)||Math.abs(coordinate.latitude)>CMath.toRadians(85))return;
+  return [CMath.toDegrees(coordinate.longitude),CMath.toDegrees(coordinate.latitude)];
+}
+/** drillPick/height sampling use offscreen passes. Read editor coordinates only
+ * after a fresh main-view render, never from one of those stale depth buffers. */
+export function pickSceneCoordinateAfterRender(viewer:Viewer,point:Cartesian2):Promise<[number,number]|undefined>{
+  if(viewer.isDestroyed())return Promise.resolve(undefined);
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{remove();resolve(undefined);},2000);
+    const remove=viewer.scene.postRender.addEventListener(()=>{
+      remove();clearTimeout(timer);resolve(viewer.isDestroyed()?undefined:pickSceneCoordinate(viewer,point));
+    });viewer.scene.requestRender();
+  });
+}
+export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA):MapCamera{
+  const canvas=viewer.canvas,point=new Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2);
+  // Ellipsoid is appropriate for navigation only, never for editor callbacks.
+  const target=viewer.scene.pickPositionSupported?viewer.scene.pickPosition(point):undefined;
+  const ground=target??viewer.camera.pickEllipsoid(point);
+  if(!ground)return previous;
+  const cartographic=Cartographic.fromCartesian(ground),center:[number,number]=[CMath.toDegrees(cartographic.longitude),CMath.toDegrees(cartographic.latitude)];
+  const distance=Cartesian3.distance(viewer.camera.positionWC,ground),frustum=viewer.camera.frustum;
+  const fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
+  const zoom=Math.log2(circumference*Math.cos(cartographic.latitude)*Math.max(1,canvas.clientHeight)/(1024*Math.max(1,distance)*Math.tan(fov/2)));
+  return {center,zoom:Math.max(0,Math.min(22,zoom)),bearing:CMath.toDegrees(viewer.camera.heading)};
+}
+export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera.pitch){
+  const frustum=viewer.camera.frustum,fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
+  const center=Cartesian3.fromDegrees(...next.center);
+  // sampleHeight queries only the already rendered scene to place the camera,
+  // not to derive or persist terrain measurements.
+  const height=viewer.scene.sampleHeightSupported?viewer.scene.sampleHeight(Cartographic.fromDegrees(...next.center)):undefined;
+  const target=height===undefined?center:Cartesian3.fromDegrees(...next.center,height);
+  viewer.camera.lookAt(target,new HeadingPitchRange(CMath.toRadians(next.bearing),
+    Math.max(-Math.PI/2,Math.min(-Math.PI/12,pitch)),Math.max(8,cameraRange(next,viewer.canvas.clientHeight,fov))));
+  viewer.camera.lookAtTransform(Matrix4.IDENTITY);viewer.scene.requestRender();
+}
+export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
+  const rect=viewer.camera.computeViewRectangle();
+  if(rect&&rect.width<Math.PI)return {west:CMath.toDegrees(rect.west),south:Math.max(-85,CMath.toDegrees(rect.south)),
+    east:CMath.toDegrees(rect.east),north:Math.min(85,CMath.toDegrees(rect.north)),zoom:camera.zoom};
+  const span=Math.min(170,360*viewer.canvas.clientHeight/(512*2**camera.zoom));
+  return {west:Math.max(-180,camera.center[0]-span),east:Math.min(180,camera.center[0]+span),
+    south:Math.max(-85,camera.center[1]-span),north:Math.min(85,camera.center[1]+span),zoom:camera.zoom};
+}
+export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0){
+  if(!coordinates.length)return;
+  const west=Math.min(...coordinates.map(c=>c[0]!)),east=Math.max(...coordinates.map(c=>c[0]!)),
+    south=Math.min(...coordinates.map(c=>c[1]!)),north=Math.max(...coordinates.map(c=>c[1]!));
+  if(east-west<1e-6&&north-south<1e-6){moveSceneCamera(viewer,{center:[west,south],zoom:18,bearing:0});return;}
+  const padding=Math.max(.00005,Math.max(east-west,north-south)*.15);
+  const rectangle=Rectangle.fromDegrees(west-padding,south-padding,east+padding,north+padding);
+  viewer.camera.setView({destination:rectangle});
+  if(bottomInset>0)viewer.camera.zoomOut(viewer.camera.positionCartographic.height*Math.min(1,bottomInset/Math.max(1,viewer.canvas.clientHeight)));
+  viewer.scene.requestRender();
+}

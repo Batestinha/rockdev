@@ -1,10 +1,10 @@
 import {useCallback,useEffect,useState} from 'react';
 import {Alert,Button,Card,Form,Input,List,Modal,Select,Space,Switch,Tag,Typography} from 'antd';
 import {ProviderCredentialSchema,type ProviderKey,type ProviderAccountList,type ProviderAccountMetadata,
-  type Google3DAttempt} from '@topomare/rockdev-contracts';
+  type Cesium3DAttempt} from '@topomare/rockdev-contracts';
 import {providerAccounts} from './provider-accounts-api.js';
-import {testGoogle3D,observeGoogle3D} from './google-3d-runtime-api.js';
-import {GoogleAccountTest} from './GoogleAccountTest.js';
+import {testCesium3D,observeCesium3D} from './cesium-3d-runtime-api.js';
+import {CesiumAccountTest} from './CesiumAccountTest.js';
 import {validateDgtCredential,loadDgtCredentialValidation} from './dgt-acquisition-api.js';
 import {useLanguage} from './language.js';
 
@@ -12,8 +12,8 @@ function AccountPool({provider,title}:{provider:ProviderKey;title:string}){
   const {t,tm}=useLanguage();
   const [pool,setPool]=useState<ProviderAccountList>(),[error,setError]=useState<string>();
   const [busy,setBusy]=useState(false),[editing,setEditing]=useState<ProviderAccountMetadata|'new'>();
-  const [probe,setProbe]=useState<Google3DAttempt>(),[status,setStatus]=useState<string>();
-  const [form]=Form.useForm<{label:string;login?:string;password?:string;projectId?:string;apiKey?:string}>();
+  const [probe,setProbe]=useState<Cesium3DAttempt>(),[status,setStatus]=useState<string>();
+  const [form]=Form.useForm<{label:string;login?:string;password?:string;accessToken?:string}>();
   const refresh=useCallback(async()=>setPool(await providerAccounts(provider)),[provider]);
   useEffect(()=>{void refresh().catch(()=>setError('Provider accounts are unavailable.'));},[refresh]);
   const perform=async(work:()=>Promise<void>)=>{setBusy(true);setError(undefined);
@@ -28,18 +28,20 @@ function AccountPool({provider,title}:{provider:ProviderKey;title:string}){
     form.setFieldValue('label',account==='new'?'':account.label);setEditing(account);};
   const save=()=>perform(async()=>{
     if(!pool||!editing)return;const values=await form.validateFields();
-    const rotate=editing==='new'||!!values.password||!!values.apiKey;
-    const credential=rotate?ProviderCredentialSchema.parse(provider==='google-maps'
-      ?{provider,projectId:values.projectId,apiKey:values.apiKey}:{provider,login:values.login,password:values.password}):undefined;
+    const rotate=editing==='new'||!!values.password||!!values.accessToken;
+    const credential=rotate?ProviderCredentialSchema.parse(provider==='cesium-ion'
+      ?{provider,accessToken:values.accessToken}:{provider,login:values.login,password:values.password}):undefined;
     setPool(await providerAccounts(provider,editing==='new'?'POST':'PATCH',editing==='new'?'':'/'+editing.accountId,
       {expectedRevision:editing==='new'?pool.revision:editing.revision,label:values.label,...(credential?{credential}:{})}));
     form.resetFields();setEditing(undefined);
   });
   const test=(account:ProviderAccountMetadata)=>perform(async()=>{
     setStatus(undefined);
-    if(provider==='google-maps'){
-      setProbe(await testGoogle3D({requestId:crypto.randomUUID(),sessionId:crypto.randomUUID(),
-        selectionRevision:pool!.selectionRevision,accountId:account.accountId,credentialVersion:account.credentialVersion}));
+    if(provider==='cesium-ion'){
+      const attempt=await testCesium3D({requestId:crypto.randomUUID(),sessionId:crypto.randomUUID(),
+        selectionRevision:pool!.selectionRevision,accountId:account.accountId,credentialVersion:account.credentialVersion});
+      if(attempt.failure){setStatus(`Cesium ion broker test: ${attempt.failure}`);await refresh();}
+      else setProbe(attempt);
     }else{
       const accepted=await validateDgtCredential(account.accountId,account.credentialVersion);
       let result=await loadDgtCredentialValidation(accepted.validationId);
@@ -53,8 +55,8 @@ function AccountPool({provider,title}:{provider:ProviderKey;title:string}){
     <Space direction="vertical" style={{width:'100%'}}>
       {error?<Alert type="error" message={tm(error)} showIcon/>:null}
       {status?<Alert type="info" message={tm(status)} showIcon/>:null}
-      <Typography.Paragraph>{t(provider==='google-maps'
-        ?'Register a Google Cloud project and restricted browser API key, not a Google password. Changes reload only 3D. Each test and fallback attempt uses the shared RockDev allowance.'
+      <Typography.Paragraph>{t(provider==='cesium-ion'
+        ?'Register a Cesium ion access token with read access to Google Photorealistic 3D Tiles (asset 2275207). The token stays encrypted in Platform. Up to 32 accounts per provider. Each test and fallback attempt uses the shared RockDev 3D allowance; quota errors never rotate accounts.'
         :'Register DGT CDD logins. Credentials are encrypted in Platform and released only to the acquisition worker.')}</Typography.Paragraph>
       <Typography.Text>{t('Preferred account')}</Typography.Text>
       <Select aria-label={`${title} preferred account`} style={{width:'100%'}} disabled={busy||!pool}
@@ -90,25 +92,24 @@ function AccountPool({provider,title}:{provider:ProviderKey;title:string}){
       destroyOnClose onCancel={()=>{setEditing(undefined);form.resetFields();}} onOk={()=>void save()}>
       <Form form={form} layout="vertical" autoComplete="off" preserve={false}>
         <Form.Item name="label" label={t('Name')} rules={[{required:true,max:120}]}><Input maxLength={120}/></Form.Item>
-        {editing!=='new'?<Typography.Paragraph>{t('Leave the credential blank to keep it. Fill both fields to rotate it.')}</Typography.Paragraph>:null}
-        {provider==='google-maps'?<>
-          <Form.Item name="projectId" label="Google Cloud project ID" rules={[{required:editing==='new'}]}><Input autoComplete="off"/></Form.Item>
-          <Form.Item name="apiKey" label={t('Restricted browser API key')} rules={[{required:editing==='new'}]}><Input.Password autoComplete="new-password"/></Form.Item>
+        {editing!=='new'?<Typography.Paragraph>{t('Leave the credential blank to keep it. Enter a new credential to rotate it.')}</Typography.Paragraph>:null}
+        {provider==='cesium-ion'?<>
+          <Form.Item name="accessToken" label="Cesium ion access token" rules={[{required:editing==='new',max:4096}]}><Input.Password autoComplete="new-password" maxLength={4096}/></Form.Item>
         </>:<>
           <Form.Item name="login" label="DGT CDD login" rules={[{required:editing==='new'}]}><Input autoComplete="off"/></Form.Item>
           <Form.Item name="password" label={t('Password')} rules={[{required:editing==='new'}]}><Input.Password autoComplete="new-password"/></Form.Item>
         </>}
       </Form>
     </Modal>
-    <Modal title={t('Google account test')} open={!!probe} footer={null} destroyOnClose onCancel={()=>setProbe(undefined)}>
-      <Typography.Paragraph>{t('This tests the key in this browser. It does not enable or disable the account for other users.')}</Typography.Paragraph>
-      {probe?<GoogleAccountTest attempt={probe} onResult={result=>void perform(async()=>{
-        await observeGoogle3D({attemptId:probe.attemptId,result});setStatus(`Google browser test: ${result}`);await refresh();
+    <Modal title={t('Cesium ion account test')} open={!!probe} footer={null} destroyOnClose onCancel={()=>setProbe(undefined)}>
+      <Typography.Paragraph>{t('The broker has resolved the asset. This checks rendering in this browser without changing whether the account is enabled.')}</Typography.Paragraph>
+      {probe?<CesiumAccountTest attempt={probe} onResult={result=>void perform(async()=>{
+        await observeCesium3D({attemptId:probe.attemptId,result});setStatus(`Cesium browser test: ${result}`);await refresh();
       })}/>:null}
       {status?<Alert message={tm(status)} type="info"/>:null}
     </Modal>
   </Card>;
 }
 export function ProviderAccountsPanel(){return <Space direction="vertical" style={{width:'100%'}}>
-  <AccountPool provider="google-maps" title="Google Maps 3D"/><AccountPool provider="dgt-cdd" title="DGT CDD"/>
+  <AccountPool provider="cesium-ion" title="Cesium ion · Google Photorealistic 3D"/><AccountPool provider="dgt-cdd" title="DGT CDD"/>
 </Space>;}

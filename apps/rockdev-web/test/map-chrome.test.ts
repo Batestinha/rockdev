@@ -21,12 +21,14 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
-  it('preserves the Google view preference while temporarily editing access on the main map',()=>{
+  it('keeps native editing in the Cesium view without forcing a 2D handoff',()=>{
     const effect=workspace.slice(workspace.indexOf("useEffect(()=>{if(accessMap)"),workspace.indexOf("[Boolean(accessMap)]",workspace.indexOf("useEffect(()=>{if(accessMap)")));
     expect(effect).toContain("setCanvasTool('BROWSE')");
     expect(effect).not.toContain('setSelectingScanCells');
     expect(effect).not.toContain('setViewMode');
-    expect(workspace).toContain('if (googleUnavailableReason&&!accessMap)');
+    expect(workspace).toContain('if (cesiumUnavailableReason&&!accessMap)');
+    expect(workspace).not.toContain('const mapEditing=');
+    expect(workspace).not.toContain('googleUnavailableReason');
   });
   it("keeps archived, busted and characteristics filters in the map legend rather than the toolbar", () => {
     const toolbar=workspace.slice(workspace.indexOf('<Card size="small" className="rockdev-command-bar"'),workspace.indexOf('</Card>',workspace.indexOf('className="rockdev-command-bar"')));

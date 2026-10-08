@@ -1,0 +1,43 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {Cartesian2,Cartesian3,Event} from 'cesium';
+import {cameraRange,pickSceneCoordinate,pickSceneCoordinateAfterRender} from '../src/cesium-map-camera.js';
+import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
+
+afterEach(()=>vi.useRealTimers());
+describe('Cesium native map boundaries',()=>{
+  it('matches screen scale across zoom levels and latitudes',()=>{
+    const camera={center:[-9,39] as [number,number],zoom:15,bearing:0};
+    expect(cameraRange({...camera,zoom:16},600)).toBeCloseTo(cameraRange(camera,600)/2);
+    expect(cameraRange(camera,1200)).toBeCloseTo(cameraRange(camera,600)*2);
+  });
+  it('never substitutes the ellipsoid for a missing editing surface',()=>{
+    const ellipsoid=vi.fn(()=>Cartesian3.fromDegrees(-9,39));
+    const viewer={scene:{pickPositionSupported:true,pickPosition:()=>undefined},camera:{pickEllipsoid:ellipsoid}};
+    expect(pickSceneCoordinate(viewer as never,new Cartesian2(1,1))).toBeUndefined();
+    expect(ellipsoid).not.toHaveBeenCalled();
+    viewer.scene.pickPosition=(()=>Cartesian3.fromDegrees(-9,39,100)) as never;
+    const coordinate=pickSceneCoordinate(viewer as never,new Cartesian2(1,1))!;
+    expect(coordinate[0]).toBeCloseTo(-9);expect(coordinate[1]).toBeCloseTo(39);
+  });
+  it('reads coordinates after a fresh render, detaching the callback afterwards',async()=>{
+    const postRender=new Event(),pickPosition=vi.fn(()=>Cartesian3.fromDegrees(-9,39,100)),requestRender=vi.fn();
+    const viewer={isDestroyed:()=>false,scene:{pickPositionSupported:true,pickPosition,postRender,requestRender}};
+    const result=pickSceneCoordinateAfterRender(viewer as never,new Cartesian2(1,1));
+    expect(pickPosition).not.toHaveBeenCalled();expect(requestRender).toHaveBeenCalledOnce();
+    postRender.raiseEvent();expect((await result)![0]).toBeCloseTo(-9);expect(postRender.numberOfListeners).toBe(0);
+  });
+  it('bounds a pending pick when the renderer is suspended',async()=>{
+    vi.useFakeTimers();const postRender=new Event();
+    const result=pickSceneCoordinateAfterRender({isDestroyed:()=>false,scene:{postRender,requestRender:()=>{}}} as never,new Cartesian2());
+    await vi.advanceTimersByTimeAsync(2000);expect(await result).toBeUndefined();expect(postRender.numberOfListeners).toBe(0);
+  });
+  it('expands XYZ and EPSG:3857 WMS templates exactly',()=>{
+    expect(rasterTileUrl('/tiles/{z}/{x}/{y}.png',2,3,4)).toBe('/tiles/4/2/3.png');
+    expect(rasterTileUrl('/wms?bbox={bbox-epsg-3857}',0,0,0)).toBe('/wms?bbox=-20037508.342789244,-20037508.342789244,20037508.342789244,20037508.342789244');
+  });
+  it('retains the MapLibre stack order and excludes hidden, transparent or unavailable layers',()=>{
+    const layers=['top','bottom','hidden','empty','unavailable'].map(id=>({id,availability:id==='unavailable'?'MISSING':'READY'}));
+    const states=layers.map(({id})=>({id,visible:id!=='hidden',opacity:id==='empty'?0:.5}));
+    expect(compositeRasterStack(layers as never,states).map(({layer,opacity})=>[layer.id,opacity])).toEqual([['bottom',.5],['top',.5]]);
+  });
+});

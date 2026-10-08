@@ -147,7 +147,7 @@ import {rememberMapPanelSelection,type MapPanelSelection,type CandidateGroupSele
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
 import {clipRockdevNationalViewport,type MapViewMode} from "./map-view-policy.js";
-import {useGoogle3DConfiguration} from './google-3d-runtime-api.js';
+import {useCesium3DConfiguration} from './cesium-3d-runtime-api.js';
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
 import {useLanguage} from './language.js';
@@ -390,12 +390,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY').map(s=>s.sourceId)??[],[mapCatalog]);
   const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
-  const [googleLabelsEnabled, setGoogleLabelsEnabled] = useState(true);
-  const [googleLoading, setGoogleLoading] = useState(false);
-  const [googleError, setGoogleError] = useState<string>();
-  const [googleAttempt, setGoogleAttempt] = useState(0);
-  const [googleAdmission,setGoogleAdmission]=useState<string>();
-  const googleConfiguration = useGoogle3DConfiguration();
+  const [cesiumLabelsEnabled, setCesiumLabelsEnabled] = useState(true);
+  const [cesiumLoading, setCesiumLoading] = useState(false);
+  const [cesiumError, setCesiumError] = useState<string>();
+  const [cesiumAttempt, setCesiumAttempt] = useState(0);
+  const [cesiumAdmission,setCesiumAdmission]=useState<string>();
+  const cesiumConfiguration = useCesium3DConfiguration();
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
@@ -487,7 +487,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
   },[mapContext,offline.online,geologyRevision]);
   const selectingScanCells=canvasTool==='SCAN_CELLS';
-  const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');setViewMode('DGT_2D');};
+  const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');};
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
     if(canvasTool!=='INSPECT')raster.setInspectLayer(undefined);},[canvasTool]);
   useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen]);
@@ -640,14 +640,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     createParentContextId, offline.online, offline.snapshot]);
 
   const editorMap=geometryOpen?geometryMap:positionOpen?positionMap:accessMap;
-  const mapEditing = createOpen || geometryOpen || positionOpen || Boolean(accessMap) || canvasTool !== "BROWSE";
-  const googleUnavailableReason = googleConfiguration.unavailableReason(
-    googleAdmission===`${googleConfiguration.selectionRevision}:${googleAttempt}`) ??
-    (!offline.online ? "Google 3D needs an online connection." : mapEditing ? "Finish the current map tool to use 3D." : undefined);
-  const effectiveViewMode = googleUnavailableReason ? "DGT_2D" : viewMode;
-  useEffect(() => { if (googleUnavailableReason&&!accessMap) setViewMode("DGT_2D"); }, [googleUnavailableReason,Boolean(accessMap)]);
-  // Clearing canvasTool already cancels scan selection. Its legacy setter also
-  // overwrites viewMode, which must survive this temporary precision-edit view.
+  const cesiumUnavailableReason = cesiumConfiguration.unavailableReason(
+    cesiumAdmission===`${cesiumConfiguration.selectionRevision}:${cesiumAttempt}`) ??
+    (!offline.online ? "Cesium 3D needs an online connection." : undefined);
+  const effectiveViewMode = cesiumUnavailableReason ? "DGT_2D" : viewMode;
+  useEffect(() => { if (cesiumUnavailableReason&&!accessMap) setViewMode("DGT_2D"); }, [cesiumUnavailableReason,Boolean(accessMap)]);
+  // Editing uses either renderer; all draft state remains in the workspace.
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
 
@@ -1060,8 +1058,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, onBootstrap,reloadVersion]);
 
-  const visibleRasters=effectiveViewMode==='DGT_2D'?raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
-    layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom)):[];
+  const visibleRasters=raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
+    layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
   const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
   const mapAttributions=Array.from(new Map([...osmAttribution,...visibleRasters.flatMap(layer=>layer.provider?
     [{text:layer.provider.attribution,url:layer.provider.url}]:layer.sources.map(source=>({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'})))]
@@ -1294,7 +1292,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const applyPhotoGps=(coordinate:[number,number])=>{
     createForm.setFieldsValue({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
-    setPhotoGps(coordinate);setPendingPhotoGps(undefined);setDraftMarker(coordinate);setViewMode('DGT_2D');
+    setPhotoGps(coordinate);setPendingPhotoGps(undefined);setDraftMarker(coordinate);
     setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
     setPhotoImportNotice('Photo GPS records the camera location. Check or correct the position before creating the place.');
   };
@@ -1369,18 +1367,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const mapLegendView=<MapLayerControl viewMode={effectiveViewMode} onViewModeChange={mode=>{
     setMapContext(undefined);
-    if(mode==='GOOGLE_3D'&&googleError){setGoogleError(undefined);setGoogleAttempt(value=>value+1);}
+    if(mode==='CESIUM_3D'&&cesiumError){setCesiumError(undefined);setCesiumAttempt(value=>value+1);}
     setViewMode(mode);
-  }} {...(googleUnavailableReason?{threeDUnavailableReason:googleUnavailableReason}:{})}
-    threeDLoading={googleLoading} googleLabelsEnabled={googleLabelsEnabled} onGoogleLabelsChange={setGoogleLabelsEnabled}/>;
+  }} {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
+    threeDLoading={cesiumLoading} cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLabelsChange={setCesiumLabelsEnabled}/>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
       rockTypes={raster.rockTypes}
       {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
-      threeD={effectiveViewMode==='GOOGLE_3D'} online={offline.online} error={raster.error??rasterTileError}
+      threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
-      onInspect={id=>{setViewMode('DGT_2D');setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
+      onInspect={id=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
   </>;
   const mapLegendTools=<div className="legend-map-tools">
     <Space wrap size="small" className="map-tool-buttons">
@@ -1566,11 +1564,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
                   viewMode={effectiveViewMode} active={active}
-                  googleAttempt={googleAttempt}
-                  onGoogleAdmissionChange={setGoogleAdmission}
-                  {...(googleConfiguration.selectionRevision ? { googleSelectionRevision:googleConfiguration.selectionRevision } : {})}
-                  googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
-                  onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
+                  cesiumAttempt={cesiumAttempt}
+                  onCesiumAdmissionChange={setCesiumAdmission}
+                  {...(cesiumConfiguration.selectionRevision ? { cesiumSelectionRevision:cesiumConfiguration.selectionRevision } : {})}
+                  cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLoading={setCesiumLoading}
+                  onCesiumFailure={message => { setCesiumError(message); setViewMode("DGT_2D"); }}
                   hierarchyPlaces={mapHierarchyPlaces}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
@@ -1664,7 +1662,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map data is unavailable")} description={mapCatalogError}
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
-                  {googleError?<Alert type="info" className="google-map-error" message={googleError}/>:null}
+                  {cesiumError?<Alert type="info" className="google-map-error" message={cesiumError}/>:null}
                 </div>
               </div>
               {terrainMeasurement ? (
@@ -2111,7 +2109,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {...(detectorStatus ? { status: detectorStatus } : {})}
             onInspect={(_coordinate,sourceSha256) => {
               setMainView('map');setView("MAP");
-              if(sourceSha256){setViewMode('DGT_2D');setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
+              if(sourceSha256){setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
                 raster.setStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));

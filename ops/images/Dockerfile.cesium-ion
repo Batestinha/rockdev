@@ -1,0 +1,21 @@
+# Tested outputs on digest-pinned retained runtimes. Cesium is bundled entirely
+# into the static web payload. The API and operator runtime dependency sets must
+# match the retained images; record that comparison and payload hashes in the
+# release receipt. No provider credential may enter any build context.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM retained AS api
+COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=62004:62004 /api/ /app/services/api/dist/
+
+FROM retained AS web
+COPY --from=payload --chown=0:0 / /usr/share/nginx/html/
+
+FROM retained AS operator
+COPY --from=payload --chown=0:0 /272_cesium_3d_runtime_accounts.sql /app/db/migrations/272_cesium_3d_runtime_accounts.sql

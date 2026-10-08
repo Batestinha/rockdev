@@ -89,6 +89,7 @@ const EnvironmentSchema = z
     ROCKDEV_OFFLINE_SYNC_V9_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
     ROCKDEV_OFFLINE_SYNC_V10_ENABLED:z.enum(['true','false']).default('false').transform(v=>v==='true'),
+    ROCKDEV_CESIUM_3D_ENABLED:z.enum(['true','false']).default('false').transform(v=>v==='true'),
   })
   .strict();
 
@@ -131,6 +132,7 @@ export interface ApiConfig {
     merginPlaceCommands: boolean;
     offlineSyncV9: boolean;
     offlineSyncV10:boolean;
+    cesium3D:boolean;
   };
 }
 
@@ -265,6 +267,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
     ROCKDEV_OFFLINE_SYNC_V9_ENABLED: environment.ROCKDEV_OFFLINE_SYNC_V9_ENABLED,
     ROCKDEV_OFFLINE_SYNC_V10_ENABLED:environment.ROCKDEV_OFFLINE_SYNC_V10_ENABLED,
+    ROCKDEV_CESIUM_3D_ENABLED:environment.ROCKDEV_CESIUM_3D_ENABLED,
   });
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
     for (const [label, value] of [
@@ -403,6 +406,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       merginPlaceCommands: parsed.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
       offlineSyncV9: parsed.ROCKDEV_OFFLINE_SYNC_V9_ENABLED,
       offlineSyncV10:parsed.ROCKDEV_OFFLINE_SYNC_V10_ENABLED,
+      cesium3D:parsed.ROCKDEV_CESIUM_3D_ENABLED,
     },
     ...(mediaToken ? {
       mediaGateway: {

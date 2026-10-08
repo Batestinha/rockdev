@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {WorkspaceMapProps} from "./workspace-map-types.js";
 import { PlaceMap } from "./PlaceMap.js";
-import {RuntimeGooglePlaceMap} from './RuntimeGooglePlaceMap.js';
+import {RuntimeCesiumPlaceMap} from './RuntimeCesiumPlaceMap.js';
 import { DEFAULT_MAP_CAMERA, type MapCamera, type MapViewMode } from "./map-view-policy.js";
 
-export function WorkspaceMap({ viewMode, active, googleSelectionRevision, googleAttempt, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, onGoogleAdmissionChange, ...props }:
-  ComponentProps<typeof PlaceMap> & {
-    viewMode: MapViewMode; active: boolean; googleSelectionRevision?: number; googleAttempt?: number; googleLabelsEnabled: boolean;
-    onGoogleLoading: (loading: boolean) => void; onGoogleFailure: (message: string) => void;
-    onGoogleAdmissionChange?:(key:string|undefined)=>void;
+export function WorkspaceMap({ viewMode, active, cesiumSelectionRevision, cesiumAttempt, cesiumLabelsEnabled, onCesiumLoading, onCesiumFailure, onCesiumAdmissionChange, ...props }:
+  WorkspaceMapProps & {
+    viewMode: MapViewMode; active: boolean; cesiumSelectionRevision?: number; cesiumAttempt?: number; cesiumLabelsEnabled: boolean;
+    onCesiumLoading: (loading: boolean) => void; onCesiumFailure: (message: string) => void;
+    onCesiumAdmissionChange?:(key:string|undefined)=>void;
   }) {
   const readCamera=():MapCamera|undefined=>{const raw=new URLSearchParams(window.location.search).get('map');if(!raw)return;
     const [lng,lat,zoom,bearing]=raw.split(',').map(Number);
@@ -27,12 +28,12 @@ export function WorkspaceMap({ viewMode, active, googleSelectionRevision, google
       <PlaceMap {...props} buildingsEnabled={false} active={active && viewMode === "DGT_2D"}
         {...(request.revision > 0 ? { cameraRequest: request } : {})} onCameraChange={onCameraChange}/>
     </div>
-    <div hidden={viewMode !== "GOOGLE_3D"}>
-      {googleSelectionRevision?<RuntimeGooglePlaceMap key={`${googleSelectionRevision}:${googleAttempt??0}`}
-          {...props} selectionRevision={googleSelectionRevision} active={active && viewMode === "GOOGLE_3D"}
-          onAdmissionChange={admitted=>onGoogleAdmissionChange?.(admitted?`${googleSelectionRevision}:${googleAttempt??0}`:undefined)}
-          labelsEnabled={googleLabelsEnabled} cameraRequest={{...camera.current,revision:request.revision}} onCameraChange={onCameraChange}
-          onLoading={onGoogleLoading} onFailure={onGoogleFailure}/>
+    <div hidden={viewMode !== "CESIUM_3D"}>
+      {cesiumSelectionRevision?<RuntimeCesiumPlaceMap key={`${cesiumSelectionRevision}:${cesiumAttempt??0}`}
+          {...props} selectionRevision={cesiumSelectionRevision} active={active && viewMode === "CESIUM_3D"}
+          onAdmissionChange={admitted=>onCesiumAdmissionChange?.(admitted?`${cesiumSelectionRevision}:${cesiumAttempt??0}`:undefined)}
+          namesEnabled={cesiumLabelsEnabled} cameraRequest={{...camera.current,revision:request.revision}} onCameraChange={onCameraChange}
+          onLoading={onCesiumLoading} onFailure={onCesiumFailure}/>
         :null}
     </div>
   </>;
