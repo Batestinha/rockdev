@@ -392,7 +392,8 @@ try{
     await page.screenshot({path:join(args.output,'failure.png'),timeout:10000}).catch(()=>{});
 }finally{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
-  const report={browser:args.browser,role:args.role,mobile,diagnosticOnly:args.performance?.startsWith('profile')??false,authenticated,failed,checks,errors,blockedWrites,
+  const diagnosticOnly=args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
+  const report={browser:args.browser,role:args.role,mobile,diagnosticOnly,accepted:!failed&&!diagnosticOnly,authenticated,failed,checks,errors,blockedWrites,
     mapRuntimeRequests,tileResults:tileResults.reduce((counts,r)=>{const key=r.kind+':'+r.status;counts[key]=(counts[key]??0)+1;return counts;},{}),assetFailures,
     fieldWrites:0,fixtureResponses:false};
   await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
