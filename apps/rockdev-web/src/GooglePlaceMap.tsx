@@ -7,6 +7,7 @@ import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
+import {createGoogleAccessLine} from './google-access-line.js';
 import type {Google3DObservation} from '@topomare/rockdev-contracts';
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
@@ -379,11 +380,8 @@ export function GooglePlaceMap(props: Props) {
     const instance=map.current,sdk=library.current,overlay=props.accessOverlay;
     if(!instance||!sdk||!props.active||!overlay)return;
     const created:HTMLElement[]=[];
-    if(sdk.Polyline3DElement)for(const line of overlay.lines){const element=new sdk.Polyline3DElement({
-      path:line.coordinates.map(coordinate=>({lng:coordinate[0],lat:coordinate[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
-      drawsOccludedSegments:true,strokeColor:line.preferred?'#f59e0b':'#2f855a',strokeWidth:line.preferred?7:4,zIndex:line.preferred?320:300});
-      element.setAttribute('aria-label',line.choices.map(choice=>choice.name).join(', '));
-      if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();overlay.onPaths(line.choices);});created.push(element);}
+    for(const line of overlay.lines){const element=createGoogleAccessLine(sdk,line,props.approachDraft?undefined:overlay.onPaths);
+      if(element)created.push(element);}
     for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking);
       if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();overlay.onParking(parking.parkingId);});created.push(element);}
     if(created.length)instance.append(...created);accessElements.current=created;

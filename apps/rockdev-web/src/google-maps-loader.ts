@@ -28,6 +28,7 @@ export interface GoogleMaps3DLibrary {
   Map3DElement: new (options: Record<string, unknown>) => GoogleMapElement;
   Marker3DInteractiveElement: new (options: Record<string, unknown>) => GoogleMarkerElement;
   Polyline3DElement?: new (options: Record<string, unknown>) => HTMLElement;
+  Polyline3DInteractiveElement: new (options: Record<string, unknown>) => HTMLElement;
   Polygon3DElement?: GooglePolygonConstructor;
   Polygon3DInteractiveElement?: GooglePolygonConstructor;
   PinElement: new (options: Record<string, unknown>) => HTMLElement;
@@ -61,6 +62,7 @@ export function loadGoogleMaps3D(apiKey: string, frame:Window=window): Promise<G
       void Promise.all([maps.importLibrary("maps3d"), maps.importLibrary("marker")]).then(([threeD, marker]) => {
         if (typeof threeD.Map3DElement !== "function" ||
           typeof threeD.Marker3DInteractiveElement !== "function" ||
+          typeof threeD.Polyline3DInteractiveElement !== "function" ||
           typeof marker.PinElement !== "function") throw new GoogleMapsError("Google 3D is unavailable in this browser.",'BROWSER_UNSUPPORTED');
         const altitudeMode = threeD.AltitudeMode as GoogleMaps3DLibrary["AltitudeMode"] | undefined;
         if (!altitudeMode?.CLAMP_TO_GROUND || !altitudeMode.RELATIVE_TO_GROUND) {
@@ -70,6 +72,7 @@ export function loadGoogleMaps3D(apiKey: string, frame:Window=window): Promise<G
           Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
           Polygon3DElement:threeD.Polygon3DElement, Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement,
           Polyline3DElement:threeD.Polyline3DElement,
+          Polyline3DInteractiveElement:threeD.Polyline3DInteractiveElement,
           PinElement: marker.PinElement } as GoogleMaps3DLibrary);
       }).catch(reject);
     };
