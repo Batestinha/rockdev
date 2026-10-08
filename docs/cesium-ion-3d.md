@@ -53,7 +53,11 @@ tile refinement does not leave the usable map behind a loading indicator.
 Implausible coarse-globe depths cannot anchor the camera or supply edit points.
 A bounded, single-point detailed-height lookup is used only to position the
 startup camera, including on high ground; it is never saved as terrain evidence.
-Provider credits use a separate container above the workspace attribution strip.
+Provider and workspace data credits share a compact footer. Its measured height
+reserves space below Map & layers, including wrapped mobile credits. Mandatory
+ion/Google and visible-data attribution is retained; duplicate OSM credit is not
+added. Hover GPU picking runs only after the pointer and camera settle, never
+during panning, inertia, wheel navigation or editing tools.
 
 ## Tests and deployment
 

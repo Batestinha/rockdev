@@ -5,17 +5,19 @@ import {constants} from 'node:fs';
 import {mkdir,open,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
+import {measureMapPan} from './tests/browser-map-pan.mjs';
 
 process.umask(0o077);
 const args={};
 assert.equal((process.argv.length-2)%2,0);
 for(let i=2;i<process.argv.length;i+=2){
   const key=process.argv[i].replace(/^--/u,'');
-  assert(['credentials','output','browser','role','mobile'].includes(key)&&!args[key]);args[key]=process.argv[i+1];
+  assert(['credentials','output','browser','role','mobile','performance'].includes(key)&&!args[key]);args[key]=process.argv[i+1];
 }
 assert(['chromium','firefox'].includes(args.browser));
 assert(['viewer','contributor_a','contributor_b','admin'].includes(args.role));
 assert(args.mobile===undefined||['true','false'].includes(args.mobile));
+assert(args.performance===undefined||['baseline','regression'].includes(args.performance));
 for(const key of ['credentials','output'])assert(args[key]&&args[key]===resolve(args[key]));
 const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
 const file=await open(join(args.credentials,`${args.role}.json`),constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -37,12 +39,14 @@ function totp(seed){
 await mkdir(args.output,{mode:0o700});
 const engine={chromium,firefox}[args.browser];
 let browser,context,page,stage='launch',authenticated=false,failed=false;
+process.once('SIGTERM',()=>{stage+='-timeout';void browser?.close();});
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
 const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true,role:args.role}));};
 try{
   browser=await engine.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
     ...(args.browser==='chromium'?{...(process.env.ROCKDEV_TEST_CHROMIUM?{executablePath:process.env.ROCKDEV_TEST_CHROMIUM}:{}),
-      args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']}:
+      args:['--no-sandbox','--disable-dev-shm-usage',...(process.env.ROCKDEV_TEST_GPU==='software'?
+        ['--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader']:['--enable-gpu','--use-gl=angle','--use-angle=gl'])]}:
       {firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}})});
   context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1440,height:1000},
     locale:'en-US',...(mobile?{hasTouch:true,...(args.browser==='chromium'?{isMobile:true}:{})}:{})});
@@ -55,7 +59,8 @@ try{
   page.setDefaultTimeout(20000);page.setDefaultNavigationTimeout(45000);
   page.on('response',response=>{const u=new URL(response.url());if(u.hostname==='tile.googleapis.com')tileResults.push({status:response.status(),kind:u.pathname.endsWith('.json')?'metadata':'tile'});});
   page.on('requestfailed',request=>{const u=new URL(request.url());if(u.pathname.startsWith('/cesium/')||u.hostname==='tile.googleapis.com')assetFailures.push({origin:u.origin,kind:u.pathname.startsWith('/cesium/')?'engine':'tile'});});
-  page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name});});
+  page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name,
+    message:error.message.replace(/https?:\/\/[^\s)"']+/gu,'[URL]').replace(/\beyJ[\w.-]+/gu,'[private]').slice(0,400)});});
   stage='machine-login';await page.goto(origin,{waitUntil:'domcontentloaded',timeout:45000});
   for(let i=0;i<12;i++){
     if(new URL(page.url()).origin===origin&&await page.locator('canvas.maplibregl-canvas').isVisible().catch(()=>false))break;
@@ -81,7 +86,7 @@ try{
     const request=route.request(),url=new URL(request.url());
     if(url.origin===origin&&!['GET','HEAD','OPTIONS'].includes(request.method())){
       if(request.method()==='POST'&&['/api/v1/rockdev/maps/cesium-3d/starts',
-        '/api/v1/rockdev/maps/cesium-3d/observations'].includes(url.pathname)){
+        '/api/v1/rockdev/maps/cesium-3d/observations','/api/v5/rockdev/geology/context'].includes(url.pathname)){
         mapRuntimeRequests.push({method:request.method(),path:url.pathname});return route.continue();
       }
       blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
@@ -109,10 +114,14 @@ try{
   stage='cesium-3d-and-return';
   const summary=page.locator('.rockdev-map-legend > summary');
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-  const toggle=page.getByRole('switch',{name:'Enable Cesium 3D view',exact:true});
+  const toggle=page.locator('.rockdev-map-legend [role="switch"][aria-label="Enable Cesium 3D view"]');
   assert(await toggle.isEnabled());await toggle.click();
   await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor({state:'visible',timeout:60000});
   record('cesium-canvas-visible');
+  record('actual-browser-renderer',await page.locator('.cesium-map-host canvas').evaluate(canvas=>{
+    const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
+    return {renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER)};
+  }));
   await page.getByText('Loading Cesium 3D…',{exact:true}).waitFor({state:'hidden',timeout:60000});
   await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),{},{timeout:60000});
   assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
@@ -120,16 +129,64 @@ try{
   assert.equal(await toggle.isChecked(),true,'3D must not silently fall back');
   assert.equal(await page.getByLabel('Cesium 3D map canvas',{exact:true}).isVisible(),true);
   assert.equal(await page.locator('.cesium-widget-credits').isVisible(),true);
-  const creditsClear=await page.evaluate(()=>{
-    const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
-    const footer=document.querySelector('.map-edge-attribution')?.getBoundingClientRect();
-    return credits.width>0&&credits.height>0&&(!footer||credits.bottom<=footer.top);
-  });assert(creditsClear,'Provider credits must remain above the workspace attribution footer');
+  if(args.performance!=='baseline'){
+    const creditsClear=await page.evaluate(()=>{
+      const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
+      const footer=document.querySelector('.map-unified-attribution').getBoundingClientRect();
+      const legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
+      return {visible:credits.width>0&&credits.height>0,oneFooter:document.querySelectorAll('.cesium-widget-credits').length===1,
+        clear:legend.bottom+4<=footer.top,withinViewport:footer.bottom<=innerHeight+1&&footer.top>=0,
+        height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
+    });assert(creditsClear.visible&&creditsClear.oneFooter&&creditsClear.clear&&creditsClear.withinViewport,JSON.stringify(creditsClear));
+    record('compact-credits-clear-of-expanded-controls',creditsClear);
+  }
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
   record('live-google-stream-ready');
   await page.screenshot({path:join(args.output,'map-3d.png'),timeout:20000});
+  stage='sustained-real-pointer-panning';
+  if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
+  record(stage,await measureMapPan(page,{regression:args.performance!=='baseline'}));
+  if(args.performance!=='baseline'){
+    stage='live-draft-context-keyboard-and-drag';
+    const canvas=page.getByLabel('Cesium 3D map canvas',{exact:true}),box=await canvas.boundingBox();
+    await page.mouse.click(box.x+box.width*.45,box.y+box.height*.53,{button:'right'});
+    const menu=page.getByRole('menu',{name:'Actions at map coordinates',exact:true});await menu.waitFor();
+    const coordinateText=await menu.locator('.map-context-coordinate').innerText();
+    assert.match(coordinateText,/^38\.\d+, -9\.\d+$/u,'Context coordinates must hit the live Lisbon mesh');
+    await menu.getByRole('menuitem',{name:'Place a marker here',exact:true}).click();
+    const handle=page.getByRole('button',{name:'Draft position: drag or use arrow keys',exact:true});await handle.waitFor();
+    await handle.focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');
+    assert(await handle.evaluate(el=>el===document.activeElement),'Repeated edits must retain keyboard focus');
+    const position=await handle.boundingBox();await page.mouse.move(position.x+position.width/2,position.y+position.height/2);
+    await page.mouse.down();await page.mouse.move(position.x+position.width/2+20,position.y+position.height/2+10,{steps:8});await page.mouse.up();
+    assert(await handle.isVisible());assert.equal(await toggle.getAttribute('aria-checked'),'true');
+    await summary.click();
+    const draft=page.locator('.draft-marker-sheet');await draft.waitFor();
+    await draft.getByRole('button',{name:'Remove',exact:true}).click();await handle.waitFor({state:'hidden'});
+    record(stage,{nativeMeshContext:true,repeatedKeyboardEdit:true,drag:true,draftRemoved:true,persistedWrites:0});
+    stage='live-label-and-raster-controls';
+    const labels=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show OSM labels"]');
+    await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'false');
+    await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'true');
+    const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]');
+    await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'false');
+    await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'true');
+    assert.equal(mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1,'Editing/layers must reuse the admitted renderer');
+    record(stage,{osmLabels:true,rasterToggle:true,singleAdmission:true});
+    await summary.click();
+    stage='live-map-navigation';
+    const zoomBefore=camera()[2];
+    await page.locator('.cesium-map-navigation [aria-label="Zoom in"]').click();
+    await page.waitForFunction(z=>Number(new URL(location.href).searchParams.get('map').split(',')[2])>z+.5,zoomBefore);
+    await page.locator('.cesium-map-navigation [aria-label="Zoom out"]').click();
+    await page.waitForFunction(z=>Math.abs(Number(new URL(location.href).searchParams.get('map').split(',')[2])-z)<.2,zoomBefore);
+    record(stage,{zoomInOut:true});
+    await page.screenshot({path:join(args.output,'map-after-interactions.png')});
+  }
+  await page.waitForTimeout(1500);const pannedCamera=camera();
+  await summary.click();
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
-  await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-before[2])<0.1,`Camera zoom changed from ${before[2]} to ${camera()[2]}`);
+  await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-pannedCamera[2])<0.1,`Camera zoom changed from ${pannedCamera[2]} to ${camera()[2]}`);
   record('cesium-3d-and-return',{zoomPreserved:true,attributionVisible:true,isolationPreserved:true});
   const waitForToggle=async(enabled)=>{
     const deadline=Date.now()+25000;

@@ -15,6 +15,7 @@ import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {buildingMapFacts,poiCategory} from './map-annotations.js';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
+import {OSM_CREDIT_HTML} from './map-credit.js';
 
 type Point=readonly number[];
 type Action={priority:number;run:()=>void};
@@ -30,7 +31,7 @@ export class CesiumSceneOverlays {
   private readonly osmActions=new Map<string,Action>();
   private readonly images=new Map<string,HTMLCanvasElement>();
   private readonly clusters=new GoogleClusterIdentity();
-  private readonly osmCredit=new Credit('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',true);
+  private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
   constructor(private readonly viewer:Viewer){
     // Native screen-space decluttering retains representative POI icons and
     // the original source entities/category filtering.

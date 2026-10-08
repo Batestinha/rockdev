@@ -95,7 +95,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
-import { MapAttribution } from "./MapAttribution.js";
+import { WorkspaceAttribution } from "./WorkspaceAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
@@ -254,6 +254,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [legendOpen,setLegendOpen]=useState(false);
+  const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState("");
   const [inventoryKind,setInventoryKind]=useState<RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON'|'PHOTO'|'PROBLEM'|'CANDIDATE'>();
   const [inventoryLifecycle,setInventoryLifecycle]=useState<RockdevPlaceLifecycle|'UNREVIEWED'|'ARCHIVED'>();
@@ -1561,6 +1562,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
+                  creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
                   viewMode={effectiveViewMode} active={active}
@@ -1636,9 +1638,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                {mapAttributions.length > 0 ? (
-                  <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
-                ) : null}
+                <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
                 <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={detectorEnabled&&offline.online} places={placesVisible} rasters={visibleRasters}
                   controls={{open:legendOpen,onOpenChange:setLegendOpen,view:mapLegendView,onPlacesVisible:setPlacesVisible,

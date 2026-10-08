@@ -16,6 +16,8 @@ import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import {useLanguage} from './language.js';
 import {attachCesiumReadiness} from './cesium-readiness.js';
 import {sampleCameraHeight} from './cesium-camera-height.js';
+import {attachCesiumHover} from './cesium-hover.js';
+import {mapCreditHtml} from './map-credit.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -76,7 +78,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     latest.current.onLoading(true);
     void (async()=>{
       try{
-        v=new Viewer(host.current!,{baseLayer:false,globe:false,geocoder:false,baseLayerPicker:false,creditContainer:credits.current!,
+        v=new Viewer(host.current!,{baseLayer:false,globe:false,geocoder:false,baseLayerPicker:false,creditContainer:props.creditContainer??credits.current!,
           animation:false,timeline:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,
           fullscreenButton:false,infoBox:false,selectionIndicator:false,skyBox:false,skyAtmosphere:false,
           requestRenderMode:true,maximumRenderTimeChange:Infinity,showRenderLoopErrors:false,
@@ -122,10 +124,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           if(touchRef.current.suppressNative())return;
           const rect=v!.canvas.getBoundingClientRect();context(rect.left+event.position.x,rect.top+event.position.y);
         },ScreenSpaceEventType.RIGHT_CLICK);
-        handler.setInputAction((event:{endPosition:Cartesian2})=>{
-          const p=latest.current;v!.canvas.style.cursor=p.selectingScanCells||p.coordinatePicking||p.markerPlacementEnabled||p.inspectCoordinate||p.terrainTool!=='NONE'?'crosshair':
-            overlays.current?.action(v!.scene.drillPick(event.endPosition,8))?'pointer':'';
-        },ScreenSpaceEventType.MOUSE_MOVE);
+        disposeListeners.push(attachCesiumHover(v,()=>renderReady.current&&!!latest.current.active&&!document.hidden,()=>{
+          const p=latest.current;return p.selectingScanCells||p.coordinatePicking||p.markerPlacementEnabled||p.inspectCoordinate||p.terrainTool!=='NONE'?'crosshair':'';
+        },point=>{
+          try{return !!overlays.current?.action(v!.scene.drillPick(point,8));}
+          // Restore main-view depth after the offscreen hover pass before the
+          // native camera controller handles the next drag.
+          finally{v!.scene.requestRender();}
+        }));
         resize=new ResizeObserver(()=>{if(v&&!v.isDestroyed()&&latest.current.active){v.resize();v.scene.requestRender();}});
         resize.observe(host.current!);document.addEventListener('visibilitychange',suspend);suspend();
         const mobile=window.matchMedia('(max-width: 800px)').matches;
@@ -184,6 +190,16 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,props.prioritySelection,props.priorityRulePreview,
     props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled]);
   const rasterSignature=JSON.stringify([props.rasterLayers,props.rasterStates,props.imageryRefresh]);
+  const creditSignature=JSON.stringify(props.mapAttributions??[]);
+  useEffect(()=>{
+    const v=viewer.current;if(!v||v.isDestroyed())return;
+    // The native OSM overlay owns its dynamic attribution; adding the same
+    // static Credit twice is not reference-counted by Cesium.
+    const additional=(props.mapAttributions??[]).filter(credit=>credit.url!=='https://www.openstreetmap.org/copyright')
+      .map(credit=>new Credit(mapCreditHtml(credit),true));
+    additional.forEach(credit=>v.creditDisplay.addStaticCredit(credit));v.scene.requestRender();
+    return()=>{if(!v.isDestroyed()){additional.forEach(credit=>v.creditDisplay.removeStaticCredit(credit));v.scene.requestRender();}};
+  },[creditSignature,revision]);
   useEffect(()=>{
     const v=viewer.current,tileset=tiles.current;if(!v||!tileset||!props.active)return;
     props.onRasterError?.(undefined);
@@ -264,5 +280,5 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       <button type="button" aria-label={t('Reset bearing to north')} onClick={()=>navigate(0,true)}>▲</button>
     </div>
     {message||osmMessage?<div className="cesium-map-status" role="status">{t(message??osmMessage!)}</div>:null}
-  </div><div ref={credits} className="cesium-map-credits"/></div>;
+  </div>{!props.creditContainer&&<div ref={credits} className="cesium-map-credits"/>}</div>;
 }

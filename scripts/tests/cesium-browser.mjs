@@ -7,6 +7,7 @@ import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
+import {measureMapPan} from './browser-map-pan.mjs';
 
 function png(r,g,b,a=255){
   const chunk=(type,data)=>{
@@ -219,6 +220,8 @@ try{
     await canvas.dispatchEvent('pointerdown',pointer);await page.waitForTimeout(750);await canvas.dispatchEvent('pointerup',pointer);
   }
   await until("cesiumFixture.events.some(e=>e.kind==='context')");
+  await evaluate('cesiumFixture.change({selectingScanCells:false,coordinatePicking:false,markerPlacementEnabled:false,inspectCoordinate:false})');
+  const panning=await measureMapPan(page);console.log(JSON.stringify({panning}));
   assert.deepEqual(external,[],'No default imagery, geocoder, ion token, or unrelated network request');
   assert.deepEqual(failedAssets,[],'All Cesium workers and assets must load under cross-origin isolation');
   assert.deepEqual(failures,[]);
@@ -228,5 +231,5 @@ try{
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',
     'OSM trails, labels, categories and attribution','scan rectangle + modifiers','hidden suspension','camera/draft handoff',
-    'mobile long press','no external services','cross-origin isolation']}));
+    'mobile long press','sustained real-pointer panning without GPU hover picks','no external services','cross-origin isolation']}));
 }finally{await browser?.close();await server?.close();await rm(scratch,{recursive:true,force:true});}

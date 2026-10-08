@@ -47,6 +47,8 @@ export interface TrailSegmentFacts {
 }
 // Shared contract: tool state remains in the workspace, not in either renderer.
 export type WorkspaceMapProps = {
+  creditContainer?:HTMLElement|null;
+  mapAttributions?:readonly {text:string;url:string}[];
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
   onRasterError?:(message:string|undefined)=>void;
   inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
@@ -116,4 +118,3 @@ export type WorkspaceMapProps = {
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 };
-

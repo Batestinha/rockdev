@@ -2,6 +2,7 @@ import {Credit,Event,WebMercatorTilingScheme,type ImageryProvider} from 'cesium'
 import type {MapLayerDescriptor,MapLayerState} from '@topomare/rockdev-contracts';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
 import {rockTypeProtocol,retainRockTypeRenderer} from './rock-type-protocol.js';
+import {mapCreditHtml} from './map-credit.js';
 
 export function rasterTileUrl(template:string,x:number,y:number,z:number){
   const span=40075016.68557849/2**z,west=-20037508.342789244+x*span,north=20037508.342789244-y*span;
@@ -15,7 +16,6 @@ export function compositeRasterStack(layers:readonly MapLayerDescriptor[],states
   });
 }
 const canvas=()=>{const c=document.createElement('canvas');c.width=c.height=256;return c;};
-const escape=(s:string)=>s.replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 async function imageBytes(url:string,signal:AbortSignal){
   const response=await fetch(new URL(url,window.location.origin),{signal,credentials:'same-origin',redirect:'error'});
   if(response.status===404||response.status===204){await response.body?.cancel();return;}
@@ -36,7 +36,8 @@ export class CompositeRasterProvider implements ImageryProvider {
   readonly rectangle=this.tilingScheme.rectangle;
   readonly hasAlphaChannel=true;readonly errorEvent=new Event();
   readonly tileDiscardPolicy=undefined!;readonly proxy=undefined!;
-  readonly credit=new Credit('RockDev retained map layers');
+  // RockDev branding is optional; actual source attribution remains below.
+  readonly credit=undefined!;
   readonly maximumLevel:number;
   private readonly stack:ReturnType<typeof compositeRasterStack>;
   private readonly controllers=new Set<AbortController>();
@@ -48,8 +49,10 @@ export class CompositeRasterProvider implements ImageryProvider {
     this.maximumLevel=Math.max(0,...this.stack.map(s=>s.layer.maximumZoom));
   }
   getTileCredits(){
-    return [...new Set(this.stack.flatMap(({layer})=>layer.provider?[layer.provider.attribution]:layer.sources.map(s=>s.attribution)))]
-      .filter(Boolean).map(text=>new Credit(escape(text),true));
+    return [...new Set(this.stack.flatMap(({layer})=>layer.provider?
+      [mapCreditHtml({text:layer.provider.attribution,url:layer.provider.url})]:
+      layer.sources.map(source=>mapCreditHtml({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'}))))]
+      .map(html=>new Credit(html,true));
   }
   pickFeatures(){return undefined;}
   requestImage(x:number,y:number,z:number):Promise<HTMLCanvasElement>|undefined{

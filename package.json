@@ -26,7 +26,7 @@
     "test:access-v3-upgrade": "node --test scripts/tests/access-v3-retired-upgrade.mjs",
     "test:workspace-ui-regressions": "node scripts/tests/workspace-ui-regressions.mjs",
     "test:google-map-regressions": "npm test --workspace @topomare/rockdev-web -- test/google-cluster-identity.test.ts test/google-map-clusters.test.ts test/google-map-session.test.ts test/google-coverage-polygons.test.ts test/google-3d-load-api.test.ts",
-    "test:cesium-map-regressions": "npm run build --workspace @topomare/rockdev-contracts && npm run build --workspace @topomare/rockdev-web-ui && npm test --workspace @topomare/rockdev-web -- test/cesium-map.test.ts test/cesium-3d-runtime-api.test.ts test/google-cluster-identity.test.ts test/google-map-clusters.test.ts test/map-view-policy.test.ts test/map-source-data.test.ts test/map-chrome.test.ts && node scripts/tests/cesium-browser.mjs",
+    "test:cesium-map-regressions": "npm run build --workspace @topomare/rockdev-contracts && npm run build --workspace @topomare/rockdev-web-ui && npm test --workspace @topomare/rockdev-web -- test/cesium-map.test.ts test/cesium-hover.test.ts test/cesium-3d-runtime-api.test.ts test/google-cluster-identity.test.ts test/google-map-clusters.test.ts test/map-view-policy.test.ts test/map-source-data.test.ts test/map-chrome.test.ts && node scripts/tests/cesium-browser.mjs",
     "test:integration:isolated": "./scripts/integration-test.sh",
     "test:lneg-removal": "node --import tsx --test scripts/tests/lneg-removal.ts",
     "test:current-place-workflows:postgres": "node scripts/tests/current-place-workflows-postgres.mjs",
