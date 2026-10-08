@@ -3,9 +3,27 @@ import {Cartesian2,Cartesian3,Cartographic,Event,Ray} from 'cesium';
 import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender,sceneViewport} from '../src/cesium-map-camera.js';
 import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
 import {attachCesiumReadiness} from '../src/cesium-readiness.js';
+import {sampleCameraHeight} from '../src/cesium-camera-height.js';
 
 afterEach(()=>vi.useRealTimers());
 describe('Cesium native map boundaries',()=>{
+  it('gets one bounded navigation anchor for high ground without accepting coarse depths',async()=>{
+    const sampleHeightMostDetailed=vi.fn(async(positions:Cartographic[])=>positions.map(p=>new Cartographic(p.longitude,p.latitude,2000)));
+    const viewer={isDestroyed:()=>false,scene:{sampleHeightSupported:true,sampleHeightMostDetailed}};
+    expect(await sampleCameraHeight(viewer as never,[-9,39],new AbortController().signal)).toBe(2000);
+    expect(sampleHeightMostDetailed.mock.calls[0]![0]).toHaveLength(1);
+    sampleHeightMostDetailed.mockImplementation(async positions=>positions.map(p=>new Cartographic(p.longitude,p.latitude,-30000)));
+    expect(await sampleCameraHeight(viewer as never,[-9,39],new AbortController().signal)).toBeUndefined();
+  });
+  it('cancels pending camera queries and bounds an unavailable surface',async()=>{
+    vi.useFakeTimers();const controller=new AbortController();
+    const viewer={isDestroyed:()=>false,scene:{sampleHeightSupported:true,sampleHeightMostDetailed:()=>new Promise(()=>{})}};
+    const aborted=sampleCameraHeight(viewer as never,[-9,39],controller.signal);controller.abort();expect(await aborted).toBeUndefined();
+    let active=false,settled=false;
+    const timed=sampleCameraHeight(viewer as never,[-9,39],new AbortController().signal,()=>active).finally(()=>{settled=true;});
+    await vi.advanceTimersByTimeAsync(60000);expect(settled).toBe(false);active=true;
+    await vi.advanceTimersByTimeAsync(30000);expect(await timed).toBeUndefined();expect(vi.getTimerCount()).toBe(0);
+  });
   it('requires visible mesh and depth in the same active frame, without waiting for refinement',()=>{
     const preRender=new Event(),postRender=new Event(),tileVisible=new Event(),ready=vi.fn();
     let depth:Cartesian3|undefined,active=true;

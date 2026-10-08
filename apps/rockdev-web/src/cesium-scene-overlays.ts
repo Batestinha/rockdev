@@ -32,17 +32,21 @@ export class CesiumSceneOverlays {
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit('© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',true);
   constructor(private readonly viewer:Viewer){
-    // Native screen-space label decluttering; keep POI icons independently
-    // visible and retain the original source entities/category filtering.
+    // Native screen-space decluttering retains representative POI icons and
+    // the original source entities/category filtering.
     const clustering=this.osm.clustering;
     clustering.enabled=true;clustering.pixelRange=12;clustering.minimumClusterSize=2;
-    clustering.clusterBillboards=false;clustering.clusterPoints=false;clustering.clusterLabels=true;
+    clustering.clusterBillboards=true;clustering.clusterPoints=false;clustering.clusterLabels=true;
     clustering.clusterEvent.addEventListener((entities:Entity[],cluster)=>{
-      cluster.billboard.show=false;cluster.point.show=false;
+      const icon=entities.find(entity=>entity.billboard)?.billboard?.image?.getValue(viewer.clock.currentTime);
+      cluster.billboard.show=!!icon;cluster.point.show=false;
+      if(icon){cluster.billboard.image=icon;cluster.billboard.width=20;cluster.billboard.height=20;
+        cluster.billboard.disableDepthTestDistance=Number.POSITIVE_INFINITY;}
       cluster.label.text=entities.find(entity=>entity.label)?.label?.text?.getValue(viewer.clock.currentTime)??'';
       cluster.label.show=!!cluster.label.text;cluster.label.font='13px sans-serif';
       cluster.label.style=LabelStyle.FILL_AND_OUTLINE;cluster.label.fillColor=color('#172b36');
       cluster.label.outlineColor=Color.WHITE;cluster.label.outlineWidth=3;
+      cluster.label.pixelOffset=new Cartesian2(0,icon?14:0);cluster.label.verticalOrigin=VerticalOrigin.TOP;
       cluster.label.disableDepthTestDistance=Number.POSITIVE_INFINITY;
     });
     void viewer.dataSources.add(this.data);void viewer.dataSources.add(this.osm);

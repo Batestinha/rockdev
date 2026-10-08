@@ -51,7 +51,9 @@ isolation remains enabled. Cesium runtime assets are excluded from PWA precachin
 Startup completes after a visible, depth-backed mesh frame; ongoing higher-detail
 tile refinement does not leave the usable map behind a loading indicator.
 Implausible coarse-globe depths cannot anchor the camera or supply edit points.
-Provider credits remain above the separate workspace attribution strip.
+A bounded, single-point detailed-height lookup is used only to position the
+startup camera, including on high ground; it is never saved as terrain evidence.
+Provider credits use a separate container above the workspace attribution strip.
 
 ## Tests and deployment
 

@@ -121,7 +121,7 @@ try{
   assert.equal(await page.getByLabel('Cesium 3D map canvas',{exact:true}).isVisible(),true);
   assert.equal(await page.locator('.cesium-widget-credits').isVisible(),true);
   const creditsClear=await page.evaluate(()=>{
-    const credits=document.querySelector('.cesium-viewer-bottom').getBoundingClientRect();
+    const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
     const footer=document.querySelector('.map-edge-attribution')?.getBoundingClientRect();
     return credits.width>0&&credits.height>0&&(!footer||credits.bottom<=footer.top);
   });assert(creditsClear,'Provider credits must remain above the workspace attribution footer');

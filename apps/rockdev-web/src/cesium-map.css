@@ -1,4 +1,5 @@
 .cesium-place-map { position: relative; overflow: hidden; }
+.cesium-map-wrapper { position: relative; }
 .cesium-map-host, .cesium-edit-handles { position: absolute; inset: 0; }
 .cesium-edit-handles { pointer-events: none; z-index: 3; }
 .cesium-edit-handle { position: absolute; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; border: 2px solid #7c3aed; border-radius: 50%; background: white; color: #7c3aed; width: 24px; height: 24px; cursor: grab; }
@@ -7,11 +8,13 @@
 .cesium-map-navigation button { display: block; width: 32px; height: 32px; border: 0; background: transparent; color: #172b36; cursor: pointer; }
 .cesium-map-navigation button + button { border-top: 1px solid #ddd; }
 .cesium-map-status { position: absolute; top: 12px; left: 12px; right: 58px; z-index: 4; background: #fffef0ee; color: #172b36; border-radius: 5px; padding: 8px 12px; pointer-events: none; }
-/* Viewer.resize writes bottom inline; keep the workspace footer clearance. */
-.cesium-place-map .cesium-viewer-bottom { left: 0; right: 0; bottom: 24px !important; z-index: 8; padding: 3px 8px; background: #172b36ed; color: white; }
-.cesium-place-map .cesium-credit-textContainer { min-width: 0; white-space: normal; overflow-wrap: anywhere; color: white; }
-.cesium-place-map .cesium-credit-textContainer a { color: #c4e6ff; }
-.cesium-place-map .cesium-widget-credits { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; }
-.cesium-place-map .cesium-credit-logoContainer { display: inline-block; }
+/* A separate container escapes the canvas paint containment and stays above
+   the map legend and the independently scrolling workspace footer. */
+.cesium-map-credits { position: absolute; left: 1px; right: 1px; bottom: 40px; z-index: 8; padding: 3px 8px; background: #172b36ed; color: white; }
+.cesium-map-credits .cesium-credit-textContainer { flex: 1 1 200px; min-width: 0; white-space: normal; overflow-wrap: anywhere; color: white; }
+.cesium-map-credits .cesium-credit-textContainer a { color: #c4e6ff; }
+.cesium-map-credits .cesium-widget-credits { position: static; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; }
+.cesium-map-credits .cesium-credit-logoContainer { display: inline-block; }
 .cesium-account-probe { height: 320px; position: relative; }
+.cesium-account-probe .cesium-map-wrapper { height: 100%; }
 .cesium-account-probe .site-map { height: 100%; min-height: 0; }
