@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {setTimeout} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
-import {migrationsThroughTarget,readMigrationFiles} from '../migration-files.ts';
-import {sqlForRunnerTransaction} from '../migration-transaction.ts';
 
 const image=process.env.ROCKDEV_TEST_POSTGRES_IMAGE;
 test('retired access upgrade preserves evidence, rejects other writes and rolls back atomically',
   {skip:!image,timeout:180_000},async t=>{
   assert.match(image,/^(?:sha256:[a-f0-9]{64}|[^\s]+@sha256:[a-f0-9]{64})$/u);
+  const operator=process.env.ROCKDEV_TEST_OPERATOR_IMAGE;
+  assert.match(operator??'',/^(?:sha256:[a-f0-9]{64}|[^\s]+@sha256:[a-f0-9]{64})$/u);
   const name='rockdev-access-upgrade-test-'+randomUUID();let container;
   const docker=(args,input)=>{
     const result=spawnSync('docker',args,{input,encoding:'utf8',maxBuffer:16*1024*1024,timeout:120_000});
@@ -31,8 +32,18 @@ test('retired access upgrade preserves evidence, rejects other writes and rolls 
     const roles=['api','operator','media_retention_worker','map_pack_worker','mergin_worker',
       'mergin_attachment_worker','drawpile_worker','drawpile_export_worker','recording_provider'];
     sql(roles.map(role=>`CREATE ROLE rockdev_${role} NOLOGIN NOINHERIT;`).join('\n'));
-    const all=await readMigrationFiles(),before=migrationsThroughTarget(all,'26301_discovery_candidate_projection.sql');
-    const migrate=m=>`BEGIN;\n${sqlForRunnerTransaction(m.version,m.sql)}\nINSERT INTO rockdev.schema_migrations(version,sha256) VALUES('${m.version}','${m.sha256}');\nCOMMIT;`;
+    // Execute the real migration reader/transaction policy in the pinned
+    // development operator; do not depend on host TypeScript support.
+    const all=JSON.parse(docker(['run','--rm','--name',name+'-reader','--label','de.topomare.fixture=access-v3-upgrade',
+      '--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+      '--memory','512m','--memory-swap','512m','--cpus','1','--pids-limit','128','--tmpfs','/tmp:rw,size=64m',
+      '--volume',fileURLToPath(new URL('../../db/migrations',import.meta.url))+':/src/db/migrations:ro',
+      operator,'--input-type=module','-e',
+      "import {readMigrationFiles} from '/src/scripts/migration-files.ts';import {sqlForRunnerTransaction} from '/src/scripts/migration-transaction.ts';"+
+      "console.log(JSON.stringify((await readMigrationFiles()).map(m=>({...m,runnerSql:sqlForRunnerTransaction(m.version,m.sql)}))));"]));
+    const frontier=all.findIndex(m=>m.version==='26301_discovery_candidate_projection.sql');assert(frontier>0);
+    const before=all.slice(0,frontier+1);
+    const migrate=m=>`BEGIN;\n${m.runnerSql}\nINSERT INTO rockdev.schema_migrations(version,sha256) VALUES('${m.version}','${m.sha256}');\nCOMMIT;`;
     sql(before.map(migrate).join('\n'));
     const actor=randomUUID(),parking=randomUUID(),sector=randomUUID(),retired=randomUUID(),active=randomUUID();
     const payload=id=>({approachId:id,parkingId:parking,name:'Retained upgrade fixture',identityRevision:1,membershipRevision:1,
