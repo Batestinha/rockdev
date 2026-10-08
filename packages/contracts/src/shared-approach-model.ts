@@ -8,7 +8,8 @@ import {IncrementalSha256} from './sha256-incremental.js';
 
 export class RockdevSharedApproachError extends Error{
   constructor(readonly code:'resource_not_found'|'resource_unavailable'|'revision_conflict'|'idempotency_conflict'|
-    'invalid_geometry'|'invalid_endpoint'|'invalid_place'|'missing_owner_context'|'invalid_membership'|'dependent_approaches'|'no_change',message:string){super(message);}
+    'invalid_geometry'|'invalid_endpoint'|'invalid_place'|'missing_owner_context'|'invalid_membership'|'dependent_approaches'|'no_change'|
+    'upgrade_required',message:string){super(message);}
 }
 type Context=z.infer<typeof ApproachOwnerContextSchema>;
 /** Original mutation plus component scope makes replayed browser/server drafts

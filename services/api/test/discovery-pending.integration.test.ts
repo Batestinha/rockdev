@@ -9,11 +9,11 @@ describe.skipIf(!file)('queued detection admission',()=>{
   it('finds runnable work despite slow maintenance reads and respects leases and retry delays',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const id=randomUUID(),hash=discoveryDigest(id);
-      await c.query("INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'PUBLISH_MAP_LAYERS','{}',$2,'MAINLAND')",[id,hash]);
-      // Map publication remains eligible while new scanning is paused.
-      await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
+      // Raster map publication was retired; use an eligible maintenance job.
+      await c.query("INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'REFRESH_PRIORITIES','{}',$2,'MAINLAND')",[id,hash]);
+      await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       const constrained={...pool,query:async(sql:string,values?:unknown[])=>{
-        if(sql.includes('discovery_receipts')||sql.includes('discovery_context_targets'))throw Error('Maintenance read exceeded the scheduler deadline');
+        if(sql.includes('discovery_receipts')||sql.includes('discovery_context_target'))throw Error('Maintenance read exceeded the scheduler deadline');
         return pool.query(sql,values);
       }} as typeof pool;
       await c.query('SET LOCAL ROLE rockdev_api');

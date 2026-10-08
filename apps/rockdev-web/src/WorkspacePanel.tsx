@@ -17,8 +17,8 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,compact=false,
     <div className="workspace-panel-heading">
       <div className="workspace-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
       <div className="workspace-panel-heading-actions">
-        {compact?<Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} onClick={onClose}/>
-          :<Button onClick={onBack??onClose}>{t("Back")}</Button>}
+        <Button onClick={onBack??onClose}>{t("Back")}</Button>
+        <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose}/>
       </div>
     </div>
     <div className="workspace-detail-content">{children}</div>

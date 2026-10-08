@@ -1,0 +1,50 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -1080,9 +1080,7 @@
+ 	if(m_doc && m_doc->canvas()) {
+ 		m_doc->canvas()->setTopomareServerMoveRendering(true);
+ 	}
+-	if(m_topomareScopedMode) {
+-		return;
+-	}
++	const bool newlyScoped = !m_topomareScopedMode;
+ 	m_topomareScopedMode = true;
+ 	menuBar()->hide();
+ 	m_viewStatusBar->hide();
+@@ -1096,6 +1094,9 @@
+ 	}
+ 	// The launch-bound browser list presents names without the protected PHOTO row.
+ 	// The native layer model keeps its stable titles for verified export.
++	// A late Qt layout transition may restore desktop chrome. Reassert only
++	// presentation on repeated initialization, preserving the active tool.
++	if(!newlyScoped) return;
+ 	for(QAction *action : findChildren<QAction *>()) {
+ 		action->setShortcuts({});
+ 	}
+@@ -8457,6 +8458,14 @@
+ 
+ void MainWindow::updateInterfaceMode()
+ {
++#ifdef __EMSCRIPTEN__
++	// The retained RockDev iframe crosses zero/mobile/desktop sizes on opening
++	// and closing. Its scoped presentation must not become a desktop workspace.
++	if(m_topomareScopedMode) {
++		enableTopomareScopedMode();
++		return;
++	}
++#endif
+ 	if(!m_updatingInterfaceMode &&
+ 	   !findChild<dialogs::LayoutsDialog *>(
+ 		   "layoutsdialog", Qt::FindDirectChildrenOnly)) {
+@@ -8564,6 +8573,10 @@
+ 	reenableUpdates();
+ 
+ 	emit smallScreenModeChanged(smallScreenMode);
++#ifdef __EMSCRIPTEN__
++	// Qt can process an OPEN while an earlier layout transition is in flight.
++	if(m_topomareScopedMode) enableTopomareScopedMode();
++#endif
+ }
+ 
+ void MainWindow::updateSmallScreenToolBarVisibility()

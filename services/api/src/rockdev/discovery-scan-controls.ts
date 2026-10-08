@@ -10,7 +10,7 @@ export const pendingPriorityCells="m.state IN ('WAITING_DATA','QUEUED','RUNNING'
 const outstanding=`SELECT m.cell_x,m.cell_y,m.request_id,j.id
   FROM rockdev.discovery_manual_scan_cells m
   CROSS JOIN LATERAL rockdev.discovery_cell_work(m.cell_x,m.cell_y) j
-  WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells} AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_work w
+  WHERE NOT rockdev.scanning_manual_only() AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells} AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_work w
     WHERE w.request_id=m.request_id AND w.job_id=j.id) LIMIT 200`;
 
 export async function pendingManualDiscoveryScans(db:DiscoveryDatabase) {
@@ -27,7 +27,7 @@ export async function queueManualDiscoveryScans(db:DiscoveryDatabase) {
 export async function refreshManualDiscoveryCells(db:DiscoveryDatabase) {
   await db.query(`WITH desired AS MATERIALIZED (SELECT m.cell_x,m.cell_y,
     rockdev.discovery_cell_status(m.cell_x,m.cell_y,m.request_id) s FROM rockdev.discovery_manual_scan_cells m
-    WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells}) UPDATE rockdev.discovery_manual_scan_cells m
+    WHERE NOT rockdev.scanning_manual_only() AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells}) UPDATE rockdev.discovery_manual_scan_cells m
     SET state=d.s->>'state',reason=d.s->>'reason',updated_at=clock_timestamp() FROM desired d
     WHERE m.cell_x=d.cell_x AND m.cell_y=d.cell_y AND (m.state,m.reason) IS DISTINCT FROM (d.s->>'state',d.s->>'reason')`);
 }
@@ -63,6 +63,7 @@ export async function requestManualDiscoveryScans(pool:DatabasePool,actor:string
 export async function controlDiscoveryScans(pool:DatabasePool,actor:string,raw:unknown) {
   const input=z.object({paused:z.boolean().optional(),automaticScanning:z.boolean().optional()}).strict()
     .refine(v=>v.paused!==undefined||v.automaticScanning!==undefined,'Choose a scanning control').parse(raw);
+  if(input.automaticScanning===true)discoveryFail('scanning_plan_retired','Automatic expansion is retired; queue a manual selection');
   return discoveryTransaction(pool,async c=>{
     if(input.paused!==undefined)await c.query("UPDATE rockdev.national_processing_control SET paused=$1,updated_by=$2,updated_at=clock_timestamp() WHERE territory='MAINLAND'",[input.paused,actor]);
     if(input.automaticScanning!==undefined)await c.query("UPDATE rockdev.discovery_scan_control SET automatic_scanning=$1,updated_by=$2,updated_at=clock_timestamp() WHERE territory='MAINLAND'",[input.automaticScanning,actor]);

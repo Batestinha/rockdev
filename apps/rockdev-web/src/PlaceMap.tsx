@@ -1,9 +1,11 @@
 import {useLanguage} from './language.js';
+import type {WorkspaceApproachDraft,WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import type {ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
 import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
+import {attachAccessOverlayEvents} from './access-overlay-events.js';
 import {rockTypeProtocol,disposeRockTypeRenderer} from './rock-type-protocol.js';
 import type {
   DiscoveryMapMarker, PrioritySelectedCell, PriorityRulesStatus,
@@ -52,7 +54,8 @@ import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
-import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
+import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
+import {isHumanMapPlace,mapPlacePriority,priorityMapPlaceId} from './map-place-priority.js';
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import { portableMapSourceAvailable } from "./portable-map-registry.js";
@@ -417,6 +420,7 @@ export function mapPointsGeoJson(
           id: place?.placeId, nodeKey:node.key, nodeKind:node.kind,
           count:node.immediateMemberCount, name: place?.name ?? `${node.immediateMemberCount} places`,
           kind: place?.kind, state: place?.lifecycle,
+          priority:place?mapPlacePriority(place,highlighted.has(place.placeId)):0,
           color:place?lifecyclePresentation[place.lifecycle].color:"#315c3a",
           iconId:place?mapMarkerImageId(place.kind==="BOULDER"?place.featureKind:place.kind,place.lifecycle):undefined,
           selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
@@ -549,6 +553,7 @@ function addInteractiveLayers(
       "icon-allow-overlap": true,
       "icon-ignore-placement": true,
       "icon-rotation-alignment": "viewport",
+      "symbol-sort-key": ["get", "priority"],
     },
   });
   instance.addSource('rockdev-overlap-fan',{type:'geojson',data:emptyProfile()});
@@ -615,8 +620,8 @@ export function PlaceMap({
   online = true,
   imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker,
-  geometryDraft, geometryFrame,
-  onDetectorCandidateSelect, onDraftMarkerChange, onMapContextMenu,
+  geometryDraft, geometryFrame, approachDraft,accessOverlay,accessFitRevision=0,
+  onDetectorCandidateSelect, onCandidateGroupSelect, candidateGroupExplore, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
@@ -668,9 +673,13 @@ export function PlaceMap({
   markerPlacementEnabled?: boolean;
   draftMarker?: [number, number];
   geometryDraft?: PlaceGeometryDraft;
+  approachDraft?:WorkspaceApproachDraft;
+  accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
   onSelect: (placeId: string) => void;
   onDetectorCandidateSelect?: (candidateId: string) => void;
+  onCandidateGroupSelect?: (choice: DiscoveryCandidateChoice) => void;
+  candidateGroupExplore?: {coordinate:[number,number];zoom:number;revision:number};
   onCoordinatePick: (longitude: number, latitude: number) => void;
   onDraftMarkerChange?: (coordinate: [number, number]) => void;
   onMapContextMenu?: (point:MapContextPoint|undefined)=>void;
@@ -703,13 +712,13 @@ export function PlaceMap({
   const selectingScanCellsRef=useRef(selectingScanCells);selectingScanCellsRef.current=selectingScanCells;
   const scanCoverageSelect=useRef(onScanCoverageSelect);scanCoverageSelect.current=onScanCoverageSelect;
   const [mapRevision, setMapRevision] = useState(0);
-  const [candidateChoices, setCandidateChoices] = useState<DiscoveryCandidateChoice>();
   const loaded = useRef(false);
   const viewState = useRef({
     ...(cameraRequest??DEFAULT_MAP_CAMERA), pitch: 0,
   });
   const profileStart = useRef<[number, number] | undefined>(undefined);
   const draftMarkerInstance = useRef<Marker | undefined>(undefined);
+  const approachDrag=useRef(approachDraft?.onDrag);approachDrag.current=approachDraft?.onDrag;
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
   const geographicMarker = useRef<Marker | undefined>(undefined);
   const geographicCentered = useRef<string | undefined>(undefined);
@@ -720,6 +729,7 @@ export function PlaceMap({
   const onSelectRef = useRef(onSelect);
   const onNodeSelectRef=useRef(onNodeSelect);
   const onDetectorCandidateSelectRef = useRef(onDetectorCandidateSelect);
+  const onCandidateGroupSelectRef=useRef(onCandidateGroupSelect);
   const onCoordinatePickRef = useRef(onCoordinatePick);
   const onTerrainMeasurementRef = useRef(onTerrainMeasurement);
   const onViewportChangeRef = useRef(onViewportChange);
@@ -758,6 +768,7 @@ export function PlaceMap({
   onSelectRef.current = onSelect;
   onNodeSelectRef.current=onNodeSelect;
   onDetectorCandidateSelectRef.current = onDetectorCandidateSelect;
+  onCandidateGroupSelectRef.current=onCandidateGroupSelect;
   onCoordinatePickRef.current = onCoordinatePick;
   onTerrainMeasurementRef.current = onTerrainMeasurement;
   onViewportChangeRef.current = onViewportChange;
@@ -781,7 +792,6 @@ export function PlaceMap({
   hillshadeRef.current = hillshadeEnabled;
   buildingSelectRef.current = onBuildingSelect;
 
-  useEffect(() => { setCandidateChoices(undefined); }, [detectorCandidates, showDetectorCandidates, styleIdentity]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -847,6 +857,7 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      if(event.originalEvent.target instanceof Element&&event.originalEvent.target.closest('[data-approach-vertex]'))return;
       if(touchContext.suppressNative())return;
       contextMenuRef.current?.(undefined);
       if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
@@ -883,6 +894,24 @@ export function PlaceMap({
         });
         return;
       }
+      // Resolve clicks in the same order as the visible layers: places above
+      // candidate clusters, candidates and contextual basemap features.
+      const fanned=instance.queryRenderedFeatures(event.point,{layers:['rockdev-overlap-markers']})[0];
+      const fannedId=fanned?.properties?.id;
+      if(typeof fannedId==='string'){onSelectRef.current(fannedId);return;}
+      const siteId=priorityMapPlaceId(hierarchyPlacesRef.current,instance.queryRenderedFeatures(event.point,{layers:[...PLACE_HIT_LAYER_IDS]}));
+      if(siteId){
+        lastCenteredMapItemRef.current=siteId;
+        const bounds=instance.getBounds(),places=hierarchyPlacesRef.current;
+        const nodes=buildMapNodesV1(places,instance.getZoom(),{west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth()});
+        const place=places.find(p=>p.placeId===siteId),node=nodes.find(n=>n.kind==='PLACE'&&n.placeId===siteId);
+        const humanIds=new Set(places.filter(isHumanMapPlace).map(p=>p.placeId));
+        const peers=place&&isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&humanIds.has(n.placeId)):nodes;
+        const overlap=mapPlaceOverlapV1(peers,`place:${siteId}`,instance.getZoom(),places);
+        if(onNodeSelectRef.current&&(overlap||node))onNodeSelectRef.current((overlap??node)!);
+        else onSelectRef.current(siteId);
+        return;
+      }
       const cluster = instance.queryRenderedFeatures(event.point, {
         layers: ["rockdev-detector-clusters"],
       })[0];
@@ -894,7 +923,7 @@ export function PlaceMap({
           .then(([leaves, zoom]) => {
             if (map.current !== instance || detectorCandidatesRef.current !== clickedCandidates || !showDetectorCandidatesRef.current) return;
             const choices = candidatesFromMapHits(clickedCandidates, leaves);
-            if (choices.length && cluster.geometry.type === "Point") setCandidateChoices({
+            if (choices.length && cluster.geometry.type === "Point") onCandidateGroupSelectRef.current?.({
               ids: choices.map(candidate => candidate.candidateId), coordinate: cluster.geometry.coordinates as [number, number], zoom,
             });
           }).catch(() => { /* A viewport refresh can retire this cluster before its leaves arrive. */ });
@@ -905,11 +934,10 @@ export function PlaceMap({
       });
       const choices = candidatesFromMapHits(detectorCandidatesRef.current, detectorHits);
       if (choices.length > 1) {
-        setCandidateChoices({ ids: choices.map(candidate => candidate.candidateId), coordinate });
+        onCandidateGroupSelectRef.current?.({ ids: choices.map(candidate => candidate.candidateId), coordinate });
         return;
       }
       const detectorCandidateId = choices[0]?.candidateId;
-      setCandidateChoices(undefined);
       if (detectorCandidateId) {
         lastCenteredDetectorCandidateRef.current = detectorCandidateId;
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
@@ -940,23 +968,6 @@ export function PlaceMap({
           });
           return;
         }
-      }
-      const fanned=instance.queryRenderedFeatures(event.point,{layers:['rockdev-overlap-markers']})[0];
-      const fannedId=fanned?.properties?.id;
-      if(typeof fannedId==='string'){onSelectRef.current(fannedId);return;}
-      const hit = instance.queryRenderedFeatures(event.point, {
-        layers: [...PLACE_HIT_LAYER_IDS],
-      })[0];
-      const siteId = hit?.properties?.id;
-      if (typeof siteId === "string") {
-        lastCenteredMapItemRef.current = siteId;
-        const bounds=instance.getBounds();
-        const nodes=buildMapNodesV1(hierarchyPlacesRef.current,instance.getZoom(),{
-          west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth()});
-        const overlap=mapPlaceOverlapV1(nodes,`place:${siteId}`,instance.getZoom(),hierarchyPlacesRef.current);
-        if(overlap && onNodeSelectRef.current) onNodeSelectRef.current(overlap);
-        else onSelectRef.current(siteId);
-        return;
       }
       if(instance.getLayer('rockdev-scan-coverage-fill')){
         const cell=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
@@ -1115,6 +1126,67 @@ export function PlaceMap({
   },[geometryDraft,mapRevision]);
 
   useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    let source=instance.getSource('rockdev-approach-draft') as GeoJSONSource|undefined;
+    if(!source&&approachDraft){
+      instance.addSource('rockdev-approach-draft',{type:'geojson',data:approachDraft.data});
+      instance.addLayer({id:'rockdev-approach-radius',type:'fill',source:'rockdev-approach-draft',filter:['==',['get','kind'],'radius'],paint:{'fill-color':'#37886c','fill-opacity':.16}});
+      instance.addLayer({id:'rockdev-approach-sector',type:'line',source:'rockdev-approach-draft',filter:['==',['get','kind'],'sector'],paint:{'line-color':'#57725d','line-width':2,'line-dasharray':[3,2]}});
+      instance.addLayer({id:'rockdev-approach-lines',type:'line',source:'rockdev-approach-draft',filter:['in',['get','kind'],['literal',['section','anchors','candidate']]],paint:{
+        'line-color':['match',['get','kind'],'candidate','#d18b28','anchors','#777777',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']],'line-width':['match',['get','kind'],'candidate',5,3]}});
+      source=instance.getSource('rockdev-approach-draft') as GeoJSONSource;
+    }
+    source?.setData(approachDraft?.data??{type:'FeatureCollection',features:[]});
+    const handles:Marker[]=[];
+    for(const vertex of approachDraft?.vertices??[]){
+      const button=document.createElement('button');button.type='button';button.dataset.approachVertex='true';button.className='approach-map-vertex';
+      button.title=vertex.label;button.setAttribute('aria-label',vertex.label);button.textContent=vertex.drag?'•':'◉';
+      const marker=new maplibregl.Marker({element:button,draggable:Boolean(vertex.drag)}).setLngLat(vertex.coordinate).addTo(instance);handles.push(marker);
+      button.addEventListener('click',event=>event.stopPropagation());
+      const drag=vertex.drag;
+      if(drag){marker.on('dragend',()=>{const p=marker.getLngLat();approachDrag.current?.(drag.section,drag.vertex,[p.lng,p.lat]);});
+        button.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key))return;
+          event.preventDefault();event.stopPropagation();const p=marker.getLngLat(),step=(event.shiftKey?10:1)/111320;
+          approachDrag.current?.(drag.section,drag.vertex,[p.lng+(event.key==='ArrowRight'?step/Math.cos(p.lat*Math.PI/180):event.key==='ArrowLeft'?-step/Math.cos(p.lat*Math.PI/180):0),
+            p.lat+(event.key==='ArrowUp'?step:event.key==='ArrowDown'?-step:0)]);});}
+    }
+    return()=>{for(const handle of handles)handle.remove();};
+  },[approachDraft,mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    let source=instance.getSource('rockdev-access-overlay') as GeoJSONSource|undefined;
+    const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:(accessOverlay?.lines??[]).map(line=>({type:'Feature',
+      id:line.lineId,properties:{lineId:line.lineId,preferred:line.preferred},geometry:{type:'LineString',coordinates:line.coordinates}}))};
+    if(!source&&accessOverlay){instance.addSource('rockdev-access-overlay',{type:'geojson',data});
+      instance.addLayer({id:'rockdev-access-path-casing',type:'line',source:'rockdev-access-overlay',paint:{'line-color':'#ffffff',
+        'line-opacity':.86,'line-width':['case',['boolean',['get','preferred'],false],8,6]}});
+      instance.addLayer({id:'rockdev-access-paths',type:'line',source:'rockdev-access-overlay',paint:{
+        'line-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a'],
+        'line-width':['case',['boolean',['get','preferred'],false],5,3]}});source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
+    source?.setData(data);
+    const markers:Marker[]=[];
+    for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
+      button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
+      if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();accessOverlay?.onParking(parking.parkingId);});
+      markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
+    const click=(event:maplibregl.MapMouseEvent)=>{if(approachDraft||!accessOverlay)return;
+      const feature=instance.queryRenderedFeatures(event.point,{layers:['rockdev-access-paths']})[0],line=accessOverlay.lines.find(value=>value.lineId===feature?.properties?.lineId);
+      if(line){event.originalEvent.stopPropagation();accessOverlay.onPaths(line.choices);}};
+    const enter=()=>{instance.getCanvas().style.cursor=approachDraft?'crosshair':'pointer';},leave=()=>{instance.getCanvas().style.cursor='';};
+    const detachEvents=attachAccessOverlayEvents(instance,{click,enter,leave});
+    return()=>{for(const marker of markers)marker.remove();detachEvents();};
+  },[accessOverlay,approachDraft,mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!accessOverlay||accessFitRevision<=0)return;
+    const coordinates=[...accessOverlay.parkings.map(value=>value.coordinate),...accessOverlay.lines.flatMap(value=>value.coordinates)];
+    if(selectedFootprint)coordinates.push(...selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
+    const bounds=new maplibregl.LngLatBounds();for(const coordinate of coordinates)bounds.extend(coordinate);
+    instance.fitBounds(bounds,{padding:{top:48,right:48,bottom:Math.max(48,mapBottomInset+24),left:48},maxZoom:18,duration:250});
+  },[accessFitRevision,accessOverlay,mapRevision,mapBottomInset,selectedFootprint]);
+
+  useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!geometryFrame||lastGeometryFrame.current===geometryFrame.key)return;
     if(!geometryFrame.coordinates.length)return;
     const bounds=new maplibregl.LngLatBounds();for(const coordinate of geometryFrame.coordinates)bounds.extend(coordinate);
@@ -1225,6 +1297,7 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
+    if(!active)return;
     setMapSourceData(source,mapPointsGeoJson(
       hierarchyPlaces,
       selectedPlaceId,
@@ -1245,6 +1318,10 @@ export function PlaceMap({
     }]} : emptyProfile());
     if(active&&selectedFootprint)instance.resize();
   },[selectedFootprint,footprintFocusRevision,mapRevision,active]);
+
+  useEffect(()=>{
+    if(active&&candidateGroupExplore)map.current?.easeTo({center:candidateGroupExplore.coordinate,zoom:candidateGroupExplore.zoom});
+  },[candidateGroupExplore?.revision,active,mapRevision]);
 
   useEffect(()=>{
     const instance=map.current,node=exploreNode?.node;
@@ -1273,12 +1350,13 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource | undefined;
+    if(!active)return;
     setMapSourceData(source,detectorCandidatesGeoJson(
       detectorCandidates,
       selectedDetectorCandidateId,
       showDetectorCandidates,
     ));
-  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates]);
+  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates, active]);
 
   useEffect(() => {
     if (!selectedDetectorCandidateId) {
@@ -1308,11 +1386,6 @@ export function PlaceMap({
       role="region"
       aria-label={markerPlacementEnabled ? t("Place a draft marker on the map") : coordinatePicking ? t("Choose coordinates for the new location") : terrainTool === "PROFILE" ? t("Choose two points for a LiDAR elevation profile") : terrainTool === "ELEVATION" ? t("Choose a point to sample LiDAR elevation") : t("RockDev locations map")}
     />
-      {candidateChoices ? <DiscoveryCandidateChoices choice={candidateChoices} candidates={detectorCandidates}
-        onClose={() => setCandidateChoices(undefined)}
-        onZoom={(coordinate, nextZoom) => { map.current?.easeTo({ center: coordinate, zoom: nextZoom }); setCandidateChoices(undefined); }}
-        onSelect={candidateId => { lastCenteredDetectorCandidateRef.current = candidateId; setCandidateChoices(undefined);
-          onDetectorCandidateSelectRef.current?.(candidateId); }}/>:null}
     </div>
   );
 }

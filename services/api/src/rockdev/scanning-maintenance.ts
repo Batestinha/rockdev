@@ -5,6 +5,7 @@ import {discoveryTransaction,type DiscoveryDatabase} from './discovery-support.j
 import {advanceScanningPreview,scanningLock} from './scanning-plan-service.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 import {DiscoveryService} from './discovery-service.js';
+import {prepareScanningSelectionBatch} from './scanning-selection-service.js';
 
 type Registration=z.input<typeof DiscoverySourceRegistrationSchema>;
 /** Shared acquired data is revisited at each stage, but registration admits only
@@ -14,7 +15,7 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
   const manual=(await db.query<{id:string;manifest_sha256:string;manifest:Registration['source'];modality:Registration['modality'];geography:Registration['geography']}>(`
     SELECT b.id,s.manifest_sha256,s.manifest,s.modality,ST_AsGeoJSON(s.geography)::jsonb geography
     FROM rockdev.scanning_manual_batches b JOIN rockdev.scanning_manual_progress p ON p.request_id=b.id
-    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND' AND s.modality='LIDAR' WHERE p.completed_at IS NULL AND rockdev.scanning_manual_ready()
+    JOIN rockdev.discovery_sources s ON s.territory='MAINLAND' AND s.modality='LIDAR' WHERE p.completed_at IS NULL AND rockdev.scanning_manual_ready(b.id)
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
       AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_manual_registration_passes done WHERE done.request_id=b.id AND done.source_sha256=s.manifest_sha256)
       AND (s.manifest_sha256 IN (SELECT jsonb_array_elements_text(b.inputs->'sourceManifestSha256s'))
@@ -65,15 +66,16 @@ export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown
       busy=await discoveryTransaction(pool,async c=>{
         if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)return false;
         await c.query("SET LOCAL statement_timeout='10s'");
+        const prepared=await prepareScanningSelectionBatch(c);
         const result=await reconcileScanningProgress(c);
-        return result.reconciled>0||result.completed>0;
+        return prepared>0||result.reconciled>0||result.completed>0;
       });
       let compiling:string|undefined;
       try{
         const compiled=await discoveryTransaction(pool,async c=>{
           await c.query("SET LOCAL statement_timeout='20s'");
           const build=(await c.query<{revision:string;failures:number}>(`SELECT revision,failures FROM rockdev.scanning_plan_builds
-            WHERE state='BUILDING' ORDER BY revision FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+            WHERE state='BUILDING' AND NOT rockdev.scanning_manual_only() ORDER BY revision FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
           if(!build)return false;compiling=build.revision;
           return advanceScanningPreview(c,Math.max(8,Math.floor(64/2**build.failures)));
         });busy=busy||compiled;

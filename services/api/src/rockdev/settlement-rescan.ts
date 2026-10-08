@@ -7,7 +7,7 @@ type Target={source_sha256:string;manifest:Registration['source'];modality:Regis
   geography:Registration['geography'];priority:number;snapshot_id:string};
 
 export async function pendingSettlementRescan(client:Pick<PoolClient,'query'>) {
-  if((await client.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
+  if((await client.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return false;
   const result=await client.query(`SELECT 1 FROM rockdev.discovery_sources source
     JOIN rockdev.geographic_search_snapshots snapshot ON snapshot.active
     WHERE source.modality='LIDAR' AND (EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f WHERE f.snapshot_id=snapshot.snapshot_id
@@ -21,7 +21,7 @@ export async function pendingSettlementRescan(client:Pick<PoolClient,'query'>) {
 
 /** A bounded batch: one source per scheduler pass, idempotent across workers. */
 export async function queueSettlementRescan(client:Pick<PoolClient,'query'>,register:(input:Registration)=>Promise<unknown>) {
-  if((await client.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
+  if((await client.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL OR rockdev.scanning_manual_only()')).rowCount)return false;
   const result=await client.query<Target>(`WITH target AS (
     SELECT source.manifest_sha256 source_sha256,source.manifest,source.modality,source.territory,
       ST_AsGeoJSON(source.geography)::jsonb geography,

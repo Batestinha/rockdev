@@ -190,6 +190,16 @@ npm run publish:production-release -- \
 
 ## Release completion
 
+Google map regressions can be reproduced with `npm run test:google-map-regressions`.
+Set `ROCKDEV_TEST_CHROMIUM` if Chromium is not at the runner's default path.
+The suite uses real React/MapLibre in Chromium and an isolated Google SDK double;
+it does not use live Google accounts, tiles, or production services. It covers
+paginated snapshot continuity, stable cluster identities, dense-scene SDK work
+budgets, shared symbol graphics, zoom/occlusion visibility, click membership,
+hidden 2D rendering, camera handoff, and account/error recovery. Its browser
+profile and Vite cache are removed after each run. Live quarterly-SDK performance
+and hit-testing are additionally checked as release evidence.
+
 The official Drawpile 2.3.0 source is tracked under `vendor/drawpile/upstream` with a complete
 SHA-256 inventory. Release validation requires only that official tree and the digest-bound
 Rockdev integration patch; it does not require a separately supplied Drawpile archive, source

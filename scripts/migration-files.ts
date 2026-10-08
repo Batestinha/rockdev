@@ -59,5 +59,16 @@ export async function readMigrationFiles(): Promise<MigrationFile[]> {
     });
   }
 
+  // This deployed grant was assigned a lexical prefix before the migration
+  // creating its target table. Preserve both immutable SQL files and hashes;
+  // encode the prerequisite in the runner so fresh databases use the same
+  // effective order as the original upgrade. Target slicing follows this order.
+  const grantIndex=migrations.findIndex(m=>m.version==='20598_discovery_polygon_replacement_lock_privilege.sql');
+  if(grantIndex>=0){
+    const [grant]=migrations.splice(grantIndex,1);
+    const tableIndex=migrations.findIndex(m=>m.version==='233_polygon_scan_exclusions.sql');
+    if(tableIndex<0)throw new Error('replacement-request privilege migration is missing its table prerequisite');
+    migrations.splice(tableIndex+1,0,grant!);
+  }
   return migrations;
 }

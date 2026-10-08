@@ -49,7 +49,7 @@ export class RetiredMapPackRetention {
   }
   private async purgeRetiredNationalStaging(client:PoolClient):Promise<boolean> {
     const row=(await client.query<{id:string;version:string}>(`SELECT r.id,r.plan->>'schemaVersion' version FROM rockdev.national_map_pack_requests r
-      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE r.plan->>'schemaVersion' NOT IN ('5','6','7','8','9') AND w.state IN ('FAILED','EXPIRED')
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE r.plan->>'schemaVersion' NOT IN ('5','6','7','8','9','10') AND w.state IN ('FAILED','EXPIRED')
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=r.id AND e.detail->>'retirementStageComplete'='true')
       ORDER BY r.id LIMIT 1`)).rows[0];
     if(!row)return false;

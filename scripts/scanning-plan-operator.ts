@@ -7,6 +7,7 @@ import {ScanningPlanApplyRequestSchema,UuidSchema} from '@topomare/rockdev-contr
 import {createDatabasePool} from '../services/api/src/database.js';
 import {discoveryTransaction} from '../services/api/src/rockdev/discovery-support.js';
 import {seedScanningPlan,previewScanningPlan,advanceScanningPreview,applyScanningPlan,scanningPlanStatus} from '../services/api/src/rockdev/scanning-plan-service.js';
+import {recoverUnregisteredManualBatch} from '../services/api/src/rockdev/scanning-progress-service.js';
 const [path,expected,subject]=process.argv.slice(2),actor=UuidSchema.parse(subject);
 if(!path||!isAbsolute(path)||!expected?.match(/^[a-f0-9]{64}$/u))throw Error('Absolute retained command, its SHA-256 and authorized opaque actor UUID required');
 const info=await lstat(path);if(!info.isFile()||info.isSymbolicLink()||info.size>65536)throw Error('Command must be one bounded regular file');
@@ -16,6 +17,8 @@ const command=z.discriminatedUnion('action',[
   z.object({action:z.literal('ADVANCE_PREVIEW'),batches:z.number().int().min(1).max(100)}).strict(),
   z.object({action:z.literal('STATUS'),previewRevision:z.number().int().positive().optional()}).strict(),
   ScanningPlanApplyRequestSchema.extend({action:z.literal('APPLY')}).strict(),
+  z.object({action:z.literal('RECOVER_UNREGISTERED_MANUAL'),requestId:UuidSchema,originalRequestId:UuidSchema,
+    reason:z.string().min(16).max(500)}).strict(),
 ]).parse(JSON.parse(bytes.toString('utf8')));
 const file=process.env.ROCKDEV_DATABASE_URL_FILE;if(!file)throw Error('Rockdev operator database URL file required');
 const pool=createDatabasePool((await readFile(file,'utf8')).trim());
@@ -33,5 +36,7 @@ try{
   }else if(command.action==='APPLY'){
     const {action,...request}=command;console.log(JSON.stringify(await applyScanningPlan(pool,actor,request)));
     console.log(JSON.stringify(await scanningPlanStatus(pool)));
+  }else if(command.action==='RECOVER_UNREGISTERED_MANUAL'){
+    const {action,...request}=command;console.log(JSON.stringify(await recoverUnregisteredManualBatch(pool,actor,request)));
   }else console.log(JSON.stringify(await scanningPlanStatus(pool,command.previewRevision)));
 }finally{await pool.end();}

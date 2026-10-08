@@ -11,7 +11,7 @@ import {saveApproachSnapRadius} from './shared-access-api.js';
 
 export function ApproachDrawingEditor({catalog,online,network,start,end,initialSections=[],initialRadius=25,initialHistory,onHistory,onRadiusSave,onSave}:{
   catalog?:RockdevMapCatalog;online:boolean;network:z.infer<typeof ApproachNetworkBindingSchema>|null;
-  start:ApproachCoordinate;end:ApproachCoordinate;initialSections?:ApproachSection[];initialRadius?:number;initialHistory?:ApproachDrawingHistory;
+  start:ApproachCoordinate;end?:ApproachCoordinate;initialSections?:ApproachSection[];initialRadius?:number;initialHistory?:ApproachDrawingHistory;
   onHistory?:(history:ApproachDrawingHistory)=>void;onSave:(sections:ApproachSection[])=>Promise<void>;
   onRadiusSave?:(radiusMetres:number)=>Promise<void>;
 }){
@@ -19,7 +19,8 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
   const [history,setHistory]=useState(()=>initialHistory??approachDrawingHistory(start,initialSections)),[mode,setMode]=useState<'FREE'|'FOLLOW'>('FREE');
   const [radius,setRadius]=useState(initialRadius),[candidate,setCandidate]=useState<z.infer<typeof ApproachFollowSectionSchema>>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const client=useRef<ApproachNetworkClient|undefined>(undefined),abort=useRef<AbortController|undefined>(undefined),generation=useRef(0),mounted=useRef(true);
-  const endpoints=useRef([{id:'start',name:'Exact section start',coordinate:start},{id:'end',name:'Exact section end',coordinate:end}]);
+  const endpoints=useRef([{id:'start',name:'Exact parking or section start',coordinate:start},
+    ...(end?[{id:'end',name:'Exact shared segment join',coordinate:end}]:[])]);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;abort.current?.abort();client.current?.dispose();};},[]);
   useEffect(()=>{onHistory?.(history);},[history,onHistory]);
   const invalidate=()=>{generation.current++;abort.current?.abort();setCandidate(undefined);setBusy(false);};
@@ -51,12 +52,12 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,initialS
       <Button disabled={!history.future.length||busy} onClick={()=>change(redoApproachDrawing)}>{t("Redo")}</Button>
     </Space>
     <Typography.Text type="secondary">{t("Select anchors on the map. Preview Follow geometry, then commit each section. Free vertices can be dragged or moved with arrow keys.")}</Typography.Text>
-    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start} drawing={history.present}
-      {...(candidate?{candidate}:{})} free={mode==='FREE'} {...(mode==='FOLLOW'?{radiusMetres:radius}:{})} endpoints={endpoints.current}
+    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start} drawing={history.present} readOnly={busy}
+      {...(candidate?{candidate}:{})} free={mode==='FREE'} freeFinalEndpoint={!end} {...(mode==='FOLLOW'?{radiusMetres:radius}:{})} endpoints={endpoints.current}
       onPick={coordinate=>change(h=>addApproachAnchor(h,coordinate))}
-      onDrag={(section,vertex,coordinate)=>change(h=>dragFreeApproachVertex(h,section,vertex,coordinate))}/>
+      onDrag={(section,vertex,coordinate)=>change(h=>dragFreeApproachVertex(h,section,vertex,coordinate,!end))}/>
     <Space wrap>
-      <Button disabled={busy} onClick={()=>change(h=>addApproachAnchor(h,end))}>{t("Finish at exact endpoint")}</Button>
+      {end?<Button disabled={busy} onClick={()=>change(h=>addApproachAnchor(h,end))}>{t("Finish at exact shared join")}</Button>:null}
       {mode==='FOLLOW'?<Button disabled={history.present.anchors.length<2||!network} loading={busy} onClick={()=>void preview()}>{t("Preview Follow section")}</Button>:null}
       <Button disabled={busy||history.present.anchors.length<2||mode==='FOLLOW'&&!candidate}
         onClick={()=>{const shown=candidate;change(h=>commitApproachSection(h,mode,shown));}}>{t("Commit section")}</Button>

@@ -5,7 +5,7 @@ import {join} from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   canonicalJson, NationalRawEvictionSchema, NationalRawReacquisitionSchema,
-  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDgtAcquisitionReceiptSchema,RockdevDgtAcquisitionReceiptV3Schema,LEGACY_DGT_ACCOUNT_ID,
   RockdevDgtAgentJobEventSchema,
   RockdevDgtCredentialValidationResponseSchema,
   RockdevDgtCredentialBindingEvidenceSchema,
@@ -16,7 +16,7 @@ import {
   RockdevDgtRetentionEventSchema,
   RockdevDgtAgentAcquisitionWorkSchema,
   RockdevDgtAgentPreviewWorkSchema,
-  type RockdevDgtAcquisitionReceiptV2,
+  type RockdevDgtAcquisitionReceipt,type RockdevDgtAcquisitionReceiptV3,
   type RockdevDgtAgentJobEvent,
   type RockdevDgtRetentionWork,
 } from "@topomare/rockdev-contracts";
@@ -38,6 +38,9 @@ import {
   prepareStorage,
   publishContentAddressed,
   purgeRetainedStaging,
+  readPreviewCheckpoint,
+  removePreviewCheckpoint,
+  writePreviewCheckpoint,
   validateGeoTiff,
   verifyPublishedObject,
   verifyStagingObject,
@@ -45,6 +48,8 @@ import {
 
 type AcquisitionWork = z.infer<typeof RockdevDgtAgentAcquisitionWorkSchema>;
 type PreviewWork = z.infer<typeof RockdevDgtAgentPreviewWorkSchema>;
+type AccountLease=Awaited<ReturnType<PlatformCredentialClient['lease']>>;
+type AuthenticatedAccount={lease:AccountLease;provider:DgtProviderSession};
 
 export class DgtAcquisitionAgent {
   readonly #api: RockdevAgentApiClient;
@@ -75,30 +80,35 @@ export class DgtAcquisitionAgent {
     this.#ready = true;
   }
 
-  async tick(): Promise<boolean> {
+  async tick(shouldYield: () => boolean = () => false): Promise<boolean> {
     if (!this.#ready) throw new Error("DGT agent is not initialized");
-    if (!this.config.enabled) return false;
+    if (!this.config.enabled || shouldYield()) return false;
     if (Date.now() - this.#lastCatalogRefresh >= DgtAcquisitionAgent.catalogFallbackMilliseconds) {
       await this.refreshCatalog();
       return true;
     }
     const validation = await this.#api.nextValidation();
+    if (shouldYield()) return false;
     if (validation?.kind === "CREDENTIAL_VALIDATION") {
-      await this.#credentialValidation(validation.validationId);
+      await this.#credentialValidation(validation.validationId,validation.accountId,validation.credentialVersion);
       return true;
     }
-    if(await this.#rawAssets())return true;
+    if(await this.#rawAssets(shouldYield))return true;
+    if (shouldYield()) return false;
     const preview = await this.#api.nextPreview();
+    if (shouldYield()) return false;
     if (preview?.kind === "PREVIEW") {
-      await this.#preview(preview);
+      await this.#preview(preview, shouldYield);
       return true;
     }
     const acquisition = await this.#api.nextAcquisition();
+    if (shouldYield()) return false;
     if (acquisition?.kind === "ACQUISITION") {
-      await this.#acquire(acquisition);
+      await this.#acquire(acquisition, shouldYield);
       return true;
     }
     const retention = await this.#api.nextRetention();
+    if (shouldYield()) return false;
     if (retention) {
       await this.#purgeRetention(retention);
       return true;
@@ -106,11 +116,12 @@ export class DgtAcquisitionAgent {
     return false;
   }
 
-  async #rawAssets():Promise<boolean> {
+  async #rawAssets(shouldYield: () => boolean):Promise<boolean> {
     {
       const recoverOnly=await managedGeodataUsage(managedRoots(this.config.storageRoot))<480*1024**3;
       const work=z.object({objects:z.array(NationalRawEvictionSchema).max(16)}).strict().parse(await this.#api.rawAssets("evictions",{recoverOnly}));
       for(const item of work.objects) {
+        if (shouldYield()) return true;
         const path=join(this.config.storageRoot,"objects",item.objectKey);
         if(item.objectKey!==`sha256/${item.sha256.slice(0,2)}/${item.sha256}`)throw new DgtStorageError("unsafe_storage","eviction object key mismatch");
         try {
@@ -124,14 +135,14 @@ export class DgtAcquisitionAgent {
       }
       if(work.objects.length)return true;
     }
+    if (shouldYield()) return false;
     const response=await this.#api.rawAssets("claim");if(!response)return false;
     const work=NationalRawReacquisitionSchema.parse(response);
     const ack={operationId:work.operationId,sha256:work.sha256,byteSize:work.byteSize,objectKey:work.objectKey};
     try {
       if(work.policy.agentImageDigest!==this.config.imageDigest)throw new DgtProviderError("provider_drift","raw source policy targets another agent image");
       if(!await verifyPublishedObject(this.config.storageRoot,work.objectKey,work.byteSize,work.sha256)) {
-        const lease=await this.#platform.lease("DOWNLOAD",work.acquisitionJobId),provider=this.#providerFactory();
-        if(await provider.authenticate(lease.login,lease.password)!=="VALID")throw new DgtProviderError("authentication","raw reacquisition authentication failed");
+        const {provider}=await this.#authenticated("DOWNLOAD",work.acquisitionJobId);
         const refreshed=await provider.refreshItem(work.inventory,work.policy);
         const downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.acquisitionJobId,item:work.inventory,
           refreshed,policy:work.policy,session:provider,remainingBoundedBytes:work.byteSize});
@@ -183,18 +194,18 @@ export class DgtAcquisitionAgent {
   async refreshCatalog(): Promise<void> {
     // Advance the timer even on a bounded failure to avoid hammering Platform or DGT.
     this.#lastCatalogRefresh = Date.now();
-    const lease = await this.#platform.lease("PREVIEW");
-    const provider = this.#providerFactory();
-    const result = await provider.authenticate(lease.login, lease.password);
-    if (result !== "VALID") throw new DgtProviderError("authentication", `catalog authentication result: ${result}`);
+    const {provider}=await this.#authenticated("PREVIEW");
     await this.#api.submitSnapshot(await provider.catalogSnapshot(this.config.imageDigest));
   }
 
-  async #credentialValidation(validationId: string): Promise<void> {
-    const lease = await this.#platform.lease("VALIDATE");
+  async #credentialValidation(validationId: string,accountId?:string,credentialVersion?:number): Promise<void> {
+    const lease = await this.#platform.lease("VALIDATE",undefined,
+      accountId&&credentialVersion?{accountId,expectedCredentialVersion:credentialVersion}:{});
     const checkedAt = new Date().toISOString();
     const result = await this.#providerFactory().authenticate(lease.login, lease.password);
-    const unsigned = { validationId, credentialVersion: lease.credentialVersion, result, checkedAt };
+    await this.#platform.observe(lease.accountId,{credentialVersion:lease.credentialVersion,result,checkedAt,source:'WORKER'});
+    const unsigned = { validationId, ...(accountId?{accountId:lease.accountId}:{}),
+      credentialVersion: lease.credentialVersion, result, checkedAt };
     await this.#api.completeValidation(RockdevDgtCredentialValidationResponseSchema.parse({
       ...unsigned,
       evidenceSha256: evidenceSha256(unsigned),
@@ -202,15 +213,39 @@ export class DgtAcquisitionAgent {
     }));
   }
 
-  async #preview(work: PreviewWork): Promise<void> {
+  async #preview(work: PreviewWork, shouldYield: () => boolean): Promise<void> {
     if (work.policies.some((policy) => policy.agentImageDigest !== this.config.imageDigest)) {
       throw new DgtProviderError("provider_drift", "reviewed policy targets another agent image");
     }
-    const lease = await this.#platform.lease("PREVIEW");
-    const provider = this.#providerFactory();
-    const authentication = await provider.authenticate(lease.login, lease.password);
-    if (authentication !== "VALID") throw new DgtProviderError("authentication", "preview authentication failed");
-    const items = await provider.inventory(work.geometry, work.policies);
+    const {provider}=await this.#authenticated("PREVIEW");
+    const checkpointBinding = evidenceSha256({
+      previewId: work.previewId,
+      geometry: work.geometry,
+      catalogSha256: work.catalogSha256,
+      policySetSha256: policySetSha256(work.policies),
+    });
+    const measurements = await readPreviewCheckpoint(
+      this.config.storageRoot, work.previewId, checkpointBinding,
+    );
+    const measurementKey = (item: { collectionId: string; itemId: string; assetKey: string }) =>
+      `${item.collectionId}\0${item.itemId}\0${item.assetKey}`;
+    const durableMeasurements = new Map(measurements.map((measurement) =>
+      [measurementKey(measurement), measurement]));
+    const items = await provider.inventory(work.geometry, work.policies, {
+      measurements,
+      shouldYield,
+      afterMeasurement: async (measurement) => {
+        durableMeasurements.set(measurementKey(measurement), measurement);
+        await writePreviewCheckpoint(
+          this.config.storageRoot, work.previewId, checkpointBinding,
+          [...durableMeasurements.values()].sort((left, right) =>
+            left.collectionId.localeCompare(right.collectionId) ||
+            left.itemId.localeCompare(right.itemId) ||
+            left.assetKey.localeCompare(right.assetKey)),
+        );
+      },
+    });
+    if (!items) return;
     const createdAtMs = Date.now();
     const preview = RockdevDgtPreviewSchema.parse({
       previewId: work.previewId,
@@ -230,9 +265,10 @@ export class DgtAcquisitionAgent {
       expiresAt: new Date(createdAtMs + 3_600_000).toISOString(),
     });
     await this.#api.completePreview(preview);
+    await removePreviewCheckpoint(this.config.storageRoot, work.previewId);
   }
 
-  async #acquire(work: AcquisitionWork): Promise<void> {
+  async #acquire(work: AcquisitionWork, shouldYield: () => boolean): Promise<void> {
     if (work.job.state === "CANCEL_REQUESTED") {
       await this.#terminal(work.job.jobId, "CANCELLED", undefined);
       return;
@@ -270,44 +306,25 @@ export class DgtAcquisitionAgent {
       nextHeartbeatAt = Date.now() + 60_000;
     };
     await heartbeat(true);
-    let lease;
-    try { lease = await this.#platform.lease("DOWNLOAD", work.job.jobId); }
+    let active:AuthenticatedAccount;
+    const excluded:string[]=[];
+    try { active = await this.#authenticated("DOWNLOAD",work.job.jobId,undefined,excluded); }
     catch {
       await this.#terminal(work.job.jobId, "FAILED", "credential_lease_unavailable");
       return;
     }
-    if (work.credentialVersion !== undefined && work.credentialVersion !== lease.credentialVersion) {
-      await this.#terminal(work.job.jobId, "QUARANTINED", "credential_version_drift");
-      return;
-    }
-    if (work.credentialVersion === undefined) {
-      const bindingEvidenceId = randomUUID();
-      const boundAt = new Date().toISOString();
-      const unsignedBinding = {
-        bindingEvidenceId,
-        jobId: work.job.jobId,
-        claimId: work.claim.claimId,
-        credentialVersion: lease.credentialVersion,
-        boundAt,
-      };
-      await this.#api.credentialBinding(RockdevDgtCredentialBindingEvidenceSchema.parse({
-        ...unsignedBinding,
-        bindingSha256: evidenceSha256(unsignedBinding),
-      }));
-    }
-    const provider = this.#providerFactory();
-    const authentication = await provider.authenticate(lease.login, lease.password);
-    if (authentication !== "VALID") {
-      await this.#terminal(work.job.jobId, "FAILED", `credential_${authentication.toLowerCase()}`);
-      return;
-    }
+    await this.#bindAccount(work,active.lease);
     const policyByCollection = new Map(work.policies.map((policy) => [policy.collectionId, policy]));
     const validationByOrdinal = new Map(work.itemValidations.map((item) => [item.itemOrdinal, item]));
     const publicationByOrdinal = new Map(work.publicationIntents.map((item) => [item.itemOrdinal, item]));
-    const receiptObjects: RockdevDgtAcquisitionReceiptV2["objects"] = [];
+    const receiptObjects: RockdevDgtAcquisitionReceiptV3["objects"] = [];
     let actualBytes = 0;
     try {
       for (const item of work.inventory) {
+        // Publications and validation evidence are durable per file. A normal
+        // yield leaves the claim resumable, without a failure or partial job
+        // receipt. Never interrupt an in-flight download/validation/publication.
+        if (shouldYield()) return;
         await heartbeat();
         const latest = await this.#api.nextAcquisition();
         if (latest?.kind === "ACQUISITION" && latest.job.jobId === work.job.jobId &&
@@ -326,7 +343,8 @@ export class DgtAcquisitionAgent {
                 retainedPublication.byteSize, retainedPublication.contentSha256)) {
             throw new DgtStorageError("unsafe_storage", "published acquisition evidence has no exact local object");
           }
-          receiptObjects.push(receiptObject(item, policy, retainedValidation, retainedPublication.objectKey));
+          receiptObjects.push(receiptObject(item, policy, retainedValidation, retainedPublication.objectKey,
+            retainedValidation.accountId??LEGACY_DGT_ACCOUNT_ID,retainedValidation.credentialVersion??work.credentialVersion));
           actualBytes += retainedValidation.byteSize;
           continue;
         }
@@ -351,7 +369,8 @@ export class DgtAcquisitionAgent {
             itemOrdinal: item.ordinal,
             evidence: { intentSha256: intent.intentSha256, objectKeySha256: evidenceSha256(intent.objectKey) },
           });
-          receiptObjects.push(receiptObject(item, policy, retainedValidation, intent.objectKey));
+          receiptObjects.push(receiptObject(item, policy, retainedValidation, intent.objectKey,
+            retainedValidation.accountId??LEGACY_DGT_ACCOUNT_ID,retainedValidation.credentialVersion??work.credentialVersion));
           actualBytes += retainedValidation.byteSize;
           continue;
         }
@@ -364,22 +383,44 @@ export class DgtAcquisitionAgent {
           itemOrdinal: item.ordinal,
           evidence: { stableMetadataSha256: item.stableMetadataSha256 },
         });
-        const refreshed = await provider.refreshItem(item, policy);
+        // Re-authenticate at the file boundary. A failed account can be replaced
+        // without discarding earlier immutable publications or this item's
+        // validator-bound partial bytes.
         const remainingBoundedBytes = work.inventory.slice(item.ordinal)
           .reduce((sum, pending) => sum + pending.estimatedBytes, 0);
         if (actualBytes + remainingBoundedBytes > MAXIMUM_DGT_JOB_BYTES) {
           throw new DgtStorageError("file_limit", "acquisition exceeds its 128 GiB aggregate bound");
         }
-        const downloaded = await downloadItem({
-          root: this.config.storageRoot,
-          jobId: work.job.jobId,
-          item,
-          refreshed,
-          policy,
-          session: provider,
-          remainingBoundedBytes,
-          onProgress: heartbeat,
-        });
+        let refreshed:Awaited<ReturnType<DgtProviderSession['refreshItem']>>;
+        let downloaded:Awaited<ReturnType<typeof downloadItem>>;
+        const retriedSessions=new Set<string>();
+        for(;;){
+          const boundaryResult=await this.#observeAuthentication(active);
+          if(boundaryResult!=="VALID"){
+            active=await this.#replaceAccount(work,active,boundaryResult,excluded);
+            continue;
+          }
+          try{
+            refreshed=await active.provider.refreshItem(item,policy);
+            downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.job.jobId,item,refreshed,policy,
+              session:active.provider,remainingBoundedBytes,onProgress:heartbeat});
+            break;
+          }catch(error){
+            // A partial has an immutable validator sidecar. If the account lost
+            // authentication, another account can safely resume that same file.
+            // One fresh session retry also handles an expired cookie without
+            // turning a transient provider failure into an unbounded loop.
+            if(error instanceof DgtProviderError&&['metadata_drift','unsafe_metadata','inventory_limit','catalog_incomplete']
+              .includes(error.code))throw error;
+            const result=await this.#observeAuthentication(active);
+            if(result!=="VALID"){
+              active=await this.#replaceAccount(work,active,result,excluded);
+              continue;
+            }
+            if(retriedSessions.has(active.lease.accountId))throw error;
+            retriedSessions.add(active.lease.accountId);
+          }
+        }
         if (actualBytes + downloaded.byteSize > MAXIMUM_DGT_JOB_BYTES) {
           throw new DgtStorageError("file_limit", "actual acquisition bytes exceed 128 GiB");
         }
@@ -392,6 +433,8 @@ export class DgtAcquisitionAgent {
           validationEvidenceId,
           jobId: work.job.jobId,
           itemOrdinal: item.ordinal,
+          accountId:active.lease.accountId,
+          credentialVersion:active.lease.credentialVersion,
           refreshedMetadataSha256: refreshed.inventory.stableMetadataSha256,
           validatorKind: downloaded.validator.kind,
           validatorSha256: evidenceSha256({
@@ -425,26 +468,26 @@ export class DgtAcquisitionAgent {
           itemOrdinal: item.ordinal,
           evidence: { intentSha256: intent.intentSha256, objectKeySha256: evidenceSha256(intent.objectKey) },
         });
-        receiptObjects.push(receiptObject(item, policy, validation, intent.objectKey));
+        receiptObjects.push(receiptObject(item, policy, validation, intent.objectKey,
+          active.lease.accountId,active.lease.credentialVersion));
         actualBytes += downloaded.byteSize;
       }
       const completedAt = new Date().toISOString();
       await heartbeat();
       const unsignedReceipt = {
-        schemaVersion: 2 as const,
-        contract: "topomare.rockdev.dgt-cdd-acquisition.v2" as const,
+        schemaVersion: 3 as const,
+        contract: "topomare.rockdev.dgt-cdd-acquisition.v3" as const,
         jobId: work.job.jobId,
         previewId: work.job.previewId,
         inventorySha256: work.job.inventorySha256,
         catalogSha256: work.catalogSha256,
         policySetSha256: work.policySetSha256,
-        credentialVersion: lease.credentialVersion,
         agentImageDigest: this.config.imageDigest,
         objects: receiptObjects,
         totalBytes: actualBytes,
         completedAt,
       };
-      const receipt = RockdevDgtAcquisitionReceiptV2Schema.parse({
+      const receipt = RockdevDgtAcquisitionReceiptV3Schema.parse({
         ...unsignedReceipt,
         receiptSha256: evidenceSha256(unsignedReceipt),
       });
@@ -455,6 +498,51 @@ export class DgtAcquisitionAgent {
         ? "QUARANTINED" : "FAILED";
       await this.#terminal(work.job.jobId, terminal, sanitizedFailureCode(error));
     }
+  }
+
+  async #authenticated(purpose:'PREVIEW'|'DOWNLOAD',jobId?:string,exact?:{accountId:string;credentialVersion:number},
+    excluded:string[]=[]):Promise<AuthenticatedAccount>{
+    const metadata=await this.#platform.metadata();
+    const maximum=exact?1:metadata.accounts.filter(account=>account.enabled&&!excluded.includes(account.accountId)).length;
+    for(let attempt=0;attempt<maximum;attempt+=1){
+      const lease=await this.#platform.lease(purpose,jobId,exact
+        ?{accountId:exact.accountId,expectedCredentialVersion:exact.credentialVersion}
+        :{excludedAccountIds:excluded});
+      const provider=this.#providerFactory(),result=await provider.authenticate(lease.login,lease.password);
+      await this.#platform.observe(lease.accountId,{credentialVersion:lease.credentialVersion,result,
+        checkedAt:new Date().toISOString(),source:'WORKER'});
+      if(result==='VALID')return {lease,provider};
+      if(result==='PROVIDER_DRIFT'||result==='NETWORK_ERROR')
+        throw new DgtProviderError('provider_drift',`provider authentication unavailable: ${result}`);
+      excluded.push(lease.accountId);
+    }
+    throw new DgtProviderError('authentication','No enabled DGT account authenticated');
+  }
+
+  async #observeAuthentication(active:AuthenticatedAccount){
+    const result=await active.provider.authenticate(active.lease.login,active.lease.password);
+    await this.#platform.observe(active.lease.accountId,{credentialVersion:active.lease.credentialVersion,result,
+      checkedAt:new Date().toISOString(),source:'WORKER'});
+    return result;
+  }
+
+  async #replaceAccount(work:AcquisitionWork,active:AuthenticatedAccount,
+    result:Awaited<ReturnType<DgtProviderSession['authenticate']>>,excluded:string[]){
+    if(result==='PROVIDER_DRIFT'||result==='NETWORK_ERROR')
+      throw new DgtProviderError('provider_drift',`provider authentication unavailable: ${result}`);
+    if(!excluded.includes(active.lease.accountId))excluded.push(active.lease.accountId);
+    const replacement=await this.#authenticated('DOWNLOAD',work.job.jobId,undefined,excluded);
+    await this.#bindAccount(work,replacement.lease);
+    return replacement;
+  }
+
+  async #bindAccount(work:AcquisitionWork,lease:AccountLease):Promise<void>{
+    const bindingEvidenceId=randomUUID(),boundAt=new Date().toISOString();
+    const unsigned={bindingEvidenceId,jobId:work.job.jobId,claimId:work.claim.claimId,
+      accountId:lease.accountId,credentialVersion:lease.credentialVersion,boundAt};
+    await this.#api.credentialBinding(RockdevDgtCredentialBindingEvidenceSchema.parse({
+      ...unsigned,bindingSha256:evidenceSha256(unsigned),
+    }));
   }
 
   async #terminal(
@@ -544,7 +632,10 @@ function receiptObject(
   policy: AcquisitionWork["policies"][number],
   validation: AcquisitionWork["itemValidations"][number],
   objectKey: string,
-): RockdevDgtAcquisitionReceiptV2["objects"][number] {
+  accountId:string,
+  credentialVersion:number|undefined,
+): RockdevDgtAcquisitionReceiptV3["objects"][number] {
+  if(credentialVersion===undefined)throw new DgtProviderError('authentication','Legacy credential provenance is unavailable');
   return {
     collectionId: item.collectionId,
     itemId: item.itemId,
@@ -555,9 +646,10 @@ function receiptObject(
     objectKey,
     gdalProfile: policy.gdalProfile,
     validatedAt: validation.validatedAt,
+    accountId,credentialVersion,
   };
 }
 
-export function canonicalReceiptBytes(receipt: RockdevDgtAcquisitionReceiptV2): Buffer {
-  return Buffer.from(canonicalJson(RockdevDgtAcquisitionReceiptV2Schema.parse(receipt)));
+export function canonicalReceiptBytes(receipt: RockdevDgtAcquisitionReceipt): Buffer {
+  return Buffer.from(canonicalJson(RockdevDgtAcquisitionReceiptSchema.parse(receipt)));
 }

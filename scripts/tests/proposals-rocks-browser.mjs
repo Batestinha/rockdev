@@ -130,7 +130,7 @@ try{
             childKind:url.searchParams.get('kind'),location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
           if(p==='/api/v4/rockdev/coverage')return fulfill(route,coverage);
           if(p==='/api/v4/rockdev/coverage/status')return fulfill(route,coverageStatus);
-          if(p==='/api/v5/rockdev/detector/status')return fulfill(route,zeroStatus);
+          if(p==='/api/v5/rockdev/detector/status')return fulfill(route,url.searchParams.get('detail')==='learning-evidence'?learningEvidence:zeroStatus);
           if(p==='/api/v1/rockdev/detector/learning-evidence')return fulfill(route,learningEvidence);
           if(p==='/api/v7/rockdev/detector/coverage')return fulfill(route,emptyScanCoverage);
           if(p==='/api/v6/rockdev/detector/candidates/map')return fulfill(route,{schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:[],nextCursor:null});

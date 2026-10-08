@@ -28,7 +28,7 @@ function target(binding:BindingRow|undefined){
 }
 type AccessChange=Extract<CatalogProposalEnvelopeV4["changes"][number],{entityKind:"ACCESS_FEATURE"}>;
 
-export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceIds:string[]):Promise<{
+export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceIds:string[],lockRows:boolean):Promise<{
   access:RockdevPlacePromotionAccessV1;
   changes:AccessChange[];
   provenance:CatalogProposalEnvelopeV4["provenance"];
@@ -43,7 +43,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
         WHERE link.parking_id=parking.id AND link.place_id=ANY($1::uuid[]))
       AND NOT EXISTS (SELECT 1 FROM rockdev.access_parking_place_links link
         WHERE link.parking_id=parking.id AND NOT (link.place_id=ANY($1::uuid[])))
-    ORDER BY parking.id LIMIT 1001 FOR SHARE OF parking
+    ORDER BY parking.id LIMIT 1001 ${lockRows?'FOR SHARE OF parking':''}
   `,[includedPlaceIds])).rows;
   const parkingIds=parkingRows.map(row=>row.id);
   const links=parkingIds.length===0?[]:(await client.query<LinkRow>(`
@@ -55,7 +55,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
       point.notes,point.provenance,point.aggregate_revision,point.geometry_revision,point.updated_at
     FROM rockdev.sector_access_points point
     WHERE point.sector_id=ANY($1::uuid[]) AND point.tombstoned_at IS NULL
-    ORDER BY point.id LIMIT 1001 FOR SHARE OF point
+    ORDER BY point.id LIMIT 1001 ${lockRows?'FOR SHARE OF point':''}
   `,[includedPlaceIds])).rows;
   const pointIds=points.map(row=>row.id);
   const routes=parkingIds.length===0?(await Promise.resolve([] as RouteRow[])):(await client.query<RouteRow>(`
@@ -66,7 +66,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
     WHERE route.parking_id=ANY($1::uuid[]) AND route.tombstoned_at IS NULL AND route.availability='AVAILABLE'
       AND ((route.destination_access_point_id IS NOT NULL AND route.destination_access_point_id=ANY($2::uuid[]))
         OR (route.destination_boulder_id IS NOT NULL AND route.destination_boulder_id=ANY($3::uuid[])))
-    ORDER BY route.id LIMIT 1001 FOR SHARE OF route
+    ORDER BY route.id LIMIT 1001 ${lockRows?'FOR SHARE OF route':''}
   `,[parkingIds,pointIds,includedPlaceIds])).rows;
   const routeIds=routes.map(row=>row.id);
   const legs=routeIds.length===0?[]:(await client.query<LegRow>(`

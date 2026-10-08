@@ -4,18 +4,23 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {build} from 'esbuild';
-import {chromium} from 'playwright-core';
+import {chromium,firefox} from 'playwright-core';
 import {RockdevPlaceMediaResponseV5Schema} from '@topomare/rockdev-contracts';
 import {observeEmbeddedDrawpile,waitForEmbeddedDrawpile,finishEmbeddedDrawpile} from '../../../scripts/lib/drawpile-browser-acceptance.mjs';
 
 const root=path.resolve(import.meta.dirname,'../../..'),origin='https://rockdev.topomare.de',drawOrigin='https://rockdevdraw.topomare.de';
 const nativeInitialize=process.argv.includes('--native-initialize');
+const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
+assert(['chromium','firefox'].includes(engine),'ROCKDEV_BROWSER_ENGINE must be chromium or firefox');
 const built=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-drawpile-workflow.tsx'],
   bundle:true,write:false,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',
   plugins:[{name:'unused-fixture-workers',setup(builder){
     builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-fixture-workers'}));
     builder.onLoad({filter:/.*/,namespace:'unused-fixture-workers'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));
-  }}],define:{'process.env.NODE_ENV':'"production"','import.meta.env':JSON.stringify({VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED:'true'})}});
+  // Embedded editing is a product invariant, not a build-time rollout choice.
+  // Deliberately emulate an old/disabled build flag and require every launch
+  // path below to stay in the retained application iframe with zero popups.
+  }}],define:{'process.env.NODE_ENV':'"production"','import.meta.env':JSON.stringify({VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED:'false'})}});
 const assets=new Map(built.outputFiles.map(file=>[path.basename(file.path),file.contents]));
 const id=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const placeId=id(1),photoId=id(2),drawingId=id(3),problemId=id(4),newProblemId=id(5),replacementId=id(6),replacementPhotoId=id(7),replacementProblemId=id(8);
@@ -39,7 +44,7 @@ const policy={'cross-origin-opener-policy':'same-origin','cross-origin-embedder-
 const frameHtml=`<!doctype html><title>Synthetic native frame</title><button id="draw">Draw</button><button id="done">Done</button>
 <canvas id="screen" width="500" height="400" style="width:90%;height:65vh"></canvas><script>
 const workflowId=new URL(location.href).searchParams.get('workflow'),contract='topomare.rockdev.drawpile-bridge.v1';
-let target;const drawings=new Set();window.frameFixture={commands:[],events:[]};
+let target;const drawings=new Set();window.frameFixture={commands:[],events:[],holdDisconnect:false};
 function send(type,extra={}){const event={schemaVersion:1,contract,workflowId,...extra,type};window.frameFixture.events.push(event);parent.postMessage(event,'${origin}');}
 window.addEventListener('message',event=>{
  if(event.origin!=='${origin}'||event.source!==parent||event.data.workflowId!==workflowId)return;
@@ -48,7 +53,11 @@ window.addEventListener('message',event=>{
  if(command.type==='OPEN'){target={launchId:command.launchId,problemId:command.problemId};
    document.body.dataset.problem=command.problemId;document.body.dataset.drawn=String(drawings.has(command.problemId));
    setTimeout(()=>send('CANVAS_READY',target),50);}
- if(command.type==='DISCONNECT')setTimeout(()=>{send('DISCONNECTED',target);target=undefined;},400);
+ if(command.type==='DISCONNECT'){
+   const confirm=()=>{send('DISCONNECTED',target);target=undefined;};
+   if(window.frameFixture.holdDisconnect)window.frameFixture.confirmDisconnect=confirm;
+   else setTimeout(confirm,20);
+ }
 });
 document.getElementById('draw').onclick=()=>{drawings.add(target.problemId);document.body.dataset.drawn='true';
  const ctx=document.getElementById('screen').getContext('2d');ctx.fillStyle='#ff334e';ctx.fillRect(20,20,100,100);};
@@ -61,12 +70,12 @@ console.log(JSON.stringify({scratch,owner:'drawpile-workflow-browser',removal:'f
 const reports=[];
 try{
   for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
-    const context=await chromium.launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:true,viewport,
-      ...(process.env.CHROMIUM_BINARY?{executablePath:process.env.CHROMIUM_BINARY}:{}),serviceWorkers:'block',
-      args:['--no-sandbox','--disable-dev-shm-usage']});
+    const context=await ({chromium,firefox})[engine].launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:true,viewport,
+      ...(engine==='chromium'?{...(process.env.CHROMIUM_BINARY?{executablePath:process.env.CHROMIUM_BINARY}:{}),
+        args:['--no-sandbox','--disable-dev-shm-usage']}:{}),serviceWorkers:'block'});
     try{
       const page=context.pages()[0],monitor=observeEmbeddedDrawpile(page),errors=[],launches=[],completed=[],checks=[];
-      let added=false,launchMode='ready',pendingReply;
+      let added=false,launchMode='ready',pendingReply,leasePolls=0;
       page.on('pageerror',error=>errors.push(String(error)));
       await context.addInitScript(()=>{window.drawpileFixtureEvents=[];window.addEventListener('message',event=>{
         if(event.origin==='https://rockdevdraw.topomare.de')window.drawpileFixtureEvents.push(event.data.type);
@@ -118,25 +127,35 @@ try{
             preset:{color:'#ff334e',opacity:1,widthPixels:12,dashPaintWidths:3,dashGapWidths:2,eraserWidthMultiplier:2}},201);
         }
         if(url.pathname.endsWith('/editor-done')){const targetId=url.pathname.split('/').at(-2);completed.push(targetId);
-          return send({problemId:targetId,released:true,revisionRequested:true});}
+          return send({problemId:targetId,released:false,revisionRequested:false});}
+        if(url.pathname.endsWith('/editor-lease'))return send({problemId:url.pathname.split('/').at(-2),state:++leasePolls>1?'RECONCILING':'ACTIVE'});
         return send({},404);
       });
       await page.goto(origin);
       await page.getByRole('button',{name:'Add problem',exact:true}).waitFor();
       await page.waitForFunction(()=>window.drawpileFixtureEvents.includes('INITIALIZED'),{},{timeout:120000});
       assert.equal(await page.evaluate(()=>window.crossOriginIsolated),true);
+      const assertAvailable=async()=>{
+        assert.equal(await page.getByText('Problem editor unavailable',{exact:true}).count(),0);
+        assert.equal(await page.getByText('The self-hosted Drawpile client origin is not configured for this build.',{exact:true}).count(),0);
+      };
+      await assertAvailable();
       if(nativeInitialize){
         assert.equal(launches.length,0);monitor.assertNoPopups();
         checks.push('retained native WASM initializes in an isolated application iframe without launching a session');
       }else{
         await page.getByRole('button',{name:'Open topo editor',exact:true}).click();
         let editor=await waitForEmbeddedDrawpile(page,monitor);
+        await assertAvailable();
         await editor.getByRole('button',{name:'Draw',exact:true}).click();
         const before=completed.length;
+        await editor.evaluate(()=>{window.frameFixture.holdDisconnect=true;});
         const finishing=finishEmbeddedDrawpile(page,editor,problemId,monitor);
         await page.getByText('Disconnecting drawing…',{exact:true}).waitFor();
         assert.equal(completed.length,before,'Parent released the lease before native disconnection');
-        await finishing;checks.push('saved draft opens inline and Done waits for native disconnect before release');
+        await editor.waitForFunction(()=>typeof window.frameFixture.confirmDisconnect==='function');
+        await editor.evaluate(()=>{window.frameFixture.holdDisconnect=false;window.frameFixture.confirmDisconnect();delete window.frameFixture.confirmDisconnect;});
+        await finishing;assert(leasePolls>=2);checks.push('saved draft opens inline and Done verifies asynchronous authoritative lease release');
         await page.getByRole('button',{name:'Open topo editor',exact:true}).click();
         editor=await waitForEmbeddedDrawpile(page,monitor);
         assert.equal(await editor.locator('body').getAttribute('data-drawn'),'true');
@@ -185,6 +204,7 @@ try{
         await finishEmbeddedDrawpile(page,editor,replacementProblemId,monitor);
         checks.push('native failure releases its lease and the retained draft can be reopened');
       }
+      await assertAvailable();checks.push('no false unavailable or missing-origin warning before, during, or after embedded editing');
       monitor.assertNoPopups();assert.deepEqual(errors,[]);
       reports.push({viewport,checks,launches:launches.length,completed:completed.length});
     }catch(error){
@@ -194,5 +214,5 @@ try{
       throw error;
     }finally{await context.close();}
   }
-  console.log(JSON.stringify({passed:true,nativeInitialize,reports}));
+  console.log(JSON.stringify({passed:true,engine,nativeInitialize,reports}));
 }finally{await rm(scratch,{recursive:true,force:true});}

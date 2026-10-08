@@ -187,13 +187,15 @@ body {
 }
 .characteristic-filter-popover { max-width: calc(100vw - 16px); }
 .characteristic-filter-list { display: grid; gap: 8px; width: min(320px, calc(100vw - 48px)); max-height: 65dvh; overflow-y: auto; }
+.characteristic-filter-list--inline { width: 100%; max-height: none; overflow: visible; margin-top: 6px; }
 .characteristic-filter-list > * { min-width: 0; }
 .characteristic-filter-entry { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--workspace-e5ebe7); }
 .characteristic-filter-entry label { display: grid; gap: 3px; }
 .unified-browse-tree-row { padding-block: 2px; border-bottom: 1px solid var(--workspace-edf1ee); }
-.workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.workspace-panel-chrome { display: flex; justify-content: flex-end; margin: -6px -6px 6px; }
 .mobile-panel-resize-handle { display: none; }
-.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel):not(.mobile-panel-resize-handle) { display: none; }
+.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel):not(.mobile-panel-resize-handle):not(.workspace-panel-chrome) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }
 .workspace-panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; position: sticky; top: -12px; padding: 12px 0; background: var(--workspace-ffffff); z-index: 2; }
 .workspace-panel-heading h4 { margin: 0; }
@@ -450,10 +452,8 @@ body {
 .discovery-kind-filter { display: flex; flex-direction: column; gap: 4px; }
 .site-map-surface { position: relative; min-width: 0; }
 .discovery-map-choices {
-  position: absolute; bottom: 12px; left: 12px; z-index: 6;
-  width: min(320px, calc(100% - 24px)); max-height: min(380px, 65%); overflow-y: auto;
-  box-sizing: border-box; padding: 12px; background: var(--workspace-ffffff); border: 1px solid #8d9d95;
-  border-radius: 9px; box-shadow: 0 2px 12px var(--workspace-00000033); font-size: 13px;
+  position: static; width: 100%; min-width: 0;
+  box-sizing: border-box; font-size: 13px;
 }
 .discovery-choice-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .discovery-map-choices p { margin: 6px 0; color: var(--workspace-4b5f56); }
@@ -782,6 +782,7 @@ body {
 .priority-selection-summary{margin-block:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:12px}
 
 .priority-rules .priority-rule{padding:12px 0;border-top:1px solid var(--workspace-d7e0e8);display:grid;gap:8px}.priority-condition{display:grid;gap:6px;border-left:3px solid var(--workspace-cbd5e1);padding:8px}.priority-rules .ant-select{min-width:180px;max-width:100%}.priority-rules small{color:var(--workspace-526579)}.priority-rules input[type=text]{max-width:100%}
+.scanning-ordered-queue{display:grid;gap:4px}.scanning-queue-row{padding:8px 0;border-top:1px solid var(--workspace-d7e0e8);min-width:0}.scanning-row-heading{display:flex;align-items:flex-start;gap:4px;justify-content:space-between}.scanning-row-title.ant-btn{height:auto;white-space:normal;text-align:left;padding:0 4px;font-weight:600;flex:1;min-width:0}.scanning-row-title.ant-btn>span{white-space:normal;overflow-wrap:anywhere}.scanning-row-details{display:grid;gap:8px;padding:10px 0 4px}.scanning-row-details .scanning-queue-row{margin-left:10px}.scanning-manual-row{border-left:3px solid #d6a323;padding-left:8px}.priority-rules>details{margin-top:8px}.priority-rules>details>summary{cursor:pointer}.discovery-scan-controls label .ant-select{width:100%;min-width:0}
 
 /* The workspace map owns the remaining viewport; its rail can be hidden. */
 .rockdev-map-workspace { grid-template-columns: minmax(0, 1fr) 352px; gap: 8px; margin-top: 8px; }
@@ -871,7 +872,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   nav[aria-label="Views"] .ant-tabs-nav, nav[aria-label="Vistas"] .ant-tabs-nav { margin-bottom: 6px; }
   nav[aria-label="Views"] .ant-tabs-tab, nav[aria-label="Vistas"] .ant-tabs-tab { padding-block: 8px; }
   .rockdev-command-bar .ant-input-affix-wrapper { min-width: 120px; flex: 1 1 140px; }
-  .workspace-panel-toggle-label { display: none; }
   .workspace-filter-toggle { display: inline-flex; }
   .workspace-command-filters { display: none; }
   .workspace-command-filters[data-open="true"] { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; order: 10; }
@@ -923,6 +923,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .approach-map-group { display: flex; flex-direction: column; gap: 8px; }
 .approach-map-vertex { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--workspace-ffffff); color: var(--workspace-ffffff); background: var(--workspace-276c48); cursor: grab; }
 .approach-map-vertex:focus-visible { outline: 3px solid #e6a43b; outline-offset: 2px; }
+.approach-parking-marker { width: 30px; height: 30px; border: 2px solid var(--workspace-ffffff); border-radius: 50%; background: #1f2937; color: #fff; font-weight: 800; box-shadow: 0 2px 7px #0008; cursor: pointer; display: grid; place-items: center; }
+.approach-parking-marker:hover,.approach-parking-marker:focus-visible { background: #b45309; outline: 3px solid #fbbf24; outline-offset: 2px; }
 .approach-preference-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }
 .drawpile-workflow-modal { top: 2vh; max-width: 96vw; padding-bottom: 0; }
 .drawpile-workflow-modal .ant-modal-content { padding: 16px; }
@@ -1030,7 +1032,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .app-shell-content { box-sizing: border-box; min-height: 100dvh; padding: 0 !important; }
 
   .workspace-view-tabs { display: none; }
-  .workspace-offline-status { display: none; }
   .rockdev-command-bar { display: none; }
   .rockdev-command-bar[data-mobile-open="true"] {
     position: fixed;
@@ -1047,7 +1048,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .rockdev-command-bar .ant-card-body { padding: 10px; gap: 8px; }
   .rockdev-command-bar .ant-input-affix-wrapper { min-width: 0; min-height: 44px; flex: 1 1 calc(100% - 52px); }
   .rockdev-command-bar .workspace-mobile-search-close { display: inline-flex; width: 44px; height: 44px; }
-  .rockdev-command-bar .workspace-panel-toggle,
   .rockdev-command-bar .rockdev-command-actions { display: none; }
   .workspace-command-filters[data-open="true"] .ant-select,
   .workspace-command-filters[data-open="true"] .ant-select-selector,

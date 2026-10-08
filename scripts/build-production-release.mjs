@@ -498,7 +498,7 @@ async function main() {
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
     "# Activation flags remain in the reviewed production runtime environment.",
-    "ROCKDEV_MIGRATION_TARGET=252_product_place_quarantine.sql",
+    "ROCKDEV_MIGRATION_TARGET=254_dgt_provider_account_provenance.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

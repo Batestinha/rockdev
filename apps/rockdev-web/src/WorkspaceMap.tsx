@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { PlaceMap } from "./PlaceMap.js";
-import { GooglePlaceMap } from "./GooglePlaceMap.js";
-import { GoogleMapErrorBoundary } from "./GoogleMapErrorBoundary.js";
+import {RuntimeGooglePlaceMap} from './RuntimeGooglePlaceMap.js';
 import { DEFAULT_MAP_CAMERA, type MapCamera, type MapViewMode } from "./map-view-policy.js";
 
-export function WorkspaceMap({ viewMode, active, apiKey, googleAttempt, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, ...props }:
+export function WorkspaceMap({ viewMode, active, googleSelectionRevision, googleAttempt, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, onGoogleAdmissionChange, ...props }:
   ComponentProps<typeof PlaceMap> & {
-    viewMode: MapViewMode; active: boolean; apiKey?: string; googleAttempt?: number; googleLabelsEnabled: boolean;
+    viewMode: MapViewMode; active: boolean; googleSelectionRevision?: number; googleAttempt?: number; googleLabelsEnabled: boolean;
     onGoogleLoading: (loading: boolean) => void; onGoogleFailure: (message: string) => void;
+    onGoogleAdmissionChange?:(key:string|undefined)=>void;
   }) {
   const readCamera=():MapCamera|undefined=>{const raw=new URLSearchParams(window.location.search).get('map');if(!raw)return;
     const [lng,lat,zoom,bearing]=raw.split(',').map(Number);
@@ -28,11 +28,12 @@ export function WorkspaceMap({ viewMode, active, apiKey, googleAttempt, googleLa
         {...(request.revision > 0 ? { cameraRequest: request } : {})} onCameraChange={onCameraChange}/>
     </div>
     <div hidden={viewMode !== "GOOGLE_3D"}>
-      <GoogleMapErrorBoundary key={googleAttempt ?? 0} onFailure={onGoogleFailure}>
-        <GooglePlaceMap {...props} {...(apiKey ? { apiKey } : {})} active={active && viewMode === "GOOGLE_3D"}
-          labelsEnabled={googleLabelsEnabled} cameraRequest={request} onCameraChange={onCameraChange}
+      {googleSelectionRevision?<RuntimeGooglePlaceMap key={`${googleSelectionRevision}:${googleAttempt??0}`}
+          {...props} selectionRevision={googleSelectionRevision} active={active && viewMode === "GOOGLE_3D"}
+          onAdmissionChange={admitted=>onGoogleAdmissionChange?.(admitted?`${googleSelectionRevision}:${googleAttempt??0}`:undefined)}
+          labelsEnabled={googleLabelsEnabled} cameraRequest={{...camera.current,revision:request.revision}} onCameraChange={onCameraChange}
           onLoading={onGoogleLoading} onFailure={onGoogleFailure}/>
-      </GoogleMapErrorBoundary>
+        :null}
     </div>
   </>;
 }

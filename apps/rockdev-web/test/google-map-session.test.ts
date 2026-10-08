@@ -40,7 +40,7 @@ describe("one Google map load per mounted workspace", () => {
     const authorize = vi.fn().mockRejectedValue(new Error("Daily 3D limit reached"));
     const f = fixture(authorize); f.session.setActive(true); f.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    expect(f.onFailure).toHaveBeenCalledWith("Daily 3D limit reached");
+    expect(f.onFailure).toHaveBeenCalledWith("Daily 3D limit reached", "UNKNOWN_ERROR");
     f.session.setActive(false); f.session.setActive(true);
     expect(authorize).toHaveBeenCalledTimes(1); expect(f.create).not.toHaveBeenCalled(); f.session.dispose();
   });

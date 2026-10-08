@@ -32,7 +32,11 @@ export function googleRange(camera: MapCamera, height: number, fov = GOOGLE_FOV)
 
 export function googleZoom(latitude: number, range: number, height: number, fov = GOOGLE_FOV): number {
   const pixelSize = Math.max(1, range) * 2 * Math.tan(radians(fov / 2)) / Math.max(1, height);
-  return clamp(Math.log2(metresPerPixel(latitude, 0) / pixelSize), 0, 22);
+  const zoom=clamp(Math.log2(metresPerPixel(latitude, 0) / pixelSize), 0, 22),integer=Math.round(zoom);
+  // Terrain resolution and tiny latitude changes during a pan can put a
+  // requested z14 at 13.99995. Flooring that value would collapse a whole
+  // clustering/hierarchy level. Snap only within <0.07% of screen scale.
+  return Math.abs(zoom-integer)<0.001?integer:zoom;
 }
 
 // Map3DElement.bounds restricts its camera; it is NOT the visible viewport.
@@ -93,14 +97,4 @@ export function googleGroundCoordinate(camera: MapCamera, range: number, tilt: n
     clamp(camera.center[0] + east / longitudeScale, -180, 180),
     clamp(camera.center[1] + north / 111_320, -85, 85),
   ];
-}
-
-export function google3DConfiguration(env: Record<string, unknown>): { apiKey?: string; unavailableReason?: string } {
-  const key = typeof env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY === "string" ? env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY.trim() : "";
-  const enabled = env.VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL === "ROCKDEV_LIMIT"
-    || env.VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED === "true";
-  if (!key || !enabled) {
-    return { unavailableReason: "Google 3D is not configured yet." };
-  }
-  return { apiKey: key };
 }

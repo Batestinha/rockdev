@@ -1,17 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
-  PLATFORM_DGT_CREDENTIAL_GRANT_PATH,
-  PLATFORM_DGT_CREDENTIAL_LEASE_PATH,
+  ROCKDEV_PROVIDER_INTERNAL_PATH,ProviderAccountListSchema,ProviderCredentialGrantRequestSchema,
+  ProviderCredentialGrantSchema,ProviderCredentialLeaseSchema,ProviderCredentialLeaseRequestSchema,
+  LEGACY_DGT_ACCOUNT_ID,type ProviderValidationSchema,
   RockdevDgtAcquisitionJobSchema,
-  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDgtAcquisitionReceiptSchema,
   RockdevDgtAgentSnapshotSubmissionSchema,
   RockdevDgtAgentWorkSchema,
-  RockdevDgtCredentialGrantRequestSchema,
-  RockdevDgtCredentialGrantResponseSchema,
   RockdevDgtCredentialBindingEvidenceSchema,
   RockdevDgtClaimHeartbeatRequestSchema,
   RockdevDgtClaimHeartbeatResponseSchema,
-  RockdevDgtCredentialLeaseRequestSchema,
   RockdevDgtCredentialLeaseResponseSchema,
   RockdevDgtCredentialValidationResponseSchema,
   RockdevDgtItemValidationEvidenceSchema,
@@ -19,7 +17,7 @@ import {
   RockdevDgtRetentionEventSchema,
   RockdevDgtRetentionWorkSchema,
   RockdevDgtPreviewSchema,
-  type RockdevDgtAcquisitionReceiptV2,
+  type RockdevDgtAcquisitionReceipt,
   type RockdevDgtAgentJobEvent,
   type RockdevDgtAgentSnapshotSubmission,
   type RockdevDgtAgentWork,
@@ -89,18 +87,20 @@ export class PlatformCredentialClient {
   async lease(
     purpose: "VALIDATE" | "PREVIEW" | "DOWNLOAD",
     acquisitionJobId?: string,
-  ): Promise<RockdevDgtCredentialLeaseResponse> {
+    selection:{accountId?:string;expectedCredentialVersion?:number;excludedAccountIds?:string[]}={},
+  ): Promise<RockdevDgtCredentialLeaseResponse & {accountId:string}> {
     const token = await this.#serviceToken();
     const requestId = randomUUID();
-    const grantRequest = RockdevDgtCredentialGrantRequestSchema.parse({
-      schemaVersion: 1,
+    const grantRequest = ProviderCredentialGrantRequestSchema.parse({
+      schemaVersion: 2,provider:'dgt-cdd',...selection,
+      ...(purpose==='VALIDATE'&&!selection.accountId?{accountId:LEGACY_DGT_ACCOUNT_ID}:{}),
       requestId,
       purpose,
       ...(acquisitionJobId ? { acquisitionJobId } : {}),
       requestedTtlSeconds: 300,
     });
     const grantResponse = await checkedFetch(
-      `${this.config.platformOrigin}${PLATFORM_DGT_CREDENTIAL_GRANT_PATH}`,
+      `${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/grants`,
       {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -109,20 +109,21 @@ export class PlatformCredentialClient {
       this.config.requestTimeoutMilliseconds,
       64 * 1_024,
     );
-    const grant = RockdevDgtCredentialGrantResponseSchema.parse(await boundedJson(grantResponse, 64 * 1_024));
-    if (grant.requestId !== requestId || Date.parse(grant.expiresAt) <= Date.now()) {
+    const grant = ProviderCredentialGrantSchema.parse(await boundedJson(grantResponse, 64 * 1_024));
+    if (grant.requestId !== requestId || selection.accountId&&grant.accountId!==selection.accountId ||
+      selection.expectedCredentialVersion!==undefined&&grant.credentialVersion!==selection.expectedCredentialVersion || Date.parse(grant.expiresAt) <= Date.now()) {
       throw new Error("Platform returned an unbound or expired DGT credential grant");
     }
     const leaseRequestId = randomUUID();
-    const leaseRequest = RockdevDgtCredentialLeaseRequestSchema.parse({
-      schemaVersion: 1,
+    const leaseRequest = ProviderCredentialLeaseRequestSchema.parse({
+      schemaVersion: 2,accountId:grant.accountId,credentialVersion:grant.credentialVersion,
       requestId: leaseRequestId,
       grantId: grant.grantId,
       workerSubject: "rockdev.dgt.worker",
       ...(acquisitionJobId ? { acquisitionJobId } : {}),
     });
     const leaseResponse = await checkedFetch(
-      `${this.config.platformOrigin}${PLATFORM_DGT_CREDENTIAL_LEASE_PATH}`,
+      `${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/leases`,
       {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -131,12 +132,27 @@ export class PlatformCredentialClient {
       this.config.requestTimeoutMilliseconds,
       64 * 1_024,
     );
-    const lease = RockdevDgtCredentialLeaseResponseSchema.parse(await boundedJson(leaseResponse, 64 * 1_024));
-    if (lease.requestId !== leaseRequestId || lease.credentialVersion !== grant.credentialVersion ||
+    const lease = ProviderCredentialLeaseSchema.parse(await boundedJson(leaseResponse, 64 * 1_024));
+    if (lease.credential.provider!=='dgt-cdd'||lease.accountId!==grant.accountId||lease.requestId !== leaseRequestId || lease.credentialVersion !== grant.credentialVersion ||
         Date.parse(lease.expiresAt) <= Date.now()) {
       throw new Error("Platform returned an unbound or expired DGT credential lease");
     }
-    return lease;
+    return {schemaVersion:1,requestId:lease.requestId,leaseId:lease.leaseId,credentialVersion:lease.credentialVersion,
+      accountId:lease.accountId,login:lease.credential.login,password:lease.credential.password,expiresAt:lease.expiresAt};
+  }
+
+  async metadata(){
+    const response=await checkedFetch(`${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/metadata`,{
+      method:'POST',headers:{authorization:`Bearer ${await this.#serviceToken()}`,'content-type':'application/json'},body:'{}',
+    },this.config.requestTimeoutMilliseconds);
+    return ProviderAccountListSchema.parse(await boundedJson(response,65536));
+  }
+  async observe(accountId:string,validation:z.infer<typeof ProviderValidationSchema>){
+    const response=await checkedFetch(`${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/validations`,{
+      method:'POST',headers:{authorization:`Bearer ${await this.#serviceToken()}`,'content-type':'application/json'},
+      body:JSON.stringify({accountId,validation}),
+    },this.config.requestTimeoutMilliseconds);
+    await response.body?.cancel();
   }
 
   async #serviceToken(): Promise<string> {
@@ -245,8 +261,8 @@ export class RockdevAgentApiClient {
     RecordedSchema.parse(await this.#json("/internal/v1/rockdev/dgt-retention-events", input));
   }
 
-  async receipt(input: RockdevDgtAcquisitionReceiptV2): Promise<void> {
-    RockdevDgtAcquisitionReceiptV2Schema.parse(
+  async receipt(input: RockdevDgtAcquisitionReceipt): Promise<void> {
+    RockdevDgtAcquisitionReceiptSchema.parse(
       await this.#json("/internal/v1/rockdev/dgt-receipts", input),
     );
   }

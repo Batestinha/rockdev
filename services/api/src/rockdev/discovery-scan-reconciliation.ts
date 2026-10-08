@@ -13,7 +13,7 @@ const desiredSql=`WITH active AS (
 ), desired AS (
   SELECT j.*,coalesce((SELECT jsonb_build_object('lidar',artifact) FROM active WHERE artifact IS NOT NULL),'{}'::jsonb) desired_models,
     coalesce((SELECT id::text FROM active),'bootstrap') model_revision
-  FROM rockdev.discovery_jobs j WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND j.payload->'terrain' ? 'scanPolicyMask' AND j.state<>'NO_DATA' AND ${currentHumanFind}
+  FROM rockdev.discovery_jobs j WHERE NOT rockdev.scanning_manual_only() AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND j.payload->'terrain' ? 'scanPolicyMask' AND j.state<>'NO_DATA' AND ${currentHumanFind}
 ), scans AS (
   SELECT j.*,j.payload||jsonb_build_object('models',j.desired_models,'configuration',
     coalesce(j.payload->'configuration','{}'::jsonb)||$1::jsonb||jsonb_build_object('modelRevision',model_revision)) desired_payload FROM desired j

@@ -15,12 +15,17 @@ export async function waitForEmbeddedDrawpile(page, monitor) {
   await modal.waitFor({state: 'visible', timeout: 120_000});
   const canvas = modal.locator('iframe.drawpile-workflow-canvas.ready');
   await canvas.waitFor({state: 'visible', timeout: 120_000});
-  // Frame-local controls can be stable while the parent modal is still moving.
-  // Wait for the iframe itself to be stable and unobstructed before clicking it.
-  await canvas.click({trial: true, timeout: 15_000});
+  // Never trial-click the iframe: Playwright dispatches real pointer events and
+  // intercepts them in the parent document, which cannot stop input delivered
+  // inside a cross-origin Firefox frame. That can paint a dot on a real drawing.
+  // Geometry stability is a read-only check; actual toolbar actions independently
+  // check their own visibility, stability and hit targets inside the child frame.
+  const handle = await canvas.elementHandle();
+  assert(handle, 'Embedded Drawpile iframe is missing');
+  await handle.waitForElementState('stable', {timeout: 15_000});
   monitor.assertNoPopups();
   assert.equal(await page.evaluate(() => window.crossOriginIsolated), true);
-  const frame = await (await canvas.elementHandle()).contentFrame();
+  const frame = await handle.contentFrame();
   assert(frame, 'Embedded Drawpile frame is missing');
   assert.equal(new URL(frame.url()).origin, 'https://rockdevdraw.topomare.de');
   assert.equal(await frame.evaluate(() => window.crossOriginIsolated), true);
@@ -37,10 +42,28 @@ export async function finishEmbeddedDrawpile(page, frame, problemId, monitor) {
   assert.equal(completed.status(), 200, 'Embedded editor completion failed');
   const body = await completed.json();
   assert.equal(body.problemId, problemId);
-  assert.equal(body.released, true, 'Drawing lease was not released after native disconnection');
+  // Done acknowledges the close request before the authoritative native socket
+  // snapshot arrives. A connected editor can therefore correctly return false
+  // here; verify the actual lease transition rather than require a synchronous
+  // acknowledgement (or mistake the 90-second watchdog for a clean disconnect).
+  if (!body.released) {
+    let released = false;
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      released = await page.evaluate(async id => {
+        const response = await fetch(`/api/v6/rockdev/topo-problems/${id}/editor-lease`, {cache: 'no-store'});
+        if (!response.ok) return false;
+        const lease = await response.json();
+        return ['AVAILABLE', 'RECONCILING'].includes(lease.state);
+      }, problemId);
+      if (released) break;
+      await page.waitForTimeout(500);
+    }
+    assert(released, 'Native disconnection did not release the drawing lease promptly');
+  }
   await page.locator('.drawpile-workflow-modal').waitFor({state: 'hidden', timeout: 60_000});
   monitor.assertNoPopups();
-  return body;
+  return {...body, released: true, synchronousRelease: body.released};
 }
 
 export async function embeddedDrawingRegion(frame) {

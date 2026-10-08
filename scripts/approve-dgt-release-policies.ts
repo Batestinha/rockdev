@@ -42,7 +42,11 @@ export async function verifyDgtReleasePolicyPacket(directory:string,input:unknow
   if(hash(inventoryBytes)!==packet.releaseInventorySha256||inventory.source.commit!==packet.sourceCommit||inventory.source.tree!==packet.sourceTree)
     throw new Error("Release policy packet differs from its source-bound release inventory");
   const agents=inventory.artifacts.filter(artifact=>artifact.role==="dgt-acquisition-agent");
-  if(agents.length!==1||agents[0]!.reference!==`ghcr.io/batestinha/rockdev-dgt-acquisition-agent@${agents[0]!.imageDigest}`)
+  // The release authority can publish the same qualified role through its
+  // host-local registry. Bind the complete immutable inventory and exact digest,
+  // not one historical registry hostname; tags and credentials remain forbidden.
+  if(agents.length!==1||!agents[0]!.reference.endsWith(`@${agents[0]!.imageDigest}`)||
+    !/^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[a-f0-9]{64}$/u.test(agents[0]!.reference))
     throw new Error("Release inventory does not identify one exact DGT acquisition image");
   if(new Set(packet.policies.map(row=>row.policy.collectionKey)).size!==packet.policies.length)
     throw new Error("Release policy packet repeats a collection");

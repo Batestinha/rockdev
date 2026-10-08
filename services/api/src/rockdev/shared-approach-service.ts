@@ -27,6 +27,10 @@ export class RockdevSharedApproachService{
     const q=ApproachQueryV2Schema.parse({characteristicFilters:[],...rawQuery as object}),client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
+      const contract=(await client.query<{read_contract_version:number}>(`SELECT coalesce(
+        (to_jsonb(state)->>'read_contract_version')::smallint,2) read_contract_version
+        FROM rockdev.shared_approach_runtime_state state WHERE singleton`)).rows[0]?.read_contract_version??2;
+      if(contract>=3)throw new RockdevSharedApproachError('upgrade_required','Rockdev access v2 is read-only history after the entry-free v3 cutover');
       const place=(await client.query<{kind:string}>(`SELECT kind::text FROM rockdev.development_place_containers
         WHERE id=$1 AND tombstoned_at IS NULL UNION ALL SELECT 'BOULDER' FROM rockdev.boulders
         WHERE id=$1 AND place_epoch=2 AND tombstoned_at IS NULL`,[placeId])).rows[0];
@@ -60,6 +64,7 @@ export class RockdevSharedApproachService{
     UuidSchema.parse(endpointId);const client=await this.pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
+      await this.requireV2Read(client);
       const table=kind==='PARKING'?'access_parkings':'sector_access_points';
       const endpoint=(await client.query(`SELECT aggregate_revision::text FROM rockdev.${table} WHERE id=$1 AND tombstoned_at IS NULL`,[endpointId])).rows[0];
       if(!endpoint)throw new RockdevSharedApproachError('resource_not_found','The active endpoint was not found');
@@ -88,6 +93,7 @@ export class RockdevSharedApproachService{
       ON CONFLICT(actor_user_id) DO UPDATE SET snap_radius_metres=$2`,[actorUserId,radius]);return {snapRadiusMetres:radius};
   }
   async offlineContext(actorUserId:string,sectorIds:string[],client:PoolClient){
+    await this.requireV2Read(client);
     const rows=(await client.query<{payload:unknown}>(`SELECT approach.payload FROM rockdev.shared_approaches approach
       WHERE approach.retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners owner
         WHERE owner.approach_id=approach.id AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[]))
@@ -341,11 +347,16 @@ export class RockdevSharedApproachService{
         FROM rockdev.shared_approach_mutations WHERE actor_user_id=$1 AND mutation_id=$2`,[actorUserId,request.mutationId])).rows[0];
       if(receipt){if(receipt.request_sha256!==sha)throw new RockdevSharedApproachError('idempotency_conflict','Original mutation identity was reused with different values');
         const response=ApproachMutationResponseSchema.parse(receipt.response_payload);await client.query('COMMIT');return {...response,replayed:true};}
-      const enabled=(await client.query<{enabled:boolean}>('SELECT enabled FROM rockdev.shared_approach_runtime_state WHERE singleton')).rows[0]?.enabled;
-      if(!enabled)throw new RockdevSharedApproachError('resource_unavailable','Shared approach editing is not enabled');
+      const runtime=(await client.query<{enabled:boolean;write_contract_version:number}>(`SELECT enabled,coalesce(
+        (to_jsonb(state)->>'write_contract_version')::smallint,2) write_contract_version
+        FROM rockdev.shared_approach_runtime_state state WHERE singleton`)).rows[0];
+      if(!runtime?.enabled)throw new RockdevSharedApproachError('resource_unavailable','Shared approach editing is not enabled');
+      if(runtime.write_contract_version>=3)throw new RockdevSharedApproachError('upgrade_required',
+        'This saved access-v2 operation was not applied before cutover; retain the draft and upgrade it explicitly to access v3');
       // Coordinate shared parking, memberships and paths in one lock order.
       // Component revisions still permit independent edits from stale snapshots.
-      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('shared-approach-write.v2',0))`);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('shared-approach-write.v3',0))`);
       await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,[`shared-approach-resource:${kind}:${resourceId}`]);
       const response=ApproachMutationResponseSchema.parse(await apply(client));
       await client.query(`INSERT INTO rockdev.shared_approach_mutations(actor_user_id,mutation_id,resource_kind,resource_id,
@@ -363,6 +374,13 @@ export class RockdevSharedApproachService{
     if(!row)throw new RockdevSharedApproachError('resource_not_found','Shared approach was not found');
     if(row.retired_at)throw new RockdevSharedApproachError('resource_unavailable','Shared approach is retired');
     return {record:await this.hydrate(client,ApproachRecordSchema.parse(row.payload)),revision:Number(row.record_revision)};
+  }
+  private async requireV2Read(client:PoolClient){
+    const version=(await client.query<{version:number}>(`SELECT coalesce(
+      (to_jsonb(state)->>'read_contract_version')::smallint,2) version
+      FROM rockdev.shared_approach_runtime_state state WHERE singleton`)).rows[0]?.version??2;
+    if(version>=3)throw new RockdevSharedApproachError('upgrade_required',
+      'Rockdev access v2 is retained for historical evidence; use the entry-free access v3 reader for current access');
   }
   private async hydrate(client:PoolClient,record:ApproachRecord){
     const rows=(await client.query<OwnerRow>(`SELECT owner.approach_id,owner.sector_id,owner.path_id,owner.membership_revision::text,

@@ -143,13 +143,13 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       expect(await evaluate(0,0,[{...rule,conditions:[unknown,...rule.conditions]}])).toMatchObject({score:0,unknownRules:[rule.id]});
     });
   });
-  it('resolves the native grid without coverage features, detects oversize and previews terminal cells',async()=>{
+  it('resolves the native grid without coverage features or a cell cap and previews terminal cells',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await survey(c,pool);const g=await polygon(c,[1,1,1023,1023]);
       const selection=await resolvePrioritySelection(pool,{geometry:g});expect(selection.cells.map(c=>`${c.x}:${c.y}`)).toEqual(['0:0','0:1','1:0','1:1']);
       const point=(await c.query('SELECT ST_X(g) x,ST_Y(g) y FROM (SELECT ST_Transform(ST_SetSRID(ST_Point(512,256),3763),4326) g) q')).rows[0]!;
       expect((await resolvePrioritySelection(pool,{point:[point.x,point.y]})).cells).toHaveLength(1);
-      const large=await resolvePrioritySelection(pool,{geometry:await polygon(c,[1,1,15999,7999])});expect(large.oversized).toBe(true);expect(large.cells).toEqual([]);expect(large.count).toBeGreaterThan(100);
+      const large=await resolvePrioritySelection(pool,{geometry:await polygon(c,[1,1,15999,7999])});expect(large.oversized).toBe(false);expect(large.limit).toBeNull();expect(large.cells).toHaveLength(large.count);expect(large.count).toBeGreaterThan(100);
       await c.query("UPDATE rockdev.national_acquisition_cells SET state='EMPTY'");
       expect((await previewPrioritySelection(pool,[{x:0,y:0}])).cells[0]).toMatchObject({needs:'EXCLUDED',status:{state:'NO_DATA'}});
     });

@@ -13,7 +13,7 @@ export async function scanningRequest(path:string,body?:unknown,signal?:AbortSig
   return result;
 }
 export const loadScanningPlan=async(revision?:number,signal?:AbortSignal)=>ScanningPlanStatusSchema.parse(
-  await scanningRequest('/v1/rockdev/scanning-plan'+(revision?`?previewRevision=${revision}`:''),undefined,signal));
+  await scanningRequest('/v1/rockdev/scanning-plan?manualDetails=editable'+(revision?`&previewRevision=${revision}`:''),undefined,signal));
 export const loadScanningSeed=async()=>ScanningPlanSchema.parse(await scanningRequest('/v1/rockdev/scanning-plan/seed'));
 export const loadScanningNotifications=async(before?:number,signal?:AbortSignal)=>ScanningNotificationsSchema.parse(
   await scanningRequest('/v1/rockdev/notifications'+(before?`?before=${before}`:''),undefined,signal));

@@ -10,6 +10,10 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('retains the published rock-type raster alongside geological sheets',()=>{
+    const published=[layer('lneg-geological-sheets','GEOLOGY'),layer('lneg-rock-types','GEOLOGY')];
+    expect(workspaceRasterLayers(published).map(item=>item.id)).toEqual(['lneg-geological-sheets','lneg-rock-types']);
+  });
   it('moves existing Rock types beside LNEG while retaining every layer setting',()=>{
     const states=[
       {id:'lneg-rock-types',visible:true,opacity:0.42},

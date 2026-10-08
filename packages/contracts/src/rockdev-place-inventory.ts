@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {GeoJsonPointSchema,IsoDateTimeSchema,UuidSchema} from './common.js';
 import {DiscoveryKindSchema} from './rockdev-discovery.js';
-import {RockdevPhysicalKindSchema,RockdevPlaceKindSchema,RockdevPlaceLifecycleSchema,RockdevPlaceSourceSchema} from './rockdev-places.js';
+import {RockdevPlaceDisplayNameSchema,RockdevPhysicalKindSchema,RockdevPlaceKindSchema,RockdevPlaceLifecycleSchema,RockdevPlaceSourceSchema} from './rockdev-places.js';
 import {normalizeSearchQuery} from './search-text.js';
 import {CharacteristicReadValueSchema,PlaceCharacteristicFilterQuerySchema} from './characteristics.js';
 
@@ -17,13 +17,13 @@ export const RockdevPlaceInventoryQuerySchema=z.object({
 }).strict();
 export type RockdevPlaceInventoryQuery=z.infer<typeof RockdevPlaceInventoryQuerySchema>;
 
-const BreadcrumbSchema=z.object({placeId:UuidSchema,name:z.string().min(1).max(240),kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA'])}).strict();
+const BreadcrumbSchema=z.object({placeId:UuidSchema,name:RockdevPlaceDisplayNameSchema,kind:z.enum(['REGION','AREA','SECTOR','SEARCH_AREA'])}).strict();
 export const RockdevPlaceInventoryCandidateSchema=z.object({recordType:z.literal('CANDIDATE'),candidateId:UuidSchema,objectId:UuidSchema,
   name:z.string().min(1).max(240),kind:DiscoveryKindSchema,lifecycle:z.literal('UNREVIEWED'),score:z.number().min(0).max(1),
   modalities:z.array(z.enum(['LIDAR','VISUAL'])).min(1).optional(),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema,
   breadcrumbs:z.array(BreadcrumbSchema).max(32),generatedAt:IsoDateTimeSchema.optional(),jobId:UuidSchema.optional(),
   detectorSourceId:z.string().min(1).max(200).optional()}).strict();
-export const RockdevPlaceInventorySavedSchema=z.object({recordType:z.literal('PLACE'),placeId:UuidSchema,name:z.string().min(1).max(240),
+export const RockdevPlaceInventorySavedSchema=z.object({recordType:z.literal('PLACE'),placeId:UuidSchema,name:RockdevPlaceDisplayNameSchema,
   kind:RockdevPlaceKindSchema,source:RockdevPlaceSourceSchema,featureKind:RockdevPhysicalKindSchema.nullable().optional(),
   lifecycle:z.union([RockdevPlaceLifecycleSchema,z.literal('ARCHIVED')]),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema.nullable(),
   breadcrumbs:z.array(BreadcrumbSchema).max(32),createdAt:IsoDateTimeSchema.optional(),createdById:UuidSchema.nullable().optional(),

@@ -2,7 +2,7 @@ import {useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
 import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
-import {loadLnegMaps} from './lneg-map-api.js';
+import {canListLnegMaps,loadLnegMaps} from './lneg-map-api.js';
 import {offlineLnegMaps} from './offline-geology.js';
 import {RockTypeTree} from './RockTypeTree.js';
 import {useLanguage} from './language.js';
@@ -22,6 +22,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
   const west=viewport?.west,south=viewport?.south,east=viewport?.east,north=viewport?.north,zoom=viewport?.zoom;
   useEffect(()=>{setLnegPage(1);},[west,south,east,north]);
   useEffect(()=>{if(!hasGeology||!viewport)return;
+    if(!canListLnegMaps(viewport)){setLnegMaps(undefined);setLnegError('Zoom in to list geological maps.');return;}
     const controller=new AbortController();
     void (online?loadLnegMaps({...viewport,zoom:Math.max(8,Math.min(15,Math.floor(viewport.zoom)))},lnegPage,controller.signal):
       offlineLnegMaps(viewport,lnegPage))
@@ -63,7 +64,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
         <Collapse size="small" ghost items={[{key:'legend',label:t('Legend & source'),children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
           {layer.id==='lneg-geological-sheets'?<><p>{t("Local maps used in the visible area")} · {lnegMaps?.total??0}</p>
-            {lnegError?<Typography.Text type="secondary">{lnegError}</Typography.Text>:null}
+            {lnegError?<Typography.Text type="secondary">{tm(lnegError)}</Typography.Text>:null}
             <div className="lneg-map-list">{lnegMaps?.maps.map(map=><div key={map.id}>
               {onOpenMap?<Button type="link" size="small" onClick={()=>onOpenMap(map)}>{map.title}</Button>:map.title}
               <small>1:{map.scale.toLocaleString(dateLocale)} · {t('{count} printed legend images',{count:map.legendCount})}</small>

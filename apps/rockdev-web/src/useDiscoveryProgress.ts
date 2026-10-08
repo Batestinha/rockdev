@@ -1,5 +1,5 @@
 import {FROZEN_MAP_CHANGED,frozenMapLayers} from "./offline-map-layers.js";
-import {useEffect,useState} from 'react';
+import {useCallback,useEffect,useState} from 'react';
 import {DiscoveryProgressSchema,DiscoveryScanCoverageSchema as DiscoveryCoverageSchema,type DiscoveryProgress,type DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 
@@ -10,7 +10,10 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
   const [revision,setRevision]=useState(0),[now,setNow]=useState(Date.now()),[coverageQuery,setCoverageQuery]=useState<string>();
   const [visible,setVisible]=useState(document.visibilityState!=='hidden');
   useEffect(()=>{const update=()=>setVisible(document.visibilityState!=='hidden');document.addEventListener('visibilitychange',update);
-    const clock=setInterval(()=>setNow(Date.now()),5000);return()=>{document.removeEventListener('visibilitychange',update);clearInterval(clock);};},[]);
+    return()=>document.removeEventListener('visibilitychange',update);},[]);
+  useEffect(()=>{if(!online||!visible||(!active&&!coverageActive))return;
+    const clock=setInterval(()=>setNow(Date.now()),5000);return()=>clearInterval(clock);},[online,visible,active,coverageActive]);
+  const refresh=useCallback(()=>setRevision(n=>n+1),[]);
   useEffect(()=>{const mounted=()=>{const pack=frozenMapLayers();if(!online&&pack){setCoverage(pack.coverage);setCoverageQuery(query);setCoverageError(false);}};
     mounted();window.addEventListener(FROZEN_MAP_CHANGED,mounted);return()=>window.removeEventListener(FROZEN_MAP_CHANGED,mounted);},[online]);
   // A country/world camera can exceed the API's 30-degree query limit. Request
@@ -49,5 +52,5 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     progressStale:!online||progressError||!progress||now-Date.parse(progress.generatedAt)>60000,
     coverageStale:!online||coverageError||!coverage||now-Date.parse(coverage.generatedAt)>60000,
     progressError,coverageError,
-    refresh:()=>setRevision(n=>n+1)};
+    refresh};
 }

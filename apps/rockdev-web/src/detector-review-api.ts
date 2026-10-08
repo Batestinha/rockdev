@@ -21,7 +21,7 @@ export async function loadDetectorStatus(signal?:AbortSignal) {
   return DiscoveryStatusSchema.parse(await discoveryJson("/v5/rockdev/detector/status",signal?{signal}:undefined));
 }
 export async function loadLearningEvidence(signal?:AbortSignal) {
-  return DiscoveryLearningEvidenceV1Schema.parse(await discoveryJson("/v1/rockdev/detector/learning-evidence",signal?{signal}:undefined));
+  return DiscoveryLearningEvidenceV1Schema.parse(await discoveryJson("/v5/rockdev/detector/status?detail=learning-evidence",signal?{signal}:undefined));
 }
 export async function loadDetectorCandidates(input:{west:number;south:number;east:number;north:number;kind?:DiscoveryKind;
   minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean},signal?:AbortSignal,
@@ -40,6 +40,31 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
     seenCursors.add(page.nextCursor);cursor=page.nextCursor;
   }
   return {candidates:[...candidates.values()],truncated};
+}
+type CandidateMapSnapshot=Awaited<ReturnType<typeof loadDetectorCandidates>>;
+/** Publish a quick first page on an empty map, then a complete snapshot. A
+ * viewport refresh must not shrink an existing map back to page one and rebuild
+ * every cluster six times. Keep the last complete map if that refresh fails. */
+export async function loadDetectorCandidateSnapshot(input:Parameters<typeof loadDetectorCandidates>[0],
+  previous:CandidateMapSnapshot,signal:AbortSignal,publish:(snapshot:CandidateMapSnapshot)=>void){
+  let partial:CandidateMapSnapshot|undefined,first=true,last=previous;
+  const deliver=(next:CandidateMapSnapshot)=>{
+    if(signal.aborted)return;
+    // Identical polls must not rebuild either renderer's clustering index.
+    if(next.truncated!==last.truncated||JSON.stringify(next.candidates)!==JSON.stringify(last.candidates))publish(next);
+    last=next;
+  };
+  try {
+    const complete=await loadDetectorCandidates(input,signal,page=>{
+      partial=page;
+      if(first&&previous.candidates.length===0)deliver(page);
+      first=false;
+    });
+    deliver(complete);
+  } catch(error) {
+    if(previous.candidates.length===0&&partial)deliver(partial);
+    throw error;
+  }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
   const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?includeFeedback=true`,{signal}));

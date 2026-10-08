@@ -28,8 +28,9 @@ the provider quota verified for this project.
 
 Rockdev instead admits at most **150 new map starts per UTC day and 4,500 per UTC
 month**, across all users and tabs. The authenticated, CSRF-protected POST endpoint
-`/v1/rockdev/maps/google-3d/loads` reserves an allowance immediately before a map
-is constructed. PostgreSQL serializes reservations across API instances and
+`/v1/rockdev/maps/google-3d/starts` reserves an allowance before releasing the
+runtime key to the browser, before any SDK request or map construction.
+PostgreSQL serializes reservations across API instances and
 retains them through restarts. Failed or abandoned starts still count. There are
 no automatic reservation retries or refunds. Unused allowances are not retained
 while a view is hidden. Reusing an existing map needs no further allowance.
@@ -38,36 +39,62 @@ If the database, API or authorization is unavailable, or either limit is reached
 no new Google map is created and the workspace returns to DGT 2D. API denial
 identifies the exhausted period and its UTC reset time. Existing maps remain usable.
 
+The read-only `configuration?version=2` response includes the current allowance
+without consuming a start or leasing a credential. The map toggle stays disabled
+until the check succeeds, and is disabled with a reset-time explanation when the
+allowance is exhausted. A last-slot race is still decided atomically by `starts`:
+its denial immediately disables the toggle and supersedes older in-flight
+availability responses. An already-admitted retained map remains usable, but its
+admission cannot authorize a new frame after a credential/selection change.
+The original configuration response remains compatible with already-open tabs.
+
+An exhausted account fallback chain is a different error, not proof of a quota
+failure. Neither a loading indicator nor a brief visible frame establishes that
+Google billed a map load; provider usage records are needed for that conclusion.
+
 These are application admission limits, **not a Google-enforced billing cap**.
 The browser key is public and its direct use can bypass Rockdev's accounting.
 Keep website and API restrictions in place. Other projects on the billing account
 may share the allowance. Budget alerts do not automatically stop charges.
 
-## Activation
+## Runtime provider accounts
 
-Complete these operator checks before supplying the optional build inputs:
+Google keys are runtime provider accounts, not frontend build inputs. Rockdev
+administrators manage them under **Administration → Provider accounts → Google
+Maps 3D**. They can add multiple Google Cloud projects, rotate a key, enable or
+disable an account, order the pool and optionally choose a preferred account.
+Changing the pool does not rebuild or redeploy Rockdev. An open workspace notices
+the new selection revision and replaces only its isolated Google map frame; its
+2D map, selected place and draft state stay mounted.
+
+Platform encrypts the credentials and returns only short-lived, account-bound
+leases to the Rockdev API. The API admits a map start before delivering a key to
+the browser. Each attempted account gets a new same-origin frame because the Maps
+JavaScript SDK can only be loaded once per window. Rockdev tries the preferred
+account first and then each remaining enabled account in configured order when a
+browser reports an invalid key, a quota failure or an unknown SDK failure. It
+never loops back to an account during the same start. Browser observations are
+shown to administrators but do not automatically disable an account.
+
+Complete these operator checks before initially provisioning or changing a key:
 
 1. Create a dedicated Google Cloud project and enable Maps JavaScript API.
    Use native Maps JavaScript 3D, not the raw Photorealistic 3D Tiles API.
 2. Create a browser key restricted to Maps JavaScript API and the actual Rockdev
    HTTPS origins. Use a separate restricted development key if needed.
-3. Apply migration `111_google_3d_load_allowances.sql` and deploy the API that
-   enforces the shared limits. Select `VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL=ROCKDEV_LIMIT`
-   to use this design. Keep `VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED=false` unless
-   an applicable provider daily limit has actually been configured and verified.
+3. Apply the Google load-allowance and runtime-provider migrations and deploy the
+   Platform provider broker plus the Rockdev API that enforces the shared limits.
 4. Verify current pricing/free allowance and that other projects on the billing
    account do not consume the reserved allowance. The current 5,000 monthly free
    loads leave headroom over the 4,500 application allowance. Usage and billing
    attribution must be confirmed in the actual project; the frontend cannot
    guarantee zero cost. Set alerts as an additional notification.
-5. Supply the optional **build-time** inputs to the web image:
-   `VITE_ROCKDEV_GOOGLE_MAPS_API_KEY` and
-   `VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL=ROCKDEV_LIMIT`.
-   A genuinely verified provider quota remains supported with the older
-   `VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED=true` input; the application admission
-   check still applies. Omitting a key or either activation mode keeps the switch
-   disabled. Never commit a real key.
-6. Build/stage the immutable web image through the existing release process.
+5. In Rockdev Administration, add the project ID and restricted browser key,
+   enable the account, test it, and set its order or preference. Never commit a
+   real key. The production release verifier rejects Google API-key literals in
+   the compiled web assets.
+6. Build/stage the immutable web image through the existing release process; no
+   key is passed to that build.
    Perform one bounded Firefox and Chromium smoke check around Sesimbra, then
    check Google metrics for load count and the correct SKU. Confirm repeated
    2D/3D and Work/Admin switches reuse the same instance.
@@ -76,8 +103,8 @@ Google authentication, initialization, network and quota failures, return to 2D 
 20-second timeout; the first scene gets a separate 30-second timeout after the
 map is attached. A normal streamed scene must not lose its rendering time to
 script loading.
-There is no automatic retry loop. After correcting a failure, reload the page
-and explicitly choose 3D again. Missing photogrammetry coverage remains Google's
+Fallback is a single bounded pass over the enabled account pool. After correcting
+a failure, explicitly choose 3D again. Missing photogrammetry coverage remains Google's
 native rendering; it does not enable MapLibre terrain or estimated extrusions.
 Google requests are not registered with Rockdev's service worker or map-pack
 cache. No Google imagery or terrain is stored in offline packs.

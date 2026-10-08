@@ -1,15 +1,24 @@
 import {osmSources} from './osm-fixture.js';
 // Isolated browser fixture: actual React/MapLibre, local fake Google SDK, no accounts.
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import maplibregl from "maplibre-gl";
 import { WorkspaceMap } from "../src/WorkspaceMap.js";
-import { googleRange, google3DConfiguration, type MapViewMode } from "../src/map-view-policy.js";
+import {MapLayerControl} from '../src/MapLayerControl.js';
+import {useGoogle3DConfiguration} from '../src/google-3d-runtime-api.js';
+import {WorkspacePanel} from '../src/WorkspacePanel.js';
+import {DiscoveryCandidateChoices,type DiscoveryCandidateChoice} from '../src/DiscoveryCandidateChoices.js';
+import { LanguageProvider } from "../src/language.js";
+import { initializePreferences } from "../src/workspace-preferences.js";
+import { googleRange, type MapViewMode } from "../src/map-view-policy.js";
 import "../src/styles.css";
 import {buildMapNodesV1} from '@topomare/rockdev-contracts';
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
-const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
+const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [], googleFrameImages:new WeakSet() };
+fixture.resetMarkerWork=()=>fixture.markerWork={connected:0,disconnected:0,positionWrites:0,graphicsChanges:0,appends:0};
+fixture.resetMarkerWork();
+initializePreferences({language:"en"});
 const fixtureOptions=new URLSearchParams(location.search);
 let overlayFailures = fixtureOptions.has("overlay-failure") ? 1 : 0;
 const coverageInteractiveFailure=fixtureOptions.has('coverage-interactive-failure');
@@ -22,6 +31,12 @@ class FakeMap extends HTMLElement {
   get range() { return this.distance; }
   set range(value: number) { this.distance = value; if (this.isConnected) this.changed(); }
   constructor(options: any) { super(); Object.assign(this, options); fixture.creations++; fixture.maps.push(this); }
+  append(...nodes:(Node|string)[]){fixture.markerWork.appends++;for(const node of nodes)if(node instanceof Fake3DMarker&&!(node as any).label){
+    const template=node.firstElementChild as HTMLTemplateElement|null,image=template?.content?.querySelector('img');
+    if(template?.tagName!=="TEMPLATE"||!image||!fixture.googleFrameImages.has(image))
+      throw new Error('Optimized RockDev markers require a frame-owned template image, not a direct img or pin');
+    if(overlayFailures){overlayFailures--;throw new Error('synthetic marker failure');}
+  }super.append(...nodes);}
   connectedCallback() { this.changed(); }
   flyCameraTo({ endCamera }: any) {
     fixture.flights = (fixture.flights ?? 0) + 1;
@@ -29,16 +44,28 @@ class FakeMap extends HTMLElement {
     Object.assign(this, endCamera); this.changed();
   }
   changed() { this.cameraPosition={lat:this.center.lat+this.range*1e-7,lng:this.center.lng,altitude:(this.center.altitude??0)+this.range};this.dispatchEvent(new Event("gmp-centerchange"));
+    // This fixture exercises a startup failure, before a successful account
+    // observation. Do not race a timer against React's first overlay effect.
+    if(overlayFailures)return;
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
 class FakeMarker extends HTMLElement {
-  constructor(options: any) { super(); Object.assign(this, options); }
-  override replaceChildren(...nodes: (Node | string)[]) {
-    if (overlayFailures&&nodes.some(node => node instanceof HTMLTemplateElement)) {overlayFailures--;throw new Error("synthetic marker failure");}
-    super.replaceChildren(...nodes);
-  }
+  constructor() { super(); throw new Error('RockDev symbols must not regress to the slow custom-HTML marker renderer'); }
 }
-class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
+class Fake3DMarker extends HTMLElement {
+  private coordinate:any;
+  private order:number|undefined;
+  get zIndex(){return this.order;}
+  set zIndex(value:number|undefined){if(value!==undefined&&value<0)throw new Error('Google 3D zIndex must be nonnegative');this.order=value;}
+  get position(){return this.coordinate;}
+  set position(value:any){if(this.isConnected)fixture.markerWork.positionWrites++;this.coordinate=value;}
+  constructor(options:any){super();Object.assign(this,options);}
+  connectedCallback(){fixture.markerWork.connected++;}
+  disconnectedCallback(){fixture.markerWork.disconnected++;}
+  replaceChildren(...nodes:(Node|string)[]){fixture.markerWork.graphicsChanges++;super.replaceChildren(...nodes);}
+}
+class FakePin extends HTMLElement { constructor(options: any) { super();
+  Object.assign(this, options); } }
 class FakePolygon extends HTMLElement {
   path:any;innerPaths:any;
   constructor(options:any) {super();if(coverageInteractiveFailure||coverageFailure)throw new Error('synthetic interactive polygon failure');
@@ -53,19 +80,33 @@ class FakePolyline extends HTMLElement {constructor(options:any){super();Object.
 customElements.define('test-google-polyline',FakePolyline);
 customElements.define('test-google-polygon',FakePolygon);
 customElements.define('test-google-polygon-fallback',FakePlainPolygon);
-customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker); customElements.define("test-google-pin", FakePin);
-(window as any).google = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, Marker3DInteractiveElement: FakeMarker,
-  Polyline3DElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon,Polygon3DElement:FakePlainPolygon,
+customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker);
+customElements.define("test-google-3d-marker",Fake3DMarker);customElements.define("test-google-pin", FakePin);
+const fakeGoogle = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, MarkerInteractiveElement:FakeMarker,Marker3DInteractiveElement: Fake3DMarker,
+  Polyline3DElement:FakePolyline, Polyline3DInteractiveElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon,Polygon3DElement:FakePlainPolygon,
   AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
-const append = document.head.append.bind(document.head);
-document.head.append = (...nodes) => { for (const node of nodes) {
-  if (node instanceof HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
+const installGoogleFrame=(frame:HTMLIFrameElement)=>{const target=frame.contentWindow;if(!target)return;
+  const create=target.document.createElement.bind(target.document);
+  target.document.createElement=((name:string,...options:any[])=>{const element=create(name,...options);
+    if(name.toLowerCase()==='img')fixture.googleFrameImages.add(element);return element;}) as typeof target.document.createElement;
+  (target as any).google=fakeGoogle;const append=target.document.head.append.bind(target.document.head);
+  target.document.head.append=(...nodes)=>{for(const node of nodes){
+  if (node instanceof target.HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
     fixture.sdkLoads++; fixture.scriptUrl = node.src;
-    fixture.resolveSdk = () => (window as any).rockdevGoogleMapsReady();
+    fixture.resolveSdk = () => (target as any).rockdevGoogleMapsReady();
   } else append(node);
-} };
-
-const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",
+  }};
+};
+new MutationObserver(()=>document.querySelectorAll<HTMLIFrameElement>('iframe[title="Google 3D map"]').forEach(frame=>{
+  if(frame.dataset.fixtureInstalled)return;frame.dataset.fixtureInstalled='true';
+  frame.addEventListener('load',()=>installGoogleFrame(frame));
+})).observe(document.documentElement,{childList:true,subtree:true});
+const nativeQuery=document.querySelector.bind(document),nativeQueryAll=document.querySelectorAll.bind(document);
+const googleFrame=()=>nativeQuery('iframe[title="Google 3D map"]') as HTMLIFrameElement|null;
+(document as any).querySelector=(selector:string)=>nativeQuery(selector)??googleFrame()?.contentDocument?.querySelector(selector)??null;
+(document as any).querySelectorAll=(selector:string)=>{const parent=[...nativeQueryAll(selector)];
+  const child=googleFrame()?.contentDocument?.querySelectorAll(selector);return [...parent,...(child?[...child]:[])];};
+const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",source:'DIRECT',
   parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
 const sector = {placeId:'test-sector',name:'Test sector',kind:'SECTOR',lifecycle:'DEVELOPMENT_STARTED',
   parentPlaceId:null,revealChildrenAtZoom:17,labelPoint:{type:'Point',coordinates:[-9.09,38.44]},
@@ -93,17 +134,29 @@ function Harness() {
   const [selectedFootprint,setSelectedFootprint]=useState<any>();
   const [selectedNode,setSelectedNode]=useState<any>(),[exploreNode,setExploreNode]=useState<any>();
   const [candidateKind, setCandidateKind] = useState<string>();
+  const [candidateData,setCandidateData]=useState(candidateItems);
+  const [candidateGroup,setCandidateGroup]=useState<DiscoveryCandidateChoice>();
+  const [candidateGroupExplore,setCandidateGroupExplore]=useState<{coordinate:[number,number];zoom:number;revision:number}>();
+  const selectCandidate=(id:string)=>{setSelectedCandidate(id);setSelected(undefined);setCandidateGroup(undefined);};
+  const selectNode=(node:any)=>{if(node.kind==='PLACE'){setSelected(node.placeId);setSelectedNode(undefined);
+    if(node.nextExpansionZoom!==null)setExploreNode({node,revision:Date.now()});
+  }else setSelectedNode(node);};
+  const visibleCandidates=useMemo(()=>candidateData.filter(item=>!candidateKind||item.candidateKind===candidateKind),[candidateData,candidateKind]);
   const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
   const [googleAttempt,setGoogleAttempt]=useState(0);
+  const [googleAdmission,setGoogleAdmission]=useState<string>();
   const [trails,setTrails]=useState(false),[pois,setPois]=useState(false);
   const [coverageVisible,setCoverageVisible]=useState(true),[coverageStale,setCoverageStale]=useState(false),[selectedScan,setSelectedScan]=useState<string>();
   const configured = !new URLSearchParams(location.search).has("unconfigured");
-  const configuration = google3DConfiguration(configured ? { VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "fake-browser-key",
-    VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT" } : {});
-  const effectiveMode = editing || !configuration.apiKey ? "DGT_2D" : mode;
+  const configuration=useGoogle3DConfiguration();
+  const unavailableReason=!configured?'No Google account is enabled.':configuration.unavailableReason(
+    googleAdmission===`${configuration.selectionRevision}:${googleAttempt}`);
+  const effectiveMode = editing || unavailableReason ? "DGT_2D" : mode;
+  useEffect(()=>{if(unavailableReason)setMode('DGT_2D');},[unavailableReason]);
   const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
   Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
-    setSelected,setSelectedFootprint,setSelectedNode,sector,sectorBoulders,selectedNode,
+    setSelected,setSelectedCandidate,setSelectedFootprint,setSelectedNode,sector,sectorBoulders,selectedNode,
+    setCandidateData,candidateItems,candidate,googleAdmission,unavailableReason,
     namedHierarchy:[{...sector,placeId:'test-region',name:'Test region',kind:'REGION'},
       {...sector,placeId:'test-area',name:'Test area',kind:'AREA',parentPlaceId:'test-region'},
       {...sector,parentPlaceId:'test-area'},...sectorBoulders],
@@ -112,20 +165,31 @@ function Harness() {
     exploreSector:()=>setExploreNode({node:buildMapNodesV1(places,16)[0],revision:Date.now()}),
     exploreSelectedNode:()=>selectedNode&&setExploreNode({node:selectedNode,revision:Date.now()}),
     setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
-  return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey} googleAttempt={googleAttempt}
+  return <><div style={{position:'fixed',left:40,top:0,zIndex:20,background:'#173126'}}><MapLayerControl viewMode={effectiveMode}
+    onViewModeChange={changeMode} {...(unavailableReason?{threeDUnavailableReason:unavailableReason}:{})}/></div>
+    <div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} googleSelectionRevision={configured?configuration.selectionRevision:undefined} googleAttempt={googleAttempt}
+    onGoogleAdmissionChange={setGoogleAdmission}
     googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
     onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
     hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint}
     {...(selectedNode?{selectedNodeKey:selectedNode.key,selectedNodePlaceIds:selectedNode.children.map((child:any)=>child.placeId)}:{})}
-    {...(exploreNode?{exploreNode}:{})} {...(selectedNode?.kind==='COUNT_GROUP'?{fanNode:selectedNode}:{})} onNodeSelect={setSelectedNode}
-    detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
+    {...(exploreNode?{exploreNode}:{})} {...(selectedNode?.kind==='COUNT_GROUP'?{fanNode:selectedNode}:{})} onNodeSelect={selectNode}
+    onCandidateGroupSelect={setCandidateGroup} {...(candidateGroupExplore?{candidateGroupExplore}:{})}
+    detectorCandidates={visibleCandidates as any} showDetectorCandidates={candidates}
     mapCatalog={{schemaVersion:4,catalogVersion:'osm-fixture',sources:osmSources} as any} namesEnabled={false} poisEnabled={pois} selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={trails?['portugal-trails']:[]} terrainEnabled={false} terrainTool="NONE"
     scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}
     coordinatePicking={editing} onCoordinatePick={() => { fixture.picks = (fixture.picks ?? 0) + 1; }}
     onMapContextMenu={value => { fixture.contextPoint = value;
       if(value)fixture.contextPoints=[...(fixture.contextPoints??[]),value]; }}
     onSelect={id => { setSelected(id); setSelectedCandidate(undefined); }}
-    onDetectorCandidateSelect={id => { setSelectedCandidate(id); setSelected(undefined); }}
-    onViewportChange={viewport => { fixture.reports.push({ mode: effectiveMode, viewport }); }}/>:null}</div></>;
+    onDetectorCandidateSelect={selectCandidate}
+    onViewportChange={viewport => { fixture.reports.push({ mode: effectiveMode, viewport }); }}/>:null}</div>
+    <aside id="workspace-context" style={{position:'absolute',right:0,top:0,width:320,maxHeight:'95vh',overflow:'auto',zIndex:10,background:'#173126'}}/>
+    <WorkspacePanel title="Nearby discovery candidates" open={!!candidateGroup} onClose={()=>setCandidateGroup(undefined)}>
+      {candidateGroup?<DiscoveryCandidateChoices choice={candidateGroup} candidates={visibleCandidates as any}
+        onZoom={(coordinate,zoom)=>setCandidateGroupExplore({coordinate,zoom,revision:Date.now()})} onSelect={selectCandidate}/>:null}
+    </WorkspacePanel></>;
 }
-createRoot(document.getElementById("root")!).render(<React.StrictMode><Harness/></React.StrictMode>);
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode><LanguageProvider><Harness/></LanguageProvider></React.StrictMode>,
+);

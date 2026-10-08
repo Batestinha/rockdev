@@ -1,4 +1,5 @@
-import type { GoogleMapElement, GoogleMaps3DLibrary } from "./google-maps-loader.js";
+import {GoogleMapsError, type GoogleMapElement, type GoogleMaps3DLibrary } from "./google-maps-loader.js";
+import type {Google3DObservation} from '@topomare/rockdev-contracts';
 
 /** Owns one billable map for the entire mounted workspace, including hidden tabs. */
 export class GoogleMapSession {
@@ -17,7 +18,7 @@ export class GoogleMapSession {
     create: (library: GoogleMaps3DLibrary) => GoogleMapElement;
     attach: (map: GoogleMapElement, library: GoogleMaps3DLibrary) => void;
     onLoading: (loading: boolean) => void;
-    onFailure: (message: string) => void;
+    onFailure: (message: string,result?:Google3DObservation['result']) => void;
     timeoutMs?: number;
     renderTimeoutMs?: number;
   }) {}
@@ -35,7 +36,8 @@ export class GoogleMapSession {
       this.pending = false;
       this.library = library;
       if (this.active) this.initialize();
-    }).catch(() => this.fail("Google 3D is unavailable. Check the connection, browser, API key or daily quota. Continue in 2D."));
+    }).catch((error:unknown) => this.fail("Google 3D is unavailable. Check the connection, browser, API key or daily quota. Continue in 2D.",
+      error instanceof GoogleMapsError?error.result:'UNKNOWN_ERROR'));
   }
 
   private initialize(): void {
@@ -80,12 +82,12 @@ export class GoogleMapSession {
     clearTimeout(this.timer);
     this.options.onLoading(false);
   };
-  fail(message: string): void {
+  fail(message: string,result:Google3DObservation['result']='UNKNOWN_ERROR'): void {
     if (this.disposed || this.failed) return;
     this.failed = true;
     clearTimeout(this.timer);
     this.options.onLoading(false);
-    this.options.onFailure(message);
+    this.options.onFailure(message,result);
   }
   dispose(): void {
     this.disposed = true;

@@ -41,10 +41,12 @@ import {
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
 import { parseServerContract } from "./server-contract.js";
+import {getPreferences} from './workspace-preferences.js';
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const deadline=AbortSignal.timeout(30_000);
-  const response = await apiRequest(path, { ...init, cache:"no-store",redirect:"error",
+  const headers=new Headers(init.headers);headers.set('x-rockdev-name-language',getPreferences().language);
+  const response = await apiRequest(path, { ...init,headers, cache:"no-store",redirect:"error",
     signal:init.signal?AbortSignal.any([init.signal,deadline]):deadline });
   if (response.ok) return response;
   let message = `place request failed (${response.status})`;

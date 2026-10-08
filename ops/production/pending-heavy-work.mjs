@@ -12,18 +12,29 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   if (dgtEnabled && !/^sha256:[a-f0-9]{64}$/u.test(dgtAgentImageDigest ?? "")) {
     throw new Error("DGT pending work requires the deployed agent image digest");
   }
-  const acquisition = dgtEnabled && (
+  // A REGISTER cell must first become a discovery job before another large
+  // acquisition can advance. Probe that narrow bridge first: besides matching
+  // the pipeline order, it prevents unrelated raw-retention and queued-frontier
+  // reads from hiding already downloaded input behind their admission deadline.
+  const registrationBridge = Boolean(discoveryEnabled && nationalAcquisition &&
+    await nationalAcquisition.pending(true));
+  // Once the bridge has created and prepared the registration job, keep that
+  // same pipeline stage ahead of broad acquisition/retention/frontier probes.
+  // Otherwise a cold unrelated query can hide a fully downloaded, runnable
+  // REGISTER_SOURCE job until the provider admission deadline expires.
+  const runnableRegistration = discoveryEnabled && await exists(`SELECT 1
+    FROM rockdev.discovery_jobs j
+    JOIN rockdev.national_processing_control p USING(territory)
+    WHERE j.kind='REGISTER_SOURCE' AND rockdev.scanning_job_allowed(j)
+      AND NOT p.paused AND j.state IN ('QUEUED','RUNNING')
+      AND j.retry_after<=clock_timestamp()
+      AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())`);
+  const acquisition = dgtEnabled && !registrationBridge && !runnableRegistration && (
     Boolean(discoveryEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
     Boolean(nationalRawAssets && await nationalRawAssets.pending()) ||
     Boolean(await dgt.nextCredentialValidation())
     || Boolean(await dgt.nextPreviewRequest())
-    || await exists(`SELECT 1 FROM rockdev.dgt_acquisition_jobs job
-      JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
-        WHERE job_id = job.id ORDER BY occurred_at DESC, recorded_at DESC, id DESC LIMIT 1) latest ON true
-      WHERE (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell WHERE cell.acquisition_job_id=job.id AND NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
-      AND latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
-        AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-          JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))`)
+    || await dgt.networkWorkPending(dgtAgentImageDigest)
     || Boolean(await dgt.nextRetentionWork())
   );
   const sourceRefresh = dgtEnabled && !acquisition && await exists(`
@@ -42,12 +53,13 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
           WHERE approved_at > latest.submitted_at
         )
     )`, [dgtAgentImageDigest]);
-  const detector = discoveryEnabled && (
-    Boolean(discovery && await discovery.pending()) ||
-    Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
-  );
-  const scanningPaused = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.national_processing_control
-    WHERE territory='MAINLAND' AND paused`);
+  const detector = discoveryEnabled && (registrationBridge || runnableRegistration ||
+    Boolean(discovery && await discovery.pending()));
+  const scanningPaused = discoveryEnabled && await exists(`SELECT 1 WHERE EXISTS (
+      SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused
+    ) OR EXISTS (
+      SELECT 1 FROM rockdev.scanning_control WHERE paused
+    )`);
   const terrainScanPending = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.discovery_jobs j
     JOIN rockdev.national_processing_control p USING(territory)
     WHERE j.kind='SCAN' AND rockdev.scanning_job_allowed(j)
@@ -57,7 +69,10 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())))`);
   const detectorClass = async (manual) => discoveryEnabled && await exists(`SELECT 1
     FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
-    WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+    WHERE (rockdev.scanning_job_allowed(j) OR (j.kind='REGISTER_SOURCE' AND j.state='QUEUED'
+        AND rockdev.scanning_job_selected(j) AND NOT EXISTS (
+          SELECT 1 FROM rockdev.discovery_registration_input_preparations prepared WHERE prepared.job_id=j.id)))
+      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
       AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND rockdev.discovery_manual_job(j) IS ${manual ? "TRUE" : "FALSE"}`);
@@ -81,12 +96,12 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   const mapPack = await exists(`SELECT 1 FROM rockdev.national_map_pack_work w
     JOIN rockdev.national_map_pack_requests r ON r.id=w.pack_id
     LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=w.pack_id
-    WHERE (r.plan->>'schemaVersion' IN ('5','6','7','8','9') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
-      OR (r.plan->>'schemaVersion' IN ('5','6','7','8','9') AND w.state='READY' AND p.expires_at>clock_timestamp() AND NOT EXISTS (
+    WHERE (r.plan->>'schemaVersion' IN ('5','6','7','8','9','10') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
+      OR (r.plan->>'schemaVersion' IN ('5','6','7','8','9','10') AND w.state='READY' AND p.expires_at>clock_timestamp() AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='DELIVERY_READY'))
       OR (w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp() AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='EXPIRED'))
-      OR (r.plan->>'schemaVersion' NOT IN ('5','6','7','8','9') AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
+      OR (r.plan->>'schemaVersion' NOT IN ('5','6','7','8','9','10') AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.detail->>'retirementStageComplete'='true'))`)
     || await exists(`SELECT 1 FROM rockdev.map_pack_requests_v2 r
       JOIN LATERAL (SELECT state FROM rockdev.map_pack_status_events_v2 WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) latest ON true
@@ -140,7 +155,9 @@ async function main() {
   // fail and suppresses every job hint, including a pending saved area.
   const database = new pg.Pool({ connectionString: databaseUrl, application_name: "rockdev-pending-heavy-work",
     max: 1, options: "-c default_transaction_read_only=on",
-    connectionTimeoutMillis: 3000, statement_timeout: 1500, query_timeout: 2000 });
+    // Bound admission reads, but allow cold storage enough time for the
+    // linear current-identity comparison (the previous 1.5 s was too tight).
+    connectionTimeoutMillis: 3000, statement_timeout: 3000, query_timeout: 3500 });
   try {
     const discoveryEnabled = process.env.ROCKDEV_DISCOVERY_ENABLED === "true";
     const jobs = await pendingHeavyWork(database, {

@@ -312,7 +312,9 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   };
 }
 
-export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: string[]): Promise<PromotionMediaAggregate> {
+// Readiness uses the caller's repeatable-read, read-only snapshot. Sealing and
+// submission explicitly request row locks in their serializable transactions.
+export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: string[], lockRows: boolean): Promise<PromotionMediaAggregate> {
     const photos = boulderIds.length === 0
       ? { rows: [] as PhotoRow[] }
       : await client.query<PhotoRow>(
@@ -331,14 +333,14 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             WHERE submission.boulder_id = ANY($1::uuid[])
               AND submission.archived_at IS NULL
               AND (photo.id IS NULL OR photo.publication_state='ACTIVE')
-            ORDER BY submission.id LIMIT 1001 FOR SHARE OF submission
+            ORDER BY submission.id LIMIT 1001 ${lockRows ? 'FOR SHARE OF submission' : ''}
           `,
           [boulderIds],
         );
     const photoIds = photos.rows.flatMap((photo) =>
       photo.protected_photo_id ? [photo.protected_photo_id] : [],
     );
-    if (photoIds.length > 0) await client.query(`SELECT photo.id
+    if (lockRows && photoIds.length > 0) await client.query(`SELECT photo.id
       FROM rockdev.protected_photos photo JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id
       WHERE photo.id=ANY($1::uuid[]) ORDER BY photo.id FOR SHARE OF photo,blob`,[photoIds]);
     const drawings = photoIds.length === 0
@@ -358,7 +360,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             FROM rockdev.drawing_documents document
             LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
             WHERE document.photo_id = ANY($1::uuid[])
-            ORDER BY document.id LIMIT 1001 FOR SHARE OF document
+            ORDER BY document.id LIMIT 1001 ${lockRows ? 'FOR SHARE OF document' : ''}
           `,
           [photoIds],
         );
@@ -377,7 +379,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             FROM rockdev.topo_lines line LEFT JOIN rockdev.catalog_entity_bindings_v3 binding
               ON binding.resource_kind='TOPO_LINE' AND binding.resource_id=line.id
             WHERE line.drawing_document_id = ANY($1::uuid[]) AND line.archived_at IS NULL
-            ORDER BY line.id LIMIT 1001 FOR SHARE OF line
+            ORDER BY line.id LIMIT 1001 ${lockRows ? 'FOR SHARE OF line' : ''}
           `,
           [drawingIds],
         );

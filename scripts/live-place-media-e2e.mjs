@@ -307,7 +307,7 @@ try{
       dialog=page.getByRole('dialog',{name:'Add problem'});
       await dialog.getByLabel('Problem name (optional)').fill(`Rockdev E2E route ${created.placeId.slice(0,8)}`);
       await dialog.getByLabel('Grade (Font)').fill('4');
-      await dialog.getByLabel('Start, top, and other constraints').fill('ROCKDEV E2E TEST ROUTE. Starts at marked lower left and finishes at upper right.');
+      await dialog.getByLabel('Description',{exact:true}).fill('ROCKDEV E2E TEST ROUTE. Starts at marked lower left and finishes at upper right.');
     }
     if(dialog){
       const problemResponse=page.waitForResponse(response=>response.request().method()==='POST'&&

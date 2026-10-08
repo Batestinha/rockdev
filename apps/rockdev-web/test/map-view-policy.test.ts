@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {clipRockdevNationalViewport,google3DConfiguration,googleGroundCoordinate,googleRange,googleViewport,googleZoom,preserveCameraHandoffSelection,type MapCamera} from "../src/map-view-policy.js";
+import {clipRockdevNationalViewport,googleGroundCoordinate,googleRange,googleViewport,googleZoom,preserveCameraHandoffSelection,type MapCamera} from "../src/map-view-policy.js";
 
 describe("Google camera handoff", () => {
   it('reveals inventory selections despite a saved URL camera, then preserves later 2D/3D camera changes',()=>{
@@ -12,6 +12,13 @@ describe("Google camera handoff", () => {
       const camera: MapCamera = { center: [longitude, latitude], zoom, bearing: 35 };
       expect(googleZoom(latitude, googleRange(camera, height), height)).toBeCloseTo(zoom, 8);
     }
+  });
+  it('does not collapse an entire vector zoom level on subpixel terrain/pan rounding',()=>{
+    const center:[number,number]=[-8.958,38.48],height=800;
+    const range=googleRange({center,zoom:14,bearing:0},height);
+    for(const latitude of [center[1]-.003,center[1],center[1]+.003])
+      for(const correction of [.9999,1,1.0001])expect(googleZoom(latitude,range*correction,height)).toBe(14);
+    for(const zoom of [13.99,14.01,14.4])expect(googleZoom(center[1],googleRange({center,zoom,bearing:0},height),height)).toBeCloseTo(zoom,8);
   });
   it("covers tilted frustum corners, responds to heading/aspect, and stays local at street scale", () => {
     const camera: MapCamera = { center: [-9.09, 38.44], zoom: 17, bearing: 0 };
@@ -45,13 +52,5 @@ describe("Google camera handoff", () => {
   it("clips broad place queries to the supported national extent",()=>{
     expect(clipRockdevNationalViewport({west:-180,south:-85,east:180,north:85,zoom:2})).toEqual({west:-32.5,south:28.5,east:-5.2,north:43,zoom:2});
     expect(clipRockdevNationalViewport({west:10,south:40,east:20,north:50,zoom:6})).toBeUndefined();
-  });
-  it("requires a key and an explicit usage-control mode", () => {
-    expect(google3DConfiguration({}).apiKey).toBeUndefined();
-    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key" }).apiKey).toBeUndefined();
-    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" }).apiKey).toBeUndefined();
-    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" }).apiKey).toBe("key");
-    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT", VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "false" }).apiKey).toBe("key");
-    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "anything" }).apiKey).toBeUndefined();
   });
 });

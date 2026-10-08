@@ -124,6 +124,9 @@ export class RockdevBrowseService {
       ), paths AS (SELECT * FROM media_rows UNION ALL SELECT * FROM leaf_branches), filtered AS (
         SELECT * FROM paths WHERE $1='' OR concat_ws(' ',region_name,area_name,sector_name,boulder_name,problem_name,
           stable_code,grade,description,characteristics::text) ILIKE '%'||$1||'%'
+          OR EXISTS(SELECT 1 FROM rockdev.development_place_containers named
+            CROSS JOIN LATERAL unnest(named.name_components) part
+            WHERE named.id IN (region_id,area_id,sector_id) AND part ILIKE '%'||$1||'%')
       ) SELECT * FROM filtered ORDER BY ${order} OFFSET $4 LIMIT $5
     `,[query.q,query.boulderId??null,query.archive,offset,query.limit+1]);
     const rows=result.rows.slice(0,query.limit).map(row=>({

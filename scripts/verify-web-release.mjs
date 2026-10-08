@@ -1,11 +1,13 @@
 // Verify compiled release bytes, where a development NODE_ENV can silently
 // remove automatic service-worker installation despite a production Vite mode.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {DRAWPILE_MODAL_BUILD_KEY,requireProductionDrawpileModal} from './production-drawpile-policy.mjs';
+import {SHARED_APPROACHES_BUILD_KEY,requireProductionSharedApproaches} from './production-access-policy.mjs';
 
 async function boundedText(path,maximumBytes){
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
@@ -15,6 +17,7 @@ async function boundedText(path,maximumBytes){
 }
 export async function verifyWebRelease(directory,environment=process.env){
   requireProductionDrawpileModal(environment[DRAWPILE_MODAL_BUILD_KEY]);
+  requireProductionSharedApproaches(environment[SHARED_APPROACHES_BUILD_KEY]);
   const root=resolve(directory),html=await boundedText(resolve(root,'index.html'),1_048_576);
   const entries=[...html.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[A-Za-z0-9_.-]+\.js)"/gu)];
   assert.equal(entries.length,1,'Release must contain one compiled application entry');
@@ -29,7 +32,28 @@ export async function verifyWebRelease(directory,environment=process.env){
     'Web release must not open Drawpile in a new browser tab');
   const worker=await boundedText(resolve(root,'sw.js'),33_554_432);
   assert.ok(worker.includes('index.html'),'Web release must retain its offline navigation shell');
-  return {production:true,entry,nativeServiceWorker:true,drawpileModal:true};
+  assert.ok(javascript.includes('/v1/rockdev/maps/google-3d/')&&javascript.includes('"configuration?version=2"')&&
+    javascript.includes('rockdev-google-3d-allowance-denied'),
+    'Web release must retain quota-aware runtime Google 3D configuration');
+  assert.doesNotMatch(javascript,/AIza[\w-]{35}/u,
+    'Web release must not embed a Google API key');
+  assert.ok(javascript.includes('rocktypes://')&&javascript.includes('rock-type-layer-status'),
+    'Web release must retain the rock-type raster renderer and its layer control');
+  assert.ok(javascript.includes('/v3/rockdev/access')&&javascript.includes('Draw approach'),
+    'Web release must retain the entry-free v3 Sector approach editor');
+  assert.ok(javascript.includes('/v2/rockdev/scanning/selections')&&
+    javascript.includes('/v2/rockdev/scanning/sources')&&javascript.includes('Manual scanning selections'),
+    'Web release must retain persistent manual selections and modular source packages');
+  const drawpileHandoff={};
+  for(const name of ['index.html','handoff.js','style.css']){
+    const bytes=await boundedText(resolve(root,'drawpile-auth',name),262144).catch(()=>{throw Error(`Web release is missing Drawpile login handoff asset: ${name}`);});
+    const expected=await boundedText(new URL(`../vendor/drawpile/release/drawpile-auth/${name}`,import.meta.url),262144);
+    assert.equal(bytes,expected,`Drawpile login handoff asset differs from reviewed source: ${name}`);
+    drawpileHandoff[name]=createHash('sha256').update(bytes).digest('hex');
+  }
+  assert.doesNotMatch(worker,/url:["']drawpile-auth\//u,'Drawpile login handoff must never be precached');
+  return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
+    accessContractVersion:3,manualSelections:true,google3D:'runtime',rockTypeRaster:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   assert.equal(process.argv.length,3,'Pass the compiled web directory');

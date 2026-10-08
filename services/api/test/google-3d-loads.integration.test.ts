@@ -20,6 +20,18 @@ describe.skipIf(!file)("shared Google 3D admission accounting in PostgreSQL", ()
   beforeEach(async () => { await owner.query("TRUNCATE rockdev.google_3d_load_allowances"); });
   afterAll(async () => { await api?.end(); await owner?.end(); });
 
+  it('reports admission status without consuming starts and reads the same boundary as reserve',async()=>{
+    const service=new Google3DLoadService(api);
+    expect(await service.status()).toEqual({allowed:true});
+    expect(await service.status()).toEqual({allowed:true});
+    expect((await owner.query('SELECT count(*)::int AS n FROM rockdev.google_3d_load_allowances')).rows[0].n).toBe(0);
+    await owner.query(`INSERT INTO rockdev.google_3d_load_allowances(reserved_at,actor_id)
+      SELECT clock_timestamp(),$1::uuid FROM generate_series(1,150)`,[randomUUID()]);
+    const status=await service.status();expect(status).toMatchObject({allowed:false,period:'DAY'});
+    expect(await service.reserve(randomUUID())).toEqual(status);
+    expect((await owner.query('SELECT count(*)::int AS n FROM rockdev.google_3d_load_allowances')).rows[0].n).toBe(150);
+  });
+
   it("admits exactly 150 simultaneous starts across independent service instances and users", async () => {
     const a = new Google3DLoadService(api), b = new Google3DLoadService(api);
     const results = await Promise.all(Array.from({ length: 160 }, (_, i) => (i % 2 ? a : b).reserve(randomUUID())));

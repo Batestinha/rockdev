@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CharacteristicReadValueSchema, CharacteristicMutationValueSchema } from "./characteristics.js";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevPhotoSourceSchema, RockdevTopoStartResponseSchema } from "./rockdev.js";
-import { RockdevPlaceArchiveQuerySchema, RockdevPlaceMediaQueryV3Schema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
+import { RockdevPlaceArchiveQuerySchema, RockdevPlaceMediaQueryV3Schema, RockdevPlaceSourceSchema,RockdevPlaceDisplayNameSchema } from "./rockdev-places.js";
 
 export const ROCKDEV_PLACE_MEDIA_V4_CONTRACT = "topomare.rockdev.place-media.v4" as const;
 export const ROCKDEV_BROWSE_PATH_PAGE_V1_CONTRACT = "topomare.rockdev.browse-path-page.v1" as const;
@@ -278,7 +278,7 @@ export const RockdevBrowseQuerySchema = z.object({
 }).strict();
 export type RockdevBrowseQuery = z.infer<typeof RockdevBrowseQuerySchema>;
 
-const BrowsePathPlaceSchema = z.object({ id: UuidSchema, name: z.string().min(1).max(240) }).strict().nullable();
+const BrowsePathPlaceSchema = z.object({ id: UuidSchema, name: RockdevPlaceDisplayNameSchema }).strict().nullable();
 export const RockdevBrowsePathRowSchema = z.object({
   rowId: NonEmptyIdentifierSchema,
   region: BrowsePathPlaceSchema,
@@ -327,7 +327,7 @@ export const RockdevBrowseTreeChildrenQuerySchema = z.object({
 export const RockdevBrowseTreeNodeSchema = z.object({
   kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
   id: UuidSchema,
-  name: z.string().min(1).max(240),
+  name: RockdevPlaceDisplayNameSchema,
   archiveState: RockdevTopoArchiveStateSchema,
   hasChildren: z.boolean(),
   photoCount: z.number().int().nonnegative().safe(),

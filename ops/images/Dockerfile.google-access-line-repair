@@ -1,0 +1,12 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS runtime
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM runtime AS operator
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/src/GooglePlaceMap.tsx apps/rockdev-web/src/google-access-line.ts apps/rockdev-web/src/google-maps-loader.ts /src/apps/rockdev-web/src/
+COPY --chown=0:0 --chmod=0644 apps/rockdev-web/test/google-access-line.test.ts apps/rockdev-web/test/google-coverage-polygons.test.ts apps/rockdev-web/test/browser-map-views.tsx /src/apps/rockdev-web/test/
+COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.google-access-line-repair /src/ops/images/

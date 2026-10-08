@@ -1,14 +1,20 @@
 import {useLanguage} from './language.js';
-import {useEffect,useRef,useState} from 'react';
+import {useContext,useEffect,useRef,useState,type ComponentProps} from 'react';
+import {WorkspaceApproachMapContext,WorkspaceApproachMapControls} from './workspace-approach-map.js';
 import {Button,Space,Alert} from 'antd';
 import maplibregl,{type GeoJSONSource,type Map as MapLibreMap,type Marker} from 'maplibre-gl';
 import {type ApproachCoordinate,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {catalogStyle} from './PlaceMap.js';
 import {approachSnapRadiusRing,type ApproachDrawing} from './approach-drawing.js';
 
-export function ApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
+export function ApproachMap(props:ComponentProps<typeof StandaloneApproachMap>){
+  const workspace=useContext(WorkspaceApproachMapContext);
+  const {catalog:_catalog,online:_online,onError:_onError,...state}=props;
+  return workspace?<WorkspaceApproachMapControls {...state} onMapChange={workspace}/>:<StandaloneApproachMap {...props}/>;
+}
+function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,freeFinalEndpoint=false,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
   catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
-  free?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
+  free?:boolean;freeFinalEndpoint?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;
   footprint?:GeoJSON.Polygon;onPick:(coordinate:ApproachCoordinate)=>void;
   onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;onError?:(message:string)=>void;
@@ -66,10 +72,12 @@ export function ApproachMap({catalog,online,center,drawing,candidate,comparisonP
     };
     for(const endpoint of endpoints)vertex(endpoint.coordinate,endpoint.name);
     drawing?.sections.forEach((s,section)=>s.coordinates.forEach((point,index)=>{
-      if(!readOnly&&onDrag&&s.mode==='FREE'&&index>0&&index<s.coordinates.length-1)vertex(point,`Free vertex ${index+1}: drag or use arrow keys`,{section,index});
+      if(!readOnly&&onDrag&&s.mode==='FREE'&&index>0&&(index<s.coordinates.length-1||
+        freeFinalEndpoint&&section===drawing!.sections.length-1&&index===s.coordinates.length-1))
+        vertex(point,`Free vertex ${index+1}: drag or use arrow keys`,{section,index});
     }));
     drawing?.anchors.forEach((point,index)=>vertex(point,`Path anchor ${index+1}`,!readOnly&&onDrag&&free&&index>0?{section:-1,index}:undefined));
-  },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,radiusMetres,endpoints,footprint,ready]);
+  },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,freeFinalEndpoint,radiusMetres,endpoints,footprint,ready]);
   const [locationError,setLocationError]=useState<string>();
   return <div className="approach-map-group">
     <div ref={container} className="approach-map" role="region" aria-label={t("Approach drawing map")}/>

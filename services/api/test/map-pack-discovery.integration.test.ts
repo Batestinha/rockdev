@@ -105,7 +105,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       await client.query('UPDATE rockdev.geographic_search_snapshots SET active=true WHERE snapshot_id=$1',[snapshot.snapshotId]);
       await client.query('SET LOCAL ROLE rockdev_api');
       const sharedPacks=new NationalMapPackService(pool,catalog,new ApproachNetworkService(pool,root));
-      const next={...request,schemaVersion:9 as const,requestId:randomUUID(),savedSectorIds:[],
+      const next={...request,schemaVersion:10 as const,requestId:randomUUID(),savedSectorIds:[],
         bounds:{west:-9.09,south:38.44,east:-9.08,north:38.45}};
       const packed=await sharedPacks.create(actor,next);
       const {pendingHeavyWork}=await import(new URL('../../../ops/production/pending-heavy-work.mjs',import.meta.url).href);
@@ -113,7 +113,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       expect(admission['rockdev-map-pack'].foreground.queued).toBe(1);
       const frozen=NationalMapPackPlanSchema.parse((await client.query('SELECT plan FROM rockdev.national_map_pack_requests WHERE id=$1',[packed.pack.packId])).rows[0].plan);
       expect(frozen.approachNetworks).toEqual([network.selection]);
-      expect(frozen.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v13',sectorIds:[]});
+      expect(frozen.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v14',sectorIds:[]});
       expect(frozen.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);
       expect(frozen.files.some(f=>f.kind==='ROUTING')).toBe(false);
       expect((await client.query(`SELECT release_id,reference_id,actor_user_id FROM rockdev.approach_network_references
@@ -128,7 +128,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         .rejects.toThrow(/immutable registered source/);
       await client.query('ROLLBACK TO SAVEPOINT forged_network');
       await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
-      // Resume a v9 bundle from verified map checkpoints and build its frozen
+      // Resume a v10 bundle from verified map checkpoints and build its frozen
       // network files through the actual worker. The replayed plan must retain
       // those source bindings before assembly, publication, and cleanup.
       await mkdir(join(archiveRoot,'approach-network',network.manifest.releaseId),{recursive:true});
@@ -137,7 +137,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       const frozenGeology=(await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[packed.pack.packId])).rows[0].packet;
       for(const [index,file] of frozen.files.entries()){
         if(file.kind.startsWith('APPROACH_NETWORK_'))continue;
-        const path=join(root,`v9-${packed.pack.packId}-${index}.part`);
+        const path=join(root,`v10-${packed.pack.packId}-${index}.part`);
         if(file.kind==='GEOGRAPHIC_SEARCH')await writeFile(path,canonicalJson(frozenGeography));
         else if(file.kind==='GEOLOGY_CONTEXT')await writeFile(path,canonicalJson(frozenGeology));
         else if(['PMTILES','DERIVED_RASTER','DERIVED_VALUES','GEOLOGY_USAGE'].includes(file.kind)){
@@ -155,7 +155,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         .toEqual([{state:'READY',failure_code:null}]);
       const published=(await client.query('SELECT file_name FROM rockdev.national_map_pack_publications WHERE pack_id=$1',[packed.pack.packId])).rows[0];
       const verifiedNetworkPack=await verifyPortableV5(join(root,published.file_name));
-      expect(verifiedNetworkPack.manifest.schemaVersion).toBe(9);
+      expect(verifiedNetworkPack.manifest.schemaVersion).toBe(10);
       expect(verifiedNetworkPack.manifest.plan.approachNetworks).toEqual([network.selection]);
       expect(verifiedNetworkPack.manifest.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_')).map(f=>f.sha256))
         .toEqual(frozen.files.filter(f=>f.kind.startsWith('APPROACH_NETWORK_')).map(f=>f.sourceSha256));
@@ -163,7 +163,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
       const failedPack=await sharedPacks.create(actor,{...next,requestId:randomUUID()});
       await client.query('SET LOCAL ROLE rockdev_map_pack_worker');
       await client.query("UPDATE rockdev.national_map_pack_work SET state='FAILED',failure_code='test_failure' WHERE pack_id=$1",[failedPack.pack.packId]);
-      // A current v9 failure uses the current worker's retention path. Treating
+      // A current v10 failure uses the current worker's retention path. Treating
       // it as retired v3/v4 staging would reject it as an unknown version.
       const retention=new RetiredMapPackRetention({dataRoot:root});
       await expect(retention.runOnce(client)).resolves.toBe(false);

@@ -1,4 +1,5 @@
 import {startScanningMaintenance} from './rockdev/scanning-maintenance.js';
+import {startScanningSourceMaintenance} from './rockdev/scanning-source-maintenance.js';
 import { AccessService } from "./access-service.js";
 import { loadConfig, readPlatformClientSecret } from "./config.js";
 import { createDatabasePool } from "./database.js";
@@ -6,6 +7,7 @@ import { DrawpileExternalAuthService, DrawpileTokenSigner } from "./drawpile-aut
 import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-authorization-provider.js";
 import {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
+import {HttpPlatformProviderAccounts} from './platform-provider-accounts.js';
 import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
 import { HttpManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
 import { RockdevManagedCatalogService, startManagedCatalogWorker } from "./rockdev/managed-catalog-service.js";
@@ -95,6 +97,8 @@ const server = createServer({
   pool,
   access,
   actorLabels,
+  providerAccounts:new HttpPlatformProviderAccounts(config.platformAuthorization.origin,
+    ()=>platformServiceToken.token(),config.platformAuthorization.timeoutMs),
   catalogProposals,
   managedCatalog,
   catalogEvidenceToken: config.catalogEvidence.token,
@@ -118,6 +122,7 @@ const server = createServer({
 });
 
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
+const stopScanningSourceMaintenance=startScanningSourceMaintenance(pool,error=>server.log.error({err:error},'Scanning source refresh scheduling failed; active snapshot retained'));
 const stopManagedCatalogWorker=startManagedCatalogWorker(
   new RockdevManagedCatalogService(pool,managedCatalog),
   error=>server.log.error({err:error},'Managed RockDB publication failed; pending work retained'),
@@ -131,6 +136,7 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
   : async () => undefined;
 const shutdown = async (): Promise<void> => {
   await stopScanningMaintenance();
+  await stopScanningSourceMaintenance();
   await stopManagedCatalogWorker();
   await stopDrawingRevisionWorker();
   await server.close();

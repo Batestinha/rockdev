@@ -1,15 +1,7 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "8b32ad4e43024ce3b5061e0feceb8a61c8eee86413e5872b639e410c3c2150aa",
+  "catalogueSha256": "04d2f63751ef1b58f010b930f56597bdc41f2280dac98d70292067dc192a7c7b",
   "operations": [
-    {
-      "id": "rockdev.get.v9.offline.batches.by-batchId",
-      "method": "GET",
-      "routeTemplate": "/v9/rockdev/offline/batches/:batchId",
-      "parameterPatterns": {
-        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-      }
-    },
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
       "method": "DELETE",
@@ -40,6 +32,17 @@
       "routeTemplate": "/v1/rockdev/photos/:photoId",
       "parameterPatterns": {
         "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v11.collaboration.by-recordKind.by-recordId.by-fieldKey.lease.by-leaseId",
+      "method": "DELETE",
+      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease/:leaseId",
+      "parameterPatterns": {
+        "recordKind": "(?:PLACE|PROBLEM)",
+        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "fieldKey": "[A-Z][A-Z0-9_]{0,79}",
+        "leaseId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
     },
     {
@@ -231,6 +234,24 @@
       }
     },
     {
+      "id": "rockdev.get.v11.collaboration.by-recordKind.by-recordId.by-fieldKey",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",
+      "parameterPatterns": {
+        "recordKind": "(?:PLACE|PROBLEM)",
+        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
+      }
+    },
+    {
+      "id": "rockdev.get.v11.places.by-placeId.collaboration",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/places/:placeId/collaboration",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
       "id": "rockdev.get.v11.places.by-placeId.collaboration",
       "method": "GET",
       "routeTemplate": "/v11/rockdev/places/:placeId/collaboration",
@@ -245,6 +266,20 @@
       "parameterPatterns": {
         "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.get.v11.places.by-placeId.events",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/places/:placeId/events",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v12.offline.workspace",
+      "method": "GET",
+      "routeTemplate": "/v12/rockdev/offline/workspace",
+      "parameterPatterns": {}
     },
     {
       "id": "rockdev.get.v3.place-promotion-snapshots.by-snapshotId",
@@ -496,6 +531,22 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.get.v5.geology.legends",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/geology/legends",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v5.geology.maps.by-revision.by-id.artifacts.by-sha256",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/artifacts/:sha256",
+      "parameterPatterns": {
+        "revision": "[0-9]{1,18}",
+        "id": "[a-z0-9][a-z0-9._-]{0,79}",
+        "sha256": "[a-f0-9]{64}"
+      }
+    },
+    {
       "id": "rockdev.get.v5.geology.maps.by-revision.by-id.artifacts.by-sha256",
       "method": "GET",
       "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/artifacts/:sha256",
@@ -515,12 +566,41 @@
       }
     },
     {
+      "id": "rockdev.get.v5.geology.maps.by-revision.by-id.legend",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/legend",
+      "parameterPatterns": {
+        "revision": "[0-9]{1,18}",
+        "id": "[a-z0-9][a-z0-9._-]{0,79}"
+      }
+    },
+    {
       "id": "rockdev.get.v5.geology.outline.by-collectionId.by-featureId",
       "method": "GET",
       "routeTemplate": "/v5/rockdev/geology/outline/:collectionId/:featureId",
       "parameterPatterns": {
         "collectionId": "[A-Za-z0-9_.:%~-]+",
         "featureId": "[A-Za-z0-9_.:%~-]+"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.geology.outline.by-collectionId.by-featureId",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/geology/outline/:collectionId/:featureId",
+      "parameterPatterns": {
+        "collectionId": "[A-Za-z0-9_.:%~-]+",
+        "featureId": "[A-Za-z0-9_.:%~-]+"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.geology.tiles.by-revision.by-z.by-x.by-y.png",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/geology/tiles/:revision/:z/:x/:y.png",
+      "parameterPatterns": {
+        "revision": "[0-9]{1,18}",
+        "z": "[0-9]+",
+        "x": "[0-9]+",
+        "y": "[0-9]+"
       }
     },
     {
@@ -793,10 +873,18 @@
       "parameterPatterns": {}
     },
     {
-      "id": "rockdev.get.v12.offline.workspace",
+      "id": "rockdev.get.v8.offline.workspace",
       "method": "GET",
-      "routeTemplate": "/v12/rockdev/offline/workspace",
+      "routeTemplate": "/v8/rockdev/offline/workspace",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v9.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v9/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     },
     {
       "id": "rockdev.patch.v1.access.parkings.by-parkingId",
@@ -828,6 +916,16 @@
       "routeTemplate": "/v1/rockdev/approach-routes/:routeId/characteristics",
       "parameterPatterns": {
         "routeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v11.collaboration.by-recordKind.by-recordId.by-fieldKey",
+      "method": "PATCH",
+      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",
+      "parameterPatterns": {
+        "recordKind": "(?:PLACE|PROBLEM)",
+        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
       }
     },
     {
@@ -1075,6 +1173,30 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.get.v1.maps.google-3d.configuration",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/configuration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.observations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/observations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.starts",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/starts",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.google-3d.tests",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/google-3d/tests",
+      "parameterPatterns": {}
+    },
+    {
       "id": "rockdev.post.v1.maps.google-3d.loads",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/maps/google-3d/loads",
@@ -1178,6 +1300,16 @@
       "routeTemplate": "/v1/rockdev/topo-lines/:lineId/metadata",
       "parameterPatterns": {
         "lineId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v11.collaboration.by-recordKind.by-recordId.by-fieldKey.lease",
+      "method": "POST",
+      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease",
+      "parameterPatterns": {
+        "recordKind": "(?:PLACE|PROBLEM)",
+        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
       }
     },
     {
@@ -1392,6 +1524,12 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.post.v5.geology.context",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/geology/context",
+      "parameterPatterns": {}
+    },
+    {
       "id": "rockdev.post.v5.map-packs",
       "method": "POST",
       "routeTemplate": "/v5/rockdev/map-packs",
@@ -1516,6 +1654,12 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.post.v8.offline.field-batches",
+      "method": "POST",
+      "routeTemplate": "/v8/rockdev/offline/field-batches",
+      "parameterPatterns": {}
+    },
+    {
       "id": "rockdev.post.v9.offline.batches",
       "method": "POST",
       "routeTemplate": "/v9/rockdev/offline/batches",
@@ -1626,6 +1770,560 @@
       "id": "rockdev.post.v8.map-packs",
       "method": "POST",
       "routeTemplate": "/v8/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v13.offline.workspace",
+      "method": "GET",
+      "routeTemplate": "/v13/rockdev/offline/workspace",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v10.offline.batches",
+      "method": "POST",
+      "routeTemplate": "/v10/rockdev/offline/batches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v10.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v10/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v9.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v9/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v9.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v9/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v9.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v9/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v7.places.by-placeId.media",
+      "method": "GET",
+      "routeTemplate": "/v7/rockdev/places/:placeId/media",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.places.by-placeId.access",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/places/:placeId/access",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.access.network",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/access/network",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.access.networks.by-releaseId.manifest",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/access/networks/:releaseId/manifest",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.access.networks.by-releaseId.shards.by-shardId",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/access/networks/:releaseId/shards/:shardId",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}",
+        "shardId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.post.v2.access.snap",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/access/snap",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v2.access.snap-radius",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/snap-radius",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.access.approaches",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/access/approaches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v2.access.approaches.by-approachId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v2.access.approaches.by-approachId.segments.by-segmentId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/approaches/:approachId/segments/:segmentId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "segmentId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v2.access.approaches.by-approachId.paths.by-pathId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/approaches/:approachId/paths/:pathId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "pathId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v2.access.approaches.by-approachId.owners",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/approaches/:approachId/owners",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v2.access.approaches.by-approachId",
+      "method": "DELETE",
+      "routeTemplate": "/v2/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v2.access.sectors.by-sectorId.preferences",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/sectors/:sectorId/preferences",
+      "parameterPatterns": {
+        "sectorId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v2.access.parkings",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/access/parkings",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v2.access.parkings.by-parkingId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v2.access.parkings.by-parkingId",
+      "method": "DELETE",
+      "routeTemplate": "/v2/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v2.access.sector-points",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/access/sector-points",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v2.access.sector-points.by-accessPointId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/access/sector-points/:accessPointId",
+      "parameterPatterns": {
+        "accessPointId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v2.access.sector-points.by-accessPointId",
+      "method": "DELETE",
+      "routeTemplate": "/v2/rockdev/access/sector-points/:accessPointId",
+      "parameterPatterns": {
+        "accessPointId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v7.drawing-documents.by-drawingDocumentId.problems",
+      "method": "POST",
+      "routeTemplate": "/v7/rockdev/drawing-documents/:drawingDocumentId/problems",
+      "parameterPatterns": {
+        "drawingDocumentId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v7.photos.by-photoId.problems",
+      "method": "POST",
+      "routeTemplate": "/v7/rockdev/photos/:photoId/problems",
+      "parameterPatterns": {
+        "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.place-promotion-snapshots.by-snapshotId",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/place-promotion-snapshots/:snapshotId",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.places.by-placeId.catalog-history",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/places/:placeId/catalog-history",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.places.by-placeId.catalog-readiness",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/places/:placeId/catalog-readiness",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v5.place-promotion-snapshots",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/place-promotion-snapshots",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v5.place-promotion-snapshots.by-snapshotId.catalog-submission",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v5.place-promotion-snapshots.by-snapshotId.catalog-bindings",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/place-promotion-snapshots/:snapshotId/catalog-bindings",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.access.parkings.by-parkingId.context",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/access/parkings/:parkingId/context",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.access.sector-points.by-accessPointId.context",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/access/sector-points/:accessPointId/context",
+      "parameterPatterns": {
+        "accessPointId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v14.offline.workspace",
+      "method": "GET",
+      "routeTemplate": "/v14/rockdev/offline/workspace",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v11.offline.batches",
+      "method": "POST",
+      "routeTemplate": "/v11/rockdev/offline/batches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v11.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v10.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v10/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v10.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v10/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v10.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v10/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v3.places.by-placeId.access",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/places/:placeId/access",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v3.access.network",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/access/network",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v3.access.networks.by-releaseId.manifest",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/access/networks/:releaseId/manifest",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.get.v3.access.networks.by-releaseId.shards.by-shardId",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/access/networks/:releaseId/shards/:shardId",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}",
+        "shardId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.post.v3.access.snap",
+      "method": "POST",
+      "routeTemplate": "/v3/rockdev/access/snap",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v3.access.snap-radius",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/snap-radius",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v3.access.approaches",
+      "method": "POST",
+      "routeTemplate": "/v3/rockdev/access/approaches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v3.access.approaches.by-approachId",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v3.access.approaches.by-approachId.segments.by-segmentId",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/approaches/:approachId/segments/:segmentId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "segmentId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v3.access.approaches.by-approachId.paths.by-pathId",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/approaches/:approachId/paths/:pathId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "pathId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v3.access.approaches.by-approachId.owners",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/approaches/:approachId/owners",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v3.access.approaches.by-approachId",
+      "method": "DELETE",
+      "routeTemplate": "/v3/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v3.access.sectors.by-sectorId.preferences",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/sectors/:sectorId/preferences",
+      "parameterPatterns": {
+        "sectorId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v3.access.parkings",
+      "method": "POST",
+      "routeTemplate": "/v3/rockdev/access/parkings",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v3.access.parkings.by-parkingId",
+      "method": "PATCH",
+      "routeTemplate": "/v3/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v3.access.parkings.by-parkingId",
+      "method": "DELETE",
+      "routeTemplate": "/v3/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v3.access.parkings.by-parkingId.context",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/access/parkings/:parkingId/context",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v6.place-promotion-snapshots.by-snapshotId",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/place-promotion-snapshots/:snapshotId",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v6.places.by-placeId.catalog-history",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/places/:placeId/catalog-history",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v6.places.by-placeId.catalog-readiness",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/places/:placeId/catalog-readiness",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v6.place-promotion-snapshots",
+      "method": "POST",
+      "routeTemplate": "/v6/rockdev/place-promotion-snapshots",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v6.place-promotion-snapshots.by-snapshotId.catalog-submission",
+      "method": "POST",
+      "routeTemplate": "/v6/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v6.place-promotion-snapshots.by-snapshotId.catalog-bindings",
+      "method": "POST",
+      "routeTemplate": "/v6/rockdev/place-promotion-snapshots/:snapshotId/catalog-bindings",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.scanning.selection-cells",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/selection-cells",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.selections",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/selections",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.source-features",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/source-features",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.sources",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections.control",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections/control",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.selections.order",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/selections/order",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh.complete",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh/complete",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.sources.refresh.fail",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/sources/refresh/fail",
       "parameterPatterns": {}
     }
   ]

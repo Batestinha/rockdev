@@ -32,7 +32,12 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
     LEFT JOIN rockdev.dgt_acquisition_receipts r ON r.job_id=c.acquisition_job_id
     LEFT JOIN LATERAL (SELECT state,failure_code,retry_after,lease_until FROM rockdev.discovery_jobs
       WHERE kind='REGISTER_SOURCE' AND payload->>'cellId'=c.id::text AND state IN ('QUEUED','RUNNING')
-      ORDER BY queued_at DESC,id DESC LIMIT 1) registration ON true) a`;
+      ORDER BY queued_at DESC,id DESC LIMIT 1) registration ON true
+    WHERE NOT rockdev.scanning_manual_only() OR c.state='EMPTY'
+      OR EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions admitted WHERE admitted.cell_id=c.id)
+      OR rockdev.scanning_acquisition_allowed(c.cell_x,c.cell_y,c.plan_id)
+      OR greatest(cl.lease_expires_at,h.lease_expires_at)>clock_timestamp()
+      OR (registration.state='RUNNING' AND registration.lease_until>clock_timestamp())) a`;
 
 export async function discoveryDownloadProgress(c:PoolClient) {
   const summary=(await c.query(`WITH areas AS (${discoveryAcquisitionsSql}) SELECT
@@ -46,7 +51,8 @@ export async function discoveryDownloadProgress(c:PoolClient) {
     count(*) FILTER(WHERE download_phase='RETRYING')::int retrying,
     count(*) FILTER(WHERE download_phase='NEEDS_ATTENTION')::int "needsAttention",
     greatest(max(download_last_event),max(download_heartbeat_at),max(download_completed_at)) "lastActivityAt",
-    (SELECT count(*)::int FROM rockdev.discovery_jobs WHERE territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) "processingBacklog",
+    (SELECT count(*)::int FROM rockdev.discovery_jobs j WHERE territory='MAINLAND' AND state IN ('QUEUED','RUNNING')
+      AND (rockdev.scanning_job_selected(j) OR (j.state='RUNNING' AND j.lease_until>clock_timestamp()))) "processingBacklog",
     (SELECT min((configuration->>'maximumQueuedCells')::int) FROM rockdev.national_acquisition_plans) "backlogLimit",
     rockdev.discovery_automatic_scanning() automatic,
     EXISTS(SELECT 1 FROM areas WHERE state='QUEUED' AND rockdev.discovery_manual_acquisition(cell_x,cell_y)) manual

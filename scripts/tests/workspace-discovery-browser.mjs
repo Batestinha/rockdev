@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, stat, rm } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import {reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,bootstrap as baseBootstrap,catalog,places,coverage,coverageStatus} from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
@@ -30,7 +30,9 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role", "coverage", "layout", "phone"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage", "layout", "phone", "regressions", "navigation"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+const navigationFixtures=mode==='navigation'?await import('./workspace-map-navigation-fixtures.mjs'):undefined;
+const regressionFixtures=mode==='regressions'?await import('./workspace-ui-regression-fixtures.mjs'):undefined;
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -53,7 +55,10 @@ if (mode === "build") {
   for(const path of ['scripts/tests/workspace-phone-checks.mjs','scripts/tests/workspace-phone-fixtures.mjs',
     'apps/rockdev-web/src/MobilePanelResizeHandle.tsx','apps/rockdev-web/src/CharacteristicFilterControl.tsx',
     'apps/rockdev-web/src/SharedApproachPanel.tsx','apps/rockdev-web/src/ApproachMap.tsx','apps/rockdev-web/src/ApproachDrawingEditor.tsx',
-    'apps/rockdev-web/src/RockdevOfflinePanel.tsx','apps/rockdev-web/src/NationalMapPackPanel.tsx','apps/rockdev-web/src/language.tsx'])
+    'apps/rockdev-web/src/RockdevOfflinePanel.tsx','apps/rockdev-web/src/NationalMapPackPanel.tsx','apps/rockdev-web/src/language.tsx',
+    'scripts/tests/workspace-ui-regression-fixtures.mjs','scripts/tests/workspace-ui-regression-checks.mjs',
+    'scripts/tests/workspace-map-navigation-fixtures.mjs','scripts/tests/workspace-map-navigation-checks.mjs',
+    'apps/rockdev-web/src/map-selection-history.ts','apps/rockdev-web/src/map-place-priority.ts','apps/rockdev-web/src/WorkspacePanel.tsx'])
     sources.push({path,sha256:hash(await readFile(join(repository,path)))});
   // Use the application bundler so inline workers have the real browser entry.
   await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[react()],
@@ -62,13 +67,14 @@ if (mode === "build") {
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "vite", entry, sources,
-    serviceWorker: false, inlineWorkersBundled: true }, null, 2) + "\n");
+    serviceWorker: false, inlineWorkersBundled: true,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true' }, null, 2) + "\n");
   process.exit(0);
 }
 
 const build = JSON.parse(await readFile(join(output, "build.json"), "utf8"));
 const runtime = await mkdtemp(join(output, "browser-"));
 const profile = join(runtime, "profile");
+await writeFile(join(runtime,"resources.json"),JSON.stringify({owner:"workspace-discovery-browser",transient:[profile]},null,2)+"\n");
 await mkdir(profile, { mode: 0o700 });
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
   ".png": "image/png", ".pbf": "application/octet-stream", ".woff2": "font/woff2" };
@@ -172,6 +178,7 @@ const photoFixture = photoTopoFixture(fulfill,base,raster);
 async function intercept({ requestId, request }) {
   try {
     const url = new URL(request.url), path = url.pathname;
+    if(navigationFixtures&&await navigationFixtures.navigationRequestFixture(requestId,request,fulfill))return;
     if(mode==='phone'&&await phoneRequestFixture(requestId,request,fulfill))return;
     if (url.origin === "https://browser-fixture.invalid" && /^\/tiles\/\d+\/\d+\/\d+\.png$/u.test(path)) {
       return await fulfill(requestId, raster, 200, "image/png");
@@ -186,6 +193,9 @@ async function intercept({ requestId, request }) {
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
+      if(regressionFixtures&&path==='/api/v1/rockdev/scanning-plan/manual'){
+        requests.push({path,body});const result=regressionFixtures.regressionManualRequest(body);return await fulfill(requestId,result,result.error?409:200);
+      }
       if(path==='/api/v4/rockdev/actors/labels')return await fulfill(requestId,{labels:body.ids.map(id=>({id,displayName:'Fixture editor'}))});
       if(path==='/api/v5/rockdev/geology/context')return await fulfill(requestId,{schemaVersion:5,
         contract:'topomare.rockdev.geology-context.v5',observedAt:new Date().toISOString(),source:'LNEG OGC API',
@@ -200,9 +210,16 @@ async function intercept({ requestId, request }) {
         manualPlace={...reviewedPlace({...body,lifecycle:'POTENTIAL_UNVISITED'}),placeId:'30000000-0000-4000-8000-000000000002',location:body.location};
         requests.push({path,body});photoFixture.places.set(manualPlace.placeId,manualPlace);return await fulfill(requestId,{place:manualPlace,replayed:false});
       }
-      if(path==='/api/v5/rockdev/detector/scanning/selection')return await fulfill(requestId,selectionFixture(body));
-      if(path==='/api/v5/rockdev/detector/scanning/preview')return await fulfill(requestId,{pending:0,additional:body.length,limit:100,canSubmit:body.length<=100,
-        cells:body.map(c=>({...c,status:{state:'QUEUED',reason:null,retryAt:null,published:0,publicationTotal:0},needs:'SCAN'}))});
+      if(path==='/api/v5/rockdev/detector/scanning/selection'){
+        if(regressionFixtures&&body.manualRequestId){const cells=regressionFixtures.regressionBatchCells(body.manualRequestId).map(({x,y})=>({x,y,id:`512:${x}:${y}`,geometry:nativeCells.find(c=>c.i===x&&c.j===y).geometry}));
+          return await fulfill(requestId,{count:cells.length,limit:100,oversized:false,cells});}
+        return await fulfill(requestId,selectionFixture(body));
+      }
+      if(path==='/api/v5/rockdev/detector/scanning/preview'){
+        const cells=Array.isArray(body)?body:body.cells;
+        return await fulfill(requestId,{pending:0,additional:cells.length,limit:100,canSubmit:cells.length<=100,
+          cells:cells.map(c=>({...c,status:{state:'QUEUED',reason:null,retryAt:null,published:0,publicationTotal:0},needs:'SCAN'}))});
+      }
       if(path==='/api/v5/rockdev/detector/priorities/preview'){previewRules=body.rules;requests.push({path,body});return await fulfill(requestId,{revision:1});}
       if(path==='/api/v5/rockdev/detector/priorities/apply'){rulesRevision=body.revision;requests.push({path,body});return await fulfill(requestId,{recorded:true,revision:rulesRevision});}
       if(path==='/api/v4/rockdev/map-layers/lneg-geological-sheets/7/inspect')return await fulfill(requestId,{layerId:'lneg-geological-sheets',revision:'7',samples:[{
@@ -226,10 +243,11 @@ async function intercept({ requestId, request }) {
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if(path==='/api/health/live')return await fulfill(requestId,{ok:true});
+    if(path==='/api/v1/rockdev/maps/google-3d/configuration')return await fulfill(requestId,{selectionRevision:1,available:false,allowance:{allowed:true}});
     if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:1,
       distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
-    if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,scanningStatus());
+    if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,regressionFixtures?regressionFixtures.regressionScanningStatus():scanningStatus());
     if(path==='/api/v1/rockdev/scanning-plan/seed')return await fulfill(requestId,scanningSeed);
     if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/collaboration$/u.test(path))
       return await fulfill(requestId,{sequence:0,leases:[],presence:[],activity:[]});
@@ -239,13 +257,15 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v5/rockdev/geology/legends')return await fulfill(requestId,{schemaVersion:5,
       contract:'topomare.rockdev.geology-legends.v5',observedAt:new Date().toISOString(),page:Number(url.searchParams.get('page')??1),
       pageSize:20,total:0,maps:[]});
-    if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,rasterMapLayers);
+    if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,regressionFixtures?{...rasterMapLayers,layers:[...rasterMapLayers.layers,regressionFixtures.rockTypeLayer]}:rasterMapLayers);
+    if(regressionFixtures&&path.startsWith('/api/v1/rockdev/geology/rock-types/tiles/'))return await fulfill(requestId,
+      regressionFixtures.rockTypePacket(...path.split('/').slice(-3).map(Number)));
     if(path==='/api/v4/rockdev/map-layers/lneg/legend')return await fulfill(requestId,{source:'LNEG CGP50k sheet mosaic',scale:50000,items:[],
       note:'Inspect a point for its published geological sheet.'});
     if(path==='/api/v4/rockdev/geology/sheets/38-B/legend')return await fulfill(requestId,{code:'38-B',title:'Folha 38-B - Setúbal',year:1994,
       sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B',
       sourcePdf:'https://geoportal.lneg.pt/download/maps/50k/sheets/38-B.pdf',status:'PENDING_REVIEW',legend:null});
-    if(path==='/api/v7/rockdev/browse'){
+    if(path==='/api/v7/rockdev/browse'||path==='/api/v7/rockdev/search'){
       const editedAt='2026-09-18T12:00:00.000Z';
       const placeNode=place=>({nodeId:`place:${place.placeId}`,parentNodeId:'branch:ungrouped',kind:place.kind,name:place.name,
         path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},
@@ -286,6 +306,7 @@ async function intercept({ requestId, request }) {
         rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},
       feedback:{APPLIED:2,WAITING_SOURCE:1,NEAR_CANDIDATE:0,HELD_OUT:2,UNUSABLE:1}});
     if(path==='/api/v7/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
+    if(path==='/api/v5/rockdev/detector/status'&&url.searchParams.get('detail')==='learning-evidence')return await fulfill(requestId,learningEvidence);
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if(path==="/api/v1/rockdev/detector/learning-evidence")return await fulfill(requestId,learningEvidence);
@@ -385,9 +406,17 @@ try {
   if(mode!=="phone")await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
-  if(mode==='phone'){
+  if(mode==='navigation'){
+    const {runMapNavigationChecks}=await import('./workspace-map-navigation-checks.mjs');
+    await runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay});
+    assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
+  }else if(mode==='regressions'){
+    const {runWorkspaceUiRegressionChecks}=await import('./workspace-ui-regression-checks.mjs');
+    await runWorkspaceUiRegressionChecks({cdp,evaluate,click,record,eventually,delay,requests,offlineFieldEnabled:build.offlineFieldEnabled,runtime});
+    assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
+  }else if(mode==='phone'){
     const {runPhoneWorkspaceChecks}=await import('./workspace-phone-checks.mjs');
     await runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,
       tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
@@ -934,6 +963,9 @@ try {
   await phoneAutomation?.close();
   browser.kill("SIGTERM"); await Promise.race([once(browser, "exit"), delay(3000)]);
   if (browser.exitCode === null && browser.signalCode === null) { browser.kill("SIGKILL"); await once(browser, "exit"); }
+  // Chromium subprocesses can finish writing their final preferences just after
+  // the browser process exits. Retry only this runner's recorded profile.
+  await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   await new Promise(done => server.close(done));
   await writeFile(join(runtime, "chromium.log"), browserLog);
   const report = { passed: succeeded, terminalError, checks, requests, errors, build, runtime,

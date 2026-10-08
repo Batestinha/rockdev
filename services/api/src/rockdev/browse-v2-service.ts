@@ -330,7 +330,9 @@ export class RockdevBrowseV2Service{
           ($1::text='' OR strpos(rockdev.normalize_search_text(CASE WHEN n.kind='PROBLEM' THEN
             concat_ws(' ',n.name,n.stable_code,n.grade,n.description,replace(n.characteristics::text,'_',' '))
             WHEN n.kind='PHOTO' THEN '' ELSE concat_ws(' ',n.name,replace(n.characteristics::text,'_',' ')) END),
-            rockdev.normalize_search_text($1))>0)
+            rockdev.normalize_search_text($1))>0 OR EXISTS(SELECT 1 FROM rockdev.development_place_containers named
+              CROSS JOIN LATERAL unnest(named.name_components) part WHERE named.id=n.place_id
+                AND strpos(rockdev.normalize_search_text(part),rockdev.normalize_search_text($1))>0))
           AND ($2::text IS NULL OR n.kind=$2 OR n.feature_kind=$2)
           AND ($3::text IS NULL OR n.stage=$3 OR ($3='ARCHIVED' AND n.archive_state='ARCHIVED'))
           AND ($10::boolean OR n.stage<>'BUSTED')

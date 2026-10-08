@@ -1,9 +1,11 @@
 import {approachNetworkShardsForAnchors,type NationalMapPackManifest} from '@topomare/rockdev-contracts';
 import type {RockdevOfflineWorkspace} from './offline-storage.js';
 export function verifySavedApproachContext(manifest:NationalMapPackManifest,actorId:string,workspace?:RockdevOfflineWorkspace){
-  if(manifest.schemaVersion!==9)return;
+  if(manifest.schemaVersion!==9&&manifest.schemaVersion!==10)return;
   const sectors=manifest.plan.savedSectorContext!.sectorIds;if(!sectors.length)return;
-  if(workspace?.schemaVersion!==13||workspace.snapshot.accountId!==actorId)
+  if((manifest.schemaVersion===9&&workspace?.schemaVersion!==13)||
+    (manifest.schemaVersion===10&&workspace?.schemaVersion!==14)||
+    (workspace?.schemaVersion!==13&&workspace?.schemaVersion!==14)||workspace.snapshot.accountId!==actorId)
     throw new Error('Refresh and unlock this account’s saved workspace before installing its Sector approaches.');
   const hierarchy=new Set(workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>p.placeId));
   if(sectors.some(id=>!hierarchy.has(id)))throw new Error('Save all selected Sectors and their approach context first.');

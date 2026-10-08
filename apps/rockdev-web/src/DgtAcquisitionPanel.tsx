@@ -1,7 +1,6 @@
 import {useLanguage} from './language.js';
 import {
   RockdevDgtAcquisitionPolygonSchema,
-  RockdevDgtCredentialWriteRequestSchema,
   type RockdevDgtAcquisitionJob,
   type RockdevDgtCollectionKey,
   type RockdevDgtPreview,
@@ -10,14 +9,16 @@ import {
   Alert, Button, Card, Checkbox, Collapse, Descriptions, Form, Input, List,
   Modal, Space, Tag, Typography,
 } from "antd";
-import { Database, Download, KeyRound, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Database, Download, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
-  confirmDgtPreview, createDgtPreview, deleteDgtCredential, downloadDgtReceipt,
-  loadDgtConfiguration, loadDgtCredentialMetadata, loadDgtCredentialValidation,
+  confirmDgtPreview, createDgtPreview, downloadDgtReceipt,
+  loadDgtConfiguration,
   loadDgtHistory, loadDgtPreview,
-  mutateDgtJob, saveDgtCredential, validateDgtCredential,
+  mutateDgtJob,
 } from "./dgt-acquisition-api.js";
+
+import {providerAccounts,PROVIDER_ACCOUNTS_CHANGED} from './provider-accounts-api.js';
 
 const DEFAULT_POLYGON = JSON.stringify({
   type: "Polygon",
@@ -32,18 +33,13 @@ function bytes(value: number): string {
 export function DgtAcquisitionPanel() {
   const {t,dateLocale,tm}=useLanguage();
   const [configuration, setConfiguration] = useState<Awaited<ReturnType<typeof loadDgtConfiguration>>>();
-  const [credential, setCredential] = useState<Awaited<ReturnType<typeof loadDgtCredentialMetadata>>>();
-  const [credentialValidation, setCredentialValidation] = useState<
-    Awaited<ReturnType<typeof loadDgtCredentialValidation>>
-  >();
+  const [credential, setCredential] = useState<{configured:boolean}>();
   const [jobs, setJobs] = useState<RockdevDgtAcquisitionJob[]>([]);
   const [preview, setPreview] = useState<RockdevDgtPreview>();
-  const [credentialOpen, setCredentialOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [unavailable, setUnavailable] = useState(false);
-  const [credentialForm] = Form.useForm<{ login: string; password: string }>();
   const [previewForm] = Form.useForm<{ polygon: string; collections: RockdevDgtCollectionKey[] }>();
 
   const refresh = useCallback(async () => {
@@ -51,11 +47,11 @@ export function DgtAcquisitionPanel() {
     try {
       const [nextConfiguration, nextCredential, history] = await Promise.all([
         loadDgtConfiguration(controller.signal),
-        loadDgtCredentialMetadata(controller.signal),
+        providerAccounts('dgt-cdd'),
         loadDgtHistory(controller.signal),
       ]);
       setConfiguration(nextConfiguration);
-      setCredential(nextCredential);
+      setCredential({configured:nextCredential.accounts.some(a=>a.enabled)});
       setJobs(history.jobs);
       setUnavailable(false);
       setError(undefined);
@@ -67,7 +63,8 @@ export function DgtAcquisitionPanel() {
     return () => controller.abort();
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {const reload=()=>void refresh();reload();window.addEventListener(PROVIDER_ACCOUNTS_CHANGED,reload);
+    return()=>window.removeEventListener(PROVIDER_ACCOUNTS_CHANGED,reload);}, [refresh]);
   if (unavailable) return null;
 
   const policyKeyById = new Map(configuration?.policies.map((policy) =>
@@ -85,14 +82,6 @@ export function DgtAcquisitionPanel() {
     catch (caught) { setError(caught instanceof Error ? caught.message : "DGT request failed"); }
     finally { setBusy(false); }
   };
-
-  const submitCredential = () => perform(async () => {
-    const values = RockdevDgtCredentialWriteRequestSchema.parse(await credentialForm.validateFields());
-    setCredential(await saveDgtCredential(values));
-    setCredentialValidation(undefined);
-    credentialForm.resetFields();
-    setCredentialOpen(false);
-  });
 
   const submitPreview = () => perform(async () => {
     const values = await previewForm.validateFields();
@@ -131,30 +120,7 @@ export function DgtAcquisitionPanel() {
               </Space>
             </List.Item>} />
           </Card> : null}
-          <Card size="small" title={t("Platform-held credential")} extra={
-            <Space>
-              <Button size="small" icon={<KeyRound size={14} />} onClick={() => setCredentialOpen(true)}>{t("Set / rotate")}</Button>
-              <Button size="small" icon={<ShieldCheck size={14} />} disabled={!credential?.configured || !configuration?.enabled}
-                loading={busy} onClick={() => void perform(async () => {
-                  const accepted = await validateDgtCredential();
-                  let status = await loadDgtCredentialValidation(accepted.validationId);
-                  for (let attempt = 0; status.state === "QUEUED" && attempt < 10; attempt += 1) {
-                    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
-                    status = await loadDgtCredentialValidation(accepted.validationId);
-                  }
-                  setCredentialValidation(status);
-                })}>{t("Validate")}</Button>
-              <Button size="small" danger icon={<Trash2 size={14} />} disabled={!credential?.configured}
-                onClick={() => Modal.confirm({ title: t("Delete the DGT credential from Platform?"), okText:t("Delete"),cancelText:t("Cancel"), okType: "danger",
-                  onOk: () => perform(async () => { await deleteDgtCredential(); setCredential({ configured: false });
-                    setCredentialValidation(undefined); }) })}>{t("Delete")}</Button>
-            </Space>
-          }>
-            <Typography.Text>{credential?.configured ? t("{value1} · credential version {value2}", {value1: credential.maskedLogin??t("Unknown"), value2: credential.credentialVersion??t("Unknown")}) : t("No credential is configured in Platform.")}</Typography.Text>
-            {credentialValidation ? <Alert showIcon type={credentialValidation.state === "QUEUED"
-              ? "info" : credentialValidation.result === "VALID" ? "success" : "warning"}
-              message={credentialValidation.state === "QUEUED" ? t("Credential validation queued") : t("Credential validation: {value1}", {value1: credentialValidation.result})} /> : null}
-          </Card>
+          <Alert type="info" message={t("Manage DGT credentials in Administration → Provider accounts.")}/>
           <Space wrap>
             <Button type="primary" disabled={!configuration?.enabled || !credential?.configured || !previewConfigured}
               onClick={() => { previewForm.setFieldsValue({ polygon: DEFAULT_POLYGON,
@@ -198,15 +164,6 @@ export function DgtAcquisitionPanel() {
         </Space>
       ),
     }]} />
-    <Modal title={t("Platform DGT credential")} open={credentialOpen} destroyOnClose confirmLoading={busy}
-      onCancel={() => { credentialForm.resetFields(); setCredentialOpen(false); }} onOk={() => void submitCredential()}>
-      <Alert type="info" showIcon message={t("Sent directly to Platform")}
-        description={t("Rockdev never receives or stores this login or password.")} />
-      <Form form={credentialForm} layout="vertical" requiredMark={false} autoComplete="off">
-        <Form.Item name="login" label={t("DGT login")} rules={[{ required: true }]}><Input maxLength={255} /></Form.Item>
-        <Form.Item name="password" label={t("DGT password")} rules={[{ required: true }]}><Input.Password maxLength={4096} /></Form.Item>
-      </Form>
-    </Modal>
     <Modal title={t("Create bounded DGT preview")} open={previewOpen} width={720} confirmLoading={busy}
       onCancel={() => setPreviewOpen(false)} onOk={() => void submitPreview()}>
       <Form form={previewForm} layout="vertical" requiredMark={false}>

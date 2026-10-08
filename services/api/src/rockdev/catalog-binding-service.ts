@@ -45,7 +45,7 @@ export class RockdevCatalogBindingService {
       if(row.snapshot_sha256!==request.expectedSnapshotSha256)
         throw new RockdevPromotionError('snapshot_review_mismatch','Refresh must identify the original sealed snapshot');
       const snapshot=RockdevRetainedPlacePromotionSnapshotSchema.parse({...row.canonical_payload,snapshotSha256:row.snapshot_sha256});
-      if(snapshot.schemaVersion!==4&&snapshot.schemaVersion!==5)
+      if(snapshot.schemaVersion!==4&&snapshot.schemaVersion!==5&&snapshot.schemaVersion!==6)
         throw new RockdevPromotionError('snapshot_not_ready','This historical snapshot remains retained; use a current RockDB publication');
       const requestSha256=digest({snapshotId,request});
       const existing=(await client.query(`SELECT snapshot_id,mutation_id,request_sha256,response FROM rockdev.catalog_publication_imports
@@ -55,7 +55,7 @@ export class RockdevCatalogBindingService {
       const replay=existing.find(r=>r.snapshot_id===snapshotId);
       if(replay){await client.query('COMMIT');return RockdevCatalogBindingsResponseSchema.parse({...replay.response,replayed:true});}
       let receipt;
-      try {receipt=await this.boundary.loadPublicationReceipt(row.proposal_id,credential);}
+      try {receipt=await this.boundary.loadPublicationReceipt(row.proposal_id,credential,snapshot.schemaVersion===6?6:5);}
       catch(error){
         if(error instanceof RockdevCatalogProposalConflictError)throw new RockdevPromotionError('snapshot_not_ready',error.message);
         if(error instanceof RockdevCatalogProposalUnavailableError)throw new RockdevPromotionError('rockdb_unavailable',error.message);

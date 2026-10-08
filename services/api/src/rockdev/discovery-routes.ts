@@ -1,5 +1,5 @@
-import {scanningPlanStatus,scanningPreviewCells,seedScanningPlan,previewScanningPlan,applyScanningPlan} from './scanning-plan-service.js';
-import {resumeScanningPlan,skipScanningCells,requestScanningManualBatch,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
+import {scanningPlanStatus,scanningPreviewCells} from './scanning-plan-service.js';
+import {skipScanningCells,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
 import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -20,13 +20,16 @@ import { DiscoveryObservationService } from "./discovery-observation-service.js"
 import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./discovery-geology-import.js";
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import {discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
-import { discoveryTransaction } from "./discovery-support.js";
+import { discoveryFail,discoveryTransaction } from "./discovery-support.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
 import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
 import {budgetMapRead} from './map-read-budget.js';
 import {scratchRetentionWork,authorizeScratchRetention,recordScratchRemoval,temporaryArtifactWork,authorizeTemporaryArtifact,recordTemporaryArtifactRemoval} from './discovery-storage-service.js';
 import {discoveryFeedbackSettings,updateDiscoveryFeedbackSettings} from './discovery-use-feedback.js';
+import {commandScanningSelection,completeScanningSourceRefresh,configureScanningSource,controlScanningSelectionQueue,
+  failScanningSourceRefresh,listScanningSelections,listScanningSources,orderScanningSelections,pendingScanningSourceRefreshes,
+  requestScanningSourceRefresh,scanningSelectionCells,scanningSourceFeatures} from './scanning-selection-service.js';
 
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
   operation:(actor:RockdevActor,credential:PlatformCredential)=>Promise<T>)=>Promise<T|FastifyReply>;
@@ -37,6 +40,12 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
   serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService}) {
   const {server,pool,authorize,domainError,service}=input;
+  const selectionRead=async<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>{
+    const client=await pool.connect();
+    try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query('SET LOCAL statement_timeout=10000');const result=await read(client);await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  };
   const cameraRead=async(reply:FastifyReply,read:(signal:AbortSignal)=>Promise<unknown>)=>{
     const controller=new AbortController();
     const disconnected=()=>{if(!reply.raw.writableFinished)controller.abort();};
@@ -52,16 +61,41 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     }));
   };
   route('get','/v1/rockdev/scanning-plan','rockdev.view',async request=>{
-    const query=z.object({previewRevision:z.coerce.number().int().positive().optional()}).strict().parse(request.query);
-    return scanningPlanStatus(pool,query.previewRevision);
+    const query=z.object({previewRevision:z.coerce.number().int().positive().optional(),manualDetails:z.enum(['true','editable']).optional()}).strict().parse(request.query);
+    // Old deployed browsers validate this response strictly. Keep the v1 wire
+    // shape unless the caller explicitly requests manual queue details.
+    const full=await scanningPlanStatus(pool,query.previewRevision);if(query.manualDetails==='editable')return full;
+    const compatible={...full,manualBatches:full.manualBatches.map(({withdrawnAt:_withdrawn,replacementRequestId:_replacement,...batch})=>batch)};
+    if(query.manualDetails)return compatible;
+    const {manualOrderGeneration:_generation,...status}=compatible;
+    return {...status,manualBatches:status.manualBatches.map(({afterStageId:_stage,queuePosition:_position,cells:_cells,...batch})=>batch)};
   });
   route('get','/v1/rockdev/scanning-plan/cells','rockdev.view',async request=>scanningPreviewCells(pool,request.query));
-  route('get','/v1/rockdev/scanning-plan/seed','rockdev.admin',async()=>seedScanningPlan(pool));
-  route('post','/v1/rockdev/scanning-plan/preview','rockdev.admin',async(request,_reply,actor)=>previewScanningPlan(pool,actor.topomareUserId,request.body));
-  route('post','/v1/rockdev/scanning-plan/apply','rockdev.admin',async(request,_reply,actor)=>applyScanningPlan(pool,actor.topomareUserId,request.body));
-  route('post','/v1/rockdev/scanning-plan/resume','rockdev.admin',async(request,_reply,actor)=>resumeScanningPlan(pool,actor.topomareUserId,request.body));
+  const retiredScanningPlan=async()=>discoveryFail('scanning_plan_retired','Automatic scanning plans were retired; use persistent manual selections');
+  route('get','/v1/rockdev/scanning-plan/seed','rockdev.admin',retiredScanningPlan);
+  route('post','/v1/rockdev/scanning-plan/preview','rockdev.admin',retiredScanningPlan);
+  route('post','/v1/rockdev/scanning-plan/apply','rockdev.admin',retiredScanningPlan);
+  route('post','/v1/rockdev/scanning-plan/resume','rockdev.admin',retiredScanningPlan);
   route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
-  route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',async(request,_reply,actor)=>requestScanningManualBatch(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',retiredScanningPlan);
+  route('get','/v2/rockdev/scanning/sources','rockdev.admin',async()=>listScanningSources(pool));
+  route('post','/v2/rockdev/scanning/sources','rockdev.admin',async(request,_reply,actor)=>
+    configureScanningSource(pool,actor.topomareUserId,request.body));
+  route('post','/v2/rockdev/scanning/sources/refresh','rockdev.admin',async(request,_reply,actor)=>
+    requestScanningSourceRefresh(pool,actor.topomareUserId,request.body));
+  route('post','/v2/rockdev/scanning/sources/refresh/complete','rockdev.admin',async(request,_reply,actor)=>
+    completeScanningSourceRefresh(pool,actor.topomareUserId,request.body),64*1024**2);
+  route('post','/v2/rockdev/scanning/sources/refresh/fail','rockdev.admin',async(request,_reply,actor)=>
+    failScanningSourceRefresh(pool,actor.topomareUserId,request.body));
+  route('get','/v2/rockdev/scanning/source-features','rockdev.admin',async request=>selectionRead(c=>scanningSourceFeatures(c,request.query)));
+  route('get','/v2/rockdev/scanning/selections','rockdev.admin',async request=>selectionRead(c=>listScanningSelections(c,request.query)));
+  route('post','/v2/rockdev/scanning/selections','rockdev.admin',async(request,_reply,actor)=>
+    commandScanningSelection(pool,actor.topomareUserId,request.body),16*1024**2);
+  route('post','/v2/rockdev/scanning/selections/order','rockdev.admin',async(request,_reply,actor)=>
+    orderScanningSelections(pool,actor.topomareUserId,request.body));
+  route('post','/v2/rockdev/scanning/selections/control','rockdev.admin',async(request,_reply,actor)=>
+    controlScanningSelectionQueue(pool,actor.topomareUserId,request.body));
+  route('get','/v2/rockdev/scanning/selection-cells','rockdev.admin',async request=>selectionRead(c=>scanningSelectionCells(c,request.query)));
   route('get','/v1/rockdev/notifications','rockdev.view',async(request,reply,actor)=>{
     reply.header('cache-control','private, no-store');return scanningNotifications(pool,actor.topomareUserId,request.query);
   });
@@ -70,7 +104,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/search","rockdev.view",async(request,_reply,actor)=>search.searchV6(actor.topomareUserId,request.query));
   route("get","/v5/rockdev/search/offline","rockdev.view",async(request,_reply,actor)=>search.offlineRegion(actor.topomareUserId,request.query));
   route('post','/v5/rockdev/detector/scanning/control','rockdev.admin',async(request,_reply,actor)=>controlDiscoveryScans(pool,actor.topomareUserId,request.body));
-  route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));
+  route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',retiredScanningPlan);
   for(const [path,read] of [['selection',resolvePrioritySelection],['preview',previewPrioritySelection]] as const)
     route('post',`/v5/rockdev/detector/scanning/${path}`,'rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
       budgetMapRead(pool,()=>discoveryTransaction(pool,async c=>{await c.query('SET LOCAL statement_timeout=10000');return read(c,request.body);}),signal)));
@@ -81,7 +115,11 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v5/rockdev/detector/priorities/apply','rockdev.admin',async(request,_reply,actor)=>applyPriorityRules(pool,actor.topomareUserId,request.body));
   route('get','/v5/rockdev/detector/priorities/regions','rockdev.admin',async()=>priorityRegions(pool));
   route('post','/v5/rockdev/detector/priorities/regions','rockdev.admin',async(request,_reply,actor)=>importPriorityRegion(pool,actor.topomareUserId,request.body));
-  route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
+  route("get","/v5/rockdev/detector/status","rockdev.view",async(request,reply)=>{
+    const query=z.object({detail:z.literal('learning-evidence').optional()}).strict().parse(request.query);
+    reply.header('cache-control','private, no-store');
+    return query.detail?service.learning.evidence():service.status();
+  });
   route("get","/v1/rockdev/detector/learning-evidence","rockdev.view",async(_request,reply)=>
     reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
   route('get','/v5/rockdev/detector/feedback','rockdev.admin',async()=>discoveryFeedbackSettings(pool));
@@ -126,6 +164,22 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     await pool.query(`INSERT INTO rockdev.discovery_area_exclusions(id,geography,reason,actor_user_id,supersedes_id,active)
       VALUES($1,ST_GeomFromGeoJSON($2),$3,$4,$5,$6)`,[b.id,JSON.stringify(b.geography),b.reason,actor.topomareUserId,b.supersedesId??null,b.active]);
     return {recorded:true,id:b.id};
+  });
+  const scanningSourceWorkerActor='00000000-0000-5000-8000-000000000268';
+  server.get('/internal/v2/rockdev/scanning/source-refreshes',{bodyLimit:1024**2},async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(!input.serviceAuthorized(request))return reply.code(401).send({error:'invalid_service_credential'});
+    try{return await pendingScanningSourceRefreshes(pool,request.query);}catch(error){return domainError(error,reply);}
+  });
+  server.post('/internal/v2/rockdev/scanning/source-refreshes/complete',{bodyLimit:64*1024**2},async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(!input.serviceAuthorized(request))return reply.code(401).send({error:'invalid_service_credential'});
+    try{return await completeScanningSourceRefresh(pool,scanningSourceWorkerActor,request.body);}catch(error){return domainError(error,reply);}
+  });
+  server.post('/internal/v2/rockdev/scanning/source-refreshes/fail',{bodyLimit:1024**2},async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(!input.serviceAuthorized(request))return reply.code(401).send({error:'invalid_service_credential'});
+    try{return await failScanningSourceRefresh(pool,scanningSourceWorkerActor,request.body);}catch(error){return domainError(error,reply);}
   });
   for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing","priority-refresh","retention-work","retention-authorize","retention-removed","temporary-artifact-work","temporary-artifact-authorize","temporary-artifact-removed"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
     reply.header("cache-control","no-store");

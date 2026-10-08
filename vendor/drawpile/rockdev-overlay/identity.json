@@ -60,6 +60,14 @@
     {
       "path": "tiled-route-presentation.patch",
       "sha256": "8fc6563c4c5613d4e158ec44b3ea8dd548ca0e9a5c6810458e8439c5e70321f1"
+    },
+    {
+      "path": "native-startup-readiness.patch",
+      "sha256": "8eb7065fef53a234cf411eb99b2b6348cd9f74458c177ce1b1abf79aff32aa59"
+    },
+    {
+      "path": "native-scoped-layout.patch",
+      "sha256": "368f7b0c593f06a96abec4c0c060db99c51ae0b1590d2106c4fa622321e6acc2"
     }
   ],
   "ownership": "ROCKDEV",
@@ -80,6 +88,8 @@
     "cached-photo-presentation",
     "retained-scoped-modal-workflow",
     "rockdev-language-bound-workflow",
-    "tiled-route-presentation"
+    "tiled-route-presentation",
+    "native-startup-readiness-and-owned-argv",
+    "retained-native-scoped-layout"
   ]
 }

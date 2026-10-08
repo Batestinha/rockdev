@@ -8,10 +8,9 @@ import type {
 import {
   Alert, Avatar, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
 } from "antd";
-import { Archive, ExternalLink, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {TopoPreview} from "./TopoPreview.js";
-import {drawpileModalEnabled} from './combined-features.js';
 import {useDrawpileWorkflow} from './DrawpileWorkflowContext.js';
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
@@ -22,9 +21,9 @@ import {OfflinePhotoMarkup} from "./OfflinePhotoMarkup.js";
 import {IncrementalSha256} from "./sha256-incremental.js";
 import {useLanguage} from "./language.js";
 import {
-  RockdevMediaRequestError, archiveProblem, beginPhotoReplacement,
+  archiveProblem, beginPhotoReplacement,
   cancelPhotoReplacement, completePhotoUpload, confirmPhotoReplacement, createProblem,
-  createProblemOnPhoto, createReplacementPhotoUpload, deletePhoto, launchProblemEditor,
+  createProblemOnPhoto, createReplacementPhotoUpload, deletePhoto,
   loadPlaceMediaV5, createProblemDraft, photoDeclaration, preparePhotoReplacement, putPhotoUpload,
   readPhotoReplacement, restoreProblem, updateProblem,
 } from "./media-api.js";
@@ -38,18 +37,6 @@ import {
 interface DeleteFields { reason: string }
 interface ArchiveFields { reason: string }
 type Drawing = NonNullable<RockdevPlaceMediaResponseV5["boulders"][number]["photos"][number]["drawing"]>;
-
-function reserveEditorTab(): Window | null {
-  if(drawpileModalEnabled)return null;
-  const tab = window.open("about:blank", "_blank");
-  if (!tab) return null;
-  tab.opener = null;
-  tab.document.title = "Opening problem…";
-  tab.document.body.textContent = "Opening problem…";
-  tab.document.body.style.cssText = "font:18px system-ui;padding:40px;line-height:1.6";
-  return tab;
-}
-
 
 function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boulderName:string;boulderId:string}){
   const {t,dateLocale,tm}=useLanguage();
@@ -114,7 +101,7 @@ function ProblemCard({ problem, number, busy, onEdit, onResume, onArchive, onRes
 }
 
 export function RockdevMediaPanel({
-  placeId, refreshVersion = 0, drawpileConfigurationError, compact = false, includeArchived = false,active=true,
+  placeId, refreshVersion = 0, compact = false, includeArchived = false,active=true,
 }: {
   placeId: string; compact?: boolean; refreshVersion?: number; drawpileClientOrigin?: string;active?:boolean;
   drawpileConfigurationError?: string; includeArchived?: boolean;
@@ -138,7 +125,6 @@ export function RockdevMediaPanel({
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const [archiveForm] = Form.useForm<ArchiveFields>();
-  const editorTab = useRef<Window | null>(null);
   const pendingProblemSave = useRef<{ key: string; mutationId: string; observedAt: string } | undefined>(undefined);
   const mediaScope = useRef({ placeId, includeArchived });
   const offline = useRockdevOffline();
@@ -208,27 +194,13 @@ export function RockdevMediaPanel({
       tideMaximumHeightMetres: undefined, tideReferenceStation: undefined });
   };
 
-  const launchEditor = async (problemId: string, tab: Window | null,photoId?:string) => {
+  const launchEditor = async (problemId: string,photoId?:string) => {
     setEditorError(undefined);
     try {
-      if(drawpileModalEnabled){
-        const sourcePhoto=photoId??media?.boulders.flatMap(b=>b.photos).find(p=>p.drawing?.problems.some(problem=>problem.id===problemId))?.id;
-        if(!sourcePhoto)throw Error('Refresh this photo before opening its problem draft.');
-        await workflowEditor.open(problemId,sourcePhoto);return;
-      }
-      for (let attempt = 0; attempt < 60; attempt += 1) {
-        try {
-        const launch = await launchProblemEditor(problemId);
-        if (!tab || tab.closed) throw new Error("The editor tab was blocked. Allow pop-ups and choose Save and open topo editor again.");
-        tab.location.replace(launch.editorUrl); editorTab.current = null; return;
-        } catch (caught) {
-          if (!(caught instanceof RockdevMediaRequestError) || caught.code !== "drawing_unavailable" || attempt === 59) throw caught;
-          await new Promise((resolve) => window.setTimeout(resolve, 2_000));
-        }
-      }
+      const sourcePhoto=photoId??media?.boulders.flatMap(b=>b.photos).find(p=>p.drawing?.problems.some(problem=>problem.id===problemId))?.id;
+      if(!sourcePhoto)throw Error('Refresh this photo before opening its problem draft.');
+      await workflowEditor.open(problemId,sourcePhoto);
     } catch (caught) {
-      if (tab && !tab.closed) tab.close();
-      editorTab.current = null;
       setEditorError(caught instanceof Error ? caught.message : "Could not open topo editor");
     }
   };
@@ -262,8 +234,6 @@ export function RockdevMediaPanel({
     if (!problemTarget || busy) return;
     let values: LineFields;
     try { values = await lineForm.validateFields(); } catch { return; }
-    const tab = editLine ? reserveEditorTab() : null;
-    if (editLine) editorTab.current = tab;
     setBusy(true); setError(undefined);
     try {
       const problemName = values.problemName?.trim() || null;
@@ -281,9 +251,8 @@ export function RockdevMediaPanel({
       });
       pendingProblemSave.current = undefined;
       setProblemTarget(undefined); lineForm.resetFields(); reload();
-      if (editLine) await launchEditor(result.problemId, tab,problemTarget.photoId);
+      if (editLine) await launchEditor(result.problemId,problemTarget.photoId);
     } catch (caught) {
-      if (tab && !tab.closed) tab.close(); editorTab.current = null;
       setError(caught instanceof Error ? caught.message : "Could not save the problem");
     } finally { setBusy(false); }
   };
@@ -391,7 +360,6 @@ export function RockdevMediaPanel({
       action={<Button onClick={reload} disabled={!offline.online} loading={loading}>{t("Retry")}</Button>} /> : null}
     {editorError ? <Alert type="error" showIcon message={t("Problem editor could not open")} description={editorError}
       closable onClose={() => setEditorError(undefined)} /> : null}
-    {!offline.online ? null : drawpileConfigurationError ? <Alert type="warning" showIcon message={t("Problem editor unavailable")} description={drawpileConfigurationError} /> : null}
     {archivedCount > 0 && !includeArchived ? <Button icon={<Archive size={16} />} onClick={() => {
       const url = new URL(window.location.href); url.searchParams.set("view", "browse");
       url.searchParams.set("archive", "ARCHIVED"); url.searchParams.set("boulder", media!.boulders.find((boulder) => boulder.archivedTopoCount > 0)!.id);
@@ -420,12 +388,10 @@ export function RockdevMediaPanel({
                     <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => openProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
                   {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
-                    <Button icon={<ExternalLink size={16} />} disabled={busy} onClick={() => {
+                    <Button icon={<PenLine size={16} />} disabled={busy} onClick={() => {
                       const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE");
                       if (active.length === 1) {
-                        const tab = reserveEditorTab();
-                        void launchEditor(active[0]!.id, tab).catch((caught) => {
-                          if (tab && !tab.closed) tab.close();
+                        void launchEditor(active[0]!.id,photo.id).catch((caught) => {
                           setError(caught instanceof Error ? caught.message : "Could not open topo editor");
                         });
                       } else setEditorChoices(active);
@@ -446,7 +412,7 @@ export function RockdevMediaPanel({
                       {...(problem.archiveState==='ACTIVE'?{number:photo.drawing!.problems.filter(candidate=>candidate.archiveState==='ACTIVE'&&
                         candidate.stableCode.localeCompare(problem.stableCode,undefined,{numeric:true})<=0).length}:{})} busy={busy}
                       onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
-                      onResume={()=>void launchEditor(problem.id,reserveEditorTab())}
+                      onResume={()=>void launchEditor(problem.id,photo.id)}
                       onArchive={() => setArchiveTarget({ id: problem.id, restore: false })}
                       onRestore={() => setArchiveTarget({ id: problem.id, restore: true })} />)}
                     {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">{t("No active problems yet.")}</Typography.Text> : null}
@@ -466,11 +432,11 @@ export function RockdevMediaPanel({
       {recentActivity.join(" · ")}</Typography.Text>:null}
     <Modal title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
       footer={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
-        <Button icon={<ExternalLink size={15}/>} onClick={()=>{
-          const tab=reserveEditorTab();void launchEditor(problemTarget.problem!.id,tab,problemTarget.photoId);setProblemTarget(undefined);
+        <Button icon={<PenLine size={15}/>} onClick={()=>{
+          void launchEditor(problemTarget.problem!.id,problemTarget.photoId);setProblemTarget(undefined);
         }}>{t("Open topo editor")}</Button></Space>:<Space wrap><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>{t("Cancel")}</Button>
         <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
-        <Button type="primary" icon={<ExternalLink size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
+        <Button type="primary" icon={<PenLine size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
       {problemTarget?.problem?<CollaborativeProblemEditor problem={problemTarget.problem} onActivity={reload}/>:
         <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft /></Form>}
@@ -490,12 +456,12 @@ export function RockdevMediaPanel({
     <Modal title={t("Choose a problem to edit")} open={editorChoices !== undefined} footer={null}
       onCancel={() => setEditorChoices(undefined)} destroyOnHidden>
       <Space direction="vertical" className="site-detail-stack">
-        {editorChoices?.map((problem) => <Button key={problem.id} icon={<ExternalLink size={15} />}
+        {editorChoices?.map((problem) => <Button key={problem.id} icon={<PenLine size={15} />}
           onClick={() => {
-            const tab = reserveEditorTab();
             setEditorChoices(undefined);
-            void launchEditor(problem.id, tab).catch((caught) => {
-              if (tab && !tab.closed) tab.close();
+            const photoId=media?.boulders.flatMap(boulder=>boulder.photos)
+              .find(photo=>photo.drawing?.problems.some(candidate=>candidate.id===problem.id))?.id;
+            void launchEditor(problem.id,photoId).catch((caught) => {
               setError(caught instanceof Error ? caught.message : "Could not open topo editor");
             });
           }}>{problem.presentationName}</Button>)}
@@ -533,11 +499,9 @@ export function RockdevMediaPanel({
               <Button loading={busy} onClick={() => void changeReplacement("prepare")}>{t("Prepare blank topo")}</Button> : <>
                 <Typography.Text>{t("Draw each route on the new photo, then close every editor.")}</Typography.Text>
                 {replacementTarget.draft.problems.map((problem) =>
-                  <Button key={problem.sourceProblemId} icon={<ExternalLink size={15} />}
+                  <Button key={problem.sourceProblemId} icon={<PenLine size={15} />}
                     disabled={!problem.candidateProblemId || busy} onClick={() => {
-                      const tab = reserveEditorTab();
-                      void launchEditor(problem.candidateProblemId!, tab,replacementTarget.draft?.candidatePhotoId??undefined).catch((caught) => {
-                        if (tab && !tab.closed) tab.close();
+                      void launchEditor(problem.candidateProblemId!,replacementTarget.draft?.candidatePhotoId??undefined).catch((caught) => {
                         setError(caught instanceof Error ? caught.message : "Could not open topo editor");
                       });
                     }}>{problem.problemName}</Button>)}

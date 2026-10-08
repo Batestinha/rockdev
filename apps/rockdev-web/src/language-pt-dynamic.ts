@@ -168,4 +168,10 @@ export const portugueseDynamicMessages: Record<string,string> = {
   "Layer inspection unavailable": "Inspeção da camada indisponível",
   "This offline workspace belongs to another Topomare account": "Este espaço de trabalho offline pertence a outra conta Topomare",
   "This snapshot belongs to another Topomare account": "Esta captura pertence a outra conta Topomare",
+  "Provider accounts are unavailable.": "As contas de fornecedores estão indisponíveis.",
+  "Provider account request failed.": "O pedido da conta de fornecedor falhou.",
+  "Validation is queued. Refresh shortly.": "A validação está em fila. Atualize dentro de momentos.",
+  "DGT validation: {value1}": "Validação DGT: {value1}",
+  "Google browser test: {value1}": "Teste Google no navegador: {value1}",
+  "Google 3D configuration is unavailable. Continue in 2D.": "A configuração Google 3D está indisponível. Continue em 2D.",
 };

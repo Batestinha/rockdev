@@ -55,7 +55,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
   const open=()=>{onSelect(undefined);onDetailsOpen(true);};
   return <section className="discovery-progress-card" aria-label={t("Discovery progress")}>
     <Typography.Text strong>{t("Discovery processing")}</Typography.Text>
-    <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused?'Ⅱ':'○'}</span> {title}</div>
+    <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused||progress?.automaticProgressionPaused?'Ⅱ':'○'}</span> {title}</div>
     <LiveDetectionActivity progress={progress} online={online} stale={stale} onLocate={onLocate}/>
     <DownloadLifecycle downloads={progress?.downloads} online={online} stale={stale} onLocate={onLocate}/>
     {progress?<><Typography.Text strong>{t("Mainland · scan jobs")}</Typography.Text><ScanOverview value={progress.scans}/>

@@ -136,4 +136,24 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const outside=await discoveryScanCoverage(pool,{west:-30,south:37,east:-29,north:38,zoom:9});expect(outside.features).toEqual([]);
     });
   },60000);
+  it('shows a live scan when a newer refresh of the same cell is queued',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,512,512,3763),4326))::jsonb g')).rows[0].g;
+      await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
+        analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:discoveryDigest('live-refresh'),byteSize:100,metricBounds:[0,0,512,512]}]},
+        geography:geometry,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
+      const active=(await c.query("SELECT * FROM rockdev.discovery_jobs WHERE kind='SCAN' LIMIT 1")).rows[0];
+      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[active.id,randomUUID()]);
+      const replacementId=randomUUID(),replacementSha=discoveryDigest(replacementId);
+      await c.query("INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,queued_at) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND',clock_timestamp()+interval '1 minute')",
+        [replacementId,replacementSha,JSON.stringify({...active.payload,configuration:{replacement:true}})]);
+      const q={west:-8.14,south:39.66,east:-8.12,north:39.68,zoom:15};
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const coverage=await discoveryScanCoverage(pool,q);
+      expect(coverage.summary?.stage).toBe('SCANNING');expect(coverage.summary?.scans.running).toBe(1);
+      expect(coverage.features.some(feature=>feature.properties.stage==='SCANNING')).toBe(true);
+      await c.query('RESET ROLE');
+    });
+  },60000);
 });

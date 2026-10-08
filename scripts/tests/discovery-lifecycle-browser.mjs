@@ -45,7 +45,8 @@ async function intercept({requestId,request}) {
       if(request.method==='POST'){const body=JSON.parse(request.postData);assert.equal(body.expectedRevision,feedback.revision);writes.push({path,body});feedback.policy=body.policy;feedback.revision++;}
       return await fulfill(requestId,feedback);
     }
-    if(path==='/api/v1/rockdev/detector/learning-evidence')return await fulfill(requestId,learningEvidence);
+    if(path==='/api/v1/rockdev/detector/learning-evidence'||
+      path==='/api/v5/rockdev/detector/status'&&url.searchParams.get('detail')==='learning-evidence')return await fulfill(requestId,learningEvidence);
     if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`&&request.method==='POST') {
       const body=JSON.parse(request.postData),place=reviewedPlace(body);writes.push({path,body});
       return await fulfill(requestId,{place,replayed:false});

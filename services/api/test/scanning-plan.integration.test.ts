@@ -5,10 +5,11 @@ import {ScanningPlanSchema} from '@topomare/rockdev-contracts';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {previewScanningPlan,advanceScanningPreview,applyScanningPlan,scanningPlanStatus,captureScanningInputs,policyMaskForCell} from '../src/rockdev/scanning-plan-service.js';
-import {reconcileScanningProgress,resumeScanningPlan,skipScanningCells,requestScanningManualBatch,scanningNotifications,readScanningNotifications} from '../src/rockdev/scanning-progress-service.js';
+import {reconcileScanningProgress,resumeScanningPlan,skipScanningCells,requestScanningManualBatch,orderScanningManualBatches,scanningNotifications,readScanningNotifications} from '../src/rockdev/scanning-progress-service.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
-import {previewPrioritySelection} from '../src/rockdev/discovery-selection-service.js';
+import {previewPrioritySelection,resolvePrioritySelection} from '../src/rockdev/discovery-selection-service.js';
+import {amendScanningManualBatch} from '../src/rockdev/scanning-manual-edit-service.js';
 import {previewPriorityRules} from '../src/rockdev/discovery-priority-service.js';
 import {requestManualDiscoveryScans,refreshManualDiscoveryCells} from '../src/rockdev/discovery-scan-controls.js';
 import Fastify from 'fastify';
@@ -37,6 +38,154 @@ async function compile(pool:Parameters<typeof previewScanningPlan>[0],c:PoolClie
   return {revision:preview.revision,sha256:status.preview!.sha256 as string,status};
 }
 describe.skipIf(!file)('frozen scanning plans and partial policy masks',()=>{
+  it('edits a manual selection in its original slot, reuses resolved work and withdraws only the old priority',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,4),stage=randomUUID(),batch=randomUUID(),other=randomUUID();
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Editable batches',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:stage,parentId:null,name:'Automatic',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);
+      await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256});
+      await requestScanningManualBatch(pool,actor,{requestId:batch,cells:[{x:0,y:0},{x:1,y:0}],pauseAfterCompletion:false});
+      await requestScanningManualBatch(pool,actor,{requestId:other,cells:[{x:3,y:0}],pauseAfterCompletion:false});
+      await skipScanningCells(pool,actor,{requestId:randomUUID(),manualRequestId:batch,cells:[{x:0,y:0}],reason:'Retained completed cell in edit fixture'});
+      await c.query('UPDATE rockdev.scanning_control SET paused=true');
+      const before=(await c.query('SELECT to_jsonb(b) evidence FROM rockdev.scanning_manual_batches b WHERE id=$1',[batch])).rows[0]!.evidence;
+      const oldMask=(await c.query('SELECT mask FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND cell_x=0',[batch])).rows[0]!.mask;
+      const status=await scanningPlanStatus(c),request={action:'EDIT',requestId:randomUUID(),manualRequestId:batch,
+        expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration!,cells:[{x:0,y:0},{x:2,y:0}],pauseAfterCompletion:false};
+      const selection=await resolvePrioritySelection(c,{manualRequestId:batch});expect(selection.cells.map(v=>v.x)).toEqual([0,1]);expect(selection.cells[0]?.geometry.type).toBe('Polygon');
+      const draft=await previewPrioritySelection(c,{manualRequestId:batch,cells:request.cells});expect(draft).toMatchObject({pending:1,additional:1,canSubmit:true});
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const result=await amendScanningManualBatch(pool,actor,request);expect(await amendScanningManualBatch(pool,actor,request)).toEqual(result);
+      expect((await c.query('SELECT to_jsonb(b) evidence FROM rockdev.scanning_manual_batches b WHERE id=$1',[batch])).rows[0]!.evidence).toEqual(before);
+      expect((await c.query('SELECT mask,state FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND cell_x=0',[request.requestId])).rows[0]).toEqual({mask:oldMask,state:'SKIPPED'});
+      expect((await c.query('SELECT rockdev.scanning_cell_allowed(1,0) removed,rockdev.scanning_cell_allowed(2,0) edited,rockdev.scanning_cell_allowed(3,0) later')).rows[0])
+        .toEqual({removed:false,edited:true,later:false});
+      const after=await scanningPlanStatus(c),replacement=after.manualBatches.find(b=>b.id===request.requestId)!;
+      expect(replacement).toMatchObject({queuePosition:0,afterStageId:null,skipped:1,total:2,completedAt:null});
+      expect(after.manualBatches.find(b=>b.id===batch)).toMatchObject({replacementRequestId:request.requestId,completedAt:expect.any(String),withdrawnAt:expect.any(String)});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.scanning_completion_events WHERE manual_request_id=$1',[batch])).rows[0]!.n).toBe(0);
+      expect((await c.query('SELECT detail FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND cell_x=1',[batch])).rows[0]!.detail)
+        .toMatchObject({withdrawn:true,commandId:request.requestId,previousState:'BLOCKED'});
+      await expect(amendScanningManualBatch(pool,actor,{...request,cells:[{x:3,y:0}]})).rejects.toMatchObject({code:'scanning_command_conflict'});
+      await expect(amendScanningManualBatch(pool,actor,{...request,requestId:randomUUID()})).rejects.toMatchObject({code:'manual_edit_conflict'});
+      const remove={action:'REMOVE',requestId:randomUUID(),manualRequestId:request.requestId,expectedRevision:after.revision,expectedGeneration:after.manualOrderGeneration!};
+      const removed=await amendScanningManualBatch(pool,actor,remove);expect(await amendScanningManualBatch(pool,actor,remove)).toEqual(removed);
+      expect((await c.query('SELECT rockdev.scanning_cell_allowed(2,0) removed,rockdev.scanning_cell_allowed(3,0) later')).rows[0]).toEqual({removed:false,later:true});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.scanning_completion_events WHERE manual_request_id=$1',[request.requestId])).rows[0]!.n).toBe(0);
+      expect((await c.query('SELECT paused,pause_generation::int generation FROM rockdev.scanning_control')).rows[0]).toEqual({paused:true,generation:0});
+      await expect(resolvePrioritySelection(c,{manualRequestId:request.requestId})).rejects.toMatchObject({code:'manual_edit_conflict'});
+    });
+  });
+  it('edits a full 100-cell queue without double-counting the old batch and rolls back duplicate cells',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,101),batch=randomUUID();
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Full manual queue',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:randomUUID(),parentId:null,name:'Automatic',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256});
+      const cells=Array.from({length:100},(_,x)=>({x,y:0}));await requestScanningManualBatch(pool,actor,{requestId:batch,cells,pauseAfterCompletion:false});
+      const status=await scanningPlanStatus(c),request={action:'EDIT',requestId:randomUUID(),manualRequestId:batch,
+        expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration!,cells:[{x:0,y:0},{x:0,y:0}]};
+      await expect(amendScanningManualBatch(pool,actor,request)).rejects.toMatchObject({code:'scan_cells_duplicate'});
+      expect((await scanningPlanStatus(c)).manualBatches.find(b=>b.id===batch)?.completedAt).toBeNull();
+      const next=[...cells.slice(1),{x:100,y:0}];
+      expect(await previewPrioritySelection(c,{manualRequestId:batch,cells:next})).toMatchObject({pending:0,canSubmit:true});
+      await amendScanningManualBatch(pool,actor,{...request,cells:next});
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.scanning_manual_cells WHERE state IN ('PENDING','BLOCKED')")).rows[0]!.n).toBe(100);
+    });
+  },20000);
+  it('preserves original completion receipts when removing or editing finished selections',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,2),batch=randomUUID();
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Completed history',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:randomUUID(),parentId:null,name:'Automatic',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256});
+      await requestScanningManualBatch(pool,actor,{requestId:batch,cells:[{x:0,y:0}],pauseAfterCompletion:false});
+      await skipScanningCells(pool,actor,{requestId:randomUUID(),manualRequestId:batch,cells:[{x:0,y:0}],reason:'Terminal history fixture must be immutable'});
+      const before=(await c.query('SELECT to_jsonb(e) evidence FROM rockdev.scanning_completion_events e WHERE manual_request_id=$1',[batch])).rows[0]!.evidence;
+      const status=await scanningPlanStatus(c),edit=randomUUID();
+      await amendScanningManualBatch(pool,actor,{action:'EDIT',requestId:edit,manualRequestId:batch,expectedRevision:status.revision,
+        expectedGeneration:status.manualOrderGeneration!,cells:[{x:0,y:0},{x:1,y:0}]});
+      expect((await c.query('SELECT to_jsonb(e) evidence FROM rockdev.scanning_completion_events e WHERE manual_request_id=$1',[batch])).rows[0]!.evidence).toEqual(before);
+      expect((await scanningPlanStatus(c)).manualBatches.find(b=>b.id===edit)).toMatchObject({skipped:1,total:2,completedAt:null});
+    });
+  });
+  it('withdraws unstarted manual scans without cancelling an existing lease or its publication',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,2),service=new DiscoveryService(pool),batch=randomUUID();
+      await service.register({source:{sourceId:randomUUID(),sourceVersion:'edit-lease-fixture',nativeCrs:'EPSG:3763',resolutionMetres:.5,analysisAllowed:true,
+        license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:'b'.repeat(64),byteSize:100,metricBounds:[0,0,1024,512]}]},
+        geography:await area(c,0,1024),modality:'LIDAR',territory:'MAINLAND',priority:0},actor);
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Retained lease',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:randomUUID(),parentId:null,name:'Automatic',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256});
+      await c.query('UPDATE rockdev.scanning_control SET paused=true');
+      await requestScanningManualBatch(pool,actor,{requestId:batch,cells:[{x:0,y:0},{x:1,y:0}],pauseAfterCompletion:false});
+      const work=await service.claim('foreground');expect(work?.kind).toBe('SCAN');
+      const before=(await c.query('SELECT state,lease_id,lease_until,checkpoint FROM rockdev.discovery_jobs WHERE id=$1',[work!.jobId])).rows[0];
+      const status=await scanningPlanStatus(c);
+      await amendScanningManualBatch(pool,actor,{action:'REMOVE',requestId:randomUUID(),manualRequestId:batch,expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration!});
+      expect((await c.query('SELECT state,lease_id,lease_until,checkpoint FROM rockdev.discovery_jobs WHERE id=$1',[work!.jobId])).rows[0]).toEqual(before);
+      expect((await c.query('SELECT rockdev.scanning_publication_allowed(j) publication,rockdev.scanning_job_allowed(j) another_scan FROM rockdev.discovery_jobs j WHERE id=$1',[work!.jobId])).rows[0])
+        .toEqual({publication:true,another_scan:false});
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs j WHERE kind='SCAN' AND state='QUEUED' AND rockdev.scanning_job_allowed(j)")).rows[0]!.n).toBe(0);
+      expect(await service.heartbeat(work!.jobId,work!.leaseId)).toBeDefined();
+    });
+  });
+  it('orders individual manual batches around stages, with idempotency and stale-tab protection',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,3),first=randomUUID(),later=randomUUID(),a=randomUUID(),b=randomUUID();
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Individual batches',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:first,parentId:null,name:'First cell',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'CONDITIONS',match:'ALL',conditions:[{kind:'AREA',name:'First',geometry:await area(c,0,500)}]}},
+        {id:later,parentId:null,name:'Remaining',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);
+      const execution=await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256}) as {executionId:string};
+      await requestScanningManualBatch(pool,actor,{requestId:a,cells:[{x:1,y:0}],pauseAfterCompletion:false});
+      await requestScanningManualBatch(pool,actor,{requestId:b,cells:[{x:2,y:0}],pauseAfterCompletion:false});
+      const allowed=async()=> (await c.query('SELECT rockdev.scanning_cell_allowed(0,0) automatic,rockdev.scanning_cell_allowed(1,0) a,rockdev.scanning_cell_allowed(2,0) b')).rows[0];
+      expect(await allowed()).toEqual({automatic:false,a:true,b:false});
+      const status=await scanningPlanStatus(c),request={requestId:randomUUID(),expectedRevision:status.revision,expectedGeneration:status.manualOrderGeneration!,order:[
+        {manualRequestId:b,afterStageId:null},{manualRequestId:a,afterStageId:first},
+      ]};
+      const saved=await orderScanningManualBatches(pool,actor,request);
+      expect(await orderScanningManualBatches(pool,actor,request)).toEqual(saved);
+      expect(await allowed()).toEqual({automatic:false,a:false,b:true});
+      await expect(orderScanningManualBatches(pool,actor,{...request,requestId:randomUUID()})).rejects.toMatchObject({code:'manual_order_conflict'});
+      const ordered=await scanningPlanStatus(c);
+      expect(ordered.manualBatches.map(batch=>[batch.id,batch.afterStageId])).toEqual([[b,null],[a,first]]);
+      expect(ordered.manualBatches[0]!.cells).toHaveLength(1);
+      await skipScanningCells(pool,actor,{requestId:randomUUID(),manualRequestId:b,cells:[{x:2,y:0}],reason:'Resolve first ordered batch in isolated fixture'});
+      expect(await allowed()).toEqual({automatic:true,a:false,b:false});
+      await skipScanningCells(pool,actor,{requestId:randomUUID(),executionId:execution.executionId,cells:[{x:0,y:0}],reason:'Resolve intervening automatic stage in isolated fixture'});
+      expect(await allowed()).toEqual({automatic:false,a:true,b:false});
+      await expect(orderScanningManualBatches(pool,actor,{...request,requestId:randomUUID(),expectedGeneration:ordered.manualOrderGeneration!})).rejects.toMatchObject({code:'manual_order_conflict'});
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.scanning_commands WHERE kind='MANUAL_ORDER'")).rows[0].n).toBe(1);
+    });
+  });
+  it('accepts an explicit initial batch slot and rejects unknown stages without losing the batch',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const {actor,origin}=await fixture(c,2),stage=randomUUID(),batch=randomUUID();
+      const plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Placement',origin,manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[
+        {id:stage,parentId:null,name:'Automatic',kind:'STAGE',enabled:true,pauseAfterCompletion:false,selector:{kind:'REMAINING'}},
+      ]});
+      const preview=await compile(pool,c,actor,plan);await applyScanningPlan(pool,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:preview.sha256});
+      await requestScanningManualBatch(pool,actor,{requestId:batch,cells:[{x:1,y:0}],afterStageId:stage,pauseAfterCompletion:false});
+      const s=await scanningPlanStatus(c);
+      expect(s.manualBatches[0]!.afterStageId).toBe(stage);
+      expect((await c.query('SELECT rockdev.scanning_manual_ready($1) ready',[batch])).rows[0].ready).toBe(false);
+      await expect(orderScanningManualBatches(pool,actor,{requestId:randomUUID(),expectedRevision:s.revision,expectedGeneration:s.manualOrderGeneration!,
+        order:[{manualRequestId:batch,afterStageId:randomUUID()}]})).rejects.toMatchObject({code:'manual_order_stage'});
+      expect((await scanningPlanStatus(c)).manualBatches[0]!.afterStageId).toBe(stage);
+      const before=(await c.query('SELECT count(*)::int n FROM rockdev.discovery_jobs')).rows[0].n;
+      await orderScanningManualBatches(pool,actor,{requestId:randomUUID(),expectedRevision:s.revision,expectedGeneration:s.manualOrderGeneration!,order:[{manualRequestId:batch,afterStageId:null}]});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_jobs')).rows[0].n).toBe(before);
+    });
+  });
   it('keeps omitted manual ordering first and resumes automatic work after the batch',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const {actor,origin}=await fixture(c,2);
@@ -268,6 +417,9 @@ describe.skipIf(!file)('frozen scanning plans and partial policy masks',()=>{
       expect((await previewPrioritySelection(c,[{x:0,y:0}])).cells[0]).toMatchObject({needs:'SCAN',status:{reason:'SCAN_RECEIPT_PENDING'}});
       await c.query('UPDATE rockdev.scanning_control SET paused=true');
       const batch=randomUUID();await requestScanningManualBatch(pool,actor,{requestId:batch,cells:[{x:0,y:0}]});
+      const orderStatus=await scanningPlanStatus(c);
+      await orderScanningManualBatches(pool,actor,{requestId:randomUUID(),expectedRevision:orderStatus.revision,expectedGeneration:orderStatus.manualOrderGeneration!,
+        order:[{manualRequestId:batch,afterStageId:null}]});
       expect((await c.query('SELECT pause_after_completion FROM rockdev.scanning_manual_batches WHERE id=$1',[batch])).rows[0]!.pause_after_completion).toBe(false);
       expect((await c.query('SELECT rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[job.id])).rows[0]!.allowed).toBe(true);
       await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
@@ -347,9 +499,15 @@ describe.skipIf(!file)('frozen scanning plans and partial policy masks',()=>{
       try{
         expect((await app.inject('/v1/rockdev/scanning-plan')).statusCode).toBe(403);
         expect((await app.inject({url:'/v1/rockdev/scanning-plan',headers:{'x-user':'viewer'}})).statusCode).toBe(200);
+        const legacy=(await app.inject({url:'/v1/rockdev/scanning-plan',headers:{'x-user':'viewer'}})).json();
+        expect(legacy.manualOrderGeneration).toBeUndefined();
+        const current=await app.inject({url:'/v1/rockdev/scanning-plan?manualDetails=true',headers:{'x-user':'viewer'}});
+        expect(current.statusCode).toBe(200);expect(current.json().manualOrderGeneration).toBe(0);
         expect((await app.inject({url:'/v1/rockdev/notifications',headers:{'x-user':'viewer'}})).statusCode).toBe(200);
         for(const action of ['preview','apply','resume','skips','manual'])expect((await app.inject({method:'POST',url:'/v1/rockdev/scanning-plan/'+action,
           headers:{'x-user':'viewer'},payload:{}})).statusCode).toBe(403);
+        expect((await app.inject({method:'POST',url:'/v1/rockdev/scanning-plan/manual',headers:{'x-user':'viewer'},payload:{action:'REORDER'}})).statusCode).toBe(403);
+        for(const action of ['EDIT','REMOVE'])expect((await app.inject({method:'POST',url:'/v1/rockdev/scanning-plan/manual',headers:{'x-user':'viewer'},payload:{action}})).statusCode).toBe(403);
         expect((await app.inject({method:'POST',url:'/v1/rockdev/notifications/read',headers:{'x-user':'viewer'},payload:{throughSequence:0}})).statusCode).toBe(200);
         expect((await c.query('SELECT actor_user_id FROM rockdev.scanning_notification_watermarks')).rows[0]!.actor_user_id).toBe(actor);
         expect((await app.inject({method:'POST',url:'/v1/rockdev/notifications/read',headers:{'x-user':'viewer'},payload:{throughSequence:0,actorUserId:randomUUID()}})).statusCode).toBe(400);

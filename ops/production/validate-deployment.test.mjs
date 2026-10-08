@@ -167,7 +167,7 @@ test("active client cutoff operator defaults to inspection and requires acknowle
   }
 });
 
-test("DGT bounded entrypoint reaches one queue cycle after refresh without changing stop or error boundaries", async (t) => {
+test("DGT bounded entrypoint uses only its scheduler allowance after refresh", async (t) => {
   // Execute the actual entrypoint control flow, replacing only external effects.
   // Provider/download correctness is covered separately; this checks scheduling.
   const source = await readFile(new URL("../../services/dgt-acquisition-agent/src/main.ts", import.meta.url), "utf8");
@@ -175,37 +175,43 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
     .replace(/^import [^\n]+;\r?$/gmu, "");
   assert.doesNotMatch(body, /^import /mu);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", body);
+  const quantumSource=stripTypeScriptTypes(await readFile(new URL('../../services/dgt-acquisition-agent/src/quantum.ts',import.meta.url),'utf8'),{mode:'strip'})
+    .replace(/^import [^\n]+;\r?$/gmu,'').replace(/^export /gmu,'');
+  const {dgtQuantumMilliseconds,runDgtQuantum}=new Function('z',quantumSource+';return {dgtQuantumMilliseconds,runDgtQuantum};')(z);
+  const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", "dgtQuantumMilliseconds", "runDgtQuantum", "performance", body);
 
   async function scenario({ enabled = true, runOnce = "true", failAt, signalDuring,
-    workJob = "rockdev-acquisition" } = {}) {
+    workJob = "rockdev-acquisition", quantum, queuedSteps=1, refreshMilliseconds=0 } = {}) {
     const events = [];
     const listeners = new Map();
     const config = { enabled };
     const failure = new Error("bounded fixture failure");
     let fresh = false;
     let ticks = 0;
+    let elapsed = 0;
     class Agent {
       constructor(actual) { assert.equal(actual, config); }
       async initialize() { events.push("initialize"); }
       async refreshCatalog() {
         events.push("refresh");
+        elapsed += refreshMilliseconds;
         if (failAt === "refresh") throw failure;
         fresh = true;
         if (signalDuring === "refresh") listeners.get("SIGTERM")();
       }
       async tick() {
-        assert.ok(++ticks <= 2, "entrypoint must not drain the queue");
+        assert.ok(++ticks <= (quantum?65:2), "entrypoint must remain bounded");
         if (!enabled) { events.push("disabled"); return false; }
         // Match the preserved agent's initial catalog branch before its queue.
         if (!fresh) { await this.refreshCatalog(); return true; }
         events.push("claim-one");
         if (failAt === "claim") throw failure;
-        return true;
+        if (signalDuring === "claim") listeners.get("SIGTERM")();
+        return ticks<=queuedSteps;
       }
     }
     const processFixture = {
-      env: { ROCKDEV_HEAVY_RUN_ONCE: runOnce, TOPOMARE_WORK_JOB: workJob },
+      env: { ROCKDEV_HEAVY_RUN_ONCE: runOnce, TOPOMARE_WORK_JOB: workJob, TOPOMARE_WORK_QUANTUM_SECONDS:quantum },
       once(signal, callback) { listeners.set(signal, callback); },
     };
     let rejection;
@@ -218,13 +224,13 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
         assert.equal(value, "ready\n");
         assert.equal(options.mode, 0o600);
         events.push("ready");
-        assert.ok(events.length < 12, "entrypoint must exit within its single cycle");
+        assert.ok(events.length < 140, "entrypoint must exit within its admitted quantum");
       }, processFixture, { error(value) {
         assert.deepEqual(JSON.parse(value), { event: "dgt_agent_tick_failed", code: "fixture_failure" });
         events.push("sanitized-error");
       } }, () => {
         throw new Error("one-shot or stopped entrypoint must not sleep");
-      });
+      },dgtQuantumMilliseconds,runDgtQuantum,{now:()=>elapsed});
     } catch (error) { rejection = error; }
     return { events, rejection, failure };
   }
@@ -232,7 +238,7 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
   await t.test("enabled one-shot refreshes then claims exactly once", async () => {
     const result = await scenario();
     assert.equal(result.rejection, undefined);
-    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "claim-one", "ready"]);
+    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "claim-one", "ready", "ready"]);
   });
   await t.test("catalog-only light work records one snapshot without claiming acquisition", async () => {
     const result = await scenario({ workJob: "rockdev-source-refresh" });
@@ -242,7 +248,7 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
   await t.test("disabled one-shot makes no provider or queue call", async () => {
     const result = await scenario({ enabled: false });
     assert.equal(result.rejection, undefined);
-    assert.deepEqual(result.events, ["initialize", "ready", "disabled", "ready"]);
+    assert.deepEqual(result.events, ["initialize", "ready", "disabled", "ready", "ready"]);
   });
   for (const failAt of ["refresh", "claim"]) {
     await t.test(`${failAt} failure remains terminal and sanitized`, async () => {
@@ -266,6 +272,24 @@ test("DGT bounded entrypoint reaches one queue cycle after refresh without chang
     const result = await scenario({ runOnce: "yes" });
     assert.match(result.rejection.message, /must be exactly true or false/u);
     assert.deepEqual(result.events, []);
+  });
+  await t.test('a scheduler admission verifies multiple inputs serially and stops when idle',async()=>{
+    const result=await scenario({quantum:'780',queuedSteps:24});
+    assert.equal(result.rejection,undefined);
+    assert.equal(result.events.filter(e=>e==='refresh').length,1);
+    assert.equal(result.events.filter(e=>e==='claim-one').length,25);
+  });
+  await t.test('an admitted batch stops after the current file on SIGTERM',async()=>{
+    const result=await scenario({quantum:'780',queuedSteps:24,signalDuring:'claim'});
+    assert.equal(result.rejection,undefined);assert.equal(result.events.filter(e=>e==='claim-one').length,1);
+  });
+  await t.test('catalog-only work never consumes the acquisition queue even with an allowance',async()=>{
+    const result=await scenario({quantum:'780',workJob:'rockdev-source-refresh'});
+    assert.equal(result.rejection,undefined);assert.equal(result.events.filter(e=>e==='claim-one').length,0);
+  });
+  await t.test('catalog refresh consumes the same time allowance as acquisition',async()=>{
+    const result=await scenario({quantum:'780',refreshMilliseconds:720000});
+    assert.equal(result.rejection,undefined);assert.equal(result.events.filter(e=>e==='claim-one').length,0);
   });
 });
 
@@ -453,11 +477,20 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
+test('Drawpile worker retains HTTPS media access without direct native-server access',()=>{
+  const model=renderCompose(environmentPath.pathname);
+  validateRenderedCompose(model,environment,{allowExample:true});
+  const disconnected=structuredClone(model);delete disconnected.services['drawpile-outbox-worker'].networks.egress;
+  assert.throws(()=>validateRenderedCompose(disconnected,environment,{allowExample:true}),/drawpile_outbox_media_https_egress_missing/u);
+  const direct=structuredClone(model);direct.services['drawpile-outbox-worker'].networks['drawpile-native-control']={};
+  assert.throws(()=>validateRenderedCompose(direct,environment,{allowExample:true}),/drawpile_outbox_server_reachability/u);
+});
+
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"252_product_place_quarantine.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"252_product_place_quarantine.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"252_product_place_quarantine.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"254_dgt_provider_account_provenance.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"254_dgt_provider_account_provenance.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"254_dgt_provider_account_provenance.sql");
   for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql",
     "213_numbered_topo_presentation_refresh.sql","214_collaboration_topo_status_place_binding.sql",
     "215_acquisition_pending_state_lookup.sql","216_service_projection_writer_login.sql",
@@ -492,6 +525,19 @@ test("current images require the current schema in both operator gates", () => {
   assert.throws(()=>validateReleaseEnvironment(offline,{allowExample:true}),/feature_flag_invalid:ROCKDEV_OFFLINE_SYNC_V9_ENABLED/u);
   const drifted=structuredClone(model);drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET="054_current_mergin_attachments.sql";
   assert.throws(()=>validateRenderedCompose(drifted,environment,{allowExample:true}),/migration_target_configuration_invalid/u);
+});
+
+test('current scanning and container-name migrations retain offline compatibility and exact reader image binding',()=>{
+  const current=new Map(environment);current.set('ROCKDEV_OFFLINE_SYNC_V9_ENABLED','true');
+  for(const target of ['255_scanning_manual_batch_order.sql','256_scanning_wait_for_lidar_registration.sql',
+    '257_scanning_input_download_admission.sql','258_scanning_registration_preflight.sql','259_container_name_components.sql','260_scanning_manual_amendments.sql','261_discovery_context_admission.sql','262_discovery_context_assessment_keys.sql',
+    '263_scanning_liveness_recovery.sql','264_entry_free_shared_access_v3.sql','265_offline_access_v11.sql',
+    '266_catalog_v6_entry_free_access_boundary.sql','267_map_pack_v10_entry_free_workspace.sql',
+    '26301_discovery_candidate_projection.sql','270_discovery_candidate_projection.sql']){
+    current.set('ROCKDEV_MIGRATION_TARGET',target);assert.doesNotThrow(()=>validateReleaseEnvironment(current,{allowExample:true}));
+  }
+  current.set('ROCKDEV_DGT_AGENT_IMAGE_DIGEST','sha256:'+'f'.repeat(64));
+  assert.throws(()=>validateReleaseEnvironment(current,{allowExample:true}),/dgt_agent_image_digest_mismatch/u);
 });
 
 test("enabled DGT acquisition retains its isolated two-secret boundary", async () => {
@@ -742,7 +788,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     dgtEnabled: false, discoveryEnabled: false,
     dgtAgentImageDigest: `sha256:${"d".repeat(64)}`,
     dgt: { nextCredentialValidation: async () => { dgtCalls += 1; return {}; },
-      nextPreviewRequest: async () => null, nextRetentionWork: async () => null },
+      nextPreviewRequest: async () => null, networkWorkPending: async () => false,
+      nextRetentionWork: async () => null },
     discovery: { pending: async () => { detectorCalls += 1; return true; } },
   };
   const database = { query: async (sql, parameters = []) => {
@@ -752,8 +799,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
     if (sql.includes("agentImageDigest")) assert.deepEqual(parameters, [options.dgtAgentImageDigest]);
     if (sql.includes('national_map_pack_work')) {
-      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9'\)/u);
-      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9','10'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9','10'\)/u);
       assert.match(sql, /w\.state='READY'.*p\.expires_at>clock_timestamp\(\)/u);
       assert.match(sql, /e\.event='DELIVERY_READY'/u);
       assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);
@@ -770,12 +817,33 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     "rockdev-source-refresh": job(false, false),
     "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
+  let bypassedAcquisition = 0, bypassedDiscovery = 0;
+  const readyRegistration = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("j.kind='REGISTER_SOURCE'") &&
+      (!sql.includes("rockdev.discovery_manual_job(j)") || sql.includes("IS TRUE")),
+  }] }) }, { ...options, dgtEnabled: true, discoveryEnabled: true,
+    nationalAcquisition: { pending: async () => false },
+    nationalRawAssets: { pending: async () => { bypassedAcquisition += 1; return true; } },
+    discovery: { pending: async () => { bypassedDiscovery += 1; return true; } },
+    dgt: { nextCredentialValidation: async () => { bypassedAcquisition += 1; return {}; },
+      nextPreviewRequest: async () => null, networkWorkPending: async () => false,
+      nextRetentionWork: async () => null } });
+  assert.equal(readyRegistration["rockdev-acquisition"].background.queued, 0);
+  assert.equal(readyRegistration["rockdev-detector"].foreground.queued, 1);
+  assert.equal(readyRegistration["rockdev-detector"].background.queued, 0);
+  assert.equal(bypassedAcquisition, 0);
+  assert.equal(bypassedDiscovery, 0);
   const pausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
     pending: sql.includes("FROM rockdev.national_processing_control") && sql.includes("AND paused"),
   }] }) }, { ...options, discoveryEnabled: true });
   assert.equal(pausedMaintenance["rockdev-detector"].background.queued, 1);
   assert.equal(pausedMaintenance["rockdev-detector"].activityKey, "discovery-maintenance");
   assert.equal(pausedMaintenance["rockdev-detector"].scanningPaused, true);
+  const planPausedMaintenance = await pendingHeavyWork({ query: async (sql) => ({ rows: [{
+    pending: sql.includes("FROM rockdev.scanning_control WHERE paused"),
+  }] }) }, { ...options, discoveryEnabled: true });
+  assert.equal(planPausedMaintenance["rockdev-detector"].activityKey, "discovery-maintenance");
+  assert.equal(planPausedMaintenance["rockdev-detector"].scanningPaused, true);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
   assert.equal(due["rockdev-acquisition"].background.queued, 1);
@@ -784,7 +852,7 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     pending: sql.includes("normalized_catalog->>'agentImageDigest'"),
   }] }) }, { ...options, dgtEnabled: true,
     dgt: { nextCredentialValidation: async () => null, nextPreviewRequest: async () => null,
-      nextRetentionWork: async () => null } });
+      networkWorkPending: async () => false, nextRetentionWork: async () => null } });
   assert.equal(refreshDue["rockdev-acquisition"].background.queued, 0);
   assert.equal(refreshDue["rockdev-source-refresh"].background.queued, 1);
   assert.equal(due["rockdev-detector"].foreground.queued, 0);

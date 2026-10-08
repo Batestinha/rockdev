@@ -287,13 +287,15 @@ export class RockdevPlaceService {
               AND NOT rockdev.product_place_is_quarantined(child.id,NULL)
         ), available AS (
           SELECT place.id,place.name,place.kind::text,place.source_kind::text AS source,place.parent_id,place.depth,
-            place.lifecycle::text,place.label_point AS location,NULL::text feature_kind FROM rockdev.development_place_containers place JOIN visible ON visible.id=place.id
+            place.lifecycle::text,place.label_point AS location,NULL::text feature_kind,
+            concat_ws(' ',place.name,array_to_string(place.name_components,' ')) search_name
+          FROM rockdev.development_place_containers place JOIN visible ON visible.id=place.id
           WHERE (NOT $11::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
             WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
               AND ($12::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
                 (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $12)))
           UNION ALL SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
-            boulder.parent_place_id,(coalesce(parent.depth,-1)+1)::smallint,CASE WHEN boulder.archived_at IS NOT NULL THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END,boulder.location,boulder.feature_kind
+            boulder.parent_place_id,(coalesce(parent.depth,-1)+1)::smallint,CASE WHEN boulder.archived_at IS NOT NULL THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END,boulder.location,boulder.feature_kind,boulder.name
           FROM rockdev.boulders boulder LEFT JOIN visible ON visible.id=boulder.parent_place_id
           LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
           WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($1 OR boulder.archived_at IS NULL)
@@ -305,14 +307,14 @@ export class RockdevPlaceService {
                 AND ($12::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
                   (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $12)))
         ), scored AS (
-          SELECT *, rockdev.normalize_search_text(name) AS normalized_name,
+          SELECT *, rockdev.normalize_search_text(search_name) AS normalized_name,
             CASE WHEN $2='CHILDREN' OR $4='' THEN 0 WHEN $10::boolean THEN 85 WHEN rockdev.normalize_search_text(name)=$4 THEN 120
               WHEN rockdev.normalize_search_text(name) LIKE $4||'%' THEN 95
-              WHEN strpos(rockdev.normalize_search_text(name),$4)>0 THEN 85
-              ELSE 40+word_similarity($4,rockdev.normalize_search_text(name))*30 END AS search_rank FROM available
+              WHEN strpos(rockdev.normalize_search_text(search_name),$4)>0 THEN 85
+              ELSE 40+word_similarity($4,rockdev.normalize_search_text(search_name))*30 END AS search_rank FROM available
         ), filtered AS (
           SELECT * FROM scored WHERE (($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
-            OR ($2='SEARCH' AND (CASE WHEN $10::boolean THEN strpos(lower(normalize(name,NFKC)),$4)>0
+            OR ($2='SEARCH' AND (CASE WHEN $10::boolean THEN strpos(lower(normalize(search_name,NFKC)),$4)>0
               ELSE strpos(normalized_name,$4)>0 OR (length($4)>=4 AND normalized_name %> $4) END)
               AND ($5::text IS NULL OR kind=$5) AND ($6::text IS NULL OR lifecycle=$6)))
             AND ($13::boolean OR lifecycle<>'BUSTED')
@@ -380,7 +382,7 @@ export class RockdevPlaceService {
       if(cursor.startsWith('S:')&&input.lifecycle!=='UNREVIEWED') {
         // Keep the nullable search parameter typed even when the predicate is
         // inactive: later filters still use $7 and $8 in the same prepared query.
-        const namePredicate=input.q?"AND rockdev.normalize_search_text(container.name) LIKE $6::text ESCAPE '\\'":'AND $6::text IS NULL';
+        const namePredicate=input.q?"AND (rockdev.normalize_search_text(container.name) LIKE $6::text ESCAPE '\\' OR EXISTS(SELECT 1 FROM unnest(container.name_components) part WHERE rockdev.normalize_search_text(part) LIKE $6::text ESCAPE '\\'))":'AND $6::text IS NULL';
         const boulderNamePredicate=input.q?"AND rockdev.normalize_search_text(boulder.name) LIKE $6::text ESCAPE '\\'":'AND $6::text IS NULL';
         const saved=await client.query<{id:string;entry:unknown}>(`
           WITH available AS (

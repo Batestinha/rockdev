@@ -59,14 +59,14 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     try {
       const next = await loadPromotionSnapshot(snapshotId);
       if (next.selectedPlaceId !== place.placeId) throw new Error("This snapshot belongs to another place");
-      setSnapshot(next); setVisibility(next.visibility); if(next.schemaVersion===5)setScope(next.scope); setReviewed(false); setReceipt(undefined);
+      setSnapshot(next);setVisibility(next.visibility);if(next.schemaVersion===6)setScope(next.scope);setReviewed(false);setReceipt(undefined);
       setFreezeId(crypto.randomUUID());
       setSubmissionId(crypto.randomUUID());
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load the retained snapshot"); }
     finally { setBusy(false); }
   };
   const submit = async () => {
-    if (!snapshot?.media || ![4,5].includes(snapshot.envelope.schemaVersion) || !reviewed || stale || selectedRevision === undefined) return;
+    if(!snapshot?.media||![4,6].includes(snapshot.envelope.schemaVersion)||!reviewed||stale||selectedRevision===undefined)return;
     setBusy(true); setError(undefined);
     try {
       setReceipt(await submitPromotionSnapshot(snapshot.snapshotId, { mutationId: submissionId,
@@ -122,20 +122,20 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         {[...snapshot.ancestorChain,...snapshot.subtree].map(item=><div key={item.placeId}><strong>{item.name}</strong> · {item.kind.toLowerCase()}<br/>
           {'location' in item&&item.location ? `${item.location.coordinates[1].toFixed(6)}, ${item.location.coordinates[0].toFixed(6)}` : t("Container boundary retained as source evidence")}
         </div>)}
-        {snapshot.schemaVersion===5?<><Typography.Title level={5}>{t("Shared approaches")}</Typography.Title>
-          {snapshot.access.approaches.map(a=><div key={a.approachId}><strong>{a.name}</strong> · {a.owners.length}{t(" owning Sectors")}{a.retiredAt?<Tag color="orange">{t("Retire for every owning Sector")}</Tag>:null}
-            {a.owners.map(o=><p key={o.sectorId}>{t("{value1} · {value2} m · {value3}", {value1: [...snapshot.ancestorChain,...snapshot.subtree].find(p=>p.placeId===o.sectorId)?.name??o.sectorId, value2: Math.round(a.paths.find(p=>p.pathId===o.pathId)!.distanceMetres), value3: o.preferenceTier===null ? t("Unranked") : t("Tier {value1}", {value1: o.preferenceTier})})}</p>)}</div>)}
+        {snapshot.schemaVersion===6?<><Typography.Title level={5}>{t("Shared approaches")}</Typography.Title>
+          {snapshot.access.approaches.map(a=><div key={a.approachId}><strong>{a.name}</strong> · {a.owners.length}{t(" Sector/path options")}{a.retiredAt?<Tag color="orange">{t("Retire for every owning Sector")}</Tag>:null}
+            {a.owners.map(o=><p key={`${o.sectorId}:${o.pathId}`}>{t("{value1} · {value2} m · {value3}", {value1: [...snapshot.ancestorChain,...snapshot.subtree].find(p=>p.placeId===o.sectorId)?.name??o.sectorId, value2: Math.round(a.paths.find(p=>p.pathId===o.pathId)!.distanceMetres), value3: o.preferenceTier===null ? t("Unranked") : t("Tier {value1}", {value1: o.preferenceTier})})}</p>)}</div>)}
           {snapshot.scope==='APPROACHES'?<Typography.Paragraph>{t("This snapshot contains shared approach context and its place hierarchy.")}</Typography.Paragraph>:null}</>:null}
         <Typography.Title level={5}>{t("Photos and verified topos")}</Typography.Title>
         <Typography.Paragraph>{t("{value1} protected photos and {value2} verified topo exports are bound to this snapshot.", {value1: snapshot.media.photos.length, value2: snapshot.media.exports.length})}</Typography.Paragraph>
         <PromotionMediaPreview key={snapshot.snapshotId} snapshot={snapshot}/>
         <Collapse items={[{key:'details',label:t("Technical snapshot details"),children:<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(snapshot.envelope.changes,null,2)}</pre>}]}/>
         {stale ? <Alert type="warning" showIcon message={t("This place changed after the snapshot. Freeze and review its current revision.")} /> : null}
-        {![4,5].includes(snapshot.envelope.schemaVersion) ? <Alert type="info" showIcon message={t("Historical proposal: create and review a new snapshot to submit current changes.")} /> : null}
+        {![4,6].includes(snapshot.envelope.schemaVersion) ? <Alert type="info" showIcon message={t("Historical proposal: create and review a new snapshot to submit current changes.")} /> : null}
         {!snapshot.media ? <Alert type="info" showIcon message={t("Create a new snapshot to include and review its protected media.")} /> : null}
-        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
+        <Checkbox checked={reviewed} disabled={busy||stale||!snapshot.media||![4,6].includes(snapshot.envelope.schemaVersion)||receipt!==undefined}
           onChange={(event) => setReviewed(event.target.checked)}>{t("I have reviewed this snapshot for RockDB submission.")}</Checkbox>
-        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || ![4,5].includes(snapshot.envelope.schemaVersion) || receipt !== undefined}
+        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed||stale||!snapshot.media||![4,6].includes(snapshot.envelope.schemaVersion)||receipt!==undefined}
           onClick={() => void submit()}>{t("Submit reviewed snapshot")}</Button>
       </> : null}
       {receipt ? <Alert type="success" showIcon message={t("Snapshot submitted to RockDB review")}

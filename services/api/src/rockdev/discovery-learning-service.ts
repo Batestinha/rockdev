@@ -46,15 +46,20 @@ export class DiscoveryLearningService {
   async registerScene(raw:unknown,client?:PoolClient,skipUnavailableWindows=false) {
     const parsed=DiscoverySceneRegistrationSchema.parse(raw);
     if(parsed.scene.modality!=="LIDAR")discoveryFail("scanner_retired","Only LiDAR learning scenes can be registered");
-    await this.artifacts.verify(parsed.scene.raster);
-    if(parsed.preview)await this.artifacts.verify(parsed.preview);
     if(parsed.scene.annotations.length||parsed.scene.fullyReviewed||parsed.scene.reviewedRegions.length)
       discoveryFail("scene_truth_boundary","source generation cannot create human annotations");
     const run=async(c:PoolClient)=>{
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[parsed.scene.raster.key]);
-      if((await c.query(`SELECT 1 FROM rockdev.discovery_storage_retention_events WHERE scope='TEMPORARY_SCAN_ARTIFACT'
-        AND object_key=$1 AND action='AUTHORIZED' LIMIT 1`,[parsed.scene.raster.key])).rowCount)
-        discoveryFail('scene_raster_retired','This temporary analysis raster has been released; create a new retained scene window');
+      // Content-addressed bytes can be regenerated after a completed deletion.
+      // Only an unfinished removal owns this key; keep its lock through byte
+      // verification and registration so cleanup cannot retire a newly pinned scene.
+      if((await c.query(`SELECT 1 FROM rockdev.discovery_storage_retention_events a WHERE a.scope='TEMPORARY_SCAN_ARTIFACT'
+        AND a.object_key=$1 AND a.action='AUTHORIZED' AND NOT EXISTS(
+          SELECT 1 FROM rockdev.discovery_storage_retention_events r WHERE r.operation_id=a.operation_id
+            AND r.scope=a.scope AND r.object_key=a.object_key AND r.action='REMOVED') LIMIT 1`,[parsed.scene.raster.key])).rowCount)
+        discoveryFail('scene_raster_retired','This temporary analysis raster has a removal in progress; retry after it completes');
+      await this.artifacts.verify(parsed.scene.raster);
+      if(parsed.preview)await this.artifacts.verify(parsed.preview);
       const source=(await c.query<{source_id:string;native_crs:string;resolution:number}>(`SELECT source_id,
         manifest->>'nativeCrs' native_crs,(manifest->>'resolutionMetres')::double precision resolution
         FROM rockdev.discovery_sources WHERE manifest_sha256=$1 AND modality=$2`,

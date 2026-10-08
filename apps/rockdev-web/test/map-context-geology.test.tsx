@@ -1,7 +1,11 @@
-import {expect,it} from 'vitest';
+import {afterEach,beforeEach,expect,it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {MapContextMenu} from '../src/MapContextMenu.js';
 import {LanguageProvider} from '../src/language.js';
+import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
+let priorLanguage=getPreferences().language;
+beforeEach(()=>{priorLanguage=getPreferences().language;publishPreferences({language:'en'});});
+afterEach(()=>publishPreferences({language:priorLanguage}));
 
 it('shows the OGC selected unit and only matching local maps',()=>{
   const html=renderToStaticMarkup(<LanguageProvider><MapContextMenu point={{coordinate:[-9.1,38.4],x:10,y:10}} onClose={()=>{}} actions={[]}

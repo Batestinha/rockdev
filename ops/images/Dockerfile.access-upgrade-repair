@@ -1,0 +1,17 @@
+# Migration-only Release 1 repair. The guarded publisher must prove that the
+# retained application source is byte-identical and that the only differences
+# are this recipe, the additive migration, its isolated fixture and npm test
+# scripts. Runtime targets retain the exact filesystem and execution settings.
+ARG ROCKDEV_RELEASE_BASE_IMAGE
+FROM ${ROCKDEV_RELEASE_BASE_IMAGE} AS runtime
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+
+FROM runtime AS operator
+COPY --chown=0:0 --chmod=0644 db/migrations/26302_retired_approach_representation_upgrade.sql /src/db/migrations/
+COPY --chown=0:0 --chmod=0644 scripts/tests/access-v3-retired-upgrade.mjs /src/scripts/tests/
+COPY --chown=0:0 --chmod=0644 ops/images/Dockerfile.access-upgrade-repair /src/ops/images/
+COPY --chown=0:0 --chmod=0644 package.json /src/package.json

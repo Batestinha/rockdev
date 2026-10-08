@@ -70,7 +70,7 @@ function PhonePanels(){
 createRoot(document.getElementById("root")!).render(<LanguageProvider><ConfigProvider>
   <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
-    {...(phoneFixture?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
+    {...(phoneFixture||new URLSearchParams(location.search).has('navigation')?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
     <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
       {phoneFixture?<PhonePanels/>:null}</RockdevOfflineProvider>
   </AppShell>

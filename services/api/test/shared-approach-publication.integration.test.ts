@@ -1,21 +1,21 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
-import {canonicalJson,CATALOG_V5_FAMILY_CONTRACTS,CHARACTERISTIC_REGISTRY_CONTRACT,
+import {canonicalJson,CATALOG_V6_FAMILY_CONTRACTS,CHARACTERISTIC_REGISTRY_CONTRACT,
   CHARACTERISTIC_REGISTRY_VERSION,CHARACTERISTIC_REGISTRY_SHA256,type CatalogPublicationReceiptV1} from '@topomare/rockdev-contracts';
 import type {AccessService} from '../src/access-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {ApproachNetworkService} from '../src/rockdev/approach-network-service.js';
-import {RockdevSharedApproachService} from '../src/rockdev/shared-approach-service.js';
+import {RockdevSharedApproachServiceV3} from '../src/rockdev/shared-approach-service-v3.js';
 import {RockdevPromotionService} from '../src/rockdev/promotion-service.js';
 import {RockdevCatalogBindingService} from '../src/rockdev/catalog-binding-service.js';
 import {HttpRockdbCatalogProposalBoundary} from '../src/rockdev/catalog-proposal-boundary.js';
 import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from '../src/rockdev/topo-workflow-service.js';
-import {loadPlacePromotionSharedAccess} from '../src/rockdev/promotion-shared-access.js';
+import {loadPlacePromotionSharedAccessV3} from '../src/rockdev/promotion-shared-access-v3.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('shared approach Catalog publication with real PostGIS guards',()=>{
-  it('publishes all owners through exact v5 HTTP, rejects unresolved owners, retains immutable replay and ignores unrelated drafts',async()=>{
+  it('publishes every Sector/path option through exact v6 HTTP, rejects unresolved owners, and retains immutable replay',async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const actor=randomUUID(),region=randomUUID(),area=randomUUID(),sectorA=randomUUID(),sectorB=randomUUID(),boulder=randomUUID();
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-shared-publication-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
@@ -44,52 +44,51 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       await owner.query("UPDATE rockdev.boulders SET parent_place_id=$2,standalone_lifecycle='DEVELOPMENT_ADVANCED',aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE id=$1",[boulder,sectorA]);
       await owner.query("UPDATE rockdev.development_place_containers SET footprint=ST_MakeEnvelope(-8.51,39.99,-8.49,40.01,4326),geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])",[[region,area,sectorA,sectorB]]);
       await owner.query('SET LOCAL ROLE rockdev_api');
-      const approaches=new RockdevSharedApproachService(pool,new ApproachNetworkService(pool,'/tmp/unused-shared-publication-network'));
-      const common=()=>({mutationId:randomUUID(),observedAt:new Date().toISOString()}),parkingId=randomUUID(),entryA=randomUUID(),entryB=randomUUID();
+      const approaches=new RockdevSharedApproachServiceV3(pool,new ApproachNetworkService(pool,'/tmp/unused-shared-publication-network'));
+      const common=()=>({mutationId:randomUUID(),observedAt:new Date().toISOString()}),parkingId=randomUUID();
       const start:[number,number]=[-8.5050000000001,40],fork:[number,number]=[-8.502,40],a:[number,number]=[-8.5,40.001],b:[number,number]=[-8.5,39.999];
       await approaches.createParking(actor,{...common(),parkingId,name:'Parking',location:{type:'Point',coordinates:start},placeIds:[sectorA,sectorB],provenance:{source:'MANUAL'}});
-      for(const [entryPointId,sectorId,coordinates] of [[entryA,sectorA,a],[entryB,sectorB,b]] as const)
-        await approaches.createEntry(actor,{...common(),entryPointId,sectorId,name:'Named arrival',location:{type:'Point',coordinates},provenance:{source:'MANUAL'}});
       const approachId=randomUUID(),trunk=randomUUID(),branchA=randomUUID(),branchB=randomUUID(),pathA=randomUUID(),pathB=randomUUID();
       await approaches.create(actor,{...common(),approachId,name:'Shared walking approach',parkingId,
         segments:[{segmentId:trunk,sections:[{mode:'FREE',coordinates:[start,fork]}]},
           {segmentId:branchA,sections:[{mode:'FREE',coordinates:[fork,a]}]},{segmentId:branchB,sections:[{mode:'FREE',coordinates:[fork,b]}]}],
-        paths:[{pathId:pathA,entryPointId:entryA,segmentIds:[trunk,branchA],notes:'Wet steps',characteristics:[]},
-          {pathId:pathB,entryPointId:entryB,segmentIds:[trunk,branchB],notes:'',characteristics:[]}],owners:[{sectorId:sectorA,pathId:pathA},{sectorId:sectorB,pathId:pathB}]});
-      await approaches.preferences(actor,sectorA,{...common(),expectedRevision:1,preferences:[{approachId,tier:2}]});
+        paths:[{pathId:pathA,segmentIds:[trunk,branchA],notes:'Wet steps',characteristics:[]},
+          {pathId:pathB,segmentIds:[trunk,branchB],notes:'',characteristics:[]}],owners:[{sectorId:sectorA,pathId:pathA},{sectorId:sectorB,pathId:pathB}]});
+      await approaches.preferences(actor,sectorA,{...common(),expectedRevision:1,preferences:[{approachId,pathId:pathA,tier:2}]});
       const requests:Array<{url:string;body:unknown}>=[],proposalId=randomUUID();
       let acceptedReceipt:CatalogPublicationReceiptV1|undefined;
       const http=new HttpRockdbCatalogProposalBoundary('http://rockdb-api:3000',10_000,(async(url,init)=>{
         requests.push({url:String(url),body:init?.body?JSON.parse(String(init.body)):null});
         expect(new Headers(init?.headers).get('authorization')).toBe('Bearer isolated-curator');
         if(String(url).endsWith('/publication'))return acceptedReceipt?Response.json(acceptedReceipt):Response.json({error:'publication_pending'},{status:409});
-        if(String(url).endsWith('/capabilities'))return Response.json({schemaVersion:5,contract:'topomare.rockdb.catalog-capabilities.v5',
-          proposalContract:'topomare.rockdb.catalog-proposal.v5',characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,
+        if(String(url).endsWith('/capabilities'))return Response.json({schemaVersion:6,contract:'topomare.rockdb.catalog-capabilities.v6',
+          proposalContract:'topomare.rockdb.catalog-proposal.v6',characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,
             version:CHARACTERISTIC_REGISTRY_VERSION,sha256:CHARACTERISTIC_REGISTRY_SHA256},
-          families:Object.entries(CATALOG_V5_FAMILY_CONTRACTS).map(([family,contract])=>({family,contract}))});
+          families:Object.entries(CATALOG_V6_FAMILY_CONTRACTS).map(([family,contract])=>({family,contract}))});
         return Response.json({id:proposalId,state:'SUBMITTED',payloadSha256:createHash('sha256').update(canonicalJson(requests.at(-1)!.body)).digest('hex'),created:true});
       }) as typeof fetch);
       const promotions=new RockdevPromotionService(pool,access,http);
-      const allReadiness=await promotions.readiness(actor,area,'ALL',5);expect(allReadiness.ready).toBe(false);
+      const allReadiness=await promotions.readiness(actor,area,'ALL',6);expect(allReadiness.ready).toBe(false);
       expect(allReadiness.blockers[0]!.message).toMatch(/unfinished|description|drawing|verification/iu);
-      const ready=await promotions.readiness(actor,area,'APPROACHES',5);expect(ready.ready,JSON.stringify(ready.blockers)).toBe(true);
+      const ready=await promotions.readiness(actor,area,'APPROACHES',6);expect(ready.ready,JSON.stringify(ready.blockers)).toBe(true);
       const revision=async(id:string)=>Number((await owner.query('SELECT aggregate_revision FROM rockdev.development_place_containers WHERE id=$1',[id])).rows[0].aggregate_revision);
       const freeze={mutationId:randomUUID(),selectedPlaceId:area,expectedAggregateRevision:await revision(area),visibility:'MEMBERS' as const,scope:'APPROACHES' as const};
-      const sealed=await promotions.createPlaceSnapshot(actor,freeze,5);expect(sealed.schemaVersion).toBe(5);
-      if(sealed.schemaVersion!==5)throw Error('v5 snapshot required');
+      const sealed=await promotions.createPlaceSnapshot(actor,freeze,6);expect(sealed.schemaVersion).toBe(6);
+      if(sealed.schemaVersion!==6)throw Error('v6 snapshot required');
       expect(sealed.media).toEqual({photos:[],exports:[]});expect(sealed.subtree.every(p=>p.kind!=='BOULDER')).toBe(true);
       const shared=sealed.envelope.changes.find(c=>'paths' in c)!;
       if(!('paths' in shared))throw Error('shared access required');
       expect(shared.owners).toHaveLength(2);expect(shared.owners.map(o=>o.preferenceTier)).toEqual([2,null]);
+      expect(shared.paths.every(path=>!('entryPoint' in path))).toBe(true);
       expect(shared.paths.every(p=>p.segmentIds[0]===trunk)).toBe(true);expect(shared.paths[0]!.coordinates[0]).toEqual(start);
-      expect(await promotions.createPlaceSnapshot(actor,freeze,5)).toEqual(sealed);
+      expect(await promotions.createPlaceSnapshot(actor,freeze,6)).toEqual(sealed);
       const submit={mutationId:randomUUID(),expectedSnapshotSha256:sealed.snapshotSha256,expectedAggregateRevision:freeze.expectedAggregateRevision};
-      expect((await promotions.submitPlaceSnapshot(actor,sealed.snapshotId,submit,{authorization:'Bearer isolated-curator'},5)).replayed).toBe(false);
-      expect((await promotions.submitPlaceSnapshot(actor,sealed.snapshotId,submit,{authorization:'Bearer isolated-curator'},5)).replayed).toBe(true);
-      expect(requests.map(r=>r.url)).toEqual(['http://rockdb-api:3000/v5/catalog/capabilities','http://rockdb-api:3000/v5/catalog/proposals']);
-      expect((await owner.query('SELECT rockdb_endpoint_version FROM rockdev.place_catalog_submissions_v2 WHERE snapshot_id=$1',[sealed.snapshotId])).rows[0].rockdb_endpoint_version).toBe('v5');
+      expect((await promotions.submitPlaceSnapshot(actor,sealed.snapshotId,submit,{authorization:'Bearer isolated-curator'},6)).replayed).toBe(false);
+      expect((await promotions.submitPlaceSnapshot(actor,sealed.snapshotId,submit,{authorization:'Bearer isolated-curator'},6)).replayed).toBe(true);
+      expect(requests.map(r=>r.url)).toEqual(['http://rockdb-api:3000/v6/catalog/capabilities','http://rockdb-api:3000/v6/catalog/proposals']);
+      expect((await owner.query('SELECT rockdb_endpoint_version FROM rockdev.place_catalog_submissions_v2 WHERE snapshot_id=$1',[sealed.snapshotId])).rows[0].rockdb_endpoint_version).toBe('v6');
       const sectorFreeze={...freeze,mutationId:randomUUID(),selectedPlaceId:sectorA,expectedAggregateRevision:await revision(sectorA)};
-      await expect(promotions.createPlaceSnapshot(actor,sectorFreeze,5)).rejects.toMatchObject({code:'snapshot_not_ready',message:expect.stringContaining(sectorB)});
+      await expect(promotions.createPlaceSnapshot(actor,sectorFreeze,6)).rejects.toMatchObject({code:'snapshot_not_ready',message:expect.stringContaining(sectorB)});
       const identities=new RockdevCatalogBindingService(pool,access,http);
       const importRequest={mutationId:randomUUID(),expectedSnapshotSha256:sealed.snapshotSha256};
       await expect(identities.reconcile(actor,sealed.snapshotId,importRequest,{authorization:'Bearer isolated-curator'}))
@@ -122,18 +121,19 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       await expect(owner.query('UPDATE rockdev.catalog_entity_bindings_v3 SET catalog_version=catalog_version+1 WHERE resource_id=$1',[sectorB])).rejects.toThrow(/receipt/iu);
       await owner.query('ROLLBACK TO SAVEPOINT identity_history_guard');
       await owner.query('RELEASE SAVEPOINT identity_history_guard');
-      const partial=await promotions.createPlaceSnapshot(actor,sectorFreeze,5);if(partial.schemaVersion!==5)throw Error('v5 expected');
+      const partial=await promotions.createPlaceSnapshot(actor,sectorFreeze,6);if(partial.schemaVersion!==6)throw Error('v6 expected');
       const partialApproach=partial.envelope.changes.find(c=>'paths' in c)!;if(!('owners' in partialApproach))throw Error('owners expected');
       expect(partialApproach.targetCatalogEntityId).toBe(entities.find(e=>e.localRef===`access:approach:${approachId}`)!.entityId);
       expect(partial.envelope.changes.filter(c=>c.entityKind==='PLACE').every(c=>c.targetCatalogEntityId!==undefined)).toBe(true);
       expect(partialApproach.owners.some(o=>o.sector.kind==='CATALOG'&&o.sector.catalogEntityId===canonicalB&&o.sector.catalogVersion===3)).toBe(true);
       const before=await approaches.forPlace(actor,sectorA);
-      await approaches.path(actor,approachId,pathB,{...common(),ownerContext:before.ownerContext,notes:{expectedRevision:1,value:'Changed outside the selected Sector'}});
+      await approaches.path(actor,approachId,pathB,{...common(),selectedSectorIds:[sectorB],ownerContext:before.ownerContext,
+        notes:{expectedRevision:1,value:'Changed outside the selected Sector'}});
       await expect(promotions.submitPlaceSnapshot(actor,partial.snapshotId,{...submit,mutationId:randomUUID(),expectedSnapshotSha256:partial.snapshotSha256,
-        expectedAggregateRevision:sectorFreeze.expectedAggregateRevision},{authorization:'Bearer isolated-curator'},5)).rejects.toMatchObject({code:'aggregate_revision_conflict'});
-      expect((await promotions.createPlaceSnapshot(actor,sectorFreeze,5)).snapshotSha256).toBe(partial.snapshotSha256);
-      const fresh=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},5);
-      if(fresh.schemaVersion!==5)throw Error('v5 required');
+        expectedAggregateRevision:sectorFreeze.expectedAggregateRevision},{authorization:'Bearer isolated-curator'},6)).rejects.toMatchObject({code:'aggregate_revision_conflict'});
+      expect((await promotions.createPlaceSnapshot(actor,sectorFreeze,6)).snapshotSha256).toBe(partial.snapshotSha256);
+      const fresh=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},6);
+      if(fresh.schemaVersion!==6)throw Error('v6 required');
       // A subsequent accepted publication advances versions while retaining the
       // same canonical identities and every earlier receipt and binding.
       const nextProposalId=randomUUID();
@@ -144,7 +144,7 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
             result,resultSha256:createHash('sha256').update(canonicalJson(result)).digest('hex')};
         }};
       await new RockdevPromotionService(pool,access,nextHttp).submitPlaceSnapshot(actor,fresh.snapshotId,
-        {mutationId:randomUUID(),expectedSnapshotSha256:fresh.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},5);
+        {mutationId:randomUUID(),expectedSnapshotSha256:fresh.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},6);
       const advanced=await new RockdevCatalogBindingService(pool,access,nextHttp).reconcile(actor,fresh.snapshotId,
         {mutationId:randomUUID(),expectedSnapshotSha256:fresh.snapshotSha256},{});
       expect(advanced.bindings.every(b=>b.catalogVersion===2)).toBe(true);
@@ -155,9 +155,8 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       const retiringAccess=await approaches.forPlace(actor,sectorA),retiring=retiringAccess.approaches[0]!;
       await approaches.retire(actor,approachId,{...common(),expectedIdentityRevision:retiring.identityRevision,
         expectedMembershipRevision:retiring.membershipRevision,ownerContext:retiringAccess.ownerContext,reason:'Access closed for every owner'});
-      await approaches.retireEndpoint(actor,entryA,'ENTRY_POINT',{...common(),expectedRevision:1,ownerContext:[],reason:'Arrival no longer available'});
-      const retirementSnapshot=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},5);
-      if(retirementSnapshot.schemaVersion!==5)throw Error('v5 retirement required');
+      const retirementSnapshot=await promotions.createPlaceSnapshot(actor,{...sectorFreeze,mutationId:randomUUID(),expectedAggregateRevision:await revision(sectorA)},6);
+      if(retirementSnapshot.schemaVersion!==6)throw Error('v6 retirement required');
       const retirementChange=retirementSnapshot.envelope.changes.find(c=>'paths' in c)!;
       if(!('retirement' in retirementChange))throw Error('Shared retirement evidence required');
       expect(retirementChange.retirement!.reason).toBe('Access closed for every owner');
@@ -173,10 +172,10 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
             resultSha256:createHash('sha256').update(canonicalJson(result)).digest('hex')};
         }};
       await new RockdevPromotionService(pool,access,retirementHttp).submitPlaceSnapshot(actor,retirementSnapshot.snapshotId,
-        {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},5);
+        {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256,expectedAggregateRevision:await revision(sectorA)}, {},6);
       await new RockdevCatalogBindingService(pool,access,retirementHttp).reconcile(actor,retirementSnapshot.snapshotId,
         {mutationId:randomUUID(),expectedSnapshotSha256:retirementSnapshot.snapshotSha256},{});
-      expect((await loadPlacePromotionSharedAccess(owner,retirementSnapshot.subtree)).access.approaches).toEqual([]);
+      expect((await loadPlacePromotionSharedAccessV3(owner,retirementSnapshot.subtree,true)).access.approaches).toEqual([]);
     });
   },30_000);
 });

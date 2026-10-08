@@ -9,11 +9,15 @@ import {
   RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema,
   RockdevOfflineWorkspaceManifestV9Schema,
   RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
+  RockdevOfflineWorkspaceManifestV14Schema,
   RockdevOfflineSyncBatchV8Schema,
   RockdevOfflineSyncResponseV8Schema,
   RockdevOfflineSyncBatchV9Schema,
   RockdevOfflineSyncReceiptV9Schema,
   RockdevOfflineSyncBatchV10Schema,RockdevOfflineSyncReceiptV10Schema,isRockdevOfflineApproachOperation,rockdevOfflineApproachTarget,
+  RockdevOfflineApproachOperationSchema,
+  RockdevOfflineSyncBatchV11Schema,RockdevOfflineSyncReceiptV11Schema,isRockdevOfflineApproachOperationV11,rockdevOfflineApproachTargetV11,
+  RockdevOfflineApproachOperationV11Schema,
   RockdevPlaceMediaResponseSchema,
   type RockdevPlaceMediaResponse,
   type RockdevRetainedOfflineSyncBatch,
@@ -22,13 +26,16 @@ import {
   type RockdevOfflineWorkspaceManifestV7, type RockdevOfflineWorkspaceManifestV8,
   type RockdevOfflineWorkspaceManifestV9,
   type RockdevOfflineWorkspaceManifestV11,type RockdevOfflineWorkspaceManifestV12,type RockdevOfflineWorkspaceManifestV13,
+  type RockdevOfflineWorkspaceManifestV14,
   type RockdevOfflineSyncResponseV8,
-  type RockdevOfflineSyncReceiptV9,type RockdevOfflineSyncReceiptV10,type RockdevOfflineOperationV10,
+  type RockdevOfflineSyncReceiptV9,type RockdevOfflineSyncReceiptV10,type RockdevOfflineSyncReceiptV11,
+  type RockdevOfflineOperationV10,type RockdevOfflineOperationV11,
   RockdevOfflinePermitEnrollmentResponseV1Schema,
   type RockdevOfflinePermitEnrollmentResponseV1,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
+import {prepareOfflineApproachRecoveryV3} from './offline-approach-recovery-v3.js';
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
 const DATABASE_VERSION = 1;
@@ -62,17 +69,19 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
     RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
-    RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema]),
+    RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
+    RockdevOfflineWorkspaceManifestV14Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
   permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
   deviceRevokedAt:IsoDateTimeSchema.optional(),
   approachSnapRadiusMetres:z.number().finite().min(1).max(100).optional(),
 }).strict().superRefine((snapshot,context)=>{
-  if((snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13)&&snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
+  if((snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14)&&
+    snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
     context.addIssue({code:"custom",path:["workspace","snapshot","accountId"],
       message:"This snapshot belongs to another account"});
-  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13){
+  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14){
     const {snapshot:binding,...state}=snapshot.workspace;
     if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256)
       context.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});
@@ -80,7 +89,8 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
 });
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
-  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11|RockdevOfflineWorkspaceManifestV12|RockdevOfflineWorkspaceManifestV13;
+  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11|RockdevOfflineWorkspaceManifestV12|
+  RockdevOfflineWorkspaceManifestV13|RockdevOfflineWorkspaceManifestV14;
 const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().extend({
   submissionState:z.literal("NEVER_ATTEMPTED"),objects:z.array(z.never()).length(0),
   sequence:z.number().int().positive().safe(),
@@ -96,7 +106,8 @@ const JournalMetadataShape={
     .strict().refine(value=>(value.fieldRevision!==undefined)!==(value.revisionKey!==undefined),
       "A recovery must identify exactly one compared revision").optional(),
 };
-function validateJournalObjects(stored:{operations:RockdevOfflineOperationV10[];objects:z.infer<typeof RockdevOfflineObjectManifestV1Schema>[]},context:z.RefinementCtx){
+function validateJournalObjects(stored:{operations:(RockdevOfflineOperationV10|RockdevOfflineOperationV11)[];
+  objects:z.infer<typeof RockdevOfflineObjectManifestV1Schema>[]},context:z.RefinementCtx){
   const photos=stored.operations.filter(operation=>(operation.kind==="PHOTO_ADD"||operation.kind==="PHOTO_REPLACEMENT")),ids=new Set<string>();
   for(const object of stored.objects){
     const photo=photos.find(operation=>operation.localPhotoId===object.objectId);
@@ -118,13 +129,20 @@ const StoredBatchV10Schema=RockdevOfflineSyncBatchV10Schema.innerType().extend(J
   if(!checked.success)for(const issue of checked.error.issues)context.addIssue(issue);
   validateJournalObjects(stored,context);
 });
+const StoredBatchV11Schema=RockdevOfflineSyncBatchV11Schema.innerType().extend(JournalMetadataShape).strict().superRefine((stored,context)=>{
+  const {accountId:_account,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
+  const checked=RockdevOfflineSyncBatchV11Schema.safeParse(batch);
+  if(!checked.success)for(const issue of checked.error.issues)context.addIssue(issue);
+  validateJournalObjects(stored,context);
+});
 
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
-  z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>|z.infer<typeof StoredBatchV10Schema>;
+  z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>|z.infer<typeof StoredBatchV10Schema>|
+  z.infer<typeof StoredBatchV11Schema>;
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
   // Digest-bound snapshots are immutable. Read them without metadata rewrites.
-  if(workspace.schemaVersion===12||workspace.schemaVersion===13)return {workspace,changed:false};
+  if(workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14)return {workspace,changed:false};
   let next = workspace, changed = false;
   if (workspace.schemaVersion === 6 && workspace.mapCatalog !== null) {
     // Retain old field queues, but require a current catalog/map download.
@@ -158,7 +176,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if ([6,7,8,9,11,12,13].includes(candidate.workspace.schemaVersion)) {
+  if ([6,7,8,9,11,12,13,14].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
     return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
@@ -185,7 +203,7 @@ const QueueStateSchema = z.object({
   earlierAttemptsUnknown: z.boolean(),
   lastAttemptAt: IsoDateTimeSchema.optional(),
   receipt: z.union([RockdevOfflineSyncReceiptV1Schema,RockdevOfflineSyncResponseV8Schema,
-    RockdevOfflineSyncReceiptV9Schema,RockdevOfflineSyncReceiptV10Schema]).optional(),
+    RockdevOfflineSyncReceiptV9Schema,RockdevOfflineSyncReceiptV10Schema,RockdevOfflineSyncReceiptV11Schema]).optional(),
   error: z.string().max(2_000).optional(),
 }).strict();
 type QueueState = z.infer<typeof QueueStateSchema>;
@@ -194,9 +212,10 @@ export interface RockdevOfflineQueueEntry extends QueueState {
   submissionState: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
-  RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10): boolean {
+  RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11): boolean {
   if(!receipt)return false;
-  if("schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10))return receipt.stage!=="RETRY_PENDING";
+  if("schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10||receipt.schemaVersion===11))
+    return receipt.stage!=="RETRY_PENDING";
   return "results" in receipt?receipt.results.every(result=>result.status!=="DEFERRED"):
     ["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage);
 }
@@ -465,7 +484,8 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = batchInput.schemaVersion===10?StoredBatchV10Schema.parse(batchInput):batchInput.schemaVersion===9?StoredBatchV9Schema.parse(batchInput):
+    const batch = batchInput.schemaVersion===11?StoredBatchV11Schema.parse(batchInput):
+      batchInput.schemaVersion===10?StoredBatchV10Schema.parse(batchInput):batchInput.schemaVersion===9?StoredBatchV9Schema.parse(batchInput):
       batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
       RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
@@ -491,10 +511,33 @@ export class RockdevEncryptedOfflineStore {
         op.operationId===compared.original.operationId||entries.some(e=>e.batch.sequence>=batch.sequence))
         throw Error('The workspace or draft changed. Refresh and compare this approach again.');
     }
-    if(batch.schemaVersion===9||batch.schemaVersion===10)for(const operation of batch.operations){
-      if(isRockdevOfflineApproachOperation(operation))for(const reference of operation.journalDependencies??[]){
+    if(batch.schemaVersion===11&&batch.recoveryOf&&batch.operations.some(operation=>
+      isRockdevOfflineApproachOperationV11(operation)&&operation.legacyRecoveryOf)){
+      if(batch.operations.length!==1||!batch.recoveryOf.revisionKey)throw Error('A legacy access recovery requires one explicitly compared draft.');
+      const read=this.database.transaction(['queue','records'],'readonly'),readDone=transactionPromise(read);
+      const indexes=await requestPromise(read.objectStore('queue').getAll()) as QueueIndex[];
+      const ids=['snapshot',...indexes.flatMap(index=>[`queue:${index.id}`,`queue-state:${index.id}`])];
+      const encrypted=await Promise.all(ids.map(id=>requestPromise(read.objectStore('records').get(id)) as Promise<EncryptedRecord|undefined>));
+      await readDone;recoveryView={indexes,records:ids.map((id,index)=>({id,record:encrypted[index]}))};
+      const snapshot=await this.loadSnapshot(),entries=await this.queueEntries(),operation=batch.operations[0]!;
+      if(!snapshot||snapshot.identity.id!==batch.accountId||snapshot.workspace.schemaVersion!==14||snapshot.deviceRevokedAt)
+        throw Error('Refresh this account’s current entry-free workspace before access recovery.');
+      if(!isRockdevOfflineApproachOperationV11(operation)||!operation.legacyRecoveryOf)
+        throw Error('A legacy access recovery requires its original v10 action.');
+      const legacy=operation.legacyRecoveryOf,selected=operation.kind==='APPROACH_SEGMENT'?operation.selectedOwners:undefined;
+      const compared=prepareOfflineApproachRecoveryV3(legacy.batchId,legacy.operationId,snapshot.workspace,entries,selected);
+      if(compared.deviceId!==batch.deviceId||legacy.operationSha256!==compared.operationSha256||
+        compared.revisionKey!==batch.recoveryOf.revisionKey||legacy.revisionKey!==compared.revisionKey||
+        canonicalJson(operation)!==canonicalJson({...compared.operation,operationId:operation.operationId,observedAt:operation.observedAt})||
+        operation.operationId===compared.original.operationId||entries.some(entry=>entry.batch.sequence>=batch.sequence))
+        throw Error('The workspace or legacy draft changed. Refresh and compare this access recovery again.');
+    }
+    if(batch.schemaVersion===9||batch.schemaVersion===10||batch.schemaVersion===11)for(const operation of batch.operations){
+      const references=batch.schemaVersion===11&&isRockdevOfflineApproachOperationV11(operation)?operation.journalDependencies:
+        batch.schemaVersion===10&&isRockdevOfflineApproachOperation(operation)?operation.journalDependencies:undefined;
+      for(const reference of references??[]){
         const source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
-        if(sourceBatch.schemaVersion!==10||sourceBatch.accountId!==batch.accountId||sourceBatch.deviceId!==batch.deviceId||
+        if(sourceBatch.schemaVersion!==batch.schemaVersion||sourceBatch.accountId!==batch.accountId||sourceBatch.deviceId!==batch.deviceId||
           sourceBatch.sequence>=batch.sequence||!sourceBatch.operations.some(o=>o.operationId===reference.operationId))
           throw new Error('An approach draft requires its original account and device journal dependency.');
         sourceRecords.push(source.batchRecord);
@@ -502,15 +545,19 @@ export class RockdevEncryptedOfflineStore {
       if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM"){
         if(operation.replacement.batchId===batch.batchId)continue;
         const reference=operation.replacement,source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
-        const replacement=(sourceBatch.schemaVersion===9||sourceBatch.schemaVersion===10)?sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
-        if((sourceBatch.schemaVersion!==9&&sourceBatch.schemaVersion!==10)||sourceBatch.accountId!==batch.accountId||replacement?.kind!=="PHOTO_REPLACEMENT"||
+        const replacement=(sourceBatch.schemaVersion===9||sourceBatch.schemaVersion===10||sourceBatch.schemaVersion===11)?
+          sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
+        if((sourceBatch.schemaVersion!==9&&sourceBatch.schemaVersion!==10&&sourceBatch.schemaVersion!==11)||
+          sourceBatch.accountId!==batch.accountId||replacement?.kind!=="PHOTO_REPLACEMENT"||
           replacement.localReplacementId!==reference.localReplacementId)throw new Error("Confirmation requires the original account replacement journal");
         sourceRecords.push(source.batchRecord);continue;
       }
       if(operation.kind!=="TOPO_MARKUP"||operation.photo.referenceKind!=="JOURNAL_PHOTO"||operation.photo.batchId===batch.batchId)continue;
       const reference=operation.photo,source=await this.readQueue(reference.batchId),sourceBatch=source.entry.batch;
-      const photo=(sourceBatch.schemaVersion===9||sourceBatch.schemaVersion===10)?sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
-      if((sourceBatch.schemaVersion!==9&&sourceBatch.schemaVersion!==10)||sourceBatch.accountId!==batch.accountId||(photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||
+      const photo=(sourceBatch.schemaVersion===9||sourceBatch.schemaVersion===10||sourceBatch.schemaVersion===11)?
+        sourceBatch.operations.find(item=>item.operationId===reference.operationId):undefined;
+      if((sourceBatch.schemaVersion!==9&&sourceBatch.schemaVersion!==10&&sourceBatch.schemaVersion!==11)||
+        sourceBatch.accountId!==batch.accountId||(photo?.kind!=="PHOTO_ADD"&&photo?.kind!=="PHOTO_REPLACEMENT")||
         photo.localPhotoId!==operation.photo.localPhotoId||photo.photo.sha256!==operation.markup.image.sha256||
         photo.photo.width!==operation.markup.image.width||photo.photo.height!==operation.markup.image.height||
           photo.kind==="PHOTO_REPLACEMENT"&&(!operation.problemTarget||!photo.sourceProblems.some(problem=>problem.problemId===operation.problemTarget?.sourceProblemId))||
@@ -551,7 +598,8 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(raw);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(raw);
     else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(raw);
     else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
     else RockdevRetainedOfflineSyncBatchSchema.parse(raw);
@@ -574,8 +622,9 @@ export class RockdevEncryptedOfflineStore {
     const done = transactionPromise(transaction);
     const indexes = await requestPromise(transaction.objectStore("queue").getAll()) as QueueIndex[];
     await done;
-    return Promise.all(indexes.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .map(async (index) => (await this.readQueue(index.id)).entry));
+    const entries=await Promise.all(indexes.map(async index=>(await this.readQueue(index.id)).entry));
+    return entries.sort((a,b)=>a.batch.sequence-b.batch.sequence||a.batch.createdAt.localeCompare(b.batch.createdAt)||
+      a.batch.batchId.localeCompare(b.batch.batchId));
   }
 
   async pendingBatches(): Promise<RockdevQueuedOfflineBatch[]> {
@@ -621,24 +670,33 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
-    RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10): Promise<void> {
-    const receipt = "schemaVersion" in input&&input.schemaVersion===10?RockdevOfflineSyncReceiptV10Schema.parse(input):"schemaVersion" in input&&input.schemaVersion===9?RockdevOfflineSyncReceiptV9Schema.parse(input):
+    RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11): Promise<void> {
+    const receipt = "schemaVersion" in input&&input.schemaVersion===11?RockdevOfflineSyncReceiptV11Schema.parse(input):
+      "schemaVersion" in input&&input.schemaVersion===10?RockdevOfflineSyncReceiptV10Schema.parse(input):
+      "schemaVersion" in input&&input.schemaVersion===9?RockdevOfflineSyncReceiptV9Schema.parse(input):
       "results" in input?RockdevOfflineSyncResponseV8Schema.parse(input):RockdevOfflineSyncReceiptV1Schema.parse(input);
     if (receipt.batchId !== batchId) throw new Error("Offline receipt identity mismatch");
     const queued=(await this.readQueue(batchId)).entry.batch;
-    if((queued.schemaVersion===10)!==("schemaVersion" in receipt&&receipt.schemaVersion===10)||
+    if((queued.schemaVersion===11)!==("schemaVersion" in receipt&&receipt.schemaVersion===11)||
+      (queued.schemaVersion===10)!==("schemaVersion" in receipt&&receipt.schemaVersion===10)||
       (queued.schemaVersion===9)!==("schemaVersion" in receipt&&receipt.schemaVersion===9)||
       (queued.schemaVersion===8)!==("schemaVersion" in receipt&&receipt.schemaVersion===8))
       throw new Error("Offline receipt protocol does not match its saved batch");
-    if((queued.schemaVersion===9||queued.schemaVersion===10)&&"schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10)){
+    if((queued.schemaVersion===9||queued.schemaVersion===10||queued.schemaVersion===11)&&"schemaVersion" in receipt&&
+      (receipt.schemaVersion===9||receipt.schemaVersion===10||receipt.schemaVersion===11)){
       const ids=new Set(receipt.results.map(result=>result.operationId));
       if(ids.size!==queued.operations.length||receipt.results.length!==queued.operations.length||
         queued.operations.some(operation=>!ids.has(operation.operationId)))throw new Error("Offline receipt operations do not match the saved batch");
       for(const operation of queued.operations){
         const result=receipt.results.find(value=>value.operationId===operation.operationId)!;
-        if(isRockdevOfflineApproachOperation(operation)&&result.status==='APPLIED'){
-          const expected=rockdevOfflineApproachTarget(operation),mutation=receipt.schemaVersion===10?
-            receipt.results.find(value=>value.operationId===operation.operationId)?.approachMutation:undefined;
+        const approachOperation=queued.schemaVersion===11?isRockdevOfflineApproachOperationV11(operation):
+          queued.schemaVersion===10&&isRockdevOfflineApproachOperation(operation);
+        if(approachOperation&&result.status==='APPLIED'){
+          const expected=queued.schemaVersion===11?
+            rockdevOfflineApproachTargetV11(RockdevOfflineApproachOperationV11Schema.parse(operation)):
+            rockdevOfflineApproachTarget(RockdevOfflineApproachOperationSchema.parse(operation)),
+            mutation=receipt.schemaVersion===10||receipt.schemaVersion===11?
+              receipt.results.find(value=>value.operationId===operation.operationId)?.approachMutation:undefined;
           if(!mutation||mutation.mutationId!==operation.operationId||mutation.resourceKind!==expected.resourceKind||
             mutation.resourceId!==expected.resourceId||result.recordId!==expected.resourceId)
             throw new Error('The approach receipt does not bind its original operation and resource');
@@ -667,10 +725,12 @@ export class RockdevEncryptedOfflineStore {
     const prior = await this.readQueue(batchId);
     if (prior.entry.submissionState !== "NEVER_ATTEMPTED") throw new Error("Only never-submitted local work can be discarded");
     const entries=await this.queueEntries();
-    if(entries.some(entry=>entry.batch.schemaVersion===10&&entry.batch.batchId!==batchId&&
-      entry.batch.operations.some(op=>isRockdevOfflineApproachOperation(op)&&op.journalDependencies?.some(r=>r.batchId===batchId))))
+    if(entries.some(entry=>(entry.batch.schemaVersion===10||entry.batch.schemaVersion===11)&&entry.batch.batchId!==batchId&&
+      entry.batch.operations.some(op=>entry.batch.schemaVersion===11&&isRockdevOfflineApproachOperationV11(op)?
+        op.journalDependencies?.some(reference=>reference.batchId===batchId):entry.batch.schemaVersion===10&&isRockdevOfflineApproachOperation(op)?
+          op.journalDependencies?.some(reference=>reference.batchId===batchId):false)))
       throw new Error('This approach journal is required by a later draft. Discard the dependent draft first.');
-    if(entries.some(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&entry.batch.batchId!==batchId&&
+    if(entries.some(entry=>(entry.batch.schemaVersion===9||entry.batch.schemaVersion===10||entry.batch.schemaVersion===11)&&entry.batch.batchId!==batchId&&
       entry.batch.operations.some(operation=>operation.kind==="TOPO_MARKUP"&&
         operation.photo.referenceKind==="JOURNAL_PHOTO"&&operation.photo.batchId===batchId||
         operation.kind==="PHOTO_REPLACEMENT_CONFIRM"&&operation.replacement.batchId===batchId)))
@@ -708,7 +768,7 @@ export class RockdevEncryptedOfflineStore {
     if(prior)return 0;
     let retained=0;
     for(const entry of await this.queueEntries()){
-      if(entry.batch.schemaVersion===8||entry.batch.schemaVersion===9||entry.batch.schemaVersion===10||
+      if(entry.batch.schemaVersion===8||entry.batch.schemaVersion===9||entry.batch.schemaVersion===10||entry.batch.schemaVersion===11||
         entry.submissionState!=="NEVER_ATTEMPTED")continue;
       retained+=1;
     }

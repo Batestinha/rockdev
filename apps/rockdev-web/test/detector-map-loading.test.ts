@@ -1,6 +1,6 @@
 import {describe,it,expect,vi,beforeEach} from 'vitest';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {loadDetectorCandidates} from '../src/detector-review-api.js';
+import {loadDetectorCandidates,loadDetectorCandidateSnapshot} from '../src/detector-review-api.js';
 vi.mock('@topomare/rockdev-web-ui',()=>({apiRequest:vi.fn()}));
 const request=vi.mocked(apiRequest),view={west:-9.3,south:38.4,east:-8.8,north:38.6};
 const id=(i:number)=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
@@ -43,5 +43,47 @@ describe('progressive candidate map loading',()=>{
     request.mockResolvedValueOnce(page([1],id(1))).mockResolvedValueOnce(page([1],id(1)));
     await expect(loadDetectorCandidates(view)).rejects.toThrow('pagination did not advance');
     expect(request).toHaveBeenCalledTimes(2);
+  });
+});
+describe('rendered candidate snapshots do not flash while paging',()=>{
+  beforeEach(()=>request.mockReset());
+  const empty={candidates:[],truncated:false};
+  const signal=()=>new AbortController().signal;
+  it('shows a fast initial page, skips intermediate snapshots, then publishes all candidates',async()=>{
+    request.mockResolvedValueOnce(page([1],id(1))).mockResolvedValueOnce(page([2],id(2))).mockResolvedValueOnce(page([3]));
+    const updates=vi.fn();await loadDetectorCandidateSnapshot(view,empty,signal(),updates);
+    expect(updates.mock.calls.map(([s])=>s.candidates.length)).toEqual([1,3]);
+  });
+  it('holds the complete old map until every new page has arrived',async()=>{
+    const previous={...empty,candidates:JSON.parse(await page([1,2,3,4]).text()).candidates};
+    let release!:(r:Response)=>void;const pending=new Promise<Response>(r=>{release=r;});
+    request.mockResolvedValueOnce(page([2],id(2))).mockReturnValueOnce(pending);
+    const updates=vi.fn(),loaded=loadDetectorCandidateSnapshot(view,previous,signal(),updates);
+    await vi.waitFor(()=>expect(request).toHaveBeenCalledTimes(2));expect(updates).not.toHaveBeenCalled();
+    release(page([3,5]));await loaded;expect(updates).toHaveBeenCalledTimes(1);
+    expect(updates.mock.calls[0]![0].candidates.map((c:{candidateId:string})=>c.candidateId)).toEqual([id(2),id(3),id(5)]);
+  });
+  it('does not invalidate the rendered array for an identical poll',async()=>{
+    request.mockResolvedValueOnce(page([1,2]));const previous=await loadDetectorCandidates(view);
+    request.mockResolvedValueOnce(page([1],id(1))).mockResolvedValueOnce(page([2]));
+    const updates=vi.fn();await loadDetectorCandidateSnapshot(view,previous,signal(),updates);
+    expect(updates).not.toHaveBeenCalled();
+  });
+  it('keeps the previous complete snapshot on refresh failure',async()=>{
+    request.mockResolvedValueOnce(page([1,2]));const previous=await loadDetectorCandidates(view);
+    request.mockResolvedValueOnce(page([1],id(1))).mockRejectedValueOnce(new Error('offline'));
+    const updates=vi.fn();await expect(loadDetectorCandidateSnapshot(view,previous,signal(),updates)).rejects.toThrow('offline');
+    expect(updates).not.toHaveBeenCalled();
+  });
+  it('retains all successfully loaded initial pages if the last one fails',async()=>{
+    request.mockResolvedValueOnce(page([1],id(1))).mockResolvedValueOnce(page([2],id(2))).mockRejectedValueOnce(new Error('offline'));
+    const updates=vi.fn();await expect(loadDetectorCandidateSnapshot(view,empty,signal(),updates)).rejects.toThrow('offline');
+    expect(updates.mock.calls.map(([s])=>s.candidates.length)).toEqual([1,2]);
+  });
+  it('never commits a superseded viewport',async()=>{
+    const controller=new AbortController(),updates=vi.fn(()=>controller.abort());
+    request.mockResolvedValueOnce(page([1],id(1)));
+    await expect(loadDetectorCandidateSnapshot(view,empty,controller.signal,updates)).rejects.toMatchObject({name:'AbortError'});
+    expect(updates).toHaveBeenCalledTimes(1);
   });
 });

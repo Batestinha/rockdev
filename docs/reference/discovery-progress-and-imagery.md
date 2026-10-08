@@ -2,8 +2,8 @@
 
 Discovery exposes authenticated, read-only `/v5/rockdev/detector/progress` and
 `/v7/rockdev/detector/coverage` projections. The first separates acquisition,
-registration, LiDAR scans and imagery scans. A worker is running only while its
-lease is valid and processing is enabled. The second uses indexed footprints,
+registration, LiDAR scans and imagery scans. Worker activity is derived from
+leases and reports, not a direct host process check. The second uses indexed footprints,
 selects fixed native grid cells intersecting the survey and viewport, and coarsens its grid
 to keep responses below 500 features. Coverage describes processed source
 extents; nodata gaps and field suitability are not established by completion.
@@ -22,9 +22,12 @@ heartbeats, completion time, retry time and a map location button. Verified-byte
 progress excludes the file currently in transit. Download evidence remains
 separate from scan completion and field review.
 
-The right panel names the file currently downloading from its frozen inventory.
-Its determinate bar counts verified files; an in-flight file uses an indeterminate
-bar because the existing acquisition evidence does not report partial byte counts.
+The right panel names the last reported file from its frozen inventory and shows
+the last worker report time. Its determinate bar counts verified files. It does
+not animate a live transfer: partial byte counts and physical worker presence are
+not established by the acquisition evidence. A valid lease can outlive a stopped
+worker; the retained `workerAlive` API field is this lease projection, not proof
+that a process is running now.
 **Detection activity** refreshes every five seconds and shows the leased cell,
 source files, reported processing stage and completed-stage count. Stages have
 unequal durations; the bar is not an estimated time percentage. A disconnected or
@@ -44,9 +47,9 @@ coverage concurrency is limited to two reads, and abandoned queued camera
 requests are discarded before acquiring a database connection. Source payloads
 are decoded only for the bounded page; global views preserve the same policy.
 
-The orange **Downloading data now** map state requires a current DGT claim or
+The **Last reported: downloading data** map state requires a current DGT claim or
 heartbeat lease and a downloading event. An expired lease, paused area or failed
-job cannot remain live. Verification has its own state. Current transfers take
+job cannot retain this state. Verification has its own last-reported state. These reports take
 precedence over earlier processed sources in all three coverage source modes;
 the selected area's scan and source measurements remain visible. Global status
 explains when the bounded processing backlog or pending source registration
@@ -93,20 +96,24 @@ square shape; measured source areas disclose gaps inside them. The legend uses t
 polygon fills and borders as the map. Viewport refreshes retain existing coverage
 until the replacement arrives, and unchanged GeoJSON does not rebuild sources.
 
-Administrators use **Select priority cells** and explicitly submit **Prioritise
-selected cells**. Click replaces the draft, Ctrl/Cmd-click toggles, Shift adds,
-and Alt removes. Drag selects intersecting cells; Space-drag pans and Escape
-cancels the drag. Replace/Add/Remove controls, Undo and Clear provide visible
-alternatives. Resolution uses the actual 512 m survey grid independently of
-rendered coverage; summaries never become targets. Draft outlines survive
-coverage visibility changes and switching to 3D; precise selection uses 2D.
+Administrators create persistent **Manual scanning selections**. Click replaces
+the map draft, Ctrl/Cmd-click toggles, Shift adds, and Alt removes. Drag includes
+every 512 m cell having positive-area overlap with the gesture; Space-drag pans
+and Escape cancels the drag. Replace/Add/Remove, Undo and Clear remain available.
+There is no cell limit per selection, submission, or pending queue. API paging is
+only a transport bound and never truncates the stored selection.
 
-The preview shows download, scan and publication needs, ready/excluded cells,
-and the shared limit of 100 pending cells. Oversized selections are rejected
-without truncation. Existing completed outputs are reused; selection does not
-request a rescan. Manual priority follows acquisition, registration, scan and
-publication. Available selected publications precede more selected scans, with
-request order preserved within each stage. Current jobs finish first.
+A selection can instead include a complete configured source snapshot or named
+features within it. Source packages are rows with generic structured-file or
+live-service adapter keys: labels such as SNAC and REFLOA are deployment data,
+not application enums. Snapshot features are intersected with the reviewed
+mainland boundary using positive-area overlap and the whole intersecting 512 m
+cell is retained. Operators can then add or remove individual cells.
+
+Geology and mapped-settlement filters are explicit per selection and default to
+on. Their exact input snapshots and masks freeze when a selection is queued.
+They are contextual exclusions, not access-permission evidence. Existing
+completed outputs are reused; a selection does not implicitly rescan them.
 
 Cells move through **Scanning → Scanned, awaiting publication → Publishing
 layers → Ready**. Ready requires usable published layers for completed inputs;
@@ -118,28 +125,23 @@ otherwise equally urgent jobs, compatible checkpoints and completed work in
 the same cell prefer efficient continuation. The worker never waits for a
 partial cell's download, dependency, or retry timer to become eligible.
 
-**Priority rules** are separate from manual selections. Named, enabled rules
-match drawn areas, imported administrative polygons, structured geological
-units and proportions, distances, registered source data, missing/outdated
-coverage, or measured terrain statistics. Missing measurements are Unknown.
-Geological reference images do not determine lithology. Native LiDAR publication
-records mean slope and RMS height residual against a 3 × 3 pixel local mean.
+Automatic plans and priority rules no longer admit work. Historical plans,
+receipts, and completed automatic cells remain readable. Cells already scanned
+automatically are migrated into the maintenance envelope, while unstarted
+automatic expansion is not carried forward.
 
-Rules contribute a bounded −100…+100 adjustment to automatic work; queue age
-also contributes. Manual requests always outrank rules. Download areas inherit
-their highest dependent cell's score without promoting neighbouring scans.
-Started work retains its decision through publication. Rule edits affect only
-unstarted work after a complete, current preview is applied. Preview computation
-runs in resumable worker batches and reports whole-survey counts, Unknown
-inputs, affected cells and explanations. Up to 100 examples can be outlined on
-the map. Rule priority changes order; admission exclusions remain separate.
+Several selections may remain drafted, queued, paused, or edited independently.
+Queue order is explicit; all fresh selections precede maintenance selections.
+Pausing one selection lets the next eligible selection proceed. An optional
+pause-after-completion stops the queue. Cancellation removes only future
+priority, and already admitted jobs may finish against their immutable decision.
 
-**Pause scanning** stops issuing work and the worker checkpoints under the existing
-pause protocol. **Resume scanning** continues pending work. **Automatic scanning**
-is independent: disabling it permits manual requests while preventing new ordinary
-scans and acquisitions. Already issued source preparation may finish. Re-enabling
-it continues the automatic queue after eligible manual work. Both controls and
-manual requests are authenticated admin mutations with retained audit records.
+Maintenance selection geometry is intersected with the retained lineage of
+explicitly selected cells plus migrated completed cells. Refreshing a mainland
+boundary or source snapshot cannot enlarge that lineage. Source refresh defaults
+to 30 days, supports per-package overrides and on-demand requests, and activates
+only a complete immutable snapshot. A failed refresh records its error and keeps
+the last complete snapshot active.
 
 The admission gate runs before prediction. An entirely offshore core is skipped.
 A geological exclusion requires the entire core to be covered by active units

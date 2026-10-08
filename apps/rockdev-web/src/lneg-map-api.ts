@@ -1,6 +1,9 @@
-import {LnegLegendsResponseSchema,LnegMapResponseSchema,type LnegMapSummary} from '@topomare/rockdev-contracts';
+import {LnegBoundsSchema,LnegLegendsResponseSchema,LnegMapResponseSchema,type LnegMapSummary} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 const idPattern=/^[a-z0-9][a-z0-9._-]{0,79}$/u;
+export function canListLnegMaps(bounds:{west:number;south:number;east:number;north:number}){
+  const {west,south,east,north}=bounds;return LnegBoundsSchema.safeParse({west,south,east,north}).success;
+}
 export async function loadLnegMaps(bounds:{west:number;south:number;east:number;north:number;zoom?:number},page:number,signal?:AbortSignal){
   const query=new URLSearchParams({...Object.fromEntries(Object.entries(bounds).filter(([,value])=>value!==undefined).map(([key,value])=>[key,String(value)])),page:String(page)});
   const response=await apiRequest(`/v5/rockdev/geology/legends?${query}`,signal?{signal}:undefined);

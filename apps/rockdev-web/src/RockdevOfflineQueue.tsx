@@ -61,7 +61,7 @@ export function RockdevOfflineQueue() {
           label: <Space wrap><Typography.Text>{title}</Typography.Text><Tag color={needsReview?"orange":label==="Saved in Rockdev"?"green":"blue"}>{t(label)}</Tag>
           <Typography.Text type="secondary">{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</Typography.Text></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==8&&(entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
+            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
             {entry.receipt&&"results" in entry.receipt?entry.receipt.results.filter(result=>
               ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={"mutationId" in result?result.mutationId:result.operationId}
               type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`}
@@ -84,12 +84,20 @@ export function RockdevOfflineQueue() {
                       catch(caught){setError(caught instanceof Error?caught.message:"Could not recover field draft");}}}>
                     <Button size="small" disabled={!offline.online||!offline.unlocked}>{t("Retry my saved value")}</Button>
                   </Popconfirm>:null}</>}/>):null}
+            {entry.batch.schemaVersion===10?entry.batch.operations.filter(operation=>isRockdevOfflineApproachOperation(operation)&&
+              !results.some(result=>'operationId' in result&&result.operationId===operation.operationId&&
+                (result.status==='APPLIED'||['STALE','REVOKED','REJECTED'].includes(result.status)))).map(operation=><Alert
+                key={`legacy:${operation.operationId}`} type="info" showIcon message={t('Legacy approach draft retained')}
+                description={<><div>{t('This saved v10 draft will not be submitted through the retired entry-point contract.')}</div>
+                  <Button size="small" disabled={!offline.online||!offline.unlocked} onClick={()=>setApproachReview({
+                    batchId:entry.batch.batchId,operationId:operation.operationId,
+                  })}>{t('Compare approach draft')}</Button></>}/>):null}
             <Descriptions size="small" column={1} items={[
               { key: "id", label: t("Batch"), children: entry.batch.batchId },
               { key: "attempts", label: t("Submission attempts"), children: `${entry.attempts}${entry.earlierAttemptsUnknown ? t(" recorded; earlier attempts unknown") : ""}` },
               { key: "last", label: t("Last attempt"), children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString(dateLocale) : t("None recorded") },
               { key: "retry", label: t("Retry"), children: t(terminal ? "Review result above" :
-                entry.batch.schemaVersion!==8&&(entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10)?"Retired batch":"Waiting for a connection or field lease") },
+                entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11?"Retired batch":"Waiting for a connection or field lease") },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
             {entry.receipt&&"failureCode" in entry.receipt&&entry.receipt.failureCode?

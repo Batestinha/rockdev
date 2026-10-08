@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {discoveryDigest} from '../src/rockdev/discovery-support.js';
+import {discoveryDigest,discoveryUuid} from '../src/rockdev/discovery-support.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
@@ -8,9 +8,13 @@ import {nationalCoverageStatus} from '../src/rockdev/national-coverage-status.js
 import {NationalRawAssetsService} from '../src/rockdev/national-raw-assets-service.js';
 import {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-service.js';
 import {requestManualDiscoveryScans} from '../src/rockdev/discovery-scan-controls.js';
+import {previewScanningPlan,advanceScanningPreview,applyScanningPlan,scanningPlanStatus} from '../src/rockdev/scanning-plan-service.js';
+import {requestScanningManualBatch} from '../src/rockdev/scanning-progress-service.js';
+import {queueScanningRegistration} from '../src/rockdev/scanning-maintenance.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
-  it.each(['REGISTER','COMPLETED'])('registers %s acquisition evidence atomically, with pause, backlog and raw recovery',async(initialState)=>{
+  it.each([{initialState:'REGISTER',versioned:false,preexisting:false},{initialState:'COMPLETED',versioned:false,preexisting:false},
+    {initialState:'COMPLETED',versioned:true,preexisting:false},{initialState:'COMPLETED',versioned:true,preexisting:true}])('registers $initialState acquisition evidence (versioned=$versioned, preexisting=$preexisting) atomically, with pause, backlog and raw recovery',async({initialState,versioned,preexisting})=>{
     await discoveryDatabaseFixture(file!,async(owner,api)=>{
     const discovery=new DiscoveryService(api),service=new NationalAcquisitionService(api),raw=new NationalRawAssetsService(api),actor=randomUUID(),boundary=randomUUID(),fake=discoveryDigest(randomUUID()),now=new Date().toISOString();let planId:string|undefined;
     {
@@ -57,11 +61,47 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
         analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'backlog.tif',sha256:fake,byteSize:100,metricBounds:[0,0,8192,4096]}]},
         geography:background,modality:'LIDAR',territory:'MAINLAND',priority:100},null);
       expect(Number((await owner.query("SELECT count(*) n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0].n)).toBeGreaterThanOrEqual(100);
-      await requestManualDiscoveryScans(api,actor,{requestId:randomUUID(),cells:[{x:-150,y:-258}]});
+      if(versioned){
+        const origin=(await owner.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point(-150*512+256,-258*512+256),3763),4326))::jsonb->\'coordinates\' point')).rows[0].point;
+        const preview=await previewScanningPlan(api,actor,{requestId:randomUUID(),expectedRevision:0,plan:{schemaVersion:1,name:'Register selected cold inputs',origin,
+          manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[{id:randomUUID(),parentId:null,name:'Automatic',kind:'STAGE',enabled:true,selector:{kind:'REMAINING'}}]}});
+        for(let i=0;i<30;i++){await advanceScanningPreview(owner,256);if((await scanningPlanStatus(owner,preview.revision)).preview?.state==='READY')break;}
+        const status=await scanningPlanStatus(owner,preview.revision);expect(status.preview?.state).toBe('READY');
+        await applyScanningPlan(api,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:status.preview!.sha256});
+        const batch=randomUUID();await requestScanningManualBatch(api,actor,{requestId:batch,cells:[{x:-150,y:-258}],pauseAfterCompletion:false});
+        expect((await scanningPlanStatus(owner)).manualBatches.find(b=>b.id===batch)).toMatchObject({completedAt:null,unavailable:0});
+      }else await requestManualDiscoveryScans(api,actor,{requestId:randomUUID(),cells:[{x:-150,y:-258}]});
+      let existingJob:string|undefined;
+      if(preexisting){
+        const geography=(await owner.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1*8000,$2*8000,($1+1)*8000,($2+1)*8000,3763),4326))::jsonb g`,[cell.cell_x,cell.cell_y])).rows[0].g;
+        const payload={cellId:cell.id,geography,receipt:{jobId:job,receiptSha256:receipt.receiptSha256,completedAt:now,
+          objects:[{objectKey:object.objectKey,sha256:fake,byteSize:100,gdalProfile:object.gdalProfile}]}};
+        const hash=discoveryDigest({kind:'REGISTER_SOURCE',payload});existingJob=discoveryUuid(hash);
+        await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,attempts,failure_code)
+          VALUES($1,$2,'REGISTER_SOURCE',$3,$2,'MAINLAND',95,4,'DISCOVERY_STAGE_FAILED')`,[existingJob,hash,payload]);
+        await owner.query(`INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id,present) VALUES($1,100,$2,false)`,[fake,job]);
+        expect((await owner.query('SELECT rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[existingJob])).rows[0].allowed).toBe(false);
+      }
       expect(await service.pending(true)).toBe(true);
+      const {pendingHeavyWork}=await import(new URL('../../../ops/production/pending-heavy-work.mjs',import.meta.url).href);
+      const admission=()=>pendingHeavyWork(api,{discoveryEnabled:true,dgtEnabled:false,discovery,
+        nationalAcquisition:service,dgt:{}});
+      if(preexisting)expect((await admission())['rockdev-detector'].foreground.queued).toBe(1);
       expect(await service.queueRegistration()).toBe(1);
       expect(await service.queueRegistration()).toBe(0);
       expect(await service.pending(true)).toBe(false);
+      // Input preparation carries the user's priority, but a prepared job must
+      // not repeatedly start detector workers while acquisition is still pending.
+      expect((await admission())['rockdev-detector'].foreground.queued).toBe(0);
+      // Input preflight belongs before registration, not in a failed scan retry.
+      expect(await discovery.claim('foreground')).toBeUndefined();
+      const inputCheck=await raw.claim();expect(inputCheck?.sha256).toBe(fake);
+      await raw.reacquired({operationId:inputCheck!.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey});
+      expect(await service.queueRegistration()).toBe(0);
+      expect(await raw.claim()).toBeUndefined();
+      expect((await admission())['rockdev-detector'].foreground.queued).toBe(1);
+      if(existingJob)expect((await owner.query('SELECT attempts,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[existingJob])).rows[0])
+        .toEqual({attempts:4,failure_code:'DISCOVERY_STAGE_FAILED'});
       const work=(await discovery.claim('foreground'))!;expect(work.kind).toBe('REGISTER_SOURCE');
       if(work.kind!=='REGISTER_SOURCE')throw new Error('fixture registration work required');
       expect(work.payload.cellId).toBe(cell.id);
@@ -82,11 +122,23 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(1);
       if(initialState==='COMPLETED')expect((await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0]).toEqual(originalCell);
       expect(await service.queueRegistration()).toBe(0);
+      if(versioned)expect(await queueScanningRegistration(owner,input=>discovery.register(input,null,owner))).toBe(true);
       const selectedScan=await discovery.claim('foreground');expect(selectedScan?.kind).toBe('SCAN');
       if(selectedScan?.kind!=='SCAN'||!('terrain' in selectedScan.payload))throw Error('Selected LiDAR scan was not scheduled');
       expect(selectedScan.payload.terrain.cell.bounds.slice(0,2)).toEqual([-150*512,-258*512]);
       expect((await owner.query('SELECT rockdev.discovery_job_priority(j) p FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].p.source).toBe('MANUAL');
       await discovery.failed(selectedScan.jobId,selectedScan.leaseId,'FIXTURE_RELEASE_LEASE');
+      // Known missing input is queued before scan admission, with no rejected
+      // detector attempt. Rechecking shared bytes must not cancel a live lease.
+      await owner.query('UPDATE rockdev.national_raw_cache SET present=false WHERE sha256=$1',[fake]);
+      await raw.prepareScan(selectedScan.jobId,[fake],owner);
+      expect((await owner.query('SELECT rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].allowed).toBe(false);
+      await owner.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[selectedScan.jobId,randomUUID()]);
+      expect((await owner.query('SELECT rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].allowed).toBe(true);
+      await owner.query("UPDATE rockdev.discovery_jobs SET state='QUEUED',lease_id=NULL,lease_until=NULL WHERE id=$1",[selectedScan.jobId]);
+      const scanInput=await raw.claim();expect(scanInput?.sha256).toBe(fake);
+      await raw.reacquired({operationId:scanInput!.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey});
+      expect((await owner.query('SELECT rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].allowed).toBe(true);
       const sourceManifestSha256=discoveryDigest(source);
       const detectorJob=(await owner.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND payload->'terrain'->'source'->>'sourceId'=$1 LIMIT 1",[source.sourceId])).rows[0].id;
       await owner.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[detectorJob,randomUUID()]);expect((await raw.evict()).objects.some(o=>o.sha256===fake)).toBe(false);
