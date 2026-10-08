@@ -8,6 +8,7 @@ const assetRoot=process.env.ROCKDEV_SELECTION_FIXTURE_ASSETS;assert(assetRoot&&p
 const assets=new Map(await Promise.all(['fixture.js','fixture.css'].map(async name=>[name,await readFile(path.join(assetRoot,name))])));
 const origin='http://127.0.0.1:17849',reports=[];
 const browser=await ({chromium,firefox})[engine].launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',
+  ...(process.env.ROCKDEV_BROWSER_EXECUTABLE?{executablePath:process.env.ROCKDEV_BROWSER_EXECUTABLE}:{}),
   ...(engine==='chromium'?{args:['--no-sandbox','--disable-dev-shm-usage']}:{} )});
 try{
   for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
@@ -102,9 +103,32 @@ try{
       await choose('Source format','Additional installed adapter');await panel.getByRole('textbox',{name:'Additional endpoint',exact:true}).waitFor();
       checks.push('Additional adapter fields render from server capabilities without a dataset-specific UI branch');
       await page.reload();await page.getByText('Second area',{exact:true}).first().waitFor();assert.equal(items.length,2);
+      items.push({...items[0],id:'a654be7f-1c78-48a5-adf3-16d7e4292395',name:'Completed area',state:'COMPLETED',completedAt:now},
+        {...items[1],id:'54c5ff84-9371-4b26-b9d2-adf5daf2bfe8',name:'Cancelled area',state:'CANCELLED'});
+      await page.reload();await panel.getByText('History (2)',{exact:true}).waitFor();
+      const history=panel.locator('details.manual-selection-history');
+      assert.equal(await history.getAttribute('open'),null);assert.equal(await panel.locator('article').count(),2);
+      assert.equal(await panel.getByText('Completed area',{exact:true}).count(),0);
+      assert.equal(await panel.getByText('Cancelled area',{exact:true}).count(),0);
+      await history.locator('summary').click();await history.getByText('Completed area',{exact:true}).waitFor();
+      assert(await history.getByText('Cancelled area',{exact:true}).isVisible());assert.equal(await history.getByRole('button').count(),0);
+      await history.locator('summary').click();await page.waitForFunction(()=>!document.querySelector('details.manual-selection-history').open);
+      await panel.locator('article').filter({has:page.getByText('Second area',{exact:true})}).getByRole('button',{name:'Cancel',exact:true}).click();
+      await panel.getByText('History (3)',{exact:true}).waitFor();
+      assert.equal(await panel.locator('article').count(),1);assert.equal(await history.getAttribute('open'),null);
+      assert.equal(await panel.getByText('Second area',{exact:true}).count(),0);assert.equal(items.length,4);
+      checks.push('Completed and cancelled selections stay in collapsed History; cancelling an active selection preserves it without reopening History');
+      await history.locator('summary').click();await history.getByText('Second area',{exact:true}).waitFor();
+      items[0].state='COMPLETED';items[0].completedAt=now;
+      await page.reload();await panel.getByText('No active selections.',{exact:true}).waitFor();
+      assert.equal(await history.getAttribute('open'),null);assert.equal(await panel.locator('article').count(),0);
+      await panel.getByText('History (4)',{exact:true}).waitFor();
+      await history.locator('summary').click();await history.getByText('First area',{exact:true}).waitFor();
+      assert.equal(await history.locator('article').count(),4);assert.equal(items.length,4);
+      checks.push('Reload starts with History collapsed and an empty active queue still exposes every retained selection on demand');
       assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>window.selectionFixture.errors),[]);
       reports.push({viewport,checks});
-    }catch(error){console.error(JSON.stringify({failure:String(error),errors,body:await context.pages()[0]?.locator('body').innerText()}));throw error;}
+    }catch(error){console.error(JSON.stringify({failure:String(error),errors,body:await context.pages()[0]?.locator('body').innerText().catch(()=> '[page closed]')}));throw error;}
     finally{await context.close();}
   }
   console.log(JSON.stringify({passed:true,engine,reports}));

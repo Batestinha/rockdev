@@ -6,7 +6,18 @@ import type {DatabasePool} from "../database.js";
 import {DiscoveryError,discoveryDigest} from "./discovery-support.js";
 import {dgtPolicyForImage} from "./dgt-release-policy-service.js";
 // Include every source sharing the physical checksum. Completed evidence does not pin
-// reacquirable bytes; current scan/manual leases and pending acquisition registration do.
+// reacquirable bytes; unfinished acquisitions, scans and registration do. Build
+// acquisition pins once, using the job/ordinal index instead of scanning all
+// validation evidence separately for every cached object. A yielded job still
+// owns its validated bytes even when its worker lease has expired.
+const acquisitionInputs=`WITH acquisition_inputs AS MATERIALIZED (
+  SELECT validation.content_sha256 AS sha256
+  FROM rockdev.dgt_acquisition_jobs job
+  JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
+    WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest
+    ON latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+  JOIN rockdev.dgt_acquisition_item_validation_evidence validation ON validation.job_id=job.id
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts receipt WHERE receipt.job_id=job.id))`;
 const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
   WHERE (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED')) AND
     (j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
@@ -14,11 +25,12 @@ const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
      j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))
  OR EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacement_requests r JOIN rockdev.discovery_jobs j ON j.id=r.job_id
    WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacements p WHERE p.job_id=r.job_id)
-     AND j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))`;
+     AND j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))
+ OR EXISTS(SELECT 1 FROM acquisition_inputs acquisition WHERE acquisition.sha256=raw.sha256)`;
 // Verified raw terrain and imagery are temporary inputs. Release a terrain
 // object only after analysis acknowledged completion, and after all issued work
 // for every source sharing its physical checksum has finished.
-const finishedInputs=`WITH pending_sources AS MATERIALIZED(
+const finishedInputs=`${acquisitionInputs}, pending_sources AS MATERIALIZED(
     SELECT DISTINCT f.source_manifest_sha256 FROM rockdev.discovery_scan_footprints f
       JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE j.state IN ('QUEUED','RUNNING')),
   finished_inputs AS MATERIALIZED(
@@ -135,7 +147,7 @@ export class NationalRawAssetsService {
       const prior=await c.query("SELECT id FROM rockdev.national_raw_events WHERE operation_id=$1 AND event='REMOVED'",[item.operationId]);
       if(!r.rowCount&&!prior.rowCount)throw new DiscoveryError('retention_conflict','raw removal differs from its authorization');
       await this.event(c,item.sha256,item.operationId,'REMOVED',item);
-      if((await c.query(`SELECT 1 FROM rockdev.national_raw_cache raw WHERE raw.sha256=$1 AND (${pinned})`,[item.sha256])).rowCount)
+      if((await c.query(`${acquisitionInputs} SELECT 1 FROM rockdev.national_raw_cache raw WHERE raw.sha256=$1 AND (${pinned})`,[item.sha256])).rowCount)
         await this.requireCachedAsset(c,item.sha256,{reason:'INPUT_REQUIRED_AFTER_EVICTION'});
     });return {recorded:true};
   }
