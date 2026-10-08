@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {Event as CesiumEvent} from 'cesium';
 import {attachCesiumHover} from '../src/cesium-hover.js';
-import {mapCreditHtml,OSM_CREDIT_HTML} from '../src/map-credit.js';
+import {mapCreditHtml,cesiumCreditHtml,OSM_CREDIT_HTML} from '../src/map-credit.js';
 
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function fixture(){
@@ -14,6 +14,14 @@ function fixture(){
   return {canvas,camera,hit,dispose,pointer,win,enabled:(value:boolean)=>enabled=value,cursor:(value:string)=>cursor=value};
 }
 describe('Cesium interaction cost',()=>{
+  it('keeps Google Maps attribution legible without a blocked cross-origin logo',()=>{
+    const credit='<a href="https://maps.google.com"><img src="https://assets.ion.cesium.com/google-credit.png" alt="Google"></a> · Airbus · Landsat';
+    const result=cesiumCreditHtml(credit);
+    expect(result).toContain('Google Maps');expect(result).not.toContain('<img');
+    expect(result).toContain('Airbus · Landsat');expect(result).toContain('href="https://maps.google.com"');
+    const other='<img src="https://example.test/credit.png"> · Upgrade for commercial use.';
+    expect(cesiumCreditHtml(other)).toBe(other);
+  });
   it('coalesces pointer bursts to one idle pick',()=>{
     const f=fixture();for(let i=0;i<200;i++){f.pointer('pointermove');vi.advanceTimersByTime(2);}
     expect(f.hit).not.toHaveBeenCalled();vi.advanceTimersByTime(120);

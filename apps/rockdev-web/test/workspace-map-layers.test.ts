@@ -10,6 +10,13 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('does not drape top-down imagery or thematic rasters over the native 3D textures by default',()=>{
+    for(const item of [layer('ortofotos','IMAGERY'),layer('discovery-imagery','IMAGERY'),layer('lneg-rock-types','GEOLOGY')]){
+      expect(defaultRasterState(item,true).visible).toBe(false);
+    }
+    expect(defaultRasterState(layer('ortofotos','IMAGERY')).visible).toBe(true);
+    expect(defaultRasterState(layer('lneg-rock-types','GEOLOGY'),true).opacity).toBe(.65);
+  });
   it('retains the published rock-type raster alongside geological sheets',()=>{
     const published=[layer('lneg-geological-sheets','GEOLOGY'),layer('lneg-rock-types','GEOLOGY')];
     expect(workspaceRasterLayers(published).map(item=>item.id)).toEqual(['lneg-geological-sheets','lneg-rock-types']);

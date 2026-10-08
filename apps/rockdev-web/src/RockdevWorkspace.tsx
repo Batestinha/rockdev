@@ -1059,7 +1059,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, onBootstrap,reloadVersion]);
 
-  const visibleRasters=raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
+  const activeRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:raster.states;
+  const setActiveRasterStates=effectiveViewMode==='CESIUM_3D'?raster.setThreeDStates:raster.setStates;
+  const visibleRasters=raster.layers.filter(layer=>activeRasterStates.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
   const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
   const mapAttributions=Array.from(new Map([...osmAttribution,...visibleRasters.flatMap(layer=>layer.provider?
@@ -1374,7 +1376,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     threeDLoading={cesiumLoading} cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLabelsChange={setCesiumLabelsEnabled}/>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
-    <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
+    <RasterLayerPanel compact layers={raster.layers} states={activeRasterStates} onChange={setActiveRasterStates}
       rockTypes={raster.rockTypes}
       {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
       threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
@@ -1579,7 +1581,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   showScanCoverage={scanCoverageVisible}
                   scanCoverageStale={discoveryProgress.coverageStale}
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
-                  rasterLayers={raster.layers} rasterStates={raster.states}
+                  rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   onRasterError={setRasterTileError}
                   inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
@@ -2110,7 +2112,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             onInspect={(_coordinate,sourceSha256) => {
               setMainView('map');setView("MAP");
               if(sourceSha256){setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
-                raster.setStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
+                setActiveRasterStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}

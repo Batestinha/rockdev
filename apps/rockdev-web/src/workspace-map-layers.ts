@@ -33,8 +33,8 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
   }
   return layers;
 }
-export const defaultRasterState=(layer:MapLayerDescriptor)=>({id:layer.id,
-  visible:layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});
+export const defaultRasterState=(layer:MapLayerDescriptor,threeD=false)=>({id:layer.id,
+  visible:!threeD&&layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});
 
 /** Keep the two geology choices together when importing the previous UI order. */
 export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerState[] {

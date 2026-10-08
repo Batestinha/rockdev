@@ -7,7 +7,7 @@ import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
-import {measureMapPan} from './browser-map-pan.mjs';
+import {measureMapPan,measureMapRotation,assertNavigationBudget} from './browser-map-pan.mjs';
 
 function png(r,g,b,a=255){
   const chunk=(type,data)=>{
@@ -51,6 +51,7 @@ try{
       if(url.pathname==='/fixture/surface.glb')return route.fulfill({body:fixture.glb,contentType:'model/gltf-binary',headers});
       if(url.pathname.startsWith('/fixture/red/')){rasters++;return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
       if(url.pathname.startsWith('/fixture/blue/')){rasters++;return route.fulfill({body:png(0,0,255),contentType:'image/png'});}
+      if(url.pathname==='/fixture/facade.png')return route.fulfill({body:png(180,40,160),contentType:'image/png'});
       if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/starts'){
         starts++;return route.fulfill({json:{attemptId:randomUUID(),accountId:'00000000-0000-4000-8000-000000000001',
           selectionRevision:1,credentialVersion:1,label:'Synthetic ion account',expiresAt:new Date(Date.now()+1200000).toISOString(),
@@ -94,6 +95,14 @@ try{
   assert.equal(starts,1);
   assert.equal(await evaluate('crossOriginIsolated'),true,'Preserve Drawpile cross-origin isolation');
   assert.match(await page.locator('.cesium-widget-credits').innerText(),/Synthetic Google tile attribution/u);
+  await until('cesiumFixture.tilesets[0].tilesLoaded');
+  const nativeFacade=await evaluate('cesiumFixture.facadePixel()');
+  assert(nativeFacade&&nativeFacade[0]>nativeFacade[1]*2&&nativeFacade[2]>nativeFacade[1]*2,
+    'The oblique vertical facade must show its native texture: '+nativeFacade);
+  const heightWork=await evaluate('cesiumFixture.probeLabelHeightWork()');
+  assert(heightWork.collision,'Height-query sharing must preserve native collision detection');
+  assert(heightWork.maxMeshScansPerFrame<=12,'Clamped label glyphs must share surface queries: '+JSON.stringify(heightWork));
+  console.log(JSON.stringify({nativeFacade,heightWork}));
   await until('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   const position=await evaluate('cesiumFixture.pick(cesiumFixture.viewers[0].canvas.clientWidth/2,cesiumFixture.viewers[0].canvas.clientHeight/2)');
   assert.ok(Math.abs(position[0]+9.15)<.002&&Math.abs(position[1]-38.75)<.002&&Math.abs(position[2]-100)<3,'Depth picking must hit the synthetic surface');
@@ -141,7 +150,14 @@ try{
   await evaluate("cesiumFixture.change({rasterLayers:[{...cesiumFixture.layer,revision:'2',tiles:'/fixture/blue/{z}/{x}/{y}.png'}]})");
   for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2)break;await page.waitForTimeout(100);}
   assert.ok(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2,'A new raster revision must replace pixels: '+pixel);
-  await evaluate('cesiumFixture.change({rasterStates:[]});cesiumFixture.editApproach();cesiumFixture.resetEvents()');
+  await evaluate('cesiumFixture.change({rasterStates:[]})');
+  await until('cesiumFixture.tilesets[0].imageryLayers.length===0');
+  let restoredFacade;
+  for(let pass=0;pass<40;pass++){restoredFacade=await evaluate('cesiumFixture.facadePixel()');
+    if(restoredFacade?.[0]>restoredFacade?.[1]*2&&restoredFacade?.[2]>restoredFacade?.[1]*2)break;await page.waitForTimeout(100);}
+  assert(restoredFacade&&restoredFacade[0]>restoredFacade[1]*2&&restoredFacade[2]>restoredFacade[1]*2,
+    'Disabling a raster must restore native facade textures: '+restoredFacade);
+  await evaluate('cesiumFixture.editApproach();cesiumFixture.resetEvents()');
   const handle=page.getByRole('button',{name:'Approach vertex',exact:true});await handle.waitFor({state:'visible'});
   await handle.focus();await page.keyboard.press('ArrowRight');
   await until("cesiumFixture.events.some(e=>e.kind==='approach')");
@@ -222,14 +238,18 @@ try{
   await until("cesiumFixture.events.some(e=>e.kind==='context')");
   await evaluate('cesiumFixture.change({selectingScanCells:false,coordinatePicking:false,markerPlacementEnabled:false,inspectCoordinate:false})');
   const panning=await measureMapPan(page);console.log(JSON.stringify({panning}));
+  const rotation=await measureMapRotation(page);console.log(JSON.stringify({rotation}));
+  // The isolated Chromium fixture deliberately uses software WebGL. The live
+  // hardware suite has the stricter 50/100/1000 ms acceptance budgets.
+  for(const result of [panning,rotation])assertNavigationBudget(result,{median:200,p95:350,longest:1000});
   assert.deepEqual(external,[],'No default imagery, geocoder, ion token, or unrelated network request');
   assert.deepEqual(failedAssets,[],'All Cesium workers and assets must load under cross-origin isolation');
   assert.deepEqual(failures,[]);
   assert.equal(observations.filter(o=>o.result==='VALID').length,1);
   console.log(JSON.stringify({passed:true,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:[
-    'lazy 3D admission','real GLB rendering','attribution','depth-backed picking','place selection','marker drafting',
+    'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',
     'OSM trails, labels, categories and attribution','scan rectangle + modifiers','hidden suspension','camera/draft handoff',
-    'mobile long press','sustained real-pointer panning without GPU hover picks','no external services','cross-origin isolation']}));
+    'mobile long press','sustained real-pointer panning and rotation without GPU hover picks','no external services','cross-origin isolation']}));
 }finally{await browser?.close();await server?.close();await rm(scratch,{recursive:true,force:true});}

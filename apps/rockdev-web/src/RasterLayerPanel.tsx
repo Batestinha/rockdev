@@ -41,7 +41,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
     {children}
     <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={tm(error)}/>:null}
-    {threeD?<Typography.Paragraph type="secondary">{t("Layers are draped on the 3D surface. Measurements use retained source data.")}</Typography.Paragraph>:null}
+    {threeD?<Typography.Paragraph type="secondary">{t("Google photorealistic textures are the 3D basemap. Optional overlays replace surface colours; orthophotos can stretch across walls. 2D layer settings are kept separately. Measurements use retained source data.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>
       <Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>
       {group.states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
@@ -82,7 +82,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
         </>}]} />
       </div>;
     })}</section>)}
-    {inspectLayer?<Typography.Paragraph role="status">{t("Click the 2D map to inspect the selected layer.")}</Typography.Paragraph>:null}
+    {inspectLayer?<Typography.Paragraph role="status">{t("Click the map to inspect the selected layer.")}</Typography.Paragraph>:null}
     {inspecting?<Typography.Text role="status">{t("Reading layer…")}</Typography.Text>:null}
     {inspection?<div aria-label={t("Layer inspection")} className="raster-inspection">{inspection.samples.map((sample,i)=><div key={i}>
       <strong>{sample.status==='UNAVAILABLE'?t('No published value here'):sample.value===null?t('Source at this point'):`${sample.value.toFixed(2)} ${sample.units??''}`}</strong>

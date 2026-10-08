@@ -1,6 +1,6 @@
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
-  type Entity,type Viewer} from 'cesium';
+  type Cartographic,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
@@ -16,6 +16,7 @@ import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {buildingMapFacts,poiCategory} from './map-annotations.js';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import {OSM_CREDIT_HTML} from './map-credit.js';
+import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 
 type Point=readonly number[];
 type Action={priority:number;run:()=>void};
@@ -32,7 +33,9 @@ export class CesiumSceneOverlays {
   private readonly images=new Map<string,HTMLCanvasElement>();
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
-  constructor(private readonly viewer:Viewer){
+  private readonly anchors:CesiumSurfaceAnchors;
+  constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
+    this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
     // Native screen-space decluttering retains representative POI icons and
     // the original source entities/category filtering.
     const clustering=this.osm.clustering;
@@ -73,12 +76,12 @@ export class CesiumSceneOverlays {
     });
   }
   private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement,size=36,label=false){
-    return source.entities.add({id,name:title,position:position(coordinate),
+    return source.entities.add({id,name:title,...this.anchors.at(coordinate),
       billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
-        heightReference:HeightReference.CLAMP_TO_GROUND,disableDepthTestDistance:Number.POSITIVE_INFINITY},
+        heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
       ...(label?{label:{text:title,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
         fillColor:Color.fromCssColorString('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
-        heightReference:HeightReference.CLAMP_TO_GROUND,pixelOffset:new Cartesian2(0,size/2+7),
+        heightReference:HeightReference.NONE,pixelOffset:new Cartesian2(0,size/2+7),
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
@@ -104,6 +107,7 @@ export class CesiumSceneOverlays {
     });
   }
   sync(props:WorkspaceMapProps,view:MapViewport,profile:Point[]=[]){
+    this.anchors.begin('workspace');
     const source=this.data;source.entities.suspendEvents();
     try{
       source.entities.removeAll();this.actions.clear();
@@ -198,9 +202,10 @@ export class CesiumSceneOverlays {
           if(!props.approachDraft)this.actions.set(key,{priority:160,run:()=>overlay.onParking(parking.parkingId)});
         }
       }
-    }finally{source.entities.resumeEvents();this.viewer.scene.requestRender();}
+    }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
   }
   syncOsm(features:OsmSceneFeature[],props:WorkspaceMapProps){
+    this.anchors.begin('osm');
     const source=this.osm;source.entities.suspendEvents();
     if(features.length)this.viewer.creditDisplay.addStaticCredit(this.osmCredit);
     else this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
@@ -221,14 +226,16 @@ export class CesiumSceneOverlays {
           if(feature.kind==='POI'){
             const glyph={OUTDOORS:'◇',TRANSPORT:'↔',FACILITIES:'i',FOOD:'☕',STAY:'⌂',OTHER:'·'}[poiCategory(String(p.kind??''))];
             this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name)&&props.namesEnabled!==false);
-          }else source.entities.add({id,position:position(point),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
+          }else source.entities.add({id,...this.anchors.at(point),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
-            heightReference:HeightReference.CLAMP_TO_GROUND,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+            heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
         }
       }
-    }finally{source.entities.resumeEvents();this.viewer.scene.requestRender();}
+    }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
   }
+  refineHeights(){this.anchors.refine();}
+  setActive(active:boolean){this.anchors.setActive(active);}
   destroy(){if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
     this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);}
-    this.actions.clear();this.osmActions.clear();this.images.clear();}
+    this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.images.clear();}
 }

@@ -45,6 +45,12 @@ tests. Numerical elevation/profiles use retained RockDev sources, never extracte
 Google geometry. Provider attribution stays visible. No Google mesh analysis,
 export, offline download or service-worker caching is introduced.
 
+The default 3D basemap is the native textured Google mesh, including oblique
+facades. Raster selections have separate 2D/3D preferences: a 2D orthophoto must
+not silently paint over those textures. All overlays remain available explicitly
+in 3D; orthophotos can stretch down walls when deliberately enabled. Switching
+back to 2D retains its previous visibility, opacity and ordering.
+
 The viewer starts lazily, suspends while hidden, and falls back to MapLibre for
 offline operation, unsupported WebGL or startup failure. Drawpile's cross-origin
 isolation remains enabled. Cesium runtime assets are excluded from PWA precaching.
@@ -58,6 +64,12 @@ reserves space below Map & layers, including wrapped mobile credits. Mandatory
 ion/Google and visible-data attribution is retained; duplicate OSM credit is not
 added. Hover GPU picking runs only after the pointer and camera settle, never
 during panning, inertia, wheel navigation or editing tools.
+Symbol positions share bounded idle surface samples, rather than registering
+one mesh-height callback for every label glyph. Sampling pauses during camera
+movement; tile refinement and move-end refresh positions. Camera collision
+protection remains enabled. Repeated exact height queries share only in-memory,
+frame-phase results and are invalidated around traversal/rendering; these values
+are never saved as terrain or evidence data.
 
 ## Tests and deployment
 
@@ -67,6 +79,18 @@ blocks unrelated network requests and requires no live provider account.
 Set `ROCKDEV_TEST_BROWSER=firefox` to run it with Playwright Firefox; the default
 is Chromium (override its executable with `ROCKDEV_TEST_CHROMIUM`). The suite
 checks actual rendered raster pixels, mesh picking and native editing in both.
+The owned GLB includes a textured vertical wall: the test checks its native
+pixels and their restoration after raster removal. Dense glyphs have a bounded
+mesh-scan count. Both sustained pan and middle-button rotate/tilt send 135 real
+pointer moves each, assert camera motion, zero drag-time hover picks and frame
+budgets (software fixture: 200 ms median / 350 ms p95 / 1 s maximum).
+
+The separately authorized machine-E2E live runner uses no response fixtures. It
+checks real ion-brokered Google tiles and textures, independent raster settings,
+visible loaded attribution with no control overlap, editing and network recovery.
+Hardware Chromium pan **and rotation** must stay within 50 ms median, 100 ms p95
+and 1 s maximum; startup-only smoke checks do not establish responsiveness.
+Diagnostic `--performance profile*` runs are explicitly not acceptance results.
 The historical `map-views-browser.mjs` targets the retired Google UI;
 `test:google-map-regressions` now tests retained compatibility helpers only.
 

@@ -17,7 +17,8 @@ import {useLanguage} from './language.js';
 import {attachCesiumReadiness} from './cesium-readiness.js';
 import {sampleCameraHeight} from './cesium-camera-height.js';
 import {attachCesiumHover} from './cesium-hover.js';
-import {mapCreditHtml} from './map-credit.js';
+import {mapCreditHtml,cesiumCreditHtml} from './map-credit.js';
+import {shareCesiumFrameHeights} from './cesium-frame-heights.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -74,7 +75,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       latest.current.onFailure(result==='BROWSER_UNSUPPORTED'?'This browser cannot render the 3D map. Continue in 2D.':failed,result);
     };
     const suspend=()=>{if(!v||v.isDestroyed())return;const active=!!latest.current.active&&!document.hidden;
-      v.useDefaultRenderLoop=active;if(tiles.current)tiles.current.show=active;if(active){v.resize();v.scene.requestRender();}};
+      v.useDefaultRenderLoop=active;overlays.current?.setActive(active);if(tiles.current)tiles.current.show=active;if(active){v.resize();v.scene.requestRender();}};
     latest.current.onLoading(true);
     void (async()=>{
       try{
@@ -94,7 +95,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         const lost=(event:Event)=>{event.preventDefault();fail('BROWSER_UNSUPPORTED');};
         v.canvas.addEventListener('webglcontextlost',lost);disposeListeners.push(()=>v?.canvas.removeEventListener('webglcontextlost',lost));
         moveCamera(camera.current,-Math.PI/4);
-        overlays.current=new CesiumSceneOverlays(v);
+        overlays.current=new CesiumSceneOverlays(v,point=>tiles.current?.getHeight(point,v!.scene));
         handler=new ScreenSpaceEventHandler(v.canvas);
         handler.setInputAction(async(event:{position:Cartesian2})=>{
           const p=latest.current;if(!p.active||touchRef.current.suppressNative()||p.selectingScanCells)return;
@@ -140,12 +141,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         const mobile=window.matchMedia('(max-width: 800px)').matches;
         // Resource supports credits in pinned Cesium 1.146 (as used by
         // IonResource); its ConstructorOptions declaration omits that field.
-        const resourceOptions={url:props.endpoint.url,credits:props.endpoint.attributions.map(a=>new Credit(a.html,a.showOnScreen))};
+        const resourceOptions={url:props.endpoint.url,credits:props.endpoint.attributions.map(a=>new Credit(cesiumCreditHtml(a.html),a.showOnScreen))};
         const tileset=await Cesium3DTileset.fromUrl(new Resource(resourceOptions),
           {showCreditsOnScreen:true,enableCollision:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed){tileset.destroy();return;}
+        disposeListeners.push(shareCesiumFrameHeights(tileset,v.scene));
         tiles.current=tileset;v.scene.primitives.add(tileset);
+        disposeListeners.push(tileset.allTilesLoaded.addEventListener(()=>overlays.current?.refineHeights()));
         let failures=0;
         disposeListeners.push(tileset.tileFailed.addEventListener((error:{message?:string})=>{
           // Never log or display Cesium's credential-bearing URL/error object.
@@ -178,7 +181,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   },[props.endpoint.url]);
   useEffect(()=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
-    const active=!!props.active&&!document.hidden;v.useDefaultRenderLoop=active;if(tiles.current)tiles.current.show=active;
+    const active=!!props.active&&!document.hidden;v.useDefaultRenderLoop=active;overlays.current?.setActive(active);if(tiles.current)tiles.current.show=active;
     if(active){v.resize();v.scene.requestRender();report();}
   },[props.active,revision]);
   useEffect(()=>{

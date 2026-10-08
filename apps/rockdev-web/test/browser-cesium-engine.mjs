@@ -1,6 +1,6 @@
 // Test-only wrapper: the production renderer still uses the real pinned engine.
 export * from 'cesium-test-engine';
-import {Viewer as RealViewer,Cesium3DTileset as RealTileset,Cartesian2,Cartesian3,SceneTransforms,Cartographic,Math as CMath} from 'cesium-test-engine';
+import {Viewer as RealViewer,Cesium3DTileset as RealTileset,Cartesian2,Cartesian3,SceneTransforms,Cartographic,Math as CMath,Matrix4,CustomDataSource,HeightReference} from 'cesium-test-engine';
 export class Cesium3DTileset extends RealTileset {
   static async fromUrl(...args){
     try{
@@ -9,6 +9,30 @@ export class Cesium3DTileset extends RealTileset {
       // surface, not wait for the all-detail initialTilesLoaded notification.
       result.initialTilesLoaded.raiseEvent=()=>{window.cesiumFixture.suppressedRefinementReady=true;};
       window.cesiumFixture.tilesets=(window.cesiumFixture.tilesets??[]).concat(result);
+      window.cesiumFixture.facadePixel=()=>new Promise(resolve=>{
+        const v=window.cesiumFixture.viewers[0],remove=v.scene.postRender.addEventListener(()=>{
+          remove();const world=Matrix4.multiplyByPoint(result.root.transform,new Cartesian3(380,150,150),new Cartesian3());
+          const point=SceneTransforms.worldToWindowCoordinates(v.scene,world),gl=v.canvas.getContext('webgl2'),pixel=new Uint8Array(4);
+          if(!point||point.x<0||point.y<0||point.x>=v.canvas.clientWidth||point.y>=v.canvas.clientHeight)return resolve(null);
+          gl.readPixels(Math.floor(point.x*v.canvas.width/v.canvas.clientWidth),v.canvas.height-1-Math.floor(point.y*v.canvas.height/v.canvas.clientHeight),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+          resolve([...pixel]);
+        });v.scene.requestRender();
+      });
+      window.cesiumFixture.probeLabelHeightWork=async()=>{
+        const v=window.cesiumFixture.viewers[0],source=new CustomDataSource('Owned label-height regression'),original=result.pick;
+        let calls=0,maxCalls=0,frames=0;
+        const reset=v.scene.preUpdate.addEventListener(()=>{calls=0;});
+        result.pick=function(...args){calls++;maxCalls=Math.max(maxCalls,calls);return original.apply(this,args);};
+        try{
+          for(let i=0;i<40;i++)source.entities.add({id:'height-probe-'+i,position:Cartesian3.fromDegrees(-9.15,38.75),
+            label:{text:'A long surface-clamped label with many separate glyphs',heightReference:HeightReference.CLAMP_TO_GROUND}});
+          await v.dataSources.add(source);
+          await new Promise(resolve=>{const remove=v.scene.postRender.addEventListener(()=>{
+            if(++frames===8){remove();resolve();}else v.scene.requestRender();
+          });v.scene.requestRender();});
+          return {maxMeshScansPerFrame:maxCalls,frames,collision:result.enableCollision&&v.scene.screenSpaceCameraController.enableCollisionDetection};
+        }finally{reset();result.pick=original;v.dataSources.remove(source,true);v.scene.requestRender();}
+      };
       result.tileFailed.addEventListener(error=>window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(String(error.message)));
       return result;
     }catch(error){window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(String(error));throw error;}

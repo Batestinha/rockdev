@@ -9,9 +9,10 @@ import {offlineRockTypeRegion,offlineRockTypeGeneration} from './offline-geology
 import {inspectRockTypes} from './rock-type-protocol.js';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
 const storageKey='rockdev-map-layers-v2';
-function savedLayers():MapLayerState[]{try{
-  const current=localStorage.getItem(storageKey);
-  const saved=MapLayerStateSchema.array().max(16).parse(JSON.parse(current??localStorage.getItem('rockdev-map-layers-v1')??'[]')).filter(s=>WORKSPACE_RASTER_IDS.has(s.id));
+const threeDStorageKey='rockdev-map-layers-3d-v1';
+function savedLayers(threeD=false):MapLayerState[]{try{
+  const current=localStorage.getItem(threeD?threeDStorageKey:storageKey);
+  const saved=MapLayerStateSchema.array().max(16).parse(JSON.parse(current??(!threeD?localStorage.getItem('rockdev-map-layers-v1'):null)??'[]')).filter(s=>WORKSPACE_RASTER_IDS.has(s.id));
   return current===null?adjacentGeologyStates(saved):saved;
 }catch{return [];}}
 export async function inspectMapLayer(id:string,revision:string,coordinates:[number,number][],sourceSha256?:string,signal?:AbortSignal) {
@@ -22,7 +23,8 @@ export async function inspectMapLayer(id:string,revision:string,coordinates:[num
   return MapLayerInspectionSchema.parse(await response.json());
 }
 export function useMapLayers(online:boolean,viewport:{west:number;south:number;east:number;north:number}|undefined,sourceSha256?:string,mapCatalog?:RockdevMapCatalog) {
-  const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(savedLayers);
+  const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(()=>savedLayers());
+  const [threeDStates,setThreeDStates]=useState(()=>savedLayers(true));
   const [frozenRevision,setFrozenRevision]=useState(0);
   const rockTypes=useRockTypeSelection(),selectionKey=encodeRockTypeSelection(rockTypes.selection);
   const layers=useMemo(()=>{
@@ -37,8 +39,15 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   },[catalog,mapCatalog,sourceSha256,online,selectionKey,frozenRevision]);
   useEffect(()=>{setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='ortofotos';
-    const next=[...fresh.filter(l=>!local(l.id)).map(defaultRasterState),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(defaultRasterState)];
+    const next=[...fresh.filter(l=>!local(l.id)).map(layer=>defaultRasterState(layer)),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(layer=>defaultRasterState(layer))];
     return fresh.some(layer=>layer.id==='lneg-rock-types'||layer.id==='lneg-geological-sheets')?adjacentGeologyStates(next):next;
+  });},[layers]);
+  useEffect(()=>{setThreeDStates(current=>{
+    // Native photogrammetry is the 3D basemap. Draping orthophotos over it
+    // stretches top-down pixels over facades; every overlay is an explicit,
+    // separately saved 3D choice, never inherited from 2D basemap visibility.
+    const fresh=layers.filter(layer=>!current.some(state=>state.id===layer.id));
+    return [...current,...fresh.map(layer=>defaultRasterState(layer,true))];
   });},[layers]);
   const [error,setError]=useState<string>(),[inspection,setInspection]=useState<MapLayerInspection>();
   const [inspecting,setInspecting]=useState(false),[inspectLayer,setInspectLayer]=useState<string>();
@@ -56,6 +65,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),30000);}};
     timer=setTimeout(()=>void load(),150);return()=>{c.abort();clearTimeout(timer);};},[online,query]);
   useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(states));}catch{/* Private storage may be disabled. */}},[states]);
+  useEffect(()=>{try{localStorage.setItem(threeDStorageKey,JSON.stringify(threeDStates));}catch{/* Private storage may be disabled. */}},[threeDStates]);
   useEffect(()=>()=>pending.current?.abort(),[]);
   useEffect(()=>{pending.current?.abort();setInspection(undefined);setInspecting(false);},[inspectLayer,sourceSha256,online]);
   const inspect=async(coordinate:[number,number])=>{const layer=layers.find(l=>l.id===inspectLayer);if(!layer)return;
@@ -63,5 +73,5 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     try{const result=online?layer.id==='lneg-rock-types'?await inspectRockTypes(coordinate,layer.revision):await inspectMapLayer(layer.id,layer.revision,[coordinate],sourceSha256,c.signal):await inspectFrozenLayer(layer.id,[coordinate]);if(!c.signal.aborted){setInspection(result);setError(undefined);}}
     catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Layer inspection unavailable');}
     finally{if(!c.signal.aborted)setInspecting(false);}};
-  return {catalog,layers,states,setStates,error,inspection,inspecting,inspectLayer,setInspectLayer,inspect,rockTypes};
+  return {catalog,layers,states,setStates,threeDStates,setThreeDStates,error,inspection,inspecting,inspectLayer,setInspectLayer,inspect,rockTypes};
 }

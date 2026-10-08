@@ -14,6 +14,7 @@
 .cesium-map-credits .cesium-widget-credits { position: static; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; }
 .cesium-map-credits .cesium-credit-logoContainer { display: inline-block; }
 .cesium-map-credits .cesium-credit-logoContainer img { height: 18px; width: auto; }
+.cesium-google-credit { white-space: nowrap; font: 500 12px/1.3 Arial,sans-serif; color: white; margin: 0 6px; }
 .cesium-account-probe { height: 320px; position: relative; }
 .cesium-account-probe .cesium-map-wrapper { height: 100%; }
 .cesium-account-probe .site-map { height: 100%; min-height: 0; }

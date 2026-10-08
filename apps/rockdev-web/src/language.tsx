@@ -382,6 +382,8 @@ const portuguese: Record<string, string> = {
   "More sources in this view; inspect a point for the exact source.": "Existem mais fontes nesta vista; inspecione um ponto para identificar a fonte exata.",
   "Transparent pixels mean no published value. Zoom level does not increase source accuracy.": "Os píxeis transparentes indicam ausência de valor publicado. A aproximação do mapa não aumenta a precisão da fonte.",
   "Click the 2D map to inspect the selected layer.": "Clique no mapa 2D para inspecionar a camada selecionada.",
+  "Click the map to inspect the selected layer.": "Clique no mapa para inspecionar a camada selecionada.",
+  "Google photorealistic textures are the 3D basemap. Optional overlays replace surface colours; orthophotos can stretch across walls. 2D layer settings are kept separately. Measurements use retained source data.": "As texturas fotorrealistas do Google são o mapa base 3D. As sobreposições opcionais substituem as cores da superfície; as ortofotos podem ficar esticadas nas paredes. As definições de camadas 2D são guardadas separadamente. As medições usam os dados de origem retidos.",
   "Reading layer…": "A consultar a camada…",
   "Layer inspection": "Inspeção da camada",
   "No published value here": "Sem valor publicado neste ponto",
