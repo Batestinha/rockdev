@@ -142,6 +142,9 @@ try{
         clear:legend.bottom+4<=footer.top,withinViewport:footer.bottom<=innerHeight+1&&footer.top>=0,
         height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
     });assert(creditsClear.visible&&creditsClear.oneFooter&&creditsClear.clear&&creditsClear.withinViewport,JSON.stringify(creditsClear));
+    assert(Number.parseFloat(creditsClear.fontSize)>=9&&Number.parseFloat(creditsClear.fontSize)<=11,
+      'Required credits must remain readable and compact: '+JSON.stringify(creditsClear));
+    assert(creditsClear.height<=(mobile?96:48),'Credit footer must not take over the map: '+JSON.stringify(creditsClear));
     record('compact-credits-clear-of-expanded-controls',creditsClear);
   }
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
@@ -271,14 +274,14 @@ try{
   }
   if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
   const pan=await measureMapPan(page,{regression:args.performance!=='baseline'});
-  if(args.performance!=='baseline'&&args.browser==='chromium'&&process.env.ROCKDEV_TEST_GPU!=='software'){
+  if(args.performance!=='baseline'&&process.env.ROCKDEV_TEST_GPU!=='software'){
     assertNavigationBudget(pan);
   }
   record(stage,pan);
   if(args.performance!=='baseline'){
     stage='sustained-real-pointer-rotation';
     const rotation=await measureMapRotation(page);
-    if(args.browser==='chromium'&&process.env.ROCKDEV_TEST_GPU!=='software')assertNavigationBudget(rotation);
+    if(process.env.ROCKDEV_TEST_GPU!=='software')assertNavigationBudget(rotation);
     assert.equal(await toggle.getAttribute('aria-checked'),'true','Navigation must stay in 3D');
     record(stage,rotation);
     const scene=await inspectMapScene(page);

@@ -96,8 +96,10 @@ budgets (software fixture: 200 ms median / 350 ms p95 / 1 s maximum).
 The separately authorized machine-E2E live runner uses no response fixtures. It
 checks real ion-brokered Google tiles and textures, independent raster settings,
 visible loaded attribution with no control overlap, editing and network recovery.
-Hardware Chromium pan **and rotation** must stay within 50 ms median, 100 ms p95
+Live Chromium and Firefox pan **and rotation** must stay within 50 ms median, 100 ms p95
 and 1 s maximum; startup-only smoke checks do not establish responsiveness.
+Credit text must stay readable at 9–11 px, with one footer no taller than 48 px
+on desktop / 96 px on mobile, clear of the expanded layer controls.
 Diagnostic `--performance profile*` runs are explicitly not acceptance results.
 The historical `map-views-browser.mjs` targets the retired Google UI;
 `test:google-map-regressions` now tests retained compatibility helpers only.
