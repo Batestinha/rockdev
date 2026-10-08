@@ -118,7 +118,7 @@ Native Google facade textures, compact desktop/mobile credits, editing, 2D
 preference restoration and offline recovery have separate checks; passing them
 does not imply performance or provider acceptance. A Sesimbra sample near the
 user's screenshot was inspected, but its exact saved viewpoint was not supplied.
-The final 390 × 844 Chromium run passed all 23 live checks, including explicit
+The final 390 × 844 Chromium run passed all 20 live checks, including explicit
 DGT imagery and its 86.6 px wrapped credit footer; this does not waive desktop
 failures.
 
