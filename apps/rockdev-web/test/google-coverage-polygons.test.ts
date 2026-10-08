@@ -7,6 +7,7 @@ function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonC
   return {AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND',RELATIVE_TO_GROUND:'RELATIVE_TO_GROUND'},
     Map3DElement:class{} as never,
     Marker3DInteractiveElement:class{} as never,PinElement:class{} as never,
+    Polyline3DInteractiveElement:class{} as never,
     ...(interactive?{Polygon3DInteractiveElement:interactive}:{}),...(plain?{Polygon3DElement:plain}:{})};
 }
 
