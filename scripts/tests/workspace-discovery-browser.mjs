@@ -803,27 +803,37 @@ try {
   const cell=nativeCells.find(c=>c.i===-164&&c.j===-266),neighbor=nativeCells.find(c=>c.i===-165&&c.j===-266);
   await evaluate(`void window.workspaceDiscoveryFixture.map.jumpTo({zoom:15,center:${JSON.stringify(cell.center)}})`);
   const selected=()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-priority-selection')?.getData())?.features??[]).map(f=>f.id))()");
+  const cellId=c=>`512:${c.i}:${c.j}`;
+  const waitSelected=async cells=>{
+    const expected=cells.map(cellId).sort();
+    // The GeoJSON source also paints the temporary drag preview. A source-only
+    // count can observe that preview, then capture the old committed selection
+    // while the mouse-up request resolves. Require the actual committed UI
+    // state (with no pending request) and exact rendered-source IDs together.
+    await eventually(async()=>await evaluate(`document.querySelector('.manual-scanning-selections [role=status]')?.textContent.trim()===${JSON.stringify(`${cells.length} cells selected`)}`)
+      &&JSON.stringify((await selected()).sort())===JSON.stringify(expected));
+    return expected;
+  };
   const screen=coordinate=>evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect();return {x:r.x+p.x,y:r.y+p.y};})()`);
   async function mapClick(coordinate,modifiers=0){const p=await screen(coordinate);await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...p,button:'left',clickCount:1,modifiers});await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...p,button:'left',clickCount:1,modifiers});}
-  await mapClick(cell.center);await eventually(async()=> (await selected()).length===1);
-  await mapClick(neighbor.center,2);await eventually(async()=> (await selected()).length===2);
-  await mapClick(cell.center,1);await eventually(async()=> (await selected()).length===1);
-  await mapClick(cell.center,8);await eventually(async()=> (await selected()).length===2);
-  await button('Undo');await eventually(async()=> (await selected()).length===1);
+  await mapClick(cell.center);await waitSelected([cell]);
+  await mapClick(neighbor.center,2);await waitSelected([cell,neighbor]);
+  await mapClick(cell.center,1);await waitSelected([neighbor]);
+  await mapClick(cell.center,8);await waitSelected([cell,neighbor]);
+  await button('Undo');await waitSelected([neighbor]);
   await record('current-selection-click-modifiers-and-undo',true);
   const from=await screen(cell.center),to=await screen(neighbor.center);
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
   await delay(200);
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
-  await eventually(async()=> (await selected()).length===2);
-  const dragCount=(await selected()).length;
+  const dragSelection=await waitSelected([cell,neighbor]);
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:to.x+40,y:to.y+40,button:'left',buttons:1});
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:to.x+40,y:to.y+40,button:'left',clickCount:1});
-  await eventually(async()=> (await selected()).length===dragCount);
+  await waitSelected([cell,neighbor]);
   const centerBefore=await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())');
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
@@ -831,7 +841,7 @@ try {
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:from.x+80,y:from.y+60,button:'left',clickCount:1});
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await eventually(()=>evaluate(`JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())!==${JSON.stringify(centerBefore)}`));
-  assert.equal((await selected()).length,dragCount,'Panning changed the selection');
+  assert.deepEqual((await selected()).sort(),dragSelection,'Panning changed the selection');
   await record('current-selection-rectangle-escape-and-space-pan',true);
   await button('Clear');await button('Finish selecting');
   gridScenario=true;
