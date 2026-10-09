@@ -65,6 +65,8 @@ try{
       return route.fulfill({json:fixture.tileset,headers});
     }
     if(request.url().startsWith(base)){
+      if(url.pathname==='/api/v4/rockdev/map-layers')return route.fulfill({json:{schemaVersion:1,
+        contract:'topomare.rockdev.map-layers.v1',revision:String(Date.now()),generatedAt:new Date().toISOString(),layers:[]}});
       if(fixture.assets?.has(url.pathname)){
         if(url.pathname.endsWith('-fine.glb'))await new Promise(resolve=>setTimeout(resolve,150));
         return route.fulfill({body:fixture.assets.get(url.pathname),contentType:'model/gltf-binary',headers});
@@ -310,6 +312,18 @@ try{
     for(const metrics of [coldPan,coldRotation])assertNavigationBudget(metrics,
       process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
     console.log(JSON.stringify({coldNavigation:{pan:coldPan,rotation:coldRotation},diagnosticOnly:true}));
+    {
+      await evaluate('cesiumFixture.uiChurn(true)');await until('cesiumFixture.uiChurnStats?.responses>=2');
+      const before=await evaluate('cesiumFixture.uiChurnStats.responses');
+      let pan,rotation;
+      try{pan=await measureMapPan(page);rotation=await measureMapRotation(page);}
+      finally{await evaluate('cesiumFixture.uiChurn(false)');}
+      const stats=await evaluate('cesiumFixture.uiChurnStats');
+      assert(stats.responses-before>=8,'Background map responses must keep progressing during navigation');
+      console.log(JSON.stringify({backgroundMapData:{pan,rotation,stats,responsesDuringNavigation:stats.responses-before},diagnosticOnly:true}));
+      for(const result of [pan,rotation])assertNavigationBudget(result,
+        process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
+    }
     await restoreColdView();
     const exact=await evaluate('cesiumFixture.compareCollisionHeights()');
     assert(exact.exact&&exact.hits>0&&exact.compared===40,'Spatial filtering must preserve native collision heights: '+JSON.stringify(exact));

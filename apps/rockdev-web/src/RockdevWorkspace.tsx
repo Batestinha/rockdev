@@ -91,7 +91,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -693,18 +693,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setLoading(true);
+      startTransition(()=>setLoading(true));
       const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal);
       void request
-        .then((feed) => { if(!controller.signal.aborted){setPlaceFeed({schemaVersion:5,contract:'topomare.rockdev.places.v5',
-          places:feed.places,truncated:feed.truncated});setPlaceFeedError(undefined);} })
+        .then((feed) => { if(!controller.signal.aborted)startTransition(()=>{setPlaceFeed({schemaVersion:5,contract:'topomare.rockdev.places.v5',
+          places:feed.places,truncated:feed.truncated});setPlaceFeedError(undefined);}); })
         .catch((caught: Error & { status?: number }) => {
           if (controller.signal.aborted) return;
-          setPlaceFeedError(caught.message);
-          if ([401,403].includes(caught.status ?? 0)) setPlaceFeed(undefined);
-        }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+          // Access revocations still clear protected presentation immediately.
+          if ([401,403].includes(caught.status ?? 0)){setPlaceFeed(undefined);setPlaceFeedError(caught.message);}
+          else startTransition(()=>setPlaceFeedError(caught.message));
+        }).finally(() => { if (!controller.signal.aborted) startTransition(()=>setLoading(false)); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
@@ -790,7 +791,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     const controller = new AbortController();
-    setDetectorLoading(true);setDetectorError(undefined);
+    startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
     const timer = window.setTimeout(() => {
       void loadDetectorCandidateSnapshot({
         west: viewport.west,
@@ -803,14 +804,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
         includeExcluded:detectorExcluded,
       }, detectorSnapshot.current, controller.signal, (page)=>{
-        if(!controller.signal.aborted){setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);}
+        if(!controller.signal.aborted)startTransition(()=>{setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);});
       }).then(() => {
-        if(!controller.signal.aborted)setDetectorError(undefined);
+        if(!controller.signal.aborted)startTransition(()=>setDetectorError(undefined));
       }).catch((caught) => {
         if (!controller.signal.aborted) {
-          setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available.");
+          startTransition(()=>setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available."));
         }
-      }).finally(()=>{if(!controller.signal.aborted)setDetectorLoading(false);});
+      }).finally(()=>{if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));});
     }, 180);
     return () => {
       window.clearTimeout(timer);

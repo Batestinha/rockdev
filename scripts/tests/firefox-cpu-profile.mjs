@@ -34,8 +34,9 @@ export function summarizeFirefoxProfile(profile,windows=[]){
       const ms=t.markers?.schema;
       for(const m of t.markers?.data??[]){
         const name=clean(m[ms.data]?.type??'unknown'),value=markers.get(name)??{count:0,totalMs:0,maxMs:0};
-        value.count++;const duration=m[ms.endTime]-m[ms.startTime];
-        if(Number.isFinite(duration)&&duration>=0){value.totalMs+=duration;value.maxMs=Math.max(value.maxMs,duration);}
+        value.count++;const start=m[ms.startTime],end=m[ms.endTime],duration=end-start;
+        if(typeof start==='number'&&typeof end==='number'&&Number.isFinite(duration)&&duration>=0){
+          value.totalMs+=duration;value.maxMs=Math.max(value.maxMs,duration);}
         markers.set(name,value);
       }
       threads.push({name:clean(t.name),processType:clean(t.processType),samples:t.samples.data.length,selectedSamples,

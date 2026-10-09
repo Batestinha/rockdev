@@ -1,6 +1,6 @@
 import {FROZEN_MAP_CHANGED,frozenMapLayers,inspectFrozenLayer} from "./offline-map-layers.js";
 import {workspaceRasterLayers,WORKSPACE_RASTER_IDS,defaultRasterState,adjacentGeologyStates} from './workspace-map-layers.js';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {startTransition,useEffect,useMemo,useRef,useState} from 'react';
 import {MapLayerCatalogSchema,MapLayerStateSchema,MapLayerInspectionSchema,
   type MapLayerCatalog,type MapLayerState,type MapLayerInspection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
@@ -37,18 +37,19 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
       delivery:'IMMUTABLE' as const,
       tiles:`rocktypes://${online?'live':'offline'}/${selectionKey}/{z}/{x}/{y}${online?`?revision=${layer.revision}`:`?snapshot=${offlineRockTypeGeneration()}`}`}:layer);
   },[catalog,mapCatalog,sourceSha256,online,selectionKey,frozenRevision]);
-  useEffect(()=>{setStates(current=>{
+  useEffect(()=>{startTransition(()=>setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='ortofotos';
     const next=[...fresh.filter(l=>!local(l.id)).map(layer=>defaultRasterState(layer)),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(layer=>defaultRasterState(layer))];
-    return fresh.some(layer=>layer.id==='lneg-rock-types'||layer.id==='lneg-geological-sheets')?adjacentGeologyStates(next):next;
-  });},[layers]);
-  useEffect(()=>{setThreeDStates(current=>{
+    const ordered=fresh.some(layer=>layer.id==='lneg-rock-types'||layer.id==='lneg-geological-sheets')?adjacentGeologyStates(next):next;
+    return ordered.length===current.length&&ordered.every((state,index)=>state===current[index])?current:ordered;
+  }));},[layers]);
+  useEffect(()=>{startTransition(()=>setThreeDStates(current=>{
     // Native photogrammetry is the 3D basemap. Draping orthophotos over it
     // stretches top-down pixels over facades; every overlay is an explicit,
     // separately saved 3D choice, never inherited from 2D basemap visibility.
     const fresh=layers.filter(layer=>!current.some(state=>state.id===layer.id));
-    return [...current,...fresh.map(layer=>defaultRasterState(layer,true))];
-  });},[layers]);
+    return fresh.length?[...current,...fresh.map(layer=>defaultRasterState(layer,true))]:current;
+  }));},[layers]);
   const [error,setError]=useState<string>(),[inspection,setInspection]=useState<MapLayerInspection>();
   const [inspecting,setInspecting]=useState(false),[inspectLayer,setInspectLayer]=useState<string>();
   const pending=useRef<AbortController|undefined>(undefined);
@@ -59,9 +60,12 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     mounted();window.addEventListener(FROZEN_MAP_CHANGED,mounted);return()=>window.removeEventListener(FROZEN_MAP_CHANGED,mounted);},[online]);
   useEffect(()=>{if(!online||!query)return;const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{const r=await apiRequest('/v4/rockdev/map-layers?'+query,{signal:c.signal});if(!r.ok)throw Error(`Map layers unavailable (${r.status})`);
-      const next=MapLayerCatalogSchema.parse(await r.json());if(c.signal.aborted)return;setCatalog(next);setError(undefined);
+      const next=MapLayerCatalogSchema.parse(await r.json());if(c.signal.aborted)return;
+      // A transitioned camera publication does not make later network results
+      // interruptible automatically. Keep background data off the input lane.
+      startTransition(()=>{setCatalog(next);setError(undefined);});
 
-    }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Map layers unavailable');}
+    }catch(e){if(!c.signal.aborted)startTransition(()=>setError(e instanceof Error?e.message:'Map layers unavailable'));}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),30000);}};
     timer=setTimeout(()=>void load(),150);return()=>{c.abort();clearTimeout(timer);};},[online,query]);
   useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(states));}catch{/* Private storage may be disabled. */}},[states]);

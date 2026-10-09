@@ -111,6 +111,11 @@ feature identity instead of removed and rebuilt on each viewport refresh;
 changed entities are applied in at most 24-operation / 4 ms idle batches.
 Settled viewport publication uses a React transition so sidebar updates can
 yield to new input. Labels and POIs remain visible during navigation.
+Asynchronous map-layer, place, discovery and geology responses explicitly use
+transitions too: priority does not propagate from a viewport update across a
+network request. Derived raster state preserves identity when unchanged.
+User edits remain immediate, as does clearing protected place data after an
+authorization failure; background data continues updating during navigation.
 The pinned native label/billboard visualizers reuse a successful unchanged
 static-property update during motion. Collection/position/style changes
 invalidate it; dynamic properties, availability and external parents bypass it.
@@ -160,6 +165,12 @@ and its collision heights compared against the unmodified engine. Use
 even with `ROCKDEV_TEST_GPU=hardware` (headed hardware qualification).
 Hardware fixtures enforce the live frame budgets; only explicitly software
 fixtures use the wider software budgets.
+The dense scenario also runs pan and rotation while the real `useMapLayers`
+hook handles repeated local catalog responses inside a heavy React tree.
+At least eight responses must progress during the measured gestures. This is
+a required regression, not an optional profiling flag: mesh-only navigation
+missed synchronous renders caused by later data responses. The same hardware
+frame/input limits apply, with no hiding panels or freezing data to pass them.
 
 The separately authorized machine-E2E live runner uses no response fixtures. It
 checks real ion-brokered Google tiles and textures, independent raster settings,

@@ -8,6 +8,7 @@ import type {MapViewMode} from '../src/map-view-policy.js';
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 import '../src/styles.css';
 import {osmSources} from './osm-fixture.js';
+import {MapDataChurnFixture} from './map-data-churn-fixture.js';
 
 const f:any=(window as any).cesiumFixture={viewers:[],events:[],failures:[],admissions:[]};
 f.osmCenter=[-9.1505,38.7495];f.osmSources=osmSources;
@@ -28,6 +29,7 @@ const layer:any={id:'fixture-raster',title:'Synthetic raster',kind:'GEOLOGY',rev
   minimumZoom:0,maximumZoom:19,tiles:'/fixture/red/{z}/{x}/{y}.png',sources:[],footprint:null,
   cells:[],sourcesTruncated:false,offlineAllowed:true,delivery:'IMMUTABLE',legend:[],modality:null};
 function Fixture(){
+  const [uiChurn,setUiChurn]=useState(false);f.uiChurn=setUiChurn;
   const [mode,setMode]=useState<MapViewMode>('DGT_2D'),[active,setActive]=useState(true),[attempt,setAttempt]=useState(0);
   const [draft,setDraft]=useState<[number,number]>(),[overrides,setOverrides]=useState<Partial<WorkspaceMapProps>>({});
   const [labels,setLabels]=useState(false);f.labels=setLabels;
@@ -44,6 +46,7 @@ function Fixture(){
         vertices:[{...current.approachDraft!.vertices[0]!,coordinate}]}}));
     }}});
   return <div style={{height:'100vh'}}>
+    {uiChurn?<MapDataChurnFixture observe={value=>{f.uiChurnStats=value;}}/>:null}
     <WorkspaceMap viewMode={mode} active={active} cesiumSelectionRevision={1} cesiumAttempt={attempt}
       cesiumLabelsEnabled={labels} onCesiumLoading={value=>f.loading=value}
       onCesiumFailure={message=>{f.failures.push(message);setMode('DGT_2D');}}

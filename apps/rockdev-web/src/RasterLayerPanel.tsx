@@ -1,4 +1,4 @@
-import {useEffect,useState,type ReactNode} from 'react';
+import {startTransition,useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
 import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
@@ -20,14 +20,14 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
   const [lnegPage,setLnegPage]=useState(1);
   const hasGeology=layers.some(layer=>layer.id==='lneg-geological-sheets');
   const west=viewport?.west,south=viewport?.south,east=viewport?.east,north=viewport?.north,zoom=viewport?.zoom;
-  useEffect(()=>{setLnegPage(1);},[west,south,east,north]);
+  useEffect(()=>{startTransition(()=>setLnegPage(1));},[west,south,east,north]);
   useEffect(()=>{if(!hasGeology||!viewport)return;
-    if(!canListLnegMaps(viewport)){setLnegMaps(undefined);setLnegError('Zoom in to list geological maps.');return;}
+    if(!canListLnegMaps(viewport)){startTransition(()=>{setLnegMaps(undefined);setLnegError('Zoom in to list geological maps.');});return;}
     const controller=new AbortController();
     void (online?loadLnegMaps({...viewport,zoom:Math.max(8,Math.min(15,Math.floor(viewport.zoom)))},lnegPage,controller.signal):
       offlineLnegMaps(viewport,lnegPage))
-      .then(value=>{if(!controller.signal.aborted){setLnegMaps(value);setLnegError(undefined);}})
-      .catch(error=>{if(!controller.signal.aborted)setLnegError(error instanceof Error?error.message:'Geological maps unavailable');});
+      .then(value=>{if(!controller.signal.aborted)startTransition(()=>{setLnegMaps(value);setLnegError(undefined);});})
+      .catch(error=>{if(!controller.signal.aborted)startTransition(()=>setLnegError(error instanceof Error?error.message:'Geological maps unavailable'));});
     return()=>controller.abort();},[hasGeology,online,west,south,east,north,zoom,lnegPage]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
