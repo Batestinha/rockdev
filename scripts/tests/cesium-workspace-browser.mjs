@@ -18,7 +18,7 @@ import {measureMapPan,measureMapRotation,setMapPitch,preserveMapView,assertNavig
 import {installNavigationProfile} from './browser-navigation-profile.mjs';
 import {startFirefoxCpuProfile} from './firefox-cpu-profile.mjs';
 import {installGoogleSdkFixture} from './google-sdk-fixture.mjs';
-import {assertWorkspaceCredits,runMapRetentionChecks} from './map-retention-browser-checks.mjs';
+import {assertWorkspaceCredits,runMapRetentionChecks,runCreditLayoutDiagnostic} from './map-retention-browser-checks.mjs';
 import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 
 process.umask(0o077);
@@ -144,12 +144,16 @@ try{
   const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor({timeout:60000});
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   if(retention){
+    if(process.env.ROCKDEV_TEST_CREDIT_LAYOUT_ONLY==='1'){
+      await runCreditLayoutDiagnostic(page,{visualChecks});
+    }else{
     await runMapRetentionChecks(page,{functional,checks,visualChecks,counts:()=>startCounts,setBudgetZero:()=>{budgetZero=true;},
       refreshConfiguration:async()=>{
         const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v2/rockdev/maps/3d/configuration');
         await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);
       }});
     assert.equal(starts,2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
+    }
     await page.screenshot({path:join(output,'workspace.png')});
   }else{
   await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();

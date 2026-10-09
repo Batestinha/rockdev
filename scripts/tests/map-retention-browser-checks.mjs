@@ -57,6 +57,9 @@ export async function nativeMapSnapshot(page,mode,anchor){
 export async function assertWorkspaceCredits(page){
   const credit=page.locator('.cesium-credit-textContainer').filter({hasText:'Synthetic Google attribution'});
   await credit.waitFor({state:'visible',timeout:15000});
+  // A viewport setter and a wall-clock delay do not establish a browser paint
+  // boundary. Let resize observers run before sampling the actual geometry.
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const geometry=await page.evaluate(()=>{
     const text=[...document.querySelectorAll('.cesium-credit-textContainer')].find(node=>node.textContent.includes('Synthetic Google attribution'));
     const footer=text.closest('.map-unified-attribution')??text.closest('.cesium-map-credits')??text;
@@ -73,6 +76,38 @@ export async function assertWorkspaceCredits(page){
   assert(geometry.fontSize>=11,'Mandatory provider attribution must remain readable: '+JSON.stringify(geometry));
   assert.equal(geometry.overlap,0,'Mandatory credits must not overlap Map & layers: '+JSON.stringify(geometry));
   return geometry;
+}
+
+// Isolated zero-paid diagnosis. This does not qualify as retention or live
+// provider acceptance and deliberately keeps every original layout assertion.
+export async function runCreditLayoutDiagnostic(page,{visualChecks}){
+  const select=async name=>{
+    await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
+    await page.locator('.ant-select-item-option').filter({hasText:name}).click();
+    if(name==='Cesium ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
+    else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
+  };
+  await select('Cesium ion');
+  const sections=page.locator('[data-map-control-section="overlays"]');
+  if(!await sections.evaluate(element=>element.open))await sections.locator(':scope > summary').click();
+  const road=page.getByRole('switch',{name:'Show OSM roads',exact:true});if(!await road.isChecked())await road.click();
+  await select('Google Maps 3D');
+  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500}]){
+    await page.setViewportSize(viewport);await page.waitForTimeout(500);
+  }
+  await select('Cesium ion');
+  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500},{width:390,height:844}]){
+    await page.setViewportSize(viewport);await page.waitForTimeout(1000);
+    const samples=[];
+    for(let index=0;index<8;index++){
+      samples.push(await page.evaluate(()=>{const footer=document.querySelector('.map-unified-attribution'),frame=footer.parentElement;
+        return {height:footer.getBoundingClientRect().height,reserved:getComputedStyle(frame).getPropertyValue('--map-credit-height'),
+          parent:frame.className,width:footer.getBoundingClientRect().width,children:[...footer.children].map(child=>({height:child.getBoundingClientRect().height,
+            hidden:child.hidden,display:getComputedStyle(child).display})),time:performance.now()};}));await page.waitForTimeout(250);
+    }
+    console.log(JSON.stringify({creditLayoutSamples:{viewport,samples}}));
+    visualChecks.push({viewport,...await assertWorkspaceCredits(page),passed:true});
+  }
 }
 
 export async function runMapRetentionChecks(page,{functional,checks,visualChecks,counts,setBudgetZero,refreshConfiguration}){

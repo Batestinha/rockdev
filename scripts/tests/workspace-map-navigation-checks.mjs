@@ -78,7 +78,12 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===1"));
   assert.equal(await title(),'Choose an object','Reconciliation must not silently select the remaining result');
   assert.equal(await camera(),beforeOverlap);
-  await click('[aria-label="Show Potential · Machine"]');await settled();await tap(navigationBoulder.location.coordinates);
+  await click('[aria-label="Show Potential · Machine"]');
+  // A filter change crosses React and the GeoJSON worker. Camera-idle alone
+  // does not mean the candidate has been painted and is ready for hit testing.
+  await eventually(()=>evaluate(`${map}.queryRenderedFeatures(${map}.project(${JSON.stringify(navigationBoulder.location.coordinates)}),
+    {layers:['rockdev-detector-candidates']}).length>0`));
+  await settled();await tap(navigationBoulder.location.coordinates);
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===2"));
   await choose(navigationBoulder.name,true);await eventually(async()=>await title()===navigationBoulder.name);
   const boulderContext=await footprints();
@@ -122,15 +127,27 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
   if(await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
+  await evaluate(`window.workspaceNavigationTouchDiagnostics=[];
+    for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click','toggle'])document.addEventListener(type,event=>{
+      const row={type,time:performance.now(),trusted:event.isTrusted,x:event.clientX,y:event.clientY,
+        target:event.target?.outerHTML?.slice(0,200),open:document.querySelector('.rockdev-map-legend')?.open};
+      if(window.workspaceNavigationTouchDiagnostics.length<200)window.workspaceNavigationTouchDiagnostics.push(row);
+      queueMicrotask(()=>row.prevented=event.defaultPrevented);
+    },true)`);
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});await delay(400);
   const touch=async point=>{
     await tapPoint(point);await delay(250);
   };
   const touchControl=async selector=>{
-    const point=await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center'});
+    // Scrolling/resizing the desktop layout into its mobile sheet is
+    // asynchronous. Deliver one touch only after the target is stationary.
+    const point=await eventually(()=>evaluate(`(async()=>{const e=document.querySelector(${JSON.stringify(selector)});
+      if(!e||!e.getClientRects().length||e.disabled)return null;e.scrollIntoView({block:'center',behavior:'instant'});
+      const before=e.getBoundingClientRect();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
-      if(!e.contains(document.elementFromPoint(x,y)))throw Error('Covered touch target: '+${JSON.stringify(selector)}+' by '+document.elementFromPoint(x,y)?.outerHTML.slice(0,200));return{x,y};})()`);
+      if(Math.abs(r.x-before.x)+Math.abs(r.y-before.y)+Math.abs(r.width-before.width)+Math.abs(r.height-before.height)>.5)return null;
+      if(!e.contains(document.elementFromPoint(x,y)))return null;return{x,y};})()`));
     await touch(point);
   };
   // Switching into the compact layout restores an active Discovery workspace
@@ -140,6 +157,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
   await touchControl('.rockdev-map-legend > summary');
+  if(process.env.ROCKDEV_TEST_TOUCH_DIAGNOSTICS==='1')console.log(JSON.stringify({navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics')}));
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
   await touchControl('[data-map-control-section="objects"] > summary');
   await touchControl('[data-map-control-section="underlays"] > summary');

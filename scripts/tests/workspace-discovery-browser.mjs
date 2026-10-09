@@ -1086,6 +1086,7 @@ try {
   await writeFile(join(runtime,'failure-context.json'),JSON.stringify({mainFrameId,mainContextId,
     facts:await facts().catch(caught=>({error:caught.message})),body:await evaluate('document.body.innerText').catch(caught=>caught.message),
     reactErrors:await evaluate('window.workspaceDiscoveryFixture?.reactErrors').catch(()=>undefined),
+    navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics').catch(()=>undefined),
     reactCommits:await evaluate('window.workspaceReactCommits').catch(()=>undefined),
     reactComponentCommits:await evaluate('window.workspaceReactComponentCommits').catch(()=>undefined),
     map:await evaluate("(()=>{const m=window.workspaceDiscoveryFixture?.map;return {exists:!!m,loaded:m?.loaded(),center:m?.getCenter(),layers:m?.getStyle().layers.map(l=>l.id),candidates:m?.getSource('rockdev-detector-candidates')?._data};})()").catch(caught=>caught.message)},null,2)+'\n');
