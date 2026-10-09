@@ -1,6 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import type {MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {CompositeRasterProvider} from '../src/cesium-raster-provider.js';
+import {mapRetryAfter} from '../src/map-resource-error.js';
 
 vi.mock('../src/rock-type-protocol.js',()=>({retainRockTypeRenderer:()=>()=>{},rockTypeProtocol:vi.fn()}));
 const layer={id:'raster',title:'Test raster',kind:'IMAGERY',revision:'1',availability:'READY',minimumZoom:0,
@@ -16,6 +17,40 @@ function setup(){
 }
 afterEach(()=>{providers.splice(0).forEach(p=>p.destroy());vi.unstubAllGlobals();vi.useRealTimers();});
 describe('Cesium raster failure/recovery semantics',()=>{
+  it('honors one advertised provider cooldown without caching a transient failure',async()=>{
+    vi.useFakeTimers();const f=setup(),fetcher=vi.fn()
+      .mockResolvedValueOnce(new Response(null,{status:503,headers:{'retry-after':'60'}}))
+      .mockImplementation(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png'}}));
+    vi.stubGlobal('fetch',fetcher);const result=f.provider.requestImage(1,1,2);
+    await vi.advanceTimersByTimeAsync(59999);expect(fetcher).toHaveBeenCalledOnce();expect(f.provider.diagnostics.pending).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);await expect(result).resolves.toBeDefined();
+    expect(fetcher).toHaveBeenCalledTimes(2);expect(f.provider.diagnostics.cooldowns).toBe(1);
+    expect(f.provider.diagnostics.failed).toBe(0);expect(f.error).toHaveBeenLastCalledWith(undefined);expect(vi.getTimerCount()).toBe(0);
+  });
+  it('limits repeated or oversized cooldowns and cancels a waiting generation',async()=>{
+    vi.useFakeTimers();const f=setup(),fetcher=vi.fn(async()=>new Response(null,{status:503,headers:{'retry-after':'60'}}));
+    vi.stubGlobal('fetch',fetcher);const rejected=expect(f.provider.requestImage(1,1,2)).rejects.toMatchObject({status:503});
+    await vi.advanceTimersByTimeAsync(60000);await rejected;expect(fetcher).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
+    fetcher.mockImplementation(async()=>new Response(null,{status:503,headers:{'retry-after':'120'}}));
+    await expect(f.provider.requestImage(1,1,2)).rejects.toMatchObject({status:503});expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockImplementation(async()=>new Response(null,{status:503,headers:{'retry-after':'60'}}));
+    const cancelled=expect(f.provider.requestImage(2,1,2)).rejects.toMatchObject({name:'AbortError'});
+    await vi.advanceTimersByTimeAsync(1);f.provider.destroy();await cancelled;expect(vi.getTimerCount()).toBe(0);
+  });
+  it('parses bounded Retry-After seconds and HTTP dates without retaining header text',()=>{
+    expect(mapRetryAfter('60')).toBe(60000);expect(mapRetryAfter('Wed, 01 Jan 2025 00:01:00 GMT',Date.parse('2025-01-01T00:00:00Z'))).toBe(60000);
+    expect(mapRetryAfter('999999999999')).toBe(86400000);expect(mapRetryAfter('invalid')).toBeUndefined();expect(mapRetryAfter(null)).toBeUndefined();
+  });
+  it('keeps active decode bounded after a long cooldown and releases every timer',async()=>{
+    vi.useFakeTimers();const f=setup();
+    vi.stubGlobal('fetch',vi.fn().mockImplementationOnce(()=>new Promise(resolve=>setTimeout(()=>resolve(
+      new Response(null,{status:503,headers:{'retry-after':'60'}})),19000)))
+      .mockImplementation(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png'}})));
+    vi.stubGlobal('createImageBitmap',vi.fn(()=>new Promise(()=>{})));
+    const rejected=expect(f.provider.requestImage(1,1,2)).rejects.toMatchObject({kind:'TIMEOUT'});
+    await vi.advanceTimersByTimeAsync(99000);await rejected;
+    expect(f.provider.diagnostics.pending).toBe(0);expect(vi.getTimerCount()).toBe(0);expect(f.drawImage).not.toHaveBeenCalled();
+  });
   it('rejects an authorization failure instead of caching a transparent successful image',async()=>{
     const f=setup();vi.stubGlobal('fetch',vi.fn(async()=>new Response(null,{status:403})));
     await expect(f.provider.requestImage(1,1,2)).rejects.toMatchObject({status:403});

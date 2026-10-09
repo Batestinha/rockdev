@@ -10,10 +10,10 @@ describe('native Cesium GPU upload scheduling',()=>{
   it('bounds motion work and restores the exact original per-viewer budgets',()=>{
     const scheduler=new JobScheduler(),other=new JobScheduler();
     const budget=cesiumUploadBudget({scene:{jobScheduler:scheduler}} as never);
-    expect(scheduler.totalBudget).toBe(50);budget.setMoving(true);
+    expect(scheduler.totalBudget).toBe(12);budget.setMoving(true);
     expect(scheduler.totalBudget).toBe(6);expect(scheduler._budgets.map((b:{total:number})=>b.total)).toEqual([2,2,2]);
     expect(other.totalBudget).toBe(50);budget.setMoving(false);
-    expect(scheduler._budgets.map((b:{total:number})=>b.total)).toEqual([10,10,30]);
+    expect(scheduler._budgets.map((b:{total:number})=>b.total)).toEqual([4,4,4]);
     budget.setMoving(true);budget.dispose();expect(scheduler.totalBudget).toBe(50);
     budget.setMoving(true);expect(scheduler.totalBudget).toBe(50);
   });
@@ -39,8 +39,8 @@ describe('native Cesium GPU upload scheduling',()=>{
       camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
     const remove=attachCesiumMotionQuality(viewer as never,{maximumScreenSpaceError:16} as never,false);
     viewer.canvas.dispatchEvent(new Event('pointerdown'));expect(scheduler.totalBudget).toBe(6);expect(viewer.resolutionScale).toBe(1);
-    window.dispatchEvent(new Event('pointerup'));expect(scheduler.totalBudget).toBe(50);expect(viewer.resolutionScale).toBe(1);
-    viewer.canvas.dispatchEvent(new Event('pointerdown'));window.dispatchEvent(new Event('blur'));expect(scheduler.totalBudget).toBe(50);
-    remove();
+    window.dispatchEvent(new Event('pointerup'));expect(scheduler.totalBudget).toBe(12);expect(viewer.resolutionScale).toBe(1);
+    viewer.canvas.dispatchEvent(new Event('pointerdown'));window.dispatchEvent(new Event('blur'));expect(scheduler.totalBudget).toBe(12);
+    remove();expect(scheduler.totalBudget).toBe(50);
   });
 });

@@ -11,6 +11,7 @@ import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
 import {mapPixels,pixelDifference} from './tests/browser-map-pixels.mjs';
 import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
+import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 
 process.umask(0o077);
 const args={};
@@ -92,6 +93,7 @@ try{
     localStorage.setItem('rockdev-language-v1','en');
   });
   page=await context.newPage();
+  registerFirefoxPointer(page,firefoxPort);
   page.setDefaultTimeout(20000);page.setDefaultNavigationTimeout(45000);
   page.on('response',response=>{const u=new URL(response.url());if(u.hostname==='tile.googleapis.com')tileResults.push({status:response.status(),kind:u.pathname.endsWith('.json')?'metadata':'tile'});});
   page.on('requestfailed',request=>{const u=new URL(request.url());if(u.pathname.startsWith('/cesium/')||u.hostname==='tile.googleapis.com'){
@@ -225,7 +227,7 @@ try{
       await installNavigationProfile(page);
       const restoreView=await preserveMapView(page);
       try{
-        for(const variant of ['normal','no-osm']){
+        for(const variant of (process.env.CESIUM_QUALITY_DIAGNOSTIC==='1'?['normal','continuous','reduced-motion','coarse-motion']:['normal','no-osm'])){
           if(variant==='no-osm'){
             if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
             for(const name of ['Show OSM labels','Show OSM points of interest','Show OSM trails']){
@@ -238,6 +240,7 @@ try{
             window.__navigationProfile.continuous(variant==='continuous');
             window.__navigationProfile.overlays(variant!=='no-overlays');
             window.__navigationProfile.halfResolution(variant==='half-resolution');
+            window.__navigationProfile.motionQuality(variant==='reduced-motion'?{scale:.4,error:64}:variant==='coarse-motion'?{scale:.35,error:96}:undefined);
           },variant);
           for(const pitch of [45,15]){
             await restoreView();await setMapPitch(page,pitch);
@@ -443,7 +446,7 @@ try{
       await page.waitForFunction(()=>{
         const raster=window.__rockdevCesiumDiagnostics?.().scene?.raster;
         return raster?.rendered>0&&raster.pending===0;
-      },{},{timeout:45000});
+      },{},{timeout:110000});
       let difference;
       for(let sample=0;sample<30;sample++){
         difference=pixelDifference(nativePixels,await mapPixels(page));
@@ -536,7 +539,7 @@ try{
     failed=true;checks.push({name:'provider-terminal-errors',passed:false});
   }
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
-  const diagnosticOnly=args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
+  const diagnosticOnly=process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
   const report={browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera:requestedCamera,
     sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,renderingProfile,runtimeDiagnostics,diagnosticOnly,
     accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,

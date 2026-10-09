@@ -1,7 +1,12 @@
 /** Safe categories only. Never retain a provider URL, response body or raw error. */
 export type MapFailureKind='NETWORK'|'HTTP'|'AUTH'|'QUOTA'|'INVALID_RANGE'|'DECODE'|'BUDGET'|'OFFLINE_MISS'|'TIMEOUT'|'ABORT'|'UNSUPPORTED';
 export class MapResourceError extends Error {
-  constructor(readonly kind:MapFailureKind,readonly status?:number){super(`Map resource: ${kind}${status===undefined?'':` (${status})`}`);this.name='MapResourceError';}
+  constructor(readonly kind:MapFailureKind,readonly status?:number,readonly retryAfterMs?:number){super(`Map resource: ${kind}${status===undefined?'':` (${status})`}`);this.name='MapResourceError';}
+}
+export function mapRetryAfter(value:string|null,now=Date.now()){
+  if(!value)return undefined;
+  const delay=/^\d+$/u.test(value)?Number(value)*1000:Date.parse(value)-now;
+  return Number.isFinite(delay)&&delay>=0?Math.min(delay,86400000):undefined;
 }
 export function httpMapError(status:number){return new MapResourceError(status===401||status===403?'AUTH':status===429?'QUOTA':'HTTP',status);}
 export function safeMapError(error:unknown):MapResourceError {

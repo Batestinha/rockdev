@@ -11,7 +11,7 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   const quality=(motion:boolean)=>{
     if(disposed||viewer.isDestroyed())return;
     uploads.setMoving(motion);
-    const scale=motion?(mobile?.75:.5):1,error=motion?restingError*2:restingError;
+    const scale=motion?(mobile?.75:.35):1,error=motion?(mobile?48:96):restingError;
     if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
     viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;
     viewer.scene.requestRender();

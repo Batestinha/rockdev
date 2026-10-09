@@ -3,7 +3,7 @@ import type {MapLayerDescriptor,MapLayerState} from '@topomare/rockdev-contracts
 import {openPersistentPmtiles} from './offline-pmtiles.js';
 import {rockTypeProtocol,retainRockTypeRenderer} from './rock-type-protocol.js';
 import {mapCreditHtml} from './map-credit.js';
-import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapRetryDelay,mapWithAbort} from './map-resource-error.js';
+import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapRetryDelay,mapWithAbort,mapRetryAfter} from './map-resource-error.js';
 
 export function rasterTileUrl(template:string,x:number,y:number,z:number){
   const span=40075016.68557849/2**z,west=-20037508.342789244+x*span,north=20037508.342789244-y*span;
@@ -20,7 +20,8 @@ const canvas=()=>{const c=document.createElement('canvas');c.width=c.height=256;
 async function imageBytes(url:string,signal:AbortSignal){
   const response=await fetch(new URL(url,window.location.origin),{signal,credentials:'same-origin',redirect:'error'});
   if(response.status===404||response.status===204){await response.body?.cancel();return;}
-  if(!response.ok){await response.body?.cancel();throw httpMapError(response.status);}
+  if(!response.ok){await response.body?.cancel();const failure=httpMapError(response.status);
+    throw new MapResourceError(failure.kind,failure.status,mapRetryAfter(response.headers.get('retry-after')));}
   if(!response.body)throw new MapResourceError('DECODE');
   if(!/^image\/(png|jpeg|webp|avif)(?:;|$)/iu.test(response.headers.get('content-type')??'')){
     await response.body.cancel();throw new MapResourceError('DECODE');
@@ -49,7 +50,7 @@ export class CompositeRasterProvider implements ImageryProvider {
   private readonly release=retainRockTypeRenderer();
   private disposed=false;
   private readonly failedTiles=new Map<string,string>();
-  readonly diagnostics={requested:0,rendered:0,empty:0,failed:0,retries:0,pending:0,lastFailure:undefined as ReturnType<typeof safeMapError>|undefined};
+  readonly diagnostics={requested:0,rendered:0,empty:0,failed:0,retries:0,cooldowns:0,pending:0,lastFailure:undefined as ReturnType<typeof safeMapError>|undefined};
   constructor(layers:readonly MapLayerDescriptor[],states:readonly MapLayerState[],
     private readonly onError:(message:string|undefined)=>void){
     this.stack=compositeRasterStack(layers,states);
@@ -67,9 +68,22 @@ export class CompositeRasterProvider implements ImageryProvider {
     if(this.controllers.size>=8)return undefined;
     const abort=new AbortController();this.controllers.add(abort);this.diagnostics.requested++;this.diagnostics.pending++;
     let timedOut=false;
-    const timeout=setTimeout(()=>{timedOut=true;abort.abort();},20000);
+    const expire=()=>{timedOut=true;abort.abort();};
+    let timeout=setTimeout(expire,20000),cooldownUsed=false;
+    const wholeTimeout=setTimeout(expire,100000);
+    const wait=async(error:unknown,attempt:number)=>{
+      const delay=safeMapError(error).retryAfterMs;
+      if(delay!==undefined){
+        // The national delivery circuit advertises a 60-second recovery window.
+        // Two immediate retries inside it can never recover. Allow one bounded
+        // advertised cooldown, without extending a hung transfer/decode.
+        if(cooldownUsed||delay>60000)throw error;
+        cooldownUsed=true;this.diagnostics.cooldowns++;clearTimeout(timeout);
+        try{await mapRetryDelay(delay,abort.signal);}finally{timeout=setTimeout(expire,20000);}
+      }else await mapRetryDelay(attempt===0?500:1500,abort.signal);
+    };
     const key=`${z}/${x}/${y}`;
-    return this.render(x,y,z,abort).then(result=>{
+    return this.render(x,y,z,abort,wait).then(result=>{
       abortMapRequest(abort.signal);this.failedTiles.delete(key);
       if(!this.failedTiles.size)this.diagnostics.lastFailure=undefined;
       this.onError(this.failedTiles.values().next().value);
@@ -85,9 +99,9 @@ export class CompositeRasterProvider implements ImageryProvider {
         this.onError(this.failedTiles.values().next().value);throw failure;
       }
       throw new DOMException('Map request cancelled','AbortError');
-    }).finally(()=>{clearTimeout(timeout);this.controllers.delete(abort);this.diagnostics.pending--;});
+    }).finally(()=>{clearTimeout(timeout);clearTimeout(wholeTimeout);this.controllers.delete(abort);this.diagnostics.pending--;});
   }
-  private async render(x:number,y:number,z:number,abort:AbortController){
+  private async render(x:number,y:number,z:number,abort:AbortController,wait:(error:unknown,attempt:number)=>Promise<void>){
     const output=canvas(),context=output.getContext('2d')!;
     for(const {layer,opacity} of this.stack){
       abortMapRequest(abort.signal);
@@ -109,7 +123,7 @@ export class CompositeRasterProvider implements ImageryProvider {
         }catch(error){
           abortMapRequest(abort.signal);
           if(attempt>=2||!transientMapError(error))throw error;
-          this.diagnostics.retries++;await mapRetryDelay(attempt===0?500:1500,abort.signal);
+          this.diagnostics.retries++;await wait(error,attempt);
         }
         abortMapRequest(abort.signal);
         if(!blob){this.diagnostics.empty++;continue;}

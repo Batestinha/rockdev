@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {firefoxPointerActions} from './firefox-pointer-actions.mjs';
 
 export async function inspectMapScene(page){
   return page.evaluate(()=>{
@@ -104,8 +105,9 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
     // diagnostic evidence, but start the frame/input gates on actual movement.
     const down=event=>{dragging=true;startedThisDrag=false;last=undefined;previousInput=undefined;input(event);downCount++;};
     const up=()=>{dragging=false;};
-    const move=event=>{if(dragging){moves++;const at=input(event);if(!startedThisDrag){startedThisDrag=true;last=at;}
-      if(previousInput!==undefined)cadence.push(at-previousInput);previousInput=at;}};
+    const move=event=>{if(dragging){const coalesced=event.getCoalescedEvents?.(),samples=coalesced?.length?coalesced:[event];
+      for(const sample of samples){moves++;const at=input(sample);if(!startedThisDrag){startedThisDrag=true;last=at;}
+        if(previousInput!==undefined)cadence.push(at-previousInput);previousInput=at;}}};
     canvas.addEventListener('pointerdown',down);window.addEventListener('pointerup',up);canvas.addEventListener('pointermove',move);
     const remove=scene.postRender.addEventListener(()=>{
       const now=performance.now(),p=viewer.camera.positionWC;
@@ -148,41 +150,47 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
         pitchChangedRadians:Math.abs(viewer.camera.pitch-startPitch)};
     }};
   });
-  let result;const dispatchLateMs=[];
+  let result,pointer=page.mouse;const dispatchLateMs=[];
   try{
+    if(process.env.ROCKDEV_FIREFOX_ACTIONS==='1')pointer=await firefoxPointerActions(page);
     // Keep clear of the legend on desktop and mobile. Three sustained drags,
     // alternating direction, leave a measurable final camera displacement.
     const rotation=gesture==='rotation',button=rotation?'middle':'left';
     const x=box.x+box.width*(rotation?.38:.20),y=box.y+box.height*.48,dx=Math.min(rotation?80:140,box.width*.18);
     for(let round=0;round<3;round++){
       const from=x+(round%2?dx:0),to=x+(round%2?0:dx);
-      await page.mouse.move(from,y);await page.mouse.down({button});
+      if(pointer.drag)await pointer.drag({from,to,y,rotation,round,buttonDwellMs});
+      else{
+      await pointer.move(from,y);await pointer.down({button});
       if(buttonDwellMs)await page.waitForTimeout(buttonDwellMs);
       const started=performance.now();
       for(let step=1;step<=45;step++){
         const due=started+step*(1000/60),remaining=due-performance.now();
         if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
         dispatchLateMs.push(Math.max(0,performance.now()-due));
-        await page.mouse.move(from+(to-from)*step/45,y+(rotation?(round%2?10:-10)*step/45:Math.sin(step/45*Math.PI)*12));
+        await pointer.move(from+(to-from)*step/45,y+(rotation?(round%2?10:-10)*step/45:Math.sin(step/45*Math.PI)*12));
       }
-      await page.mouse.up({button});
+      await pointer.up({button});
+      }
       await page.waitForFunction(()=>window.__rockdevPanProbe.settled(),{},{timeout:15000});
       console.log(JSON.stringify({gesture,round:round+1,realPointerInput:true}));
     }
   }finally{
-    await page.mouse.up({button:gesture==='rotation'?'middle':'left'}).catch(()=>{});
+    await pointer.up({button:gesture==='rotation'?'middle':'left'}).catch(()=>{});
+    await pointer.dispose?.();
     result=await page.evaluate(()=>{const result=window.__rockdevPanProbe.finish();delete window.__rockdevPanProbe;return result;});
     Object.assign(result,summarizePointerResponses(result.pointerResponses));delete result.pointerResponses;
     console.log(JSON.stringify({navigationProbe:result}));
   }
-  result.gesture=gesture;result.dispatchLatenessMaxMs=Math.max(...dispatchLateMs);console.log(JSON.stringify({navigationMetrics:result}));
+  result.gesture=gesture;result.inputTransport=pointer.kind??'playwright';
+  result.dispatchLatenessMaxMs=dispatchLateMs.length?Math.max(...dispatchLateMs):null;console.log(JSON.stringify({navigationMetrics:result}));
   assert.equal(result.downCount,3,JSON.stringify(result));assert(result.moves>=130,'Real pointer moves must reach canvas: '+JSON.stringify(result));
   assert(result.frames>=10,'Camera must render throughout sustained navigation');
   assert.equal(result.pendingPointerMoves,0,'Every movement must reach an actual camera-changing frame');
   assert.equal(result.inputSamples,result.moves,'No delivered movements may be dropped from latency evidence');
   assert.equal(result.restoredResolutionScale,1,'Full quality must return after navigation');
   assert.equal(result.minimumUploadBudgetMs,6,'Motion must bound scheduled GPU upload work');
-  assert.equal(result.restoredUploadBudgetMs,50,'The normal GPU upload budget must return at rest');
+  assert.equal(result.restoredUploadBudgetMs,12,'The bounded idle GPU upload budget must return at rest');
   assert(result.cameraMovedMetres>1,'Navigation must actually move the camera');
   if(gesture==='rotation'){
     assert(result.headingChangedRadians>.01,'Rotation must actually change camera heading');

@@ -39,6 +39,11 @@ export async function installNavigationProfile(page){
       halfResolution:value=>{removeQuality?.();removeQuality=undefined;if(value)removeQuality=scene.postUpdate.addEventListener(()=>{
         const moving=window.__rockdevCesiumDiagnostics?.().scene.motion.moving;viewer.resolutionScale=moving?.5:1;
       });viewer.resolutionScale=1;scene.requestRender();},
+      motionQuality:profile=>{removeQuality?.();removeQuality=undefined;
+        if(profile)removeQuality=scene.postUpdate.addEventListener(()=>{
+          const moving=window.__rockdevCesiumDiagnostics?.().scene.motion.moving;
+          viewer.resolutionScale=moving?profile.scale:1;tiles.maximumScreenSpaceError=moving?profile.error:16;
+        });viewer.resolutionScale=1;tiles.maximumScreenSpaceError=16;scene.requestRender();},
       overlays:value=>{for(let i=0;i<viewer.dataSources.length;i++)viewer.dataSources.get(i).show=value;scene.requestRender();},
       finish:()=>{remove();removeQuality?.();restore.forEach(fn=>fn());scene.requestRenderMode=mode.requestRender;
         viewer.resolutionScale=mode.scale;for(let i=0;i<viewer.dataSources.length;i++)viewer.dataSources.get(i).show=true;

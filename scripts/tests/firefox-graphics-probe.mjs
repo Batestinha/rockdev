@@ -10,7 +10,7 @@ export async function unusedLoopbackPort(){
  * content bridge cannot safely navigate privileged about:support. Marionette
  * reads only allowlisted graphics fields; no profile, account or preference data
  * leaves this browser. The debugging listener is loopback-only and task-owned. */
-export async function firefoxGraphics(port){
+export async function firefoxSession(port){
   const socket=createConnection({host:'127.0.0.1',port}),pending=new Map();let bytes=Buffer.alloc(0),nextId=0;
   socket.on('data',chunk=>{
     bytes=Buffer.concat([bytes,chunk]);
@@ -30,9 +30,16 @@ export async function firefoxGraphics(port){
     pending.set(id,{resolve,reject,timer});const packet=Buffer.from(JSON.stringify([0,id,name,parameters]));
     socket.write(Buffer.concat([Buffer.from(String(packet.length)+':'),packet]));
   });
+  const close=async()=>{try{await command('WebDriver:DeleteSession');}finally{socket.destroy();fail();}};
   try{
     await once(socket,'connect');
     await command('WebDriver:NewSession',{capabilities:{alwaysMatch:{}}});
+    return {command,close};
+  }catch(error){socket.destroy();fail();throw error;}
+}
+export async function firefoxGraphics(port){
+  const {command,close}=await firefoxSession(port);
+  try{
     await command('Marionette:SetContext',{value:'chrome'});
     const result=await command('WebDriver:ExecuteAsyncScript',{script:`
       const done=arguments[arguments.length-1];
@@ -41,7 +48,6 @@ export async function firefoxGraphics(port){
           webglVersion:g.webgl2Version,acceleratedWindows:g.numAcceleratedWindows});
       });`,args:[],newSandbox:true,sandbox:'system',scriptTimeout:10000});
     await command('Marionette:SetContext',{value:'content'});
-    await command('WebDriver:DeleteSession');
     return result.value??result;
-  }finally{socket.destroy();fail();}
+  }finally{await close();}
 }

@@ -83,9 +83,9 @@ instancing and vertical exaggeration use the unfiltered query. Its CPU buffers
 and bounds share the same byte budget. Native-height comparisons and real WebGL
 readback-count tests pin the private 1.146 seams.
 
-During physical camera motion, including inertia, resolution is 0.5 desktop /
+During physical camera motion, including inertia, resolution is 0.35 desktop /
 0.75 mobile and screen
-space error is 32 desktop / 48 mobile. After 300 ms of settled pose, resolution
+space error is 96 desktop / 48 mobile. After 300 ms of settled pose, resolution
 returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
 events and sub-millimetre collision corrections cannot keep this profile stuck.
 Hover, viewport publication and bounded label sampling share that motion state.
@@ -94,8 +94,8 @@ Native canvas MSAA is also disabled so FXAA is not combined with a second
 antialiasing pass. The inactive MapLibre renderer is disposed, releasing its
 workers, pending rendering and GPU resources; reactivation restores its camera
 and parent-owned layer/edit state. During motion the pinned native Cesium GPU
-job scheduler has a 6 ms budget (2 ms per job type), then restores its original
-50 ms budget at rest. Native queue priorities and progress rules are retained.
+job scheduler has a 6 ms budget (2 ms per job type), then 12 ms at rest. Its
+original 50 ms budget is restored on teardown. Native priorities and progress rules are retained.
 This bounds scheduled work, not the execution time of an indivisible GPU upload.
 The upload budget takes effect on pointer-down, protecting the first camera
 frame without changing a click's drawing buffer or invalidating its depth pick.
@@ -120,7 +120,12 @@ survives optional refinement failures with an explicit degraded status. Auth
 and quota failures are terminal for retries and never trigger browser-directed
 account rotation. A bounded, redacted in-memory phase trace supports diagnosis.
 
-Raster fetch/decode has a 20-second deadline and bounded retries. HTTP/auth,
+Raster fetch/decode has a 20-second active deadline and bounded retries. One
+server-advertised Retry-After cooldown up to 60 seconds may pause that deadline;
+the complete tile request remains bounded to 100 seconds. Longer/repeated
+cooldowns fail visibly. Hung fetch/decode still stops after 20 seconds, and
+disposal cancels the cooldown. The live DGT recovery check allows 110 seconds;
+the separate 3D startup deadline and navigation limits are unchanged. HTTP/auth,
 quota, invalid ranges, decode failures and cancellation are not successful
 transparent tiles. Only genuine empty content is transparent. Errors clear
 when the failed tile recovers or its layer generation is replaced. Optional
@@ -168,6 +173,10 @@ pointer-event metric is retained too; past failed reports are not reclassified.
 Credit text must stay readable at 9–11 px, with one footer no taller than 48 px
 on desktop / 96 px on mobile, clear of the expanded layer controls.
 Diagnostic `--performance profile*` runs are explicitly not acceptance results.
+`CESIUM_QUALITY_DIAGNOSTIC=1` compares fixed motion profiles in one admitted
+session. `ROCKDEV_FIREFOX_ACTIONS=1` diagnoses the alternative standard WebDriver
+timed gesture transport on the same owned browser; it is also diagnostic-only.
+All coalesced movement timestamps remain in the input-latency evidence.
 The historical `map-views-browser.mjs` targets the retired Google UI;
 `test:google-map-regressions` now tests retained compatibility helpers only.
 

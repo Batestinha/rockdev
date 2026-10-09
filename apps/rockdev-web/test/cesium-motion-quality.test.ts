@@ -8,7 +8,7 @@ describe('bounded motion quality',()=>{
     const camera={moveStart:new Event(),moveEnd:new Event(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0};
     const viewer={camera,canvas:new EventTarget(),resolutionScale:1,isDestroyed:()=>false,scene:{requestRender:vi.fn(),postUpdate:new Event()}};
     const remove=attachCesiumMotionQuality(viewer as never,{maximumScreenSpaceError:16} as never,false);
-    camera.positionWC.x=1;camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(.5);
+    camera.positionWC.x=1;camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(.35);
     // Even if native moveEnd never arrives, the physical pose settles.
     await vi.advanceTimersByTimeAsync(300);expect(viewer.resolutionScale).toBe(1);
     camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(1);
@@ -22,10 +22,10 @@ describe('bounded motion quality',()=>{
     const remove=attachCesiumMotionQuality(viewer as never,tiles as never,mobile);
     viewer.canvas.dispatchEvent(new globalThis.Event('pointerdown'));expect(viewer.resolutionScale).toBe(1);
     win.dispatchEvent(new globalThis.Event('pointerup'));
-    viewer.camera.positionWC.x=1;viewer.camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(mobile?.75:.5);expect(tiles.maximumScreenSpaceError).toBe(mobile?48:32);
+    viewer.camera.positionWC.x=1;viewer.camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(mobile?.75:.35);expect(tiles.maximumScreenSpaceError).toBe(mobile?48:96);
     for(let i=0;i<10;i++){await vi.advanceTimersByTimeAsync(100);viewer.camera.heading+=.01;viewer.scene.postUpdate.raiseEvent();}
-    expect(viewer.resolutionScale).toBe(mobile?.75:.5);
-    await vi.advanceTimersByTimeAsync(299);expect(viewer.resolutionScale).toBe(mobile?.75:.5);
+    expect(viewer.resolutionScale).toBe(mobile?.75:.35);
+    await vi.advanceTimersByTimeAsync(299);expect(viewer.resolutionScale).toBe(mobile?.75:.35);
     viewer.camera.positionWC.x+=1;viewer.scene.postUpdate.raiseEvent();
     await vi.advanceTimersByTimeAsync(300);expect(viewer.resolutionScale).toBe(1);
     expect(tiles.maximumScreenSpaceError).toBe(mobile?24:16);expect(tiles.enableCollision).toBe(true);

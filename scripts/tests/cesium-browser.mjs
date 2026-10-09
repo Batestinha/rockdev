@@ -9,6 +9,7 @@ import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
 import {cesiumCityFixture} from './cesium-city-fixture.mjs';
 import {measureMapPan,measureMapRotation,assertNavigationBudget} from './browser-map-pan.mjs';
+import {registerFirefoxPointer} from './firefox-pointer-actions.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 import {installNavigationProfile} from './browser-navigation-profile.mjs';
@@ -24,7 +25,7 @@ function png(r,g,b,a=255){
 }
 const scratch=await mkdtemp(join(tmpdir(),'rockdev-cesium-browser-'));
 console.log(JSON.stringify({ownedScratch:scratch,removalCondition:'runner finally'}));
-let server,browser;
+let server,browser,firefoxPort;
 try{
   server=await createServer({root:resolve('apps/rockdev-web'),configFile:resolve('apps/rockdev-web/vite.config.ts'),
     cacheDir:join(scratch,'vite-cache'),logLevel:'error',server:{host:'127.0.0.1',port:0,hmr:false,watch:null,headers:{
@@ -37,7 +38,7 @@ try{
   const browserName=process.env.ROCKDEV_TEST_BROWSER??'chromium';
   assert.ok(['chromium','firefox'].includes(browserName));
   if(process.env.ROCKDEV_TEST_GPU==='hardware'){
-    const firefoxPort=browserName==='firefox'?await unusedLoopbackPort():undefined;
+    firefoxPort=browserName==='firefox'?await unusedLoopbackPort():undefined;
     browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed:true,firefoxPort}));
     const profile=await inspectBrowserRendering(browser,browserName,{headed:true,firefoxPort});requireHardwareAcceptance(profile);
     console.log(JSON.stringify({fixtureRenderingProfile:profile,diagnosticOnly:true}));
@@ -45,7 +46,9 @@ try{
     await chromium.launch({executablePath:process.env.ROCKDEV_TEST_CHROMIUM??'/home/sidecar/.local/bin/chromium',headless:true,
       args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--disable-background-networking']});
   const page=await browser.newPage({viewport:dense?{width:1440,height:1000}:{width:1100,height:800}});
+  registerFirefoxPointer(page,firefoxPort);
   const failures=[],external=[],observations=[];let starts=0,rasters=0,roots=0;
+  let failedRasterPath,rasterFailureAt,rasterRecoveryMs;
   const failedAssets=[];
   page.on('response',response=>{if(response.status()>=400&&response.url().includes('/cesium/'))failedAssets.push([new URL(response.url()).pathname,response.status()]);});
   page.on('requestfailed',request=>{if(request.url().includes('/cesium/'))failedAssets.push([new URL(request.url()).pathname,request.failure()?.errorText]);});
@@ -65,7 +68,9 @@ try{
         return route.fulfill({body:fixture.assets.get(url.pathname),contentType:'model/gltf-binary',headers});
       }
       if(url.pathname==='/fixture/surface.glb')return route.fulfill({body:fixture.glb,contentType:'model/gltf-binary',headers});
-      if(url.pathname.startsWith('/fixture/red/')){rasters++;if(rasters===1)return route.fulfill({status:503});
+      if(url.pathname.startsWith('/fixture/red/')){rasters++;if(rasters===1){failedRasterPath=url.pathname;rasterFailureAt=performance.now();
+        return route.fulfill({status:503,headers:{'retry-after':'2'}});}
+        if(url.pathname===failedRasterPath)rasterRecoveryMs=performance.now()-rasterFailureAt;
         return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
       if(url.pathname.startsWith('/fixture/blue/')){rasters++;return route.fulfill({body:png(0,0,255),contentType:'image/png'});}
       if(url.pathname==='/fixture/facade.png')return route.fulfill({body:png(180,40,160),contentType:'image/png'});
@@ -179,6 +184,11 @@ try{
   await until("cesiumFixture.tilesets[0].tilesLoaded");
   let pixel;for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[0]>pixel[1]*2&&pixel[0]>pixel[2]*2)break;await page.waitForTimeout(100);}
   assert.ok(pixel[0]>pixel[1]*2&&pixel[0]>pixel[2]*2,'Real tile rendering must show the red raster: '+pixel);
+  await until('window.__rockdevCesiumDiagnostics().scene.raster.pending===0');
+  assert(rasterRecoveryMs>=1900,'The failed tile must recover after its advertised cooldown');
+  const recoveredRaster=await evaluate('window.__rockdevCesiumDiagnostics().scene.raster');
+  assert.equal(recoveredRaster.cooldowns,1);assert.equal(recoveredRaster.failed,0);assert.equal(recoveredRaster.lastFailure,undefined);
+  console.log(JSON.stringify({rasterCooldownRecovery:{delayMs:rasterRecoveryMs,...recoveredRaster}}));
   assert.ok(rasters>0);assert.equal(starts,1,'Raster changes must not consume a new map admission');
   await evaluate("cesiumFixture.change({rasterLayers:[{...cesiumFixture.layer,revision:'2',tiles:'/fixture/blue/{z}/{x}/{y}.png'}]})");
   for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2)break;await page.waitForTimeout(100);}
