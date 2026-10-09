@@ -524,13 +524,19 @@ try{
     while(Date.now()<deadline){if(await toggle.isEnabled()===enabled)return;await page.waitForTimeout(250);}
     assert.equal(await toggle.isEnabled(),enabled,`3D toggle did not become ${enabled?'enabled after recovery':'disabled while offline'}`);
   };
-  stage='offline-retained-map';await context.setOffline(true);await waitForToggle(true);
+  stage='offline-retained-map';await context.setOffline(true);await waitForToggle(false);
   assert.equal(await page.evaluate(()=>navigator.onLine),false);
+  const offlineRetained=await page.evaluate(()=>{const viewer=window.__retentionNative?.['cesium-ion'];
+    return {present:!!viewer,destroyed:viewer?.isDestroyed(),renderLoop:viewer?.useDefaultRenderLoop};});
+  assert(offlineRetained.present&&!offlineRetained.destroyed&&!offlineRetained.renderLoop,'Offline must keep the already-paid map suspended, not destroy it');
+  // The product deliberately requires connectivity to re-enter 3D. Retention
+  // means preserving the paid native object, not bypassing that online policy.
+  stage='network-recovery';await context.setOffline(false);await waitForToggle(true);
   await toggle.click();await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor();
-  assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative,'An admitted native map must survive offline reactivation');
+  assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative,'An admitted native map must survive network recovery');
   assert.equal(mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1);
-  record('retained-paid-map-without-readmission',{offline:true,sameNative:true,starts:1});
-  stage='network-recovery';await context.setOffline(false);await waitForToggle(true);await page.waitForTimeout(1000);
+  record('retained-paid-map-without-readmission',{offline:offlineRetained,sameNative:true,starts:1});
+  await page.waitForTimeout(1000);
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor();
   record('offline-and-network-recovery',{mapStateRetained:!!camera(),retainedPaidMap:true,starts:mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length});
   }
