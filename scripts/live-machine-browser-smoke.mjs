@@ -1,9 +1,7 @@
 // Real, read-only browser acceptance. Credentials never leave the private mount.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {createHmac} from 'node:crypto';
-import {constants} from 'node:fs';
-import {mkdir,open,readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
 import {measureMapPan,measureMapRotation,assertNavigationBudget,inspectMapScene,setMapPitch,preserveMapView} from './tests/browser-map-pan.mjs';
@@ -14,6 +12,8 @@ import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
+import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart} from './tests/live-map-development-session.mjs';
+import {nativeMapSnapshot} from './tests/map-retention-browser-checks.mjs';
 
 process.umask(0o077);
 const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -35,25 +35,10 @@ const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
 const requestedCamera=(args.camera??'-9.1427,38.7369,17,0').split(',').map(Number);
 assert(requestedCamera.length===4&&requestedCamera.every(Number.isFinite)&&Math.abs(requestedCamera[0])<=180&&Math.abs(requestedCamera[1])<=85&&
   requestedCamera[2]>=12&&requestedCamera[2]<=21&&Math.abs(requestedCamera[3])<=360,'Expected longitude,latitude,zoom,bearing');
-const file=await open(join(args.credentials,`${args.role}.json`),constants.O_RDONLY|constants.O_NOFOLLOW);
-let credential;
-try{
-  const s=await file.stat();assert(s.isFile()&&s.uid===process.geteuid()&&s.nlink===1&&(s.mode&0o077)===0&&s.size<=4096);
-  credential=JSON.parse(await file.readFile('utf8'));
-}finally{await file.close();}
-assert.equal(credential.issuer,'https://auth.topomare.de/realms/topomare');
-assert(/^rockdev-e2e-[a-f0-9]{8}-(viewer|contributor-a|contributor-b|admin)$/u.test(credential.username));
-function totp(seed){
-  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',bytes=[];let bits=0,value=0;
-  for(const char of seed){const n=alphabet.indexOf(char);assert(n>=0);value=(value<<5)|n;bits+=5;
-    if(bits>=8){bytes.push((value>>>(bits-=8))&255);value&=(1<<bits)-1;}}
-  const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
-  const digest=createHmac('sha1',Buffer.from(bytes)).update(counter).digest(),offset=digest.at(-1)&15;
-  return String((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000).padStart(6,'0');
-}
+let credential=await machineCredential(args.credentials,args.role);
 await mkdir(args.output,{mode:0o700});
 const engine={chromium,firefox}[args.browser];
-let browser,context,page,renderingProfile,runtimeDiagnostics,stage='launch',authenticated=false,failed=false;
+let browser,context,page,renderingProfile,runtimeDiagnostics,development,sourceProof,stage='launch',authenticated=false,failed=false;
 const software=process.env.ROCKDEV_TEST_GPU==='software',headed=process.env.ROCKDEV_BROWSER_HEADED!=='0';
 process.once('SIGTERM',()=>{stage+='-timeout';void browser?.close();});
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
@@ -79,7 +64,7 @@ const checkCredits=async()=>{
       height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
   });
   assert(layout.visible&&layout.oneFooter&&layout.clear&&layout.withinViewport,JSON.stringify(layout));
-  assert(Number.parseFloat(layout.fontSize)>=9&&Number.parseFloat(layout.fontSize)<=11,
+  assert(Number.parseFloat(layout.fontSize)>=11&&Number.parseFloat(layout.fontSize)<=12,
     'Required credits must remain readable and compact: '+JSON.stringify(layout));
   assert(layout.height<=(mobile?96:48),'Credit footer must not take over the map: '+JSON.stringify(layout));
   return layout;
@@ -108,36 +93,27 @@ try{
   }});
   page.on('pageerror',error=>{if(authenticated)errors.push({name:error.name,
     message:error.message.replace(/https?:\/\/[^\s)"']+/gu,'[URL]').replace(/\beyJ[\w.-]+/gu,'[private]').slice(0,400)});});
-  stage='machine-login';await page.goto(origin,{waitUntil:'domcontentloaded',timeout:45000});
-  for(let i=0;i<12;i++){
-    if(new URL(page.url()).origin===origin&&await page.locator('canvas.maplibregl-canvas').isVisible().catch(()=>false))break;
-    if(await page.locator('#username').isVisible()){
-      await page.locator('#username').fill(credential.username);await page.locator('#password').fill(credential.password);await page.locator('#kc-login').click();
-    }else if(await page.locator('#topomare-mfa-select-form').isVisible()){
-      await page.locator('input[name="method"][value="totp"]').check();await page.locator('#topomare-mfa-continue').click();
-    }else if(await page.locator('#topomare-mfa-code').isVisible()){
-      // Independent browser contexts must not replay the preceding TOTP period.
-      await page.waitForTimeout(30050-Date.now()%30000);
-      await page.locator('#topomare-mfa-code').fill(totp(credential.totpSeed));await page.locator('#topomare-mfa-verify').click();
-    }else{
-      const link=page.locator('a[href*="/auth/login"]').first();if(await link.isVisible())await link.click();
-    }
-    await page.waitForTimeout(1000);
-  }
-  await page.waitForURL(url=>url.origin===origin,{timeout:45000});
-  await page.locator('canvas.maplibregl-canvas').waitFor({state:'visible',timeout:45000});
+  stage='machine-login';await loginMachine(page,credential);
   authenticated=true;credential=undefined;record('fresh-machine-login',{role:args.role});
+  stage='frozen-live-build';sourceProof=await verifyLiveBuild(context,{entry:process.env.ROCKDEV_ACCEPTANCE_ENTRY,sha256:process.env.ROCKDEV_ACCEPTANCE_SHA256});record(stage,sourceProof);
+  if(args.suite!=='dgt-transport'){
+    stage='audited-development-grant';development=await authorizeLiveCase({browser,context,page,credentials:args.credentials,
+      role:args.role,provider:'cesium-ion',caseName:args.browser+' '+(mobile?'mobile':'desktop')+' '+requestedCamera.join(',')});
+    record(stage,development.proof);
+  }
   // No fixture writes, proposals, scanning changes, or saved human sessions.
   // Starting a real 3D renderer must retain the application's usage accounting.
   await context.route('**/api/**',route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin===origin&&!['GET','HEAD','OPTIONS'].includes(request.method())){
-      if(request.method()==='POST'&&['/api/v1/rockdev/maps/cesium-3d/starts',
-        '/api/v1/rockdev/maps/cesium-3d/observations','/api/v5/rockdev/geology/context'].includes(url.pathname)){
-        if(url.pathname.endsWith('/starts')&&mapRuntimeRequests.some(r=>r.path.endsWith('/starts'))){
-          blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
-        }
-        mapRuntimeRequests.push({method:request.method(),path:url.pathname});return route.continue();
+      if(request.method()==='POST'&&['/api/v2/rockdev/maps/3d/starts',
+        '/api/v2/rockdev/maps/3d/observations','/api/v5/rockdev/geology/context'].includes(url.pathname)){
+        let admission;
+        if(url.pathname.endsWith('/starts'))try{
+          admission=validateLiveStart(request.postDataJSON(),{provider:'cesium-ion',binding:development.binding,
+            previousStarts:mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length});
+        }catch{blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');}
+        mapRuntimeRequests.push({method:request.method(),path:url.pathname,...admission});return route.continue();
       }
       blockedWrites.push({method:request.method(),path:url.pathname});return route.abort('blockedbyclient');
     }
@@ -186,7 +162,8 @@ try{
   stage='cesium-3d-and-return';
   const summary=page.locator('.rockdev-map-legend > summary');
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-  const toggle=page.locator('.rockdev-map-legend [role="switch"][aria-label="Enable Cesium 3D view"]');
+  await page.getByRole('combobox',{name:'Development renderer',exact:true}).waitFor();
+  const toggle=page.locator('.rockdev-map-legend [role="switch"][aria-label="Enable 3D view"]');
   assert(await toggle.isEnabled());await toggle.click();
   await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor({state:'visible',timeout:60000});
   record('cesium-canvas-visible');
@@ -206,9 +183,10 @@ try{
   }
   assert(tileResults.some(r=>r.kind==='tile'&&r.status===200),'Real Google mesh requests must succeed');
   record('live-google-stream-ready');
-  assert.equal(await page.locator('canvas.maplibregl-canvas').count(),0,'The inactive 2D renderer must release its WebGL resources');
+  const visibleRenderers=await page.locator('[data-map-renderer]').evaluateAll(elements=>elements.filter(e=>!e.hidden&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0).map(e=>e.dataset.mapRenderer));
+  assert.deepEqual(visibleRenderers,['cesium-ion'],'Only the selected renderer may be visible');
   assert.equal(await page.locator('.cesium-map-host canvas').evaluate(canvas=>canvas.getContext('webgl2').getContextAttributes().antialias),false);
-  record('single-active-map-renderer');
+  record('single-active-map-renderer',{visibleRenderers,retainedPaidMapsAllowed:true});
   const startup=await page.evaluate(()=>window.__rockdevCesiumDiagnostics?.());
   assert(startup&&['ready','degraded'].includes(startup.phase),'Startup must reach a real validated mesh frame');
   const ready=startup.events.find(event=>event.phase==='ready');
@@ -523,10 +501,14 @@ try{
     await page.screenshot({path:join(args.output,'map-after-interactions.png')});
   }
   }
-  await page.waitForTimeout(1500);const pannedCamera=camera();
+  await page.waitForTimeout(1500);const pannedCamera=camera(),nativeBefore=await nativeMapSnapshot(page,'cesium-ion');
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   await page.waitForTimeout(1000);assert(Math.abs(camera()[2]-pannedCamera[2])<0.1,`Camera zoom changed from ${pannedCamera[2]} to ${camera()[2]}`);
+  const nativeAfter=await nativeMapSnapshot(page,'maplibre',nativeBefore.center);
+  const centerError=Math.max(...nativeBefore.center.map((value,index)=>Math.abs(value-nativeAfter.center[index])));
+  assert(centerError<=1e-7&&nativeAfter.pixelError<=1,'The native viewport center must survive a 3D/2D handoff');
+  record('exact-native-center-handoff',{before:nativeBefore.center,after:nativeAfter.center,degreeError:centerError,pixelError:nativeAfter.pixelError});
   if(!args.performance||args.performance==='regression'){
     const ortho=twoDPreferences.find(state=>state.id==='ortofotos');
     assert.equal(await page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]').getAttribute('aria-checked'),String(ortho.visible));
@@ -538,10 +520,15 @@ try{
     while(Date.now()<deadline){if(await toggle.isEnabled()===enabled)return;await page.waitForTimeout(250);}
     assert.equal(await toggle.isEnabled(),enabled,`3D toggle did not become ${enabled?'enabled after recovery':'disabled while offline'}`);
   };
-  stage='offline-disable';await context.setOffline(true);await waitForToggle(false);
-  record('offline-disable',{navigatorOnline:await page.evaluate(()=>navigator.onLine)});
-  stage='network-recovery';await context.setOffline(false);await waitForToggle(true);
-  record('offline-and-network-recovery',{mapStateRetained:!!camera()});
+  stage='offline-retained-map';await context.setOffline(true);await waitForToggle(true);
+  assert.equal(await page.evaluate(()=>navigator.onLine),false);
+  await toggle.click();await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor();
+  assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative,'An admitted native map must survive offline reactivation');
+  assert.equal(mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1);
+  record('retained-paid-map-without-readmission',{offline:true,sameNative:true,starts:1});
+  stage='network-recovery';await context.setOffline(false);await waitForToggle(true);await page.waitForTimeout(1000);
+  await toggle.click();await page.locator('.site-map .maplibregl-canvas').waitFor();
+  record('offline-and-network-recovery',{mapStateRetained:!!camera(),retainedPaidMap:true,starts:mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length});
   }
   assert.deepEqual(errors,[]);assert.deepEqual(blockedWrites,[]);
 }catch(error){
@@ -574,10 +561,11 @@ try{
   if(authenticated&&runtimeDiagnostics?.events.some(event=>event.failure==='AUTH'||event.failure==='QUOTA')){
     failed=true;checks.push({name:'provider-terminal-errors',passed:false});
   }
+  try{await development?.revoke();}catch{failed=true;checks.push({name:'development-grant-revocation',passed:false});}
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
   const diagnosticOnly=process.env.ROCKDEV_LIVE_DIAGNOSTIC==='1'||process.env.ROCKDEV_SERIAL_POINTER==='1'||process.env.ROCKDEV_PLAYWRIGHT_POINTER==='1'||process.env.ROCKDEV_FIREFOX_NATIVE_STREAM==='1'||process.env.ROCKDEV_POINTER_STREAM==='1'||process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
   const report={browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera:requestedCamera,
-    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,renderingProfile,runtimeDiagnostics,diagnosticOnly,
+    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,sourceProof,development:development?.proof,renderingProfile,runtimeDiagnostics,diagnosticOnly,
     accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,
     mapRuntimeRequests,tileResults:tileResults.reduce((counts,r)=>{const key=r.kind+':'+r.status;counts[key]=(counts[key]??0)+1;return counts;},{}),assetFailures,
     fieldWrites:0,fixtureResponses:false};

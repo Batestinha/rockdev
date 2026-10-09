@@ -6,6 +6,7 @@ function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>
   const names=['fresh-machine-login','public-progress-and-role-boundary','fresh-startup-deadline','single-active-map-renderer',
     'native-photorealistic-oblique-textures-and-readable-logos','compact-credits-clear-of-expanded-controls',
     'cesium-3d-and-return','2d-raster-preferences-restored','offline-and-network-recovery',
+    'exact-native-center-handoff','retained-paid-map-without-readmission',
     'live-draft-context-keyboard-and-drag','live-dgt-raster-render','raster-credits-clear-of-expanded-controls',
     'native-raster-baseline-stable','native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation'];
   for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++)names.push(`navigation-${pitch}-${gesture}-${repeat}`);
@@ -21,7 +22,8 @@ function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>
     afterStability:stability,sameView:true,meanRgbDifference:0};
   return [item.id,{...item,camera:item.camera.split(',').map(Number),sourceCommit:commit,runnerCommit:commit,accepted:true,failed:false,diagnosticOnly:false,
     renderingProfile:{requested:'hardware',headed:true,compositor:'hardware',webgl:'hardware'},authenticated:true,fixtureResponses:false,fieldWrites:0,
-    errors:[],blockedWrites:[],mapRuntimeRequests:[{path:'/api/v1/rockdev/maps/cesium-3d/starts'}],tileResults:{'tile:200':1},checks}];
+    sourceProof:{matched:true,sha256:'a'.repeat(64)},development:{maximumStarts:1,revoked:true},
+    errors:[],blockedWrites:[],mapRuntimeRequests:[{path:'/api/v2/rockdev/maps/3d/starts',provider:'cesium-ion'}],tileResults:{'tile:200':1},checks}];
 }));}
 test('requires all 24 cases, five independent desktop starts per browser/location and native hardware',()=>{
   const cases=cesiumAcceptanceCases();assert.equal(cases.length,24);
@@ -31,6 +33,12 @@ test('requires all 24 cases, five independent desktop starts per browser/locatio
   for(const mutate of [r=>delete r[Object.keys(r)[0]],r=>{r[Object.keys(r)[0]].renderingProfile.compositor='software';},
     r=>{r[Object.keys(r)[0]].sourceCommit='b'.repeat(40);},r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='live-dgt-raster-render');},
     r=>{r[Object.keys(r)[0]].runnerCommit='b'.repeat(40);},
+    r=>{r[Object.keys(r)[0]].development.revoked=false;},
+    r=>{r[Object.keys(r)[0]].development.maximumStarts=2;},
+    r=>{r[Object.keys(r)[0]].sourceProof.matched=false;},
+    r=>{r[Object.keys(r)[0]].mapRuntimeRequests[0].path='/api/v1/rockdev/maps/cesium-3d/starts';},
+    r=>{r[Object.keys(r)[0]].mapRuntimeRequests[0].provider='google-maps';},
+    r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='retained-paid-map-without-readmission');},
     r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='single-active-map-renderer');},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.minimumResolutionScale=.25;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95FrameMs=67;},

@@ -22,11 +22,16 @@ export function validateCesiumCase(expected,report,commit,runnerCommit=commit){
   assert.deepEqual(report.camera,expected.camera.split(',').map(Number));
   assert(report.authenticated&&report.fixtureResponses===false&&report.fieldWrites===0);
   assert.deepEqual(report.errors,[]);assert.deepEqual(report.blockedWrites,[]);
-  assert.equal(report.mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1);
+  const starts=report.mapRuntimeRequests.filter(r=>r.path.endsWith('/starts'));
+  assert.equal(starts.length,1);assert.equal(starts[0].path,'/api/v2/rockdev/maps/3d/starts');
+  assert.equal(starts[0].provider,'cesium-ion');
+  assert(report.sourceProof?.matched&&/^[a-f0-9]{64}$/u.test(report.sourceProof.sha256),'The served build hash must be verified');
+  assert(report.development?.revoked&&report.development.maximumStarts===1,'An exact one-start grant must be revoked after each case');
   assert(report.tileResults['tile:200']>0,'A canvas without actual live tiles is not a pass');
   const required=['fresh-machine-login','public-progress-and-role-boundary','fresh-startup-deadline','single-active-map-renderer',
     'native-photorealistic-oblique-textures-and-readable-logos','compact-credits-clear-of-expanded-controls',
-    'cesium-3d-and-return','2d-raster-preferences-restored','offline-and-network-recovery'];
+    'cesium-3d-and-return','2d-raster-preferences-restored','offline-and-network-recovery',
+    'exact-native-center-handoff','retained-paid-map-without-readmission'];
   if(expected.suite==='full')required.push('live-draft-context-keyboard-and-drag','live-dgt-raster-render',
     'raster-credits-clear-of-expanded-controls','native-raster-baseline-stable','native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation');
   for(const name of required)assert(report.checks.some(check=>check.name===name&&check.passed),`Missing required check: ${name}`);
