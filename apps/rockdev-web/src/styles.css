@@ -1234,6 +1234,10 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 }
 .map-unified-attribution .map-attribution a { font-size: inherit; }
 .rockdev-map-workspace .rockdev-map-frame .rockdev-map-legend {
+  /* The earlier stacked-mobile layout adds an 8px margin. An absolutely
+     positioned legend must use the same origin as its reserved-height math. */
+  margin: 0;
+  top: var(--map-legend-top);
   max-height: max(36px, calc(100% - var(--map-legend-top) - var(--map-credit-bottom) - var(--map-credit-height, 30px) - 8px));
 }
 @media (max-width: 800px), (max-width: 1000px) and (max-height: 500px) {

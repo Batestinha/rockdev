@@ -57,12 +57,16 @@ export async function assertWorkspaceCredits(page){
     const footer=text.closest('.map-unified-attribution')??text.closest('.cesium-map-credits')??text;
     const a=footer.getBoundingClientRect(),b=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
     const overlap=Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+    const frame=document.querySelector('.rockdev-map-frame'),legend=document.querySelector('.rockdev-map-legend');
     return {overlap,fontSize:parseFloat(getComputedStyle(text).fontSize),text:text.textContent,
+      footerRect:a.toJSON(),legendRect:b.toJSON(),frameRect:frame.getBoundingClientRect().toJSON(),
+      legendMargin:getComputedStyle(legend).margin,legendTop:getComputedStyle(legend).top,
+      reservedHeight:getComputedStyle(frame).getPropertyValue('--map-credit-height'),
       visible:a.width>0&&a.height>0&&a.left>=0&&a.right<=innerWidth+1&&a.bottom<=innerHeight+1};
   });
   assert(geometry.visible,'Provider credit must remain inside the viewport');
   assert(geometry.fontSize>=11,'Mandatory provider attribution must remain readable: '+JSON.stringify(geometry));
-  assert.equal(geometry.overlap,0,'Mandatory credits must not overlap Map & layers');
+  assert.equal(geometry.overlap,0,'Mandatory credits must not overlap Map & layers: '+JSON.stringify(geometry));
   return geometry;
 }
 
@@ -158,7 +162,7 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   functional.push('all six directed native camera handoff contracts; Google SDK mocked, not live pixel acceptance');
   functional.push('OSM roads above independent trails; real decoded road pixels in MapLibre/Cesium; Google SDK overlay contract; no extra paid admissions');
   await select('cesium-ion');
-  for(const viewport of [{width:1440,height:1000},{width:390,height:844}]){
+  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500},{width:390,height:844}]){
     await page.setViewportSize(viewport);await page.waitForTimeout(1000);
     visualChecks.push({check:'required-credit-layout',viewport,...await assertWorkspaceCredits(page),passed:true});
   }
