@@ -22,8 +22,9 @@ import {
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES_BUILD_KEY]:'true' };
 const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
-  'const cesium3d="/v1/rockdev/maps/cesium-3d/";fetch(cesium3d+"configuration");'+
-  'addEventListener("rockdev-cesium-3d-allowance-denied",blockNewStarts);const limit="cesium_3d_limit_reached";'+
+  'const maps3d="/v2/rockdev/maps/3d/";fetch(maps3d+"configuration");'+
+  'addEventListener("rockdev-map-3d-budget-changed",refresh);const limits=["budget_unverified","budget_limit"];'+
+  'render("cesium-ion","google-maps","CESIUM_3D","GOOGLE_3D","DGT_2D");'+
   'render("rocktypes://", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
   'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
@@ -71,6 +72,7 @@ test("compiled web releases reject development mode and missing offline shell re
     await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).drawpileModal, true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).google3D, 'runtime');
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).map3DContractVersion, 2);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).sharedApproaches,true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).accessContractVersion,3);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).manualSelections,true);
@@ -80,9 +82,10 @@ test("compiled web releases reject development mode and missing offline shell re
       await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
       await assert.rejects(verifyWebRelease(directory,modalEnvironment),/persistent manual selections and modular source packages/u);
     }
-    for(const marker of ['/v1/rockdev/maps/cesium-3d/','cesium_3d_limit_reached','rockdev-cesium-3d-allowance-denied']){
+    for(const marker of ['/v2/rockdev/maps/3d/','budget_unverified','budget_limit',
+      'rockdev-map-3d-budget-changed','cesium-ion','google-maps','CESIUM_3D','GOOGLE_3D','DGT_2D']){
       await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
-      await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Cesium 3D configuration/u);
+      await assert.rejects(verifyWebRelease(directory,modalEnvironment),/budget-gated combined 3D configuration/u);
     }
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
     await assert.rejects(verifyWebRelease(directory,{...modalEnvironment,[SHARED_APPROACHES_BUILD_KEY]:'false'}),/must be explicitly true/u);

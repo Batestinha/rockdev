@@ -8,6 +8,7 @@ import {encodeRockTypeSelection} from '@topomare/rockdev-contracts';
 import {offlineRockTypeRegion,offlineRockTypeGeneration} from './offline-geology.js';
 import {inspectRockTypes} from './rock-type-protocol.js';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
+import {shareMapLayerIdentity} from './map-layer-identity.js';
 const storageKey='rockdev-map-layers-v2';
 const threeDStorageKey='rockdev-map-layers-3d-v1';
 function savedLayers(threeD=false):MapLayerState[]{try{
@@ -36,7 +37,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     return next.map(layer=>layer.id==='lneg-rock-types'?{...layer,availability:online?layer.availability:region?'READY' as const:'UNAVAILABLE' as const,
       delivery:'IMMUTABLE' as const,
       tiles:`rocktypes://${online?'live':'offline'}/${selectionKey}/{z}/{x}/{y}${online?`?revision=${layer.revision}`:`?snapshot=${offlineRockTypeGeneration()}`}`}:layer);
-  },[catalog,mapCatalog,sourceSha256,online,selectionKey,frozenRevision]);
+  },[catalog?.layers,mapCatalog,sourceSha256,online,selectionKey,frozenRevision]);
   useEffect(()=>{startTransition(()=>setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='ortofotos';
     const next=[...fresh.filter(l=>!local(l.id)).map(layer=>defaultRasterState(layer)),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(layer=>defaultRasterState(layer))];
@@ -63,7 +64,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
       const next=MapLayerCatalogSchema.parse(await r.json());if(c.signal.aborted)return;
       // A transitioned camera publication does not make later network results
       // interruptible automatically. Keep background data off the input lane.
-      startTransition(()=>{setCatalog(next);setError(undefined);});
+      startTransition(()=>{setCatalog(current=>shareMapLayerIdentity(current,next));setError(undefined);});
 
     }catch(e){if(!c.signal.aborted)startTransition(()=>setError(e instanceof Error?e.message:'Map layers unavailable'));}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),30000);}};

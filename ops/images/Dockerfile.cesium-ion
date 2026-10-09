@@ -20,3 +20,9 @@ COPY --link --from=payload --chown=0:0 / /usr/share/nginx/html/
 FROM retained AS operator
 # The retained operator runs from /src, unlike the compiled API under /app.
 COPY --link --from=payload --chown=0:0 /272_cesium_3d_runtime_accounts.sql /src/db/migrations/272_cesium_3d_runtime_accounts.sql
+
+FROM retained AS map-budget-operator
+# Additive migration and bounded, root-only baseline import. No source mounts.
+COPY --link --from=payload --chown=0:0 /273_map_3d_provider_budgets.sql /src/db/migrations/273_map_3d_provider_budgets.sql
+COPY --from=payload --chown=0:0 /contracts/ /src/packages/contracts/dist/
+COPY --from=payload --chown=0:0 /api/ /src/services/api/dist/

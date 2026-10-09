@@ -11,7 +11,7 @@
 .cesium-map-credits { padding: 2px 5px; background: #172b36ed; color: white; font-size: 11px; line-height: 1.3; }
 .cesium-map-credits .cesium-credit-textContainer { flex: 1 1 200px; min-width: 0; white-space: normal; overflow-wrap: anywhere; color: white; font-size: inherit; }
 .cesium-map-credits .cesium-credit-textContainer a { color: #c4e6ff; }
-.cesium-map-credits .cesium-widget-credits { position: static; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; }
+.cesium-map-credits .cesium-widget-credits { position: static; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 100%; font-size: inherit; line-height: inherit; }
 .cesium-map-credits .cesium-credit-logoContainer { display: inline-block; }
 .cesium-map-credits .cesium-credit-logoContainer img { height: 18px; width: auto; }
 .cesium-google-credit { white-space: nowrap; font: 500 12px/1.3 Arial,sans-serif; color: white; margin: 0 6px; }

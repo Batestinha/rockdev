@@ -2,8 +2,12 @@ import {Button,Checkbox,InputNumber,Popover,Select,Space,Typography} from "antd"
 import {CHARACTERISTIC_FILTER_CATALOG,CharacteristicFilterQueryV2Schema,
   type CharacteristicFilterQueryV2} from "@topomare/rockdev-contracts";
 import {useLanguage} from "./language.js";
+import {memo} from 'react';
 
-export function CharacteristicFilterControl({value,onChange,inline=false}:{value:CharacteristicFilterQueryV2;onChange:(value:CharacteristicFilterQueryV2)=>void;inline?:boolean}){
+// Camera/data updates do not change the filter catalog. A normal shallow memo
+// keeps its controls out of those renders; edits and language changes still
+// propagate, including changes to the callback (no stale-prop comparator).
+export const CharacteristicFilterControl=memo(function CharacteristicFilterControl({value,onChange,inline=false}:{value:CharacteristicFilterQueryV2;onChange:(value:CharacteristicFilterQueryV2)=>void;inline?:boolean}){
   const {t}=useLanguage();
   const update=(key:CharacteristicFilterQueryV2[number]["key"],facetId:string|undefined,next:unknown)=>{
     const rest=value.filter(filter=>filter.key!==key||filter.facetId!==facetId);
@@ -36,4 +40,4 @@ export function CharacteristicFilterControl({value,onChange,inline=false}:{value
   return <Popover trigger="click" placement="bottom" classNames={{root:'characteristic-filter-popover'}} content={content}>
     <Button aria-label={t("Filter characteristics")}>{t("Characteristics")}{value.length?` (${new Set(value.map(filter=>filter.key)).size})`:""}</Button>
   </Popover>;
-}
+});

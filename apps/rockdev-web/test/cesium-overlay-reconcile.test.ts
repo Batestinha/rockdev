@@ -13,6 +13,20 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('retains and removes road fill/casing together without replacing unchanged geometry',async()=>{
+    const {overlays}=setup();const road:OsmSceneFeature={key:'road',kind:'ROAD',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},properties:{kind:'major_road'}};
+    const initial=overlays.syncOsm([road],{} as never);await vi.runAllTimersAsync();await initial;
+    const fill=overlays.osm.entities.getById('osm:road');expect(fill?.polyline).toBeDefined();
+    const casing=overlays.osm.entities.getById('osm:road:casing');expect(casing?.polyline).toBeDefined();
+    expect(fill?.polyline?.zIndex?.getValue()).toBeGreaterThan(casing?.polyline?.zIndex?.getValue());
+    const same=overlays.syncOsm([road],{} as never);await vi.runAllTimersAsync();await same;
+    expect(overlays.osm.entities.getById('osm:road')).toBe(fill);
+    overlays.setRoadsVisible(false);expect(fill?.show).toBe(false);expect(casing?.show).toBe(false);
+    // No decode/network refresh is needed to switch an existing road off/on.
+    overlays.setRoadsVisible(true);expect(fill?.show).toBe(true);expect(casing?.show).toBe(true);
+    const hidden=overlays.syncOsm([],{} as never);await vi.runAllTimersAsync();await hidden;
+    expect(overlays.osm.entities.values).toHaveLength(0);overlays.destroy();
+  });
   it('bounds dense batches, preserves unchanged entity identity, and removes stale entities',async()=>{
     const {overlays,viewer}=setup(),source=overlays.osm.entities,input=features(1800);
     const first=overlays.syncOsm(input,{} as never);await vi.advanceTimersByTimeAsync(16);

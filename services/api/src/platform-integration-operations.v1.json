@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "eaafe669cee44e7075bfdc352e4248446549a126ec110624125446422ba47189",
+  "catalogueSha256": "235b1875bf1f34d93bce93fbf380e1cefc8bf9cba9d21757ebedf149c0038888",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -1170,6 +1170,48 @@
       "id": "rockdev.post.v1.geology.unit-outline",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/geology/unit-outline",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.maps.3d.configuration",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/maps/3d/configuration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.starts",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/starts",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.observations",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/observations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.tests",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/tests",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.baselines",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/baselines",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.development-sessions",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/development-sessions",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.development-sessions.revoke",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/development-sessions/revoke",
       "parameterPatterns": {}
     },
     {

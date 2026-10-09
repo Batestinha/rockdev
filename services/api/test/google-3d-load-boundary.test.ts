@@ -28,7 +28,7 @@ describe("Google 3D load boundary", () => {
     }finally{await server.close();}
   });
 
-  it("requires authentication, browser CSRF evidence and an exact empty request", async () => {
+  it("retires the old shared admission endpoint without allowing a parallel quota bypass", async () => {
     const reserve = vi.spyOn(Google3DLoadService.prototype, "reserve").mockResolvedValue({ allowed: true });
     const actor = { topomareUserId: "05dfbe71-f768-49fa-b77a-acfa39d8e420" };
     const access = { runAuthorized: vi.fn(async (_input, operation) => operation(actor)) };
@@ -40,17 +40,13 @@ describe("Google 3D load boundary", () => {
       expect((await server.inject({ method: "POST", url, payload: {} })).statusCode).toBe(401);
       expect((await server.inject({ method: "POST", url, headers, payload: {} })).statusCode).toBe(403);
       const authenticated = { ...headers, origin: "https://rockdev.topomare.de", "x-topomare-csrf": "test" };
-      expect((await server.inject({ method: "POST", url, headers: authenticated, payload: { limit: 99999 } })).statusCode).toBe(400);
+      expect((await server.inject({ method: "POST", url, headers: authenticated, payload: { limit: 99999 } })).statusCode).toBe(426);
       expect(reserve).not.toHaveBeenCalled();
       const result = await server.inject({ method: "POST", url, headers: authenticated, payload: {} });
-      expect(result.statusCode).toBe(201); expect(result.json()).toEqual({ allowed: true });
+      expect(result.statusCode).toBe(426);expect(result.json().error).toBe('map_3d_upgrade_required');
       expect(result.headers["cache-control"]).toBe("no-store");
-      expect(reserve).toHaveBeenCalledWith(actor.topomareUserId);
+      expect(reserve).not.toHaveBeenCalled();
       expect(access.runAuthorized.mock.calls.at(-1)?.[0]).toMatchObject({ permissionKey: "rockdev.view", method: "POST", path: url });
-      reserve.mockResolvedValue({ allowed: false, period: "DAY", resetsAt: "2030-01-01T00:00:00.000Z" });
-      expect((await server.inject({ method: "POST", url, headers: authenticated, payload: {} })).statusCode).toBe(429);
-      reserve.mockRejectedValue(new Error("test database unavailable"));
-      expect((await server.inject({ method: "POST", url, headers: authenticated, payload: {} })).statusCode).toBe(503);
     } finally { await server.close(); }
   });
 });

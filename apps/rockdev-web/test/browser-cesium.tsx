@@ -47,10 +47,10 @@ function Fixture(){
     }}});
   return <div style={{height:'100vh'}}>
     {uiChurn?<MapDataChurnFixture observe={value=>{f.uiChurnStats=value;}}/>:null}
-    <WorkspaceMap viewMode={mode} active={active} cesiumSelectionRevision={1} cesiumAttempt={attempt}
-      cesiumLabelsEnabled={labels} onCesiumLoading={value=>f.loading=value}
-      onCesiumFailure={message=>{f.failures.push(message);setMode('DGT_2D');}}
-      onCesiumAdmissionChange={value=>f.admissions.push(value)}
+    <WorkspaceMap viewMode={mode} active={active} cesiumSelectionRevision={1} retryRevision={attempt}
+      labelsEnabled={labels} onLoading={value=>f.loading=value}
+      onFailure={(_provider,message)=>{f.failures.push(message);setMode('DGT_2D');}}
+      onAdmissionChange={(provider,admitted)=>f.admissions.push({provider,admitted})}
       hierarchyPlaces={[place]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       coordinatePicking={false} onSelect={id=>emit('place',id)} onNodeSelect={node=>emit('node',node)}
       onCoordinatePick={(...coordinate)=>emit('coordinate',coordinate)}

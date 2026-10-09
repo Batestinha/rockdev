@@ -66,6 +66,8 @@ export type WorkspaceMapProps = {
   cameraRequest?: MapCameraRequest;
   mapRevealRevision?:number;
   onCameraChange?: (camera: MapCamera) => void;
+  registerCameraReader?: (reader:(()=>MapCamera|undefined)|undefined) => void;
+  onRequireMapLibre?: (reason:string) => void;
   mapBottomInset?: number;
   hierarchyPlaces: RockdevPlaceV4[];
   selectedPlaceId?: string;
@@ -109,6 +111,7 @@ export type WorkspaceMapProps = {
     west: number; south: number; east: number; north: number; zoom: number;
   }) => void;
   namesEnabled?: boolean;
+  roadsEnabled?: boolean;
   poisEnabled?: boolean;
   poiCategories?: readonly string[];
   buildingsEnabled?: boolean;

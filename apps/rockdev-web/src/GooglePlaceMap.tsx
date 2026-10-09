@@ -1,6 +1,6 @@
 import {useLanguage} from './language.js';
-import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
-import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
+import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
+import {createGoogleOsmElement} from './google-osm-elements.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
@@ -11,7 +11,7 @@ import {createGoogleAccessLine} from './google-access-line.js';
 import type {Google3DObservation} from '@topomare/rockdev-contracts';
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
-import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
+import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage } from "./presentation-registry.js";
 import { discoveryMarkerImage } from "./discovery-marker.js";
@@ -25,6 +25,7 @@ import {
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
   type GoogleClusterPointProperties,
 } from "./google-map-clusters.js";
+import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -52,6 +53,15 @@ type GoogleMarkerItem = {
 export function GooglePlaceMap(props: Props) {
   const {t}=useLanguage();
   const container = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    props.registerCameraReader?.(()=>{
+      const instance=map.current;if(!instance)return camera.current;
+      const {lat,lng}=instance.center;
+      if(![lat,lng,instance.range,instance.heading].every(Number.isFinite))return camera.current;
+      return {center:[lng,lat],zoom:googleZoom(lat,instance.range,container.current?.clientHeight||700),bearing:instance.heading};
+    });
+    return()=>props.registerCameraReader?.(undefined);
+  },[props.registerCameraReader]);
   const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
   const map = useRef<GoogleMapElement | undefined>(undefined);
@@ -64,7 +74,7 @@ export function GooglePlaceMap(props: Props) {
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
   const [osmMessage,setOsmMessage]=useState<string>();
   const [coverageMessage,setCoverageMessage]=useState<string>();
-  const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string}>());
+  const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string;road:boolean}>());
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; item:GoogleMarkerItem; activate: () => void }>());
   const clusterIdentity=useRef(new GoogleClusterIdentity());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
@@ -76,17 +86,41 @@ export function GooglePlaceMap(props: Props) {
   const handedOff = useRef<number | undefined>(undefined);
   const lastMapReveal = useRef(0);
   const lastLocate = useRef<number | undefined>(undefined);
+  const focused=useRef({access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision});
   const sceneIsSteady=useRef(false);
   const pendingGroundTarget=useRef<MapCamera|undefined>(undefined);
   const cameraFrame=useRef<number|undefined>(undefined);
-  const parentPoint=(x:number,y:number)=>{const rect=props.frameWindow?.frameElement?.getBoundingClientRect();
-    return {x:x+(rect?.left??0),y:y+(rect?.top??0)};};
-  const touchContext=useMobileMapContextMenu((x,y)=>{
-    const instance=map.current,rect=container.current?.getBoundingClientRect();
-    if(!instance||!rect||!latest.current.onMapContextMenu)return;
-    latest.current.onMapContextMenu({coordinate:googleGroundCoordinate(camera.current,instance.range,instance.tilt,
-      rect.width,rect.height,x-rect.left,y-rect.top),...parentPoint(x,y)});
+  const touchContext=useMobileMapContextMenu(()=>{
+    latest.current.onRequireMapLibre?.('Google 3D cannot pick a terrain coordinate for a long press. Continue in MapLibre; the 3D map stays loaded.');
   },target=>!!mapHost.current?.contains(target));
+  const profileStart=useRef<[number,number]|undefined>(undefined),measurement=useRef(0);
+  useEffect(()=>{profileStart.current=undefined;measurement.current++;},[props.terrainTool,props.active]);
+  useEffect(()=>{
+    const instance=map.current,sdk=library.current,coordinate=props.draftMarker;
+    if(!instance||!sdk||!props.active||!coordinate)return;
+    const marker=new sdk.Marker3DInteractiveElement({position:{lng:coordinate[0],lat:coordinate[1]},
+      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:'Draft marker',collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',drawsWhenOccluded:true});
+    instance.append(marker);return()=>marker.remove();
+  },[props.active,props.draftMarker,revision]);
+  async function primaryCoordinate(event:Event){
+    const p=latest.current;if(!p.active)return;
+    const point=(event as Event&{position?:{lng:number;lat:number}}).position;
+    if(!point||![point.lng,point.lat].every(Number.isFinite))return;
+    const coordinate:[number,number]=[point.lng,point.lat];
+    if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate);return;}
+    if(p.markerPlacementEnabled){p.onDraftMarkerChange?.(coordinate);return;}
+    if(p.coordinatePicking){p.onCoordinatePick(...coordinate);return;}
+    if(p.terrainTool==='NONE')return;
+    // Google's click supplies only the location. All analytical elevation
+    // values come from Rockdev's retained numeric product, never Google's mesh.
+    const sampler=new PublishedTerrainSampler(p.rasterLayers?.find(layer=>layer.kind==='ELEVATION'),p.online!==false),issued=++measurement.current;
+    if(p.terrainTool==='ELEVATION'){
+      const sample=await sampler.point(coordinate);
+      if(issued===measurement.current&&latest.current.active)latest.current.onTerrainMeasurement?.({kind:'ELEVATION',...sample});
+    }else if(!profileStart.current)profileStart.current=coordinate;
+    else{const from=profileStart.current;profileStart.current=undefined;const sample=await sampler.profile(from,coordinate);
+      if(issued===measurement.current&&latest.current.active)latest.current.onTerrainMeasurement?.({kind:'PROFILE',from,to:coordinate,...sample});}
+  }
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
@@ -153,12 +187,7 @@ export function GooglePlaceMap(props: Props) {
     if(touchContext.suppressNative())return;
     if (!props.onMapContextMenu || !map.current || !container.current ||
         (event.target as Element).closest(".google-map-navigation")) return;
-    const rect = container.current.getBoundingClientRect();
-    props.onMapContextMenu({
-      coordinate: googleGroundCoordinate(camera.current, map.current.range, map.current.tilt,
-        rect.width, rect.height, event.clientX - rect.left, event.clientY - rect.top),
-      ...parentPoint(event.clientX,event.clientY),
-    });
+    props.onRequireMapLibre?.('Google 3D cannot pick an exact terrain coordinate for a secondary click. Continue in MapLibre; the 3D map stays loaded.');
   }
 
   useEffect(() => {
@@ -215,8 +244,10 @@ export function GooglePlaceMap(props: Props) {
         setZoom(next.zoom);
         return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },
           range: googleRange(next, container.current?.clientHeight || 700), heading: next.bearing,
-          tilt: GOOGLE_INITIAL_TILT, maxTilt: 65, fov: GOOGLE_FOV,
-          mode: latest.current.labelsEnabled ? "HYBRID" : "SATELLITE",
+          tilt: GOOGLE_INITIAL_TILT, maxTilt: 75, fov: GOOGLE_FOV,
+          // Rockdev's OSM-label switch controls its own retained source data.
+          // Google's native POI labels are not equivalent to those preferences.
+          mode: "SATELLITE",
           bounds: { west: -32.5, south: 28.5, east: -5.2, north: 43 },
           gestureHandling: "GREEDY", defaultUIHidden: true });
       },
@@ -230,6 +261,7 @@ export function GooglePlaceMap(props: Props) {
         instance.addEventListener("gmp-click", event => {
           if(touchContext.suppressNative())return;
           event.preventDefault(); latest.current.onMapContextMenu?.(undefined);
+          void primaryCoordinate(event);
         });
         mapHost.current!.append(instance);
         observer = new ResizeObserver(scheduleReport); observer.observe(container.current!);
@@ -266,45 +298,41 @@ export function GooglePlaceMap(props: Props) {
     session.current?.setActive(props.active);
   }, [props.active]);
   const osmIds=(props.overlaySourceIds??[]).join(',');
+  const osmCategories=(props.poiCategories??[]).join(',');
   useEffect(()=>{
     const c=new AbortController(),sdk=library.current,instance=map.current;
     const clear=()=>{for(const value of osmElements.current.values())value.element.remove();osmElements.current.clear();};
     setOsmMessage(undefined);
     if(!props.active){clear();return ()=>c.abort();}
+    if(!props.roadsEnabled)for(const [key,value] of osmElements.current)if(value.road){
+      value.element.remove();osmElements.current.delete(key);
+    }
     if(!sceneReady||!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
-    void loadOsmFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],props.poisEnabled!==false,c.signal).then(result=>{
+    void loadOsmSceneFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],{
+      roads:!!props.roadsEnabled,
+      pois:props.poisEnabled!==false,names:props.labelsEnabled,buildings:!!props.buildingsEnabled,
+      ...(props.poiCategories?{poiCategories:props.poiCategories}:{}),
+    },c.signal).then(async result=>{
       if(c.signal.aborted)return;
-      let poiCount=0;const keep=new Set<string>(),added:Array<{key:string;element:HTMLElement;signature:string}>=[];
+      let markerCount=0,operations=0,sliceStarted=performance.now();const keep=new Set<string>();
       for(const feature of result.features){
-        const p=feature.properties,key=feature.key,signature=JSON.stringify([feature.geometry,p]);
-        keep.add(key);
+        c.signal.throwIfAborted();
+        if(++operations>=24||performance.now()-sliceStarted>=4){await new Promise(resolve=>setTimeout(resolve,0));
+          c.signal.throwIfAborted();operations=0;sliceStarted=performance.now();}
+        if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
+        const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled]);keep.add(key);
         if(osmElements.current.get(key)?.signature===signature)continue;
-        let element:HTMLElement;
-        if(feature.geometry.type==='LineString'){
-          if(!sdk.Polyline3DElement){setOsmMessage('OSM trails are unavailable in this Google 3D version. Use 2D to view them.');continue;}
-          const trail=trailPresentation[String(p.trailClass) as keyof typeof trailPresentation]??trailPresentation.PATH;
-          element=new sdk.Polyline3DElement({path:feature.geometry.coordinates.map(c=>({lng:c[0],lat:c[1]})),
-            altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:trail.color,strokeWidth:3,
-            outerColor:['PRIVATE','PROHIBITED'].includes(String(p.accessClass))?RESTRICTED_TRAIL_CASING:'#402c16',outerWidth:0.4,zIndex:0});
-          element.setAttribute('aria-label',`OSM trail: ${p.name??trail.label}`);
-        }else{
-          if(++poiCount>250){setOsmMessage('Zoom in to see more OSM points of interest.');continue;}
-          element=new sdk.Marker3DInteractiveElement({position:{lng:feature.geometry.coordinates[0],lat:feature.geometry.coordinates[1]},
-            altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:String(p.name??p.kind??'OSM point of interest'),
-            sizePreserved:true,drawsWhenOccluded:true,zIndex:0});
-          element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',glyphText:'·',scale:0.5}));
-          element.setAttribute('aria-label',`OSM point of interest: ${p.name??p.kind??''}`);
-        }
-        added.push({key,element,signature});
+        const element=createGoogleOsmElement(sdk,feature,{names:props.labelsEnabled,
+          onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)});
+        if(!element)continue;
+        const previous=osmElements.current.get(key)?.element;instance.append(element);
+        osmElements.current.set(key,{element,signature,road:feature.kind==='ROAD'});previous?.remove();
       }
-      if(added.length)instance.append(...added.map(value=>value.element));
-      for(const value of added){const previous=osmElements.current.get(value.key)?.element;
-        osmElements.current.set(value.key,value);previous?.remove();}
       for(const [key,value] of osmElements.current)if(!keep.has(key)){value.element.remove();osmElements.current.delete(key);}
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
-    }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
+    }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load in this 3D view. Use 2D for the complete layer.');});
     return ()=>c.abort();
-  },[props.active,props.mapCatalog,osmIds,props.poisEnabled,osmViewport,revision,sceneReady]);
+  },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;
@@ -389,7 +417,8 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.accessOverlay,props.approachDraft,props.frameWindow,revision]);
 
   useEffect(()=>{
-    const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0)return;
+    const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;
+    focused.current.access=props.accessFitRevision;
     const coordinates=[...overlay.parkings.map(value=>value.coordinate),...overlay.lines.flatMap(value=>value.coordinates)];
     if(props.selectedFootprint)coordinates.push(...props.selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
     const west=Math.min(...coordinates.map(value=>value[0])),east=Math.max(...coordinates.map(value=>value[0])),
@@ -400,12 +429,13 @@ export function GooglePlaceMap(props: Props) {
 
   useEffect(()=>{
     const request=props.candidateGroupExplore;
-    if(props.active&&map.current&&request)moveCamera({...camera.current,center:request.coordinate,zoom:request.zoom});
+    if(props.active&&map.current&&request&&focused.current.group!==request.revision){focused.current.group=request.revision;moveCamera({...camera.current,center:request.coordinate,zoom:request.zoom});}
   },[props.active,props.candidateGroupExplore?.revision,revision]);
 
   useEffect(()=>{
     const node=props.exploreNode?.node;
-    if(!props.active||!map.current||!node||node.nextExpansionZoom===null)return;
+    if(!props.active||!map.current||!node||node.nextExpansionZoom===null||focused.current.explore===props.exploreNode?.revision)return;
+    focused.current.explore=props.exploreNode?.revision;
     const height=container.current?.clientHeight||700;
     const targetZoom=Math.max(camera.current.zoom,node.nextExpansionZoom);
     const mobile=window.matchMedia('(max-width: 800px)').matches;
@@ -415,7 +445,6 @@ export function GooglePlaceMap(props: Props) {
     const longitudeShift=mobile?0:360/(512*2**targetZoom)*Math.min(200,width*.2);
     moveCamera({...camera.current,center:[node.point[0]+longitudeShift,node.point[1]-panelShift],zoom:targetZoom});
   },[props.active,props.exploreNode?.revision,props.mapBottomInset,revision]);
-  useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
     handedOff.current = props.cameraRequest.revision;
@@ -423,7 +452,8 @@ export function GooglePlaceMap(props: Props) {
     // A view change keeps the viewed area, even when a previously selected item
     // has since been panned out of view. New selections still recenter below.
     if(!preserveCameraHandoffSelection(lastMapReveal.current,props.mapRevealRevision??0)){lastMapReveal.current=props.mapRevealRevision??0;}
-    else {centered.current = selectionKey(props);lastLocate.current = props.discoveryLocate?.revision;}
+    else {centered.current = selectionKey(props);lastLocate.current = props.discoveryLocate?.revision;
+      focused.current={access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision};}
   }, [props.active, props.cameraRequest, props.mapRevealRevision, revision]);
 
   useEffect(() => {

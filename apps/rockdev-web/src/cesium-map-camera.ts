@@ -1,4 +1,4 @@
-import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,Rectangle,type Viewer} from 'cesium';
+import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,Rectangle,type Viewer,type Ray,type Scene} from 'cesium';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 const circumference=40075016.68557849;
 // Coarse globe triangles and transient depth passes are not usable ground.
@@ -34,12 +34,19 @@ export function pickSceneCoordinateAfterRender(viewer:Viewer,point:Cartesian2):P
     });viewer.scene.requestRender();
   });
 }
-export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA):MapCamera{
+export type SceneRayPicker=(ray:Ray,scene:Scene)=>Cartesian3|undefined;
+export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA,pick?:SceneRayPicker):MapCamera{
   const canvas=viewer.canvas,point=new Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2);
-  // Ellipsoid is appropriate for navigation only, never for editor callbacks.
-  const surface=pickSceneSurface(viewer,point);
+  // No ground in the centre pixel (sky or unloaded mesh) means retain the last
+  // valid anchor. Guessing an ellipsoid hit would shift a renderer handoff.
+  // A depth pixel has finite GPU precision (several centimetres even while
+  // subpixel). Handoffs use the native rendered-mesh ray intersection, shared
+  // with the bounded collision cache, so rounding cannot accumulate.
+  const ray=pick?viewer.camera.getPickRay(point):undefined,hit=ray?pick?.(ray,viewer.scene):undefined;
+  const candidate=hit?Cartographic.fromCartesian(hit):undefined;
+  const surface=pick?(candidate&&usableHeight(candidate.height)?candidate:undefined):pickSceneSurface(viewer,point);
   const target=surface?Cartesian3.fromRadians(surface.longitude,surface.latitude,surface.height):undefined;
-  const ground=target??viewer.camera.pickEllipsoid(point);
+  const ground=target;
   if(!ground)return previous;
   const cartographic=Cartographic.fromCartesian(ground),center:[number,number]=[CMath.toDegrees(cartographic.longitude),CMath.toDegrees(cartographic.latitude)];
   const distance=Cartesian3.distance(viewer.camera.positionWC,ground),frustum=viewer.camera.frustum;

@@ -1,4 +1,4 @@
-import {useEffect,useRef,type ReactNode} from "react";
+import {useEffect,useMemo,useRef,type ReactNode} from "react";
 import {Button,Checkbox,Segmented,Slider,Switch,Typography} from "antd";
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from "@topomare/rockdev-contracts";
 import {PlaceSymbol} from "./PlaceSymbol.js";
@@ -30,6 +30,9 @@ export interface MapLegendControls {
   onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
   coverageOpacity:number;
   onCoverageOpacity:(opacity:number)=>void;
+  roadsEnabled?:boolean;
+  roadsAvailable?:boolean;
+  onRoadsEnabled?:(visible:boolean)=>void;
   trailsEnabled:boolean;
   trailsAvailable:boolean;
   onTrailsEnabled:(visible:boolean)=>void;
@@ -64,6 +67,23 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
   const selectedKinds=controls?.vectorKinds??mapVectorKinds.filter(kind=>
     places||(candidates&&(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="CLIFF_TO_APRON")&&(!candidateKind||candidateKind===kind)));
   const selectedStages=controls?.vectorStages??mapVectorStages;
+  const onKindsChange=controls?.onVectorKindsChange,onStagesChange=controls?.onVectorStagesChange;
+  // Camera publications refresh imagery, not the object/stage filter tree.
+  // Reuse these subtrees only while every value and callback stays identical.
+  const objectFilters=useMemo(()=>onKindsChange?<>
+    <div className="legend-filter-heading"><Typography.Text className="legend-heading">{t("Objects")}</Typography.Text><span><Button type="link" size="small" onClick={()=>onKindsChange([...mapVectorKinds])}>{t("All")}</Button><Button type="link" size="small" onClick={()=>onKindsChange([])}>{t("None")}</Button></span></div>
+    <div className="legend-vector-filters">
+      {mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
+        <Checkbox aria-label={t("Show {kind} objects",{kind:t(vectorLabels[kind])})} checked={selectedKinds.includes(kind)} onChange={event=>onKindsChange(toggleValue(selectedKinds,kind,event.target.checked))}/>
+        {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}</span>
+      </label>)}
+    </div>
+  </>:null,[onKindsChange,selectedKinds,t]);
+  const stageHeading=useMemo(()=>onStagesChange?<div className="legend-filter-heading"><Typography.Text className="legend-heading">{t("Stages")}</Typography.Text><span><Button type="link" size="small" onClick={()=>onStagesChange([...mapVectorStages])}>{t("All")}</Button><Button type="link" size="small" onClick={()=>onStagesChange([])}>{t("None")}</Button></span></div>:null,[onStagesChange,t]);
+  const stageFilters=useMemo(()=>onStagesChange?mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
+    <Checkbox aria-label={t("Show {stage}",{stage:t(item.label)})} checked={selectedStages.includes(stage)} onChange={event=>onStagesChange(toggleValue(selectedStages,stage,event.target.checked))}/>
+    <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span>
+  </label>;}):null,[onStagesChange,selectedStages,t]);
   const hasRockLayers=places||candidates||!!controls;
   const hasAnyLayer=trails||pois||scanCoverage||candidates||places||rasters.length>0||draftMarker||selection;
   const details=useRef<HTMLDetailsElement>(null);
@@ -91,19 +111,10 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
         {controls?<>
           <details className="legend-feature-filters"><summary>{t("Object & stage filters")}</summary>
           <p>{t("Shape and main colour identify the object. The small badge shows its review or lifecycle stage.")}</p>
-          <div className="legend-filter-heading"><Typography.Text className="legend-heading">{t("Objects")}</Typography.Text><span><Button type="link" size="small" onClick={()=>controls.onVectorKindsChange([...mapVectorKinds])}>{t("All")}</Button><Button type="link" size="small" onClick={()=>controls.onVectorKindsChange([])}>{t("None")}</Button></span></div>
-          <div className="legend-vector-filters">
-            {mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
-              <Checkbox aria-label={t("Show {kind} objects",{kind:t(vectorLabels[kind])})} checked={selectedKinds.includes(kind)} onChange={event=>controls.onVectorKindsChange(toggleValue(selectedKinds,kind,event.target.checked))}/>
-              {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}</span>
-            </label>)}
-          </div>
-          <div className="legend-filter-heading"><Typography.Text className="legend-heading">{t("Stages")}</Typography.Text><span><Button type="link" size="small" onClick={()=>controls.onVectorStagesChange([...mapVectorStages])}>{t("All")}</Button><Button type="link" size="small" onClick={()=>controls.onVectorStagesChange([])}>{t("None")}</Button></span></div>
+          {objectFilters}
+          {stageHeading}
           <div className="legend-stage-filters">
-            {mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
-              <Checkbox aria-label={t("Show {stage}",{stage:t(item.label)})} checked={selectedStages.includes(stage)} onChange={event=>controls.onVectorStagesChange(toggleValue(selectedStages,stage,event.target.checked))}/>
-              <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span>
-            </label>;})}
+            {stageFilters}
             {controls.archiveFilter}
           </div>
           {controls.characteristicFilters?<details className="legend-characteristic-filters"><summary>{t("Characteristics")}{controls.characteristicFilterCount?` (${controls.characteristicFilterCount})`:''}</summary>
@@ -136,6 +147,8 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
       {trails||pois||controls?<section aria-label={t("OSM overlay controls")}>
         <Typography.Text strong>{t("Paths & points")}</Typography.Text>
         {controls?<>
+          <div className="map-tool-toggle"><Typography.Text>{t("OSM roads")}</Typography.Text><Switch size="small" aria-label={t("Show OSM roads")} checked={controls.roadsEnabled??false} disabled={!controls.roadsAvailable} onChange={visible=>controls.onRoadsEnabled?.(visible)}/></div>
+          {!controls.roadsAvailable?<Typography.Text type="secondary">{t("Road source unavailable.")}</Typography.Text>:controls.roadsEnabled&&controls.zoom<6?<Typography.Text type="secondary">{t("Zoom in to see roads.")}</Typography.Text>:null}
           <div className="map-tool-toggle"><Typography.Text>{t("OSM trails")}</Typography.Text><Switch size="small" aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>
           {!controls.trailsAvailable?<Typography.Text type="secondary">{t("Trail source unavailable.")}</Typography.Text>:controls.trailsEnabled&&controls.zoom<10?<Typography.Text type="secondary">{t("Zoom in to see trails.")}</Typography.Text>:null}
           <div className="map-tool-toggle"><Typography.Text>{t("OSM points of interest")}</Typography.Text><Switch size="small" aria-label={t("Show OSM points of interest")} checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>

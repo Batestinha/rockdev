@@ -199,6 +199,9 @@ export function catalogStyle(
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundaries", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
         { id: `${prefix}roads`, type: "line", source, "source-layer": "roads", layout,
+          // Motor roads are controlled by the independent OSM roads overlay,
+          // including on an OSM basemap. Retain other transport background here.
+          filter:['!', ['in', ['get','kind'], ['literal',['highway','major_road','minor_road']]]],
           paint: {
             "line-color": ["match", ["get", "kind"], "highway", "#d08f63",
               "major_road", "#d7a16e", "#ffffff"],
@@ -593,9 +596,9 @@ export function PlaceMap({
   geometryDraft, geometryFrame, approachDraft,accessOverlay,accessFitRevision=0,
   onDetectorCandidateSelect, onCandidateGroupSelect, candidateGroupExplore, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
-  namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
+  namesEnabled = true, roadsEnabled = false, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
-  onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
+  onBuildingSelect, active = true, cameraRequest, onCameraChange, registerCameraReader, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
   coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: WorkspaceMapProps) {
@@ -610,6 +613,11 @@ export function PlaceMap({
   const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
+  useEffect(()=>{
+    registerCameraReader?.(()=>{const instance=map.current;if(!instance)return viewState.current;
+      const center=instance.getCenter();return {center:[center.lng,center.lat],zoom:instance.getZoom(),bearing:instance.getBearing()};});
+    return()=>registerCameraReader?.(undefined);
+  },[registerCameraReader]);
   const selectingScanCellsRef=useRef(selectingScanCells);selectingScanCellsRef.current=selectingScanCells;
   const scanCoverageSelect=useRef(onScanCoverageSelect);scanCoverageSelect.current=onScanCoverageSelect;
   const [mapRevision, setMapRevision] = useState(0);
@@ -623,7 +631,7 @@ export function PlaceMap({
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
   const geographicMarker = useRef<Marker | undefined>(undefined);
   const geographicCentered = useRef<string | undefined>(undefined);
-  const annotations = { namesEnabled, poisEnabled, poiCategories, buildingsEnabled };
+  const annotations = { namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled };
   const annotationsRef = useRef(annotations);
   const hillshadeRef = useRef(hillshadeEnabled);
   const buildingSelectRef = useRef(onBuildingSelect);
@@ -653,6 +661,9 @@ export function PlaceMap({
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
   const lastGeometryFrame=useRef<number|undefined>(undefined);
+  const lastAccessFit=useRef<number|undefined>(undefined);
+  const lastGroupExplore=useRef<number|undefined>(undefined);
+  const lastNodeExplore=useRef<number|undefined>(undefined);
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
@@ -1084,19 +1095,20 @@ export function PlaceMap({
   },[accessOverlay,approachDraft,mapRevision]);
 
   useEffect(()=>{
-    const instance=map.current;if(!instance||!loaded.current||!accessOverlay||accessFitRevision<=0)return;
+    const instance=map.current;if(!instance||!loaded.current||!active||!accessOverlay||accessFitRevision<=0||lastAccessFit.current===accessFitRevision)return;
     const coordinates=[...accessOverlay.parkings.map(value=>value.coordinate),...accessOverlay.lines.flatMap(value=>value.coordinates)];
     if(selectedFootprint)coordinates.push(...selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
     const bounds=new maplibregl.LngLatBounds();for(const coordinate of coordinates)bounds.extend(coordinate);
     instance.fitBounds(bounds,{padding:{top:48,right:48,bottom:Math.max(48,mapBottomInset+24),left:48},maxZoom:18,duration:250});
-  },[accessFitRevision,accessOverlay,mapRevision,mapBottomInset,selectedFootprint]);
+    lastAccessFit.current=accessFitRevision;
+  },[accessFitRevision,accessOverlay,mapRevision,mapBottomInset,selectedFootprint,active]);
 
   useEffect(()=>{
-    const instance=map.current;if(!instance||!loaded.current||!geometryFrame||lastGeometryFrame.current===geometryFrame.key)return;
+    const instance=map.current;if(!instance||!loaded.current||!active||!geometryFrame||lastGeometryFrame.current===geometryFrame.key)return;
     if(!geometryFrame.coordinates.length)return;
     const bounds=new maplibregl.LngLatBounds();for(const coordinate of geometryFrame.coordinates)bounds.extend(coordinate);
     instance.fitBounds(bounds,{padding:40,maxZoom:18,duration:250});lastGeometryFrame.current=geometryFrame.key;
-  },[geometryFrame,mapRevision]);
+  },[geometryFrame,mapRevision,active]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1132,6 +1144,10 @@ export function PlaceMap({
       lastCenteredMapItemRef.current = selectedPlaceId;
       lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
       lastDiscoveryLocate.current = discoveryLocate?.revision;
+      lastGeometryFrame.current = geometryFrame?.key;
+      lastAccessFit.current = accessFitRevision;
+      lastGroupExplore.current = candidateGroupExplore?.revision;
+      lastNodeExplore.current = exploreNode?.revision;
       geographicCentered.current = geographicSelection
         ? `${geographicSelection.sourceSnapshotId}:${geographicSelection.featureId}:${geographicLocateRevision}` : undefined;
     }
@@ -1142,8 +1158,8 @@ export function PlaceMap({
   useEffect(() => {
     const instance = map.current;
     if (instance && loaded.current) applyMapAnnotations(instance, mapCatalog,
-      { namesEnabled, poisEnabled, poiCategories, buildingsEnabled });
-  }, [mapCatalog, mapRevision, namesEnabled, poisEnabled, poiCategories, buildingsEnabled]);
+      { namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled });
+  }, [mapCatalog, mapRevision, namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1225,12 +1241,15 @@ export function PlaceMap({
   },[selectedFootprint,footprintFocusRevision,mapRevision,active]);
 
   useEffect(()=>{
-    if(active&&candidateGroupExplore)map.current?.easeTo({center:candidateGroupExplore.coordinate,zoom:candidateGroupExplore.zoom});
+    if(!active||!map.current||!candidateGroupExplore||lastGroupExplore.current===candidateGroupExplore.revision)return;
+    lastGroupExplore.current=candidateGroupExplore.revision;
+    map.current.easeTo({center:candidateGroupExplore.coordinate,zoom:candidateGroupExplore.zoom});
   },[candidateGroupExplore?.revision,active,mapRevision]);
 
   useEffect(()=>{
     const instance=map.current,node=exploreNode?.node;
-    if(!active||!instance||!node||node.nextExpansionZoom===null)return;
+    if(!active||!instance||!node||node.nextExpansionZoom===null||lastNodeExplore.current===exploreNode?.revision)return;
+    lastNodeExplore.current=exploreNode?.revision;
     const [[west,south],[east,north]]=node.bounds;
     const mobile=window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches;
     if(west===east&&south===north){

@@ -18,7 +18,7 @@ describe("map names, POIs and buildings", () => {
     const errors = validateStyleMin({ version: 8, glyphs: `https://example.test${MAP_GLYPH_URL}`,
       sources: { "rockdev-map-portugal": { type: "vector", tiles: ["https://example.test/{z}/{x}/{y}.pbf"] } }, layers });
     expect(errors.map(error => error.message)).toEqual([]);
-    expect(layers.map(layer => "source-layer" in layer ? layer["source-layer"] : undefined)).toEqual(["buildings", "roads", "places", "pois", "pois"]);
+    expect(layers.map(layer => "source-layer" in layer ? layer["source-layer"] : undefined)).toEqual(["roads", "roads", "buildings", "roads", "places", "pois", "pois"]);
   });
   it("keeps annotation overlays visible over photography and changes controls independently", () => {
     const style = catalogStyle(catalog, "photo", [], false, true);

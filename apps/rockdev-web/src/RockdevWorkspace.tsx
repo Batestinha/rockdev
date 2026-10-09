@@ -147,7 +147,9 @@ import {rememberMapPanelSelection,type MapPanelSelection,type CandidateGroupSele
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
 import {clipRockdevNationalViewport,type MapViewMode} from "./map-view-policy.js";
-import {useCesium3DConfiguration} from './cesium-3d-runtime-api.js';
+import {useMap3DConfiguration} from './map-3d-api.js';
+import {canStart3D,choose3DProvider,providerMode,googleUnsupportedReason} from './map-renderer-policy.js';
+import type {Map3DProvider} from '@topomare/rockdev-contracts';
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
 import {useLanguage} from './language.js';
@@ -395,8 +397,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [cesiumLoading, setCesiumLoading] = useState(false);
   const [cesiumError, setCesiumError] = useState<string>();
   const [cesiumAttempt, setCesiumAttempt] = useState(0);
-  const [cesiumAdmission,setCesiumAdmission]=useState<string>();
-  const cesiumConfiguration = useCesium3DConfiguration();
+  const [mapAdmissions,setMapAdmissions]=useState<Partial<Record<Map3DProvider,boolean>>>({});
+  const last3DProvider=useRef<Map3DProvider>('cesium-ion');
+  const map3DConfiguration=useMap3DConfiguration();
+  const cesiumConfiguration=map3DConfiguration.value?.providers.find(p=>p.provider==='cesium-ion');
+  const googleConfiguration=map3DConfiguration.value?.providers.find(p=>p.provider==='google-maps');
+  const recordMapAdmission=useCallback((provider:Map3DProvider,admitted:boolean)=>{
+    setMapAdmissions(current=>current[provider]===admitted?current:{...current,[provider]:admitted});
+  },[]);
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
@@ -641,11 +649,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     createParentContextId, offline.online, offline.snapshot]);
 
   const editorMap=geometryOpen?geometryMap:positionOpen?positionMap:accessMap;
-  const cesiumUnavailableReason = cesiumConfiguration.unavailableReason(
-    cesiumAdmission===`${cesiumConfiguration.selectionRevision}:${cesiumAttempt}`) ??
-    (!offline.online ? "Cesium 3D needs an online connection." : undefined);
-  const effectiveViewMode = cesiumUnavailableReason ? "DGT_2D" : viewMode;
-  useEffect(() => { if (cesiumUnavailableReason&&!accessMap) setViewMode("DGT_2D"); }, [cesiumUnavailableReason,Boolean(accessMap)]);
+  const map3DBudgets=useMemo(()=>map3DConfiguration.value?.providers.map(provider=>provider.budget),[map3DConfiguration.value]);
+  const [adminSections,setAdminSections]=useState<string[]>([]);
+  const cesiumUnavailableReason=!offline.online?'3D needs an online connection.':
+    choose3DProvider(map3DConfiguration.value,mapAdmissions,last3DProvider.current)?undefined:
+      map3DConfiguration.error??(map3DConfiguration.value?'No verified 3D budget is available. Check Administration → Accounts.':'Checking 3D budgets…');
+  const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode;
+  const googleFeatureFallback=googleUnsupportedReason({
+    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),selectingScanCells});
+  useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
   // Editing uses either renderer; all draft state remains in the workspace.
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
@@ -1060,11 +1072,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, onBootstrap,reloadVersion]);
 
-  const activeRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:raster.states;
-  const setActiveRasterStates=effectiveViewMode==='CESIUM_3D'?raster.setThreeDStates:raster.setStates;
+  const googleRasterStates=useMemo(()=>raster.threeDStates.map(state=>({...state,visible:false})),[raster.threeDStates]);
+  const activeRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:effectiveViewMode==='GOOGLE_3D'?googleRasterStates:raster.states;
+  const setActiveRasterStates=useCallback((next:typeof raster.states|((previous:typeof raster.states)=>typeof raster.states))=>{
+    const states=typeof next==='function'?next(activeRasterStates):next;
+    if(effectiveViewMode==='CESIUM_3D'){raster.setThreeDStates(states);return;}
+    raster.setStates(states);
+    if(effectiveViewMode==='GOOGLE_3D'&&states.some(state=>state.visible&&state.opacity>0)){
+      setCesiumError('Google 3D cannot drape DGT or geology layers. This layer is shown in MapLibre; return to 3D to reuse the loaded native map.');setViewMode('DGT_2D');
+    }
+  },[effectiveViewMode,activeRasterStates,raster.setThreeDStates,raster.setStates]);
   const visibleRasters=raster.layers.filter(layer=>activeRasterStates.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
-  const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
+  const osmAttribution=(osm.layers.trails&&osmTrails.length||osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
   const mapAttributions=Array.from(new Map([...osmAttribution,...visibleRasters.flatMap(layer=>layer.provider?
     [{text:layer.provider.attribution,url:layer.provider.url}]:layer.sources.map(source=>({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'})))]
     .map(credit=>[credit.text,credit])).values());
@@ -1369,11 +1389,31 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedCreateParent = parentCandidates?.candidates.find((candidate) =>
     candidate.placeId === createParentPlaceId);
 
-  const mapLegendView=<MapLayerControl viewMode={effectiveViewMode} onViewModeChange={mode=>{
+  const changeMapViewMode=useCallback((mode:MapViewMode)=>{
     setMapContext(undefined);
-    if(mode==='CESIUM_3D'&&cesiumError){setCesiumError(undefined);setCesiumAttempt(value=>value+1);}
-    setViewMode(mode);
-  }} {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
+    if(mode==='DGT_2D'){setViewMode(mode);return;}
+    const provider=choose3DProvider(map3DConfiguration.value,mapAdmissions,last3DProvider.current);if(!provider)return;
+    if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
+    if(cesiumError){setCesiumError(undefined);setCesiumAttempt(value=>value+1);}
+    last3DProvider.current=provider;setViewMode(providerMode(provider));
+  },[cesiumError,map3DConfiguration.value,mapAdmissions,googleFeatureFallback]);
+  const changeDevelopmentProvider=useCallback((provider:Map3DProvider)=>{
+    if(!map3DConfiguration.value?.development?.active||(!mapAdmissions[provider]&&!canStart3D(map3DConfiguration.value,provider)))return;
+    if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
+    setMapContext(undefined);setCesiumError(undefined);setCesiumAttempt(value=>value+1);
+    last3DProvider.current=provider;setViewMode(providerMode(provider));
+  },[map3DConfiguration.value,mapAdmissions,googleFeatureFallback]);
+  const map3DFailure=useCallback((provider:Map3DProvider,message:string)=>{
+    recordMapAdmission(provider,false);
+    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choose3DProvider(map3DConfiguration.value,mapAdmissions,'google-maps',provider):undefined;
+    setCesiumError(message+(fallback?' Falling back to Google 3D.':' Continue in MapLibre.'));
+    if(fallback){last3DProvider.current=fallback;setViewMode(providerMode(fallback));}else setViewMode('DGT_2D');
+  },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback]);
+  const inspectRasterLayer=useCallback((id:string)=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);},[raster.setInspectLayer]);
+  const mapLegendView=<MapLayerControl viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
+    {...(map3DBudgets?{budgets:map3DBudgets}:{})}
+    {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
+    {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
     threeDLoading={cesiumLoading} cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLabelsChange={setCesiumLabelsEnabled}/>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
@@ -1382,7 +1422,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
       threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
-      onInspect={id=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
+      onInspect={inspectRasterLayer}/>
   </>;
   const mapLegendTools=<div className="legend-map-tools">
     <Space wrap size="small" className="map-tool-buttons">
@@ -1561,19 +1601,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/>:null}
-        {mainView==='map'?<section className="rockdev-results" aria-label={t("Development locations")} aria-busy={loading}>
+        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
-                  viewMode={effectiveViewMode} active={active}
-                  cesiumAttempt={cesiumAttempt}
-                  onCesiumAdmissionChange={setCesiumAdmission}
-                  {...(cesiumConfiguration.selectionRevision ? { cesiumSelectionRevision:cesiumConfiguration.selectionRevision } : {})}
-                  cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLoading={setCesiumLoading}
-                  onCesiumFailure={message => { setCesiumError(message); setViewMode("DGT_2D"); }}
+                  viewMode={effectiveViewMode} active={active&&mainView==='map'}
+                  retryRevision={cesiumAttempt} onAdmissionChange={recordMapAdmission}
+                  {...(cesiumConfiguration?.selectionRevision ? {cesiumSelectionRevision:cesiumConfiguration.selectionRevision} : {})}
+                  {...(googleConfiguration?.selectionRevision ? {googleSelectionRevision:googleConfiguration.selectionRevision} : {})}
+                  {...(cesiumConfiguration?{cesiumCredentialStates:cesiumConfiguration.accounts}:{})}
+                  {...(googleConfiguration?{googleCredentialStates:googleConfiguration.accounts}:{})}
+                  labelsEnabled={cesiumLabelsEnabled} onLoading={setCesiumLoading} onFailure={map3DFailure}
+                  onRequireMapLibre={reason=>{setCesiumError(reason);setViewMode('DGT_2D');}}
                   hierarchyPlaces={mapHierarchyPlaces}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
@@ -1607,6 +1649,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(overlapChooserOpen&&selectedMapNode?{fanNode:selectedMapNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
                   overlaySourceIds={osm.layers.trails?osmTrails:[]}
+                  roadsEnabled={osm.layers.roads}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
                   terrainEnabled={false}
                   namesEnabled={false} poisEnabled={osm.layers.pois}
@@ -1652,10 +1695,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     characteristicFilters:<CharacteristicFilterControl inline value={characteristicFilters} onChange={setCharacteristicFilters}/>,characteristicFilterCount:new Set(characteristicFilters.map(filter=>filter.key)).size,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
+                    roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     rasters:mapLegendRasters,tools:mapLegendTools,
                     groupingDistances:<GroupingDistances canEdit={bootstrap?.capabilities.canAdmin===true} online={offline.online}
-                      onApplied={()=>setReloadVersion(value=>value+1)}/>}}/>
+                      onApplied={refreshPlaces}/>}}/>
                 <div className="workspace-map-notices">
                   {connectivityAlert}
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
@@ -1680,7 +1724,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           </div>
 
 
-        </section>:null}
+        </section>
 
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
@@ -1731,11 +1775,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               setView('MAP');
             }}/>:null}
 
-          {workspace==='administration'&&bootstrap?.capabilities.canAdmin?<Collapse items={[
-            {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel/>},
+          {bootstrap?.capabilities.canAdmin?<div hidden={workspace!=='administration'}><Collapse activeKey={adminSections}
+            onChange={keys=>setAdminSections(Array.isArray(keys)?keys:[keys])} items={[
+            {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
-          ]}/>:null}
+          ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}
             onChanged={discoveryProgress.refresh}/>:null}
@@ -1803,7 +1848,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </section>
           ) : null}
 
-          <WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>setCreateOpen(false)}>
+          {/* No form exists before a proposal starts. Once started, keep it
+              mounted when closed so draft fields and photo state survive. */}
+          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>setCreateOpen(false)}>
             {createdInline?<>
               <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setPlaceTab('media');selectMapPlace(createdInline.placeId);
@@ -1918,7 +1965,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               </Form>
             </section>
             </>}
-          </WorkspacePanel>
+          </WorkspacePanel>:null}
 
           {workspace==='discovery'&&offline.online?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <DetectorReviewPanel

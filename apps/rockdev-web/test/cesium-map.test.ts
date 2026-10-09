@@ -1,12 +1,21 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {Cartesian2,Cartesian3,Cartographic,Event,Ray} from 'cesium';
-import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender,sceneViewport} from '../src/cesium-map-camera.js';
+import {cameraRange,moveSceneCamera,pickSceneCoordinate,pickSceneCoordinateAfterRender,sceneViewport,viewCamera} from '../src/cesium-map-camera.js';
 import {compositeRasterStack,rasterTileUrl} from '../src/cesium-raster-provider.js';
 import {attachCesiumReadiness} from '../src/cesium-readiness.js';
 import {sampleCameraHeight} from '../src/cesium-camera-height.js';
 
 afterEach(()=>vi.useRealTimers());
 describe('Cesium native map boundaries',()=>{
+  it('uses the exact rendered-mesh ray for a handoff, not a quantized depth pixel or ellipsoid guess',()=>{
+    const center:[number,number]=[-9.150000123456,38.750000123456],hit=Cartesian3.fromDegrees(...center,100);
+    const depth=vi.fn(()=>Cartesian3.fromDegrees(center[0]+4e-7,center[1],100)),pick=vi.fn(()=>hit);
+    const viewer={canvas:{clientWidth:800,clientHeight:600},scene:{pickPositionSupported:true,pickPosition:depth},
+      camera:{getPickRay:()=>new Ray(),positionWC:Cartesian3.fromDegrees(...center,400),frustum:{fovy:Math.PI/3},heading:0}};
+    const previous={center,zoom:17,bearing:0},camera=viewCamera(viewer as never,previous,pick);
+    expect(camera.center[0]).toBeCloseTo(center[0],12);expect(camera.center[1]).toBeCloseTo(center[1],12);
+    expect(depth).not.toHaveBeenCalled();expect(viewCamera(viewer as never,previous,()=>undefined)).toBe(previous);
+  });
   it('gets one bounded navigation anchor for high ground without accepting coarse depths',async()=>{
     const sampleHeightMostDetailed=vi.fn(async(positions:Cartographic[])=>positions.map(p=>new Cartographic(p.longitude,p.latitude,2000)));
     const viewer={isDestroyed:()=>false,scene:{sampleHeightSupported:true,sampleHeightMostDetailed}};

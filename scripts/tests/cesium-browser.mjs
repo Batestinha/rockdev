@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
-import {randomUUID} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
@@ -60,9 +59,9 @@ try{
     const request=route.request(),url=new URL(request.url());
     const headers={'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'};
     if(url.hostname==='tile.googleapis.com'&&url.pathname==='/v1/3dtiles/root.json'){
-      // Transient root failures must recover inside the original admission.
-      if(++roots<=2)return route.fulfill({status:503,body:'Owned transient root failure',headers});
-      return route.fulfill({json:fixture.tileset,headers});
+      // The server already dispatched this paid root. Any browser HTTP root
+      // request, including an automatic retry, would be an extra paid start.
+      roots++;external.push(url.origin+url.pathname);return route.abort();
     }
     if(request.url().startsWith(base)){
       if(url.pathname==='/api/v4/rockdev/map-layers')return route.fulfill({json:{schemaVersion:1,
@@ -78,13 +77,14 @@ try{
         return route.fulfill({body:png(255,0,0),contentType:'image/png'});}
       if(url.pathname.startsWith('/fixture/blue/')){rasters++;return route.fulfill({body:png(0,0,255),contentType:'image/png'});}
       if(url.pathname==='/fixture/facade.png')return route.fulfill({body:png(180,40,160),contentType:'image/png'});
-      if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/starts'){
-        starts++;return route.fulfill({json:{attemptId:randomUUID(),accountId:'00000000-0000-4000-8000-000000000001',
-          selectionRevision:1,credentialVersion:1,label:'Synthetic ion account',expiresAt:new Date(Date.now()+1200000).toISOString(),
+      if(url.pathname==='/api/v2/rockdev/maps/3d/starts'){
+        const input=request.postDataJSON();assert.equal(input.provider,'cesium-ion');
+        starts++;return route.fulfill({json:{schemaVersion:2,provider:input.provider,requestId:input.requestId,
+          accountId:'00000000-0000-4000-8000-000000000001',credentialVersion:1,label:'Synthetic ion account',root:fixture.tileset,
           endpoint:{url:'https://tile.googleapis.com/v1/3dtiles/root.json?key=synthetic-test-key',
             attributions:[{html:'Synthetic Google tile attribution',showOnScreen:true}]}}});
       }
-      if(url.pathname==='/api/v1/rockdev/maps/cesium-3d/observations'){observations.push(request.postDataJSON());return route.fulfill({status:204});}
+      if(url.pathname==='/api/v2/rockdev/maps/3d/observations'){observations.push(request.postDataJSON());return route.fulfill({status:204});}
       if(url.pathname.endsWith('/inspect')){
         const body=request.postDataJSON();return route.fulfill({json:{layerId:'fixture-elevation',revision:'1',
           samples:body.coordinates.map(coordinate=>({coordinate,status:'COMPLETE',value:432.1}))}});
@@ -136,7 +136,7 @@ try{
   assert(collisionReads.exact&&collisionReads.queries===135,'Every distinct collision query must retain the exact mesh height');
   assert(collisionReads.reads<=4,'Camera navigation must not read mesh buffers back from the GPU per step: '+JSON.stringify(collisionReads));
   console.log(JSON.stringify({collisionReads}));
-  assert.equal(roots,3,'Root metadata retries must be bounded and reuse the admission');
+  assert.equal(roots,0,'The admitted root must stay in memory: no browser HTTP fetch or silent paid retry');
   await evaluate(`(()=>{for(let i=0;i<4;i++)cesiumFixture.tilesets[0].tileFailed.raiseEvent({message:'Request has failed. Status Code: 503'});})()`);
   await page.waitForTimeout(100);
   assert.equal(await evaluate('cesiumFixture.currentMode'),'CESIUM_3D','Optional refinement failures must not destroy a ready viewer');
@@ -383,7 +383,7 @@ try{
   assert.deepEqual(failures,[]);
   assert.equal(observations.filter(o=>o.result==='VALID').length,1);
   console.log(JSON.stringify({passed:true,diagnosticOnly:true,dense,browser:browserName,engine:'Cesium 1.146',starts,rasters,checks:dense?
-    ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','1800 OSM entities and retained identity','45 and 15 degree navigation','root retry without readmission']:[
+    ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','1800 OSM entities and retained identity','45 and 15 degree navigation','prefetched root without browser HTTP or readmission']:[
     'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','bounded exact collision GPU readbacks','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
     'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',

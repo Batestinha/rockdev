@@ -1,11 +1,11 @@
 import {startTransition,useEffect,useRef,useState} from 'react';
-import {Cartesian2,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
+import {Cartesian2,Cartographic,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './cesium-map.css';
 import type {Cesium3DEndpoint,Cesium3DObservation} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
-import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates} from './cesium-map-camera.js';
+import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates,type SceneRayPicker} from './cesium-map-camera.js';
 import {CompositeRasterProvider,compositeRasterStack} from './cesium-raster-provider.js';
 import {CesiumSceneOverlays} from './cesium-scene-overlays.js';
 import {attachCesiumEditHandles} from './cesium-edit-handles.js';
@@ -25,9 +25,10 @@ import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
+import {AdmittedRootResource} from './cesium-admitted-root.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
-  endpoint:Cesium3DEndpoint;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
+  endpoint:Cesium3DEndpoint;admittedRoot?:object;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
   onFailure:(message:string,result?:Cesium3DObservation['result'])=>void;
 };
 const missingSurface='The 3D surface is not ready here. Zoom in or wait for tiles before placing a point.';
@@ -39,6 +40,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const latest=useRef(props);latest.current=props;
   const viewer=useRef<Viewer|undefined>(undefined),tiles=useRef<Cesium3DTileset|undefined>(undefined),overlays=useRef<CesiumSceneOverlays|undefined>(undefined);
   const camera=useRef<MapCamera>(props.cameraRequest??DEFAULT_MAP_CAMERA),handedOff=useRef<number|undefined>(undefined);
+  const cameraSurface=useRef<SceneRayPicker|undefined>(undefined);
+  useEffect(()=>{
+    props.registerCameraReader?.(()=>{const v=viewer.current;if(!v||v.isDestroyed()||!renderReady.current)return camera.current;
+      // Flush a main-view render at the explicit transition boundary; stale
+      // picking/debounced reports are not authoritative camera snapshots.
+      v.render();return viewCamera(v,camera.current,cameraSurface.current);});
+    return()=>props.registerCameraReader?.(undefined);
+  },[props.registerCameraReader]);
   const [revision,setRevision]=useState(0),[view,setView]=useState<MapViewport>();
   const [message,setMessage]=useState<string>(),[osmMessage,setOsmMessage]=useState<string>();
   const [streamMessage,setStreamMessage]=useState<string>();
@@ -51,7 +60,8 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     geometry:props.geometryFrame?.key,footprint:props.footprintFocusRevision,access:props.accessFitRevision});
   const moveCamera=(next:MapCamera,pitch?:number,height?:number)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
-    camera.current=next;moveSceneCamera(v,next,pitch,height);
+    const exactHeight=tiles.current?.getHeight(Cartographic.fromDegrees(...next.center),v.scene);
+    camera.current=next;moveSceneCamera(v,next,pitch,exactHeight??height);
   };
   const report=()=>{
     const v=viewer.current;if(!v||v.isDestroyed()||!latest.current.active)return;
@@ -61,7 +71,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       if(v.isDestroyed()||!latest.current.active)return;
       // Camera moves/height sampling may leave offscreen depth buffers active.
       // Publish only a fresh main-frame camera, never that transient depth.
-      if(renderReady.current)camera.current=viewCamera(v,camera.current);
+      if(renderReady.current)camera.current=viewCamera(v,camera.current,cameraSurface.current);
       const bounds=sceneViewport(v,camera.current);
       // Sidebar/query updates are not input work. Let React yield if a fresh
       // gesture starts while the settled viewport propagates through the app.
@@ -167,13 +177,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
             const count=(retries.get(resource)??0)+1;retries.set(resource,count);
             try{await mapRetryDelay(count===1?500:1500,navigationAbort.signal);return !disposed;}catch{return false;}
           }};
-        const resource=new Resource(resourceOptions);
+        const resource=props.admittedRoot?new AdmittedRootResource(resourceOptions,props.endpoint.url,props.admittedRoot):new Resource(resourceOptions);
         disposeListeners.push(()=>resource.request.cancelFunction?.());props.runtime.enter('root');
         const tileset=await Cesium3DTileset.fromUrl(resource,
           {showCreditsOnScreen:true,enableCollision:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
+        cameraSurface.current=releaseCollisionReads.pick;
         const releaseCameraSurface=attachCesiumCameraSurface(v,releaseCollisionReads.pick);
         const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
         disposeListeners.push(()=>{releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();});
@@ -232,7 +243,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       measurement.current++;resize?.disconnect();
       document.removeEventListener('visibilitychange',suspend);disposeListeners.forEach(remove=>remove());handler?.destroy();
       overlays.current?.destroy();overlays.current=undefined;
-      if(v&&!v.isDestroyed())v.destroy();viewer.current=undefined;tiles.current=undefined;};
+      if(v&&!v.isDestroyed())v.destroy();viewer.current=undefined;tiles.current=undefined;cameraSurface.current=undefined;};
   },[props.endpoint.url]);
   useEffect(()=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
@@ -242,6 +253,15 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{
     const v=viewer.current,request=props.cameraRequest;if(!v||!props.active||!request||handedOff.current===request.revision)return;
     handedOff.current=request.revision;moveCamera(request);report();
+    if(!renderReady.current)return;
+    // Re-resolve the destination's own surface without changing longitude or
+    // latitude. A retained map may not have the newly requested terrain loaded.
+    const abort=new AbortController(),pitch=v.camera.pitch;
+    const cancel=()=>abort.abort();v.canvas.addEventListener('pointerdown',cancel,{once:true});v.canvas.addEventListener('wheel',cancel,{once:true});
+    void sampleCameraHeight(v,request.center,abort.signal,()=>!!latest.current.active&&!document.hidden).then(height=>{
+      if(!abort.signal.aborted&&height!==undefined&&latest.current.active&&handedOff.current===request.revision){moveCamera(request,pitch,height);report();}
+    });
+    return()=>{abort.abort();v.canvas.removeEventListener('pointerdown',cancel);v.canvas.removeEventListener('wheel',cancel);};
   },[props.active,props.cameraRequest?.revision,revision]);
   useEffect(()=>{
     if(!renderReady.current||!props.active||!overlays.current||!view)return;overlays.current.sync(props,view,profile);
@@ -283,16 +303,18 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{profileStart.current=undefined;measurement.current++;setProfile([]);},[props.terrainTool]);
   const osmSignature=JSON.stringify([props.overlaySourceIds,props.poiCategories]);
   useEffect(()=>{
+    overlays.current?.setRoadsVisible(!!props.roadsEnabled);
     if(!renderReady.current||!overlays.current||!props.active||!props.mapCatalog||!view)return;
     const abort=new AbortController();setOsmMessage(undefined);
     void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{pois:props.poisEnabled!==false,
+      roads:!!props.roadsEnabled,
       names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal,
       ()=>overlays.current?.yieldForOsm(abort.signal)??Promise.resolve())
       .then(async result=>{if(!abort.signal.aborted){await overlays.current?.syncOsm(result.features,latest.current,abort.signal);
         if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');}})
       .catch(()=>{if(!abort.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
     return()=>abort.abort();
-  },[props.active,props.mapCatalog,view,osmSignature,props.namesEnabled,props.poisEnabled,props.buildingsEnabled,revision]);
+  },[props.active,props.mapCatalog,view,osmSignature,props.namesEnabled,props.roadsEnabled,props.poisEnabled,props.buildingsEnabled,revision]);
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;

@@ -32,9 +32,10 @@ export async function verifyWebRelease(directory,environment=process.env){
     'Web release must not open Drawpile in a new browser tab');
   const worker=await boundedText(resolve(root,'sw.js'),33_554_432);
   assert.ok(worker.includes('index.html'),'Web release must retain its offline navigation shell');
-  assert.ok(javascript.includes('/v1/rockdev/maps/cesium-3d/')&&javascript.includes('cesium_3d_limit_reached')&&
-    javascript.includes('rockdev-cesium-3d-allowance-denied'),
-    'Web release must retain quota-aware runtime Cesium 3D configuration');
+  for(const marker of ['/v2/rockdev/maps/3d/','budget_unverified','budget_limit',
+    'rockdev-map-3d-budget-changed','cesium-ion','google-maps','CESIUM_3D','GOOGLE_3D','DGT_2D'])
+    assert.ok(javascript.includes(marker),
+      'Web release must retain budget-gated combined 3D configuration: '+marker);
   assert.doesNotMatch(javascript,/AIza[\w-]{35}/u,
     'Web release must not embed a Google API key');
   assert.ok(javascript.includes('rocktypes://')&&javascript.includes('rock-type-layer-status'),
@@ -53,7 +54,7 @@ export async function verifyWebRelease(directory,environment=process.env){
   }
   assert.doesNotMatch(worker,/url:["']drawpile-auth\//u,'Drawpile login handoff must never be precached');
   return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
-    accessContractVersion:3,manualSelections:true,google3D:'runtime',rockTypeRaster:true};
+    accessContractVersion:3,manualSelections:true,google3D:'runtime',map3DContractVersion:2,rockTypeRaster:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   assert.equal(process.argv.length,3,'Pass the compiled web directory');

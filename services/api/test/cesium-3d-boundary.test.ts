@@ -3,7 +3,7 @@ import {createServer} from '../src/server.js';
 import {Cesium3DRuntimeService,CesiumRuntimeError} from '../src/rockdev/cesium-3d-runtime-service.js';
 afterEach(()=>vi.restoreAllMocks());
 describe('Cesium 3D HTTP boundary',()=>{
-  it('keeps starts authenticated, CSRF protected, no-store and administrator tests separate',async()=>{
+  it('keeps existing configuration readable but retires every legacy paid admission path',async()=>{
     const configuration=vi.spyOn(Cesium3DRuntimeService.prototype,'configuration').mockResolvedValue({selectionRevision:1,available:true,allowance:{allowed:true}});
     const start=vi.spyOn(Cesium3DRuntimeService.prototype,'start').mockResolvedValue({attemptId:crypto.randomUUID(),accountId:crypto.randomUUID(),
       credentialVersion:1,selectionRevision:1,label:'fixture',expiresAt:new Date().toISOString(),failure:'INVALID'});
@@ -22,17 +22,11 @@ describe('Cesium 3D HTTP boundary',()=>{
       expect(config.headers['referrer-policy']).toBe('no-referrer');
       expect((await server.inject({method:'POST',url:path+'/starts',headers,payload:{}})).statusCode).toBe(403);
       expect(start).not.toHaveBeenCalled();
-      expect((await server.inject({method:'POST',url:path+'/starts',headers:csrf,payload:{}})).statusCode).toBe(200);
+      expect((await server.inject({method:'POST',url:path+'/starts',headers:csrf,payload:{}})).statusCode).toBe(426);
       expect(access.runAuthorized.mock.calls.at(-1)?.[0]).toMatchObject({permissionKey:'rockdev.view'});
-      expect((await server.inject({method:'POST',url:path+'/tests',headers:csrf,payload:{}})).statusCode).toBe(200);
+      expect((await server.inject({method:'POST',url:path+'/tests',headers:csrf,payload:{}})).statusCode).toBe(426);
       expect(access.runAuthorized.mock.calls.at(-1)?.[0]).toMatchObject({permissionKey:'rockdev.admin'});
-      expect(start).toHaveBeenLastCalledWith(actor.topomareUserId,{},true);
-      start.mockRejectedValueOnce(new CesiumRuntimeError('limit_reached',{allowed:false,period:'MONTH',resetsAt:'2030-01-01T00:00:00.000Z'}));
-      const denied=await server.inject({method:'POST',url:path+'/starts',headers:csrf,payload:{}});
-      expect(denied.statusCode).toBe(429);expect(denied.json().error).toBe('cesium_3d_limit_reached');
-      start.mockRejectedValueOnce(Error('secret upstream URL or token'));
-      const failed=await server.inject({method:'POST',url:path+'/starts',headers:csrf,payload:{}});
-      expect(failed.statusCode).toBe(503);expect(failed.body).not.toContain('secret');
+      expect(start).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
   it('fails closed until explicitly enabled',async()=>{

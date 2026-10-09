@@ -3,6 +3,7 @@ import Pbf from 'pbf';
 import {poiCategoryVisible,DEFAULT_POI_CATEGORIES} from './map-annotations.js';
 import type {RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
+import {isOsmRoad,OSM_ROAD_MIN_ZOOM} from './osm-roads.js';
 export interface OsmViewport {west:number;south:number;east:number;north:number;zoom:number}
 export interface OsmFeature {key:string;geometry:GeoJSON.LineString|GeoJSON.Point;properties:Record<string,unknown>}
 export function osmTiles(view:OsmViewport,maximumZoom:number) {
@@ -16,11 +17,11 @@ export function osmTiles(view:OsmViewport,maximumZoom:number) {
   return tiles;
 }
 export interface OsmSceneFeature {
-  key:string;kind:'TRAIL'|'POI'|'LABEL'|'BUILDING';
+  key:string;kind:'ROAD'|'TRAIL'|'POI'|'LABEL'|'BUILDING';
   geometry:GeoJSON.LineString|GeoJSON.Point|GeoJSON.Polygon;
   properties:Record<string,unknown>;
 }
-export interface OsmScenePreferences {pois:boolean;names:boolean;buildings:boolean;poiCategories?:readonly string[]}
+export interface OsmScenePreferences {roads?:boolean;pois:boolean;names:boolean;buildings:boolean;poiCategories?:readonly string[]}
 export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],pois:boolean,signal:AbortSignal):Promise<{features:OsmFeature[];limited:boolean}> {
   const result=await loadOsmSceneFeatures(catalog,view,overlayIds,{pois,names:false,buildings:false},signal);
   return {limited:result.limited,features:result.features.flatMap(f=>f.geometry.type==='Polygon'?[]:[{...f,geometry:f.geometry}])};
@@ -28,13 +29,14 @@ export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport
 export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],preferences:OsmScenePreferences,signal:AbortSignal,
   yieldForWork:()=>Promise<void>=()=>new Promise(resolve=>setTimeout(resolve,0))):Promise<{features:OsmSceneFeature[];limited:boolean}> {
   const sources=catalog.sources.filter(s=>(view.zoom>=10&&s.kind==='VECTOR_TRAILS_PMTILES'&&overlayIds.includes(s.sourceId))||
-    ((preferences.pois||preferences.names||preferences.buildings)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
+    (((preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM)||preferences.pois||preferences.names||preferences.buildings)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
   const features:OsmSceneFeature[]=[],seen=new Set<string>();let limited=false,totalCoordinates=0;
   for(const source of sources){
     if(source.kind!=='VECTOR_TRAILS_PMTILES'&&source.kind!=='VECTOR_PMTILES')continue;
     const tiles=osmTiles(view,source.maximumZoom),archive=openPersistentPmtiles(source.archiveUrl,source.sourceVersion);
     const layers:{name:string;kind:OsmSceneFeature['kind']}[]=source.kind==='VECTOR_TRAILS_PMTILES'
       ?[{name:source.sourceLayer,kind:'TRAIL'}]:[
+        ...(preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM?[{name:'roads',kind:'ROAD' as const}]:[]),
         ...(preferences.names?[{name:'places',kind:'LABEL' as const},...(view.zoom>=13?[{name:'roads',kind:'LABEL' as const}]:[])]:[]),
         ...(preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
         ...(preferences.buildings&&view.zoom>=15?[{name:'buildings',kind:'BUILDING' as const}]:[]),
@@ -54,6 +56,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             }
             if(features.length>=1800||totalCoordinates>=100000){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
+            if(kind==='ROAD'&&(!isOsmRoad(p)||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!p.name&&view.zoom<16)||
               !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES)))continue;
@@ -67,7 +70,8 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
               let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
               for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}
               if(east<view.west||west>view.east||north<view.south||south>view.north)continue;
-              const key=`${source.sourceId}:${name}:${f.id??''}:${JSON.stringify(geometry.coordinates)}`;
+              if(kind==='ROAD'&&geometry.type!=='LineString')continue;
+              const key=`${source.sourceId}:${name}:${kind}:${f.id??''}:${JSON.stringify(geometry.coordinates)}`;
               if(!seen.has(key)){seen.add(key);features.push({key,kind,geometry,properties:p});totalCoordinates+=coordinates.length;}
             }
           }

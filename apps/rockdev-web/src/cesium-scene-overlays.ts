@@ -20,6 +20,7 @@ import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
 import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
 import {deferCesiumClustering} from './cesium-idle-clustering.js';
+import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
 
 type Point=readonly number[];
 type Action={priority:number;run:()=>void};
@@ -39,7 +40,8 @@ export class CesiumSceneOverlays {
   private readonly anchors:CesiumSurfaceAnchors;
   private readonly idle:CesiumIdleWork;
   private osmUpdate:AbortController|undefined;
-  private readonly osmRecords=new Map<string,{signature:string;ids:string[]}>();
+  private readonly osmRecords=new Map<string,{signature:string;ids:string[];kind:OsmSceneFeature['kind']}>();
+  private roadsVisible=true;
   private osmProps:WorkspaceMapProps|undefined;
   private removeStaticSymbols:(()=>void)|undefined;
   private removeIdleClustering:(()=>void)|undefined;
@@ -100,9 +102,9 @@ export class CesiumSceneOverlays {
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
-  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed=false,restricted=false){
+  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed=false,restricted=false,zIndex=2){
     if(coordinates.length<2)return;
-    source.entities.add({id,polyline:{positions:coordinates.map(position),width,clampToGround:true,
+    source.entities.add({id,polyline:{positions:coordinates.map(position),width,clampToGround:true,zIndex,
       classificationType:ClassificationType.CESIUM_3D_TILE,
       material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:12}):
         restricted?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(RESTRICTED_TRAIL_CASING),outlineWidth:2}):color(stroke)}});
@@ -220,6 +222,14 @@ export class CesiumSceneOverlays {
     }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
   }
   yieldForOsm(signal:AbortSignal){return this.idle.yield(signal);}
+  setRoadsVisible(visible:boolean){
+    if(this.roadsVisible===visible)return;this.roadsVisible=visible;
+    // Turning a layer off must not depend on a successful next network read.
+    this.osm.entities.suspendEvents();
+    try{for(const record of this.osmRecords.values())if(record.kind==='ROAD')for(const id of record.ids){
+      const entity=this.osm.entities.getById(id);if(entity)entity.show=visible;
+    }}finally{this.osm.entities.resumeEvents();this.viewer.scene.requestRender();}
+  }
   async syncOsm(features:OsmSceneFeature[],props:WorkspaceMapProps,requestSignal?:AbortSignal){
     this.osmUpdate?.abort();const update=this.osmUpdate=new AbortController();this.osmProps=props;
     const signal=requestSignal?AbortSignal.any([requestSignal,update.signal]):update.signal;
@@ -229,7 +239,7 @@ export class CesiumSceneOverlays {
     // workspace update must not evict an unchanged OSM position in between.
     this.anchors.begin('osm');
     for(const feature of features){const g=feature.geometry;
-      if(feature.kind==='TRAIL'||feature.kind==='BUILDING')continue;
+      if(feature.kind==='ROAD'||feature.kind==='TRAIL'||feature.kind==='BUILDING')continue;
       const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
       if(point)this.anchors.at(point);
     }
@@ -251,7 +261,14 @@ export class CesiumSceneOverlays {
         if(previous?.signature===signature){if(performance.now()-sliceStarted>=4)await yieldBatch();continue;}
         for(const entityId of previous?.ids??[]){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
         const start=source.entities.values.length;
-        if(feature.kind==='TRAIL'&&g.type==='LineString'){
+        if(feature.kind==='ROAD'&&g.type==='LineString'){
+          const style=osmRoadStyle(p);
+          // Ground primitives are batched by material, not insertion order.
+          // An explicit stack keeps the wider casing below its fill, and both
+          // below trails/editor lines even after an asynchronous rebuild.
+          this.line(source,id+':casing',g.coordinates,OSM_ROAD_CASING,style.width+2,false,false,0);
+          this.line(source,id,g.coordinates,style.color,style.width,false,false,1);
+        }else if(feature.kind==='TRAIL'&&g.type==='LineString'){
           const style=trailPresentation[p.trailClass as keyof typeof trailPresentation]??trailPresentation.PATH;
           const restricted=p.accessClass==='PRIVATE'||p.accessClass==='PROHIBITED';
           if(restricted)this.line(source,id+':casing',g.coordinates,RESTRICTED_TRAIL_CASING,6);
@@ -269,7 +286,9 @@ export class CesiumSceneOverlays {
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
             heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
         }
-        this.osmRecords.set(id,{signature,ids:source.entities.values.slice(start).map(entity=>entity.id)});
+        const added=source.entities.values.slice(start);
+        if(feature.kind==='ROAD')for(const entity of added)entity.show=this.roadsVisible;
+        this.osmRecords.set(id,{signature,ids:added.map(entity=>entity.id),kind:feature.kind});
         await yieldBatch();
     }
     signal.throwIfAborted();if(!features.length)this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);

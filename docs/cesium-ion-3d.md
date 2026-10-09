@@ -1,13 +1,21 @@
-# Cesium ion 3D view
+# Retained 3D renderers and provider budgets
 
-The active renderer uses CesiumJS 1.146.0 and Google Photorealistic 3D Tiles,
-ion asset **2275207**. MapLibre remains the 2D/offline renderer. Legacy Google
-Maps code, contracts and encrypted accounts remain for one-release rollback;
-the new UI does not select that renderer.
+The combined implementation uses CesiumJS 1.146.0 with Google Photorealistic
+3D Tiles (ion asset **2275207**) first, then the quarterly Google Maps 3D
+JavaScript API when a new ion start is unavailable. MapLibre is the 2D/offline
+renderer. Already-admitted healthy native maps are reused before requesting a
+new load. All three renderer slots remain mounted; only the unbilled MapLibre
+GPU context may be released when hidden.
+
+**Qualification status, 2026-10-09: not live-qualified.** Deployment is tracked
+by the signed release receipt; synthetic compiled-UI runs do not establish
+provider acceptance. The previously deployed
+v15 release still has failing Firefox performance evidence. Its artifacts and
+failed reports remain retained; no earlier failure is waived by this work.
 
 ## Accounts and credentials
 
-Administration → Accounts exposes Cesium ion in place of Google Maps. Platform
+Administration → Provider accounts exposes both Cesium ion and Google Maps. Platform
 encrypts the token and supports up to 32 accounts per provider, with ordering,
 preferred selection, enable/disable, rotation and exact-account tests. Tests do
 not enable accounts. DGT and existing Google accounts are not deleted or changed.
@@ -18,13 +26,79 @@ streaming URL and attribution, never the ion token. That URL is also a credentia
 never log it or persist it in analytics, projects or offline bundles. Broker
 requests have fixed destinations, bounded bodies/time and no redirects.
 
-The existing 150/day and 4,500/month admission ledger is shared with legacy 3D;
-it is an application safety limit, not a provider billing guarantee. Tests and
-failed starts count. A session can try at most three accounts, and only a
-broker-confirmed authentication failure permits fallback. Quota, network,
-schema and browser errors never rotate accounts. Browser observations cannot
-declare credentials invalid. Account configuration revisions invalidate stale
-selections, and replayed requests retain their original admission and account.
+Migration `273_map_3d_provider_budgets.sql` retires the old shared 150/day,
+4,500/month writer. Legacy start/test routes return 426; their history remains
+readable and is reconciled conservatively. The v2 budget is global per provider,
+not per account, user or tab. Established free monthly ceilings are 1,000 ion
+root requests and 5,000 Google Immersive Maps loads. Manual baselines identify
+the provider period, timezone, usage report cutoff and unreported usage reserve.
+Missing or expired verification blocks new starts. A new month is never assumed
+verified merely because a clock crossed the recorded reset.
+
+The release operator can commission the two opening baselines without a human
+session: run the image-contained `services/api/dist/map-3d-baseline-import-main.js`
+as root with a bounded private `--input` file, its reviewed `--sha256`, and first
+`--check`, then `--apply`. The immutable ledger records a dedicated non-human
+operator subject and the input digest. This does not grant IAM authority, read
+provider credentials, or start a map. The input must contain exactly one baseline
+per provider. A conservative report cutoff adds all ambiguous legacy reservations
+after that cutoff to both providers; later verified reconciliation never refunds
+already recorded uncertain starts within that period.
+
+For an application rollback after migration 273, retain its immutable tables
+and ledger. Do not re-enable the legacy admission writer or restore an older
+database over newly charged starts. An old application can retain existing maps
+but new legacy starts remain blocked; use MapLibre until the corrected release.
+
+At each provider-local day boundary, release
+`floor((monthlyRemaining - carriedBank) / daysRemainingIncludingToday)`.
+Unused credit carries until that monthly period ends. For a fresh 31-day period,
+this initially releases 32 ion / 161 Google starts; later releases adjust to
+remaining usage. There is no retroactive windfall for days before the first
+baseline. An administrator must deliberately issue an actor-, credential-kind-
+and session-bound development grant to bypass the daily bank. Those starts
+still consume the monthly balance and grant cap atomically, reducing subsequent
+ordinary releases. An administrator without that grant is an ordinary daily
+user. Local controls cannot cap direct provider use outside Rockdev.
+
+Reservations commit under a database provider lock before leasing credentials
+or dispatching any provider request. Failed, timed-out and uncertain starts
+remain charged. A dispatched request cannot be replayed for another external
+request. New starts use the preferred or first enabled account; failures never
+rotate accounts. Account tests use the exact selected account/version and retain
+each admitted native test map independently. Deletion, disablement or credential
+rotation is a security disposal exception, not a reason to auto-spend a new load.
+
+Rockdev fetches the admitted ion root once, without transport retries, bounded
+to 15 seconds / 4 MiB, and returns it in the start response. A clone-preserving
+Cesium Resource serves that root from memory while child streaming remains
+direct. The pinned engine's supplied-result clone does not copy credits, so the
+wrapper explicitly preserves mandatory attribution as well as the root guard.
+The root is never saved to disk, SQL, offline packs or a service worker.
+
+## Google API capability boundary
+
+These are public-API limits, not a claim that all missing old-renderer features
+are impossible. In particular OSM labels/categories, trails, building inspection,
+coverage polygons, markers and primary-click coordinate tools are implementable
+and must not be dismissed as Google limitations. Reference: Google's
+[quarterly 3D map API](https://developers.google.com/maps/documentation/javascript/reference/3.65/3d-map)
+and [drawing API](https://developers.google.com/maps/documentation/javascript/reference/3.65/3d-map-draw).
+
+| Rockdev operation | Google 3D behavior |
+| --- | --- |
+| DGT/WMS/PMTiles or geological raster draped onto photogrammetry | No public custom raster-draping API; explicit MapLibre handoff, preserving layer choices. |
+| Terrain-aware vertex dragging or drag-box selection | No public arbitrary screen-to-surface pick API; explicit MapLibre handoff, retaining the draft. |
+| Secondary click / long-press geographic inspection | Native DOM events do not supply a documented terrain position; explicit MapLibre handoff. |
+| Primary-click coordinate placement / elevation / profile endpoints | Use the documented location click position; numerical results come exclusively from Rockdev's retained terrain product. |
+| OSM labels, POI categories, trails, building facts | Use Rockdev's own bounded PMTiles source and native Google markers/lines/polygons; not Google Places or native Google labels. |
+| Required provider attribution | Retained and readable. It cannot be omitted to gain screen space. |
+
+Every directed handoff captures the outgoing native camera before hiding it,
+with full-precision coordinates, independent of the debounced URL bookmark.
+Old selection/locate/fitting revisions may not recenter the incoming map. Live
+acceptance requires all six transitions to stay within 1e-7 degrees and one CSS
+pixel; a mocked Google SDK can test the contract but cannot prove its real pixels.
 
 ## MapLibre parity
 
@@ -35,6 +109,13 @@ menus, scan point/rectangle modifiers, coverage/mask/rule polygons with holes,
 access paths/parking, hierarchy/candidate clusters and footprint/locate actions.
 Ordinary markers use GPU billboards; only editor handles use DOM elements.
 OSM trails, names and POI categories use bounded published PMTiles reads.
+The independent **OSM roads** toggle sits directly above **OSM trails** in Map
+& layers. It is opt-in (off by default), persists with the existing OSM
+preferences and applies to all three renderers without reconstructing a paid
+map. Highway, major-road and minor-road lines share styling and a contrasting
+casing. Paths and rail/ferry/aerialway features are excluded; the trail toggle
+remains independent. The source is the published Protomaps `roads` layer, not a
+new paid provider API. See the [Protomaps layer schema](https://docs.protomaps.com/basemaps/layers).
 Local overlay queries use the camera's ground footprint instead of its distant
 ellipsoid horizon, and OSM labels use native screen-space decluttering.
 
@@ -125,8 +206,8 @@ and inertia, then recomputes in an idle frame. It never hides all labels during
 navigation, and a fresh gesture cancels a pending layout pass.
 
 One 45-second visible-time deadline covers admission, engine, root metadata,
-surface and first validated frame. Root/tile transport retries reuse the same
-admission; transient errors retry twice with 500/1500 ms backoff. A ready map
+surface and first validated frame. Child-tile transient errors retry twice with
+500/1500 ms backoff, but the paid root is never silently retried. A ready map
 survives optional refinement failures with an explicit degraded status. Auth
 and quota failures are terminal for retries and never trigger browser-directed
 account rotation. A bounded, redacted in-memory phase trace supports diagnosis.
@@ -144,6 +225,21 @@ PMTiles persistence cannot discard or block valid network bytes; ETags, exact
 ranges and source revisions prevent mixed archives and stale offline fallback.
 
 ## Tests and deployment
+
+After a production web build, `npm run test:map-provider-retention` exercises
+the compiled workspace with owned PMTiles roads/trails and an owned Cesium
+mesh. Run with `ROCKDEV_TEST_BROWSER=chromium` and `firefox`. It changes the
+native camera before every directed handoff, deliberately stales the URL,
+compares road on/off pixels in MapLibre/Cesium, checks independent persistent
+switches, and verifies credit readability/non-overlap on desktop and mobile.
+Inventory, administration, and exhausted budgets must retain both paid native
+instances with exactly one synthetic admission per provider. Turning roads off
+does not wait for another successful archive read. Ground-line fill/casing use
+explicit drawing order, because the Cesium batching order is not insertion
+order. The Google SDK here is a non-rendering contract mock: its native overlay
+objects are checked, but these runs cannot establish live Google pixels or
+performance. Reports remain `diagnosticOnly: true`, `accepted: false`, with zero
+paid provider starts.
 
 Run `npm run test:cesium-map-regressions` and the `cesium-*` API/contract tests.
 The real-browser suite uses an owned synthetic GLB and local raster pixels,
@@ -240,6 +336,24 @@ offline recovery checks continue. Dense fixtures also measure first navigation
 before collision-height and ray-comparison probes warm their caches.
 `--suite dgt-transport` is a read-only,
 zero-3D-admission diagnostic, not acceptance.
+
+Before spending live starts, also run `test:cesium-full-workspace` against the
+production frontend bundle built with the candidate's release flags. Run once
+with `ROCKDEV_TEST_BROWSER=chromium` and once with `ROCKDEV_TEST_BROWSER=firefox`;
+both require a headed hardware browser. This loads the complete compiled app,
+including its real Ant Design controls, while intercepting all network traffic
+with owned city geometry and synthetic API responses. No live account or paid
+tile admission is used. The smaller native-renderer and heavy-sibling fixtures
+do not cover the full workspace's render fan-out, so they cannot replace this
+gate. This fixture adds the same twelve navigation checks, fresh viewport-query
+requirements, current object/stage/characteristic filter edits, proposal draft
+retention, and two further navigation checks with a retained draft. It is still
+not provider or live acceptance: the final 24-case matrix remains mandatory.
+
+An optional absolute output directory after `--` retains a JSON report,
+compiled-entry hash, scene timing summary and screenshot. Without it the runner
+logs results and removes its exact recorded scratch directory. The fixture
+blocks every external request; do not turn those mocks on in live acceptance.
 
 **The preceding v9 live acceptance was not green (2026-10-08).** The 438 web unit tests and both
 native-engine fixture browsers pass, but live Firefox still exceeds pan/rotation

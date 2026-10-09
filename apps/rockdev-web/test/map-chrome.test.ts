@@ -12,6 +12,7 @@ const mapCatalogApi = await readFile(
 );
 const mapLayers = await readFile(new URL("../src/useMapLayers.ts", import.meta.url), "utf8");
 const legend = await readFile(new URL("../src/MapLegend.tsx", import.meta.url), "utf8");
+const cesiumStyles = await readFile(new URL("../src/cesium-map.css", import.meta.url), "utf8");
 
 function declarationBlock(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -21,12 +22,19 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
+  it('places OSM roads directly above the independent OSM trails control',()=>{
+    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeGreaterThan(0);
+    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeLessThan(legend.indexOf('aria-label={t("Show OSM trails")}'));
+    expect(workspace).toContain('roadsEnabled={osm.layers.roads}');
+    expect(workspace).toContain('roadsAvailable:osmPoisAvailable');
+  });
   it('keeps native editing in the Cesium view without forcing a 2D handoff',()=>{
     const effect=workspace.slice(workspace.indexOf("useEffect(()=>{if(accessMap)"),workspace.indexOf("[Boolean(accessMap)]",workspace.indexOf("useEffect(()=>{if(accessMap)")));
     expect(effect).toContain("setCanvasTool('BROWSE')");
     expect(effect).not.toContain('setSelectingScanCells');
     expect(effect).not.toContain('setViewMode');
-    expect(workspace).toContain('if (cesiumUnavailableReason&&!accessMap)');
+    expect(workspace).toContain("viewMode==='GOOGLE_3D'&&googleFeatureFallback");
+    expect(workspace).toContain("const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode");
     expect(workspace).not.toContain('const mapEditing=');
     expect(workspace).not.toContain('googleUnavailableReason');
   });
@@ -74,11 +82,12 @@ describe("compact map chrome", () => {
     expect(legend).toContain("overflow-x: hidden;");
   });
 
-  it("renders attribution as a substantially smaller edge strip", () => {
-    const attribution = declarationBlock(".map-attribution");
-    expect(attribution).toContain("padding: 1px 3px;");
-    expect(attribution).toContain("font-size: 9px;");
-    expect(attribution).toContain("line-height: 1.1;");
+  it("keeps the unified attribution compact without inheriting the SDK's smaller font", () => {
+    const attribution = declarationBlock(".map-unified-attribution .map-attribution");
+    expect(attribution).toContain("padding: 2px 5px;");
+    expect(attribution).toContain("font-size: 11px;");
+    expect(attribution).toContain("line-height: 1.3;");
+    expect(cesiumStyles).toMatch(/\.cesium-map-credits \.cesium-widget-credits\s*\{[^}]*font-size: inherit;/u);
   });
 
   it("does not render or calculate an imagery-availability toast", () => {

@@ -111,7 +111,8 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
     if(!viewer)throw new Error('Cesium viewer unavailable for pan timing');
     const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[],responses=[],queue=[],cadence=[];
     let dragging=false,startedThisDrag=false,last,downCount=0,moves=0,untrustedMoves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,
-      minimumUploadBudget=scene.jobScheduler.totalBudget,inertiaFrames=0,lastMotionAt=-Infinity;
+      minimumUploadBudget=scene.jobScheduler.totalBudget,inertiaFrames=0,lastMotionAt=-Infinity,
+      peakHeadingChangedRadians=0,peakPitchChangedRadians=0;
     let prior={x:viewer.camera.positionWC.x,y:viewer.camera.positionWC.y,z:viewer.camera.positionWC.z,h:viewer.camera.heading,p:viewer.camera.pitch};
     const stamp=event=>event.timeStamp>1e12?event.timeStamp-performance.timeOrigin:event.timeStamp;
     const input=event=>{const at=stamp(event),received=performance.now();queue.push({at,received,kind:event.type,x:event.clientX,y:event.clientY});return at;};
@@ -126,6 +127,8 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
     const remove=scene.postRender.addEventListener(()=>{
       const now=performance.now(),p=viewer.camera.positionWC;
       const angle=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+      peakHeadingChangedRadians=Math.max(peakHeadingChangedRadians,angle(viewer.camera.heading,startHeading));
+      peakPitchChangedRadians=Math.max(peakPitchChangedRadians,angle(viewer.camera.pitch,startPitch));
       const changed=Math.hypot(p.x-prior.x,p.y-prior.y,p.z-prior.z)>=.001||angle(viewer.camera.heading,prior.h)>=1e-7||angle(viewer.camera.pitch,prior.p)>=1e-7;
       if(changed){lastMotionAt=now;moving=true;}
       else if(now-lastMotionAt>=300)moving=false;
@@ -161,7 +164,7 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
         hoverPickCalls:hover.length,hoverPickMs:hover.reduce((n,p)=>n+p.ms,0),downCount,moves,untrustedMoves,
         cameraMovedMetres:Math.hypot(end.x-startPosition.x,end.y-startPosition.y,end.z-startPosition.z),
         headingChangedRadians:Math.abs(Math.atan2(Math.sin(viewer.camera.heading-startHeading),Math.cos(viewer.camera.heading-startHeading))),
-        pitchChangedRadians:Math.abs(viewer.camera.pitch-startPitch)};
+        pitchChangedRadians:Math.abs(viewer.camera.pitch-startPitch),peakHeadingChangedRadians,peakPitchChangedRadians};
     }};
   });
   let result,pointer=page.mouse;const dispatchLateMs=[],acknowledgementMs=[],nativeSent=[];
@@ -226,8 +229,10 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
   assert.equal(result.restoredUploadBudgetMs,12,'The bounded idle GPU upload budget must return at rest');
   assert(result.cameraMovedMetres>1,'Navigation must actually move the camera');
   if(gesture==='rotation'){
-    assert(result.headingChangedRadians>.01,'Rotation must actually change camera heading');
-    assert(result.pitchChangedRadians>.01,'Rotation must actually change camera pitch');
+    // Opposite drags can legitimately return to their starting pitch. Require
+    // measured movement during rendered frames, not merely a final offset.
+    assert(result.peakHeadingChangedRadians>.01,'Rotation must actually change camera heading');
+    assert(result.peakPitchChangedRadians>.01,'Rotation must actually change camera pitch');
   }
   if(regression)assert.equal(result.dragPickCalls,0,'Hover drill-picking must not run during camera drags');
   return result;

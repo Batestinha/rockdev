@@ -1,4 +1,4 @@
-import {startTransition,useEffect,useState,type ReactNode} from 'react';
+import {memo,startTransition,useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
 import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
@@ -7,7 +7,7 @@ import {offlineLnegMaps} from './offline-geology.js';
 import {RockTypeTree} from './RockTypeTree.js';
 import {useLanguage} from './language.js';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,rockTypes,threeD=false,compact=false}: {
+export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,rockTypes,threeD=false,compact=false}: {
   rockTypes?:{selection:readonly string[];setSelection:(selection:string[])=>void};
   children?:ReactNode;threeD?:boolean;compact?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
@@ -93,4 +93,4 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
       {sample.note?<p>{sample.note}</p>:null}
     </div>)}</div>:null}
   </section>;
-}
+});
