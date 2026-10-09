@@ -82,6 +82,12 @@ exact world-space intersections in original order. Unsupported transforms,
 instancing and vertical exaggeration use the unfiltered query. Its CPU buffers
 and bounds share the same byte budget. Native-height comparisons and real WebGL
 readback-count tests pin the private 1.146 seams.
+Camera-controller surface picks use the same bounded reader and Cesium's exact
+native ray intersection against rendered photogrammetry tiles. This avoids a
+synchronous GPU depth readback at the start of each drag. The substitution is
+scoped to the controller's synchronous update; editing/selection depth picks,
+unsupported scene modes, exaggeration and no-hit fallback retain native behavior.
+Forty browser-fixture camera rays must match the unmodified engine exactly.
 
 During physical camera motion, including inertia, resolution is 0.35 desktop /
 0.75 mobile and screen
@@ -177,6 +183,17 @@ Diagnostic `--performance profile*` runs are explicitly not acceptance results.
 session. `ROCKDEV_FIREFOX_ACTIONS=1` diagnoses the alternative standard WebDriver
 timed gesture transport on the same owned browser; it is also diagnostic-only.
 All coalesced movement timestamps remain in the input-latency evidence.
+The default navigation driver delivers a timed 60 Hz stream without a per-move
+acknowledgement barrier: Chromium uses bounded concurrent native mouse commands;
+Firefox uses its native parent-process injection API through APZ, in the owned
+instrumented window only. No DOM-dispatched events or camera mutations substitute
+for input. Every one of the 135 dispatched coordinates must reach a camera frame
+in order, as a trusted event. A second 100 ms p95 latency gate starts at the
+scheduled native dispatch time, before event delivery or driver queuing. It
+includes scheduler lateness. Hardware dense fixtures inject 180 ms main-thread
+stalls and require the unchanged gates to reject them. Serialized Playwright
+input remains available with `ROCKDEV_SERIAL_POINTER=1` for diagnostics only;
+historical failed evidence is never reclassified.
 The historical `map-views-browser.mjs` targets the retired Google UI;
 `test:google-map-regressions` now tests retained compatibility helpers only.
 

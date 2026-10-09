@@ -59,6 +59,22 @@ export class Cesium3DTileset extends RealTileset {
 export class Viewer extends RealViewer {
   destroy(...args){window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(new Error('Fixture viewer destroyed').stack);return super.destroy(...args);}
   constructor(...args){super(...args);window.cesiumFixture.viewers.push(this);
+    const controller=this.scene.screenSpaceCameraController,nativeUpdate=controller.update;let probe;
+    controller.update=function(...args){if(probe)return this._scene.pickPositionWorldCoordinates(probe,new Cartesian3());return nativeUpdate.apply(this,args);};
+    window.cesiumFixture.compareCameraRays=()=>{
+      const tile=window.cesiumFixture.tilesets[0],scene=this.scene,gl=this.canvas.getContext('webgl2'),read=gl.readPixels;
+      let reads=0,hits=0,maxError=0,compared=0;
+      gl.readPixels=function(...args){reads++;return read.apply(this,args);};
+      try{
+        for(let i=0;i<40;i++){
+          probe=new Cartesian2(this.canvas.clientWidth*(.2+(i%8)*.075),this.canvas.clientHeight*(.35+Math.floor(i/8)*.08));
+          const native=tile.pick(this.camera.getPickRay(probe),scene._frameState,new Cartesian3()),accelerated=controller.update();
+          if((native===undefined)!==(accelerated===undefined))return {exact:false,compared,hits,maxError,reads};
+          if(native){hits++;maxError=Math.max(maxError,Cartesian3.distance(native,accelerated));}compared++;
+        }
+        return {exact:maxError===0,compared,hits,maxError,reads};
+      }finally{probe=undefined;gl.readPixels=read;}
+    };
     window.cesiumFixture.setPitch=degrees=>{
       const target=this.scene.pickPosition(new Cartesian2(this.canvas.clientWidth/2,this.canvas.clientHeight/2));
       if(!target)throw Error('Fixture pitch requires a real surface');

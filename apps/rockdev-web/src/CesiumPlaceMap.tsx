@@ -21,6 +21,7 @@ import {mapCreditHtml,cesiumCreditHtml} from './map-credit.js';
 import {shareCesiumFrameHeights} from './cesium-frame-heights.js';
 import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
 import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
+import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
@@ -173,8 +174,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
+        const releaseCameraSurface=attachCesiumCameraSurface(v,releaseCollisionReads.pick);
         const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
-        disposeListeners.push(()=>{releaseFrameHeights();releaseCollisionReads();});
+        disposeListeners.push(()=>{releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();});
         tiles.current=tileset;v.scene.primitives.add(tileset);
         const releaseMotion=attachCesiumMotionQuality(v,tileset,mobile);disposeListeners.push(releaseMotion);
         // Statistics are a read-only private diagnostic seam in pinned 1.146.
@@ -182,6 +184,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         props.runtime.inspect=()=>!v||v.isDestroyed()?{}:{
           resolutionScale:v.resolutionScale,maximumScreenSpaceError:tileset.maximumScreenSpaceError,
           motion:releaseMotion.snapshot(),
+          cameraSurface:releaseCameraSurface.stats,
           collision:{...releaseCollisionReads.stats,enabled:tileset.enableCollision&&v.scene.screenSpaceCameraController.enableCollisionDetection},
           raster:rasterProvider.current?{...rasterProvider.current.diagnostics,lastFailure:rasterProvider.current.diagnostics.lastFailure?
             {kind:rasterProvider.current.diagnostics.lastFailure.kind,status:rasterProvider.current.diagnostics.lastFailure.status}:undefined}:undefined,

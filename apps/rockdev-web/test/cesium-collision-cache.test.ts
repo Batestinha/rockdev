@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {Cartographic,Event,type Cesium3DTileset} from 'cesium';
+import {Cartesian3,Cartographic,Event,Ray,type Cesium3DTileset} from 'cesium';
 import {retainCesiumCollisionReads} from '../src/cesium-collision-cache.js';
 function setup(maximumBytes=1024){
   const attribute=vi.fn((_value:unknown)=>new Float32Array([1,2,3])),indices=vi.fn((_value:unknown)=>new Uint16Array([0,1,2]));
@@ -11,6 +11,13 @@ function setup(maximumBytes=1024){
   return {attribute,indices,reader,point,faces,tiles,original,dispose,query:()=>tiles.getHeight(new Cartographic(),{} as never)};
 }
 describe('static tile collision buffer reuse',()=>{
+  it('shares exact buffers with native camera ray queries without retaining global reader patches',()=>{
+    const f=setup(),hit=new Cartesian3(1,2,3),pick=vi.fn(()=>{f.reader.readAttributeAsTypedArray(f.point);f.reader.readIndicesAsTypedArray(f.faces);return hit;});
+    Object.assign(f.tiles,{pick});f.query();
+    for(let i=0;i<3;i++)expect(f.dispose.pick(new Ray(),{_frameState:{}} as never)).toBe(hit);
+    expect(pick).toHaveBeenCalledTimes(3);expect(f.attribute).toHaveBeenCalledOnce();expect(f.indices).toHaveBeenCalledOnce();
+    expect((f.tiles as typeof f.tiles&{pick:unknown}).pick).toBe(pick);expect(f.reader.readAttributeAsTypedArray).toBe(f.attribute);f.dispose();
+  });
   it('reuses exact buffers across camera positions while retaining every collision query',()=>{
     const f=setup();for(let i=0;i<135;i++)expect(f.query()).toBe(123);
     expect(f.original).toHaveBeenCalledTimes(135);expect(f.attribute).toHaveBeenCalledOnce();expect(f.indices).toHaveBeenCalledOnce();

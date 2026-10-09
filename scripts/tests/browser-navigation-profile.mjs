@@ -30,11 +30,21 @@ export async function installNavigationProfile(page){
       }
       last=now;renderMs=0;frameStats={};
     });
-    const mode={requestRender:scene.requestRenderMode,scale:viewer.resolutionScale};let removeQuality;
+    const mode={requestRender:scene.requestRenderMode,scale:viewer.resolutionScale};let removeQuality,deferProcessing=false;
+    const processing=tiles.prePassesUpdate;let deferredFrames=0;
+    tiles.prePassesUpdate=function(...args){
+      const motion=window.__rockdevCesiumDiagnostics?.().scene.motion;
+      if(!deferProcessing||(!motion?.moving&&!motion?.pressed))return processing.apply(this,args);
+      const queue=this._processingQueue;this._processingQueue=[];deferredFrames++;
+      try{return processing.apply(this,args);}finally{this._processingQueue=queue;}
+    };
+    restore.push(()=>{tiles.prePassesUpdate=processing;});
     window.__navigationProfile={
       snapshot:()=>({stats:structuredClone(stats),longFrames:structuredClone(longFrames),commands:scene._frameState.commandList.length,
-        tiles:tiles.statistics.selected,entities:Array.from({length:viewer.dataSources.length},(_,i)=>viewer.dataSources.get(i).entities.values.length)}),
-      reset:()=>{for(const k of Object.keys(stats))delete stats[k];longFrames.length=0;},
+        tiles:tiles.statistics.selected,deferredFrames,processingQueue:tiles._processingQueue.length,
+        entities:Array.from({length:viewer.dataSources.length},(_,i)=>viewer.dataSources.get(i).entities.values.length)}),
+      reset:()=>{for(const k of Object.keys(stats))delete stats[k];longFrames.length=0;deferredFrames=0;},
+      deferProcessing:value=>{deferProcessing=value;scene.requestRender();},
       continuous:value=>{scene.requestRenderMode=!value;scene.requestRender();},
       halfResolution:value=>{removeQuality?.();removeQuality=undefined;if(value)removeQuality=scene.postUpdate.addEventListener(()=>{
         const moving=window.__rockdevCesiumDiagnostics?.().scene.motion.moving;viewer.resolutionScale=moving?.5:1;
@@ -45,7 +55,7 @@ export async function installNavigationProfile(page){
           viewer.resolutionScale=moving?profile.scale:1;tiles.maximumScreenSpaceError=moving?profile.error:16;
         });viewer.resolutionScale=1;tiles.maximumScreenSpaceError=16;scene.requestRender();},
       overlays:value=>{for(let i=0;i<viewer.dataSources.length;i++)viewer.dataSources.get(i).show=value;scene.requestRender();},
-      finish:()=>{remove();removeQuality?.();restore.forEach(fn=>fn());scene.requestRenderMode=mode.requestRender;
+      finish:()=>{remove();removeQuality?.();restore.reverse().forEach(fn=>fn());scene.requestRenderMode=mode.requestRender;
         viewer.resolutionScale=mode.scale;for(let i=0;i<viewer.dataSources.length;i++)viewer.dataSources.get(i).show=true;
         delete window.__navigationProfile;scene.requestRender();},
     };

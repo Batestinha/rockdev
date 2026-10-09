@@ -2,7 +2,7 @@
 // private engine reader from its declarations. Real-engine tests pin this seam.
 // @ts-expect-error Pinned runtime export, not included in Cesium.d.ts.
 import {ModelReader} from 'cesium';
-import type {Cesium3DTileset} from 'cesium';
+import type {Cesium3DTileset,Scene,Cartesian3} from 'cesium';
 import {SceneMode,type Ray,type Matrix4} from 'cesium';
 import {CesiumCollisionIndex,type CollisionNumbers} from './cesium-collision-index.js';
 
@@ -60,7 +60,7 @@ export function retainCesiumCollisionReads(tileset:Cesium3DTileset,maximumBytes=
     }
     return values;
   };
-  const getHeight:Cesium3DTileset['getHeight']=function(this:Cesium3DTileset,...args){
+  const withReads=<T,>(invoke:()=>T):T=>{
     const attribute=reader.readAttributeAsTypedArray,indices=reader.readIndicesAsTypedArray,each=reader.forEachPrimitive,start=performance.now();
     const target=tileset as unknown as Pickable,pick=target.pick;
     let ray:Ray|undefined,frame:{mode?:number;verticalExaggeration?:number}|undefined,primitive:Primitive|undefined,transform:Matrix4|undefined;
@@ -93,10 +93,16 @@ export function retainCesiumCollisionReads(tileset:Cesium3DTileset,maximumBytes=
       });}finally{owner=previous;}
     };
     if(pick)target.pick=function(actualRay,actualFrame,...rest){ray=actualRay;frame=actualFrame;return pick.call(this,actualRay,actualFrame,...rest);};
-    try{return original.apply(this,args);}
+    try{return invoke();}
     finally{reader.readAttributeAsTypedArray=attribute;reader.readIndicesAsTypedArray=indices;
       if(each)reader.forEachPrimitive=each;if(pick)target.pick=pick;owner=undefined;stats.queryMs+=performance.now()-start;}
   };
+  const getHeight:Cesium3DTileset['getHeight']=function(this:Cesium3DTileset,...args){return withReads(()=>original.apply(this,args));};
   tileset.getHeight=getHeight;
-  return Object.assign(()=>{remove();clear();if(!tileset.isDestroyed()&&tileset.getHeight===getHeight)tileset.getHeight=original;},{stats});
+  const pick=(ray:Ray,scene:Scene,result?:Cartesian3)=>{
+    const target=tileset as unknown as Pickable,frame=(scene as unknown as {_frameState:{mode?:number;verticalExaggeration?:number}})._frameState;
+    if(typeof target.pick!=='function'||!frame)return undefined;
+    return withReads(()=>target.pick!(ray,frame,result)) as Cartesian3|undefined;
+  };
+  return Object.assign(()=>{remove();clear();if(!tileset.isDestroyed()&&tileset.getHeight===getHeight)tileset.getHeight=original;},{stats,pick});
 }

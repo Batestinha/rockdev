@@ -227,7 +227,9 @@ try{
       await installNavigationProfile(page);
       const restoreView=await preserveMapView(page);
       try{
-        for(const variant of (process.env.CESIUM_QUALITY_DIAGNOSTIC==='1'?['normal','continuous','reduced-motion','coarse-motion']:['normal','no-osm'])){
+        const streamingDiagnostic=process.env.CESIUM_STREAMING_DIAGNOSTIC==='1';
+        for(const variant of (streamingDiagnostic?['normal','continuous','deferred-processing','continuous-deferred','lean-motion']:
+          process.env.CESIUM_QUALITY_DIAGNOSTIC==='1'?['normal','continuous','reduced-motion','coarse-motion']:['normal','no-osm'])){
           if(variant==='no-osm'){
             if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
             for(const name of ['Show OSM labels','Show OSM points of interest','Show OSM trails']){
@@ -237,12 +239,14 @@ try{
             await summary.click();await page.waitForTimeout(1500);
           }
           await page.evaluate(variant=>{
-            window.__navigationProfile.continuous(variant==='continuous');
+            window.__navigationProfile.continuous(variant==='continuous'||variant==='continuous-deferred');
+            window.__navigationProfile.deferProcessing(variant==='deferred-processing'||variant==='continuous-deferred');
             window.__navigationProfile.overlays(variant!=='no-overlays');
             window.__navigationProfile.halfResolution(variant==='half-resolution');
-            window.__navigationProfile.motionQuality(variant==='reduced-motion'?{scale:.4,error:64}:variant==='coarse-motion'?{scale:.35,error:96}:undefined);
+            window.__navigationProfile.motionQuality(variant==='reduced-motion'?{scale:.4,error:64}:variant==='coarse-motion'?{scale:.35,error:96}:
+              variant==='lean-motion'?{scale:.3,error:160}:undefined);
           },variant);
-          for(const pitch of [45,15]){
+          for(const pitch of [45,15])for(let repeat=1;repeat<=(streamingDiagnostic?2:1);repeat++){
             await restoreView();await setMapPitch(page,pitch);
             for(const [gesture,measure] of [['pan',measureMapPan],['rotation',measureMapRotation]]){
               await page.evaluate(()=>window.__navigationProfile.reset());
@@ -250,8 +254,8 @@ try{
               if(cpu){await cpu.send('Profiler.enable');await cpu.send('Profiler.start');}
               const navigation=await measure(page),timings=await page.evaluate(()=>window.__navigationProfile.snapshot());
               let sampling;if(cpu){const {profile}=await cpu.send('Profiler.stop');sampling=summarizeCpuProfile(profile);await cpu.detach();}
-              record(`diagnostic-${variant}-${pitch}-${gesture}`,{diagnosticOnly:true,navigation,timings,sampling});
-              console.log(JSON.stringify({diagnostic:variant,pitch,gesture,navigation,timings,sampling}));
+              record(`diagnostic-${variant}-${pitch}-${gesture}-${repeat}`,{diagnosticOnly:true,navigation,timings,sampling});
+              console.log(JSON.stringify({diagnostic:variant,pitch,gesture,repeat,navigation,timings,sampling}));
             }
           }
         }
@@ -539,7 +543,7 @@ try{
     failed=true;checks.push({name:'provider-terminal-errors',passed:false});
   }
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
-  const diagnosticOnly=process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
+  const diagnosticOnly=process.env.ROCKDEV_SERIAL_POINTER==='1'||process.env.ROCKDEV_FIREFOX_NATIVE_STREAM==='1'||process.env.ROCKDEV_POINTER_STREAM==='1'||process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
   const report={browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera:requestedCamera,
     sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,renderingProfile,runtimeDiagnostics,diagnosticOnly,
     accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,

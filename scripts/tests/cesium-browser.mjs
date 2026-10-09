@@ -295,6 +295,10 @@ try{
     const exact=await evaluate('cesiumFixture.compareCollisionHeights()');
     assert(exact.exact&&exact.hits>0&&exact.compared===40,'Spatial filtering must preserve native collision heights: '+JSON.stringify(exact));
     console.log(JSON.stringify({nativeCollisionComparison:exact}));
+    const cameraRays=await evaluate('cesiumFixture.compareCameraRays()');
+    assert(cameraRays.exact&&cameraRays.compared===40&&cameraRays.hits>=20&&cameraRays.reads===0,
+      'Camera navigation must preserve exact native ray intersections without depth readbacks: '+JSON.stringify(cameraRays));
+    console.log(JSON.stringify({nativeCameraRayComparison:cameraRays}));
     await evaluate(`(()=>{const t=cesiumFixture.tilesets[0];cesiumFixture.unloaded=0;
       t.tileUnload.addEventListener(()=>cesiumFixture.unloaded++);t.cacheBytes=1024*1024;})()`);
     for(const [revision,lng] of [[1,-9.136],[2,-9.164],[3,-9.15]]){
@@ -329,6 +333,16 @@ try{
     console.log(JSON.stringify({denseOsmOverlay:stable,diagnosticOnly:true}));
     console.log(JSON.stringify({denseCity:true,diagnosticOnly:true,triangles:fixture.triangles,
       unloaded:await evaluate('cesiumFixture.unloaded'),runtime:await evaluate('window.__rockdevCesiumDiagnostics()')}));
+    if(process.env.ROCKDEV_TEST_GPU==='hardware'||process.env.CESIUM_INPUT_SENSITIVITY==='1'){
+      await page.evaluate(()=>{window.__navigationStall=setInterval(()=>{
+        const until=performance.now()+180;while(performance.now()<until){}
+      },300);});
+      let stalled;
+      try{stalled=await measureMapPan(page);}finally{await page.evaluate(()=>clearInterval(window.__navigationStall));}
+      assert.throws(()=>assertNavigationBudget(stalled),/Navigation (?:frame|input response|native dispatch response) budget exceeded/u,
+        'The native driver must detect deliberate main-thread stalls');
+      console.log(JSON.stringify({inputStallDetected:true,diagnosticOnly:true,metrics:stalled}));
+    }
   }
   assert.deepEqual(external,[],'No default imagery, geocoder, ion token, or unrelated network request');
   assert.deepEqual(failedAssets,[],'All Cesium workers and assets must load under cross-origin isolation');

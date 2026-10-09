@@ -37,6 +37,12 @@ export function validateCesiumCase(expected,report,commit){
     assert.equal(check.detail.inputMetric,'pointermove-event-to-camera-frame-v2');
     assert.equal(check.detail.pendingPointerMoves,0);assert.equal(check.detail.inputSamples,check.detail.moves);
     assert(check.detail.inputSamples>=130,'All delivered movements must be measured');
+    assert.equal(check.detail.untrustedMoves,0);assert.equal(check.detail.dispatchedMoves,135);
+    assert.equal(check.detail.dispatchedMoves,check.detail.moves);
+    assert.equal(check.detail.dispatchMetric,'60hz-dispatch-to-camera-frame-v1');
+    assert.equal(check.detail.inputTransport,expected.browser==='firefox'?'firefox-native-60hz-v1':'playwright-stream-60hz-v1');
+    assert(Number.isFinite(check.detail.p95DispatchToFrameMs)&&check.detail.p95DispatchToFrameMs<=100,
+      'Native injection/driver queuing is part of the latency gate');
     assert.equal(check.detail.minimumUploadBudgetMs,6);assert.equal(check.detail.restoredUploadBudgetMs,12);
   }
   assert(!report.runtimeDiagnostics?.events.some(event=>['AUTH','QUOTA'].includes(event.failure)));
