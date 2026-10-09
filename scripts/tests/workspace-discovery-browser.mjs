@@ -51,6 +51,11 @@ await mkdir(output, { recursive: true, mode: 0o700 });
 if (mode === "build") {
   const { build } = await import("vite");
   const {default:react}=await import('@vitejs/plugin-react');
+  const nestedUpdateDiagnostics=process.env.ROCKDEV_TEST_REACT_LOOP_DIAGNOSTICS==='1';
+  const {instrumentReactNestedUpdates}=await import('./workspace-react-diagnostics.mjs');
+  const nestedDiagnosticPlugin={name:'fixture-only-nested-update-diagnostic',enforce:'pre',transform(code,id){
+    if(id.endsWith('/react-dom-client.production.js'))return instrumentReactNestedUpdates(code);
+  }};
   assert(!(await stat(staticRoot).catch(() => undefined)), "Keep every earlier build attempt");
   const sourceFiles = ["package.json", "package-lock.json", "apps/rockdev-web/package.json", "packages/web-ui/package.json", "scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
@@ -78,14 +83,14 @@ if (mode === "build") {
       sources.push({path,sha256:hash(await readFile(join(repository,path)))});recorded.add(path);
     }
   // Use the application bundler so inline workers have the real browser entry.
-  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[react()],
+  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[...(nestedUpdateDiagnostics?[nestedDiagnosticPlugin]:[]),react()],
     resolve:{alias:{'@topomare/rockdev-contracts':join(repository,'packages/contracts/src/index.ts')}},
     build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',sourcemap:process.env.ROCKDEV_TEST_SOURCE_MAP==='1',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
   assert((await currentSourcePaths()).every(path=>recorded.has(path)), 'Source files were added during the fixture build');
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "vite", entry, sources,
-    serviceWorker: false, inlineWorkersBundled: true,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true' }, null, 2) + "\n");
+    serviceWorker: false, inlineWorkersBundled: true,nestedUpdateDiagnostics,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true' }, null, 2) + "\n");
   process.exit(0);
 }
 
@@ -447,6 +452,26 @@ async function record(name, screenshot = false, detail) {
   }
   console.log(JSON.stringify({ check: name, passed: true }));
 }
+async function savedWorkspaceState(){
+  return evaluate(`(()=>{
+    const panel=document.querySelector('.workspace-detail-panel[aria-label="Manual photo boulder"]:not([hidden])');
+    return {saved:!!panel?.innerText.includes('Boulder saved'),photos:panel?.querySelectorAll('.photo-card').length??0,
+      errors:window.workspaceDiscoveryFixture?.reactErrors??[]};
+  })()`);
+}
+async function assertSavedWorkspaceStable(){
+  // Photo completion can precede the debounced viewport/selection refresh.
+  // Keep the real workspace alive through one progress-poll interval: an
+  // assertion on the first painted photo alone misses a later React185 crash.
+  const end=Date.now()+5500;
+  while(Date.now()<end){
+    const state=await savedWorkspaceState();
+    assert.deepEqual(state.errors,[],'Saved workspace crashed during background reconciliation');
+    assert(state.saved,'Saved workspace disappeared during background reconciliation');
+    assert.equal(state.photos,2,'Saved photos disappeared during background reconciliation');
+    await delay(100);
+  }
+}
 async function reconnect() {
   online = true;
   await cdp("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -523,7 +548,8 @@ try {
     })()`);
     await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
     await evaluate("[...document.querySelectorAll('.create-location-card button')].find(b=>b.textContent==='Create').click()");
-    await eventually(()=>evaluate("document.body.innerText.includes('Boulder saved')&&document.querySelectorAll('.photo-card').length===2"));
+    await eventually(async()=>{const state=await savedWorkspaceState();return state.saved&&state.photos===2;});
+    await assertSavedWorkspaceStable();
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);
     await record('mobile-manual-create-with-photos-remains-mounted',true);succeeded=true;
   }else if(mode==='navigation'){
@@ -1085,7 +1111,8 @@ try {
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(200);
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth"));await record('mobile-manual-multi-photo-selection',true);
   await button('Create');
-  await eventually(()=>evaluate("document.body.innerText.includes('Boulder saved')&&document.querySelectorAll('.photo-card').length===2"));
+  await eventually(async()=>{const state=await savedWorkspaceState();return state.saved&&state.photos===2;});
+  await assertSavedWorkspaceStable();
   assert.equal(requests.filter(r=>r.path==='/api/v4/rockdev/places/point-proposals').length,1);
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth"));await record('manual-create-saves-photos-inline-on-mobile',true);
   assert.equal(errors.length, 0, JSON.stringify(errors));
@@ -1099,12 +1126,15 @@ try {
     navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics').catch(()=>undefined),
     reactCommits:await evaluate('window.workspaceReactCommits').catch(()=>undefined),
     reactComponentCommits:await evaluate('window.workspaceReactComponentCommits').catch(()=>undefined),
+    nestedReactUpdates:await evaluate('window.workspaceNestedReactUpdates').catch(()=>undefined),
     map:await evaluate("(()=>{const m=window.workspaceDiscoveryFixture?.map;return {exists:!!m,loaded:m?.loaded(),center:m?.getCenter(),layers:m?.getStyle().layers.map(l=>l.id),candidates:m?.getSource('rockdev-detector-candidates')?._data};})()").catch(caught=>caught.message)},null,2)+'\n');
   if(mode==='phone')await writeFile(join(runtime,'phone-input.json'),JSON.stringify(await evaluate('window.phoneInput').catch(()=>null),null,2)+'\n');
   try {const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(runtime,'failure.png'),Buffer.from(shot.data,'base64'));} catch {}
   terminalError = error instanceof Error?error.stack:String(error);
   try { await writeFile(join(runtime, "failure-state.json"), JSON.stringify({ facts: await facts(), body: await evaluate("document.body.innerText"), legend:await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend'),r=e.getBoundingClientRect(),s=getComputedStyle(e);return{x:r.x,width:r.width,declaredWidth:s.width,display:s.display,overflow:s.overflow,classes:e.className,expanded:e.open};})()"), grid: await evaluate("(async()=>{const m=window.workspaceDiscoveryFixture.map;return {data:await m.getSource('rockdev-scan-coverage').getData(),rendered:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).map(f=>f.properties),center:m.getCenter(),zoom:m.getZoom()};})()") }, null, 2)); } catch {}
 } finally {
+  if(build.nestedUpdateDiagnostics)await writeFile(join(runtime,'nested-react-updates.json'),JSON.stringify(
+    await evaluate('window.workspaceNestedReactUpdates??[]').catch(()=>[]),null,2)+'\n');
   socket?.close(); for (const waiter of pending.values()) waiter.reject(new Error("Browser regression ended")); pending.clear();
   await phoneAutomation?.close();
   browser.kill("SIGTERM"); await Promise.race([once(browser, "exit"), delay(3000)]);
@@ -1116,7 +1146,7 @@ try {
   await writeFile(join(runtime, "chromium.log"), browserLog);
   const changedAfter=await sourceChanges(),frozenSources=changedBefore.length===0&&changedAfter.length===0;
   if(requireFrozen&&!frozenSources){succeeded=false;terminalError='Source changed during the browser run';}
-  const report = { passed: succeeded, diagnosticOnly:!frozenSources,frozenSources,changedBefore,changedAfter,terminalError, checks, requests, errors, build, runtime,
+  const report = { passed: succeeded, diagnosticOnly:!frozenSources||build.nestedUpdateDiagnostics===true||process.env.ROCKDEV_TEST_REACT_DIAGNOSTICS==='1',frozenSources,changedBefore,changedAfter,terminalError, checks, requests, errors, build, runtime,
     fixtureRole,
     syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, syntheticMediaWrites: photoFixture.writes, browserCleanedUp: true,
     scope: "Real connected Workspace controls and MapLibre candidate rendering; mocked API and synthetic raster. Browser draft durability and backend persistence are separately verified." };

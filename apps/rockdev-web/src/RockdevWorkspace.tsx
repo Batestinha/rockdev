@@ -25,6 +25,7 @@ import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {useMapHierarchy} from './useMapHierarchy.js';
 import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
+import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
 import {placeFootprintBounds} from './place-map-hierarchy.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {DgtAcquisitionPanel} from './DgtAcquisitionPanel.js';
@@ -1257,12 +1258,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setSelectedPlaceRecord(createdPlace);
       setDetailsOpen(createdPlace !== undefined && !keepPhotoWorkspace);
       if (createdPlace) {
-        setPlaceFeed((current) => current ? {
-          ...current,
-          places: [createdPlace, ...current.places.filter(
-            (place) => place.placeId !== createdPlace.placeId,
-          )],
-        } : current);
+        setPlaceFeed(insertCreatedPlace(createdPlace));
       }
       if (offline.online) {
         setReloadVersion((current) => current + 1);
@@ -1413,10 +1409,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         mutationId,
         expectedAggregateRevision: place.aggregateRevision,
       });
-      setPlaceFeed((current) => current ? {
-        ...current,
-        places: current.places.filter((candidate) => candidate.placeId !== place.placeId),
-      } : current);
+      setPlaceFeed(removeDeletedPlace(place.placeId));
       setSelectedPlaceId(undefined);
       setDetailsOpen(false);
       setDeletePlaceRecord(undefined);

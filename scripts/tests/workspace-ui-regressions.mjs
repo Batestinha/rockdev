@@ -23,6 +23,7 @@ try{
   for(const name of ['contracts','web-ui'])await run(['node_modules/typescript/bin/tsc','-p',`packages/${name}/tsconfig.json`]);
   await run(['node_modules/vitest/vitest.mjs','run','--maxWorkers=1',
     'apps/rockdev-web/test/map-chrome.test.ts','apps/rockdev-web/test/workspace-map-layers.test.ts',
+    'apps/rockdev-web/test/place-feed-updates.test.ts',
     'apps/rockdev-web/test/problem-characteristics.test.ts','apps/rockdev-web/test/scanning-plan-order.test.ts',
     'apps/rockdev-web/test/map-presentation.test.ts','apps/rockdev-web/test/map-control-preferences.test.ts',
     'apps/rockdev-web/test/map-hierarchy-context.test.ts','apps/rockdev-web/test/map-hits.test.ts',
