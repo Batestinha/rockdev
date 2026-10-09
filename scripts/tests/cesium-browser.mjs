@@ -305,7 +305,8 @@ try{
     for(const pitch of [45,15]){
       await evaluate(`cesiumFixture.setPitch(${pitch})`);
       await until('window.__rockdevCesiumDiagnostics().scene.resolutionScale===1');
-      const pan=await measureMapPan(page),rotation=await measureMapRotation(page);
+      // A held button must neither move the camera nor count as a frame stall.
+      const pan=await measureMapPan(page,{buttonDwellMs:500}),rotation=await measureMapRotation(page,{buttonDwellMs:500});
       if(process.env.CESIUM_PROFILE_NAV==='1'){
         console.log(JSON.stringify({fixtureProfile:pitch,timings:await page.evaluate(()=>window.__navigationProfile.snapshot())}));
         await page.evaluate(()=>window.__navigationProfile.reset());

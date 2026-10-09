@@ -19,6 +19,7 @@ import {OSM_CREDIT_HTML} from './map-credit.js';
 import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
 import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
+import {deferCesiumClustering} from './cesium-idle-clustering.js';
 
 type Point=readonly number[];
 type Action={priority:number;run:()=>void};
@@ -41,6 +42,7 @@ export class CesiumSceneOverlays {
   private readonly osmRecords=new Map<string,{signature:string;ids:string[]}>();
   private osmProps:WorkspaceMapProps|undefined;
   private removeStaticSymbols:(()=>void)|undefined;
+  private removeIdleClustering:(()=>void)|undefined;
   private destroyed=false;
   constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
     this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
@@ -63,7 +65,10 @@ export class CesiumSceneOverlays {
       cluster.label.disableDepthTestDistance=Number.POSITIVE_INFINITY;
     });
     void viewer.dataSources.add(this.data);
-    void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed)this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);});
+    void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed){
+      this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);
+      this.removeIdleClustering=deferCesiumClustering(viewer,this.osm.clustering);
+    }});
   }
   action(picks:unknown[]){
     return picks.flatMap(p=>{const id=(p as {id?:Entity})?.id?.id;const action=id?(this.actions.get(id)??this.osmActions.get(id)):undefined;
@@ -272,7 +277,7 @@ export class CesiumSceneOverlays {
   }
   refineHeights(){this.anchors.refine();}
   setActive(active:boolean){this.anchors.setActive(active);this.idle.setActive(active);}
-  destroy(){this.destroyed=true;this.osmUpdate?.abort();this.removeStaticSymbols?.();this.idle.destroy();this.osmRecords.clear();if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
+  destroy(){this.destroyed=true;this.osmUpdate?.abort();this.removeIdleClustering?.();this.removeStaticSymbols?.();this.idle.destroy();this.osmRecords.clear();if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
     this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);}
     this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.images.clear();}
 }

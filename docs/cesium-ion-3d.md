@@ -108,7 +108,10 @@ yield to new input. Labels and POIs remain visible during navigation.
 The pinned native label/billboard visualizers reuse a successful unchanged
 static-property update during motion. Collection/position/style changes
 invalidate it; dynamic properties, availability and external parents bypass it.
-Geometry visualizers, rendering and screen-space decluttering are not skipped.
+Geometry visualizers and primitive rendering are not skipped. Screen-space
+decluttering keeps its current world-anchored representatives during gestures
+and inertia, then recomputes in an idle frame. It never hides all labels during
+navigation, and a fresh gesture cancels a pending layout pass.
 
 One 45-second visible-time deadline covers admission, engine, root metadata,
 surface and first validated frame. Root/tile transport retries reuse the same
@@ -156,6 +159,12 @@ most 100 ms. Three consecutive runs at 45 and 15 degrees each retain their own
 gate; averages never hide a slow run. Dispatch cadence, streaming traffic,
 collision work and resolution restoration are recorded. Startup-only smoke
 checks do not establish responsiveness.
+Latency starts at each actual pointer-move event timestamp, including delivery
+delay, and ends at the next camera-changing frame. Every delivered move must be
+accounted for. Button-down-to-frame timings remain in the report as diagnostics:
+a press held still is not a camera command. Dense fixtures deliberately hold
+each button for 500 ms before moving to guard this distinction. The old combined
+pointer-event metric is retained too; past failed reports are not reclassified.
 Credit text must stay readable at 9–11 px, with one footer no taller than 48 px
 on desktop / 96 px on mobile, clear of the expanded layer controls.
 Diagnostic `--performance profile*` runs are explicitly not acceptance results.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {assertNavigationBudget} from '../tests/browser-map-pan.mjs';
+import {assertNavigationBudget,summarizePointerResponses} from '../tests/browser-map-pan.mjs';
 
 test('live pan and rotation performance gates reject measured regressions',()=>{
   for(const gesture of ['pan','rotation']){
@@ -12,4 +12,15 @@ test('live pan and rotation performance gates reject measured regressions',()=>{
     assert.throws(()=>assertNavigationBudget({...responsive,p95InputToFrameMs:101}),/input response budget/u);
     assert.throws(()=>assertNavigationBudget({...responsive,p95InputToFrameMs:undefined}),/input response budget/u);
   }
+});
+test('button dwell is diagnostic, while every movement retains full event-delivery latency',()=>{
+  const moves=Array.from({length:135},()=>({kind:'pointermove',totalMs:40,deliveryMs:25,frameMs:15}));
+  const downs=Array.from({length:3},()=>({kind:'pointerdown',totalMs:550,deliveryMs:10,frameMs:540}));
+  const result=summarizePointerResponses([...downs,...moves]);
+  assert.equal(result.inputSamples,135);assert.equal(result.p95InputToFrameMs,40);
+  assert.equal(result.p95GestureStartToFrameMs,550);assert.equal(result.p95EventDeliveryMs,25);
+  assert.equal(result.longInputs[0].kind,'pointerdown');
+  const slow=summarizePointerResponses([...downs,...moves.map(value=>({...value,totalMs:105,deliveryMs:90}))]);
+  assert.equal(slow.p95InputToFrameMs,105);assert.equal(slow.p95EventToFrameMs,15);
+  assert.throws(()=>assertNavigationBudget({...slow,medianFrameMs:16,p95FrameMs:32,longestFrameMs:100}),/input response budget/u);
 });

@@ -71,7 +71,18 @@ export function assertNavigationBudget(result,{median=33.3,p95=66.7,longest=250,
     'Navigation frame budget exceeded: '+JSON.stringify(result));
   assert(result.p95InputToFrameMs<=inputP95,'Navigation input response budget exceeded: '+JSON.stringify(result));
 }
-async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
+export function summarizePointerResponses(responses){
+  const percentile=values=>values.toSorted((a,b)=>a-b)[Math.floor(values.length*.95)];
+  const moves=responses.filter(value=>value.kind==='pointermove');
+  return {inputMetric:'pointermove-event-to-camera-frame-v2',p95InputToFrameMs:percentile(moves.map(value=>value.totalMs)),
+    maximumInputToFrameMs:Math.max(...moves.map(value=>value.totalMs)),inputSamples:moves.length,
+    p95AllPointerEventsToFrameMs:percentile(responses.map(value=>value.totalMs)),
+    p95GestureStartToFrameMs:percentile(responses.filter(value=>value.kind==='pointerdown').map(value=>value.totalMs)),
+    p95EventDeliveryMs:percentile(moves.map(value=>value.deliveryMs)),
+    p95EventToFrameMs:percentile(moves.map(value=>value.frameMs)),
+    longInputs:responses.toSorted((a,b)=>b.totalMs-a.totalMs).slice(0,20)};
+}
+async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDwellMs=0}={}){
   const canvas=page.getByLabel('Cesium 3D map canvas',{exact:true});
   const box=await canvas.boundingBox();assert(box);
   await page.evaluate(()=>{
@@ -84,13 +95,17 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
     }
     if(!viewer)throw new Error('Cesium viewer unavailable for pan timing');
     const scene=viewer.scene,original=scene.drillPick,originalPick=scene.pick,frames=[],picks=[],responses=[],queue=[],cadence=[];
-    let dragging=false,last,downCount=0,moves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,
+    let dragging=false,startedThisDrag=false,last,downCount=0,moves=0,moving=false,previousInput,minimumScale=viewer.resolutionScale,
       minimumUploadBudget=scene.jobScheduler.totalBudget,inertiaFrames=0,lastMotionAt=-Infinity;
     let prior={x:viewer.camera.positionWC.x,y:viewer.camera.positionWC.y,z:viewer.camera.positionWC.z,h:viewer.camera.heading,p:viewer.camera.pitch};
     const stamp=event=>event.timeStamp>1e12?event.timeStamp-performance.timeOrigin:event.timeStamp;
-    const down=event=>{dragging=true;last=stamp(event);queue.push(last);downCount++;};
+    const input=event=>{const at=stamp(event),received=performance.now();queue.push({at,received,kind:event.type});return at;};
+    // Pressing without moving is not a camera command. Retain its latency as
+    // diagnostic evidence, but start the frame/input gates on actual movement.
+    const down=event=>{dragging=true;startedThisDrag=false;last=undefined;previousInput=undefined;input(event);downCount++;};
     const up=()=>{dragging=false;};
-    const move=event=>{if(dragging){moves++;const at=stamp(event);queue.push(at);if(previousInput!==undefined)cadence.push(at-previousInput);previousInput=at;}};
+    const move=event=>{if(dragging){moves++;const at=input(event);if(!startedThisDrag){startedThisDrag=true;last=at;}
+      if(previousInput!==undefined)cadence.push(at-previousInput);previousInput=at;}};
     canvas.addEventListener('pointerdown',down);window.addEventListener('pointerup',up);canvas.addEventListener('pointermove',move);
     const remove=scene.postRender.addEventListener(()=>{
       const now=performance.now(),p=viewer.camera.positionWC;
@@ -100,9 +115,11 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
       else if(now-lastMotionAt>=300)moving=false;
       minimumScale=Math.min(minimumScale,viewer.resolutionScale);
       minimumUploadBudget=Math.min(minimumUploadBudget,scene.jobScheduler.totalBudget);
-      if(dragging||changed){if(last!==undefined)frames.push(now-last);last=now;if(!dragging&&changed)inertiaFrames++;}
+      if((dragging&&startedThisDrag)||changed){if(last!==undefined)frames.push(now-last);last=now;if(!dragging&&changed)inertiaFrames++;}
       else last=undefined; // A deliberately idle request-render gap is not a stall.
-      if(changed)for(const at of queue.splice(0))responses.push(now-at);
+      if(changed)for(const {at,received,kind} of queue.splice(0)){
+        responses.push({totalMs:now-at,deliveryMs:received-at,frameMs:now-received,kind});
+      }
       if(changed)prior={x:p.x,y:p.y,z:p.z,h:viewer.camera.heading,p:viewer.camera.pitch};
     });
     scene.drillPick=function(...args){const start=performance.now();try{return original.apply(this,args);}finally{
@@ -116,10 +133,10 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
       moving=performance.now()-lastMotionAt<300;
       scene.drillPick=original;scene.pick=originalPick;remove();canvas.removeEventListener('pointerdown',down);window.removeEventListener('pointerup',up);canvas.removeEventListener('pointermove',move);
       const sorted=frames.toSorted((a,b)=>a-b),dragPicks=picks.filter(p=>p.dragging),hover=picks.filter(p=>p.limit===8||p.limit==='single');
-      const input=responses.toSorted((a,b)=>a-b),delivery=cadence.toSorted((a,b)=>a-b);
+      const delivery=cadence.toSorted((a,b)=>a-b);
       const end=viewer.camera.positionWC;
       return {frames:frames.length,medianFrameMs:sorted[Math.floor(sorted.length*.5)],p95FrameMs:sorted[Math.floor(sorted.length*.95)],
-        p95InputToFrameMs:input[Math.floor(input.length*.95)],maximumInputToFrameMs:input.at(-1),inputSamples:input.length,
+        pointerResponses:responses,pendingPointerMoves:queue.filter(value=>value.kind==='pointermove').length,
         inputCadenceMedianMs:delivery[Math.floor(delivery.length*.5)],inputCadenceP95Ms:delivery[Math.floor(delivery.length*.95)],
         inertiaFrames,minimumResolutionScale:minimumScale,restoredResolutionScale:viewer.resolutionScale,
         minimumUploadBudgetMs:minimumUploadBudget,restoredUploadBudgetMs:scene.jobScheduler.totalBudget,
@@ -140,6 +157,7 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
     for(let round=0;round<3;round++){
       const from=x+(round%2?dx:0),to=x+(round%2?0:dx);
       await page.mouse.move(from,y);await page.mouse.down({button});
+      if(buttonDwellMs)await page.waitForTimeout(buttonDwellMs);
       const started=performance.now();
       for(let step=1;step<=45;step++){
         const due=started+step*(1000/60),remaining=due-performance.now();
@@ -154,12 +172,14 @@ async function measureMapNavigation(page,{regression=true,gesture='pan'}={}){
   }finally{
     await page.mouse.up({button:gesture==='rotation'?'middle':'left'}).catch(()=>{});
     result=await page.evaluate(()=>{const result=window.__rockdevPanProbe.finish();delete window.__rockdevPanProbe;return result;});
+    Object.assign(result,summarizePointerResponses(result.pointerResponses));delete result.pointerResponses;
     console.log(JSON.stringify({navigationProbe:result}));
   }
   result.gesture=gesture;result.dispatchLatenessMaxMs=Math.max(...dispatchLateMs);console.log(JSON.stringify({navigationMetrics:result}));
   assert.equal(result.downCount,3,JSON.stringify(result));assert(result.moves>=130,'Real pointer moves must reach canvas: '+JSON.stringify(result));
   assert(result.frames>=10,'Camera must render throughout sustained navigation');
-  assert(result.inputSamples>=10,'Input must reach an actual camera-changing frame');
+  assert.equal(result.pendingPointerMoves,0,'Every movement must reach an actual camera-changing frame');
+  assert.equal(result.inputSamples,result.moves,'No delivered movements may be dropped from latency evidence');
   assert.equal(result.restoredResolutionScale,1,'Full quality must return after navigation');
   assert.equal(result.minimumUploadBudgetMs,6,'Motion must bound scheduled GPU upload work');
   assert.equal(result.restoredUploadBudgetMs,50,'The normal GPU upload budget must return at rest');

@@ -10,6 +10,7 @@ function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>
     'native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation'];
   for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++)names.push(`navigation-${pitch}-${gesture}-${repeat}`);
   const checks=names.map(name=>({name,passed:true,detail:{medianFrameMs:16,p95FrameMs:32,longestFrameMs:100,p95InputToFrameMs:40,
+    inputMetric:'pointermove-event-to-camera-frame-v2',inputSamples:135,moves:135,pendingPointerMoves:0,
     restoredResolutionScale:1,minimumResolutionScale:item.mobile?.75:.5,dragPickCalls:0,minimumUploadBudgetMs:6,restoredUploadBudgetMs:50}}));
   return [item.id,{...item,camera:item.camera.split(',').map(Number),sourceCommit:commit,accepted:true,failed:false,diagnosticOnly:false,
     renderingProfile:{requested:'hardware',headed:true,compositor:'hardware',webgl:'hardware'},authenticated:true,fixtureResponses:false,fieldWrites:0,
@@ -24,7 +25,8 @@ test('requires all 24 cases, five independent desktop starts per browser/locatio
     r=>{r[Object.keys(r)[0]].sourceCommit='b'.repeat(40);},r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='live-dgt-raster-render');},
     r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='single-active-map-renderer');},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.minimumResolutionScale=.25;},
-    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95FrameMs=67;}]){
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95FrameMs=67;},
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.inputSamples=134;}]){
     const reports=complete();mutate(reports);assert.equal(summarizeCesiumMatrix(reports,commit).accepted,false);
   }
 });
