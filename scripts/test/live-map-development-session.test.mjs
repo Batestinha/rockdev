@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {randomUUID} from 'node:crypto';
-import {validateLiveStart,verifyLiveBuild} from '../tests/live-map-development-session.mjs';
+import {validateLiveStart,verifyLiveBuild,remainingStartupMs} from '../tests/live-map-development-session.mjs';
+
+test('startup waits use one absolute 45-second deadline, never a fresh allowance for each phase',()=>{
+  assert.equal(remainingStartupMs(1000,2000),44000);
+  assert.equal(remainingStartupMs(1000,45999),1);
+  assert.throws(()=>remainingStartupMs(1000,46000),/exceeded 45 seconds/u);
+  assert.throws(()=>remainingStartupMs(1000,999),/Invalid startup clock/u);
+});
 
 test('only the exact provider and audited one-start browser binding can make a live start',()=>{
   const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()};

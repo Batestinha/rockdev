@@ -5,6 +5,10 @@ import {open} from 'node:fs/promises';
 import {join} from 'node:path';
 
 const origin='https://rockdev.topomare.de';
+export function remainingStartupMs(startedAt,now=Date.now()){
+  assert(Number.isFinite(startedAt)&&Number.isFinite(now)&&now>=startedAt,'Invalid startup clock');
+  const remaining=45000-(now-startedAt);assert(remaining>0,'The complete 3D startup exceeded 45 seconds');return remaining;
+}
 export async function machineCredential(directory,role){
   assert(['admin','viewer','contributor_a','contributor_b'].includes(role));
   const file=await open(join(directory,role+'.json'),constants.O_RDONLY|constants.O_NOFOLLOW);

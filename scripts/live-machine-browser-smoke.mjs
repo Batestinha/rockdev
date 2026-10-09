@@ -12,7 +12,7 @@ import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
-import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart} from './tests/live-map-development-session.mjs';
+import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart,remainingStartupMs} from './tests/live-map-development-session.mjs';
 import {nativeMapSnapshot} from './tests/map-retention-browser-checks.mjs';
 
 process.umask(0o077);
@@ -164,15 +164,19 @@ try{
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   await page.getByRole('combobox',{name:'Development renderer',exact:true}).waitFor();
   const toggle=page.locator('.rockdev-map-legend [role="switch"][aria-label="Enable 3D view"]');
-  assert(await toggle.isEnabled());await toggle.click();
+  assert(await toggle.isEnabled());const startupStartedAt=Date.now();await toggle.click();
   await page.getByLabel('Cesium 3D map canvas',{exact:true}).waitFor({state:'visible',timeout:60000});
   record('cesium-canvas-visible');
   record('actual-browser-renderer',await page.locator('.cesium-map-host canvas').evaluate(canvas=>{
     const gl=canvas.getContext('webgl2'),debug=gl?.getExtension('WEBGL_debug_renderer_info');
     return {renderer:debug?gl.getParameter(debug.UNMASKED_RENDERER_WEBGL):gl?.getParameter(gl.RENDERER)};
   }));
-  await page.getByText('Loading Cesium 3D…',{exact:true}).waitFor({state:'hidden',timeout:60000});
-  await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),{},{timeout:60000});
+  stage='fresh-startup-deadline';
+  await page.waitForFunction(()=>{
+    const state=window.__rockdevCesiumDiagnostics?.();
+    return state?.phase==='ready'&&state.scene?.selectedTiles>0&&state.scene?.textureBytes>0;
+  },undefined,{timeout:remainingStartupMs(startupStartedAt)});
+  await page.waitForFunction(()=>document.querySelector('.cesium-widget-credits')?.textContent.includes('Google'),undefined,{timeout:remainingStartupMs(startupStartedAt)});
   assert.equal(await page.evaluate(()=>crossOriginIsolated),true);
   await page.waitForTimeout(2500);
   assert.equal(await toggle.isChecked(),true,'3D must not silently fall back');
