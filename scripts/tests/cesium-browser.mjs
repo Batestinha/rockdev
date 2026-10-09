@@ -14,6 +14,7 @@ import {registerFirefoxPointer} from './firefox-pointer-actions.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 import {installNavigationProfile} from './browser-navigation-profile.mjs';
+import {startFirefoxCpuProfile} from './firefox-cpu-profile.mjs';
 
 function png(r,g,b,a=255){
   const chunk=(type,data)=>{
@@ -302,7 +303,10 @@ try{
     // Exercise first navigation before the exact-height/ray comparisons warm
     // CPU readback/index caches. The later dense-overlay checks cover warm use.
     const restoreColdView=await preserveMapView(page);
-    const coldPan=await measureMapPan(page),coldRotation=await measureMapRotation(page);
+    const finishProfile=process.env.CESIUM_FIREFOX_PROFILE==='1'?await startFirefoxCpuProfile(firefoxPort):undefined;
+    let coldPan,coldRotation;
+    try{coldPan=await measureMapPan(page);coldRotation=await measureMapRotation(page);}
+    finally{if(finishProfile)console.log(JSON.stringify({firefoxCpuProfile:await finishProfile()}));}
     for(const metrics of [coldPan,coldRotation])assertNavigationBudget(metrics,
       process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
     console.log(JSON.stringify({coldNavigation:{pan:coldPan,rotation:coldRotation},diagnosticOnly:true}));

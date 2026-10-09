@@ -13,6 +13,7 @@ import {mapPixels,pixelDifference,stableMapPixels,nativeRestorationDifference,as
 import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
+import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
 
 process.umask(0o077);
 const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -28,7 +29,7 @@ assert(['chromium','firefox'].includes(args.browser));
 assert(['viewer','contributor_a','contributor_b','admin'].includes(args.role));
 assert(args.mobile===undefined||['true','false'].includes(args.mobile));
 assert(args.suite===undefined||['full','startup','dgt-transport'].includes(args.suite));
-assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height','profile-render','profile-navigation'].includes(args.performance));
+assert(args.performance===undefined||['baseline','regression','profile','profile-core','profile-height','profile-render','profile-navigation','profile-firefox'].includes(args.performance));
 for(const key of ['credentials','output'])assert(args[key]&&args[key]===resolve(args[key]));
 const origin='https://rockdev.topomare.de',mobile=args.mobile==='true';
 const requestedCamera=(args.camera??'-9.1427,38.7369,17,0').split(',').map(Number);
@@ -226,6 +227,28 @@ try{
   if(args.suite!=='startup'){
   stage='sustained-real-pointer-panning';
   if(args.performance?.startsWith('profile')){
+    if(args.performance==='profile-firefox'){
+      assert.equal(args.browser,'firefox');
+      if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
+      await installNavigationProfile(page);
+      const restoreView=await preserveMapView(page);
+      try{
+        for(const pitch of [45,15])for(let repeat=1;repeat<=2;repeat++){
+          await restoreView();await setMapPitch(page,pitch);
+          for(const [gesture,measure] of [['pan',measureMapPan],['rotation',measureMapRotation]]){
+            await page.evaluate(()=>window.__navigationProfile.reset());
+            const finish=await startFirefoxCpuProfile(firefoxPort);let navigation,sampling,timings;
+            try{navigation=await measure(page);}finally{
+              timings=await page.evaluate(()=>window.__navigationProfile.snapshot());
+              sampling=await finish(timings.longFrames.map(({startEpochMs,endEpochMs})=>({startEpochMs,endEpochMs})));
+            }
+            record(`diagnostic-firefox-cpu-${pitch}-${gesture}-${repeat}`,{diagnosticOnly:true,navigation,timings,sampling});
+            console.log(JSON.stringify({firefoxCpuProfile:{pitch,gesture,repeat,navigation,timings,sampling}}));
+          }
+        }
+      }finally{await page.evaluate(()=>window.__navigationProfile.finish());}
+      throw Error('Diagnostic Firefox CPU profile complete; not an acceptance run');
+    }
     if(args.performance==='profile-navigation'){
       if(await summary.evaluate(el=>el.parentElement.open))await summary.click();
       await installNavigationProfile(page);

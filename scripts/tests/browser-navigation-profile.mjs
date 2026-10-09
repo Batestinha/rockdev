@@ -26,7 +26,8 @@ export async function installNavigationProfile(page){
     const remove=scene.preUpdate.addEventListener(()=>{
       const now=performance.now(),gap=now-last;
       if(gap>45&&window.__rockdevCesiumDiagnostics?.().scene.motion.moving){
-        longFrames.push({gapMs:gap,renderMs,timings:frameStats});longFrames.sort((a,b)=>b.gapMs-a.gapMs);longFrames.splice(20);
+        longFrames.push({gapMs:gap,renderMs,timings:frameStats,startEpochMs:performance.timeOrigin+last,endEpochMs:performance.timeOrigin+now});
+        longFrames.sort((a,b)=>b.gapMs-a.gapMs);longFrames.splice(20);
       }
       last=now;renderMs=0;frameStats={};
     });
