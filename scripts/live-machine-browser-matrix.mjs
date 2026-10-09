@@ -1,7 +1,7 @@
 // Run only with an explicitly commissioned machine cohort and a private,
 // operator-owned pre-case hook that renews its lease. Never uses human sessions.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
 import {mkdir,readFile,stat,writeFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
@@ -13,6 +13,9 @@ for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i].replace(/^--/u
   assert(['credentials','output','before-case','source-commit'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
 for(const key of ['credentials','output','before-case'])assert(args[key]===resolve(args[key]));
 assert(/^[a-f0-9]{40}$/u.test(args['source-commit']));
+const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+assert.equal(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim(),'',
+  'Acceptance requires a frozen, clean test-runner commit');
 const hook=await stat(args['before-case']);assert(hook.isFile()&&hook.uid===process.getuid()&&(hook.mode&0o022)===0);
 await mkdir(args.output,{mode:0o700});
 const reports={},attempted=[];
@@ -36,9 +39,9 @@ try{
     reports[item.id]=JSON.parse(await readFile(join(folder,'report.json'),'utf8'));
     // Stop on the first red candidate rather than spending the remaining live
     // budget on a build already known not to qualify. Missing cases remain red.
-    validateCesiumCase(item,reports[item.id],args['source-commit']);
+    validateCesiumCase(item,reports[item.id],args['source-commit'],runnerCommit);
   }
 }catch(error){console.log(JSON.stringify({stopped:true,error:error.message.slice(0,500)}));process.exitCode=1;}
-finally{const summary=summarizeCesiumMatrix(reports,args['source-commit']);
+finally{const summary=summarizeCesiumMatrix(reports,args['source-commit'],runnerCommit);
   await writeFile(join(args.output,'matrix.json'),JSON.stringify({...summary,attempted},null,2)+'\n');
   console.log(JSON.stringify(summary));if(!summary.accepted)process.exitCode=1;}

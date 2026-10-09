@@ -184,7 +184,12 @@ session. `ROCKDEV_FIREFOX_ACTIONS=1` diagnoses the alternative standard WebDrive
 timed gesture transport on the same owned browser; it is also diagnostic-only.
 All coalesced movement timestamps remain in the input-latency evidence.
 The default navigation driver delivers a timed 60 Hz stream without a per-move
-acknowledgement barrier: Chromium uses bounded concurrent native mouse commands;
+acknowledgement barrier: Chromium sends bounded concurrent native CDP mouse
+commands directly. Playwright 1.63's HTML drag-and-drop interception injects
+renderer-side probes before each left-button move, unlike middle-button moves;
+the canvas driver avoids that unrelated work without changing event trust,
+coordinates, cadence or the full dispatch-to-frame latency gate. The old path
+is available only as `ROCKDEV_PLAYWRIGHT_POINTER=1` diagnostic evidence;
 Firefox uses its native parent-process injection API through APZ, in the owned
 instrumented window only. No DOM-dispatched events or camera mutations substitute
 for input. Every one of the 135 dispatched coordinates must reach a camera frame
@@ -202,14 +207,27 @@ independent checks that follow, and still exits nonzero. Baseline/software-only
 runs cannot report `accepted: true`. Draft tests open the actual tool foldout,
 keep the pointer target clear of the legend, and assert changed coordinates.
 `live-machine-browser-matrix.mjs` requires a private machine-lease renewal hook
-and one exact source commit. Its 24 cases include five fresh desktop starts per
+and one exact deployed application source commit. Reports also pin the clean
+test-runner commit independently, so a test-only correction does not require
+relabeling or redeploying unchanged runtime images; mixing either revision fails.
+`ROCKDEV_LIVE_DIAGNOSTIC=1` runs full checks without making acceptance claims.
+Its 24 cases include five fresh desktop starts per
 browser/location (Lisbon and Sesimbra) plus four mobile confirmations. Missing,
 software, headless, unverified, failed or mixed-build cases fail the aggregate.
 It stops at the first failed candidate without spending the remaining budget.
 Each 3D case also requires the inactive 2D canvas to be absent and verifies that
 the real WebGL context does not enable a second native antialiasing pass.
 DGT success requires actual decoded imagery and changed rendered ground pixels;
-removing it must restore native pixels. `--suite dgt-transport` is a read-only,
+removing it must restore native pixels. The baseline and restored scene must
+each finish visible tile refinement and remain pixel/pose-stable for 500 ms
+within a 20-second deadline, without freezing the renderer. A full-resolution
+buffer alone is not stable refinement. The original mean-RGB restoration limit
+of less than 5 remains unchanged; camera or buffer-size differences fail too.
+Reports retain before/after scene metadata, numeric differences and screenshots,
+including failures. A restoration failure remains red while independent 2D and
+offline recovery checks continue. Dense fixtures also measure first navigation
+before collision-height and ray-comparison probes warm their caches.
+`--suite dgt-transport` is a read-only,
 zero-3D-admission diagnostic, not acceptance.
 
 **The preceding v9 live acceptance was not green (2026-10-08).** The 438 web unit tests and both

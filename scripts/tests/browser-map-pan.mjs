@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {firefoxPointerActions,hasFirefoxPointer} from './firefox-pointer-actions.mjs';
 import {dispatchPointerStream} from './browser-pointer-stream.mjs';
+import {chromiumPointerActions} from './chromium-pointer-actions.mjs';
 
 export async function inspectMapScene(page){
   return page.evaluate(()=>{
@@ -167,6 +168,8 @@ async function measureMapNavigation(page,{regression=true,gesture='pan',buttonDw
   try{
     if(process.env.ROCKDEV_FIREFOX_ACTIONS==='1')pointer=await firefoxPointerActions(page);
     else if(hasFirefoxPointer(page)&&process.env.ROCKDEV_SERIAL_POINTER!=='1')pointer=await firefoxPointerActions(page,{nativeStream:true});
+    else if(page.context().browser()?.browserType().name()==='chromium'&&process.env.ROCKDEV_SERIAL_POINTER!=='1'&&process.env.ROCKDEV_PLAYWRIGHT_POINTER!=='1')
+      pointer=await chromiumPointerActions(page);
     // Keep clear of the legend on desktop and mobile. Three sustained drags,
     // alternating direction, leave a measurable final camera displacement.
     const rotation=gesture==='rotation',button=rotation?'middle':'left';

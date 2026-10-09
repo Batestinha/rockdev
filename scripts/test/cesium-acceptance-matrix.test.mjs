@@ -7,14 +7,19 @@ function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>
     'native-photorealistic-oblique-textures-and-readable-logos','compact-credits-clear-of-expanded-controls',
     'cesium-3d-and-return','2d-raster-preferences-restored','offline-and-network-recovery',
     'live-draft-context-keyboard-and-drag','live-dgt-raster-render','raster-credits-clear-of-expanded-controls',
-    'native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation'];
+    'native-raster-baseline-stable','native-raster-pixel-restoration','bounded-live-height-callbacks','live-map-navigation'];
   for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++)names.push(`navigation-${pitch}-${gesture}-${repeat}`);
   const checks=names.map(name=>({name,passed:true,detail:{medianFrameMs:16,p95FrameMs:32,longestFrameMs:100,p95InputToFrameMs:40,
     inputMetric:'pointermove-event-to-camera-frame-v2',inputSamples:135,moves:135,pendingPointerMoves:0,
     dispatchedMoves:135,untrustedMoves:0,dispatchMetric:'60hz-dispatch-to-camera-frame-v1',p95DispatchToFrameMs:45,
-    inputTransport:item.browser==='firefox'?'firefox-native-60hz-v1':'playwright-stream-60hz-v1',
+    inputTransport:item.browser==='firefox'?'firefox-native-60hz-v1':'chromium-native-60hz-v1',
     restoredResolutionScale:1,minimumResolutionScale:item.mobile?.75:.35,dragPickCalls:0,minimumUploadBudgetMs:6,restoredUploadBudgetMs:12}}));
-  return [item.id,{...item,camera:item.camera.split(',').map(Number),sourceCommit:commit,accepted:true,failed:false,diagnosticOnly:false,
+  const state={width:800,height:600,position:[1,2,3],direction:[0,0,-1],up:[0,1,0],tilesLoaded:true,
+    pending:0,processing:0,resolutionScale:1,moving:false,imageryLayers:0},stability={quietMs:500,samples:6};
+  checks.find(c=>c.name==='native-raster-baseline-stable').detail={state,stability};
+  checks.find(c=>c.name==='native-raster-pixel-restoration').detail={before:state,after:state,
+    afterStability:stability,sameView:true,meanRgbDifference:0};
+  return [item.id,{...item,camera:item.camera.split(',').map(Number),sourceCommit:commit,runnerCommit:commit,accepted:true,failed:false,diagnosticOnly:false,
     renderingProfile:{requested:'hardware',headed:true,compositor:'hardware',webgl:'hardware'},authenticated:true,fixtureResponses:false,fieldWrites:0,
     errors:[],blockedWrites:[],mapRuntimeRequests:[{path:'/api/v1/rockdev/maps/cesium-3d/starts'}],tileResults:{'tile:200':1},checks}];
 }));}
@@ -25,14 +30,23 @@ test('requires all 24 cases, five independent desktop starts per browser/locatio
   assert(summarizeCesiumMatrix(complete(),commit).accepted);
   for(const mutate of [r=>delete r[Object.keys(r)[0]],r=>{r[Object.keys(r)[0]].renderingProfile.compositor='software';},
     r=>{r[Object.keys(r)[0]].sourceCommit='b'.repeat(40);},r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='live-dgt-raster-render');},
+    r=>{r[Object.keys(r)[0]].runnerCommit='b'.repeat(40);},
     r=>{r[Object.keys(r)[0]].checks=r[Object.keys(r)[0]].checks.filter(c=>c.name!=='single-active-map-renderer');},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.minimumResolutionScale=.25;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95FrameMs=67;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95DispatchToFrameMs=101;},
     r=>{delete r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.p95DispatchToFrameMs;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.inputTransport='playwright';},
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='native-raster-pixel-restoration').detail.meanRgbDifference=5;},
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='native-raster-baseline-stable').detail.state.pending=1;},
+    r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='native-raster-pixel-restoration').detail.afterStability.quietMs=100;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.untrustedMoves=1;},
     r=>{r[Object.keys(r)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail.inputSamples=134;}]){
     const reports=complete();mutate(reports);assert.equal(summarizeCesiumMatrix(reports,commit).accepted,false);
   }
+});
+test('application and test-only runner revisions are independently pinned across every case',()=>{
+  const reports=complete(),runner='b'.repeat(40);for(const report of Object.values(reports))report.runnerCommit=runner;
+  assert(summarizeCesiumMatrix(reports,commit,runner).accepted);
+  assert.equal(summarizeCesiumMatrix(reports,commit,commit).accepted,false);
 });

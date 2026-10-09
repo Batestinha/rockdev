@@ -1,5 +1,6 @@
 // Real, read-only browser acceptance. Credentials never leave the private mount.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHmac} from 'node:crypto';
 import {constants} from 'node:fs';
 import {mkdir,open,readFile,writeFile} from 'node:fs/promises';
@@ -8,12 +9,15 @@ import {chromium,firefox} from 'playwright-core';
 import {measureMapPan,measureMapRotation,assertNavigationBudget,inspectMapScene,setMapPitch,preserveMapView} from './tests/browser-map-pan.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './tests/browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
-import {mapPixels,pixelDifference} from './tests/browser-map-pixels.mjs';
+import {mapPixels,pixelDifference,stableMapPixels,nativeRestorationDifference,assertNativeRestoration} from './tests/browser-map-pixels.mjs';
 import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 
 process.umask(0o077);
+const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+assert.equal(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim(),'',
+  'Live browser evidence requires a frozen, clean test-runner commit');
 const args={};
 assert.equal((process.argv.length-2)%2,0);
 for(let i=2;i<process.argv.length;i+=2){
@@ -443,8 +447,9 @@ try{
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'false');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'true');
     const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]');
-    await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().scene?.resolutionScale===1);
-    const nativePixels=await mapPixels(page);
+    const nativeFrame=await stableMapPixels(page),nativePixels=nativeFrame.pixels;
+    record('native-raster-baseline-stable',{state:nativeFrame.state,stability:nativeFrame.stability});
+    await page.screenshot({path:join(args.output,'map-native-before-dgt.png')});
     try{
       await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'true');
       await page.waitForFunction(()=>{
@@ -471,11 +476,15 @@ try{
     assert.equal(await raster.getAttribute('aria-checked'),'false');
     assert.equal((await inspectMapScene(page)).imageryLayers,0,'Disabling overlays must restore native textures');
     let restored;
-    for(let sample=0;sample<30;sample++){
-      restored=pixelDifference(nativePixels,await mapPixels(page));if(restored.meanRgbDifference<5)break;
-      await page.waitForTimeout(100);
+    try{
+      restored=nativeRestorationDifference(nativeFrame,await stableMapPixels(page));
+      assertNativeRestoration(restored);record('native-raster-pixel-restoration',restored);
+    }catch(error){
+      failed=true;checks.push({name:'native-raster-pixel-restoration',passed:false,error:error.name,
+        diagnostic:error.message,detail:restored??error.detail});
+      console.log(JSON.stringify({check:'native-raster-pixel-restoration',passed:false,detail:restored??error.detail}));
     }
-    assert(restored.meanRgbDifference<5,'Native textures must be visibly restored');record('native-raster-pixel-restoration',restored);
+    await page.screenshot({path:join(args.output,'map-native-after-dgt.png')});
     assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-map-layers-v2'))),twoDPreferences,
       '3D overlay changes must not overwrite saved 2D layer settings');
     assert.equal(mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1,'Editing/layers must reuse the admitted renderer');
@@ -543,9 +552,9 @@ try{
     failed=true;checks.push({name:'provider-terminal-errors',passed:false});
   }
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
-  const diagnosticOnly=process.env.ROCKDEV_SERIAL_POINTER==='1'||process.env.ROCKDEV_FIREFOX_NATIVE_STREAM==='1'||process.env.ROCKDEV_POINTER_STREAM==='1'||process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
+  const diagnosticOnly=process.env.ROCKDEV_LIVE_DIAGNOSTIC==='1'||process.env.ROCKDEV_SERIAL_POINTER==='1'||process.env.ROCKDEV_PLAYWRIGHT_POINTER==='1'||process.env.ROCKDEV_FIREFOX_NATIVE_STREAM==='1'||process.env.ROCKDEV_POINTER_STREAM==='1'||process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
   const report={browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera:requestedCamera,
-    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,renderingProfile,runtimeDiagnostics,diagnosticOnly,
+    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,renderingProfile,runtimeDiagnostics,diagnosticOnly,
     accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,
     mapRuntimeRequests,tileResults:tileResults.reduce((counts,r)=>{const key=r.kind+':'+r.status;counts[key]=(counts[key]??0)+1;return counts;},{}),assetFailures,
     fieldWrites:0,fixtureResponses:false};

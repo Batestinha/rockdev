@@ -8,7 +8,8 @@ import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
 import {cesiumCityFixture} from './cesium-city-fixture.mjs';
-import {measureMapPan,measureMapRotation,assertNavigationBudget} from './browser-map-pan.mjs';
+import {measureMapPan,measureMapRotation,assertNavigationBudget,preserveMapView} from './browser-map-pan.mjs';
+import {stableMapPixels,nativeRestorationDifference,assertNativeRestoration} from './browser-map-pixels.mjs';
 import {registerFirefoxPointer} from './firefox-pointer-actions.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
@@ -172,7 +173,9 @@ try{
   await click(-9.149,38.749);await click(-9.1485,38.7495);
   await until("cesiumFixture.events.some(e=>e.kind==='measurement')");
   assert.equal(await evaluate("cesiumFixture.events.find(e=>e.kind==='measurement').data[0].samples.length"),64);
-  await evaluate("cesiumFixture.change({terrainTool:'NONE',rasterLayers:[cesiumFixture.layer],rasterStates:[{id:'fixture-raster',visible:true,opacity:1}]})");
+  await evaluate("cesiumFixture.change({terrainTool:'NONE',rasterLayers:[cesiumFixture.layer],rasterStates:[]})");
+  const nativeBaseline=await stableMapPixels(page);
+  await evaluate("cesiumFixture.change({rasterStates:[{id:'fixture-raster',visible:true,opacity:1}]})");
   await until('cesiumFixture.tilesets[0].imageryLayers.length===1');
   // Read inside postRender, before the browser discards the drawing buffer.
   await evaluate(`cesiumFixture.pixel=()=>new Promise(resolve=>{
@@ -193,6 +196,8 @@ try{
   await evaluate("cesiumFixture.change({rasterLayers:[{...cesiumFixture.layer,revision:'2',tiles:'/fixture/blue/{z}/{x}/{y}.png'}]})");
   for(let pass=0;pass<40;pass++){pixel=await evaluate('cesiumFixture.pixel()');if(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2)break;await page.waitForTimeout(100);}
   assert.ok(pixel[2]>pixel[0]*2&&pixel[2]>pixel[1]*2,'A new raster revision must replace pixels: '+pixel);
+  const notRestored=nativeRestorationDifference(nativeBaseline,await stableMapPixels(page));
+  assert.throws(()=>assertNativeRestoration(notRestored),'A visible raster must not pass native restoration');
   await evaluate('cesiumFixture.change({rasterStates:[]})');
   await until('cesiumFixture.tilesets[0].imageryLayers.length===0');
   let restoredFacade;
@@ -200,6 +205,8 @@ try{
     if(restoredFacade?.[0]>restoredFacade?.[1]*2&&restoredFacade?.[2]>restoredFacade?.[1]*2)break;await page.waitForTimeout(100);}
   assert(restoredFacade&&restoredFacade[0]>restoredFacade[1]*2&&restoredFacade[2]>restoredFacade[1]*2,
     'Disabling a raster must restore native facade textures: '+restoredFacade);
+  const restoredNative=nativeRestorationDifference(nativeBaseline,await stableMapPixels(page));
+  assertNativeRestoration(restoredNative);console.log(JSON.stringify({stableNativeRestoration:restoredNative}));
   await evaluate('cesiumFixture.editApproach();cesiumFixture.resetEvents()');
   const handle=page.getByRole('button',{name:'Approach vertex',exact:true});await handle.waitFor({state:'visible'});
   await handle.focus();await page.keyboard.press('ArrowRight');
@@ -292,6 +299,14 @@ try{
     assert(fixture.triangles>=170000);
     const height=await evaluate('cesiumFixture.pick(550,400)?.[2]');
     assert(height>1900&&height<2100,'High-ground startup must reach the elevated mesh');
+    // Exercise first navigation before the exact-height/ray comparisons warm
+    // CPU readback/index caches. The later dense-overlay checks cover warm use.
+    const restoreColdView=await preserveMapView(page);
+    const coldPan=await measureMapPan(page),coldRotation=await measureMapRotation(page);
+    for(const metrics of [coldPan,coldRotation])assertNavigationBudget(metrics,
+      process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
+    console.log(JSON.stringify({coldNavigation:{pan:coldPan,rotation:coldRotation},diagnosticOnly:true}));
+    await restoreColdView();
     const exact=await evaluate('cesiumFixture.compareCollisionHeights()');
     assert(exact.exact&&exact.hits>0&&exact.compared===40,'Spatial filtering must preserve native collision heights: '+JSON.stringify(exact));
     console.log(JSON.stringify({nativeCollisionComparison:exact}));
