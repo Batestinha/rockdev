@@ -325,12 +325,13 @@ try{
         process.env.ROCKDEV_TEST_GPU==='hardware'?{}:{median:200,p95:350,longest:1000,inputP95:1000});
     }
     await restoreColdView();
+    await stableMapPixels(page);
     const exact=await evaluate('cesiumFixture.compareCollisionHeights()');
     assert(exact.exact&&exact.hits>0&&exact.compared===40,'Spatial filtering must preserve native collision heights: '+JSON.stringify(exact));
     console.log(JSON.stringify({nativeCollisionComparison:exact}));
     const cameraRays=await evaluate('cesiumFixture.compareCameraRays()');
-    assert(cameraRays.exact&&cameraRays.compared===40&&cameraRays.hits>=20&&cameraRays.reads===0,
-      'Camera navigation must preserve exact native ray intersections without depth readbacks: '+JSON.stringify(cameraRays));
+    assert(cameraRays.exact&&cameraRays.compared===40&&cameraRays.hits>=20&&cameraRays.meshDepthReads===0,
+      'Camera navigation must preserve exact mesh rays without depth readbacks and exact native no-hit fallback: '+JSON.stringify(cameraRays));
     console.log(JSON.stringify({nativeCameraRayComparison:cameraRays}));
     await evaluate(`(()=>{const t=cesiumFixture.tilesets[0];cesiumFixture.unloaded=0;
       t.tileUnload.addEventListener(()=>cesiumFixture.unloaded++);t.cacheBytes=1024*1024;})()`);

@@ -59,20 +59,29 @@ export class Cesium3DTileset extends RealTileset {
 export class Viewer extends RealViewer {
   destroy(...args){window.cesiumFixture.diagnostics=(window.cesiumFixture.diagnostics??[]).concat(new Error('Fixture viewer destroyed').stack);return super.destroy(...args);}
   constructor(...args){super(...args);window.cesiumFixture.viewers.push(this);
-    const controller=this.scene.screenSpaceCameraController,nativeUpdate=controller.update;let probe;
+    const controller=this.scene.screenSpaceCameraController,nativeUpdate=controller.update,
+      nativeDepth=this.scene.pickPositionWorldCoordinates;let probe;
     controller.update=function(...args){if(probe)return this._scene.pickPositionWorldCoordinates(probe,new Cartesian3());return nativeUpdate.apply(this,args);};
     window.cesiumFixture.compareCameraRays=()=>{
       const tile=window.cesiumFixture.tilesets[0],scene=this.scene,gl=this.canvas.getContext('webgl2'),read=gl.readPixels;
-      let reads=0,hits=0,maxError=0,compared=0;
+      let reads=0,hits=0,maxError=0,compared=0,meshDepthReads=0,fallbacks=0,fallbackDepthReads=0;
+      const outcome=exact=>({exact,compared,hits,maxError,meshDepthReads,fallbacks,fallbackDepthReads});
       gl.readPixels=function(...args){reads++;return read.apply(this,args);};
       try{
         for(let i=0;i<40;i++){
           probe=new Cartesian2(this.canvas.clientWidth*(.2+(i%8)*.075),this.canvas.clientHeight*(.35+Math.floor(i/8)*.08));
-          const native=tile.pick(this.camera.getPickRay(probe),scene._frameState,new Cartesian3()),accelerated=controller.update();
-          if((native===undefined)!==(accelerated===undefined))return {exact:false,compared,hits,maxError,reads};
-          if(native){hits++;maxError=Math.max(maxError,Cartesian3.distance(native,accelerated));}compared++;
+          const native=tile.pick(this.camera.getPickRay(probe),scene._frameState,new Cartesian3());
+          // A no-mesh-hit ray deliberately retains native depth fallback.
+          // Compare that fallback too, rather than assuming every sky/gap ray
+          // must be undefined. Only actual mesh hits prohibit depth readbacks.
+          const expected=native??nativeDepth.call(scene,probe,new Cartesian3()),before=reads,
+            accelerated=controller.update();
+          if(native){hits++;meshDepthReads+=reads-before;}
+          else{fallbacks++;fallbackDepthReads+=reads-before;}
+          if((expected===undefined)!==(accelerated===undefined))return outcome(false);
+          if(expected)maxError=Math.max(maxError,Cartesian3.distance(expected,accelerated));compared++;
         }
-        return {exact:maxError===0,compared,hits,maxError,reads};
+        return outcome(maxError===0);
       }finally{probe=undefined;gl.readPixels=read;}
     };
     window.cesiumFixture.setPitch=degrees=>{
