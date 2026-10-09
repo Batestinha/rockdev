@@ -872,3 +872,23 @@ test("missing geological map coverage remains explicit and does not require a le
   candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME","unbound-geology.pmtiles");
   assert.throws(()=>validateGeospatialDeploymentManifest(manifest,candidate),/retired_map_environment/u);
 });
+
+
+test("activity overlay remains opt-in, private and confined to its owning service", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "rockdev-activity-policy-"));
+  const file = join(directory, "release.env");
+  try {
+    await writeFile(file, (await readFile(environmentPath,"utf8"))+"\nTOPOMARE_ACTIVITY_PROVIDER_DIRECTORY=/run/activity-test\nTOPOMARE_ACTIVITY_NETWORK=activity-test-network\n");
+    const settings = parseEnvironment(await readFile(file,"utf8"));
+    const model = renderCompose(file);
+    validateRenderedCompose(model,settings,{allowExample:true});
+    const exposed = structuredClone(model);
+    exposed.services.api.ports ??= [];
+    exposed.services.api.ports.push({target:4115,published:"4115",host_ip:"127.0.0.1"});
+    assert.throws(()=>validateRenderedCompose(exposed,settings,{allowExample:true}),/activity_public_port_forbidden/u);
+    const writable = structuredClone(model);
+    writable.services.api.volumes.find(v=>v.target==='/run/topomare-activity').read_only=false;
+    assert.throws(()=>validateRenderedCompose(writable,settings,{allowExample:true}),/activity_provider_boundary_invalid/u);
+    assert.throws(()=>validateRenderedCompose(model,environment,{allowExample:true}),/activity_network_invalid/u);
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});

@@ -3,6 +3,8 @@ import {validateNationalGeospatialDeployment} from "./national-deployment-contra
 
 import { constants } from "node:fs";
 import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { activityEnabled, validateActivityBoundary } from "./activity-policy.mjs";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
 import { isAbsolute, join, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -359,6 +361,7 @@ export function validateRenderedCompose(
   environment,
   { allowExample = false, projectName = "rockdev" } = {},
 ) {
+  validateActivityBoundary(model, environment, "api", "activity-rockdev");
   invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
@@ -382,7 +385,9 @@ export function validateRenderedCompose(
     for (const mount of service.volumes ?? []) {
       const source = typeof mount === "string" ? mount : String(mount.source ?? "");
       invariant(!source.includes("docker.sock"), `compose_docker_socket:${serviceName}`);
-      invariant(typeof mount !== "object" || mount.type !== "bind", `compose_source_bind:${serviceName}`);
+      invariant(typeof mount !== "object" || mount.type !== "bind" ||
+        (activityEnabled(environment) && serviceName === "api" && mount.target === "/run/topomare-activity"),
+      `compose_source_bind:${serviceName}`);
     }
   }
   const expectedPorts = new Map([
@@ -689,7 +694,7 @@ export function validateRenderedCompose(
     "drawpile-export-database", "drawpile-recording-control",
     "drawpile-recording-database"]) invariant(model.networks?.[name]?.internal === true,
     `network_not_internal:${name}`);
-  invariant(Object.keys(model.networks ?? {}).length === 14, "network_count_invalid");
+  invariant(Object.keys(model.networks ?? {}).length === (activityEnabled(environment) ? 15 : 14), "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
     "map-data", "map-pack-data", "detector-data", "dgt-acquisition-data"]) {
@@ -765,6 +770,7 @@ export function renderCompose(
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
+    ...(activityEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.activity.yaml")] : []),
     ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));
 }
