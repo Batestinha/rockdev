@@ -14,6 +14,7 @@ import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
 import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart,remainingStartupMs} from './tests/live-map-development-session.mjs';
 import {nativeMapSnapshot} from './tests/map-retention-browser-checks.mjs';
+import {openMapControlSection,savedNormalUnderlays} from './tests/live-map-controls.mjs';
 
 process.umask(0o077);
 const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -125,7 +126,7 @@ try{
   await page.waitForTimeout(1800);
   const camera=()=>new URL(page.url()).searchParams.get('map')?.split(',').map(Number);
   const before=camera();assert(before&&Math.abs(before[2]-requestedCamera[2])<0.02);record('saved-map-camera',{camera:before});
-  const twoDPreferences=await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-map-layers-v2')));
+  const twoDPreferences=await savedNormalUnderlays(page);
   stage='public-progress-and-role-boundary';
   const status=await page.evaluate(async()=>{
     const progress=await fetch('/api/v5/rockdev/detector/progress',{credentials:'same-origin',cache:'no-store'});
@@ -241,7 +242,8 @@ try{
           process.env.CESIUM_QUALITY_DIAGNOSTIC==='1'?['normal','continuous','reduced-motion','coarse-motion']:['normal','no-osm'])){
           if(variant==='no-osm'){
             if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-            for(const name of ['Show OSM labels','Show OSM points of interest','Show OSM trails']){
+            await openMapControlSection(page,'overlays');
+            for(const name of ['Show OSM labels','Show OSM roads','Show OSM points of interest','Show OSM trails']){
               const control=page.locator(`.rockdev-map-legend [role="switch"][aria-label="${name}"]`);
               if(await control.isEnabled()&&await control.getAttribute('aria-checked')==='true')await control.click();
             }
@@ -307,7 +309,8 @@ try{
           }
         }return false;
       });assert(installed);
-      const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]');
+      await openMapControlSection(page,'underlays');
+      const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show Orthophotos"]');
       if(await raster.getAttribute('aria-checked')==='true')await raster.click();
       await page.waitForTimeout(1500);await summary.click();
       record('profile-frame-height-sharing-pan',await measureMapPan(page));
@@ -451,7 +454,12 @@ try{
     const labels=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show OSM labels"]');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'false');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'true');
-    const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]');
+    await openMapControlSection(page,'overlays');
+    const roads=page.getByRole('switch',{name:'Show OSM roads',exact:true}),roadsInitially=await roads.isChecked();
+    await roads.click();assert.equal(await roads.isChecked(),!roadsInitially);
+    await roads.click();assert.equal(await roads.isChecked(),roadsInitially);
+    await openMapControlSection(page,'underlays');
+    const raster=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show Orthophotos"]');
     const nativeFrame=await stableMapPixels(page),nativePixels=nativeFrame.pixels;
     record('native-raster-baseline-stable',{state:nativeFrame.state,stability:nativeFrame.stability});
     await page.screenshot({path:join(args.output,'map-native-before-dgt.png')});
@@ -469,7 +477,7 @@ try{
       }
       assert(difference.changedFraction>=.05&&difference.meanRgbDifference>=2,'DGT must change rendered ground pixels');
       const detail=await page.evaluate(()=>window.__rockdevCesiumDiagnostics().scene.raster);
-      assert(!detail.lastFailure,'DGT must not retain a rendering failure: '+JSON.stringify(detail));
+      assert(!detail.lastFailure&&detail.failedTiles.length===0,'Every visible failed XYZ must recover, not just a neighboring tile: '+JSON.stringify(detail));
       record('live-dgt-raster-render',{...detail,pixels:difference});
       record('raster-credits-clear-of-expanded-controls',await checkCredits());
       await page.screenshot({path:join(args.output,'map-dgt.png')});
@@ -490,10 +498,10 @@ try{
       console.log(JSON.stringify({check:'native-raster-pixel-restoration',passed:false,detail:restored??error.detail}));
     }
     await page.screenshot({path:join(args.output,'map-native-after-dgt.png')});
-    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-map-layers-v2'))),twoDPreferences,
+    assert.deepEqual(await savedNormalUnderlays(page),twoDPreferences,
       '3D overlay changes must not overwrite saved 2D layer settings');
     assert.equal(mapRuntimeRequests.filter(r=>r.path.endsWith('/starts')).length,1,'Editing/layers must reuse the admitted renderer');
-    record(stage,{osmLabels:true,rasterToggle:true,singleAdmission:true});
+    record(stage,{osmLabels:true,osmRoads:true,rasterToggle:true,singleAdmission:true});
     await summary.click();
     stage='live-map-navigation';
     const zoomBefore=camera()[2];
@@ -515,7 +523,9 @@ try{
   record('exact-native-center-handoff',{before:nativeBefore.center,after:nativeAfter.center,degreeError:centerError,pixelError:nativeAfter.pixelError});
   if(!args.performance||args.performance==='regression'){
     const ortho=twoDPreferences.find(state=>state.id==='ortofotos');
-    assert.equal(await page.locator('.rockdev-map-legend [role="switch"][aria-label="Show DGT orthophotos"]').getAttribute('aria-checked'),String(ortho.visible));
+    await openMapControlSection(page,'underlays');
+    assert.equal(await page.locator('.rockdev-map-legend [role="switch"][aria-label="Show Orthophotos"]').getAttribute('aria-checked'),String(ortho.visible));
+    assert.deepEqual(await savedNormalUnderlays(page),twoDPreferences);
     record('2d-raster-preferences-restored');
   }
   record('cesium-3d-and-return',{zoomPreserved:true,attributionVisible:true,isolationPreserved:true});

@@ -27,3 +27,10 @@ test('Chromium native pointer releases owned buttons and detaches after a dispat
   await assert.rejects(pointer.down({button:'left'}),/native failure/);await pointer.dispose();
   assert.equal(released,1);assert.equal(detached,1);
 });
+test('native Shift-left gestures carry the modifier through press, movement and release',async()=>{
+  const events=[],page={context:()=>({newCDPSession:async()=>({send:async(_method,event)=>events.push(event),detach:async()=>{}})})};
+  const pointer=await chromiumPointerActions(page,{shiftKey:true});
+  await pointer.move(20,20);await pointer.down({button:'left'});await pointer.move(30,35);await pointer.up();await pointer.dispose();
+  assert(events.every(event=>event.modifiers===8));
+  assert.deepEqual(events.map(event=>event.buttons),[0,1,1,0]);
+});

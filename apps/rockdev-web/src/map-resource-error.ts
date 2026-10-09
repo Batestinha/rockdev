@@ -1,7 +1,8 @@
 /** Safe categories only. Never retain a provider URL, response body or raw error. */
+import type {SafeImageryDiagnostics} from './imagery-tile-diagnostics.js';
 export type MapFailureKind='NETWORK'|'HTTP'|'AUTH'|'QUOTA'|'INVALID_RANGE'|'DECODE'|'BUDGET'|'OFFLINE_MISS'|'TIMEOUT'|'ABORT'|'UNSUPPORTED';
 export class MapResourceError extends Error {
-  constructor(readonly kind:MapFailureKind,readonly status?:number,readonly retryAfterMs?:number){super(`Map resource: ${kind}${status===undefined?'':` (${status})`}`);this.name='MapResourceError';}
+  constructor(readonly kind:MapFailureKind,readonly status?:number,readonly retryAfterMs?:number,readonly tileDiagnostics?:SafeImageryDiagnostics){super(`Map resource: ${kind}${status===undefined?'':` (${status})`}`);this.name='MapResourceError';}
 }
 export function mapRetryAfter(value:string|null,now=Date.now()){
   if(!value)return undefined;

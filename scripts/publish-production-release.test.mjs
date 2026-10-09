@@ -128,6 +128,26 @@ test("terrain-free publications keep imagery and vectors without a rendered DSM"
   assert.throws(()=>validateGeospatialAcquisitionInventory(v5),/retires all human terrain/u);
 });
 
+test('mainland display archives require paired, digest-bound, non-analytical runtime assets',async()=>{
+  const historical=JSON.parse(await readFile(new URL('../ops/production/test-fixtures/discovery-geospatial.json',import.meta.url),'utf8'));
+  const manifest=retireHumanTerrainMaps(retireLocalMapRasters(historical).manifest).manifest;
+  for(const [suffix,kind] of [['terrain','RASTER_DEM_PMTILES'],['contours','VECTOR_PMTILES']]){
+    const sourceId='dgt-mainland-topographic-'+suffix,fileName=suffix+'-fixture.pmtiles',sha256='a'.repeat(64),byteSize=123;
+    manifest.artifacts.push({sourceId,artifactId:sourceId,fileName,sha256,byteSize});
+    manifest.catalog.sources.push({sourceId,kind,role:suffix==='terrain'?'LIDAR_DEM':'LIDAR_CONTOURS',terrainPurpose:'VISUALIZATION',
+      nativeResolutionMetres:10,minimumZoom:0,maximumZoom:14,sourceLayer:'contours',rights:{analysisAllowed:false},
+      derivation:{algorithm:'DGT_MDT10_MAINLAND_DISPLAY_V1'},archiveUrl:manifest.publicMapOrigin+'/maps/'+fileName,archiveSha256:sha256,archiveByteSize:byteSize});
+  }
+  assert.deepEqual(geospatialRuntimeBindings(manifest),{imagery:imagery(),terrainRender:null});
+  const terrain=manifest.catalog.sources.find(source=>source.sourceId==='dgt-mainland-topographic-terrain');
+  for(const patch of [{terrainPurpose:'BOTH'},{archiveSha256:'b'.repeat(64)},{rights:{analysisAllowed:true}},{maximumZoom:15}]){
+    const changed=structuredClone(manifest);Object.assign(changed.catalog.sources.find(source=>source.sourceId===terrain.sourceId),patch);
+    assert.throws(()=>geospatialRuntimeBindings(changed),/mainland display/);
+  }
+  manifest.catalog.sources=manifest.catalog.sources.filter(source=>source.sourceId!=='dgt-mainland-topographic-contours');
+  assert.throws(()=>geospatialRuntimeBindings(manifest),/mainland display/);
+});
+
 test("new publications reject retired geospatial inventories", () => {
   for (const schemaVersion of [undefined, 1, 2, 3]) {
     const retired = inventory();

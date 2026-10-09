@@ -6,9 +6,9 @@ import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMedia
 import {RockdevPlaceMediaResponseV5Schema,RockdevProblemCreateRequestV3Schema} from '@topomare/rockdev-contracts';
 export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
 const time = '2026-09-18T12:00:00.000Z';
-export function photoTopoFixture(fulfill, base, raster) {
+export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
   const places = new Map(), uploads = new Map(), photos = new Map(), documents = new Map();
-  const writes = [];
+  const writes = [], launches=new Map();
   const capabilities={canAddProblem:true,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
     canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
   let lostCompletion = false;
@@ -89,10 +89,20 @@ export function photoTopoFixture(fulfill, base, raster) {
       const body=JSON.parse(request.postData);writes.push({path,body});
       const doc=[...documents.values()].find(item=>item.record.lines.some(line=>line.id===match[1]));
       if(!doc)throw Error('Editor launch did not name a saved problem');
-      await fulfill(requestId,RockdevEditorLaunchResponseSchema.parse({launchId:randomUUID(),problemId:match[1],
+      const launchId=randomUUID();launches.set(launchId,match[1]);
+      const line=doc.record.lines.find(line=>line.id===match[1]);
+      const parameters=new URLSearchParams({session:fixtureSession,launch:launchId,problem:match[1],code:line.stableCode,layer:'42'});
+      await fulfill(requestId,RockdevEditorLaunchResponseSchema.parse({launchId,problemId:match[1],
         drawingDocumentId:doc.record.id,expiresAt:'2099-09-18T12:00:00.000Z',
-        editorUrl:`${base}/drawpile.html?session=${fixtureSession}`,preset:{color:'#ff334e',opacity:1,
+        editorUrl:workflowEntry?`${workflowEntry}?${parameters}`:`${base}/drawpile.html?session=${fixtureSession}`,preset:{color:'#ff334e',opacity:1,
           widthPixels:12,dashPaintWidths:3,dashGapWidths:2,eraserWidthMultiplier:2}}));return true;
+    }
+    match = path.match(/^\/api\/v6\/rockdev\/topo-problems\/([^/]+)\/editor-done$/u);
+    if(workflowEntry&&match&&request.method==='POST'){
+      const body=JSON.parse(request.postData);
+      if(launches.get(body.launchId)!==match[1])throw Error('Editor finish must release its own scoped launch');
+      writes.push({path,body});launches.delete(body.launchId);
+      await fulfill(requestId,{problemId:match[1],released:true,revisionRequested:true});return true;
     }
     match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/topo$/u);
     if (match && request.method === 'POST') {

@@ -1,6 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {EtagMismatch} from 'pmtiles';
-import {openPersistentPmtiles} from '../src/offline-pmtiles.js';
+import {EtagMismatch,TileType,type Header} from 'pmtiles';
+import type {AddProtocolAction} from 'maplibre-gl';
+import {openPersistentPmtiles,installPersistentPmtilesProtocol} from '../src/offline-pmtiles.js';
 
 let sequence=0;
 const source=()=>openPersistentPmtiles(`https://example.test/maps/${++sequence}.pmtiles`,'version-2').source;
@@ -13,6 +14,20 @@ function setup(){
 }
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers();});
 describe('PMTiles transport and optional persistence',()=>{
+  it('settles absent raster tiles as 404 without inventing data or hiding transport failures',async()=>{
+    let handler:AddProtocolAction|undefined;
+    const archive=installPersistentPmtilesProtocol((_scheme,value)=>{handler=value;},'https://example.test/absent.pmtiles','v1');
+    vi.spyOn(archive,'getHeader').mockResolvedValue({tileType:TileType.Png} as Header);
+    const tile=vi.spyOn(archive,'getZxy').mockResolvedValue(undefined);
+    const request={url:'pmtiles://https://example.test/absent.pmtiles/14/100/100',type:'image' as const};
+    expect(handler).toBeDefined();
+    await expect(handler!(request,new AbortController())).rejects.toMatchObject({kind:'HTTP',status:404});
+    tile.mockRejectedValue(new Error('test upstream failure'));
+    await expect(handler!(request,new AbortController())).rejects.toThrow('test upstream failure');
+    tile.mockResolvedValue({data:new Uint8Array([1,2,3]).buffer});
+    expect((await handler!(request,new AbortController())).data).toEqual(new Uint8Array([1,2,3]));
+    vi.restoreAllMocks();
+  });
   it('does not discard valid online bytes when cache.put fails',async()=>{
     const cache=setup();cache.put.mockRejectedValue(new DOMException('full','QuotaExceededError'));
     expect(new Uint8Array((await source().getBytes(4,4)).data)).toEqual(new Uint8Array([1,2,3,4]));

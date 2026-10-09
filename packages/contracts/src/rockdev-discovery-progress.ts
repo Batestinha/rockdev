@@ -46,7 +46,7 @@ export const DiscoveryScanCoveragePropertiesSchema=z.object({id:z.string().min(1
   center:z.tuple([z.number(),z.number()]),cellAreaSquareMetres:z.number().positive(),
   sourceCoverage:z.object({lidar:DiscoverySourceCoverageSchema,imagery:DiscoverySourceCoverageSchema}).strict(),
 }).strict();
-const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','TRAIN','EVALUATE','DOWNLOAD','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES']),
+const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','TRAIN','EVALUATE','DOWNLOAD','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES']),
   modality:z.enum(['LIDAR','VISUAL']).nullable(),stage:DiscoveryStageSchema,priority:PriorityExplanationSchema.optional(),
   center:z.tuple([z.number(),z.number()]).nullable(),completedAt:IsoDateTimeSchema.nullable(),
   retryAt:IsoDateTimeSchema.nullable(),failureCode:z.string().max(128).nullable(),attempts:z.number().int().nonnegative(),

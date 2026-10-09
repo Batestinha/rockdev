@@ -26,6 +26,10 @@ import {
   type GoogleClusterPointProperties,
 } from "./google-map-clusters.js";
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
+import {placeMapHit,candidateMapHit,osmMapHit,accessMapHits,scanMapHit,geometryCoordinates,type MapHit} from './map-hits.js';
+import {collectSpatialMapHits,type MapHitTarget} from './map-hit-spatial.js';
+import {googleMapHitProjection} from './google-map-hit-projection.js';
+import {googleHitHighlight} from './google-hit-highlight.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -47,7 +51,7 @@ const sameGoogleView=(a:GoogleViewState,b:GoogleViewState)=>
 type GoogleMarkerItem = {
   id:string;coordinate:[number,number];selected:boolean;title:string;icon:string;image:()=>ImageData;size:number;
   collisionBehavior:"REQUIRED_AND_HIDES_OPTIONAL"|"OPTIONAL_AND_HIDES_LOWER_PRIORITY";
-  sizePreserved:boolean;zIndex:number;activate:()=>void;
+  sizePreserved:boolean;zIndex:number;activate:()=>void;hits?:()=>MapHit[];
 };
 
 export function GooglePlaceMap(props: Props) {
@@ -74,7 +78,8 @@ export function GooglePlaceMap(props: Props) {
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
   const [osmMessage,setOsmMessage]=useState<string>();
   const [coverageMessage,setCoverageMessage]=useState<string>();
-  const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string;road:boolean}>());
+  const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string;road:boolean;hit?:MapHit}>());
+  const coverageHits=useRef<MapHit[]>([]);
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; item:GoogleMarkerItem; activate: () => void }>());
   const clusterIdentity=useRef(new GoogleClusterIdentity());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
@@ -94,6 +99,24 @@ export function GooglePlaceMap(props: Props) {
     latest.current.onRequireMapLibre?.('Google 3D cannot pick a terrain coordinate for a long press. Continue in MapLibre; the 3D map stays loaded.');
   },target=>!!mapHost.current?.contains(target));
   const profileStart=useRef<[number,number]|undefined>(undefined),measurement=useRef(0);
+  function dispatchGoogleHits(event:Event|undefined,extra:readonly MapHit[]=[],fallback?:[number,number]){
+    const p=latest.current,instance=map.current;if(!p.active||!instance)return;
+    const native=(event as Event&{position?:{lng:number;lat:number}}|undefined)?.position;
+    const coordinate:[number,number]|undefined=native&&Number.isFinite(native.lng)&&Number.isFinite(native.lat)?[native.lng,native.lat]:fallback;
+    if(!coordinate)return;
+    if(p.inspectCoordinate||p.markerPlacementEnabled||p.coordinatePicking||p.terrainTool!=='NONE'){
+      void primaryCoordinate({position:{lng:coordinate[0],lat:coordinate[1]}} as unknown as Event);return;
+    }
+    if(p.approachDraft||p.geometryDraft||p.selectingScanCells)return;
+    if(!p.onMapHits)return;
+    const targets:MapHitTarget[]=[];
+    for(const {item} of markers.current.values())if(item.hits)targets.push({geometry:{type:'Point',coordinates:item.coordinate},pointRadius:item.size/2,hits:item.hits});
+    for(const {hit} of osmElements.current.values())if(hit)targets.push({geometry:hit.geometry,hits:()=>[hit]});
+    for(const footprint of p.containerFootprints??[])if(footprint.interactive)targets.push({geometry:footprint.place.footprint,hits:()=>[placeMapHit(footprint.place)!]});
+    for(const hit of coverageHits.current)targets.push({geometry:hit.geometry,hits:()=>[hit]});
+    if(p.accessOverlay)for(const hit of accessMapHits(p.accessOverlay))targets.push({geometry:hit.geometry,hits:()=>[hit]});
+    p.onMapHits(collectSpatialMapHits(targets,coordinate,googleMapHitProjection(instance,container.current?.clientHeight||700),extra,Math.min(22,Math.ceil(camera.current.zoom)+2)));
+  }
   useEffect(()=>{profileStart.current=undefined;measurement.current++;},[props.terrainTool,props.active]);
   useEffect(()=>{
     const instance=map.current,sdk=library.current,coordinate=props.draftMarker;
@@ -110,7 +133,7 @@ export function GooglePlaceMap(props: Props) {
     if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate);return;}
     if(p.markerPlacementEnabled){p.onDraftMarkerChange?.(coordinate);return;}
     if(p.coordinatePicking){p.onCoordinatePick(...coordinate);return;}
-    if(p.terrainTool==='NONE')return;
+    if(p.terrainTool==='NONE'){dispatchGoogleHits(event);return;}
     // Google's click supplies only the location. All analytical elevation
     // values come from Rockdev's retained numeric product, never Google's mesh.
     const sampler=new PublishedTerrainSampler(p.rasterLayers?.find(layer=>layer.kind==='ELEVATION'),p.online!==false),issued=++measurement.current;
@@ -129,7 +152,7 @@ export function GooglePlaceMap(props: Props) {
     type:'Feature' as const,geometry:candidate.location,properties:{id:candidate.candidateId,
       selected:false} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates]);
-  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport),[props.hierarchyPlaces,zoom,osmViewport]);
+  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
     [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);
@@ -322,11 +345,13 @@ export function GooglePlaceMap(props: Props) {
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
         const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled]);keep.add(key);
         if(osmElements.current.get(key)?.signature===signature)continue;
+        const hit=feature.kind!=='LABEL'?osmMapHit(feature.kind,feature.key,feature.geometry,feature.properties):undefined;
         const element=createGoogleOsmElement(sdk,feature,{names:props.labelsEnabled,
+          ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
           onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)});
         if(!element)continue;
         const previous=osmElements.current.get(key)?.element;instance.append(element);
-        osmElements.current.set(key,{element,signature,road:feature.kind==='ROAD'});previous?.remove();
+        osmElements.current.set(key,{element,signature,road:feature.kind==='ROAD',...(hit?{hit}:{})});previous?.remove();
       }
       for(const [key,value] of osmElements.current)if(!keep.has(key)){value.element.remove();osmElements.current.delete(key);}
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
@@ -336,10 +361,11 @@ export function GooglePlaceMap(props: Props) {
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;
-    const clear=()=>{for(const value of polygons.current.values())value.element.remove();polygons.current.clear();};
+    const clear=()=>{for(const value of polygons.current.values())value.element.remove();polygons.current.clear();coverageHits.current=[];};
     if(!instance||!sdk||!props.active){clear();setCoverageMessage(undefined);return;}
     const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
       props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
+    coverageHits.current=coverage.features.map(scanMapHit);
     if(props.geologyOutline)coverage.features.push({type:'Feature',id:'geology-outline',geometry:props.geologyOutline,properties:{selected:false,color:'#e11d48',opacity:0,stage:'Selected geological unit',borderColor:'#e11d48',borderWidth:3}});
     for(const cell of props.scanningCells??[]){
       coverage.features.push({type:'Feature',id:`plan:${cell.x}:${cell.y}`,geometry:cell.geometry,
@@ -363,7 +389,8 @@ export function GooglePlaceMap(props: Props) {
         parts.forEach((rings,index)=>{
           const key=`${feature.id}:${index}`,signature=JSON.stringify([rings,feature.properties]);keep.add(key);
           const retained=polygons.current.get(key);
-          if(retained?.signature===signature){if(!retained.interactive)usedFallback=true;return;}
+          const selectable=coverageHits.current.some(hit=>hit.id===String(feature.id));
+          if(retained?.signature===signature){if(selectable&&!retained.interactive)usedFallback=true;return;}
           const color=String(feature.properties!.color),opacity=Math.max(0,Math.min(1,Number(feature.properties!.opacity)));
           const polygon=createGoogleCoveragePolygon(sdk,rings,{
             strokeColor:feature.properties!.selected?'#facc15':String(feature.properties!.borderColor),
@@ -371,8 +398,10 @@ export function GooglePlaceMap(props: Props) {
             fillColor:googleCoverageFillColor(color,opacity),
           });
           polygon.element.setAttribute('aria-label',`Scan coverage: ${feature.properties!.stage}`);
-          if(polygon.interactive)polygon.element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(feature.id)));
-          else usedFallback=true;
+          if(polygon.interactive&&selectable)polygon.element.addEventListener('gmp-click',event=>{
+            event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[scanMapHit(feature)],geometryCoordinates(feature.geometry)[0]);
+            else latest.current.onScanCoverageSelect?.(String(feature.id));});
+          else if(selectable)usedFallback=true;
           created.push({key,signature,...polygon});
         });
       }
@@ -392,29 +421,41 @@ export function GooglePlaceMap(props: Props) {
 
   useEffect(()=>{
     for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
-    const instance=map.current,sdk=library.current,place=props.selectedFootprint;
-    if(!instance||!sdk||!props.active||!place)return;
-    for(const rings of [place.footprint.coordinates]){
-      const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor('#facc15',0.16),
-        strokeColor:'#facc15',strokeWidth:4});
+    const instance=map.current,sdk=library.current;
+    if(!instance||!sdk||!props.active)return;
+    const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
+    for(const {place,active,interactive} of footprints){
+      const polygon=createGoogleCoveragePolygon(sdk,place.footprint.coordinates,{fillColor:googleCoverageFillColor('#facc15',active?.12:.035),
+        strokeColor:'#facc15',strokeWidth:active?3:1.5});
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
+      if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
+        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[placeMapHit(place)!],place.labelPoint.coordinates as [number,number]);
+        else latest.current.onSelect(place.placeId);});
       instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
     }
     return()=>{for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];};
-  },[props.active,props.selectedFootprint,revision]);
+  },[props.active,props.selectedFootprint,props.containerFootprints,revision]);
 
   useEffect(()=>{
     for(const element of accessElements.current)element.remove();accessElements.current=[];
     const instance=map.current,sdk=library.current,overlay=props.accessOverlay;
     if(!instance||!sdk||!props.active||!overlay)return;
     const created:HTMLElement[]=[];
-    for(const line of overlay.lines){const element=createGoogleAccessLine(sdk,line,props.approachDraft?undefined:overlay.onPaths);
+    const hits=accessMapHits(overlay);
+    for(const line of overlay.lines){const element=createGoogleAccessLine(sdk,line,props.approachDraft?undefined:overlay.onPaths,
+      props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[0]):undefined);
       if(element)created.push(element);}
     for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking);
-      if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();overlay.onParking(parking.parkingId);});created.push(element);}
+      if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();
+        if(latest.current.onMapHits)dispatchGoogleHits(event,hits.filter(hit=>hit.key==='parking:'+parking.parkingId),parking.coordinate);
+        else overlay.onParking(parking.parkingId);});created.push(element);}
     if(created.length)instance.append(...created);accessElements.current=created;
     return()=>{for(const element of created)element.remove();accessElements.current=[];};
   },[props.active,props.accessOverlay,props.approachDraft,props.frameWindow,revision]);
+  useEffect(()=>{
+    const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active||!props.highlightedHit)return;
+    const elements=googleHitHighlight(sdk,props.highlightedHit);instance.append(...elements);return()=>elements.forEach(element=>element.remove());
+  },[props.active,props.highlightedHit,revision]);
 
   useEffect(()=>{
     const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;
@@ -437,11 +478,17 @@ export function GooglePlaceMap(props: Props) {
     if(!props.active||!map.current||!node||node.nextExpansionZoom===null||focused.current.explore===props.exploreNode?.revision)return;
     focused.current.explore=props.exploreNode?.revision;
     const height=container.current?.clientHeight||700;
-    const targetZoom=Math.max(camera.current.zoom,node.nextExpansionZoom);
     const mobile=window.matchMedia('(max-width: 800px)').matches;
+    const width=container.current?.clientWidth||1000;
+    const [[west,south],[east,north]]=node.bounds;
+    const usableWidth=Math.max(100,width-(mobile?48:Math.min(440,width*.4)+48));
+    const usableHeight=Math.max(100,height-(mobile?Math.min((props.mapBottomInset??0)+64,height*.45):112));
+    const cosine=Math.max(.2,Math.cos(node.point[1]*Math.PI/180));
+    const fitScale=Math.min(usableWidth*360/(512*Math.max(east-west,1e-5)),usableHeight*360*cosine/(512*Math.max(north-south,1e-5)));
+    const fitZoom=Math.max(3,Math.min(20,Math.log2(fitScale)-1));
+    const targetZoom=props.exploreNode?.fitBounds?fitZoom:Math.max(camera.current.zoom,node.nextExpansionZoom);
     const latitudeSpan=360*height/(512*2**targetZoom)*Math.cos(node.point[1]*Math.PI/180);
     const panelShift=mobile?latitudeSpan*Math.min(.25,(props.mapBottomInset??0)/(2*height)):0;
-    const width=container.current?.clientWidth||1000;
     const longitudeShift=mobile?0:360/(512*2**targetZoom)*Math.min(200,width*.2);
     moveCamera({...camera.current,center:[node.point[0]+longitudeShift,node.point[1]-panelShift],zoom:targetZoom});
   },[props.active,props.exploreNode?.revision,props.mapBottomInset,revision]);
@@ -491,6 +538,7 @@ export function GooglePlaceMap(props: Props) {
       const place=placesById.get(node.placeId);if(!place)continue;
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
+        hits:()=>[placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!],
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
         image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:true,
@@ -511,6 +559,7 @@ export function GooglePlaceMap(props: Props) {
         const group=groupsById.get(result.clusterId)!,selected=group.members.includes(props.selectedDetectorCandidateId??'');
         const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
         items.push({id:group.id,coordinate:result.coordinate,selected,
+          hits:()=>group.members.slice(0,1001).flatMap(id=>{const candidate=candidatesById.get(id);return candidate?[candidateMapHit(candidate)]:[];}),
           title:`${result.count.toLocaleString()} discovery candidates`,
           icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${selected}`,
           image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,selected),size,sizePreserved:true,
@@ -522,6 +571,7 @@ export function GooglePlaceMap(props: Props) {
       const candidate=candidatesById.get(result.id);if(!candidate)continue;
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
+        hits:()=>[candidateMapHit(candidate)],
         title:`${candidatePresentation[candidate.candidateKind].label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
         icon:`candidate:${candidate.candidateKind}:${candidate.status}`,image:()=>discoveryMarkerImage(candidate.candidateKind,candidate.status),
         size:selected?44:36,sizePreserved:true,
@@ -545,6 +595,7 @@ export function GooglePlaceMap(props: Props) {
         const markerKind=place?.kind==='BOULDER'?place.featureKind:child.kind;
         const lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
         items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
+          ...(place?{hits:()=>[placeMapHit(place)!]}:{}),
           icon:`fan:${markerKind}:${lifecycle}`,image:()=>markerImage(markerKind,lifecycle),size:36,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:600,
           activate:()=>latest.current.onSelect(child.placeId)});
@@ -562,7 +613,7 @@ export function GooglePlaceMap(props: Props) {
     for (const item of items) {
       let marker = markers.current.get(item.id);
       const signature = JSON.stringify([item.coordinate,item.title,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex]);
-      if(marker?.signature===signature){marker.activate=item.activate;continue;}
+      if(marker?.signature===signature){marker.activate=item.activate;marker.item=item;continue;}
       const iconKey=`${item.icon}:${item.size}`;
       let icon = icons.current.get(iconKey);
       if (!icon) {
@@ -582,7 +633,8 @@ export function GooglePlaceMap(props: Props) {
         const record={element,signature,item,activate:item.activate};
         element.position={lng:item.coordinate[0],lat:item.coordinate[1]};element.title=item.title;
         element.zIndex=item.zIndex;
-        element.addEventListener("gmp-click",event=>{event.stopPropagation();record.activate();});
+        element.addEventListener("gmp-click",event=>{event.stopPropagation();
+          if(latest.current.onMapHits&&record.item.hits)dispatchGoogleHits(event,record.item.hits(),record.item.coordinate);else record.activate();});
         // The optimized renderer requires images inside a frame-owned template.
         // A direct <img> is silently ignored. This keeps the shared MapLibre
         // artwork without thousands of custom-HTML overlays in Google's scene.

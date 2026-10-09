@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema, canonicalJson, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
+import {ApproachNetworkManifestSchema,ApproachNetworkShardSchema, canonicalJson,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
 import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
@@ -73,7 +73,13 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
         if(entry.size!==file.byteSize)throw new Error("Map file size differs from manifest");
         await hashRange(h,offset,entry.size,digest,outer);
         if(digest.digest("hex")!==file.sha256)throw new Error("Map file digest differs from manifest");
-        if(file.kind==='GEOLOGY_CONTEXT'){
+        if(file.kind==='IMAGERY_PROVENANCE'){
+          if(entry.size>8*1024**2)throw Error('Imagery provenance exceeds its byte bound');
+          const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
+          const text=new TextDecoder('utf8',{fatal:true}).decode(bytes);
+          const proof=assertPackImageryProvenance(JSON.parse(text),manifest!.plan);
+          if(text!==canonicalJson(proof))throw Error('Imagery provenance must be canonical');
+        }else if(file.kind==='GEOLOGY_CONTEXT'){
           if(entry.size>32*1024**2)throw Error('Offline geology exceeds its size bound');
           const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
           const packet=OfflineGeologyPacketSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));

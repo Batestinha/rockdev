@@ -31,15 +31,14 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
     return()=>controller.abort();},[hasGeology,online,west,south,east,north,zoom,lnegPage]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
-  const groups=[{title:'Geology',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind==='GEOLOGY')},
-    {title:'Imagery',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind!=='GEOLOGY')}];
+  const groups=[{title:'Underlays',states:shownStates}];
   const move=(group:MapLayerState[],index:number,offset:number)=>{const other=group[index+offset];if(!other)return;
     const next=[...states],from=next.findIndex(s=>s.id===group[index]!.id),to=next.findIndex(s=>s.id===other.id);
     next[to]=next[from]!;next[from]=other;onChange(next);};
   return <section aria-label={t("Map layers")} className={`raster-layer-panel${compact?' raster-layer-panel--compact':''}`}>
     {!compact?<Typography.Title level={5}>{t("Layers")}</Typography.Title>:null}
     {children}
-    <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t('Top layer first. Reorder any underlay; objects and paths stay above.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={tm(error)}/>:null}
     {threeD?<Typography.Paragraph type="secondary">{t("Google photorealistic textures are the 3D basemap. Optional overlays replace surface colours; orthophotos can stretch across walls. 2D layer settings are kept separately. Measurements use retained source data.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>

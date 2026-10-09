@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 // same trusted Chromium mouse events directly, without those per-move probes.
 // The caller still records scheduled dispatch time, awaits every acknowledgement,
 // and accounts for every coalesced movement at an actual camera-changing frame.
-export async function chromiumPointerActions(page){
+export async function chromiumPointerActions(page,{shiftKey=false}={}){
   const session=await page.context().newCDPSession(page);
   let x=0,y=0,button='none',buttons=0,disposed=false;
-  const send=type=>session.send('Input.dispatchMouseEvent',{type,x,y,button,buttons,modifiers:0,
+  const send=type=>session.send('Input.dispatchMouseEvent',{type,x,y,button,buttons,modifiers:shiftKey?8:0,
     timestamp:(performance.timeOrigin+performance.now())/1000,
     ...(type==='mouseMoved'?{force:buttons?.5:0}:{clickCount:1})});
   const up=async()=>{

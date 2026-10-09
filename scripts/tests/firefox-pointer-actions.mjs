@@ -6,7 +6,8 @@ export const hasFirefoxPointer=page=>ports.has(page);
 /** Standard WebDriver timed actions on this task's own Firefox. One timed
  * gesture avoids a driver/content/compositor round trip before every sample.
  * No DOM-dispatched input or camera mutation. Diagnostic until qualified. */
-export async function firefoxPointerActions(page,{nativeStream=false}={}){
+export async function firefoxPointerActions(page,{nativeStream=false,shiftKey=false,button:requestedButton}={}){
+  assert(requestedButton===undefined||['left','middle'].includes(requestedButton));
   const port=ports.get(page);assert(Number.isInteger(port),'Owned Firefox session port required');
   const {command,close}=await firefoxSession(port);
   try{
@@ -29,7 +30,7 @@ export async function firefoxPointerActions(page,{nativeStream=false}={}){
         drag:async({from,to,y,rotation,round,buttonDwellMs})=>{
           const result=await chrome('WebDriver:ExecuteAsyncScript',{script:`
             const [gesture,done]=arguments,win=window,browser=win.gBrowser.selectedBrowser;
-            const rect=browser.getBoundingClientRect(),button=gesture.rotation?1:0,buttons=gesture.rotation?4:1;
+            const rect=browser.getBoundingClientRect(),button=gesture.button==='middle'?1:0,buttons=button===1?4:1;
             const wait=ms=>new Promise(resolve=>win.setTimeout(resolve,ms)),sent=[];
             let x=gesture.from,y=gesture.y,held=false;
             const send=(type,x,y,buttons,callback)=>{
@@ -37,7 +38,7 @@ export async function firefoxPointerActions(page,{nativeStream=false}={}){
               if(x<0||y<0||x>rect.width||y>rect.height)throw Error('Pointer outside owned browser');
               win.synthesizeMouseEvent(type,Math.floor(x)+rect.left,Math.floor(y)+rect.top,
                 {identifier:win.windowUtils.DEFAULT_MOUSE_POINTER_ID,button:type==='mousemove'?0:button,
-                  buttons,clickCount:type==='mousemove'?0:1,modifiers:0,pressure:0,inputSource:win.MouseEvent.MOZ_SOURCE_MOUSE},
+                  buttons,clickCount:type==='mousemove'?0:1,modifiers:gesture.shiftKey?1:0,pressure:0,inputSource:win.MouseEvent.MOZ_SOURCE_MOUSE},
                 {isDOMEventSynthesized:true,isWidgetEventSynthesized:false,isAsyncEnabled:true,toWindow:true},callback);
             };
             const release=()=>{if(held){held=false;send('mouseup',x,y,0);}delete win.__rockdevNativePointer;};
@@ -58,10 +59,11 @@ export async function firefoxPointerActions(page,{nativeStream=false}={}){
               await new Promise(resolve=>send('mouseup',x,y,0,resolve));held=false;delete win.__rockdevNativePointer;
               done({sent,lateness});
             })().catch(error=>{release();done({error:error.message});});
-          `,args:[{from,to,y,rotation,round,buttonDwellMs}],newSandbox:false,sandbox:null,scriptTimeout:15000});
+          `,args:[{from,to,y,rotation,round,buttonDwellMs,shiftKey,button:requestedButton??(rotation?'middle':'left')}],newSandbox:false,sandbox:null,scriptTimeout:15000});
           const value=result.value??result;assert(!value.error,value.error);return value;
         }};
     }
+    assert(!shiftKey&&requestedButton===undefined,'Modified input requires the qualified native stream');
     return {kind:'marionette-w3c-diagnostic',dispose:close,up:async()=>command('WebDriver:ReleaseActions'),
       drag:async({from,to,y,rotation,round,buttonDwellMs})=>{
         const move=(x,y,duration)=>({type:'pointerMove',origin:'viewport',x:Math.round(x),y:Math.round(y),duration});

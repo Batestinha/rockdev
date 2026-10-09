@@ -158,8 +158,19 @@ export function geospatialRuntimeBindings(manifest) {
   if(imagery?.kind!=="XYZ_RASTER"||imagery.mosaic!==true||manifest.catalog.sources.some(s=>s.sourceId.startsWith("arrabida-")||(s.role==="IMAGERY_BASEMAP"&&"archiveUrl" in s)))
     fail("national imagery must use the shared online mosaic without regional archives");
   const terrain=manifest.catalog.sources.find(s=>s.sourceId==="portugal-copernicus-dsm"),artifact=manifest.artifacts.find(a=>a.sourceId===terrain?.sourceId);
+  const displayIds=['dgt-mainland-topographic-terrain','dgt-mainland-topographic-contours'];
+  const display=manifest.catalog.sources.filter(source=>displayIds.includes(source.sourceId));
+  if(display.length){
+    const dem=display.find(source=>source.sourceId===displayIds[0]),contours=display.find(source=>source.sourceId===displayIds[1]);
+    if(display.length!==2||dem?.kind!=='RASTER_DEM_PMTILES'||dem.terrainPurpose!=='VISUALIZATION'||dem.nativeResolutionMetres!==10||
+      dem.derivation?.algorithm!=='DGT_MDT10_MAINLAND_DISPLAY_V1'||dem.minimumZoom!==0||dem.maximumZoom!==14||
+      contours?.kind!=='VECTOR_PMTILES'||contours.role!=='LIDAR_CONTOURS'||contours.sourceLayer!=='contours'||
+      display.some(source=>source.rights.analysisAllowed||!manifest.artifacts.some(item=>item.sourceId===source.sourceId&&
+        source.archiveUrl===`${manifest.publicMapOrigin}/maps/${item.fileName}`&&source.archiveSha256===item.sha256&&source.archiveByteSize===item.byteSize)))
+      fail('mainland display terrain and contour bindings differ');
+  }
   if(!terrain){
-    if(manifest.catalog.sources.some(s=>['LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS'].includes(s.role))||
+    if(manifest.catalog.sources.some(s=>['LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS'].includes(s.role)&&!displayIds.includes(s.sourceId))||
       manifest.artifacts.some(a=>a.sourceId==='portugal-copernicus-dsm'))
       fail("retired terrain runtime still has human map artifacts");
     return {imagery:{sourceId:"ortofotos",delivery:"ONLINE_WMS"},terrainRender:null};
@@ -498,7 +509,7 @@ async function main() {
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
     "# Activation flags remain in the reviewed production runtime environment.",
-    "ROCKDEV_MIGRATION_TARGET=254_dgt_provider_account_provenance.sql",
+    "ROCKDEV_MIGRATION_TARGET=275_published_imagery_overviews.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

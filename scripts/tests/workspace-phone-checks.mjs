@@ -76,7 +76,6 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await resize(390,844);
   await tap('[aria-label="Account and settings"]');await tap('.app-shell-utilities [aria-label="Idioma"]');
   await named('English','.ant-select-item-option');await eventually(()=>evaluate("document.documentElement.lang==='en'"));
-  await tap('[aria-label="Account and settings"]');
   if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
     await tap('[aria-label="Account and settings"]');
   await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
@@ -104,6 +103,9 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await record('phone-map-selection-opens-intermediate',true);
   const downToPeek=await handle();await gesture(downToPeek,{x:downToPeek.x,y:downToPeek.y+260});
   await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  // React publishes the detent before the 220 ms CSS height transition ends.
+  // Wait for its exact settled size, not an intermediate animation frame.
+  await eventually(async()=>Math.abs((await panelHeight())-Math.min(152,Math.max(120,844*.17)))<=2,3000);
   const peekHeight=await panelHeight();
   assert(peekHeight>=120&&peekHeight<=153,'Sheet did not settle at the peek detent');
   assert(await evaluate("document.querySelector('.workspace-detail-panel--compact')!==null"),'Peek does not expose a glanceable card');
@@ -132,19 +134,24 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
   await tap('[aria-label="Open search"]');
   await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters');
-  await tap('[aria-label="Filter characteristics"]');
-  await eventually(()=>evaluate("!!document.querySelector('.characteristic-filter-list')"));
-  const popover=await evaluate("(()=>{const r=document.querySelector('.ant-popover').getBoundingClientRect();return {left:r.left,right:r.right};})()");
-  assert(popover.left>=-1&&popover.right<=391,'Characteristic popover exceeds phone width');
-  await record('phone-characteristic-popover',true);await tap('.workspace-filter-toggle');await tap('.workspace-filter-toggle');
-  // A different button dismisses the portaled characteristic popover.
-  await tap('.workspace-filter-toggle');
-  await tap('[aria-label="Close search"]');
+  await tap('.workspace-mobile-search[aria-label="Close search"]');
+  await eventually(()=>evaluate("document.querySelector('.rockdev-command-bar').dataset.mobileOpen==='false'&&document.querySelector('.workspace-mobile-search').getAttribute('aria-expanded')==='false'"));
+  await record('phone-header-close-hides-search-and-expanded-filters',true);
+  await tap('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
+  const characteristics=await evaluate("(()=>{const r=document.querySelector('[data-map-control-section=\"characteristics\"]').getBoundingClientRect();return {left:r.left,right:r.right};})()");
+  assert(characteristics.left>=-1&&characteristics.right<=391,'Inline characteristic filters exceed phone width');
+  assert(await evaluate("['objects','stages','characteristics'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  await tap('.characteristic-filter-list--inline input[type="checkbox"]');
+  await eventually(()=>evaluate("document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
+  await named('Clear characteristics');
+  await record('phone-inline-map-characteristics-and-expanded-filter-sections',true);
+  await tap('.rockdev-map-legend > summary');
   await tap('[aria-label="Account and settings"]');
-  await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Scanning plan\"]')"));
+  await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Live detection activity\"]')"));
   assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Task surfaces must open at the near-full detent');
-  if(fixtureRole==='viewer')assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Scanning plan\"] button')].some(e=>e.textContent.trim()==='Add stage')"),false,'Viewer can modify scanning stages');
-  await fit('phone-scanning-plan');
+  if(fixtureRole!=='admin'&&fixtureRole!=='full')assert.equal(await evaluate("document.querySelectorAll('.manual-scanning-selections').length"),0,'Non-admin can modify the scanning queue');
+  await fit('phone-current-discovery-panel');
   const panelCanScroll=()=>evaluate("(()=>{const p=document.querySelector('#workspace-context');return p.scrollHeight>p.clientHeight;})()");
   if(!await panelCanScroll()){
     const expanded=await handle();await gesture(expanded,{x:expanded.x,y:300});
@@ -156,14 +163,14 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const sticky=await evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect(),p=document.querySelector('#workspace-context').getBoundingClientRect();return Math.abs(r.top-p.top)<2;})()");
   assert(sticky,'Scrolled panel lost its resize handle');await record('phone-touch-panel-scroll-and-sticky-handle',true);
   if(fixtureRole==='admin'){
-    const rootOrder=()=>evaluate(`[...document.querySelectorAll('[aria-label="Scanning plan"] > article.priority-rule')]
-      .map(e=>e.getAttribute('aria-label')??e.id)`);
-    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections do not start first by default');
-    await tap('[aria-label="Move explicit manual selections down"]');
-    assert.equal((await rootOrder())[1],'Explicit manual selections','Manual selections could not move between scanning stages');
-    await tap('[aria-label="Move explicit manual selections up"]');
-    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections could not return to the default queue position');
-    await named('Add group');await named('Add stage');await fit('phone-scanning-stage-and-group-controls');
+    const names=()=>evaluate("[...document.querySelectorAll('.manual-selection-list > article > strong')].map(e=>e.textContent)");
+    await eventually(async()=> (await names()).length===2);
+    assert.deepEqual(await names(),['Fixture selection 1','Fixture selection 2']);
+    await evaluate("(()=>{const row=[...document.querySelectorAll('.manual-selection-list > article')].find(e=>e.querySelector('strong').textContent==='Fixture selection 2');[...row.querySelectorAll('button')].find(e=>e.textContent==='Up').dataset.phoneQueue='true';})()");
+    await tap('[data-phone-queue]');await eventually(async()=> (await names())[0]==='Fixture selection 2');
+    await named('Pause queue');await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections').innerText.includes('The selection queue is paused.')"));
+    await named('Resume queue');await eventually(()=>evaluate("!document.querySelector('.manual-scanning-selections').innerText.includes('The selection queue is paused.')"));
+    await fit('phone-current-selection-queue-reorder-and-pause');
   }
   // Near-full intentionally sits above the floating chrome. Step it down before
   // using the app-level view switch, just as a user would.
@@ -209,7 +216,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await modalFit('phone-parking-map-dialog');
   await resize(390,450);await named('Cancel');await record('phone-parking-dialog-cancel-with-reduced-viewport',true);
   await resize(390,844);
-  await named('Draw approach');await eventually(()=>evaluate("document.body.innerText.includes('Draw a complete Sector approach')"));
+  await named('Draw approach');await eventually(()=>evaluate("document.body.innerText.includes('Draw an approach from parking')"));
   await modalFit('phone-authored-approach-dialog');
   await tap('.ant-modal-close');
   await named('Back');
@@ -227,10 +234,17 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('[aria-label="Account and settings"]');
   await tap('.app-shell-utilities [aria-label="Language"]');await named('Português','.ant-select-item-option');
   await eventually(()=>evaluate("document.documentElement.lang==='pt-PT'"));
-  await tap('[aria-label="Account and settings"]');
-  await resize(320,568);await tap('[aria-label="Abrir pesquisa"]');await tap('.workspace-filter-toggle');await fit('phone-320-portuguese-filters');
-  await tap('[aria-label="Filtrar características"]');await delay(500);
-  const translatedPopover=await evaluate("(()=>{const r=document.querySelector('.characteristic-filter-popover').getBoundingClientRect();return {left:r.left,right:r.right};})()");
-  assert(translatedPopover.left>=-1&&translatedPopover.right<=321,'Portuguese characteristic filters exceed phone width');
-  await record('phone-320-portuguese-characteristics',true);
+  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+    await tap('[aria-label="Account and settings"]');
+  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+  await resize(320,568);
+  const notices=await evaluate("(()=>{const root=document.querySelector('.workspace-global-notices'),buttons=[...root.querySelectorAll('button')];return {count:root.children.length,overflow:root.scrollWidth>root.clientWidth+1,buttons:buttons.map(button=>{const r=button.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};})};})()");
+  assert(!notices.overflow&&notices.buttons.every(button=>button.left>=0&&button.right<=320&&button.height>=44),'Retained work notices must fit a translated narrow phone without clipping actions');
+  await tap('.rockdev-map-legend > summary');
+  await record('phone-320-retained-work-notices-leave-map-controls-reachable',true,notices);
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
+  const translated=await evaluate("(()=>{const e=document.querySelector('[data-map-control-section=\"characteristics\"]'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,text:e.querySelector('summary').textContent};})()");
+  assert(translated.left>=-1&&translated.right<=321,'Portuguese characteristic filters exceed phone width');
+  assert(translated.text.includes('Características'));
+  await record('phone-320-portuguese-inline-characteristics',true);
 }

@@ -9,7 +9,12 @@ export async function nativeMapSnapshot(page,mode,anchor){
     const slot=document.querySelector(`[data-map-renderer="${mode}"]`);
     if(!slot||slot.hidden)throw Error('Requested renderer is not visible: '+mode);
     let native;
-    if(mode==='google-maps')native=slot.querySelector('iframe')?.contentWindow?.__rockdevGoogleFixture?.maps[0];
+    let googleContractMock=false;
+    if(mode==='google-maps'){
+      const frame=slot.querySelector('iframe')?.contentWindow;
+      googleContractMock=!!frame?.__rockdevGoogleFixture;
+      native=googleContractMock?frame.__rockdevGoogleFixture.maps[0]:frame?.document.querySelector('gmp-map-3d');
+    }
     else{
       const host=slot.querySelector(mode==='cesium-ion'?'.cesium-map-host':'.site-map');
       let fiber=host?.[Object.keys(host).find(key=>key.startsWith('__reactFiber'))];
@@ -45,7 +50,7 @@ export async function nativeMapSnapshot(page,mode,anchor){
         pixelError=Math.hypot(pixel.x-point.x,pixel.y-point.y);
       }
     }
-    return {mode,center,depthCenter,pixelError,sameNative,googleContractMock:mode==='google-maps'};
+    return {mode,center,depthCenter,pixelError,sameNative,googleContractMock};
   },{mode,anchor});
 }
 
@@ -74,11 +79,13 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   const summary=page.locator('.rockdev-map-legend > summary');
   const roadToggle=page.getByRole('switch',{name:'Show OSM roads',exact:true});
   const trailToggle=page.getByRole('switch',{name:'Show OSM trails',exact:true});
+  const overlays=page.locator('[data-map-control-section="overlays"]');
+  if(!await overlays.evaluate(element=>element.open))await overlays.locator(':scope > summary').click();
   await roadToggle.waitFor();
   await page.waitForFunction(()=>{const toggle=document.querySelector('[role="switch"][aria-label="Show OSM roads"]');return toggle&&!toggle.disabled;});
   assert(await roadToggle.isEnabled());assert(!await roadToggle.isChecked());
   const initialTrails=await trailToggle.isChecked();
-  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('section').querySelectorAll('[role="switch"]')).indexOf(element));
+  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="overlays"]').querySelectorAll('[role="switch"]')).indexOf(element));
   assert.equal(roadIndex,0,'OSM roads must be above trails and POIs');await roadToggle.click();
   const roadsVisible=async(mode,enabled)=>{
     await page.waitForFunction(({mode,enabled})=>{
@@ -161,6 +168,24 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   assert.equal(counts()['cesium-ion'],1);assert.equal(counts()['google-maps'],1);
   functional.push('all six directed native camera handoff contracts; Google SDK mocked, not live pixel acceptance');
   functional.push('OSM roads above independent trails; real decoded road pixels in MapLibre/Cesium; Google SDK overlay contract; no extra paid admissions');
+  await select('google-maps');
+  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500}]){
+    await page.setViewportSize(viewport);await page.waitForTimeout(500);
+    const geometry=await page.evaluate(()=>{
+      const iframe=document.querySelector('[data-map-renderer="google-maps"] iframe');
+      const native=iframe.contentDocument.querySelector('fixture-google-map').shadowRoot.querySelector('[data-fixture-native-credits]');
+      const frame=iframe.getBoundingClientRect(),local=native.getBoundingClientRect();
+      const footer=document.querySelector('.map-unified-attribution').getBoundingClientRect();
+      const legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
+      return {nativeTop:frame.top+local.top,nativeBottom:frame.top+local.bottom,footerTop:footer.top,
+        footerBottom:footer.bottom,legendBottom:legend.bottom,height:innerHeight};
+    });
+    assert(geometry.nativeBottom<=geometry.footerTop,'Workspace data credit must not cover the native SDK viewport');
+    assert(geometry.legendBottom<=geometry.nativeTop,'Legend must leave the native provider credit band unobstructed');
+    assert(geometry.footerBottom<=geometry.height+1,'Data credit must remain inside the viewport');
+    visualChecks.push({check:'google-native-footer-separation-contract-only',viewport,...geometry,passed:true});
+  }
+  functional.push('Google SDK viewport kept above data footer and mobile sheet; synthetic footer contract only, live SDK layout still requires acceptance');
   await select('cesium-ion');
   for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500},{width:390,height:844}]){
     await page.setViewportSize(viewport);await page.waitForTimeout(1000);

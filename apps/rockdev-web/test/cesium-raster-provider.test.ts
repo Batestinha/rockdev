@@ -7,16 +7,36 @@ vi.mock('../src/rock-type-protocol.js',()=>({retainRockTypeRenderer:()=>()=>{},r
 const layer={id:'raster',title:'Test raster',kind:'IMAGERY',revision:'1',availability:'READY',minimumZoom:0,
   maximumZoom:19,tiles:'/test/{z}/{x}/{y}.png',sources:[],footprint:null} as unknown as MapLayerDescriptor;
 const providers:CompositeRasterProvider[]=[];
-function setup(){
+function setup(onRecovered?:()=>void){
   vi.stubGlobal('window',{location:{origin:'https://example.test'}});
   const drawImage=vi.fn(),context={save:vi.fn(),restore:vi.fn(),drawImage};
   vi.stubGlobal('document',{createElement:()=>({width:256,height:256,getContext:()=>context})});
   vi.stubGlobal('createImageBitmap',vi.fn(async()=>({width:256,height:256,close:vi.fn()})));
-  const error=vi.fn(),provider=new CompositeRasterProvider([layer],[{id:'raster',visible:true,opacity:1}],error);
+  const error=vi.fn(),provider=new CompositeRasterProvider([layer],[{id:'raster',visible:true,opacity:1}],error,onRecovered);
   providers.push(provider);return {provider,error,drawImage};
 }
 afterEach(()=>{providers.splice(0).forEach(p=>p.destroy());vi.unstubAllGlobals();vi.useRealTimers();});
 describe('Cesium raster failure/recovery semantics',()=>{
+  it('renders partial local pixels, records exact source failure and autonomously replaces that same tile',async()=>{
+    vi.useFakeTimers();const recovered=vi.fn(),f=setup(recovered),diagnostic=encodeURIComponent(JSON.stringify({tile:[2,1,1],failures:[
+      {sourceId:'dgt-2025',sourceVersion:'2025-rgb',reason:'provider_request_timeout'}]}));
+    const fetcher=vi.fn().mockResolvedValueOnce(new Response(new Uint8Array([1]),{headers:{'content-type':'image/png','x-rockdev-imagery':'partial',
+      'retry-after':'60','x-rockdev-imagery-diagnostics':diagnostic}})).mockImplementation(async()=>new Response(new Uint8Array([2]),{headers:{'content-type':'image/png'}}));
+    vi.stubGlobal('fetch',fetcher);await f.provider.requestImage(1,1,2);
+    expect(f.drawImage).toHaveBeenCalledOnce();expect(f.provider.tileDiagnostics().failedTiles[0]).toMatchObject({tile:'2/1/1',reason:'PARTIAL',
+      sources:[{sourceId:'dgt-2025',sourceVersion:'2025-rgb',reason:'provider_request_timeout'}]});
+    await f.provider.requestImage(2,1,2);expect(f.provider.tileDiagnostics().failedTiles).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60000);expect(recovered).toHaveBeenCalledOnce();
+    expect(String(fetcher.mock.calls[2]![0])).toBe('https://example.test/test/2/1/1.png');
+    expect(f.provider.tileDiagnostics().failedTiles).toEqual([]);expect(f.error).toHaveBeenLastCalledWith(undefined);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('does not keep background retries after the tile leaves the viewport',async()=>{
+    vi.useFakeTimers();const f=setup(vi.fn());vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png','x-rockdev-imagery':'partial'}})));
+    await f.provider.requestImage(1,1,2);expect(f.provider.tileDiagnostics().recovery).toHaveLength(1);
+    f.provider.updateViewport({west:90,east:100,south:-80,north:-70,zoom:2});
+    await vi.advanceTimersByTimeAsync(300000);expect(fetch).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);
+  });
   it('honors one advertised provider cooldown without caching a transient failure',async()=>{
     vi.useFakeTimers();const f=setup(),fetcher=vi.fn()
       .mockResolvedValueOnce(new Response(null,{status:503,headers:{'retry-after':'60'}}))
@@ -68,7 +88,7 @@ describe('Cesium raster failure/recovery semantics',()=>{
     await expect(f.provider.requestImage(1,1,2)).resolves.toBeDefined();expect(f.drawImage).not.toHaveBeenCalled();
     vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png'}})));
     vi.stubGlobal('createImageBitmap',vi.fn(async()=>{throw new DOMException('bad image','InvalidStateError');}));
-    await expect(f.provider.requestImage(1,1,2)).rejects.toMatchObject({kind:'DECODE'});
+    await expect(f.provider.requestImage(2,1,2)).rejects.toMatchObject({kind:'DECODE'});
   });
   it('never publishes a disposed generation as a successful empty tile',async()=>{
     const f=setup();vi.stubGlobal('fetch',vi.fn((_url,init)=>new Promise((_resolve,reject)=>{

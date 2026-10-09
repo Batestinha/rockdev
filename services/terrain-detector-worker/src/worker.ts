@@ -1,4 +1,4 @@
-import { DiscoveryPriorityBatchSchema,DiscoveryScanMeasurementSchema } from "@topomare/rockdev-contracts";
+import { DiscoveryPriorityBatchSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -269,7 +269,8 @@ export class DiscoveryWorker {
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;
-    const claimed=await this.api("claim",{serviceClass:this.config.workClass});
+    const claimed=await this.api("claim",{serviceClass:this.config.workClass,
+      ...(this.config.workClass==='background'?{capabilities:['PUBLISHED_RGB_OVERVIEWS_V1']}:{} )});
     if(!claimed){
       if(this.config.workClass==='foreground')return false;
       const scratch=await this.cleanupScratch(),artifacts=await this.cleanupTemporaryArtifacts();return scratch.jobs+artifacts>0;
@@ -309,6 +310,16 @@ export class DiscoveryWorker {
         receipt=DiscoveryPriorityReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.priority-evaluation.v1',
           status:result.complete?'COMPLETED':'CHECKPOINT',revision:work.payload.revision,evaluated:result.evaluated,total:result.total,
           imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+      }
+      else if(work.kind==='PUBLISH_IMAGERY_OVERVIEW') {
+        const input=join(directory,'overview-work.json'),output=join(directory,'overview-receipt.json');
+        await atomicJson(input,work.payload);
+        await this.native('publish-imagery-overviews.py',['--input',input,'--output',output,'--root',this.config.dataRoot,
+          '--image-digest',this.config.imageDigest],controller.signal);
+        const parsed=ImageryOverviewReceiptSchema.parse(await maybeJson(output));
+        if(digest(parsed.input)!==digest(work.payload))throw Error('Overview receipt differs from issued work');
+        this.peakNativeRssMiB=parsed.resources.peakRssMiB;
+        receipt={...parsed,resources:await this.resources(started)};
       }
       else if(work.kind==='PUBLISH_MAP_LAYERS')throw Error('Human raster map generation has been retired');
       else if(work.kind==="REGISTER_SOURCE") {

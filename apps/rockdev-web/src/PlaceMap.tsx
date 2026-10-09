@@ -16,6 +16,7 @@ import type {
   RockdevPlaceV4,
   MapNodeV1,
   MapNodeViewportBoundsV1,
+  MapHierarchyExpansion,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1 } from "@topomare/rockdev-contracts";
@@ -27,9 +28,12 @@ import maplibregl, {
   type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { type ContainerPlace } from "./place-map-hierarchy.js";
+import {containerFootprintGeoJson} from './map-hierarchy-context.js';
+import {attachMapLibreRasterRecovery} from './maplibre-raster-recovery.js';
+import {mapLibreHits,type MapLibreHitContext} from './maplibre-map-hits.js';
 import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
@@ -146,6 +150,8 @@ export function catalogStyle(
         (scheme, handler) => maplibregl.addProtocol(scheme, handler),
         source.archiveUrl,
         source.sourceVersion,
+        source.kind==='RASTER_DEM_PMTILES'&&source.encoding==='terrarium'&&'terrainPurpose' in source&&source.terrainPurpose==='VISUALIZATION'&&
+          'derivation' in source&&source.derivation?.algorithm==='DGT_MDT10_MAINLAND_DISPLAY_V1',
       );
     }
     if (source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES") {
@@ -199,9 +205,8 @@ export function catalogStyle(
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundaries", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
         { id: `${prefix}roads`, type: "line", source, "source-layer": "roads", layout,
-          // Motor roads are controlled by the independent OSM roads overlay,
-          // including on an OSM basemap. Retain other transport background here.
-          filter:['!', ['in', ['get','kind'], ['literal',['highway','major_road','minor_road']]]],
+          // Road and trail geometry belongs to independently controlled overlays.
+          filter:['in', ['get','kind'], ['literal',['rail','railway','ferry']]],
           paint: {
             "line-color": ["match", ["get", "kind"], "highway", "#d08f63",
               "major_road", "#d7a16e", "#ffffff"],
@@ -378,12 +383,13 @@ export function mapPointsGeoJson(
   selectedNodeKey?: string,
   viewport?:MapNodeViewportBoundsV1,
   selectedNodePlaceIds:readonly string[]=[],
+  expansion?:MapHierarchyExpansion,
 ): GeoJSON.FeatureCollection {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const highlighted=mapNodeSelectionAncestors([...selectedNodePlaceIds,...(selectedPlaceId?[selectedPlaceId]:[])],places);
   return {
     type: "FeatureCollection",
-    features: buildMapNodesV1(places, zoom,viewport).flatMap((node) => {
+    features: buildMapNodesV1(places, zoom,viewport,expansion).flatMap((node) => {
       const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
       if (node.kind === "PLACE" && !place) return [];
       return [{
@@ -507,9 +513,9 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-selected-footprint", {type:"geojson",data:emptyProfile()});
   instance.addLayer({id:"rockdev-selected-footprint-fill",type:"fill",source:"rockdev-selected-footprint",
-    paint:{"fill-color":"#facc15","fill-opacity":0.16}});
+    paint:{"fill-color":"#facc15","fill-opacity":["coalesce",["get","opacity"],0.16]}});
   instance.addLayer({id:"rockdev-selected-footprint-line",type:"line",source:"rockdev-selected-footprint",
-    paint:{"line-color":"#facc15","line-width":4}});
+    paint:{"line-color":"#facc15","line-width":["coalesce",["get","width"],4]}});
   instance.addLayer({
     id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
@@ -545,13 +551,14 @@ function addInteractiveLayers(
 function terrainSourceForMap(
   catalog: RockdevMapCatalog | undefined,
   instance: MapLibreMap,
+  purpose: 'TERRAIN' | 'HILLSHADE' = 'TERRAIN',
 ): TerrainDemSource | undefined {
   const bounds = instance.getBounds();
   const residentCatalog=catalog?{...catalog,sources:catalog.sources.filter(source=>instance.getSource(sourceName(catalog,source)))} as RockdevMapCatalog:undefined;
   return terrainSourceForViewport(residentCatalog, {
     west: bounds.getWest(), south: bounds.getSouth(),
     east: bounds.getEast(), north: bounds.getNorth(), zoom: instance.getZoom(),
-  });
+  },purpose);
 }
 
 function applyTerrainSource(
@@ -560,7 +567,7 @@ function applyTerrainSource(
   active: boolean,
   hillshadeEnabled = false,
 ): TerrainDemSource | undefined {
-  const candidate = active || hillshadeEnabled ? terrainSourceForMap(catalog, instance) : undefined;
+  const candidate = active || hillshadeEnabled ? terrainSourceForMap(catalog, instance,active?'TERRAIN':'HILLSHADE') : undefined;
   // Keep this invariant immediately adjacent to setTerrain.  Selection policy
   // changes cannot accidentally turn an ANALYSIS/DETAIL source into terrain.
   const selected = isDisplayTerrainSource(candidate) ? candidate : undefined;
@@ -585,7 +592,7 @@ function applyTerrainSource(
 }
 
 export function PlaceMap({
-  hierarchyPlaces, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
+  hierarchyPlaces, hierarchyExpansion, containerFootprints, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
   mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
@@ -604,6 +611,10 @@ export function PlaceMap({
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
+  const mapHitsRef=useRef(onMapHits);mapHitsRef.current=onMapHits;
+  const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay}),
+    [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay]);
+  const hitContext=useRef(context);hitContext.current=context;
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
   const activeRef = useRef(active); activeRef.current = active;
@@ -651,6 +662,7 @@ export function PlaceMap({
   samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
   const terrainActiveRef = useRef(terrainEnabled);
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
+  const hierarchyExpansionRef=useRef(hierarchyExpansion);hierarchyExpansionRef.current=hierarchyExpansion;
   const selectedRef = useRef(selectedPlaceId);
   const selectedNodeKeyRef=useRef(selectedNodeKey);
   const selectedNodePlaceIdsRef=useRef(selectedNodePlaceIds);
@@ -743,6 +755,7 @@ export function PlaceMap({
       });
     };
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
+    const releaseRasterRecovery=attachMapLibreRasterRecovery(instance);
     const initializeInteractiveMap = () => {
       if (loaded.current) return;
       installPoiIcons(instance);
@@ -810,6 +823,14 @@ export function PlaceMap({
         });
         return;
       }
+      if(mapHitsRef.current){
+        const context=hitContext.current;
+        try{const collection=await mapLibreHits(instance,event.point,context);
+          if(map.current===instance&&hitContext.current===context)mapHitsRef.current?.(collection);
+        }catch{/* A data refresh can retire a cluster while its bounded leaves load. */}
+        return;
+      }
+      // Legacy embedded map consumers retain their one-feature callbacks.
       // Resolve clicks in the same order as the visible layers: places above
       // candidate clusters, candidates and contextual basemap features.
       const fanned=instance.queryRenderedFeatures(event.point,{layers:['rockdev-overlap-markers']})[0];
@@ -819,7 +840,7 @@ export function PlaceMap({
       if(siteId){
         lastCenteredMapItemRef.current=siteId;
         const bounds=instance.getBounds(),places=hierarchyPlacesRef.current;
-        const nodes=buildMapNodesV1(places,instance.getZoom(),{west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth()});
+        const nodes=buildMapNodesV1(places,instance.getZoom(),{west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth()},hierarchyExpansionRef.current);
         const place=places.find(p=>p.placeId===siteId),node=nodes.find(n=>n.kind==='PLACE'&&n.placeId===siteId);
         const humanIds=new Set(places.filter(isHumanMapPlace).map(p=>p.placeId));
         const peers=place&&isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&humanIds.has(n.placeId)):nodes;
@@ -931,6 +952,7 @@ export function PlaceMap({
         {west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
           east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()},
         selectedNodePlaceIdsRef.current,
+        hierarchyExpansionRef.current,
       ));
       setMapSourceData(instance.getSource('rockdev-overlap-fan') as GeoJSONSource|undefined,
         fannedNodeGeoJson(instance,fanNodeRef.current));
@@ -942,6 +964,7 @@ export function PlaceMap({
     });
     resize.observe(container.current);
     return () => {
+      releaseRasterRecovery();
       resize.disconnect();
       loaded.current = false;
       draftMarkerInstance.current?.remove();
@@ -1084,15 +1107,27 @@ export function PlaceMap({
     const markers:Marker[]=[];
     for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
       button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
-      if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();accessOverlay?.onParking(parking.parkingId);});
+      if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();
+        if(mapHitsRef.current){const context=hitContext.current;void mapLibreHits(instance,instance.project(parking.coordinate),context,[{
+          key:'parking:'+parking.parkingId,kind:'PARKING',id:parking.parkingId,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},
+          activate:()=>accessOverlay?.onParking(parking.parkingId)}]).then(collection=>{if(hitContext.current===context)mapHitsRef.current?.(collection);}).catch(()=>undefined);}
+        else accessOverlay?.onParking(parking.parkingId);});
       markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
-    const click=(event:maplibregl.MapMouseEvent)=>{if(approachDraft||!accessOverlay)return;
+    const click=(event:maplibregl.MapMouseEvent)=>{if(mapHitsRef.current||approachDraft||!accessOverlay)return;
       const feature=instance.queryRenderedFeatures(event.point,{layers:['rockdev-access-paths']})[0],line=accessOverlay.lines.find(value=>value.lineId===feature?.properties?.lineId);
       if(line){event.originalEvent.stopPropagation();accessOverlay.onPaths(line.choices);}};
     const enter=()=>{instance.getCanvas().style.cursor=approachDraft?'crosshair':'pointer';},leave=()=>{instance.getCanvas().style.cursor='';};
     const detachEvents=attachAccessOverlayEvents(instance,{click,enter,leave});
     return()=>{for(const marker of markers)marker.remove();detachEvents();};
   },[accessOverlay,approachDraft,mapRevision]);
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!active)return;
+    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{}}]:[]};
+    if(!instance.getSource(id)){instance.addSource(id,{type:'geojson',data});
+      instance.addLayer({id:id+'-point',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':21,'circle-color':'#facc15','circle-opacity':.25,'circle-stroke-color':'#facc15','circle-stroke-width':3}});
+      instance.addLayer({id:id+'-line',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':'#facc15','line-width':5}});
+    }else setMapSourceData(instance.getSource(id) as GeoJSONSource,data);
+  },[highlightedHit,mapRevision,active]);
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active||!accessOverlay||accessFitRevision<=0||lastAccessFit.current===accessFitRevision)return;
@@ -1227,18 +1262,18 @@ export function PlaceMap({
       {west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
         east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()},
       selectedNodePlaceIds,
+      hierarchyExpansion,
     ));
-  }, [hierarchyPlaces, mapRevision, selectedPlaceId, selectedFootprint, active,selectedNodeKey,selectedNodePlaceIds]);
+  }, [hierarchyPlaces, hierarchyExpansion, mapRevision, selectedPlaceId, active,selectedNodeKey,selectedNodePlaceIds]);
 
   useEffect(() => {
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-selected-footprint") as GeoJSONSource | undefined;
-    setMapSourceData(source, selectedFootprint ? {type:"FeatureCollection",features:[{
+    setMapSourceData(source, containerFootprints?containerFootprintGeoJson(containerFootprints):selectedFootprint ? {type:"FeatureCollection",features:[{
       type:"Feature",geometry:selectedFootprint.footprint,properties:{},
     }]} : emptyProfile());
-    if(active&&selectedFootprint)instance.resize();
-  },[selectedFootprint,footprintFocusRevision,mapRevision,active]);
+  },[containerFootprints,selectedFootprint,footprintFocusRevision,mapRevision,active]);
 
   useEffect(()=>{
     if(!active||!map.current||!candidateGroupExplore||lastGroupExplore.current===candidateGroupExplore.revision)return;
@@ -1261,8 +1296,8 @@ export function PlaceMap({
     }
     const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:
       {left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
-    const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:node.nextExpansionZoom});
-    if(camera)instance.easeTo({...camera,zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom),duration:350});
+    const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:exploreNode?.fitBounds?20:node.nextExpansionZoom});
+    if(camera)instance.easeTo({...camera,...(exploreNode?.fitBounds?{}:{zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom)}),duration:350});
   },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 
   useEffect(()=>{

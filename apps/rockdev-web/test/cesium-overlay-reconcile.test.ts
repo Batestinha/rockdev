@@ -13,6 +13,20 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('collects all native picks including clustered entity arrays without duplicate casing hits',async()=>{
+    const {overlays,viewer}=setup(),onMapHits=vi.fn();
+    overlays.setInteractionProps({onMapHits} as never);
+    const roads:OsmSceneFeature[]=[1,2].map(id=>({key:'road'+id,kind:'ROAD',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},
+      properties:{kind:'major_road',osmWayId:id,name:'Road '+id}}));
+    const pending=overlays.syncOsm(roads,{onMapHits} as never);await vi.runAllTimersAsync();await pending;
+    const one=overlays.osm.entities.getById('osm:road1'),casing=overlays.osm.entities.getById('osm:road1:casing'),two=overlays.osm.entities.getById('osm:road2');
+    overlays.action([{id:one},{id:casing},{id:[one,two]}])?.run();
+    expect(onMapHits).toHaveBeenCalledOnce();expect(onMapHits.mock.calls[0]![0].hits.map((hit:{key:string})=>hit.key)).toEqual(['osm:way:1','osm:way:2']);
+    const latest=vi.fn();overlays.setInteractionProps({onMapHits:latest} as never);
+    overlays.action(Array.from({length:64},()=>({id:one})))?.run();
+    expect(latest.mock.calls[0]![0].truncated).toBe(true);expect(onMapHits).toHaveBeenCalledOnce();
+    expect(viewer.scene.requestRender).toHaveBeenCalled();overlays.destroy();
+  });
   it('retains and removes road fill/casing together without replacing unchanged geometry',async()=>{
     const {overlays}=setup();const road:OsmSceneFeature={key:'road',kind:'ROAD',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},properties:{kind:'major_road'}};
     const initial=overlays.syncOsm([road],{} as never);await vi.runAllTimersAsync();await initial;

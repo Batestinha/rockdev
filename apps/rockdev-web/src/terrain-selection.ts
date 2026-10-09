@@ -36,12 +36,16 @@ function coversAll(source: TerrainDemSource, points: readonly [number, number][]
 export function terrainSourceForViewport(
   catalog: RockdevMapCatalog | undefined,
   viewport: TerrainViewport,
+  purpose: 'TERRAIN' | 'HILLSHADE' = 'TERRAIN',
 ): TerrainDemSource | undefined {
   if (!catalog || catalog.schemaVersion !== 4) return undefined;
   const sources: RockdevMapSource[] = catalog.sources;
   const dems = sources.filter(isTerrainDemSource);
   return dems.filter(source=>isDisplayTerrainSource(source) && mapSourceCoversViewport(source,viewport) &&
-    viewport.zoom>=source.minimumZoom && (source.resolutionClass!=="RENDER" || viewport.zoom>=15))
+    // The close-range RENDER guard protects displaced terrain. Flat hillshade
+    // uses each display archive's published minimum zoom; the national 10 m
+    // product includes overview tiles and must not disappear below zoom 15.
+    viewport.zoom>=source.minimumZoom && (purpose==='HILLSHADE'||source.resolutionClass!=="RENDER" || viewport.zoom>=15))
     .sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres||a.sourceId.localeCompare(b.sourceId))[0];
 }
 

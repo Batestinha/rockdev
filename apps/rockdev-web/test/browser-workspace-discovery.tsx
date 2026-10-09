@@ -5,7 +5,11 @@ import {AppShell} from '../../../packages/web-ui/src/shell.js';
 import { createRoot } from "react-dom/client";
 import {useState} from 'react';
 import {Bell} from 'lucide-react';
-import { Button, ConfigProvider } from "antd";
+import { Button, ConfigProvider, theme as antTheme } from "antd";
+import enUS from 'antd/locale/en_US.js';
+import ptPT from 'antd/locale/pt_PT.js';
+import 'antd/dist/reset.css';
+import {useWorkspacePreferences} from '../src/use-workspace-preferences.js';
 import {LanguageSelector} from '../src/LanguageSelector.js';
 import {SharedApproachPanel} from '../src/SharedApproachPanel.js';
 import {RockdevOfflinePanel} from '../src/RockdevOfflinePanel.js';
@@ -23,7 +27,8 @@ import type {PMTiles} from 'pmtiles';
 import "maplibre-gl/dist/maplibre-gl.css";
 import "../src/styles.css";
 
-const fixture = { map: undefined as maplibregl.Map | undefined, initialViews:[] as number[][],mapErrors: [] as string[],async offlineSamples(){
+const fixture = { map: undefined as maplibregl.Map | undefined, initialViews:[] as number[][],mapErrors: [] as string[],
+  reactErrors:[] as Array<{message:string;componentStack:string|undefined}>,async offlineSamples(){
   // Real browser PNG decoding, isolated archive access and a frozen catalog.
   const canvas=new OffscreenCanvas(256,256),ctx=canvas.getContext('2d')!;
   const blank=await(await canvas.convertToBlob({type:'image/png'})).arrayBuffer();
@@ -67,11 +72,19 @@ function PhonePanels(){
       onPortablePackMounted={()=>undefined}/>:null}
   </WorkspacePanel></>;
 }
-createRoot(document.getElementById("root")!).render(<LanguageProvider><ConfigProvider>
+function FixtureApplication(){
+  const {theme,language}=useWorkspacePreferences();
+  return <ConfigProvider locale={language==='pt'?ptPT.default:enUS.default}
+    theme={{algorithm:theme==='dark'?antTheme.darkAlgorithm:antTheme.defaultAlgorithm,token:{fontFamily:'Inter, ui-sans-serif, system-ui, sans-serif'}}}>
   <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
     {...(phoneFixture||new URLSearchParams(location.search).has('navigation')?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
     <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
       {phoneFixture?<PhonePanels/>:null}</RockdevOfflineProvider>
   </AppShell>
-</ConfigProvider></LanguageProvider>);
+</ConfigProvider>;
+}
+createRoot(document.getElementById("root")!,{onUncaughtError(error,info){
+  fixture.reactErrors.push({message:String(error),componentStack:info.componentStack});
+  reportError(error);
+}}).render(<LanguageProvider><FixtureApplication/></LanguageProvider>);

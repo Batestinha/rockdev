@@ -191,7 +191,8 @@ import {
   RockdevDgtAcquisitionError,
   RockdevDgtAcquisitionService,
 } from "./rockdev/dgt-acquisition-service.js";
-import { NationalTileCache, NationalTileError, NationalTileService } from "./rockdev/national-tile-service.js";
+import { NationalTileCache, NationalTileError, NationalTileService,imageryDiagnosticsHeader } from "./rockdev/national-tile-service.js";
+import {MapLayerService} from './rockdev/map-layer-service.js';
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
 const BoulderParamsSchema = IdParamsSchema("boulderId");
@@ -348,8 +349,10 @@ export function createServer(input: {
   const nationalAcquisition = new NationalAcquisitionService(input.pool);
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);
   const nationalCatalog=input.mapCatalog;
+  const mapLayers=new MapLayerService(input.pool);
   const nationalTiles=nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
     new NationalTileCache(input.pool,input.nationalMap.cacheRoot),{archiveRoot:input.nationalMap.archiveRoot,
+      publishedImagery:{candidates:(revision,z,x,y)=>mapLayers.imageryCandidates(revision,z,x,y)},
       health:async(source,failure)=>{await input.pool.query(`INSERT INTO rockdev.national_provider_health
         (source_id,source_version,last_success_at,last_failure_at,failure_code,retry_after,consecutive_failures)
         VALUES($1,$2,CASE WHEN $3::text IS NULL THEN clock_timestamp() END,CASE WHEN $3::text IS NOT NULL THEN clock_timestamp() END,
@@ -759,7 +762,7 @@ export function createServer(input: {
       });
     }));
 
-  registerMapLayerRoutes({server,pool:input.pool,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
+  registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
   server.get("/v4/rockdev/map-catalog", async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!input.featureFlags?.spatialEpoch || !nationalCatalog) return reply.code(503).send({error:"map_catalog_unavailable"});
@@ -771,10 +774,15 @@ export function createServer(input: {
       const p=z.object({sourceId:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),revision:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),
         z:z.coerce.number().int().min(0).max(24),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
       if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:"invalid_tile_coordinates"});
-      const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y);
+      const q=z.object({localPublicationRevision:z.string().regex(/^[0-9]{1,18}$/u).optional()}).strict().parse(request.query);
+      const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y,q.localPublicationRevision);
+      if(!tile.complete){const retry=tile.diagnostics?.retryAfterSeconds??60;
+        reply.header('retry-after',String(retry)).header('expires',new Date(Date.now()+retry*1000).toUTCString());}
+      if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',imageryDiagnosticsHeader(tile.diagnostics));
       return reply.header("cache-control",tile.complete?"private, max-age=86400":"private, no-store")
         .header("x-rockdev-imagery",tile.complete?"complete":"partial").type("image/png").send(tile.bytes);
-    }catch(error){if(error instanceof NationalTileError)return reply.code(error.status).header("retry-after","60").send({error:error.code});return domainError(error,reply);}
+    }catch(error){if(error instanceof NationalTileError){if(error.diagnostics)reply.header('x-rockdev-imagery-diagnostics',imageryDiagnosticsHeader(error.diagnostics));
+      return reply.code(error.status).header('cache-control','private, no-store').header("retry-after","60").send({error:error.code});}return domainError(error,reply);}
   }));
   server.get("/v4/rockdev/coverage",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!nationalCatalog)return reply.code(503).send({error:"map_catalog_unavailable"});
@@ -1068,13 +1076,13 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8,9,10]){
+  for(const version of [5,6,7,8,9,10,11]){
   if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
-        if(version>=9&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
         const body=NationalMapPackRequestSchema.parse(request.body);
+        if(version>=9&&(version<11||(body.savedSectorIds?.length??0)>0)&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
         if(body.schemaVersion!==version)return reply.code(400).send({error:'map_pack_version_mismatch'});
         const result=await nationalMapPacks.create(actor.topomareUserId,body);
         return reply.code(result.replayed?200:202).send(result.pack);
@@ -1195,6 +1203,12 @@ export function createServer(input: {
           },
         );
       } catch (error) { return domainError(error, reply); }
+    }));
+  server.get('/v6/rockdev/places/children',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async actor=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
+      try{return await places.mapChildren(actor.topomareUserId,request.query);}
+      catch(error){return domainError(error,reply);}
     }));
   server.get(`/v5/rockdev/places`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{

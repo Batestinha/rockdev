@@ -13,7 +13,7 @@ export class NationalMapPackService {
   constructor(private readonly pool:DatabasePool,private readonly catalog?:RockdevMapCatalog,private readonly network?:ApproachNetworkService) {}
   async create(actor:string,input:NationalMapPackRequest):Promise<{pack:NationalMapPackStatus;replayed:boolean}> {
     const request=NationalMapPackRequestSchema.parse(input),digest=mapDigest(request);
-    if(request.schemaVersion!==8&&request.schemaVersion!==9&&request.schemaVersion!==10)throw new RockdevMapPackError('source_unavailable','New map downloads require version 8, 9 or 10');
+    if(request.schemaVersion<8)throw new RockdevMapPackError('source_unavailable','New map downloads require version 8 or later');
     const client=await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
@@ -34,7 +34,8 @@ export class NationalMapPackService {
       try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
         await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
         await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client),geology?.binding,
-        request.schemaVersion>=9?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client):undefined);}
+        request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0)?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client):undefined,
+        request.schemaVersion===11?await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
       catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
       await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
         VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,request.requestId,actor,digest,JSON.stringify(plan),mapDigest(plan)]);
@@ -59,7 +60,7 @@ export class NationalMapPackService {
       jsonb_array_length(r.plan->'files') total_files,w.state,w.completed_files,w.failure_code,
       p.file_name,p.sha256,p.byte_size,p.expires_at FROM rockdev.national_map_pack_requests r
       JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
-      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10')`,[id,actor]);
+      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11')`,[id,actor]);
     const row=result.rows[0];if(!row)throw new RockdevMapPackError("map_pack_not_found","This map download was not found");
     const expired=row.expires_at&&new Date(row.expires_at).getTime()<=Date.now();
     return NationalMapPackStatusSchema.parse({schemaVersion:row.request.schemaVersion,packId:id,requestId:row.request_id,

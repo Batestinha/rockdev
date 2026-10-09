@@ -9,7 +9,13 @@ export function installGoogleSdkFixture(){
     get heading(){return this.#heading;}set heading(value){this.#heading=value;this.changed();}
     get tilt(){return this.#tilt;}set tilt(value){this.#tilt=value;this.changed();}
     constructor(options){super();Object.assign(this,options);fixture.creations++;fixture.maps.push(this);}
-    connectedCallback(){fixture.connections++;this.style.display='block';this.style.background='#243b44';this.changed();}
+    connectedCallback(){fixture.connections++;this.style.display='block';this.style.background='#243b44';
+      // Explicit synthetic layout contract only: real SDK attribution still
+      // needs live validation. Shadow content does not affect overlay counts.
+      if(!this.shadowRoot){const root=this.attachShadow({mode:'open'}),credit=document.createElement('div');
+        credit.textContent='Synthetic native provider credits';credit.dataset.fixtureNativeCredits='true';
+        credit.style.cssText='position:absolute;bottom:0;left:0;right:0;height:40px;background:white;color:black';root.append(credit);}
+      this.changed();}
     disconnectedCallback(){fixture.disconnections++;}
     changed(){if(!this.isConnected||this.#queued)return;this.#queued=true;
       setTimeout(()=>{this.#queued=false;if(!this.isConnected)return;

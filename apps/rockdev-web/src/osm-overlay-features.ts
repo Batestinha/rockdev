@@ -37,7 +37,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
     const layers:{name:string;kind:OsmSceneFeature['kind']}[]=source.kind==='VECTOR_TRAILS_PMTILES'
       ?[{name:source.sourceLayer,kind:'TRAIL'}]:[
         ...(preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM?[{name:'roads',kind:'ROAD' as const}]:[]),
-        ...(preferences.names?[{name:'places',kind:'LABEL' as const},...(view.zoom>=13?[{name:'roads',kind:'LABEL' as const}]:[])]:[]),
+        ...(preferences.names?[{name:'places',kind:'LABEL' as const},...(preferences.roads&&view.zoom>=13?[{name:'roads',kind:'LABEL' as const}]:[])]:[]),
         ...(preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
         ...(preferences.buildings&&view.zoom>=15?[{name:'buildings',kind:'BUILDING' as const}]:[]),
       ];

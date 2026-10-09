@@ -9,8 +9,13 @@ export ROCKDEV_TEST_POSTGRES_IMAGE="$postgres_image"
 export ROCKDEV_TEST_DATABASE_PORT="$database_port"
 export ROCKDEV_TEST_DATABASE_MEMORY_LIMIT="$database_memory_limit"
 database_url="postgresql://rockdev_owner:rockdev-integration-password-only-0001@127.0.0.1:${database_port}/rockdev"
+if docker inspect "${project_name}-database-test-1" >/dev/null 2>&1 || docker network inspect "${project_name}_default" >/dev/null 2>&1; then
+  printf 'Refusing to adopt pre-existing test resources for project %s\n' "$project_name" >&2
+  exit 1
+fi
 secret_root="$(mktemp -d)"
 database_url_file="${secret_root}/database-url"
+printf '{"owner":"rockdev-isolated-integration","project":"%s","container":"%s-database-test-1","network":"%s_default","secretRoot":"%s","removalCondition":"EXIT trap"}\n' "$project_name" "$project_name" "$project_name" "$secret_root"
 
 printf '%s\n' "$database_url" > "$database_url_file"
 chmod 0600 "$database_url_file"
@@ -36,7 +41,6 @@ finish() {
 }
 trap finish EXIT
 
-compose_down
 ROCKDEV_TEST_POSTGRES_IMAGE="$postgres_image" \
   ROCKDEV_TEST_DATABASE_PORT="$database_port" \
   docker compose --project-name "$project_name" -f compose.test.yaml up -d --wait
@@ -83,6 +87,14 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
   grep -qx t
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
+  ROCKDEV_MIGRATION_TARGET=235_archived_drawing_presentation_revisions.sql npm run db:migrate
+# Migration 236 has a historical, externally prepared boundary precondition.
+# Supply a conspicuously synthetic fixture ONLY in this disposable database;
+# never rewrite that deployed migration or fetch production state for tests.
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username rockdev_owner --dbname rockdev --no-psqlrc --set ON_ERROR_STOP=1 \
+  < scripts/tests/migration-boundary-fixture.sql
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" npm run db:migrate
 if ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate; then

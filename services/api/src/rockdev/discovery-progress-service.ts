@@ -15,7 +15,7 @@ const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_times
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
-  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND rockdev.discovery_scanner_job_active(j)
+  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND j.kind<>'PUBLISH_IMAGERY_OVERVIEW' AND rockdev.discovery_scanner_job_active(j)
     AND (j.state NOT IN ('QUEUED','RUNNING') OR (j.state='RUNNING' AND j.lease_until>clock_timestamp())
       OR rockdev.scanning_job_selected(j) OR (j.kind='PUBLISH_MAP_LAYERS' AND EXISTS(
         SELECT 1 FROM rockdev.discovery_jobs parent WHERE parent.id::text=j.payload->>'scanJobId'

@@ -193,8 +193,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       if(action==='retention-authorize')return authorizeScratchRetention(pool,request.body);
       if(action==='retention-removed')return recordScratchRemoval(pool,request.body);
       if(action==="claim"){
-        const body=z.object({serviceClass:z.enum(["foreground","background"])}).strict().parse(request.body);
-        return await service.claim(body.serviceClass)??reply.code(204).send();
+        const body=z.object({serviceClass:z.enum(["foreground","background"]),
+          capabilities:z.array(z.literal('PUBLISHED_RGB_OVERVIEWS_V1')).max(1).optional()}).strict().parse(request.body);
+        return await service.claim(body.serviceClass,body.capabilities?.includes('PUBLISHED_RGB_OVERVIEWS_V1')??false)??reply.code(204).send();
       }
       if(action==="publish")return await service.publish(request.body);
       if(action==="register-source")return await service.register(request.body,null);

@@ -4,6 +4,9 @@ import {openPersistentPmtiles} from './offline-pmtiles.js';
 import {rockTypeProtocol,retainRockTypeRenderer} from './rock-type-protocol.js';
 import {mapCreditHtml} from './map-credit.js';
 import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapRetryDelay,mapWithAbort,mapRetryAfter} from './map-resource-error.js';
+import {VisibleTileRecovery,type RecoverableTile} from './visible-tile-recovery.js';
+import type {MapViewport} from './map-view-policy.js';
+import {parseImageryDiagnostics,type SafeImageryFailure} from './imagery-tile-diagnostics.js';
 
 export function rasterTileUrl(template:string,x:number,y:number,z:number){
   const span=40075016.68557849/2**z,west=-20037508.342789244+x*span,north=20037508.342789244-y*span;
@@ -19,9 +22,10 @@ export function compositeRasterStack(layers:readonly MapLayerDescriptor[],states
 const canvas=()=>{const c=document.createElement('canvas');c.width=c.height=256;return c;};
 async function imageBytes(url:string,signal:AbortSignal){
   const response=await fetch(new URL(url,window.location.origin),{signal,credentials:'same-origin',redirect:'error'});
+  const tileDiagnostics=parseImageryDiagnostics(response.headers.get('x-rockdev-imagery-diagnostics'));
   if(response.status===404||response.status===204){await response.body?.cancel();return;}
   if(!response.ok){await response.body?.cancel();const failure=httpMapError(response.status);
-    throw new MapResourceError(failure.kind,failure.status,mapRetryAfter(response.headers.get('retry-after')));}
+    throw new MapResourceError(failure.kind,failure.status,mapRetryAfter(response.headers.get('retry-after')),tileDiagnostics);}
   if(!response.body)throw new MapResourceError('DECODE');
   if(!/^image\/(png|jpeg|webp|avif)(?:;|$)/iu.test(response.headers.get('content-type')??'')){
     await response.body.cancel();throw new MapResourceError('DECODE');
@@ -30,7 +34,8 @@ async function imageBytes(url:string,signal:AbortSignal){
   try{for(;;){const part=await reader.read();if(part.done)break;
     size+=part.value.byteLength;if(size>8*1024**2)throw new MapResourceError('BUDGET');chunks.push(part.value);}}
   finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-  return new Blob(chunks as BlobPart[],{type:response.headers.get('content-type')??'image/png'});
+  return {blob:new Blob(chunks as BlobPart[],{type:response.headers.get('content-type')??'image/png'}),
+    partial:response.headers.get('x-rockdev-imagery')==='partial',retryAfterMs:mapRetryAfter(response.headers.get('retry-after')),tileDiagnostics};
 }
 
 /** One immutable provider per stack/revision; replaces just imagery, not the
@@ -46,16 +51,36 @@ export class CompositeRasterProvider implements ImageryProvider {
   readonly credit=undefined!;
   readonly maximumLevel:number;
   private readonly stack:ReturnType<typeof compositeRasterStack>;
-  private readonly controllers=new Set<AbortController>();
+  private readonly controllers=new Map<AbortController,RecoverableTile>();
   private readonly release=retainRockTypeRenderer();
   private disposed=false;
   private readonly failedTiles=new Map<string,string>();
+  private readonly images=new Map<string,HTMLCanvasElement>();
+  private viewport:MapViewport|undefined;
+  private readonly recovery:VisibleTileRecovery|undefined;
+  private readonly tileDetails=new Map<string,{layers:string[];sources:SafeImageryFailure[];reason:string;retryAfterMs:number}>();
   readonly diagnostics={requested:0,rendered:0,empty:0,failed:0,retries:0,cooldowns:0,pending:0,lastFailure:undefined as ReturnType<typeof safeMapError>|undefined};
   constructor(layers:readonly MapLayerDescriptor[],states:readonly MapLayerState[],
-    private readonly onError:(message:string|undefined)=>void){
+    private readonly onError:(message:string|undefined)=>void,onRecovered?:()=>void){
     this.stack=compositeRasterStack(layers,states);
     this.maximumLevel=Math.max(0,...this.stack.map(s=>s.layer.maximumZoom));
+    if(onRecovered)this.recovery=new VisibleTileRecovery(tile=>this.visible(tile),async({x,y,z})=>{
+      const pending=this.requestImage(x,y,z);if(!pending)return false;
+      await pending;return !this.failedTiles.has(`${z}/${x}/${y}`);
+    },onRecovered);
   }
+  private visible({x,y,z}:RecoverableTile){
+    if(this.disposed)return false;if(!this.viewport)return true;
+    const r=this.tilingScheme.tileXYToRectangle(x,y,z),v=this.viewport,toDegrees=180/Math.PI;
+    return r.west*toDegrees<=v.east&&r.east*toDegrees>=v.west&&r.south*toDegrees<=v.north&&r.north*toDegrees>=v.south;
+  }
+  updateViewport(view:MapViewport|undefined){this.viewport=view;this.recovery?.refresh();
+    for(const [controller,tile] of this.controllers)if(!this.visible(tile))controller.abort();
+    for(const key of this.failedTiles.keys()){const [z,x,y]=key.split('/').map(Number);
+      if(!this.visible({z:z!,x:x!,y:y!})){this.failedTiles.delete(key);this.tileDetails.delete(key);}}
+    this.onError(this.failedTiles.values().next().value);
+  }
+  tileDiagnostics(){return {failedTiles:[...this.tileDetails].map(([tile,detail])=>({tile,...detail})),recovery:this.recovery?.snapshot()??[]};}
   getTileCredits(){
     return [...new Set(this.stack.flatMap(({layer})=>layer.provider?
       [mapCreditHtml({text:layer.provider.attribution,url:layer.provider.url})]:
@@ -65,8 +90,9 @@ export class CompositeRasterProvider implements ImageryProvider {
   pickFeatures(){return undefined;}
   requestImage(x:number,y:number,z:number):Promise<HTMLCanvasElement>|undefined{
     if(this.disposed)return undefined;
+    const key=`${z}/${x}/${y}`,cached=this.images.get(key);if(cached)return Promise.resolve(cached);
     if(this.controllers.size>=8)return undefined;
-    const abort=new AbortController();this.controllers.add(abort);this.diagnostics.requested++;this.diagnostics.pending++;
+    const abort=new AbortController();this.controllers.set(abort,{x,y,z});this.diagnostics.requested++;this.diagnostics.pending++;
     let timedOut=false;
     const expire=()=>{timedOut=true;abort.abort();};
     let timeout=setTimeout(expire,20000),cooldownUsed=false;
@@ -82,20 +108,32 @@ export class CompositeRasterProvider implements ImageryProvider {
         try{await mapRetryDelay(delay,abort.signal);}finally{timeout=setTimeout(expire,20000);}
       }else await mapRetryDelay(attempt===0?500:1500,abort.signal);
     };
-    const key=`${z}/${x}/${y}`;
     return this.render(x,y,z,abort,wait).then(result=>{
-      abortMapRequest(abort.signal);this.failedTiles.delete(key);
+      abortMapRequest(abort.signal);
+      if(result.partial){
+        if(this.failedTiles.size>=64&&!this.failedTiles.has(key)){const oldest=this.failedTiles.keys().next().value!;this.failedTiles.delete(oldest);this.tileDetails.delete(oldest);}
+        this.failedTiles.set(key,`Map overlay ${key} is using temporary fallback imagery. Retrying while visible.`);
+        this.tileDetails.set(key,{layers:result.partial.layers,sources:result.partial.sources,reason:'PARTIAL',retryAfterMs:result.partial.retryAfterMs});
+        this.recovery?.mark({x,y,z},result.partial.retryAfterMs);
+      }else{
+        this.failedTiles.delete(key);this.tileDetails.delete(key);
+        this.recovery?.complete(key);
+        this.images.set(key,result.canvas);while(this.images.size>128)this.images.delete(this.images.keys().next().value!);
+      }
       if(!this.failedTiles.size)this.diagnostics.lastFailure=undefined;
       this.onError(this.failedTiles.values().next().value);
-      return result;
+      return result.canvas;
     }).catch(error=>{
       if(!this.disposed&&(!abort.signal.aborted||timedOut)){
         const failure=timedOut?new MapResourceError('TIMEOUT'):safeMapError(error);
         this.diagnostics.failed++;this.diagnostics.lastFailure=failure;
         // Keep status bounded; an error remains until that tile recovers or the
         // layer generation is replaced, not until an unrelated tile succeeds.
-        if(this.failedTiles.size>=64)this.failedTiles.delete(this.failedTiles.keys().next().value!);
-        this.failedTiles.set(key,`Map overlay could not render (${failure.kind}). Toggle the layer to retry.`);
+        if(this.failedTiles.size>=64){const oldest=this.failedTiles.keys().next().value!;this.failedTiles.delete(oldest);this.tileDetails.delete(oldest);}
+        this.failedTiles.set(key,`Map overlay ${key} could not render (${failure.kind}). ${transientMapError(failure)?'Retrying while visible.':'Check access or layer availability.'}`);
+        this.tileDetails.set(key,{layers:this.stack.map(({layer})=>`${layer.id}@${layer.revision}`),sources:failure.tileDiagnostics?.failures??[],reason:failure.kind,retryAfterMs:failure.retryAfterMs??60000});
+        if(transientMapError(failure))this.recovery?.mark({x,y,z},failure.retryAfterMs);
+        else this.recovery?.clear(key);
         this.onError(this.failedTiles.values().next().value);throw failure;
       }
       throw new DOMException('Map request cancelled','AbortError');
@@ -103,6 +141,7 @@ export class CompositeRasterProvider implements ImageryProvider {
   }
   private async render(x:number,y:number,z:number,abort:AbortController,wait:(error:unknown,attempt:number)=>Promise<void>){
     const output=canvas(),context=output.getContext('2d')!;
+    let partial:{layers:string[];sources:SafeImageryFailure[];retryAfterMs:number}|undefined;
     for(const {layer,opacity} of this.stack){
       abortMapRequest(abort.signal);
       if(z<layer.minimumZoom)continue;
@@ -118,7 +157,10 @@ export class CompositeRasterProvider implements ImageryProvider {
         }else if(layer.tiles.startsWith('rocktypes://')){
           const result=await rockTypeProtocol({url:rasterTileUrl(layer.tiles,tileX,tileY,level)},abort);
           blob=new Blob([result.data as ArrayBuffer],{type:'image/png'});
-        }else blob=await imageBytes(rasterTileUrl(layer.tiles,tileX,tileY,level),abort.signal);
+        }else {const result=await imageBytes(rasterTileUrl(layer.tiles,tileX,tileY,level),abort.signal);blob=result?.blob;
+          if(result?.partial){partial??={layers:[],sources:[],retryAfterMs:60000};partial.layers.push(`${layer.id}@${layer.revision}:${level}/${tileX}/${tileY}`);
+            partial.sources.push(...(result.tileDiagnostics?.failures??[]));
+            partial.retryAfterMs=Math.max(partial.retryAfterMs,result.retryAfterMs??60000);}}
         break;
         }catch(error){
           abortMapRequest(abort.signal);
@@ -152,8 +194,8 @@ export class CompositeRasterProvider implements ImageryProvider {
       }
       finally{bitmap?.close();}
     }
-    return output;
+    return {canvas:output,partial};
   }
-  destroy(){if(this.disposed)return;this.disposed=true;for(const controller of this.controllers)controller.abort();
-    this.controllers.clear();this.release();}
+  destroy(){if(this.disposed)return;this.disposed=true;this.recovery?.destroy();for(const controller of this.controllers.keys())controller.abort();
+    this.controllers.clear();this.images.clear();this.tileDetails.clear();this.release();}
 }

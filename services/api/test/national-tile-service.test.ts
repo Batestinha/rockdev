@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PMTiles } from 'pmtiles';
 import { coverageAtTile, rectangle, tileBounds, RockdevMapCatalogV3Schema, RockdevCoverageV4Schema } from "@topomare/rockdev-contracts";
 import { nationalCoverageSeed, nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import { NationalTileService, clipTileToExtent, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
+import { NationalTileService, clipTileToExtent, reprojectWms, wmsRequest,imageryDiagnosticsHeader, type TileCache } from "../src/rockdev/national-tile-service.js";
 
 const old=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog);
 function memory():TileCache {const values=new Map<string,Buffer>();return {get:async k=>values.get(k),put:async(k,v)=>{values.set(k,v);}};}
@@ -13,6 +13,74 @@ const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
   afterEach(()=>vi.restoreAllMocks());
+  it('never requests or records online-only imagery for a pack, while keeping it available in normal browsing',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,coverage:rectangle(bounds),hosted:[]},
+      {...base,sourceId:'view-only-sharper',sourceVersion:'1',resolutionMetres:.1,coverage:rectangle(bounds),hosted:[],
+        rights:{...base.rights,offlineAllowed:false,redistributionAllowed:false},online:{...base.online!,layers:'view-only'}}];
+    const fetcher=vi.fn(async(input:URL|RequestInfo)=>new Response(await png(new URL(String(input)).searchParams.get('layers')==='view-only'?90:30),
+      {headers:{'content-type':'image/png'}}));
+    const pack=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch,recordProvenance:true,offlineOnly:true});
+    const result=await pack.browserTile('ortofotos',catalog.catalogVersion,...coords);
+    expect(result.resolvedSources?.map(source=>source.sourceId)).toEqual([base.sourceId]);
+    expect((await sharp(result.bytes).raw().toBuffer())[0]).toBe(30);
+    expect(fetcher.mock.calls.every(call=>new URL(String(call[0])).searchParams.get('layers')!=='view-only')).toBe(true);
+    const live=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    expect((await sharp((await live.browserTile('ortofotos',catalog.catalogVersion,...coords)).bytes).raw().toBuffer())[0]).toBe(90);
+  });
+  it('records exact resolved source versions for packs instead of treating cached bytes as provenance',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,resolutionMetres:.25,coverage:rectangle(bounds),hosted:[]}];
+    const fetcher=vi.fn(async()=>new Response(await png(50),{headers:{'content-type':'image/png'}}));
+    const cache={get:vi.fn(async()=>png(99)),put:vi.fn(async()=>{})};
+    const service=new NationalTileService(catalog,cache,{fetch:fetcher as typeof fetch,recordProvenance:true});
+    for(let i=0;i<2;i++){
+      const tile=await service.browserTile('ortofotos',catalog.catalogVersion,...coords);
+      expect(tile.resolvedSources).toEqual([{origin:'CATALOG',sourceId:base.sourceId,sourceVersion:base.sourceVersion}]);
+      expect((await sharp(tile.bytes).raw().toBuffer())[0]).toBe(50);
+    }
+    expect(cache.get).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('uses zero upstream calls when published local pixels provide the best eligible imagery and invalidates by publication revision',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,resolutionMetres:.25,coverage:rectangle(bounds),hosted:[]}];
+    const fetcher=vi.fn(async()=>new Response(await png(50),{headers:{'content-type':'image/png'}}));
+    const candidates=vi.fn(async(revision:string)=>[{sourceId:'local',sourceVersion:revision,resolutionMetres:.1,
+      acquiredAt:'2020-01-01T00:00:00Z',coverage:rectangle(bounds),pixels:async()=>sharp(await png(Number(revision))).ensureAlpha().raw().toBuffer()}]);
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch,publishedImagery:{candidates}});
+    for(const revision of ['100','200']){
+      const tile=await service.browserTile('ortofotos',catalog.catalogVersion,...coords,revision);
+      expect((await sharp(tile.bytes).raw().toBuffer())[0]).toBe(Number(revision));
+      expect(tile.diagnostics).toMatchObject({localPublicationRevision:revision,contributions:['local'],failures:[]});
+      expect(tile.resolvedSources).toEqual([{origin:'PUBLISHED_LOCAL',sourceId:'local',sourceVersion:revision}]);
+    }
+    expect(candidates).toHaveBeenCalledTimes(2);expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('lets finer external pixels outrank coarser local data even when the local acquisition is newer',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,resolutionMetres:.1,acquiredAt:'2018-01-01T00:00:00Z',coverage:rectangle(bounds),hosted:[]}];
+    const local=vi.fn(async()=>sharp(await png(200)).ensureAlpha().raw().toBuffer());
+    const fetcher=vi.fn(async()=>new Response(await png(75),{headers:{'content-type':'image/png'}}));
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch,publishedImagery:{candidates:async()=>[
+      {sourceId:'local',sourceVersion:'1',resolutionMetres:.25,acquiredAt:'2025-01-01T00:00:00Z',coverage:rectangle(bounds),pixels:local}]}});
+    const tile=await service.browserTile('ortofotos',catalog.catalogVersion,...coords,'1');
+    expect((await sharp(tile.bytes).raw().toBuffer())[0]).toBe(75);expect(local).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it('keeps local nodata gaps and pixels distinct during provider failure, then retries the same tile without caching degraded results',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,pixels=await sharp(await png(210)).ensureAlpha().raw().toBuffer();
+    for(let row=0;row<256;row++)pixels.fill(0,(row*256+128)*4,(row*256+256)*4);
+    catalog.coverage=[{...base,resolutionMetres:.25,coverage:rectangle(bounds),hosted:[]}];
+    const now=vi.spyOn(Date,'now').mockReturnValue(100000),fetcher=vi.fn(async()=>{throw new TypeError('offline');}),cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
+    const service=new NationalTileService(catalog,cache,{fetch:fetcher as typeof fetch,publishedImagery:{candidates:async()=>[
+      {sourceId:'local',sourceVersion:'1',resolutionMetres:.1,acquiredAt:null,coverage:rectangle(bounds),pixels:async()=>pixels}]}});
+    const partial=await service.browserTile('ortofotos',catalog.catalogVersion,...coords,'1'),data=await sharp(partial.bytes).raw().toBuffer();
+    expect(partial.complete).toBe(false);expect(data[(100*256+32)*4]).toBe(210);expect(data[(100*256+224)*4+3]).toBe(0);
+    expect(partial.diagnostics).toMatchObject({tile:[...coords],retryAfterSeconds:60,failures:[{sourceId:base.sourceId,sourceVersion:base.sourceVersion,reason:'provider_transport_failed'}]});
+    expect(cache.put).not.toHaveBeenCalled();
+    now.mockReturnValue(161000);fetcher.mockImplementation(async()=>new Response(await png(50),{headers:{'content-type':'image/png'}}) as never);
+    const recovered=await service.browserTile('ortofotos',catalog.catalogVersion,...coords,'1');
+    expect(recovered.complete).toBe(true);expect((await sharp(recovered.bytes).raw().toBuffer())[(100*256+224)*4]).toBe(50);
+  });
   it('omits subpixel saved-area imagery without concealing failures at useful scales',async()=>{
     const catalog=nationalMapCatalog(old),extent={west:-9.0898485,east:-9.0841515,south:38.4415757,north:38.4444243};
     catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle([-10,37,-7,42]),hosted:[]}];
@@ -123,7 +191,7 @@ describe("national imagery delivery",()=>{
     await expect(service.tile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'partial_provider_outage'});
     expect(cache.put).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledTimes(1);
   });
-  it('allows one recovery probe, then obtains each waiting tile at its own coordinates',async()=>{
+  it('recovers each exact tile concurrently without sharing different pixels',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
     catalog.coverage=[{...base,coverage:rectangle([-180,-85,180,85]),hosted:[]}];
     const now=vi.spyOn(Date,'now').mockReturnValue(100000);
@@ -138,10 +206,26 @@ describe("national imagery delivery",()=>{
     await expect(service.tile('ortofotos',catalog.catalogVersion,3,2,3)).rejects.toMatchObject({code:'provider_transport_failed'});
     now.mockReturnValue(161000);recovering=true;
     const left=service.tile('ortofotos',catalog.catalogVersion,3,2,3),right=service.tile('ortofotos',catalog.catalogVersion,3,5,3);
-    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));release();
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(3));release();
     const pixels=await Promise.all([left,right].map(async pending=>sharp(await pending).raw().toBuffer()));
     expect(pixels.map(p=>p[0])).toEqual([100,200]);expect(fetcher).toHaveBeenCalledTimes(3);
     expect(service.providerHealth()).toEqual({});
+  });
+  it('a healthy neighbor neither waits for the failed tile cooldown nor clears its failure',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,coverage:rectangle([-180,-85,180,85]),hosted:[]}];
+    const fetcher=vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockImplementation(async()=>new Response(await png(90),{headers:{'content-type':'image/png'}}));
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher});
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,3,2,3)).rejects.toMatchObject({diagnostics:{tile:[3,2,3],failures:[{sourceId:base.sourceId,sourceVersion:base.sourceVersion,reason:'provider_transport_failed'}]}});
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,3,5,3)).resolves.toMatchObject({complete:true});
+    expect(service.providerHealth()[base.sourceId]).toBeDefined();expect(fetcher).toHaveBeenCalledTimes(2);
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,3,2,3)).rejects.toMatchObject({code:'provider_transport_failed'});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+  it('bounds diagnostic headers even with maximum-length source metadata',()=>{
+    const header=imageryDiagnosticsHeader({policy:'resolution-first-v1',tile:[3,2,3],localPublicationRevision:'1',retryAfterSeconds:60,
+      failures:Array.from({length:30},()=>({sourceId:'x'.repeat(240),sourceVersion:'v'.repeat(240),reason:'failed'})),contributions:['source']});
+    expect(header.length).toBeLessThanOrEqual(3500);expect(JSON.parse(decodeURIComponent(header)).truncated).toBe(true);
   });
   it.each([
     [()=>Promise.reject(new TypeError('TLS',{cause:{code:'CERT_HAS_EXPIRED'}})),'provider_tls_failed'],
@@ -183,11 +267,11 @@ describe("national imagery delivery",()=>{
       acquiredAt:null,datePrecision:"UNKNOWN",title:expect.stringContaining("2021"),
       online:{layers:"ortofotomapa_2024_smg,ortofotomapa_2021_fogo"}});
   });
-  it("orders newer coverage before older, then resolves equal dates by resolution",()=>{
+  it("orders finer native coverage before newer coverage, then resolves equal resolution by date",()=>{
     const a={...nationalCoverageSeed()[0]!,coverage:rectangle(bounds)};
     const b={...a,sourceId:"older",acquiredAt:"2024-01-01T00:00:00.000Z",resolutionMetres:0.01};
     const c={...a,sourceId:"finer",resolutionMetres:0.1};
-    expect(coverageAtTile([a,b,c],...coords).map(s=>s.sourceId)).toEqual(["finer",a.sourceId,"older"]);
+    expect(coverageAtTile([a,b,c],...coords).map(s=>s.sourceId)).toEqual(["older","finer",a.sourceId]);
     expect(coverageAtTile([{...a,state:"UNAVAILABLE"}],...coords)).toEqual([]);
   });
   it("mosaics partial coverage and keeps revision-bound cache hits independent of providers",async()=>{

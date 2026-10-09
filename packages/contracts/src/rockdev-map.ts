@@ -953,6 +953,9 @@ const NationalDemSourceSchema = RasterDemPmtilesSourceV3Schema.innerType().exten
   maximumZoom: z.number().int().min(0).max(24),
   verticalDatum: z.string().min(1).max(120),
   terrainModel: z.enum(["DTM", "DSM"]),
+  derivation: RasterDemPmtilesSourceV3Schema.innerType().shape.derivation.unwrap().extend({
+    algorithm:z.enum(["BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2","DGT_MDT10_MAINLAND_DISPLAY_V1"]),
+  }).optional(),
 }).superRefine((source, context) => {
   if (source.terrainModel === "DSM" && source.terrainPurpose !== "VISUALIZATION") {
     context.addIssue({ code: "custom", message: "DSM is visualization-only" });
@@ -963,6 +966,10 @@ const NationalDemSourceSchema = RasterDemPmtilesSourceV3Schema.innerType().exten
   if ((source.resolutionClass === "RENDER") !== (source.derivation !== undefined)) {
     context.addIssue({ code: "custom", message: "render terrain requires its smoothing derivation" });
   }
+  if(source.derivation?.algorithm==="DGT_MDT10_MAINLAND_DISPLAY_V1"&&
+    (source.terrainPurpose!=="VISUALIZATION"||source.terrainModel!=="DTM"||source.nativeResolutionMetres!==10||
+      source.minimumZoom!==0||source.maximumZoom!==14||source.displayExaggeration!==1))
+    context.addIssue({code:"custom",message:"Mainland topographic terrain is display-only 10 m DTM at zooms 0–14 without exaggeration"});
 });
 export const RockdevMapSourceV4Schema = z.union([
   NationalImagerySourceSchema, NationalDemSourceSchema, RockdevMapSourceV3Schema,
@@ -996,7 +1003,7 @@ export const RockdevGeospatialDeploymentV4Schema=RockdevGeospatialDeploymentV3Sc
   artifacts:RockdevGeospatialDeploymentV3Schema.innerType().shape.artifacts.min(1).max(8192),
   derivationReceipts:z.array(RockdevGeospatialDerivationReceiptV3Schema).max(100),
   nationalDerivations:z.array(z.object({
-    kind:z.enum(["NATIONAL_DSM","NATIONAL_TRAILS","NATIONAL_IMAGERY"]),receiptSha256:Sha256Schema,
+    kind:z.enum(["NATIONAL_DSM","NATIONAL_TRAILS","NATIONAL_IMAGERY","MAINLAND_TOPOGRAPHIC_DISPLAY"]),receiptSha256:Sha256Schema,
     receipt:z.record(z.unknown()),outputs:z.array(z.object({artifactId:NonEmptyIdentifierSchema,sha256:Sha256Schema}).strict()).min(1).max(8192),
   }).strict()).min(1).max(100),
 }).superRefine((deployment,context)=>{

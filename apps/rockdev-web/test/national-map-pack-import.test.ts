@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { canonicalJson, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema,
+import { canonicalJson,nationalPackTiles,assertPackImageryProvenance,NationalMapPackRequestSchema, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema,
   GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -54,9 +54,18 @@ describe("verified national map bundle import",()=>{
       revision:'7',releaseId,manifestSha256:'d'.repeat(64),bounds:routeBounds,observedAt:'2026-09-24T12:00:00Z',features:[],maps:[]});
     const routingBytes=Buffer.from('route');
     const network=authoringNetworkFixture();
-    const bundle=async(frozen:NationalMapPackPlan)=>{
+    const bundle=async(frozen:NationalMapPackPlan,invalidProvenance=false)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
+        if(binding.kind==='IMAGERY_PROVENANCE'){
+          const mosaic=frozen.files.find(f=>f.kind==='ORTHOPHOTO_MOSAIC')!;
+          const tiles=nationalPackTiles(frozen.request.bounds,mosaic.minimumZoom!,mosaic.maximumZoom!)
+            .map(coordinate=>({coordinate,sha256:'a'.repeat(64),sources:[]}));
+          const proof={schemaVersion:1,contract:'topomare.rockdev.pack-imagery-provenance.v1',policy:frozen.imagery!.policy,
+            localPublicationRevision:frozen.imagery!.localPublicationRevision,sourceBindingSha256:binding.sourceSha256,
+            tiles:invalidProvenance?tiles.slice(1):tiles};
+          const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(proof));paths.push(path);continue;
+        }
         if(binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD'){
           const path=join(root,randomUUID()+'.json');await writeFile(path,binding.kind==='APPROACH_NETWORK_MANIFEST'?canonicalJson(network.manifest):network.bytes);paths.push(path);continue;}
         if(binding.kind==='GEOLOGY_CONTEXT'){const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(frozen.schemaVersion>=7?packetV2:packet));paths.push(path);continue;}
@@ -70,7 +79,8 @@ describe("verified national map bundle import",()=>{
         const path=join(root,`${randomUUID()}-${i}.pmtiles`);await writeFile(path,bytes);paths.push(path);
       }
       const output=join(root,randomUUID());await buildPortableV5(frozen,paths,output,16*1024**2);
-      await verifyPortableV5(output);const bytes=await readFile(output);return new File([bytes],`rockdev-portugal-${digest(bytes)}.rockdev-map-pack`);
+      if(!invalidProvenance)await verifyPortableV5(output);else await expect(verifyPortableV5(output)).rejects.toThrow(/provenance/);
+      const bytes=await readFile(output);return new File([bytes],`rockdev-portugal-${digest(bytes)}.rockdev-map-pack`);
     };
     try {
       const base=plan(['ortofotos']),context=new TextEncoder().encode(canonicalJson(packet));
@@ -151,6 +161,37 @@ describe("verified national map bundle import",()=>{
         randomUUID(),v9.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
       expect(v10.savedSectorContext).toEqual({workspaceContract:'topomare.rockdev.offline.v14',sectorIds:[]});
       expect((await verifyAndMountNationalMapPack(await bundle(v10),graphFree)).schemaVersion).toBe(10);
+      const v11Request={...v10.request,schemaVersion:11 as const,requestId:randomUUID(),sourceIds:['portugal-vector','ortofotos'],mapRevision:'7',
+        presentation:{basemap:'PLAIN' as const,imageryPolicy:'resolution-first-v1' as const,localPublicationRevision:'7'}};
+      const imagery={policy:'resolution-first-v1' as const,localPublicationRevision:'7',publications:[]};
+      // Standalone v11 maps do not require unrelated shared-approach features.
+      const v11=planNationalMapPack(graphFree,v11Request,randomUUID(),v10.createdAt,geography,layers,emptyScanCoverage,binding,undefined,imagery);
+      const licensed=graphFree.coverage.find(source=>source.product==='ORTHOPHOTO')!;
+      const onlineOnly={...licensed,sourceId:'online-only-fallback',sourceVersion:'1',resolutionMetres:.1,hosted:[],
+        rights:{...licensed.rights,offlineAllowed:false,redistributionAllowed:false}};
+      const mixedRights={...graphFree,coverage:[...graphFree.coverage,onlineOnly]};
+      const licensedPlan=planNationalMapPack(mixedRights,v11Request,randomUUID(),v10.createdAt,geography,layers,emptyScanCoverage,binding,undefined,imagery);
+      expect(licensedPlan.files.find(file=>file.kind==='ORTHOPHOTO_MOSAIC')?.sourceSha256)
+        .toBe(v11.files.find(file=>file.kind==='ORTHOPHOTO_MOSAIC')?.sourceSha256);
+      expect(()=>planNationalMapPack(mixedRights,{...v10.request,sourceIds:['portugal-vector','ortofotos']},randomUUID(),
+        v10.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection])).toThrow(/offline rights/);
+      expect(v11.approachNetworks).toBeUndefined();expect(v11.files.filter(f=>f.kind==='IMAGERY_PROVENANCE')).toHaveLength(1);
+      expect((await verifyAndMountNationalMapPack(await bundle(v11),graphFree)).schemaVersion).toBe(11);
+      const priorWrites=writes;
+      await expect(verifyAndMountNationalMapPack(await bundle(v11,true),graphFree)).rejects.toThrow(/provenance/);
+      expect(writes).toBe(priorWrites);
+      expect(()=>NationalMapPackRequestSchema.parse({...v11Request,mapRevision:'8'})).toThrow();
+      expect(()=>planNationalMapPack(graphFree,{...v11Request,presentation:{...v11Request.presentation,basemap:'TOPOGRAPHIC'}},
+        randomUUID(),v10.createdAt,geography,layers,emptyScanCoverage,binding,undefined,imagery)).toThrow(/basemap assets/);
+      const mosaic=v11.files.find(f=>f.kind==='ORTHOPHOTO_MOSAIC')!;
+      const proof={schemaVersion:1,contract:'topomare.rockdev.pack-imagery-provenance.v1',policy:imagery.policy,
+        localPublicationRevision:'7',sourceBindingSha256:mosaic.sourceSha256,
+        tiles:nationalPackTiles(v11.request.bounds,mosaic.minimumZoom!,mosaic.maximumZoom!).map(coordinate=>({coordinate,sha256:'a'.repeat(64),sources:[]}))};
+      expect(assertPackImageryProvenance(proof,v11)).toEqual(proof);
+      expect(()=>assertPackImageryProvenance({...proof,tiles:proof.tiles.map(tile=>({...tile,sources:[{origin:'CATALOG',
+        sourceId:onlineOnly.sourceId,sourceVersion:onlineOnly.sourceVersion}]}))},licensedPlan)).toThrow(/unbound/);
+      expect(()=>assertPackImageryProvenance({...proof,localPublicationRevision:'8'},v11)).toThrow(/frozen plan/);
+      expect(()=>assertPackImageryProvenance({...proof,tiles:proof.tiles.map(tile=>({...tile,sources:[{origin:'PUBLISHED_LOCAL',sourceId:'unbound',sourceVersion:'1'}]}))},v11)).toThrow(/unbound/);
       expect(savedApproachNetwork(network.selection.binding.manifestSha256)).toEqual(network.manifest);
       const snapped=await runApproachWorker({requestId:randomUUID(),network:network.selection.binding,
         manifest:network.manifest,anchors:network.shard.edges[0]!.coordinates,radiusMetres:25},

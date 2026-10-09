@@ -5,6 +5,7 @@ import {PlaceMap} from './PlaceMap.js';
 import {Retained3DMap} from './Retained3DMap.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewMode} from './map-view-policy.js';
 import {MapCameraHandoff,type CameraReader} from './map-camera-handoff.js';
+import {presentWorkspaceMap} from './map-presentation.js';
 
 function readCamera():MapCamera|undefined {
   const raw=new URLSearchParams(window.location.search).get('map');if(!raw)return;
@@ -13,12 +14,13 @@ function readCamera():MapCamera|undefined {
     return {center:[lng!,lat!],zoom:zoom!,bearing:bearing!};
 }
 export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSelectionRevision,retryRevision=0,
-  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,...props}:WorkspaceMapProps&{
+  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,...rawProps}:WorkspaceMapProps&{
     viewMode:MapViewMode;active:boolean;cesiumSelectionRevision?:number;googleSelectionRevision?:number;retryRevision?:number;labelsEnabled:boolean;
     cesiumCredentialStates?:readonly Map3DCredentialState[];googleCredentialStates?:readonly Map3DCredentialState[];
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
   }){
+  const props=presentWorkspaceMap(rawProps);
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
   bridge.current??=new MapCameraHandoff(viewMode,initial.current??DEFAULT_MAP_CAMERA);
   const [shown,setShown]=useState(viewMode),[request,setRequest]=useState(()=>bridge.current!.snapshot());

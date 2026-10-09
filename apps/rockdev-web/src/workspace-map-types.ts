@@ -12,6 +12,10 @@ import type {MapContextPoint} from './MapContextMenu.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
 import type {BuildingMapFacts} from './map-annotations.js';
 import type {SelectionOperation,SelectionGesture} from './priority-selection.js';
+import type {MapHierarchyExpansion} from '@topomare/rockdev-contracts';
+import type {MapContainerFootprint} from './map-hierarchy-context.js';
+import type {MapHit,MapHitCollection} from './map-hits.js';
+import type {MapPresentation} from './map-presentation.js';
 
 export type TerrainMeasurement = {
   kind: "ELEVATION";
@@ -47,6 +51,9 @@ export interface TrailSegmentFacts {
 }
 // Shared contract: tool state remains in the workspace, not in either renderer.
 export type WorkspaceMapProps = {
+  presentation?:MapPresentation;
+  onMapHits?:(collection:MapHitCollection)=>void;
+  highlightedHit?:MapHit;
   creditContainer?:HTMLElement|null;
   mapAttributions?:readonly {text:string;url:string}[];
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
@@ -70,11 +77,13 @@ export type WorkspaceMapProps = {
   onRequireMapLibre?: (reason:string) => void;
   mapBottomInset?: number;
   hierarchyPlaces: RockdevPlaceV4[];
+  hierarchyExpansion?:MapHierarchyExpansion;
+  containerFootprints?:readonly MapContainerFootprint[];
   selectedPlaceId?: string;
   selectedNodeKey?:string;
   selectedNodePlaceIds?:readonly string[];
   onNodeSelect?:(node:MapNodeV1)=>void;
-  exploreNode?:{node:MapNodeV1;revision:number};
+  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean};
   fanNode?:MapNodeV1;
   selectedFootprint?: ContainerPlace;
   footprintFocusRevision?: number;

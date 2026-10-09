@@ -1,7 +1,7 @@
-import {PublishedRasterReader,publishedMapRowsSql} from "@topomare/rockdev-map-delivery";
+import {PublishedRasterReader,publishedMapRowsSql,publishedImageryRowsSql,publishedImageryCandidates,type PublishedMapRow} from "@topomare/rockdev-map-delivery";
 import { z } from "zod";
 import { MapLayerCatalogSchema, MapLayerQuerySchema, MapLayerInspectionSchema,
-  type MapPublicationReceipt } from "@topomare/rockdev-contracts";
+  FrozenPackImagerySchema,ORTHOPHOTO_SELECTION_POLICY,type MapPublicationReceipt } from "@topomare/rockdev-contracts";
 import type { DatabasePool } from "../database.js";
 import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
 import { discoveryFail } from "./discovery-support.js";
@@ -12,7 +12,7 @@ const definitions = [
   {id:"discovery-imagery",title:"Discovery source imagery",kind:"IMAGERY",modality:"VISUAL"},
   {id:"imagery-source-coverage",title:"Usable imagery inputs",kind:"COVERAGE",modality:"VISUAL"},
 ] as const;
-type Row={revision:string;receipt:MapPublicationReceipt;manifest:Record<string,unknown>;source_sha256:string;native_resolution:number};
+type Row=PublishedMapRow;
 const revisionSchema=z.string().regex(/^[0-9]{1,18}$/u);
 const sourceBinding=(row:Row)=>({sourceId:String(row.manifest.sourceId),sourceVersion:String(row.manifest.sourceVersion),
   sourceSha256:row.source_sha256,acquiredAt:row.manifest.acquiredAt??null,
@@ -44,7 +44,25 @@ export class MapLayerService {
     if(this.active>=4)await new Promise<void>(resolve=>this.waiting.push(resolve));else this.active++;
     try{return await work();}finally{const next=this.waiting.shift();if(next)next();else this.active--;}
   }
-  async revision() {return String((await this.pool.query("SELECT coalesce(max(revision),0)::text revision FROM rockdev.discovery_map_publications")).rows[0]!.revision);}
+  async revision() {return String((await this.pool.query(`SELECT greatest(
+    (SELECT coalesce(max(revision),0) FROM rockdev.discovery_map_publications),
+    (SELECT coalesce(max(revision),0) FROM rockdev.imagery_overview_publications))::text revision`)).rows[0]!.revision);}
+  async imageryCandidates(revision:string,z:number,x:number,y:number){
+    await this.checkRevision(revision);
+    const rows=await this.pool.query(publishedImageryRowsSql,[revision,...tileBounds(z,x,y),'VISUAL',null,129,z]);
+    return publishedImageryCandidates(rows.rows as Row[],this.reader,z,x,y);
+  }
+  async freezeImagery(bounds:{west:number;south:number;east:number;north:number},revision:string,enabled:boolean){
+    await this.checkRevision(revision);
+    const rows=enabled?await this.rows([bounds.west,bounds.south,bounds.east,bounds.north],revision,'VISUAL',undefined,501):[];
+    // Freeze completed display receipts, not the source TIFFs or live query.
+    // Request bounds and the 500-publication cap bound the immutable manifest.
+    if(rows.length>500)discoveryFail('map_pack_imagery_budget','Choose a smaller area to freeze all local imagery');
+    return FrozenPackImagerySchema.parse({policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:revision,
+      publications:rows.filter(row=>row.receipt.status==='COMPLETED'&&row.receipt.products.some(p=>p.kind==='IMAGERY'))
+        .map(row=>({revision:row.revision,source:sourceBinding(row),receipt:row.receipt,
+          ...(row.overview?{overview:row.overview}:{}),offlineAllowed:true,redistributionAllowed:true}))});
+  }
   private async rows(bounds:readonly number[],revision:string,modality:string,sourceSha?:string,limit=128):Promise<Row[]> {
     revisionSchema.parse(revision);
     const result=await this.pool.query(publishedMapRowsSql,

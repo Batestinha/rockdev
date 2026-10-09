@@ -64,7 +64,7 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
           ["case", [">", ["var", "height"], ["var", "base"]], ["var", "height"], ["+", ["var", "base"], 6]]],
         "fill-extrusion-base": ["max", 0, ["to-number", ["get", "min_height"], 0]] } });
     layers.push({ id: `${prefix}street-names`, type: "symbol", source: name, "source-layer": "roads", minzoom: 13,
-      filter: ["has", "name"], layout: { ...labelLayout, ...visibility(preferences.namesEnabled), "symbol-placement": "line",
+      filter: ["all",["has", "name"],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
         "text-rotation-alignment": "map", "text-size": 11, "text-max-angle": 35, "symbol-spacing": 300 }, paint: labelPaint });
     layers.push({ id: `${prefix}place-names`, type: "symbol", source: name, "source-layer": "places",
       filter: ["all", ["has", "name"], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],

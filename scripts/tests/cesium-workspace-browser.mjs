@@ -23,7 +23,11 @@ import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
-const root=resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
+// Allow an isolated, freshly compiled release candidate without replacing a
+// developer's existing dist/ tree. This is an explicit local fixture input.
+const requestedRoot=process.env.ROCKDEV_TEST_WEB_ROOT;
+assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_ROOT must be absolute');
+const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
 assert(['firefox','chromium'].includes(browserName));
 const html=await readFile(join(root,'index.html'),'utf8'),entry=html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
@@ -121,6 +125,7 @@ try{
     if(path==='/api/v1/rockdev/notifications')return json({items:[],unread:0,highWater:0,nextBefore:null});
     if(path==='/api/v1/rockdev/grouping-policy')return json({schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v1/rockdev/map-nodes/viewport')return json({schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:[],nodes:[],truncated:false});
+    if(path==='/api/v6/rockdev/places/children')return json({schemaVersion:1,contract:'topomare.rockdev.map-children.v1',parentPlaceId:url.searchParams.get('parentPlaceId'),places:[],nextCursor:null});
     if(path==='/api/v4/rockdev/places/parent-candidates')return json({schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',
       childKind:url.searchParams.get('kind'),location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
     if(path==='/api/v7/rockdev/detector/coverage')return json({...emptyScanCoverage,generatedAt:new Date().toISOString()});
@@ -172,13 +177,15 @@ try{
   for(const path of ['/api/v4/rockdev/map-layers','/api/v1/rockdev/map-nodes/viewport'])
     assert(requests[path]>=24,'Navigation must continue publishing fresh viewport data: '+path);
   // Memoization must not turn current controls into stale snapshots.
-  await page.locator('.legend-feature-filters > summary').click();
+  const objectSection=page.locator('[data-map-control-section="objects"]');
+  if(!await objectSection.evaluate(el=>el.open))await objectSection.locator(':scope > summary').click();
   const boulder=page.getByRole('checkbox',{name:'Show Boulder objects',exact:true});
   await boulder.uncheck();assert(!await boulder.isChecked());await boulder.check();assert(await boulder.isChecked());
   const stage=page.locator('.legend-stage-filters input[type=checkbox]').first(),stageBefore=await stage.isChecked();
   await stage.setChecked(!stageBefore);assert.equal(await stage.isChecked(),!stageBefore);await stage.setChecked(stageBefore);
   functional.push('object and stage filter edits update current controls');
-  await page.locator('.legend-characteristic-filters > summary').click();
+  const characteristics=page.locator('[data-map-control-section="characteristics"]');
+  if(!await characteristics.evaluate(el=>el.open))await characteristics.locator(':scope > summary').click();
   const filter=page.locator('.characteristic-filter-entry input[type=checkbox]').first();
   const filtered=page.waitForResponse(response=>{const u=new URL(response.url());return u.pathname==='/api/v1/rockdev/map-nodes/viewport'&&
     JSON.parse(u.searchParams.get('characteristicFilters')??'[]').length>0;});
@@ -210,18 +217,23 @@ try{
   await page.getByRole('button',{name:'Discard draft',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.create-location-card'));
   functional.push('retained draft survives navigation; explicit discard removes it');
+  const account=page.locator('.app-shell-account-trigger');
+  if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
   await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Language',exact:true})}).locator('.ant-select-selector').click();
   await page.locator('.ant-select-item-option').filter({hasText:'Português'}).click();
   await page.waitForFunction(()=>document.documentElement.lang==='pt-PT');
+  if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-  const objects=page.locator('.legend-feature-filters > summary');
+  const objects=page.locator('[data-map-control-section="objects"] > summary');
   if(!await objects.evaluate(el=>el.parentElement.open))await objects.click();
-  assert((await page.locator('.legend-filter-heading').first().textContent()).includes('Objetos'));
+  assert((await objects.textContent()).includes('Objetos'));
   assert.equal(await page.locator('[aria-label="Filtros de características"]').count(),1);
+  if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
   await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Idioma',exact:true})}).locator('.ant-select-selector').click();
   await page.locator('.ant-select-item-option').filter({hasText:'English'}).click();
   await page.waitForFunction(()=>document.documentElement.lang==='en');
-  assert((await page.locator('.legend-filter-heading').first().textContent()).includes('Objects'));
+  if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
+  assert((await objects.textContent()).includes('Objects'));
   functional.push('memoized controls follow language context changes');
   assert(await page.getByLabel('Cesium 3D map canvas',{exact:true}).evaluate((current,original)=>current===original,originalCanvas),
     'The admitted native canvas must survive UI, draft and language changes');

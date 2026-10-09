@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {MapLayerDescriptor} from '@topomare/rockdev-contracts';
-import {adjacentGeologyStates,defaultRasterState,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceRasterLayers} from '../src/workspace-map-layers.js';
+import {adjacentGeologyStates,defaultRasterState,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceRasterLayers,workspaceMapAttributions} from '../src/workspace-map-layers.js';
 
 const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
   id,title:id,kind,modality:kind==='IMAGERY'?'VISUAL':'LIDAR',revision:'1',availability:'READY',
@@ -10,11 +10,32 @@ const layer=(id:string,kind:MapLayerDescriptor['kind']):MapLayerDescriptor=>({
 });
 
 describe('workspace LiDAR layers',()=>{
+  it('credits terrain with imagery off, deduplicates shared terrain credits, and does not credit inactive 2D sources in 3D',()=>{
+    const osm={text:'© OpenStreetMap contributors',url:'https://www.openstreetmap.org/copyright'};
+    const terrain={text:'DGT MDT10m2024 · CC BY 4.0',url:'https://example.test/terrain'};
+    const catalog={sources:[{sourceId:'base',role:'VECTOR_BASEMAP',attribution:osm},
+      {sourceId:'dgt-mainland-topographic-terrain',attribution:terrain},
+      {sourceId:'dgt-mainland-topographic-contours',attribution:terrain}]} as any;
+    expect(workspaceMapAttributions(catalog,'TOPOGRAPHIC',true,true,[])).toEqual([osm,terrain]);
+    expect(workspaceMapAttributions(catalog,'PLAIN',true,false,[])).toEqual([osm]);
+    expect(workspaceMapAttributions(catalog,'TOPOGRAPHIC',false,true,[])).toEqual([osm]);
+    expect(workspaceMapAttributions(catalog,'TOPOGRAPHIC',false,false,[])).toEqual([]);
+    expect(workspaceMapAttributions(undefined,'PLAIN',false,false,[layer('lneg-rock-types','GEOLOGY')]))
+      .toEqual([{text:'RockDev',url:'https://example.test/'}]);
+  });
   it('carries the actual DGT source revision into the raster cache boundary',()=>{
     const source={sourceId:'ortofotos',sourceVersion:'2026-10-review-2',kind:'RASTER_PMTILES',title:'DGT',
       minimumZoom:0,maximumZoom:19,tileSize:256,archiveUrl:'https://example.test/dgt.pmtiles',
       attribution:{text:'DGT',url:'https://example.test'}};
     expect(workspaceRasterLayers([],{sources:[source]} as never)[0]?.revision).toBe(source.sourceVersion);
+  });
+  it('merges normal imagery but pins evidence inspection without national substitution',()=>{
+    const source={sourceId:'ortofotos',sourceVersion:'2',kind:'XYZ_RASTER',title:'DGT',minimumZoom:0,maximumZoom:19,
+      tileSize:256,urlTemplate:'/api/v4/rockdev/map-tiles/ortofotos/2/{z}/{x}/{y}.png',attribution:{text:'DGT',url:'https://example.test'}};
+    const local={...layer('discovery-imagery','IMAGERY'),revision:'123'};
+    const normal=workspaceRasterLayers([local],{sources:[source]} as never);
+    expect(normal.map(l=>l.id)).toEqual(['ortofotos']);expect(normal[0]?.tiles).toContain('localPublicationRevision=123');
+    expect(workspaceRasterLayers([local],{sources:[source]} as never,'source-a').map(l=>l.id)).toEqual(['discovery-imagery']);
   });
   it('does not drape top-down imagery or thematic rasters over the native 3D textures by default',()=>{
     for(const item of [layer('ortofotos','IMAGERY'),layer('discovery-imagery','IMAGERY'),layer('lneg-rock-types','GEOLOGY')]){

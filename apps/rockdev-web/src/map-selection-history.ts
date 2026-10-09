@@ -1,18 +1,18 @@
-import type {DiscoveryMapMarker,MapNodeV1} from '@topomare/rockdev-contracts';
-import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
+import type {MapHit,MapHitCollection} from './map-hits.js';
 
-export type CandidateGroupSelection={choice:DiscoveryCandidateChoice;candidates:DiscoveryMapMarker[]};
 export type MapPanelSelection=
+  | {kind:'HITS';collection:MapHitCollection}
+  | {kind:'FEATURE';hit:MapHit;contextPlaceId?:string}
   | {kind:'PLACE';placeId:string}
-  | {kind:'NODE';node:MapNodeV1}
-  | {kind:'CANDIDATE';candidateId:string}
-  | {kind:'CANDIDATE_GROUP';group:CandidateGroupSelection};
+  | {kind:'SCAN_CELL';cellId:string;contextPlaceId?:string}
+  | {kind:'CANDIDATE';candidateId:string;contextPlaceId?:string};
 export function mapPanelSelectionKey(selection:MapPanelSelection):string {
   switch(selection.kind){
+    case 'HITS':return 'hits:'+selection.collection.hits.map(hit=>hit.key).join(',');
+    case 'FEATURE':return 'feature:'+selection.hit.key;
     case 'PLACE':return 'place:'+selection.placeId;
-    case 'NODE':return 'node:'+selection.node.key;
+    case 'SCAN_CELL':return 'scan:'+selection.cellId;
     case 'CANDIDATE':return 'candidate:'+selection.candidateId;
-    case 'CANDIDATE_GROUP':return 'candidates:'+selection.group.choice.ids.join(',');
   }
 }
 export function rememberMapPanelSelection(history:readonly MapPanelSelection[],current:MapPanelSelection|undefined,next:MapPanelSelection):MapPanelSelection[]{

@@ -8,12 +8,15 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, writeFile, stat, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile, stat, rm } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import {reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,bootstrap as baseBootstrap,catalog,places,coverage,coverageStatus} from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
 import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
-import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1} from '@topomare/rockdev-contracts';
+import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from './workspace-drawpile-boundary.mjs';
+import {RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1,
+  Map3DConfigurationSchema,ScanningSelectionListSchema,ScanningSourceListSchema,RockdevGroupingPolicyPreviewRequestV1Schema,
+  RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockdev-contracts';
 
 const fixtureRole=process.env.ROCKDEV_FIXTURE_ROLE??"full";
 assert(["full","viewer","operator","admin"].includes(fixtureRole),"Synthetic role is invalid");
@@ -30,19 +33,26 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role", "coverage", "layout", "phone", "regressions", "navigation"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage", "layout", "phone", "regressions", "navigation", "presentation", "creation"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const navigationFixtures=mode==='navigation'?await import('./workspace-map-navigation-fixtures.mjs'):undefined;
-const regressionFixtures=mode==='regressions'?await import('./workspace-ui-regression-fixtures.mjs'):undefined;
+const regressionFixtures=['regressions','phone','presentation'].includes(mode)?await import('./workspace-ui-regression-fixtures.mjs'):undefined;
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const sourceDirectories=['apps/rockdev-web/src','packages/contracts/src','packages/web-ui/src','scripts/tests'];
+async function currentSourcePaths(){
+  const paths=[];
+  for(const directory of sourceDirectories)for(const relative of await readdir(join(repository,directory),{recursive:true}))
+    if(/\.(?:ts|tsx|mjs|css|json)$/u.test(relative))paths.push(directory+'/'+relative);
+  return paths.sort();
+}
 await mkdir(output, { recursive: true, mode: 0o700 });
 if (mode === "build") {
   const { build } = await import("vite");
   const {default:react}=await import('@vitejs/plugin-react');
   assert(!(await stat(staticRoot).catch(() => undefined)), "Keep every earlier build attempt");
-  const sourceFiles = ["scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
+  const sourceFiles = ["package.json", "package-lock.json", "apps/rockdev-web/package.json", "packages/web-ui/package.json", "scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
     "apps/rockdev-web/src/LnegSheetLegendDrawer.tsx", "apps/rockdev-web/src/lneg-sheet-legend-api.ts", "apps/rockdev-web/src/geology-context-api.ts", "apps/rockdev-web/src/actor-labels-api.ts", "apps/rockdev-web/src/PlaceInventory.tsx", "apps/rockdev-web/src/inventory-row-model.ts", "apps/rockdev-web/src/workspace-location.ts",
     "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/connected-draft-store.ts", "apps/rockdev-web/src/server-contract.ts",
@@ -60,18 +70,37 @@ if (mode === "build") {
     'scripts/tests/workspace-map-navigation-fixtures.mjs','scripts/tests/workspace-map-navigation-checks.mjs',
     'apps/rockdev-web/src/map-selection-history.ts','apps/rockdev-web/src/map-place-priority.ts','apps/rockdev-web/src/WorkspacePanel.tsx'])
     sources.push({path,sha256:hash(await readFile(join(repository,path)))});
+  // Freeze all application-owned inputs, including newly introduced shared
+  // presentation/hierarchy/hit modules, not just the historical handpicked list.
+  const recorded=new Set(sources.map(source=>source.path));
+    for(const path of await currentSourcePaths()){
+      if(recorded.has(path))continue;
+      sources.push({path,sha256:hash(await readFile(join(repository,path)))});recorded.add(path);
+    }
   // Use the application bundler so inline workers have the real browser entry.
   await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[react()],
     resolve:{alias:{'@topomare/rockdev-contracts':join(repository,'packages/contracts/src/index.ts')}},
-    build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
+    build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',sourcemap:process.env.ROCKDEV_TEST_SOURCE_MAP==='1',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
+  assert((await currentSourcePaths()).every(path=>recorded.has(path)), 'Source files were added during the fixture build');
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "vite", entry, sources,
     serviceWorker: false, inlineWorkersBundled: true,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true' }, null, 2) + "\n");
   process.exit(0);
 }
 
 const build = JSON.parse(await readFile(join(output, "build.json"), "utf8"));
+async function sourceChanges(){
+  const changed=[],recorded=new Set(build.sources.map(source=>source.path));
+  for(const source of build.sources){
+    const bytes=await readFile(join(repository,source.path)).catch(error=>{if(error.code==='ENOENT')return undefined;throw error;});
+    if(!bytes||hash(bytes)!==source.sha256)changed.push(source.path);
+  }
+  for(const path of await currentSourcePaths())if(!recorded.has(path))changed.push(path);
+  return changed;
+}
+const changedBefore=await sourceChanges(),requireFrozen=process.env.ROCKDEV_TEST_REQUIRE_FROZEN==='1';
+assert(!requireFrozen||changedBefore.length===0,'Source changed since the fixture build: '+changedBefore.join(', '));
 const runtime = await mkdtemp(join(output, "browser-"));
 const profile = join(runtime, "profile");
 await writeFile(join(runtime,"resources.json"),JSON.stringify({owner:"workspace-discovery-browser",transient:[profile]},null,2)+"\n");
@@ -87,23 +116,26 @@ const server = createServer(async (request, response) => {
       if (!url.pathname.startsWith('/map-assets/fonts/')) throw error;
       return readFile(resolve(repository, "apps/rockdev-web/public", "." + url.pathname));
     });
-    response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" });
+    response.writeHead(200, { ...isolatedBrowserHeaders,"content-type": types[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" });
     response.end(bytes);
   } catch { response.writeHead(404); response.end("Local fixture file absent"); }
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const base = `http://127.0.0.1:${server.address().port}`;
+const drawpileBoundary=workspaceDrawpileBoundary(base);
 const browser = spawn(process.env.ROCKDEV_TEST_CHROMIUM ?? "/usr/lib64/chromium-browser/chromium-browser", ["--headless=new", "--no-sandbox",
   "--disable-dev-shm-usage", "--enable-unsafe-swiftshader", "--enable-webgl", "--disable-gpu-sandbox",
   "--use-gl=angle", "--use-angle=swiftshader", "--disable-background-networking", "--renderer-process-limit=1",
   "--num-raster-threads=1", "--disable-component-update", "--disable-sync", "--no-first-run",
   `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"],
   { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent-rockdev-test-bus" } });
-let browserLog = "", socket, sequence = 0, online = true, summary = "503", mismatch, succeeded = false, terminalError,phoneAutomation,phonePage;
+let browserLog = "", socket, sequence = 0, online = true, summary = "503", mismatch, succeeded = false, terminalError,phoneAutomation,phonePage,mainFrameId,mainContextId;
 const requests = [], errors = [], checks = [], pending = new Map();
 let automaticScanning=true, paused=false, manualCells=[], gridScenario=false, downloadScenario=false;
 let linkedPlace,manualPlace,reviewAttempts=0;
+let groupingRevision=1,groupingDistances={sectorMetres:50,areaMetres:500,regionMetres:5000};
+const groupingChanges=Object.fromEntries(['SECTOR','AREA','REGION'].map(kind=>[kind,{created:1,retired:0,movedMembers:2}]));
 let rulesRevision=0,previewRules=[],selectionOversized=false;
 // Native PT-TM06 square vertices generated by isolated PostGIS, without live data.
 const scanGrid=JSON.parse(await readFile(join(repository,'scripts/tests/workspace-scan-grid-fixtures.json'),'utf8'));
@@ -151,33 +183,36 @@ async function eventually(fn, timeout = 20000) {
   while (Date.now() < end) { try { const value = await fn(); if (value) return value; } catch (error) { cause = error; } await delay(100); }
   throw cause ?? new Error("Browser assertion timed out");
 }
-function cdp(method, params = {}) {
+function cdp(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 30000);
     pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify({ id, method, params,...(sessionId?{sessionId}:{}) }));
   });
 }
 async function evaluate(expression) {
-  const result = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  const result = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true,...(mainContextId?{contextId:mainContextId}:{}) });
   if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
   return result.result.value;
 }
-async function fulfill(requestId, value, status = 200, type = "application/json") {
+async function fulfill(requestId, value, status = 200, type = "application/json", sessionId) {
   const bytes = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value));
   await cdp("Fetch.fulfillRequest", { requestId, responseCode: status, responseHeaders: [
     { name: "Content-Type", value: type }, { name: "Cache-Control", value: "no-store" },
-    { name: "Access-Control-Allow-Origin", value: "*" },
-  ], body: bytes.toString("base64") });
+    ...Object.entries(isolatedBrowserHeaders).map(([name,value])=>({name,value})),
+  ], body: bytes.toString("base64") },sessionId);
 }
 // A textured synthetic landscape exercises scan contrast over light roofs,
 // dark vegetation and roads without relying on any external imagery provider.
 const raster = await readFile(join(repository,'scripts/tests/workspace-grid-background.png'));
-const photoFixture = photoTopoFixture(fulfill,base,raster);
+const photoFixture = photoTopoFixture(fulfill,base,raster,{workflowEntry:drawpileBoundary.entry});
+photoFixture.places.set(fixtureBoulderId,fixtureBoulder);
 async function intercept({ requestId, request }) {
   try {
     const url = new URL(request.url), path = url.pathname;
+    const editor=drawpileBoundary.respond(request.url);
+    if(editor)return await fulfill(requestId,editor.body,200,editor.type);
     if(navigationFixtures&&await navigationFixtures.navigationRequestFixture(requestId,request,fulfill))return;
     if(mode==='phone'&&await phoneRequestFixture(requestId,request,fulfill))return;
     if (url.origin === "https://browser-fixture.invalid" && /^\/tiles\/\d+\/\d+\/\d+\.png$/u.test(path)) {
@@ -193,6 +228,21 @@ async function intercept({ requestId, request }) {
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
+      if(path==='/api/v1/rockdev/grouping-policy/preview'){
+        assert.equal(fixtureRole,'admin');const request=RockdevGroupingPolicyPreviewRequestV1Schema.parse(body);
+        assert.equal(request.expectedRevision,groupingRevision);requests.push({path,body});
+        return await fulfill(requestId,RockdevGroupingPolicyPreviewV1Schema.parse({...request,schemaVersion:1,stateSha256:'a'.repeat(64),changes:groupingChanges}));
+      }
+      if(path==='/api/v1/rockdev/grouping-policy'){
+        assert.equal(fixtureRole,'admin');const request=RockdevGroupingPolicyApplyRequestV1Schema.parse(body);
+        assert.equal(request.expectedRevision,groupingRevision);assert.equal(request.stateSha256,'a'.repeat(64));requests.push({path,body});
+        groupingDistances=request.distances;groupingRevision++;
+        return await fulfill(requestId,RockdevGroupingPolicyApplyResponseV1Schema.parse({schemaVersion:1,mutationId:request.mutationId,
+          policy:{schemaVersion:1,revision:groupingRevision,distances:groupingDistances,updatedAt:'2026-10-09T10:00:00.000Z',updatedBy:null},changes:groupingChanges}));
+      }
+      if(regressionFixtures&&['/api/v2/rockdev/scanning/selections','/api/v2/rockdev/scanning/selections/order','/api/v2/rockdev/scanning/selections/control'].includes(path)){
+        requests.push({path,body});const result=regressionFixtures.currentScanningMutation(path,body);return await fulfill(requestId,result,result.error?503:200);
+      }
       if(regressionFixtures&&path==='/api/v1/rockdev/scanning-plan/manual'){
         requests.push({path,body});const result=regressionFixtures.regressionManualRequest(body);return await fulfill(requestId,result,result.error?409:200);
       }
@@ -243,9 +293,16 @@ async function intercept({ requestId, request }) {
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if(path==='/api/health/live')return await fulfill(requestId,{ok:true});
+    if(path==='/api/v2/rockdev/maps/3d/configuration')return await fulfill(requestId,Map3DConfigurationSchema.parse({schemaVersion:2,
+      providers:['cesium-ion','google-maps'].map(provider=>({provider,selectionRevision:1,available:false,accounts:[],budget:{provider,
+        verified:false,allowed:false,reason:'UNVERIFIED',monthlyLimit:0,monthlyUsed:0,monthlyRemaining:0,todayRelease:0,carriedBalance:0,availableToday:0,developmentUsed:0}}))}));
+    if(path==='/api/v2/rockdev/scanning/selections')return await fulfill(requestId,regressionFixtures?regressionFixtures.currentScanningStatus():ScanningSelectionListSchema.parse({schemaVersion:2,
+      queueGeneration:0,queuePaused:false,items:[],nextCursor:null}));
+    if(regressionFixtures&&path==='/api/v2/rockdev/scanning/selection-cells')return await fulfill(requestId,regressionFixtures.currentSelectionCells(url.searchParams,nativeCells));
+    if(path==='/api/v2/rockdev/scanning/sources')return await fulfill(requestId,ScanningSourceListSchema.parse({schemaVersion:1,sources:[],adapters:[]}));
     if(path==='/api/v1/rockdev/maps/google-3d/configuration')return await fulfill(requestId,{selectionRevision:1,available:false,allowance:{allowed:true}});
-    if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:1,
-      distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
+    if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:groupingRevision,
+      distances:groupingDistances,updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
     if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,regressionFixtures?regressionFixtures.regressionScanningStatus():scanningStatus());
     if(path==='/api/v1/rockdev/scanning-plan/seed')return await fulfill(requestId,scanningSeed);
@@ -317,12 +374,20 @@ async function intercept({ requestId, request }) {
     if(path===`/api/v6/rockdev/detector/candidates/${reviewCandidate.candidateId}`)return await fulfill(requestId,
       {...reviewCandidate,...(linkedPlace?{status:linkedPlace.lifecycle,reviewedPlaceId:linkedPlace.placeId}:{})});
     if(path==='/api/v5/rockdev/detector/scenes')return await fulfill(requestId,{scenes:[]});
-    if(path===`/api/v6/rockdev/places/${fixtureBoulderId}`||
-      (linkedPlace&&path===`/api/v6/rockdev/places/${linkedPlace.placeId}`)||
-      (manualPlace&&path===`/api/v6/rockdev/places/${manualPlace.placeId}`))
-      return await fulfill(requestId,{schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',ancestorChain:[],
+    if(path===`/api/v5/rockdev/places/${fixtureBoulderId}`||
+      (linkedPlace&&path===`/api/v5/rockdev/places/${linkedPlace.placeId}`)||
+      (manualPlace&&path===`/api/v5/rockdev/places/${manualPlace.placeId}`)){
+      assert.equal(url.searchParams.get('detailContract'),'6');
+      return await fulfill(requestId,RockdevPlaceDetailV6Schema.parse({schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',ancestorChain:[],
         place:path.endsWith(fixtureBoulderId)?fixtureBoulder:path.endsWith(linkedPlace?.placeId)?linkedPlace:manualPlace,
-        capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
+        capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))}));
+    }
+    if(/^\/api\/v3\/rockdev\/places\/[0-9a-f-]+\/access$/u.test(path)){
+      const place=[fixtureBoulder,linkedPlace,manualPlace].find(place=>place&&path.split('/').at(-2)===place.placeId);
+      assert(place,'Only explicitly known places have an access fixture');
+      return await fulfill(requestId,RockdevAccessPlaceResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',
+        placeId:place.placeId,placeKind:place.kind,parkings:[],approaches:[],ownerContext:[],network:null,snapRadiusMetres:25,preferenceRevision:null}));
+    }
     if(linkedPlace&&path===`/api/v6/rockdev/detector/places/${linkedPlace.placeId}/source`)return await fulfill(requestId,{candidateId:reviewCandidate.candidateId,objectId:reviewCandidate.objectId});
     if(path===`/api/v6/rockdev/detector/places/${fixtureBoulderId}/source`||
       (manualPlace&&path===`/api/v6/rockdev/detector/places/${manualPlace.placeId}/source`))
@@ -333,6 +398,8 @@ async function intercept({ requestId, request }) {
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
     if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});}
+    if(path==='/api/v6/rockdev/places/children')return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-children.v1',
+      parentPlaceId:url.searchParams.get('parentPlaceId'),places:[fixtureBoulder,linkedPlace,manualPlace].filter(place=>place&&place.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null});
     if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean)});
     if(path==='/api/v4/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
@@ -345,17 +412,24 @@ async function intercept({ requestId, request }) {
     await cdp("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => undefined);
   }
 }
-const switchSelector = '[aria-label="Show discovery candidates"]';
+// Candidate visibility is now a stage filter, never an independent master gate.
+const switchSelector = '[aria-label="Show Potential · Machine"]';
 async function facts() {
   return evaluate(`(() => { const s = document.querySelector(${JSON.stringify(switchSelector)}), m = window.workspaceDiscoveryFixture?.map;
-    return { checked: s?.getAttribute('aria-checked'), disabled: s?.disabled,
-      message: document.querySelector('#detector-layer-message')?.textContent ?? '', online: navigator.onLine,
+    return { checked: String(s?.checked), disabled: s?.disabled,
+      message: document.querySelector('[aria-label="Refresh discovery candidates"]')?.closest('[role="status"]')?.textContent ?? '', online: navigator.onLine,
       rendered: m?.style&&m.getLayer('rockdev-detector-candidates') ? m.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).map(f => f.properties) : [],
       mapErrors: window.workspaceDiscoveryFixture?.mapErrors ?? [] }; })()`);
 }
 async function click(selector) {
-  const point = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e || e.disabled) throw Error('Control absent or disabled');
-    e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
+  const point = await eventually(()=>evaluate(`(async () => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e || e.disabled) throw Error('Control absent or disabled');
+    e.scrollIntoView({block:'center',behavior:'instant'});
+    await new Promise(requestAnimationFrame);const before=e.getBoundingClientRect();
+    await new Promise(requestAnimationFrame);const r=e.getBoundingClientRect();
+    if(!e.isConnected||e.disabled||!r.width||!r.height||Math.abs(r.x-before.x)+Math.abs(r.y-before.y)>.5)return false;
+    const x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
+    if(!hit||!e.contains(hit))return false;
+    return {x,y}; })()`));
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
 }
@@ -381,15 +455,15 @@ async function reconnect() {
 async function disconnect() {
   online = false;
   await cdp("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-  await eventually(async () => { const value = await facts(); return !value.online && value.disabled && value.rendered.length === 0; });
+  await eventually(async () => { const value = await facts(); return !value.online && value.disabled === false && value.rendered.length === 0; });
 }
 try {
   const debugPort = await eventually(async () => Number((await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]));
   let phoneTarget;
-  if(mode==='phone'){
+  if(mode==='phone'||mode==='navigation'){
     const {chromium}=await import('playwright-core');
     phoneAutomation=await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`);
-    const context=await phoneAutomation.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844}});
+    const context=await phoneAutomation.newContext({hasTouch:true,isMobile:mode==='phone',viewport:mode==='phone'?{width:390,height:844}:{width:1400,height:950}});
     const page=await context.newPage(),session=await context.newCDPSession(page);phonePage=page;
     phoneTarget=(await session.send('Target.getTargetInfo')).targetInfo.targetId;
   }
@@ -399,18 +473,66 @@ try {
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
     if (message.id) { const waiter = pending.get(message.id); pending.delete(message.id); message.error ? waiter?.reject(new Error(JSON.stringify(message.error))) : waiter?.resolve(message.result); }
+    else if(message.method==='Runtime.executionContextCreated'&&!message.sessionId){
+      const context=message.params.context;if(context.auxData?.isDefault&&context.auxData.frameId===mainFrameId)mainContextId=context.id;
+    }
+    else if(message.method==='Runtime.executionContextsCleared'&&!message.sessionId)mainContextId=undefined;
+    else if(message.method==='Target.attachedToTarget')void (async()=>{
+      const sessionId=message.params.sessionId;
+      if(message.params.targetInfo.type==='iframe')await cdp('Fetch.enable',{patterns:[{urlPattern:'*'}]},sessionId);
+      await cdp('Runtime.runIfWaitingForDebugger',{},sessionId);
+    })().catch(error=>errors.push(error.message));
+    else if(message.method==='Fetch.requestPaused'&&message.sessionId)void (async()=>{
+      const {requestId,request}=message.params,editor=drawpileBoundary.respond(request.url);
+      if(!editor){errors.push('Unexpected isolated editor network request');return cdp('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'},message.sessionId);}
+      await fulfill(requestId,editor.body,200,editor.type,message.sessionId);
+    })().catch(error=>errors.push(error.message));
     else if (message.method === "Fetch.requestPaused") void intercept(message.params);
     else if (message.method === "Runtime.exceptionThrown") errors.push(JSON.stringify(message.params.exceptionDetails));
   };
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
+  mainFrameId=(await cdp('Page.getFrameTree')).frameTree.frame.id;
+  if(process.env.ROCKDEV_TEST_REACT_DIAGNOSTICS==='1'){
+    const {installWorkspaceReactDiagnostics}=await import('./workspace-react-diagnostics.mjs');
+    await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`(${installWorkspaceReactDiagnostics.toString()})()`});
+  }
   if(mode!=="phone")await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
-  await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
+  await cdp("Emulation.setDeviceMetricsOverride", mode==='phone'?{width:390,height:844,deviceScaleFactor:1,mobile:true}:
+    { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+  // Resume worker targets as well as isolated frames. Leaving a GeoJSON worker
+  // debugger-paused would falsely look like a map-rendering regression.
+  await cdp('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true});
   await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
-  if(mode==='navigation'){
+  if(mode==='creation'){
+    await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture?.map?.loaded()"));
+    await evaluate("window.workspaceDiscoveryFixture.map.fire('contextmenu',{lngLat:{lng:-9.091002,lat:38.441001},point:window.workspaceDiscoveryFixture.map.project([-9.091002,38.441001]),preventDefault(){},originalEvent:{preventDefault(){}}});undefined");
+    await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Propose a place here')"));
+    await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Propose a place here').click()");
+    await eventually(()=>evaluate("!!document.querySelector('.create-location-card input[id$=name]')"));
+    await evaluate(`(async()=>{
+      const input=document.querySelector('.create-location-card input[id$=name]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Manual photo boulder');input.dispatchEvent(new Event('input',{bubbles:true}));
+      const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;canvas.getContext('2d').fillRect(0,0,32,32);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),files=new DataTransfer();
+      for(const name of ['manual-one.png','manual-two.png'])files.items.add(new File([blob],name,{type:'image/png'}));
+      const picker=document.querySelector('.create-location-card input[aria-label="Choose boulder photos"]');
+      picker.files=files.files;picker.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
+    await evaluate("[...document.querySelectorAll('.create-location-card button')].find(b=>b.textContent==='Create').click()");
+    await eventually(()=>evaluate("document.body.innerText.includes('Boulder saved')&&document.querySelectorAll('.photo-card').length===2"));
+    assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);
+    await record('mobile-manual-create-with-photos-remains-mounted',true);succeeded=true;
+  }else if(mode==='navigation'){
     const {runMapNavigationChecks}=await import('./workspace-map-navigation-checks.mjs');
-    await runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay});
+    await runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
+    assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
+  }else if(mode==='presentation'){
+    const {runMapPresentationChecks}=await import('./workspace-map-presentation-checks.mjs');
+    await runMapPresentationChecks({cdp,evaluate,click,record,eventually});
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
   }else if(mode==='regressions'){
     const {runWorkspaceUiRegressionChecks}=await import('./workspace-ui-regression-checks.mjs');
@@ -439,6 +561,22 @@ try {
       await evaluate("[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent==='Administration').click()");
       await eventually(()=>evaluate("document.body.innerText.includes('Source acquisition')"));
       checks.push({name:'admin-source-controls-visible',passed:true});
+      await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes('Map behavior')).click()");
+      await eventually(()=>evaluate("document.querySelectorAll('.grouping-distances input').length===3"));
+      assert(await evaluate("document.body.textContent.includes('Candidate evidence groups')&&document.body.textContent.includes('Container marker behavior')"));
+      assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').textContent.includes('Candidate evidence groups')"),false);
+      assert.equal(await evaluate("[...document.querySelectorAll('.grouping-distances button')].some(e=>e.textContent==='Apply grouping distances')"),false);
+      await evaluate("[...document.querySelectorAll('.grouping-distances button')].find(e=>e.textContent==='Preview grouping changes').click()");
+      await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Grouping change preview\"]')"));
+      await evaluate("[...document.querySelectorAll('.grouping-distances button')].find(e=>e.textContent==='Apply grouping distances').click()");
+      await eventually(()=>evaluate("document.querySelector('.grouping-distances').textContent.includes('Grouping distances saved.')"));
+      const preview=requests.find(request=>request.path.endsWith('/grouping-policy/preview')).body;
+      const applied=requests.find(request=>request.path.endsWith('/grouping-policy')&&request.body).body;
+      assert.deepEqual(applied.distances,preview.distances);assert.equal(applied.expectedRevision,preview.expectedRevision);
+      checks.push({name:'admin-map-behavior-relocation-preserves-preview-before-apply',passed:true});
+    }else{
+      assert.equal(await evaluate("document.querySelectorAll('.grouping-distances').length"),0);
+      checks.push({name:fixtureRole+'-cannot-open-administrator-map-behavior',passed:true});
     }
     assert.equal(requests.filter(r=>r.path==='/api/v4/rockdev/places/point-proposals').length,0);
     assert.equal(errors.length,0,JSON.stringify(errors));
@@ -463,6 +601,7 @@ try {
     await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelector('button').click()");
     await eventually(()=>evaluate("!!document.querySelector('.workspace-detail-panel:not([hidden])')"));
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+    await eventually(()=>evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].some(b=>b.textContent==='Locate on map'&&!b.disabled)"));
     await evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].find(b=>b.textContent==='Locate on map').click()");
     await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent==='Map'"));
     await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
@@ -492,7 +631,7 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:480,deviceScaleFactor:1,mobile:false});await delay(900);
     const short=await geometry();await evaluate("window.scrollTo(0,120)");await delay(200);
     assert(await evaluate('window.scrollY>0'),'Short viewport did not exercise page scrolling');
-    await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(700);
+    if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');await delay(700);
     assert.equal((await geometry()).height,short.height,"Page scrolling changed the map height during a control update");
     const pinned=await evaluate(`(()=>{const legend=document.querySelector('.rockdev-map-legend'),summary=legend.querySelector(':scope > summary');
       legend.scrollTop=legend.scrollHeight;const outer=legend.getBoundingClientRect(),heading=summary.getBoundingClientRect();
@@ -512,7 +651,9 @@ try {
       await click('[data-coverage-control=launcher]');await evaluate("document.querySelector('[data-coverage-control=launcher]')?.removeAttribute('data-coverage-control')");
     };
     await delay(1300);assert.equal(coverageReads(),0);assert.equal(progressReads(),0);
-    await click('.rockdev-map-legend > summary');await click('[aria-label="Show scan coverage"]');
+    if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
+    if(!await evaluate("document.querySelector('[data-map-control-section=\"overlays\"]').open"))await click('[data-map-control-section="overlays"] > summary');
+    await click('[aria-label="Show scan coverage"]');
     await eventually(painted);assert(coverageReads()>0);assert.equal(progressReads(),0);
     await record('coverage-loads-and-paints-in-places',true);
     await launch('Administration');
@@ -545,11 +686,11 @@ try {
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
   const legendBounds=await evaluate("(()=>{const box=document.querySelector('.rockdev-map-legend').getBoundingClientRect(),map=document.querySelector('.site-map').getBoundingClientRect();return{width:box.width,height:box.height,mapHeight:map.height};})()");
-  assert(legendBounds.width<=240&&legendBounds.height<=legendBounds.mapHeight-40,'Unified legend exceeded its original map footprint');
-  await click('.legend-feature-filters > summary');
+  assert(legendBounds.width>=300&&legendBounds.width<=361&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls exceed their viewport');
+  assert(await evaluate("['objects','stages','characteristics'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
   await click('[aria-label="Show Short cliff objects"]');await click('[aria-label="Show Rockfall area objects"]');
   await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
-  await click('[aria-label="Show Potential · Machine"]');await settle(true,0);
+  await click('[aria-label="Show Potential · Machine"]');await settle(false,0);
   await click('[aria-label="Show Potential · Machine"]');await click('[aria-label="Show Short cliff objects"]');await click('[aria-label="Show Rockfall area objects"]');
   await settle(true,3);await record('vector-kind-and-stage-controls-compose',true);
   await eventually(()=>evaluate("(async()=>{const s=window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage');return s&&(await s.getData()).features.length===1;})()"));
@@ -585,11 +726,11 @@ try {
   async function toggleCoverage(){
     const wasOpen=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");
     if(!wasOpen)await setLegend(true);
-    await click('[aria-label="Show scan coverage"]');
+    await openLegendGroup('Overlays');await click('[aria-label="Show scan coverage"]');
     if(!wasOpen)await setLegend(false);
   }
   async function coverageOff(){await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,s=m?.getStyle()?.sources['rockdev-scan-coverage'];return document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='false'&&s?.data?.features.length===0&&m.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0;})()"));}
-  await setLegend(true);
+  await setLegend(true);await openLegendGroup('Overlays');
   const trails="rockdev-overlay:portugal-trails:trails",pois="rockdev-annotations:portugal-vector:poi-labels";
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${trails}']}).length>0`));
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length>0`));
@@ -605,7 +746,7 @@ try {
   await click('[aria-label="Show OSM trails"]');await click('[aria-label="Show OSM points of interest"]');
   assert(await evaluate("document.querySelector('.map-edge-attribution').innerText.includes('OpenStreetMap contributors')"));
   await record('independent-osm-switches-persist-with-dynamic-legend',true);
-  await openLegendGroup('Imagery & geology');
+  await openLegendGroup('Underlays');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
   await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('.ant-collapse-header').click()");
@@ -613,9 +754,7 @@ try {
   await record('lneg-layer-and-local-map-list',true);
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
 
-  await click('[aria-label="Show development places"]');
-  assert(await evaluate("!document.querySelector('[aria-label=\"Development places key\"]')"));
-  await click('[aria-label="Show development places"]');
+  assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show development places\"],[aria-label=\"Show discovery candidates\"]').length"),0);
   await setLegend(false);
   assert(await evaluate("document.querySelector('[aria-label=\"Download lifecycle\"]')?.innerText.includes('Currently 312 pending.')"));
   await toggleCoverage();
@@ -625,7 +764,7 @@ try {
   await record('coverage-toggle-clears-2d-map-and-legend',true);
   await switchWorkspace('Places');await switchWorkspace('Discovery');await coverageOff();
   await record('coverage-off-survives-workspace-navigation',true);
-  await button('Select priority cells');await coverageOff();await button('Finish selecting');await coverageOff();
+  await button('Select cells on map');await coverageOff();await button('Finish selecting');await coverageOff();
   await record('priority-selection-preserves-coverage-off');
   await button('Refresh');
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:16,center:[-9.091,38.441]})");
@@ -640,7 +779,7 @@ try {
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Download lifecycle\"]')?.innerText.includes('12 / 42 files verified')"));
   await evaluate("document.querySelector('.download-lifecycle details').open=true");
   assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('11 stored')"));
-  assert(await evaluate("document.querySelector('.legend-scan-stages').textContent.includes('Downloading data now')"));
+  assert(await evaluate("document.querySelector('.legend-scan-stages').textContent.includes('Last reported: downloading data')"));
   assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('MDT_50cm_5678.tif')"));
   assert(await evaluate("Boolean(document.querySelector('[aria-label=\"Download verified file progress\"]'))"));
   await record('downloading-cell-and-lifecycle-visible',true);
@@ -657,11 +796,10 @@ try {
   await record('live-scan-stage-files-and-progress',true);
   scanScenario=false;await button('Refresh');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Live detection activity\"]')?.innerText.includes('No detection worker is running')"));
-  await click('[aria-label="Automatic scanning"]');
-  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Automatic scanning\"]').getAttribute('aria-checked')==='false'"));
-  await button('Stop all processing');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Clear global processing stop')"));
-  await button('Clear global processing stop');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Stop all processing')"));
-  await button('Select priority cells');
+  // Current manual selection save/retry/reorder/pause/resume are exercised by
+  // mode=regressions. Keep native map interaction here without testing retired
+  // automatic-plan controls or its removed write endpoints.
+  await button('Select cells on map');
   const cell=nativeCells.find(c=>c.i===-164&&c.j===-266),neighbor=nativeCells.find(c=>c.i===-165&&c.j===-266);
   await evaluate(`void window.workspaceDiscoveryFixture.map.jumpTo({zoom:15,center:${JSON.stringify(cell.center)}})`);
   const selected=()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-priority-selection')?.getData())?.features??[]).map(f=>f.id))()");
@@ -671,21 +809,14 @@ try {
   await mapClick(neighbor.center,2);await eventually(async()=> (await selected()).length===2);
   await mapClick(cell.center,1);await eventually(async()=> (await selected()).length===1);
   await mapClick(cell.center,8);await eventually(async()=> (await selected()).length===2);
-  await button('Undo selection');await eventually(async()=> (await selected()).length===1);
-  await record('click-modifiers-and-undo-selection',true);
-  await mapClick(cell.center);await eventually(async()=> (await selected()).length===1&&(await selected())[0]==='512:-164:-266');
-  await evaluate("[...document.querySelectorAll('.ant-segmented-item')].find(e=>e.textContent==='Add').click()");
-  await mapClick(neighbor.center);await eventually(async()=> (await selected()).length===2);
-  await evaluate("[...document.querySelectorAll('.ant-segmented-item')].find(e=>e.textContent==='Remove').click()");
-  await mapClick(neighbor.center);await eventually(async()=> (await selected()).length===1);
-  await evaluate("[...document.querySelectorAll('.ant-segmented-item')].find(e=>e.textContent==='Replace').click()");
-  // Actual pointer capture, drag preview, release and Escape exercise the canvas handlers.
+  await button('Undo');await eventually(async()=> (await selected()).length===1);
+  await record('current-selection-click-modifiers-and-undo',true);
   const from=await screen(cell.center),to=await screen(neighbor.center);
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
-  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Scan controls\"]').innerText.includes('cells in rectangle')"));
+  await delay(200);
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
-  await eventually(async()=> (await selected()).length===2&&await evaluate("document.querySelector('[aria-label=\"Scan controls\"]').innerText.includes('2 selected')&&!document.querySelector('[aria-label=\"Scan controls\"]').innerText.includes('cells in rectangle')"));
+  await eventually(async()=> (await selected()).length===2);
   const dragCount=(await selected()).length;
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',x:to.x+40,y:to.y+40,button:'left',buttons:1});
@@ -693,7 +824,6 @@ try {
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',x:to.x+40,y:to.y+40,button:'left',clickCount:1});
   await eventually(async()=> (await selected()).length===dragCount);
-  await record('rectangle-selection-and-escape-cancel',true);
   const centerBefore=await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())');
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
@@ -702,21 +832,8 @@ try {
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
   await eventually(()=>evaluate(`JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())!==${JSON.stringify(centerBefore)}`));
   assert.equal((await selected()).length,dragCount,'Panning changed the selection');
-  await toggleCoverage();await setLegend(false);
-  await mapClick(cell.center);await eventually(async()=> (await selected()).length===1);
-  selectionOversized=true;await mapClick(neighbor.center);
-  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Scan controls\"]').innerText.includes('101 cells')"));
-  assert.equal((await selected()).length,1,'Oversized result discarded the previous selection');
-  selectionOversized=false;await mapClick(cell.center);
-  await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Prioritise 1 selected cell'&&!b.disabled)"));
-  await record('selection-independent-of-coverage-and-cap',true);
-  await button('Prioritise 1 selected cell');
-  await eventually(()=>requests.some(r=>r.path.endsWith('/scanning/cells')));
-  await eventually(()=>evaluate("document.body.innerText.includes('Selection submitted.')"));
-  assert(!automaticScanning,'Manual selection unexpectedly enabled automatic scanning');
-  await click('[aria-label="Automatic scanning"]');await eventually(()=>automaticScanning);
-  await record('manual-selection-and-independent-controls',true);
-  await toggleCoverage();
+  await record('current-selection-rectangle-escape-and-space-pan',true);
+  await button('Clear');await button('Finish selecting');
   gridScenario=true;
   await evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map;
     m.addSource('grid-contrast-fixture',{type:'raster',tiles:['https://browser-fixture.invalid/tiles/{z}/{x}/{y}.png'],tileSize:256,maxzoom:22});
@@ -757,13 +874,13 @@ try {
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
   await click('[aria-label="Refresh discovery candidates"]');
   await eventually(() => statusRequests() > beforeRefresh); await delay(500); await settle(false, 0);
-  assert.equal(candidateRequests(), offRequests, "Summary refresh must not fetch disabled candidates");
+  assert((await facts()).checked==='false', "Summary refresh must preserve the chosen stage filter");
   await record("user-off-survives-503-refresh");
   const beforeZeroSummary = statusRequests();
   summary = "zero";
   await click('[aria-label="Refresh discovery candidates"]');
   await eventually(async () => statusRequests() > beforeZeroSummary && (await facts()).message === "");
-  await settle(false, 0); assert.equal(candidateRequests(), offRequests);
+  await settle(false, 0);
   await click(switchSelector); await settle(true, 3);
   await eventually(()=>candidateRequests()>offRequests);
   assert(!(await facts()).message.includes("No candidates yet"), "Visible viewport candidates must not be described as absent by a stale zero summary");
@@ -774,11 +891,11 @@ try {
   assert.equal(offlineSamples[1].samples[0].value,null);assert.equal(offlineSamples[1].samples[0].status,'COMPLETE');
   assert.equal(offlineSamples[2].samples[0].value,null);assert.equal(offlineSamples[2].samples[0].status,'UNAVAILABLE');
   await record('offline-png-values-display-provenance-and-no-data');
-  await disconnect(); await record("offline-disables-switch-and-hides-candidates");
+  await disconnect(); await record("offline-keeps-filters-usable-and-hides-online-candidates");
   await reconnect(); await settle(true, 3); await record("reconnect-restores-user-on");
-  await click(switchSelector); await settle(false, 0); const offBeforeReconnect = candidateRequests();
+  await click(switchSelector); await settle(false, 0);
   await disconnect(); await reconnect(); await settle(false, 0); await delay(600);
-  assert.equal(candidateRequests(), offBeforeReconnect, "Reconnect must preserve off and avoid candidate requests");
+  assert.equal((await facts()).checked, "false", "Reconnect must preserve the chosen stage filter");
   await record("reconnect-preserves-user-off", true);
   await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
   await setLegend(false);
@@ -868,8 +985,16 @@ try {
     return !m.isMoving()&&m.areTilesLoaded()&&m.queryRenderedFeatures(m.project(${JSON.stringify(reviewCandidate.location.coordinates)}),
       {layers:['rockdev-detector-candidates']}).some(f=>f.properties.id===${JSON.stringify(reviewCandidate.candidateId)});})()`));
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  const beforeCandidateChoice=await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())');
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...await screen(reviewCandidate.location.coordinates),button:'none'});
   await mapClick(reviewCandidate.location.coordinates);
+  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===3"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-hit-choice strong')].map(e=>e.textContent).sort()"),
+    ['512:-164:-266','Boulder candidate','Fixture boulder']);
+  assert.equal(await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())'),beforeCandidateChoice);
+  await evaluate("[...document.querySelectorAll('.map-hit-choice')].find(e=>e.querySelector('strong').textContent==='Boulder candidate').dataset.reviewChoice='true'");
+  await click('[data-review-choice]');
+  await record('candidate-place-and-scan-cell-overlap-uses-stationary-shared-chooser',true);
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await click('[aria-label="Reviewed place stage"]');
   await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===4"));
@@ -877,9 +1002,9 @@ try {
     ['Potential · Human','Busted','In development · early','In development · advanced']);
   await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent==='In development · early').click()");
   assert(await evaluate("!document.querySelector('[aria-label=\"Place review reason\"]')"));
-  await button('Save as development place');
+  await click('[aria-label="Review candidate into place"] button.ant-btn-primary');
   await eventually(()=>evaluate("document.body.innerText.includes('Fixture retry: connection interrupted')"));
-  await button('Save as development place');
+  await click('[aria-label="Review candidate into place"] button.ant-btn-primary');
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Saved development place\"]')&&document.body.innerText.includes('No photos yet.')"));
   assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').textContent"),'Map');
   assert.equal(photoFixture.writes.length,0,'Saving without photos must not start media work');
@@ -894,7 +1019,8 @@ try {
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('tab')==='media'"));
   await eventually(()=>evaluate("(()=>{const tab=[...document.querySelectorAll('[role=tab],.ant-tabs-tab')].find(e=>e.textContent==='Overview');if(!tab)return false;tab.click();return true;})()"));
   await eventually(()=>evaluate("!![...document.querySelectorAll('button')].find(e=>e.textContent==='Open discovery evidence')"));
-  assert(await evaluate("[...document.querySelectorAll('button')].find(e=>e.textContent==='Delete mistaken place')?.disabled"));
+  assert(await evaluate("document.querySelector('.workspace-detail-panel:not([hidden])').innerText.includes('Deletion is blocked')"));
+  assert(await evaluate("![...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].some(e=>e.textContent==='Delete mistaken place'&&!e.disabled)"));
   await record('candidate-review-retries-once-and-becomes-shared-place',true);
   await button('Open discovery evidence');
   await eventually(()=>evaluate("document.body.innerText.includes('Place stage: In development · early')"));
@@ -928,15 +1054,18 @@ try {
   await evaluate(`(()=>{const field=document.querySelector('.ant-modal textarea[id$=description]');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Start low and finish right');
     field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  await button('Save changes');
+  await button('Save draft');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/problems')));
   await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Fixture traverse')"));
   await record('problem-created-on-protected-photo',true);
   await button('Open topo editor');
-  const expectedEditor=`${base}/drawpile.html?session=${fixtureSession}`;
-  await eventually(async()=> (await cdp('Target.getTargets')).targetInfos.some(target=>target.url===expectedEditor));
+  await eventually(()=>evaluate("window.crossOriginIsolated&&!!document.querySelector('.drawpile-workflow-canvas.ready')"));
+  assert((await evaluate("document.querySelector('.drawpile-workflow-canvas.ready').src")).startsWith(drawpileBoundary.entry+'?workflow='));
   assert.equal(photoFixture.writes.filter(write=>write.path.endsWith('/editor-launches')).length,1);
-  await record('problem-editor-launch-reaches-loopback-tab',true);
+  await record('problem-editor-negotiates-isolated-scoped-bridge',true,{nativeDrawpileRendering:false,syntheticBoundary:true});
+  await click('.drawpile-workflow-modal .ant-modal-close');
+  await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
+  await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
   // Manual creation carries selected photos into the identical inline workspace.
   await button('Back');await contextAt();await button('Propose a place here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -954,6 +1083,12 @@ try {
   succeeded = true;
   }
 } catch (error) {
+  await writeFile(join(runtime,'failure-context.json'),JSON.stringify({mainFrameId,mainContextId,
+    facts:await facts().catch(caught=>({error:caught.message})),body:await evaluate('document.body.innerText').catch(caught=>caught.message),
+    reactErrors:await evaluate('window.workspaceDiscoveryFixture?.reactErrors').catch(()=>undefined),
+    reactCommits:await evaluate('window.workspaceReactCommits').catch(()=>undefined),
+    reactComponentCommits:await evaluate('window.workspaceReactComponentCommits').catch(()=>undefined),
+    map:await evaluate("(()=>{const m=window.workspaceDiscoveryFixture?.map;return {exists:!!m,loaded:m?.loaded(),center:m?.getCenter(),layers:m?.getStyle().layers.map(l=>l.id),candidates:m?.getSource('rockdev-detector-candidates')?._data};})()").catch(caught=>caught.message)},null,2)+'\n');
   if(mode==='phone')await writeFile(join(runtime,'phone-input.json'),JSON.stringify(await evaluate('window.phoneInput').catch(()=>null),null,2)+'\n');
   try {const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(runtime,'failure.png'),Buffer.from(shot.data,'base64'));} catch {}
   terminalError = error instanceof Error?error.stack:String(error);
@@ -968,7 +1103,9 @@ try {
   await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
   await new Promise(done => server.close(done));
   await writeFile(join(runtime, "chromium.log"), browserLog);
-  const report = { passed: succeeded, terminalError, checks, requests, errors, build, runtime,
+  const changedAfter=await sourceChanges(),frozenSources=changedBefore.length===0&&changedAfter.length===0;
+  if(requireFrozen&&!frozenSources){succeeded=false;terminalError='Source changed during the browser run';}
+  const report = { passed: succeeded, diagnosticOnly:!frozenSources,frozenSources,changedBefore,changedAfter,terminalError, checks, requests, errors, build, runtime,
     fixtureRole,
     syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, syntheticMediaWrites: photoFixture.writes, browserCleanedUp: true,
     scope: "Real connected Workspace controls and MapLibre candidate rendering; mocked API and synthetic raster. Browser draft durability and backend persistence are separately verified." };

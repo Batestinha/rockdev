@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, InputNumber, Select, Space, Tag, Typography } from "antd";
 import { Download, Upload } from "lucide-react";
-import { NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+import { ORTHOPHOTO_SELECTION_POLICY,NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
 import { createNationalMapPack, loadNationalMapPack } from "./national-map-pack-api.js";
 import { type MountedNationalMapPack } from "./offline-pmtiles.js";
 import { downloadAndInstallMapPack, installMapPackFromFile, installedMapPacks, openInstalledMapPack, reopenInstalledMapPacks,
@@ -12,10 +12,11 @@ import {useLanguage} from "./language.js";
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {sharedApproachesEnabled} from './combined-features.js';
 
-export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,viewport,online,actorId,onMounted,onSavePhotos,onSaveWorkspace}:{
+export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,basemap='PLAIN',viewport,online,actorId,onMounted,onSavePhotos,onSaveWorkspace}:{
   catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
   actorId:string;
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
+  basemap?:'TOPOGRAPHIC'|'PLAIN';
   onMounted:(pack:MountedNationalMapPack)=>void;
   onSaveWorkspace?:(()=>Promise<void>)|undefined;
   onSavePhotos?:((bounds:{west:number;south:number;east:number;north:number},onProgress:(saved:number,total:number)=>void)=>Promise<{photos:number;bytes:number}>)|undefined;
@@ -68,8 +69,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       const {west,south,east,north}=viewport;
       if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
         if(workspace?.schemaVersion!==14)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
-      const selection={schemaVersion:sharedApproachesEnabled?10 as const:8 as const,
-        ...(sharedApproachesEnabled?{savedSectorIds}:{}),layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+      if(!mapRevision)throw Error('Wait for the map imagery publication revision before saving this area.');
+      const selection={schemaVersion:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
+        presentation:{basemap,imageryPolicy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:mapRevision},
+        layerIds:[...new Set([...layerIds.filter(id=>id!=='ortofotos'),'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds};
       const previous=retainedRequest.current;
       const candidate=NationalMapPackRequestSchema.parse({...selection,requestId:previous?.requestId??crypto.randomUUID()});

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.orthophoto-fallback-review.v1",
+  "reviewedAt": "2026-10-09T19:36:00.000Z",
+  "technicalSource": "https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/ortofotos/ortofotos-digitais",
+  "selectionPolicy": "Native ground resolution first, then acquisition date; local delivery wins equivalent-quality ties. Unknown acquisition dates are not invented from multi-year labels.",
+  "reachabilityEvidence": "/home/sidecar/cesium-ion-recovery-20261008/dgt-wms-reachability-20261009T1633.json",
+  "reachabilityScope": "Five rounds at identical XYZ samples, two Lisbon zooms, Sesimbra and Porto. 2021 is blank outside its northern coverage, not a universal service failure.",
+  "sources": [
+    {
+      "sourceId": "dgt-ortofotos-2021",
+      "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/d70dd232-aaee-4e6b-a804-5a0b70c537be/formatters/xml",
+      "metadataSha256": "f45c5b2838e65c76023397e4b5f253a69114269fa66fd925f72d2fcda1cfe223",
+      "metadataByteSize": 30615,
+      "resolutionMetres": 0.25,
+      "acquisitionYear": 2021,
+      "coverageBounds": [-9.51, 39.55, -6.19, 42.15],
+      "baseUrl": "https://cartografia.dgterritorio.gov.pt/ortos2021/service",
+      "layer": "Ortos2021-RGB",
+      "viewAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false,
+      "rightsDecision": "The public viewing service is unrestricted with DGT attribution. Source image files require a separate supply arrangement; no offline redistribution grant is inferred. Online RGB fallback only."
+    },
+    {
+      "sourceId": "dgt-ortofotos-2004-2006",
+      "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/5fd2c1e18f5f4c3f814a3e7212937ce7/formatters/xml",
+      "metadataSha256": "5367c3e75e69ae9aafc896baee313861f8e25e4c822bd9fa7f8d721ff18a94b2",
+      "metadataByteSize": 32814,
+      "resolutionMetres": 0.5,
+      "acquisitionYears": [2004, 2006],
+      "metadataReferenceSystems": ["EPSG:3763", "EPSG:4258"],
+      "coverageBounds": [-9.51, 36.96, -6.19, 42.15],
+      "baseUrl": "https://cartografia.dgterritorio.gov.pt/wms/ortos2004-2006",
+      "layer": "Ortos2004-2006-RGB",
+      "viewAllowed": true,
+      "offlineAllowed": false,
+      "redistributionAllowed": false,
+      "rightsDecision": "The public viewing service is unrestricted with DGT attribution. Source image files require a separate supply arrangement; no offline redistribution grant is inferred. Online RGB fallback only."
+    },
+    {
+      "sourceId": "dgt-ortofotos-2018-overview",
+      "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/daf5479d-29c8-4e0c-b7b8-0e1791891186/formatters/xml",
+      "metadataSha256": "f31e9351d3ba86e8a6c512efd7c09199a2d0b6880769f4e6e65ca8e6c12002ce",
+      "metadataByteSize": 35367,
+      "resolutionMetres": 0.25,
+      "acquisitionYear": 2018,
+      "rightsDecision": "Metadata explicitly identifies CC BY 4.0. Correct the former unknown GSD to 25 cm with a new source version; retain mandatory DGT attribution."
+    }
+  ],
+  "requiredAttribution": "Informação geográfica cedida pela Direção-Geral do Território",
+  "excluded": ["1995 false-colour imagery", "OrtoSat imagery without verified native quality", "Coastal 10 cm services without consistent tile delivery and reviewed rights"]
+}

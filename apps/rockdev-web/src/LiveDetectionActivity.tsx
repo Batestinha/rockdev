@@ -8,7 +8,7 @@ export const workerStageLabels:Record<DiscoveryWorkerProgress['stage'],string>={
   VISUAL_MODEL:'Running imagery model',REVIEW_SCENES:'Building candidate review images',REGISTERING:'Registering downloaded sources',
   MAP_LAYERS:'Building map rasters',TRAINING:'Training detection model',EVALUATING:'Evaluating detection model',SAVING_RESULTS:'Saving results',
 };
-const jobLabels={REFRESH_PRIORITIES:'Evaluating priority rules',SCAN:'Scanning cell',REGISTER_SOURCE:'Registering sources',PUBLISH_MAP_LAYERS:'Publishing map layers',TRAIN:'Training model',EVALUATE:'Evaluating model',DOWNLOAD:'Downloading data'};
+const jobLabels={REFRESH_PRIORITIES:'Evaluating priority rules',SCAN:'Scanning cell',REGISTER_SOURCE:'Registering sources',PUBLISH_MAP_LAYERS:'Publishing map layers',PUBLISH_IMAGERY_OVERVIEW:'Preparing imagery overviews',TRAIN:'Training model',EVALUATE:'Evaluating model',DOWNLOAD:'Downloading data'};
 export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress:DiscoveryProgress|undefined;online:boolean;stale:boolean;onLocate:(center:[number,number])=>void}) {
   const {t,dateLocale}=useLanguage();
   const active=progress?.active.filter(w=>w.kind!=='DOWNLOAD')??[];

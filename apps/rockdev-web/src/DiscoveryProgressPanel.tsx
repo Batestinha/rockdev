@@ -37,10 +37,11 @@ function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
   })}</div>;
 }
 export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,coverageStale,coverageMode,selected,onSelect,
-  detailsOpen,onDetailsOpen,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
+  detailsOpen,onDetailsOpen,onBack,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
   coverage:DiscoveryCoverage|undefined;error:string|undefined;stale:boolean;coverageUpdating?:boolean;coverageVisible:boolean;
   coverageStale:boolean;coverageMode:DiscoveryCoverageMode;
   selected:DiscoveryCoverageProperties|undefined;onSelect:(v:DiscoveryCoverageProperties|undefined)=>void;detailsOpen:boolean;onDetailsOpen:(v:boolean)=>void;
+  onBack?:()=>void;
   onLocate:(v:[number,number])=>void;onRefresh:()=>void;visibleCandidates:number;filtered:boolean}) {
   const {t,dateLocale,tm}=useLanguage();
   const [busy,setBusy]=useState(false),[actionError,setActionError]=useState<string>();
@@ -71,7 +72,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
       {coverageUpdating?<div role="status">{t("Updating this view…")}</div>:coverage?.summary?<AreaCoverage area={coverage.summary}/>:<div>{!coverage ? t(coverageVisible?'Checking coverage…':'Coverage layer is off') : t("No survey coverage here")}</div>}
       {coverage&&!coverageUpdating?<Typography.Text type="secondary">{t(scanAreaMessage(coverage.summary,visibleCandidates,filtered))}</Typography.Text>:null}
     </div>
-    <WorkspacePanel title={selected ? t("Discovery in selected area") : t("Mainland discovery progress")} open={detailsOpen} onClose={()=>onDetailsOpen(false)}>
+    <WorkspacePanel title={selected ? t("Discovery in selected area") : t("Mainland discovery progress")} open={detailsOpen} onClose={()=>onDetailsOpen(false)} {...(onBack?{onBack}:{})}>
       <Space direction="vertical" size="middle" style={{width:'100%'}}>
         {stale?<Alert type="warning" message={title} description={t("Last refreshed: {value1}", {value1: formatDate(progress?.generatedAt??null)})}/>:null}
         {actionError?<Alert type="error" message={tm(actionError)}/>:null}

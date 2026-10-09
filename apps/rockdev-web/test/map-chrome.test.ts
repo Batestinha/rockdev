@@ -22,6 +22,14 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
+  it('closes the entire mobile search surface and keeps retained-work notices below map controls',()=>{
+    expect(workspace).toContain('const mobileSearchVisible=mobileSearchOpen||filtersOpen;');
+    expect(workspace).toContain('const closeMobileSearch=()=>{setMobileSearchOpen(false);setFiltersOpen(false);};');
+    expect(workspace).toContain('className="workspace-global-notices"');
+    expect(styles).not.toContain('.app-shell-content > .rockdev-alert');
+    expect(declarationBlock('.workspace-global-notices')).toContain('z-index: 4;');
+    expect(declarationBlock('.workspace-global-notices .ant-btn')).toContain('white-space: normal;');
+  });
   it('places OSM roads directly above the independent OSM trails control',()=>{
     expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeGreaterThan(0);
     expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeLessThan(legend.indexOf('aria-label={t("Show OSM trails")}'));
@@ -45,7 +53,7 @@ describe("compact map chrome", () => {
     expect(toolbar).not.toContain('CharacteristicFilterControl');
     expect(workspace).toContain('characteristicFilters:<CharacteristicFilterControl inline');
     expect(legend).toContain('controls.archiveFilter');
-    expect(legend).toContain('className="legend-characteristic-filters"');
+    expect(legend).toContain("section('characteristics','Characteristics'");
   });
 
   it("never hides the live rock-type raster behind the offline feature flag", () => {
@@ -75,7 +83,7 @@ describe("compact map chrome", () => {
 
   it("keeps the compact scan key visible and bounds expanded legend content", () => {
     const legend = declarationBlock(".rockdev-map-legend");
-    expect(legend).toContain("width: 205px;");
+    expect(legend).toContain("width: 360px;");
     expect(legend).toContain("height: auto;");
     expect(legend).toContain("max-height: min(420px, calc(100% - 20px));");
     expect(legend).toContain("overflow-y: auto;");

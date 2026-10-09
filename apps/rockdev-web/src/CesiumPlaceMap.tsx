@@ -147,7 +147,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
               if(!disposed&&issued===measurement.current)latest.current.onTerrainMeasurement?.({kind:'PROFILE',from,to:coordinate,...sample});
             }return;
           }
-          overlays.current?.action(v!.scene.drillPick(event.position,32))?.run();
+          overlays.current?.action(v!.scene.drillPick(event.position,64))?.run();
         },ScreenSpaceEventType.LEFT_CLICK);
         handler.setInputAction((event:{position:Cartesian2})=>{
           if(touchRef.current.suppressNative())return;
@@ -197,7 +197,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           motion:releaseMotion.snapshot(),
           cameraSurface:releaseCameraSurface.stats,
           collision:{...releaseCollisionReads.stats,enabled:tileset.enableCollision&&v.scene.screenSpaceCameraController.enableCollisionDetection},
-          raster:rasterProvider.current?{...rasterProvider.current.diagnostics,lastFailure:rasterProvider.current.diagnostics.lastFailure?
+          raster:rasterProvider.current?{...rasterProvider.current.diagnostics,...rasterProvider.current.tileDiagnostics(),lastFailure:rasterProvider.current.diagnostics.lastFailure?
             {kind:rasterProvider.current.diagnostics.lastFailure.kind,status:rasterProvider.current.diagnostics.lastFailure.status}:undefined}:undefined,
           imageryLayers:tileset.imageryLayers.length,textureBytes:statistics().texturesByteLength,
           selectedTiles:statistics().selected,pitch:v.camera.pitch,
@@ -263,14 +263,16 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     });
     return()=>{abort.abort();v.canvas.removeEventListener('pointerdown',cancel);v.canvas.removeEventListener('wheel',cancel);};
   },[props.active,props.cameraRequest?.revision,revision]);
+  useEffect(()=>{overlays.current?.setInteractionProps(props);});
   useEffect(()=>{
     if(!renderReady.current||!props.active||!overlays.current||!view)return;overlays.current.sync(props,view,profile);
-  },[revision,props.active,view,profile,props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
+  },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
     props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
     props.scanningOrigin,props.draftMarker,props.selectedFootprint,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,
     props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,props.prioritySelection,props.priorityRulePreview,
     props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled]);
-  const rasterSignature=JSON.stringify([props.rasterLayers,props.rasterStates,props.imageryRefresh]);
+  useEffect(()=>{if(props.active)overlays.current?.highlight(props.highlightedHit);},[props.active,props.highlightedHit,revision]);
+  const rasterSignature=JSON.stringify([compositeRasterStack(props.rasterLayers??[],props.rasterStates??[]),props.imageryRefresh]);
   const creditSignature=JSON.stringify(props.mapAttributions??[]);
   useEffect(()=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
@@ -285,12 +287,22 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     const v=viewer.current,tileset=tiles.current;if(!v||!tileset||!props.active)return;
     props.onRasterError?.(undefined);
     if(!compositeRasterStack(props.rasterLayers??[],props.rasterStates??[]).length)return;
-    const provider=new CompositeRasterProvider(props.rasterLayers??[],props.rasterStates??[],message=>latest.current.onRasterError?.(message));
+    let refresh:ReturnType<typeof setTimeout>|undefined;
+    const provider=new CompositeRasterProvider(props.rasterLayers??[],props.rasterStates??[],message=>latest.current.onRasterError?.(message),()=>{
+      if(refresh!==undefined)return;
+      refresh=setTimeout(()=>{refresh=undefined;if(v.isDestroyed()||tileset.isDestroyed()||rasterProvider.current!==provider)return;
+        // Refresh only this imagery layer. The admitted viewer and Google
+        // tileset, native camera and healthy decoded imagery stay resident.
+        const previous=layer;layer=tileset.imageryLayers.addImageryProvider(provider);tileset.imageryLayers.remove(previous,true);v.scene.requestRender();
+      },250);
+    });
+    provider.updateViewport(view);
     rasterProvider.current=provider;
-    const layer=tileset.imageryLayers.addImageryProvider(provider);v.scene.requestRender();
+    let layer=tileset.imageryLayers.addImageryProvider(provider);v.scene.requestRender();
     return()=>{if(rasterProvider.current===provider)rasterProvider.current=undefined;
-      provider.destroy();if(!tileset.isDestroyed())tileset.imageryLayers.remove(layer,true);if(!v.isDestroyed())v.scene.requestRender();};
+      clearTimeout(refresh);provider.destroy();if(!tileset.isDestroyed())tileset.imageryLayers.remove(layer,true);if(!v.isDestroyed())v.scene.requestRender();};
   },[rasterSignature,revision,props.active]);
+  useEffect(()=>{rasterProvider.current?.updateViewport(view);},[view]);
   useEffect(()=>{
     if(!viewer.current||!handles.current||!props.active)return;
     return attachCesiumEditHandles(viewer.current,handles.current,props,()=>setMessage(missingSurface));
@@ -318,7 +330,8 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
-    if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
+    if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitSceneCoordinates(v,[[w,s],[e,s],[e,n],[w,n]],props.mapBottomInset);}
+    else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
   },[props.exploreNode?.revision,props.active,revision]);
   useEffect(()=>{
     const v=viewer.current,request=props.candidateGroupExplore;if(!v||!props.active||!request||focused.current.group===request.revision)return;
