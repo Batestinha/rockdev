@@ -61,9 +61,11 @@ export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera
   // not to derive or persist terrain measurements.
   const height=heightHint??(viewer.scene.sampleHeightSupported?viewer.scene.sampleHeight(Cartographic.fromDegrees(...next.center)):undefined);
   const target=usableHeight(height)?Cartesian3.fromDegrees(...next.center,height):center;
-  viewer.camera.lookAt(target,new HeadingPitchRange(CMath.toRadians(next.bearing),
-    Math.max(-Math.PI/2,Math.min(-Math.PI/12,pitch)),Math.max(8,cameraRange(next,viewer.canvas.clientHeight,fov))));
+  const offset=new HeadingPitchRange(CMath.toRadians(next.bearing),
+    Math.max(-Math.PI/2,Math.min(-Math.PI/12,pitch)),Math.max(8,cameraRange(next,viewer.canvas.clientHeight,fov)));
+  viewer.camera.lookAt(target,offset);
   viewer.camera.lookAtTransform(Matrix4.IDENTITY);viewer.scene.requestRender();
+  return {target,offset};
 }
 export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
   // computeViewRectangle includes the ellipsoid horizon, not just the local

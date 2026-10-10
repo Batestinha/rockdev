@@ -33,7 +33,7 @@ function block(base,cx,cz,detail){
   header.writeUInt32LE(padded.length,12);header.writeUInt32LE(0x4e4f534a,16);binHeader.writeUInt32LE(offset,0);binHeader.writeUInt32LE(0x004e4942,4);
   return {glb:Buffer.concat([header,padded,binHeader,...buffers.map(buffer=>Buffer.from(buffer.buffer))]),triangles:indices.length/3};
 }
-export function cesiumCityFixture(base,{height=100}={}){
+export function cesiumCityFixture(base,{height=100,refinementRise=0}={}){
   const basic=cesiumFixture(base),assets=new Map([['/fixture/surface.glb',basic.glb]]),children=[];let triangles=0;
   for(let x=0;x<4;x++)for(let z=0;z<4;z++){
     const cx=-1500+x*1000,cz=-1500+z*1000,bounds={box:[cx,-cz,40,500,0,0,0,500,0,0,0,41]};
@@ -41,7 +41,9 @@ export function cesiumCityFixture(base,{height=100}={}){
       const result=block(base,cx,cz,fine);assets.set(`/fixture/city-${x}-${z}-${fine?'fine':'coarse'}.glb`,result.glb);if(fine)triangles+=result.triangles;
     }
     children.push({boundingVolume:bounds,geometricError:32,refine:'REPLACE',content:{uri:`${base}/fixture/city-${x}-${z}-coarse.glb`},
-      children:[{boundingVolume:bounds,geometricError:0,content:{uri:`${base}/fixture/city-${x}-${z}-fine.glb`}}]});
+      children:[{boundingVolume:bounds,geometricError:0,
+        ...(refinementRise?{transform:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,refinementRise,1]}:{}),
+        content:{uri:`${base}/fixture/city-${x}-${z}-fine.glb`}}]});
   }
   const root=basic.tileset.root;
   // Translate along the local up column; allows high-ground startup tests.

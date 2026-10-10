@@ -33,6 +33,7 @@ assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_
 const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
 const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
+const refiningTerrain=providerTesting&&process.env.ROCKDEV_TEST_REFINING_TERRAIN==='1';
 let fixtureAdmin=retention;
 assert(['firefox','chromium'].includes(browserName));
 const html=await readFile(join(root,'index.html'),'utf8'),entry=html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
@@ -64,7 +65,8 @@ const progress=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-progre
   downloads:{status:'WAITING_FOR_PROCESSING',queuedAreas:0,processingBacklog:0,backlogLimit:25,lastActivityAt:null,recent:[]}});
 try{
   await new Promise((done,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',done);});
-  const base='http://127.0.0.1:'+server.address().port,fixture=cesiumCityFixture(base);
+  const base='http://127.0.0.1:'+server.address().port,fixture=cesiumCityFixture(base,{refinementRise:refiningTerrain?40:0});
+  let releaseFine;const fineReady=new Promise(resolve=>{releaseFine=resolve;});
   const roads=osmRoadArchiveFixture().bytes;
   const port=browserName==='firefox'?await unusedLoopbackPort():undefined;
   browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed:!retention,software:retention,firefoxPort:port}));
@@ -97,7 +99,10 @@ try{
     }
     if(url.origin!==base){unknown.push(url.origin+path);return route.abort();}
     if(path==='/fixture/facade.png')return bytes(raster);
-    if(fixture.assets.has(path))return bytes(fixture.assets.get(path),'model/gltf-binary');
+    if(fixture.assets.has(path)){
+      if(refiningTerrain&&path.endsWith('-fine.glb'))await fineReady;
+      return bytes(fixture.assets.get(path),'model/gltf-binary');
+    }
     if(!path.startsWith('/api/')&&!path.startsWith('/platform-api/'))return route.continue();
     requests[path]=(requests[path]??0)+1;
     if(path==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic full workspace'}});
@@ -129,7 +134,9 @@ try{
     if(retention&&path.startsWith('/platform-api/v1/applications/rockdev/provider-accounts/')){
       const provider=path.split('/').at(-1);return json({provider,revision:1,selectionRevision:1,preferredAccountId:null,accounts:[]});
     }
-    if(path==='/api/v2/rockdev/maps/3d/observations')return route.fulfill({status:204,headers});
+    if(path==='/api/v2/rockdev/maps/3d/observations'){
+      return route.fulfill({status:204,headers});
+    }
     if(path==='/api/v1/rockdev/notifications')return json({items:[],unread:0,highWater:0,nextBefore:null});
     if(path==='/api/v1/rockdev/map-appearance'){
       if(req.method()==='POST'){
@@ -161,6 +168,15 @@ try{
   if(retention){
     if(providerTesting){
       await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
+        ...(refiningTerrain?{refineTerrain:async()=>{
+          releaseFine();
+          await page.waitForFunction(()=>{
+            const scene=window.__retentionNative?.['cesium-ion']?.scene;
+            const tiles=scene&&Array.from({length:scene.primitives.length},(_,i)=>scene.primitives.get(i)).find(p=>p._root&&typeof p.getHeight==='function');
+            return tiles?.tilesLoaded===true;
+          },undefined,{timeout:30000});
+          await page.waitForTimeout(1000);
+        }}:{}),
         restoreBudget:()=>{budgetZero=false;},setAdmin:value=>{fixtureAdmin=value;},refreshConfiguration:async()=>{
           const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v2/rockdev/maps/3d/configuration');
           await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);

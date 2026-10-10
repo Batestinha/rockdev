@@ -32,7 +32,7 @@ export async function waitForNativeZoom(page,mode,expected,tolerance=.005){
   assert.fail(`${mode} did not settle at zoom ${expected}: ${JSON.stringify(last)}`);
 }
 
-export async function runMapProviderChecks(page,{functional,checks,counts,setBudgetZero,restoreBudget,refreshConfiguration,setAdmin}){
+export async function runMapProviderChecks(page,{functional,checks,counts,setBudgetZero,restoreBudget,refreshConfiguration,setAdmin,refineTerrain}){
   const admin=async()=>{
     await page.locator('.rockdev-map-legend > summary').waitFor();
     // Bootstrap arrives after the map shell. Wait for the authorized controls
@@ -65,7 +65,10 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
     await close();await page.waitForTimeout(1500);
   };
-  const assertCentre=(a,b)=>assert(Math.max(...a.map((value,i)=>Math.abs(value-b[i])))<1e-7,'Switch/zoom must preserve the geographic centre');
+  const assertCentre=(a,b)=>{
+    const error=Math.max(...a.map((value,i)=>Math.abs(value-b[i])));
+    assert(error<1e-7,'Switch/zoom must preserve the geographic centre: '+JSON.stringify({before:a,after:b,error}));
+  };
   const zoom=async mode=>{
     const before=await nativeZoomSnapshot(page,mode);
     const slot=mode==='google-maps'?page.frameLocator('[data-map-renderer="google-maps"] iframe'):page.locator(`[data-map-renderer="${mode}"]`);
@@ -92,7 +95,19 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
   assert(await page.getByRole('button',{name:'Open selected 3D view',exact:true}).isDisabled());
   assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':1});
   functional.push('Pinned unavailable Cesium is blocked instead of opening retained Google or spending a new start');
-  restoreBudget();await refreshConfiguration();await open('cesium-ion');await zoom('cesium-ion');
+  restoreBudget();await refreshConfiguration();
+  const outgoingGoogle=await nativeMapSnapshot(page,'google-maps');
+  await open('cesium-ion');
+  const initialCesium=await nativeMapSnapshot(page,'cesium-ion');assertCentre(outgoingGoogle.center,initialCesium.center);
+  if(refineTerrain){
+    await refineTerrain();const refined=await nativeMapSnapshot(page,'cesium-ion');
+    checks.push({check:'geographic-centre-through-terrain-refinement',before:initialCesium,after:refined,passed:
+      Math.max(...initialCesium.center.map((v,i)=>Math.abs(v-refined.center[i])))<1e-7});
+    assertCentre(initialCesium.center,refined.center);
+    assert(refined.surfaceHeight-initialCesium.surfaceHeight>35,'Refinement must genuinely raise the rendered owned surface');
+    functional.push('Geographic centre preserved while delayed fine tiles raise the owned surface by forty metres');
+  }
+  await zoom('cesium-ion');
   setBudgetZero();await refreshConfiguration();
   for(const [name,mode]of [['Google Maps 3D','google-maps'],['Cesium ion','cesium-ion']]){
     await admin();await choose(name);await open(mode);assert((await nativeMapSnapshot(page,mode)).sameNative);

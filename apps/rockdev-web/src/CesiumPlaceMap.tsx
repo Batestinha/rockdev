@@ -23,6 +23,7 @@ import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
 import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
 import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
+import {attachCesiumCameraAnchor} from './cesium-camera-anchor.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
 import {AdmittedRootResource} from './cesium-admitted-root.js';
@@ -41,6 +42,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const viewer=useRef<Viewer|undefined>(undefined),tiles=useRef<Cesium3DTileset|undefined>(undefined),overlays=useRef<CesiumSceneOverlays|undefined>(undefined);
   const camera=useRef<MapCamera>(props.cameraRequest??DEFAULT_MAP_CAMERA),handedOff=useRef<number|undefined>(undefined);
   const cameraSurface=useRef<SceneRayPicker|undefined>(undefined);
+  const cameraAnchor=useRef<ReturnType<typeof attachCesiumCameraAnchor>|undefined>(undefined);
   useEffect(()=>{
     props.registerCameraReader?.(()=>{const v=viewer.current;if(!v||v.isDestroyed()||!renderReady.current)return camera.current;
       // Flush a main-view render at the explicit transition boundary; stale
@@ -61,7 +63,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const moveCamera=(next:MapCamera,pitch?:number,height?:number)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
     const exactHeight=tiles.current?.getHeight(Cartographic.fromDegrees(...next.center),v.scene);
-    camera.current=next;moveSceneCamera(v,next,pitch,exactHeight??height);
+    camera.current=next;const placement=moveSceneCamera(v,next,pitch,exactHeight??height);cameraAnchor.current?.set(placement);
   };
   const report=()=>{
     const v=viewer.current;if(!v||v.isDestroyed()||!latest.current.active)return;
@@ -111,6 +113,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           // multisampled resolve even when scene.msaaSamples is already one.
           contextOptions:{webgl:{alpha:false,antialias:false}}});
         viewer.current=v;
+        cameraAnchor.current=attachCesiumCameraAnchor(v,point=>tiles.current?.getHeight(point,v!.scene),
+          ()=>!!latest.current.active&&!document.hidden,report);
+        disposeListeners.push(()=>{cameraAnchor.current?.destroy();cameraAnchor.current=undefined;});
         v.scene.postProcessStages.fxaa.enabled=true;
         v.scene.screenSpaceCameraController.enableInputs=false;
         if(!v.scene.pickPositionSupported){fail('BROWSER_UNSUPPORTED');return;}
@@ -309,6 +314,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   },[props.approachDraft,props.draftMarker,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.selectingScanCells)return;
+    cameraAnchor.current?.cancel();
     return attachCesiumPrioritySelection(viewer.current,()=>latest.current.selectionMode??'REPLACE',
       gesture=>latest.current.onSelectionGesture?.(gesture),()=>setMessage(missingSurface),camera.current);
   },[props.active,props.selectingScanCells,revision]);
@@ -330,7 +336,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
-    if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitSceneCoordinates(v,[[w,s],[e,s],[e,n],[w,n]],props.mapBottomInset);}
+    if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;cameraAnchor.current?.cancel();fitSceneCoordinates(v,[[w,s],[e,s],[e,n],[w,n]],props.mapBottomInset);}
     else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
   },[props.exploreNode?.revision,props.active,revision]);
   useEffect(()=>{
@@ -354,16 +360,18 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     props.selectedDetectorCandidateId,props.mapRevealRevision,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.geometryFrame||focused.current.geometry===props.geometryFrame.key)return;
-    focused.current.geometry=props.geometryFrame.key;fitSceneCoordinates(viewer.current,props.geometryFrame.coordinates,props.mapBottomInset);
+    focused.current.geometry=props.geometryFrame.key;cameraAnchor.current?.cancel();fitSceneCoordinates(viewer.current,props.geometryFrame.coordinates,props.mapBottomInset);
   },[props.geometryFrame?.key,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.selectedFootprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
     focused.current.footprint=props.footprintFocusRevision;
+    cameraAnchor.current?.cancel();
     fitSceneCoordinates(viewer.current,props.selectedFootprint.footprint.coordinates.flat(),props.mapBottomInset);
   },[props.footprintFocusRevision,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
+    cameraAnchor.current?.cancel();
     fitSceneCoordinates(viewer.current,[...props.accessOverlay.parkings.map(p=>p.coordinate),
       ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])],props.mapBottomInset);
   },[props.accessFitRevision,props.active,revision]);

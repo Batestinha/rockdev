@@ -33,7 +33,7 @@ export async function nativeMapSnapshot(page,mode,anchor){
     const sameNative=!saved[mode]||saved[mode]===native;
     // MapLibre may release its unbilled context when hidden; paid maps may not.
     saved[mode]=native;
-    let center,pixelError,depthCenter;
+    let center,pixelError,depthCenter,surfaceHeight;
     if(mode==='maplibre'){
       const c=native.getCenter();center=[c.lng,c.lat];
       if(anchor){const pixel=native.project(anchor),canvas=native.getCanvas();pixelError=Math.hypot(pixel.x-canvas.clientWidth/2,pixel.y-canvas.clientHeight/2);}
@@ -47,6 +47,7 @@ export async function nativeMapSnapshot(page,mode,anchor){
       const ellipsoid=scene.mapProjection.ellipsoid,position=ellipsoid.cartesianToCartographic(hit);
       const depthPosition=ellipsoid.cartesianToCartographic(depth);depthCenter=[depthPosition.longitude*180/Math.PI,depthPosition.latitude*180/Math.PI];
       center=[position.longitude*180/Math.PI,position.latitude*180/Math.PI];
+      surfaceHeight=position.height;
       if(anchor){const cartographic={longitude:anchor[0]*Math.PI/180,latitude:anchor[1]*Math.PI/180,height:0};
         cartographic.height=tileset.getHeight(cartographic,scene)??position.height;
         const world=ellipsoid.cartographicToCartesian(cartographic);native.render();
@@ -54,7 +55,7 @@ export async function nativeMapSnapshot(page,mode,anchor){
         pixelError=Math.hypot(pixel.x-point.x,pixel.y-point.y);
       }
     }
-    return {mode,center,depthCenter,pixelError,sameNative,googleContractMock};
+    return {mode,center,depthCenter,surfaceHeight,pixelError,sameNative,googleContractMock};
   },{mode,anchor});
 }
 
