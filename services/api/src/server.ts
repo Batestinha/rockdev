@@ -777,7 +777,11 @@ export function createServer(input: {
       const p=z.object({sourceId:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),revision:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),
         z:z.coerce.number().int().min(0).max(24),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
       if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:"invalid_tile_coordinates"});
-      const q=z.object({localPublicationRevision:z.string().regex(/^[0-9]{1,18}$/u).optional()}).strict().parse(request.query);
+      // MapLibre changes this browser cache buster after an imagery outage.
+      // Validate it, but do not include it in provider requests or the server
+      // cache identity: the source/publication revisions still bind the pixels.
+      const q=z.object({localPublicationRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(),
+        recovery:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional()}).strict().parse(request.query);
       const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y,q.localPublicationRevision);
       if(!tile.complete){const retry=tile.diagnostics?.retryAfterSeconds??60;
         reply.header('retry-after',String(retry)).header('expires',new Date(Date.now()+retry*1000).toUTCString());}
