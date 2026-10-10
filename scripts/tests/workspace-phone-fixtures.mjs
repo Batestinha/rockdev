@@ -1,4 +1,5 @@
-import {RockdevPlaceV5Schema,RockdevAccessPlaceResponseV3Schema,RockdevParkingContextV3Schema,approachLength} from '@topomare/rockdev-contracts';
+import assert from 'node:assert/strict';
+import {RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,RockdevParkingContextV3Schema,approachLength} from '@topomare/rockdev-contracts';
 const id=n=>`60000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const point=coordinates=>({type:'Point',coordinates});
 export const phoneSector=RockdevPlaceV5Schema.parse({placeId:id(1),parentPlaceId:id(2),kind:'SECTOR',depth:2,
@@ -19,7 +20,15 @@ export const phoneAccess=RockdevAccessPlaceResponseV3Schema.parse({schemaVersion
     owners:[{sectorId:phoneSector.placeId,approachId:id(5),pathId:id(7),membershipRevision:1,preferenceRevision:1,preferenceTier:1,preferred:true}]}],
   ownerContext:[{sectorId:phoneSector.placeId,approachId:id(5),pathId:id(7),geometryRevision:1,membershipRevision:1,preferenceRevision:1}]});
 export async function phoneRequestFixture(requestId,request,fulfill){
-  const path=new URL(request.url).pathname;
+  if(request.method!=='GET')return false;
+  const url=new URL(request.url),path=url.pathname;
+  if(path===`/api/v5/rockdev/places/${phoneSector.placeId}`){
+    assert.equal(url.searchParams.get('detailContract'),'6');
+    await fulfill(requestId,RockdevPlaceDetailV6Schema.parse({schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',
+      place:phoneSector,ancestorChain:[],capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(key=>[key,{transport:'DIRECT'}]))}));
+    return true;
+  }
+  if(path===`/api/v6/rockdev/detector/places/${phoneSector.placeId}/source`){await fulfill(requestId,null);return true;}
   if(path===`/api/v3/rockdev/places/${phoneSector.placeId}/access`){await fulfill(requestId,phoneAccess);return true;}
   const endpoint=path.match(/^\/api\/v3\/rockdev\/access\/parkings\/([^/]+)\/context$/u);
   if(endpoint){await fulfill(requestId,RockdevParkingContextV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',

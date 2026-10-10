@@ -1,7 +1,7 @@
 // Real Workspace and touch input at phone dimensions; synthetic API boundary only.
 import assert from 'node:assert/strict';
 
-export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,tapPoint}){
+export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,offlineFieldEnabled,tapPoint}){
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
   const survey=process.env.ROCKDEV_PHONE_SURVEY==='true';
   for(const [width,height] of [[320,568],[360,640],[390,844],[430,932],[568,320],[844,390],[390,450]]){
@@ -26,13 +26,14 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   if(survey)return;
   await evaluate(`window.phoneInput=[];window.phoneClickCount=0;for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
     if(type==='click')window.phoneClickCount+=1;
-    if(window.phoneInput.length<200){const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}},true)`);
+    if(window.phoneInput.length===200)window.phoneInput.shift();const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);},true)`);
   const resize=async(width,height)=>{
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
     await evaluate('window.scrollTo(0,0)');await delay(350);
   };
-  const tap=async(selector)=>{
-    const point=await eventually(()=>evaluate(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!e||e.disabled)throw Error('Missing touch control: '+${JSON.stringify(selector)});
+  const tap=async(selector,resolveTarget)=>{
+    const resolve=resolveTarget??`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`;
+    const point=await eventually(()=>evaluate(`(()=>{const e=${resolve};if(!e||e.disabled||!e.getClientRects().length)throw Error('Missing touch control: '+${JSON.stringify(selector)});
       e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
       const top=document.elementFromPoint(x,y);if(!e.contains(top))throw Error('Touch control is covered: '+${JSON.stringify(selector)}+' by '+top?.outerHTML.slice(0,300));return {x,y};})()`),5000);
     const clicksBefore=await evaluate('window.phoneClickCount');
@@ -41,14 +42,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     // gesture. Retry only when the browser emitted no click at all.
     if(await evaluate('window.phoneClickCount')===clicksBefore){await tapPoint(point);await delay(350);}
   };
-  const named=async(text,tag='button')=>{
-    await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
-      const e=[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length>0&&!e.disabled);
-      if(!e)throw Error('Missing enabled touch target: '+${JSON.stringify(text)});e.dataset.phoneTarget='true';})()`);
-    await tap('[data-phone-target]');
-  };
-  const fit=async(name)=>{
-    const clipped=await evaluate(`(()=>{const rail=document.querySelector('#workspace-context'),outer=rail.getBoundingClientRect();
+  const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length>0&&!e.disabled)`);
+  const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
+    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
+    return [...(row?.querySelectorAll(':scope > div > button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
+  const fit=async(name,selector='#workspace-context')=>{
+    assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
+    const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
       return [...rail.querySelectorAll('button,input,textarea,.ant-select,.ant-card-head-title')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')
         .map(e=>({label:e.getAttribute('aria-label')??e.textContent.trim().slice(0,80),left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right}))
         .filter(r=>r.left<outer.left-1||r.right>outer.right+1);})()`);
@@ -102,11 +102,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
-  await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
-    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.textContent.includes('Fixture boulder'));
-    const button=[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()==='Show on map');
-    if(!button)throw Error('Missing Fixture boulder map action');button.dataset.phoneTarget='true';})()`);
-  await tap('[data-phone-target]');
+  await browsePlace('Fixture boulder');
   await settledSheet('intermediate');
   const intermediateHeight=await panelHeight();
   assert(Math.abs(intermediateHeight-422)<=2,'Map selection did not open at the 50% intermediate detent');
@@ -140,7 +136,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.notDeepEqual(await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()"),center,'Trusted touch pan did not move map');
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
   await tap('[aria-label="Open search"]');
-  await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters');
+  await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters','.rockdev-command-bar');
   await tap('.workspace-mobile-search[aria-label="Close search"]');
   await eventually(()=>evaluate("document.querySelector('.rockdev-command-bar').dataset.mobileOpen==='false'&&document.querySelector('.workspace-mobile-search').getAttribute('aria-expanded')==='false'"));
   await record('phone-header-close-hides-search-and-expanded-filters',true);
@@ -186,7 +182,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
-  await fit('phone-browse-and-context');
+  await record('phone-browse-closes-context-sheet',true);
   await named('Map','.workspace-mobile-view-switch .ant-segmented-item');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await named('Propose');await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -214,24 +210,53 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Phone test problem')"));
     await fit('phone-saved-problem-details');await named('Back');
   }
-  await evaluate(`window.workspaceDiscoveryFixture.openPhoneAccess(${JSON.stringify(phoneSector)})`);
-  await eventually(()=>evaluate("document.body.innerText.includes('Complete authored approach')"));
-  const accessHandle=await handle();await gesture(accessHandle,{x:accessHandle.x,y:100});
+  // Use the real sector selection and permission-bound access tab. A synthetic
+  // sibling portal can render inside a hidden drawer and bypass capability checks.
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    await tap('[aria-label="Hide side panel"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  }
+  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
+  await browsePlace(phoneSector.name);await settledSheet('intermediate');
+  await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));
+  await named('Access & approach','[role="tab"]');
+  await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel:not([hidden])')?.innerText.includes('Complete authored approach')"));
+  const accessHandle=await handle();await gesture(accessHandle,{x:accessHandle.x,y:accessHandle.y-350});await settledSheet('near-full');
   for(const width of [320,390,430]){await resize(width,844);await fit(`phone-${width}-saved-access-and-approaches`);}
   await resize(390,844);
-  await named('Add parking');await eventually(()=>evaluate("!!document.querySelector('.ant-modal input')"));
-  await modalFit('phone-parking-map-dialog');
-  await resize(390,450);await named('Cancel');await record('phone-parking-dialog-cancel-with-reduced-viewport',true);
-  await resize(390,844);
-  await named('Draw approach');await eventually(()=>evaluate("document.body.innerText.includes('Draw an approach from parking')"));
-  await modalFit('phone-authored-approach-dialog');
-  await tap('.ant-modal-close');
+  const accessButtons=await evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())");
+  assert.equal(accessButtons.includes('Add parking'),fixtureRole==='admin');
+  assert.equal(accessButtons.includes('Draw approach'),fixtureRole==='admin');
+  await record(`phone-${fixtureRole}-real-access-permissions`,true);
+  if(fixtureRole==='admin'){
+    await evaluate('window.phoneAccessMap=window.workspaceDiscoveryFixture.map; true');
+    await named('Add parking');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Place parking\"] input')"));
+    assert.equal(await evaluate("document.querySelectorAll('.ant-modal:not([hidden])').length"),0,'Parking editing must use the workspace, not a map-blocking dialog');
+    await fit('phone-parking-workspace-editor');
+    await resize(390,450);await fit('phone-parking-editor-reduced-viewport');await named('Cancel');
+    await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
+    await resize(390,844);
+    await named('Draw approach');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Draw an approach from parking\"]')"));
+    await fit('phone-authored-approach-workspace-editor');await named('Cancel');
+    await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
+    assert(await evaluate('window.phoneAccessMap===window.workspaceDiscoveryFixture.map'),'Access editing replaced the retained map');
+  }
   await named('Back');
-  await evaluate('window.workspaceDiscoveryFixture.openPhoneOffline()');
-  await eventually(()=>evaluate("document.body.innerText.includes('Import file')"));
-  for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
-  await named('Back');
-  const finalHandle=await handle();await gesture(finalHandle,{x:finalHandle.x,y:730});
+  if(offlineFieldEnabled){
+    if(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent==='near-full'")){
+      const reveal=await handle();await gesture(reveal,{x:reveal.x,y:reveal.y+300});await settledSheet('intermediate');
+    }
+    await tap('.workspace-mobile-sync[aria-label="Offline & Sync"]');await settledSheet('near-full');
+    await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel[aria-label=\"Offline & Sync\"]:not([hidden])')?.innerText.includes('Import file')"));
+    for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
+    await named('Back');
+  }else{
+    assert.equal(await evaluate("document.querySelectorAll('.workspace-mobile-sync,.workspace-detail-panel[aria-label=\"Offline & Sync\"]').length"),0);
+    await record('phone-disabled-offline-feature-has-no-launcher-or-panel',true);
+  }
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    const finalHandle=await handle();await gesture(finalHandle,{x:finalHandle.x,y:730});
+  }
   if(await evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent!=='closed'")){
     for(let step=0;step<3&&!await evaluate("document.querySelector('#workspace-context').hidden");step++){
       const closingHandle=await handle();await gesture(closingHandle,{x:closingHandle.x,y:842});

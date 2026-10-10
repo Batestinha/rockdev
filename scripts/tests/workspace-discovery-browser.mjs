@@ -90,7 +90,8 @@ if (mode === "build") {
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
   assert((await currentSourcePaths()).every(path=>recorded.has(path)), 'Source files were added during the fixture build');
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "vite", entry, sources,
-    serviceWorker: false, inlineWorkersBundled: true,nestedUpdateDiagnostics,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true' }, null, 2) + "\n");
+    serviceWorker: false, inlineWorkersBundled: true,nestedUpdateDiagnostics,offlineFieldEnabled:process.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true',
+    sharedApproachesEnabled:process.env.VITE_ROCKDEV_SHARED_APPROACHES_ENABLED==='true',drawpileModalEnabled:process.env.VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED==='true' }, null, 2) + "\n");
   process.exit(0);
 }
 
@@ -335,7 +336,7 @@ async function intercept({ requestId, request }) {
         placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
         stage:place.lifecycle,archiveState:'ACTIVE',lastEditedAt:editedAt,grade:null,description:null,
         characteristics:place.characteristics??[],matched:true,hasChildren:false});
-      const nodes=[placeNode(fixtureBoulder),...[linkedPlace,manualPlace].filter(Boolean).map(placeNode),
+      const nodes=[placeNode(fixtureBoulder),...[linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean).map(placeNode),
         ...(!linkedPlace?[{nodeId:`candidate:${reviewCandidate.candidateId}`,parentNodeId:null,kind:'CANDIDATE',
           name:'Potential boulder',path:[{nodeId:`candidate:${reviewCandidate.candidateId}`,name:'Potential boulder',kind:'CANDIDATE'}],
           placeId:null,candidateId:reviewCandidate.candidateId,photoId:null,problemId:null,mapPlaceId:null,
@@ -402,10 +403,10 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
-    if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});}
+    if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});}
     if(path==='/api/v6/rockdev/places/children')return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-children.v1',
-      parentPlaceId:url.searchParams.get('parentPlaceId'),places:[fixtureBoulder,linkedPlace,manualPlace].filter(place=>place&&place.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null});
-    if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean)});
+      parentPlaceId:url.searchParams.get('parentPlaceId'),places:[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(place=>place&&place.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null});
+    if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean)});
     if(path==='/api/v4/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
@@ -566,7 +567,8 @@ try {
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
   }else if(mode==='phone'){
     const {runPhoneWorkspaceChecks}=await import('./workspace-phone-checks.mjs');
-    await runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,
+    assert(build.sharedApproachesEnabled&&build.drawpileModalEnabled,'Phone acceptance must use the deployed access/editor feature flags');
+    await runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,offlineFieldEnabled:build.offlineFieldEnabled,
       tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
     assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
   }else if(mode==='role'){
