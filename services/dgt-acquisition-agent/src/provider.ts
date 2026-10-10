@@ -95,6 +95,7 @@ export class DgtProviderError extends Error {
     readonly code:
       | "authentication"
       | "provider_drift"
+      | "provider_unavailable"
       | "catalog_incomplete"
       | "metadata_drift"
       | "unsafe_metadata"
@@ -358,8 +359,10 @@ export class DgtProviderSession {
         timeoutMs: 30_000, maximumBodyBytes: 2 * 1_048_576,
       };
       const main = await safeRequest(DGT_MAIN_ORIGIN, { ...common, headers: HTML_HEADERS });
+      if (main.status===429||main.status>=500) return "NETWORK_ERROR";
       if (main.status < 200 || main.status > 399) return "PROVIDER_DRIFT";
       const loginPage = await safeRequest(DGT_LOGIN_URL, { ...common, headers: HTML_HEADERS });
+      if (loginPage.status===429||loginPage.status>=500) return "NETWORK_ERROR";
       if (loginPage.status !== 200) return "PROVIDER_DRIFT";
       const form = parseKeycloakLoginForm(bodyText(loginPage.body));
       if (!form) return this.#classifyAuthenticationPage(bodyText(loginPage.body));
@@ -379,6 +382,7 @@ export class DgtProviderSession {
         },
         body: Buffer.from(encoded),
       });
+      if (submitted.status===429||submitted.status>=500) return "NETWORK_ERROR";
       if (submitted.url.origin !== DGT_MAIN_ORIGIN) {
         return this.#classifyAuthenticationPage(bodyText(submitted.body));
       }
@@ -577,6 +581,9 @@ export class DgtProviderSession {
       timeoutMs: 60_000,
       maximumBodyBytes: 16 * 1_048_576,
     });
+    if (response.status===429||response.status>=500) {
+      throw new DgtProviderError('provider_unavailable','provider is temporarily unavailable');
+    }
     if (response.status !== 200) {
       throw new DgtProviderError("provider_drift", `provider returned HTTP ${response.status}`);
     }
@@ -593,7 +600,12 @@ export class DgtProviderSession {
         bbox: [-9, 38, -8.99, 38.01], limit: 1,
       });
       return StacSearchSchema.safeParse(response).success;
-    } catch { return false; }
+    } catch(error) {
+      // A failed test request must not mark valid credentials INVALID, which
+      // could exclude an account just because the provider is unavailable.
+      if(error instanceof SafeNetworkError || error instanceof DgtProviderError&&error.code==='provider_unavailable') throw error;
+      return false;
+    }
   }
 
   #classifyAuthenticationPage(html: string): AuthenticationResult {

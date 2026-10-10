@@ -7,14 +7,12 @@ import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-se
 import {nationalCoverageStatus} from '../src/rockdev/national-coverage-status.js';
 import {NationalRawAssetsService} from '../src/rockdev/national-raw-assets-service.js';
 import {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-service.js';
-import {requestManualDiscoveryScans} from '../src/rockdev/discovery-scan-controls.js';
-import {previewScanningPlan,advanceScanningPreview,applyScanningPlan,scanningPlanStatus} from '../src/rockdev/scanning-plan-service.js';
-import {requestScanningManualBatch} from '../src/rockdev/scanning-progress-service.js';
+import {selectFixtureCells} from './scanning-selection-fixture.js';
 import {queueScanningRegistration} from '../src/rockdev/scanning-maintenance.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
-  it.each([{initialState:'REGISTER',versioned:false,preexisting:false},{initialState:'COMPLETED',versioned:false,preexisting:false},
-    {initialState:'COMPLETED',versioned:true,preexisting:false},{initialState:'COMPLETED',versioned:true,preexisting:true}])('registers $initialState acquisition evidence (versioned=$versioned, preexisting=$preexisting) atomically, with pause, backlog and raw recovery',async({initialState,versioned,preexisting})=>{
+  it.each([{initialState:'REGISTER',preexisting:false},{initialState:'REGISTER',preexisting:true},
+    {initialState:'COMPLETED',preexisting:false},{initialState:'COMPLETED',preexisting:true}])('registers $initialState acquisition evidence (preexisting=$preexisting) under current selection admission, with pause, backlog and raw recovery',async({initialState,preexisting})=>{
     await discoveryDatabaseFixture(file!,async(owner,api)=>{
     const discovery=new DiscoveryService(api),service=new NationalAcquisitionService(api),raw=new NationalRawAssetsService(api),actor=randomUUID(),boundary=randomUUID(),fake=discoveryDigest(randomUUID()),now=new Date().toISOString();let planId:string|undefined;
     {
@@ -60,17 +58,18 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await discovery.register({source:{sourceId:randomUUID(),sourceVersion:'backlog',nativeCrs:'EPSG:3763',resolutionMetres:4,
         analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'backlog.tif',sha256:fake,byteSize:100,metricBounds:[0,0,8192,4096]}]},
         geography:background,modality:'LIDAR',territory:'MAINLAND',priority:100},null);
+      // Registration no longer grants automatic scan permission. Retain a
+      // synthetic legacy backlog to prove it cannot displace explicit work.
+      expect(Number((await owner.query("SELECT count(*) n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0].n)).toBe(0);
+      await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
+        SELECT gen_random_uuid(),repeat(md5('owned-backlog-'||x),2),'SCAN','{"terrain":{"cell":{"bounds":[0,0,512,512]}}}',
+          repeat(md5('owned-backlog-'||x),2),'MAINLAND',100 FROM generate_series(1,128) x`);
       expect(Number((await owner.query("SELECT count(*) n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0].n)).toBeGreaterThanOrEqual(100);
-      if(versioned){
-        const origin=(await owner.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point(-150*512+256,-258*512+256),3763),4326))::jsonb->\'coordinates\' point')).rows[0].point;
-        const preview=await previewScanningPlan(api,actor,{requestId:randomUUID(),expectedRevision:0,plan:{schemaVersion:1,name:'Register selected cold inputs',origin,
-          manual:{pauseAfterCompletion:false},requiredModalities:['LIDAR'],stages:[{id:randomUUID(),parentId:null,name:'Automatic',kind:'STAGE',enabled:true,selector:{kind:'REMAINING'}}]}});
-        for(let i=0;i<30;i++){await advanceScanningPreview(owner,256);if((await scanningPlanStatus(owner,preview.revision)).preview?.state==='READY')break;}
-        const status=await scanningPlanStatus(owner,preview.revision);expect(status.preview?.state).toBe('READY');
-        await applyScanningPlan(api,actor,{requestId:randomUUID(),expectedRevision:0,previewRevision:preview.revision,previewSha256:status.preview!.sha256});
-        const batch=randomUUID();await requestScanningManualBatch(api,actor,{requestId:batch,cells:[{x:-150,y:-258}],pauseAfterCompletion:false});
-        expect((await scanningPlanStatus(owner)).manualBatches.find(b=>b.id===batch)).toMatchObject({completedAt:null,unavailable:0});
-      }else await requestManualDiscoveryScans(api,actor,{requestId:randomUUID(),cells:[{x:-150,y:-258}]});
+      const selection=await selectFixtureCells(owner,api,actor,[{x:-150,y:-258}]);
+      expect((await owner.query('SELECT completed_at FROM rockdev.scanning_manual_progress WHERE request_id=$1',
+        [selection.activeBatchId])).rows[0]).toMatchObject({completed_at:null});
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND state='UNAVAILABLE'",
+        [selection.activeBatchId])).rows[0].n).toBe(0);
       let existingJob:string|undefined;
       if(preexisting){
         const geography=(await owner.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1*8000,$2*8000,($1+1)*8000,($2+1)*8000,3763),4326))::jsonb g`,[cell.cell_x,cell.cell_y])).rows[0].g;
@@ -122,7 +121,7 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(1);
       if(initialState==='COMPLETED')expect((await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0]).toEqual(originalCell);
       expect(await service.queueRegistration()).toBe(0);
-      if(versioned)expect(await queueScanningRegistration(owner,input=>discovery.register(input,null,owner))).toBe(true);
+      expect(await queueScanningRegistration(owner,input=>discovery.register(input,null,owner))).toBe(true);
       const selectedScan=await discovery.claim('foreground');expect(selectedScan?.kind).toBe('SCAN');
       if(selectedScan?.kind!=='SCAN'||!('terrain' in selectedScan.payload))throw Error('Selected LiDAR scan was not scheduled');
       expect(selectedScan.payload.terrain.cell.bounds.slice(0,2)).toEqual([-150*512,-258*512]);

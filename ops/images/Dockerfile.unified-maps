@@ -24,6 +24,10 @@ COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist
 COPY --from=payload --chown=62004:62004 /map-delivery/ /app/packages/map-delivery/dist/
 COPY --from=payload --chown=62004:62004 /map-pack-worker/ /app/services/map-pack-worker/dist/
 
+FROM retained AS dgt-acquisition-agent
+COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
+COPY --from=payload --chown=62004:62004 /dgt-acquisition-agent/ /app/services/dgt-acquisition-agent/dist/
+
 FROM retained AS terrain-detector-worker
 COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
 COPY --from=payload --chown=62004:62004 /terrain-detector-worker/ /app/services/terrain-detector-worker/dist/
@@ -35,6 +39,11 @@ COPY --from=payload --chown=0:0 /map-delivery/ /src/packages/map-delivery/dist/
 COPY --from=payload --chown=0:0 /api/ /src/services/api/dist/
 COPY db/migrations/274_map_pack_v11_imagery_provenance.sql /src/db/migrations/
 COPY db/migrations/275_published_imagery_overviews.sql /src/db/migrations/
+COPY db/migrations/276_container_boundary_colors.sql /src/db/migrations/
+# Operator entrypoints using TS must execute the same reviewed API source as
+# the compiled service, not an older source tree inherited from the base image.
+COPY services/api/src/ /src/services/api/src/
+COPY scripts/approve-dgt-release-policies.ts scripts/retry-mainland-acquisitions.ts /src/scripts/
 COPY scripts/prepare-mainland-topographic-deployment.ts scripts/prepare-orthophoto-catalog-repair.ts scripts/publish-geospatial-map-data.ts scripts/build-mainland-topographic.py /src/scripts/
 COPY scripts/prepare-mainland-imagery-deployment.ts scripts/build-mainland-imagery-overview.py /src/scripts/
 COPY scripts/lib/reviewed-orthophoto-fallbacks.ts scripts/lib/orthophoto-mosaic-binding.ts /src/scripts/lib/

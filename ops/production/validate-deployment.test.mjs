@@ -527,13 +527,16 @@ test("current images require the current schema in both operator gates", () => {
   assert.throws(()=>validateRenderedCompose(drifted,environment,{allowExample:true}),/migration_target_configuration_invalid/u);
 });
 
-test('current scanning and container-name migrations retain offline compatibility and exact reader image binding',()=>{
+test('current scanning and container-name migrations retain offline compatibility and exact reader image binding',async()=>{
   const current=new Map(environment);current.set('ROCKDEV_OFFLINE_SYNC_V9_ENABLED','true');
   for(const target of ['255_scanning_manual_batch_order.sql','256_scanning_wait_for_lidar_registration.sql',
     '257_scanning_input_download_admission.sql','258_scanning_registration_preflight.sql','259_container_name_components.sql','260_scanning_manual_amendments.sql','261_discovery_context_admission.sql','262_discovery_context_assessment_keys.sql',
     '263_scanning_liveness_recovery.sql','264_entry_free_shared_access_v3.sql','265_offline_access_v11.sql',
     '266_catalog_v6_entry_free_access_boundary.sql','267_map_pack_v10_entry_free_workspace.sql',
-    '26301_discovery_candidate_projection.sql','270_discovery_candidate_projection.sql']){
+    '26301_discovery_candidate_projection.sql','270_discovery_candidate_projection.sql','271_regrouping_association_retirement_origin.sql',
+    '272_cesium_3d_runtime_accounts.sql','273_map_3d_provider_budgets.sql','274_map_pack_v11_imagery_provenance.sql',
+    '275_published_imagery_overviews.sql','276_container_boundary_colors.sql']){
+    await readFile(new URL('../../db/migrations/'+target,import.meta.url));
     current.set('ROCKDEV_MIGRATION_TARGET',target);assert.doesNotThrow(()=>validateReleaseEnvironment(current,{allowExample:true}));
   }
   current.set('ROCKDEV_DGT_AGENT_IMAGE_DIGEST','sha256:'+'f'.repeat(64));

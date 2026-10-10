@@ -23,6 +23,8 @@ import {
 import { z } from "zod";
 import type { DgtAgentConfig } from "./config.js";
 import { PlatformCredentialClient, RockdevAgentApiClient } from "./api-client.js";
+import { DgtServiceError, DgtTerminalError } from './service-error.js';
+import { SafeNetworkError } from './safe-network.js';
 import {
   DgtProviderError,
   DgtProviderSession,
@@ -309,9 +311,11 @@ export class DgtAcquisitionAgent {
     let active:AuthenticatedAccount;
     const excluded:string[]=[];
     try { active = await this.#authenticated("DOWNLOAD",work.job.jobId,undefined,excluded); }
-    catch {
-      await this.#terminal(work.job.jobId, "FAILED", "credential_lease_unavailable");
-      return;
+    catch(error) {
+      if(isTransientDgtError(error))throw error;
+      const code=error instanceof DgtServiceError?error.code:'credential_lease_unavailable';
+      await this.#terminal(work.job.jobId, "FAILED", code);
+      throw new DgtTerminalError(code);
     }
     await this.#bindAccount(work,active.lease);
     const policyByCollection = new Map(work.policies.map((policy) => [policy.collectionId, policy]));
@@ -319,8 +323,10 @@ export class DgtAcquisitionAgent {
     const publicationByOrdinal = new Map(work.publicationIntents.map((item) => [item.itemOrdinal, item]));
     const receiptObjects: RockdevDgtAcquisitionReceiptV3["objects"] = [];
     let actualBytes = 0;
+    let phase='file_checkpoint',itemOrdinal:number|undefined;
     try {
       for (const item of work.inventory) {
+        itemOrdinal=item.ordinal;phase='file_checkpoint';
         // Publications and validation evidence are durable per file. A normal
         // yield leaves the claim resumable, without a failure or partial job
         // receipt. Never interrupt an in-flight download/validation/publication.
@@ -395,17 +401,21 @@ export class DgtAcquisitionAgent {
         let downloaded:Awaited<ReturnType<typeof downloadItem>>;
         const retriedSessions=new Set<string>();
         for(;;){
+          phase='authentication';
           const boundaryResult=await this.#observeAuthentication(active);
           if(boundaryResult!=="VALID"){
             active=await this.#replaceAccount(work,active,boundaryResult,excluded);
             continue;
           }
           try{
+            phase='metadata_refresh';
             refreshed=await active.provider.refreshItem(item,policy);
+            phase='download';
             downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.job.jobId,item,refreshed,policy,
               session:active.provider,remainingBoundedBytes,onProgress:heartbeat});
             break;
           }catch(error){
+            if(isTransientDgtError(error)||error instanceof SafeNetworkError)throw error;
             // A partial has an immutable validator sidecar. If the account lost
             // authentication, another account can safely resume that same file.
             // One fresh session retry also handles an expired cookie without
@@ -424,6 +434,7 @@ export class DgtAcquisitionAgent {
         if (actualBytes + downloaded.byteSize > MAXIMUM_DGT_JOB_BYTES) {
           throw new DgtStorageError("file_limit", "actual acquisition bytes exceed 128 GiB");
         }
+        phase='gdal_validation';
         const gdalEvidenceSha256 = await validateGeoTiff(
           this.config.gdalinfo, downloaded.path, policy.gdalProfile,
         );
@@ -451,19 +462,23 @@ export class DgtAcquisitionAgent {
           ...unsignedValidation,
           validationSha256: evidenceSha256(unsignedValidation),
         });
+        phase='validation_report';
         await this.#api.validationEvidence(validation);
         await this.#event(work.job.jobId, "ITEM_VALIDATED", {
           itemOrdinal: item.ordinal,
           evidence: { validationSha256: validation.validationSha256, gdalEvidenceSha256 },
         });
+        phase='publication_intent';
         const intent = await this.#createPublicationIntent(
           work.job.jobId, item.ordinal, validationEvidenceId,
           downloaded.contentSha256, downloaded.byteSize,
         );
+        phase='object_publication';
         await publishContentAddressed(
           this.config.storageRoot, downloaded.path,
           downloaded.contentSha256, downloaded.byteSize,
         );
+        phase='publication_report';
         await this.#event(work.job.jobId, "ITEM_PUBLISHED", {
           itemOrdinal: item.ordinal,
           evidence: { intentSha256: intent.intentSha256, objectKeySha256: evidenceSha256(intent.objectKey) },
@@ -472,6 +487,7 @@ export class DgtAcquisitionAgent {
           active.lease.accountId,active.lease.credentialVersion));
         actualBytes += downloaded.byteSize;
       }
+      phase='receipt';
       const completedAt = new Date().toISOString();
       await heartbeat();
       const unsignedReceipt = {
@@ -493,10 +509,19 @@ export class DgtAcquisitionAgent {
       });
       await this.#api.receipt(receipt);
     } catch (error) {
+      // Diagnostic allowlist only: no exception text, stack, provider body,
+      // URL, credential, account details or storage path.
+      console.error(JSON.stringify({event:'dgt_acquisition_interrupted',jobId:work.job.jobId,
+        itemOrdinal,phase,code:sanitizedFailureCode(error),retryable:isTransientDgtError(error)}));
+      // Keep the exact job, validator-bound partial bytes and published files.
+      // A non-zero one-shot exit uses the existing scheduler's 1/5/15/60 minute
+      // backoff; it must not turn an outage into an irrecoverable FAILED job.
+      if(isTransientDgtError(error))throw error;
       const terminal = error instanceof DgtStorageError && error.code === "gdal_rejected" ||
         error instanceof DgtProviderError && ["metadata_drift", "unsafe_metadata"].includes(error.code)
         ? "QUARANTINED" : "FAILED";
       await this.#terminal(work.job.jobId, terminal, sanitizedFailureCode(error));
+      throw new DgtTerminalError(sanitizedFailureCode(error));
     }
   }
 
@@ -512,7 +537,8 @@ export class DgtAcquisitionAgent {
       await this.#platform.observe(lease.accountId,{credentialVersion:lease.credentialVersion,result,
         checkedAt:new Date().toISOString(),source:'WORKER'});
       if(result==='VALID')return {lease,provider};
-      if(result==='PROVIDER_DRIFT'||result==='NETWORK_ERROR')
+      if(result==='NETWORK_ERROR')throw new DgtProviderError('provider_unavailable','provider authentication is temporarily unavailable');
+      if(result==='PROVIDER_DRIFT')
         throw new DgtProviderError('provider_drift',`provider authentication unavailable: ${result}`);
       excluded.push(lease.accountId);
     }
@@ -528,7 +554,8 @@ export class DgtAcquisitionAgent {
 
   async #replaceAccount(work:AcquisitionWork,active:AuthenticatedAccount,
     result:Awaited<ReturnType<DgtProviderSession['authenticate']>>,excluded:string[]){
-    if(result==='PROVIDER_DRIFT'||result==='NETWORK_ERROR')
+    if(result==='NETWORK_ERROR')throw new DgtProviderError('provider_unavailable','provider authentication is temporarily unavailable');
+    if(result==='PROVIDER_DRIFT')
       throw new DgtProviderError('provider_drift',`provider authentication unavailable: ${result}`);
     if(!excluded.includes(active.lease.accountId))excluded.push(active.lease.accountId);
     const replacement=await this.#authenticated('DOWNLOAD',work.job.jobId,undefined,excluded);
@@ -623,8 +650,17 @@ export class DgtAcquisitionAgent {
 }
 
 export function sanitizedFailureCode(error: unknown): string {
+  if(error instanceof DgtServiceError||error instanceof DgtTerminalError)return error.code;
+  if(error instanceof SafeNetworkError)return `provider_${error.code}`;
+  if(error instanceof z.ZodError)return 'invalid_response';
   if (error instanceof DgtStorageError || error instanceof DgtProviderError) return error.code;
   return "internal_failure";
+}
+
+export function isTransientDgtError(error:unknown):boolean {
+  return error instanceof DgtServiceError&&error.retryable ||
+    error instanceof SafeNetworkError&&['timeout','transport_failed'].includes(error.code) ||
+    (error instanceof DgtProviderError||error instanceof DgtStorageError)&&error.code==='provider_unavailable';
 }
 
 function receiptObject(

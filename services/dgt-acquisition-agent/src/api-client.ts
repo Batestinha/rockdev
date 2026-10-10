@@ -34,6 +34,7 @@ import {
 import { z } from "zod";
 import type { DgtAgentConfig } from "./config.js";
 import { readPrivateSecret } from "./config.js";
+import { DgtServiceError, serviceFetch } from './service-error.js';
 
 const MAXIMUM_JSON_BYTES = 16 * 1_048_576;
 const OAuthResponseSchema = z.object({
@@ -46,17 +47,30 @@ const OAuthResponseSchema = z.object({
 const RecordedSchema = z.object({ recorded: z.literal(true) }).passthrough();
 const SnapshotRecordedSchema = z.object({ snapshotId: z.string().uuid(), replayed: z.boolean() }).strict();
 
-async function boundedJson(response: Response, maximum = MAXIMUM_JSON_BYTES): Promise<unknown> {
+async function boundedJson(response: Response, maximum = MAXIMUM_JSON_BYTES,
+  service:DgtServiceError['service']='rockdev'): Promise<unknown> {
   const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
-  if (contentType !== "application/json") throw new Error("service response is not JSON");
+  if (contentType !== "application/json") throw new DgtServiceError(service,'invalid_response');
   const declared = response.headers.get("content-length");
   if (declared && (!/^[0-9]+$/u.test(declared) || Number(declared) > maximum)) {
-    throw new Error("service response length is invalid");
+    throw new DgtServiceError(service,'invalid_response');
   }
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > maximum) throw new Error("service response exceeds its bound");
+  if(!response.body)throw new DgtServiceError(service,'invalid_response');
+  const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+  try{
+    for(;;){
+      let part:Awaited<ReturnType<typeof reader.read>>;
+      try{part=await reader.read();}
+      catch{throw new DgtServiceError(service,'transport');}
+      if(part.done)break;
+      size+=part.value.byteLength;
+      if(size>maximum)throw new DgtServiceError(service,'invalid_response');
+      chunks.push(part.value);
+    }
+  }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+  const bytes=Buffer.concat(chunks);
   try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-  catch { throw new Error("service response is invalid JSON"); }
+  catch { throw new DgtServiceError(service,'invalid_response'); }
 }
 
 async function checkedFetch(
@@ -64,8 +78,9 @@ async function checkedFetch(
   init: RequestInit,
   timeoutMs: number,
   maximum = MAXIMUM_JSON_BYTES,
+  service: DgtServiceError['service'] = 'platform',
 ): Promise<Response> {
-  const response = await fetch(url, {
+  const response = await serviceFetch(service,url, {
     ...init,
     redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
@@ -74,7 +89,7 @@ async function checkedFetch(
   if (!response.ok) {
     // Consume only a small bounded body and never echo it: Platform errors can be sensitive.
     await boundedJson(response, 64 * 1_024).catch(() => undefined);
-    throw new Error(`service returned HTTP ${response.status}`);
+    throw new DgtServiceError(service,response.status);
   }
   return response;
 }
@@ -109,7 +124,7 @@ export class PlatformCredentialClient {
       this.config.requestTimeoutMilliseconds,
       64 * 1_024,
     );
-    const grant = ProviderCredentialGrantSchema.parse(await boundedJson(grantResponse, 64 * 1_024));
+    const grant = ProviderCredentialGrantSchema.parse(await boundedJson(grantResponse, 64 * 1_024,'platform'));
     if (grant.requestId !== requestId || selection.accountId&&grant.accountId!==selection.accountId ||
       selection.expectedCredentialVersion!==undefined&&grant.credentialVersion!==selection.expectedCredentialVersion || Date.parse(grant.expiresAt) <= Date.now()) {
       throw new Error("Platform returned an unbound or expired DGT credential grant");
@@ -132,7 +147,7 @@ export class PlatformCredentialClient {
       this.config.requestTimeoutMilliseconds,
       64 * 1_024,
     );
-    const lease = ProviderCredentialLeaseSchema.parse(await boundedJson(leaseResponse, 64 * 1_024));
+    const lease = ProviderCredentialLeaseSchema.parse(await boundedJson(leaseResponse, 64 * 1_024,'platform'));
     if (lease.credential.provider!=='dgt-cdd'||lease.accountId!==grant.accountId||lease.requestId !== leaseRequestId || lease.credentialVersion !== grant.credentialVersion ||
         Date.parse(lease.expiresAt) <= Date.now()) {
       throw new Error("Platform returned an unbound or expired DGT credential lease");
@@ -145,7 +160,7 @@ export class PlatformCredentialClient {
     const response=await checkedFetch(`${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/metadata`,{
       method:'POST',headers:{authorization:`Bearer ${await this.#serviceToken()}`,'content-type':'application/json'},body:'{}',
     },this.config.requestTimeoutMilliseconds);
-    return ProviderAccountListSchema.parse(await boundedJson(response,65536));
+    return ProviderAccountListSchema.parse(await boundedJson(response,65536,'platform'));
   }
   async observe(accountId:string,validation:z.infer<typeof ProviderValidationSchema>){
     const response=await checkedFetch(`${this.config.platformOrigin}${ROCKDEV_PROVIDER_INTERNAL_PATH}/dgt-cdd/validations`,{
@@ -169,8 +184,8 @@ export class PlatformCredentialClient {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: form,
-    }, this.config.requestTimeoutMilliseconds, 64 * 1_024);
-    const oauth = OAuthResponseSchema.parse(await boundedJson(response, 64 * 1_024));
+    }, this.config.requestTimeoutMilliseconds, 64 * 1_024, 'identity');
+    const oauth = OAuthResponseSchema.parse(await boundedJson(response, 64 * 1_024,'identity'));
     this.#token = {
       value: oauth.access_token,
       refreshAt: Date.now() + Math.min(300_000, oauth.expires_in * 1_000) - 30_000,
@@ -198,7 +213,7 @@ export class RockdevAgentApiClient {
   async rawAssets(action:"claim"|"evictions"|"removed"|"reacquired"|"failed",body:unknown={}):Promise<unknown> {
     const response=await this.#request(`/internal/v1/rockdev/dgt-raw-assets/${action}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
     if(response.status===204)return undefined;
-    if(!response.ok)throw new Error(`raw asset API returned HTTP ${response.status}`);
+    if(!response.ok)throw new DgtServiceError('rockdev',response.status);
     return boundedJson(response,256*1024);
   }
   async nextRetention(): Promise<RockdevDgtRetentionWork | undefined> {
@@ -206,7 +221,7 @@ export class RockdevAgentApiClient {
       method: "GET",
     });
     if (response.status === 204) return undefined;
-    if (!response.ok) throw new Error(`Rockdev API returned HTTP ${response.status}`);
+    if (!response.ok) throw new DgtServiceError('rockdev',response.status);
     return RockdevDgtRetentionWorkSchema.parse(await boundedJson(response, 64 * 1_024));
   }
 
@@ -270,7 +285,7 @@ export class RockdevAgentApiClient {
   async #getWork(path: string): Promise<RockdevDgtAgentWork | undefined> {
     const response = await this.#request(path, { method: "GET" });
     if (response.status === 204) return undefined;
-    if (!response.ok) throw new Error(`Rockdev API returned HTTP ${response.status}`);
+    if (!response.ok) throw new DgtServiceError('rockdev',response.status);
     return RockdevDgtAgentWorkSchema.parse(await boundedJson(response));
   }
 
@@ -282,7 +297,7 @@ export class RockdevAgentApiClient {
     });
     if (!response.ok) {
       await boundedJson(response, 64 * 1_024).catch(() => undefined);
-      throw new Error(`Rockdev API returned HTTP ${response.status}`);
+      throw new DgtServiceError('rockdev',response.status);
     }
     return boundedJson(response);
   }
@@ -291,7 +306,7 @@ export class RockdevAgentApiClient {
     if (!path.startsWith("/internal/v1/rockdev/dgt-")) throw new Error("agent API path is not allowlisted");
     const token = await readPrivateSecret(this.config.machineDelegationFile);
     if (!/^[A-Za-z0-9_-]{43,128}$/u.test(token)) throw new Error("machine delegation is invalid");
-    return fetch(`${this.config.apiOrigin}${path}`, {
+    return serviceFetch('rockdev',`${this.config.apiOrigin}${path}`, {
       ...init,
       redirect: "error",
       signal: AbortSignal.timeout(this.config.requestTimeoutMilliseconds),

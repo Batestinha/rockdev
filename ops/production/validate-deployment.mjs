@@ -84,6 +84,11 @@ const productionMigrationTargets = new Set([
   "268_manual_scanning_selections.sql","269_scanning_source_snapshot_provenance.sql",
   "26301_discovery_candidate_projection.sql","270_discovery_candidate_projection.sql",
   "271_regrouping_association_retirement_origin.sql",
+  "272_cesium_3d_runtime_accounts.sql",
+  "273_map_3d_provider_budgets.sql",
+  "274_map_pack_v11_imagery_provenance.sql",
+  "275_published_imagery_overviews.sql",
+  "276_container_boundary_colors.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -274,7 +279,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "266_catalog_v6_entry_free_access_boundary.sql","267_map_pack_v10_entry_free_workspace.sql",
     "268_manual_scanning_selections.sql","269_scanning_source_snapshot_provenance.sql",
     "26301_discovery_candidate_projection.sql","270_discovery_candidate_projection.sql",
-    "271_regrouping_association_retirement_origin.sql"].includes(migrationTarget),
+    "271_regrouping_association_retirement_origin.sql","272_cesium_3d_runtime_accounts.sql","273_map_3d_provider_budgets.sql",
+    "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");

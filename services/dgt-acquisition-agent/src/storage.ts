@@ -25,7 +25,7 @@ import type {
 } from "@topomare/rockdev-contracts";
 import type { DgtProviderSession, InventoryMeasurement, RefreshedItem } from "./provider.js";
 import { evidenceSha256, reviewedDownloadPolicy } from "./provider.js";
-import { safeOpenStream } from "./safe-network.js";
+import { safeOpenStream, SafeNetworkError } from "./safe-network.js";
 
 export const MAXIMUM_DGT_FILE_BYTES = 64 * 1_073_741_824;
 export const MAXIMUM_DGT_JOB_BYTES = 128 * 1_073_741_824;
@@ -99,7 +99,7 @@ export function validateRangeResponse(
   offset: number,
   expected?: { totalBytes: number; validator: ResponseValidator },
 ): { totalBytes: number; validator: ResponseValidator; responseBytes: number } {
-  if (status >= 500 && status <= 599) {
+  if ([408,425,429].includes(status) || status >= 500 && status <= 599) {
     throw new DgtStorageError("provider_unavailable", "download provider is temporarily unavailable");
   }
   const validator = responseValidator(headers);
@@ -507,7 +507,13 @@ export async function downloadItem(input: {
         }
         await handle.datasync();
       } catch (error) {
+        // IncomingMessage emits plain ECONNRESET/premature-close errors after
+        // headers have arrived. Keep these transport failures resumable too;
+        // never reclassify a filesystem, validator or bounds error this way.
+        if(response?.stream.errored===error&&!(error instanceof DgtStorageError)&&!(error instanceof SafeNetworkError))
+          error=new SafeNetworkError('transport_failed','provider response stream failed');
         response?.stream.destroy();
+        if(error instanceof SafeNetworkError&&!['timeout','transport_failed'].includes(error.code))throw error;
         if (error instanceof DgtStorageError) {
           if (error.code !== "provider_unavailable" || attempt === 4) throw error;
           await input.onProgress?.();
@@ -515,6 +521,7 @@ export async function downloadItem(input: {
           await input.onProgress?.();
         }
         if (attempt === 4) {
+          if(error instanceof SafeNetworkError)throw error;
           throw new DgtStorageError("download_failed", "download failed after five attempts");
         }
       }

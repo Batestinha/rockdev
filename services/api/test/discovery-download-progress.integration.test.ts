@@ -5,6 +5,8 @@ import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {discoveryProgress,discoveryScanCoverage} from '../src/rockdev/discovery-progress-service.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
+import {selectFixtureCells} from './scanning-selection-fixture.js';
+import {queueScanningRegistration} from '../src/rockdev/scanning-maintenance.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('download lifecycle and coverage',()=>{
@@ -19,6 +21,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
         VALUES($1,$2,$3,$4,'{"maximumQueuedCells":25,"maximumDownloadBytes":1073741824}')`,[plan,boundary,actor,sha]);
       await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,0,0)`,[cell,plan]);
+      await selectFixtureCells(c,pool,actor,[{x:0,y:0}]);
       await c.query(`INSERT INTO rockdev.dgt_catalog_snapshots(id,mutation_id,request_sha256,observed_at,catalog_sha256,normalized_catalog,submitted_by_service)
         VALUES($1,$1,$2,clock_timestamp(),$2,'{}','rockdev.dgt.worker')`,[catalog,sha]);
       await c.query(`INSERT INTO rockdev.dgt_acquisition_preview_requests(id,mutation_id,actor_user_id,request_sha256,geometry,collection_keys)
@@ -64,6 +67,13 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       value=await read();
       expect(value.progress.downloads).toMatchObject({status:'VALIDATING',recent:[{validatedFiles:1,validatedBytes:100,publishedFiles:0}]});
       expect(value.coverage.summary?.stage).toBe('VALIDATING');
+      await c.query('SAVEPOINT retained_download_failure');
+      await c.query(`INSERT INTO rockdev.dgt_acquisition_job_events(id,job_id,state,evidence_sha256,actor_service,occurred_at,failure_code)
+        VALUES($1,$2,'FAILED',$3,'rockdev.dgt.worker',clock_timestamp(),'dependency_identity_http_503')`,[randomUUID(),job,sha]);
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code='dgt_failed' WHERE id=$1",[cell]);
+      expect((await read()).progress.downloads?.recent[0]).toMatchObject({phase:'NEEDS_ATTENTION',
+        failureCode:'dependency_identity_http_503',validatedFiles:1,validatedBytes:100});
+      await c.query('ROLLBACK TO SAVEPOINT retained_download_failure');
       await event('PUBLISHING');
       expect((await read()).progress.downloads?.recent[0]?.publishedFiles).toBe(1);
       await c.query(`INSERT INTO rockdev.dgt_acquisition_receipts(id,job_id,schema_version,contract,receipt,receipt_sha256,total_bytes,completed_at)
@@ -75,13 +85,14 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
         analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:sha,byteSize:100,metricBounds:[0,0,512,512]}]},
         geography:g,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
       await c.query(`INSERT INTO rockdev.discovery_source_acquisitions(manifest_sha256,acquisition_job_id,cell_id,receipt_sha256) VALUES($1,$2,$3,$4)`,[source.sourceManifestSha256,job,cell,sha]);
+      expect(await queueScanningRegistration(c,input=>new DiscoveryService(pool).register(input,null,c))).toBe(true);
       value=await read();
       expect(value.progress.downloads?.recent[0]?.phase).toBe('READY');
       expect(value.progress.downloads?.recent[0]?.currentFile).toBeNull();
       expect(value.progress.acquisition.registered).toBe(1);
       expect(value.coverage.features.some(f=>f.properties.stage==='DOWNLOADING')).toBe(false);
-      // Retained downloaded areas await admission to the current scanner. They
-      // must not look like running registration or hide a newer ready area.
+      // Unselected historical areas do not imply new scanning permission or
+      // runnable work. The admitted, registered area remains visible.
       const laterPlan=randomUUID(),olderCell=randomUUID();
       await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
         VALUES($1,$2,$3,$4,'{"maximumQueuedCells":1,"maximumDownloadBytes":1073741824}')`,[laterPlan,boundary,actor,discoveryDigest(laterPlan)]);
@@ -89,9 +100,9 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
         VALUES($1,$2,1,0,'COMPLETED',clock_timestamp()-interval '1 day')`,[olderCell,laterPlan]);
       await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,2,0)`,[randomUUID(),laterPlan]);
       value=await read();
-      expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_PROCESSING',queuedAreas:1,backlogLimit:1});
+      expect(value.progress.downloads).toMatchObject({status:'DISABLED',queuedAreas:0,backlogLimit:1});
       expect(value.progress.downloads?.recent[0]?.cellId).toBe(cell);
-      expect(value.progress.downloads?.recent.find(a=>a.cellId===olderCell)?.phase).toBe('WAITING_FOR_REGISTRATION');
+      expect(value.progress.downloads?.recent.find(a=>a.cellId===olderCell)).toBeUndefined();
       const scan=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND state='QUEUED' LIMIT 1")).rows[0],lease=randomUUID();
       await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[scan.id,lease]);
       const activity={stage:'GEOMETRY' as const,completedSteps:1,totalSteps:4},service=new DiscoveryService(pool);
