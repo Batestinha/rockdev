@@ -8,6 +8,7 @@ import {canonicalJson,IsoDateTimeSchema,rectangle,RockdevCoverageV4Schema,Rockde
   RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,Sha256Schema,UuidSchema} from '@topomare/rockdev-contracts';
 import {readGeospatialDeploymentManifest,RockdevGeospatialDeploymentManifestSchema} from './publish-geospatial-map-data.js';
 import {reviewedOrthophotoFallbacks} from './lib/reviewed-orthophoto-fallbacks.js';
+import {reviseOrthophotoMosaicSources} from './lib/orthophoto-mosaic-binding.js';
 
 export const MAINLAND_TERRAIN_ID='dgt-mainland-topographic-terrain',MAINLAND_CONTOURS_ID='dgt-mainland-topographic-contours';
 const sourceSha='c33bf1071e88aa91094ad0aa796503e88179adfd13fb951bed63be9c16cb848b';
@@ -95,10 +96,7 @@ export function prepareMainlandTopographicDeployment(input:{previous:unknown;rec
     stateReason:'Display-only mainland hillshade. Does not replace analytical terrain or discovery evidence.',detectorEligible:false,
     hosted:[{coverage,archiveUrl:sources[0]!.archiveUrl,archiveSha256:artifacts[0]!.sha256,archiveByteSize:artifacts[0]!.byteSize,minimumZoom:0,maximumZoom:14}]});
   const catalogVersion='mainland-topo-'+sha(canonicalJson({previous:previous.catalog.catalogVersion,receiptSha256,corrected,fallbacks})).slice(0,32);
-  const rewrite=(value:unknown):unknown=>typeof value==='string'?value.replace(`/${previous.catalog.catalogVersion}/`,`/${catalogVersion}/`)
-    :Array.isArray(value)?value.map(rewrite):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,item])=>[key,rewrite(item)])):value;
-  const retainedSources=previous.catalog.sources.map(source=>source.sourceId==='ortofotos'?
-    {...rewrite(source) as object,sourceVersion:catalogVersion}:source);
+  const retainedSources=reviseOrthophotoMosaicSources(previous.catalog,catalogVersion);
   const catalog=RockdevMapCatalogV4Schema.parse({...previous.catalog,catalogVersion,generatedAt:input.generatedAt,
     sources:[...retainedSources,...sources],coverage:[...corrected,...fallbacks,terrainCoverage]});
   const result={...previous,deploymentId:input.deploymentId,environment:input.environment,generatedAt:input.generatedAt,

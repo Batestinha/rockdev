@@ -4,6 +4,7 @@ import {describe,expect,it} from 'vitest';
 import {canonicalJson,RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevMapCatalogV4Schema,coverageAtTile} from '@topomare/rockdev-contracts';
 import {prepareMainlandTopographicDeployment,reviewedOrthophotoQuality,MAINLAND_TERRAIN_ID,MAINLAND_CONTOURS_ID} from '../prepare-mainland-topographic-deployment.js';
 import {nationalCoverageSeed} from '../tests/national-map-catalog-fixture.js';
+import {NationalTileService} from '@topomare/rockdev-map-delivery';
 const sha=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
 const previous=RockdevGeospatialDeploymentV4Schema.parse(JSON.parse(await readFile(new URL('../tests/discovery-geospatial-fixture.json',import.meta.url),'utf8')));
 const dgt=nationalCoverageSeed()[0]!;
@@ -27,6 +28,26 @@ function receipt(){
 function input(){return {previous:structuredClone(previous),receipt:receipt(),expectedBuilderScriptSha256:'d'.repeat(64),
   generatedAt:'2026-10-09T19:20:00.000Z',deploymentId:'10000000-0000-4000-8000-000000000009',environment:'STAGING' as const};}
 describe('forward-only mainland display release',()=>{
+  it('binds the tile URL to the new imagery revision when the previous catalogue has a different revision',async()=>{
+    const data=input(),source=data.previous.catalog.sources.find(source=>source.sourceId==='ortofotos')!;
+    if(source.kind!=='XYZ_RASTER')throw Error('Orthophoto fixture is not XYZ');
+    source.sourceVersion='imagery-independent-revision';
+    source.urlTemplate=data.previous.publicMapOrigin+'/api/v4/rockdev/map-tiles/ortofotos/'+source.sourceVersion+'/{z}/{x}/{y}.png?mode=normal';
+    const next=prepareMainlandTopographicDeployment(data),updated=next.catalog.sources.find(source=>source.sourceId==='ortofotos')!;
+    expect(updated).toMatchObject({sourceVersion:next.catalog.catalogVersion,
+      urlTemplate:data.previous.publicMapOrigin+'/api/v4/rockdev/map-tiles/ortofotos/'+next.catalog.catalogVersion+'/{z}/{x}/{y}.png?mode=normal'});
+    expect(source.sourceVersion).toBe('imagery-independent-revision');
+    if(updated.kind!=='XYZ_RASTER')throw Error('Updated orthophoto is not XYZ');
+    const url=new URL(updated.urlTemplate.replace('{z}','9').replace('{x}','243').replace('{y}','196'));
+    const cached=Buffer.from('verified cached tile'),service=new NationalTileService(next.catalog,{get:async()=>cached,put:async()=>{}});
+    expect((await service.browserTile('ortofotos',url.pathname.split('/')[6]!,9,243,196)).bytes).toEqual(cached);
+    await expect(service.browserTile('ortofotos',source.sourceVersion,9,243,196)).rejects.toMatchObject({status:409,code:'source_revision_unavailable'});
+  });
+  it('rejects a pre-existing mismatch instead of publishing another broken imagery binding',()=>{
+    const data=input(),source=data.previous.catalog.sources.find(source=>source.sourceId==='ortofotos')!;
+    source.sourceVersion='does-not-match-the-url';
+    expect(()=>prepareMainlandTopographicDeployment(data)).toThrow(/orthophoto.*revision/i);
+  });
   it('adds geographically bounded, online-only RGB fallbacks without inventing a multi-year acquisition instant',()=>{
     const next=prepareMainlandTopographicDeployment(input()),sources=next.catalog.coverage;
     expect(sources.find(source=>source.sourceId==='dgt-ortofotos-2021')).toMatchObject({resolutionMetres:.25,datePrecision:'YEAR',

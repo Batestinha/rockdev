@@ -51,6 +51,17 @@ async function fixture(largeImagery = false) {
 }
 
 describe("current geospatial publication", () => {
+  it('rejects a stale mosaic URL before touching assets or the active catalogue',async()=>{
+    const {root,manifest,current}=await fixture(),dgt=nationalCoverageSeed()[0]!;
+    manifest.catalog.sources.push({sourceId:'ortofotos',sourceVersion:'imagery-new',title:'Orthophotos',role:'IMAGERY_BASEMAP',
+      kind:'XYZ_RASTER',mosaic:true,coverage:manifest.catalog.territory,minimumZoom:0,maximumZoom:22,defaultPriority:1000,tileSize:256,
+      urlTemplate:manifest.publicMapOrigin+'/api/v4/rockdev/map-tiles/ortofotos/imagery-old/{z}/{x}/{y}.png',
+      attribution:dgt.attribution,rights:dgt.rights});
+    const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
+    await expect(publishGeospatialMapData(manifest,root)).rejects.toThrow(/orthophoto.*revision/i);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(JSON.parse(await readFile(join(root,'catalog.json'),'utf8'))).toEqual(current);
+  });
   it('binds a mosaic-only overview without adding another basemap choice',async()=>{
     const {manifest}=await fixture();
     const source=structuredClone(nationalCoverageSeed()[0]!);

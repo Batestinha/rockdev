@@ -5,6 +5,7 @@ import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { assertOrthophotoMosaicBindings } from './lib/orthophoto-mosaic-binding.js';
 import {
   canonicalJson,
   RockdevMapCatalogV4Schema,
@@ -300,6 +301,7 @@ export async function publishGeospatialMapData(
   outputRoot: string,
 ): Promise<void> {
   manifest = RockdevGeospatialDeploymentManifestSchema.parse(manifest);
+  assertOrthophotoMosaicBindings(manifest.catalog);
   for (const derivation of manifest.nationalDerivations) {
     const digest = createHash("sha256").update(canonicalJson(derivation.receipt)).digest("hex");
     if (digest !== derivation.receiptSha256) {

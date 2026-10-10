@@ -35,8 +35,8 @@ COPY --from=payload --chown=0:0 /map-delivery/ /src/packages/map-delivery/dist/
 COPY --from=payload --chown=0:0 /api/ /src/services/api/dist/
 COPY db/migrations/274_map_pack_v11_imagery_provenance.sql /src/db/migrations/
 COPY db/migrations/275_published_imagery_overviews.sql /src/db/migrations/
-COPY scripts/prepare-mainland-topographic-deployment.ts scripts/build-mainland-topographic.py /src/scripts/
-COPY scripts/lib/reviewed-orthophoto-fallbacks.ts /src/scripts/lib/
+COPY scripts/prepare-mainland-topographic-deployment.ts scripts/prepare-orthophoto-catalog-repair.ts scripts/publish-geospatial-map-data.ts scripts/build-mainland-topographic.py /src/scripts/
+COPY scripts/lib/reviewed-orthophoto-fallbacks.ts scripts/lib/orthophoto-mosaic-binding.ts /src/scripts/lib/
 COPY ops/geospatial/evidence/orthophoto-fallback-review-2026-10-09.json /src/ops/geospatial/evidence/
 
 # Preserve every existing acquisition URL for retained releases and rollback.

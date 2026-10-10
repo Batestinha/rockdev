@@ -1,0 +1,10 @@
+# Narrow image-only metadata operator; no runtime service is replaced.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+COPY --chmod=0644 scripts/prepare-mainland-topographic-deployment.ts scripts/prepare-orthophoto-catalog-repair.ts scripts/publish-geospatial-map-data.ts /src/scripts/
+COPY --chmod=0644 scripts/lib/orthophoto-mosaic-binding.ts /src/scripts/lib/
