@@ -410,7 +410,7 @@ try{
     assert(picked.length===2&&picked.every(Number.isFinite)&&Math.abs(picked[1]-requestedCamera[0])<.2&&Math.abs(picked[0]-requestedCamera[1])<.2,
       'Context coordinates must hit the requested live map area');
     await menu.getByRole('menuitem',{name:'Place a marker here',exact:true}).click();
-    const draft=page.locator('.draft-marker-sheet');
+    const draft=page.locator('.workspace-map-notices .draft-marker-sheet');
     const draftCoordinate=()=>draft.locator('.ant-typography-secondary').first().textContent();
     const waitForDraftMove=previous=>page.waitForFunction(value=>{
       const current=document.querySelector('.draft-marker-sheet .ant-typography-secondary')?.textContent;
@@ -433,13 +433,13 @@ try{
     await waitForDraftMove(beforeDrag);
     assert(await handle.isVisible());assert.equal(await toggle.getAttribute('aria-checked'),'true');
     stage='live-draft-removal';
-    if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-    const toolsGroup=page.locator('.rockdev-map-legend .legend-control-group').filter({has:page.locator('.draft-marker-sheet')});
-    if(!await toolsGroup.evaluate(el=>el.open))await toolsGroup.locator(':scope > summary').click();
+    assert.equal(await summary.evaluate(el=>el.parentElement.open),false,'Draft actions must remain reachable without reopening Map & layers');
+    assert.equal(await page.locator('[data-map-control-section="tools"]').count(),0);
     await draft.waitFor();
     await draft.getByRole('button',{name:'Remove',exact:true}).click();await handle.waitFor({state:'hidden'});
     record('live-draft-context-keyboard-and-drag',{nativeMeshContext:true,repeatedKeyboardEdit:true,drag:true,draftRemoved:true,persistedWrites:0});
     stage='live-label-and-raster-controls';
+    if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
     const labels=page.locator('.rockdev-map-legend [role="switch"][aria-label="Show OSM labels"]');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'false');
     await labels.click();assert.equal(await labels.getAttribute('aria-checked'),'true');

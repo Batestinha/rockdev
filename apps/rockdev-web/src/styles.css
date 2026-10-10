@@ -563,6 +563,12 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+.workspace-map-notices .draft-marker-sheet {
+  padding: 10px;
+  border: 1px solid var(--workspace-c8d5cd);
+  border-radius: 9px;
+  background: var(--workspace-ffffff);
+}
 
 .map-layer-control .ant-select {
   width: 100%;

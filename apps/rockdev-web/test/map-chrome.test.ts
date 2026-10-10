@@ -29,6 +29,7 @@ describe("compact map chrome", () => {
     expect(workspace).not.toContain('t("Place marker")');
     expect(workspace).toContain('t("Propose")');
     expect(workspace).toContain('onCoordinatePick={(longitude, latitude) => {');
+    expect(declarationBlock('.workspace-map-notices .draft-marker-sheet')).toContain('background: var(--workspace-ffffff);');
   });
   it('closes the entire mobile search surface and keeps retained-work notices below map controls',()=>{
     expect(workspace).toContain('const mobileSearchVisible=mobileSearchOpen||filtersOpen;');

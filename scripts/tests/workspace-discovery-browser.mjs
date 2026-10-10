@@ -995,7 +995,10 @@ try {
   await button('Discard draft');
   await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden]) .create-location-card')"));
   await contextAt();await button('Place a marker here');
-  await eventually(()=>evaluate("document.querySelector('.draft-marker-sheet')?.innerText.includes('Draft marker')&&document.querySelector('.rockdev-map-legend')?.open===true"));
+  await eventually(()=>evaluate("document.querySelector('.workspace-map-notices .draft-marker-sheet')?.innerText.includes('Draft marker')&&document.querySelector('.rockdev-map-legend')?.open===false"));
+  assert(await evaluate("(()=>{const e=document.querySelector('.workspace-map-notices .draft-marker-sheet'),r=e.getBoundingClientRect(),background=getComputedStyle(e).backgroundColor;return r.width>0&&r.height>0&&background!=='rgba(0, 0, 0, 0)'&&background!=='transparent';})()"));
+  assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-legend .draft-marker-sheet,[data-map-control-section=tools]').length"),0);
+  await record('context-marker-notice-visible-with-map-controls-closed',true);
   await button('Remove');await setLegend(false);
   assert(await evaluate("![...document.querySelectorAll('.workspace-panel-launcher button')].some(button=>button.textContent.includes('Offline'))"));
   assert(await evaluate("!document.body.innerText.includes('Enable offline access')&&!document.body.innerText.includes('Open Mergin field project')"));
