@@ -714,8 +714,8 @@ try {
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
   const legendBounds=await evaluate("(()=>{const box=document.querySelector('.rockdev-map-legend').getBoundingClientRect(),map=document.querySelector('.site-map').getBoundingClientRect();return{width:box.width,height:box.height,mapHeight:map.height};})()");
-  assert(legendBounds.width>=300&&legendBounds.width<=361&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls exceed their viewport');
-  assert(await evaluate("['objects','stages','characteristics'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  assert(Math.abs(legendBounds.width-236)<1&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls must be 236px wide and remain within their viewport');
+  assert(await evaluate("['objects','stages'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=characteristics]').open"));
   await click('[aria-label="Show Short cliff objects"]');await click('[aria-label="Show Rockfall area objects"]');
   await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
   await click('[aria-label="Show Potential · Machine"]');await settle(false,0);
