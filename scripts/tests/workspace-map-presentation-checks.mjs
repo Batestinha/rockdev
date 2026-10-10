@@ -22,6 +22,8 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   };
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===3`));
   await open();
+  const labels=await evaluate("[...document.querySelectorAll('.legend-control-section .ant-segmented-item-label')].map(e=>({label:e.textContent,clipped:e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1,ellipsis:getComputedStyle(e).textOverflow==='ellipsis'}))");
+  assert(labels.length>=2&&labels.every(label=>!label.clipped&&!label.ellipsis),'Basemap labels must remain readable at the restored 236px width');
   assert.deepEqual(await states(),[
     {id:'lneg-rock-types',visible:false,opacity:.65},{id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1},
   ]);

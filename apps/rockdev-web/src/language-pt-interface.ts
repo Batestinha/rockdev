@@ -1,6 +1,6 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
-  "Opening a container reveals its immediate children. Neighboring containers and their yellow outlines remain available at each level. Selecting a boulder keeps its container context.": "Abrir um contentor revela os seus filhos imediatos. Os contentores vizinhos e os seus contornos amarelos permanecem disponíveis em cada nível. Selecionar um bloco mantém o contexto do seu contentor.",
+  "Opening a container reveals its immediate children. Neighboring containers remain available at each level: violet regions, cyan areas and yellow sectors. Selecting a boulder keeps its container context.": "Abrir um contentor revela os seus filhos imediatos. Os contentores vizinhos permanecem disponíveis em cada nível: regiões violeta, áreas ciano e setores amarelos. Selecionar um bloco mantém o contexto do seu contentor.",
   "Without an open selection, zoom controls the visible hierarchy level. Object, stage and characteristic filters always apply.": "Sem uma seleção aberta, a aproximação controla o nível visível da hierarquia. Os filtros de objetos, fases e características aplicam-se sempre.",
   "POIs": "Pontos de interesse",
   "Approach paths": "Caminhos de aproximação",

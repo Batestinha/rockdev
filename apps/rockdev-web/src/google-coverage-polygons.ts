@@ -1,4 +1,5 @@
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor, GooglePolygonElement } from "./google-maps-loader.js";
+import {containerFootprintStyle} from './container-footprint-style.js';
 
 export interface GoogleCoveragePolygon {
   element: GooglePolygonElement;
@@ -25,15 +26,15 @@ export function googleCoverageFillColor(color: string, opacity: number): string 
 export function createGoogleCoveragePolygon(
   sdk: GoogleMaps3DLibrary,
   rings: GeoJSON.Position[][],
-  style: { fillColor: string; strokeColor: string; strokeWidth: number },
+  style: { fillColor: string; strokeColor: string; strokeWidth: number; zIndex?:number; interactive?:boolean },
 ): GoogleCoveragePolygon {
   const outer = rings[0];
   if (!outer) throw new Error("Scan coverage polygon has no outer ring");
   const path = googleCoveragePath(outer);
   const holes = rings.slice(1).map(googleCoveragePath);
   const constructors: Array<{ constructor: GooglePolygonConstructor; interactive: boolean }> = [];
-  if (sdk.Polygon3DInteractiveElement) constructors.push({ constructor: sdk.Polygon3DInteractiveElement, interactive: true });
-  if (sdk.Polygon3DElement && sdk.Polygon3DElement !== sdk.Polygon3DInteractiveElement) {
+  if (style.interactive!==false&&sdk.Polygon3DInteractiveElement) constructors.push({ constructor: sdk.Polygon3DInteractiveElement, interactive: true });
+  if (sdk.Polygon3DElement && (style.interactive===false||sdk.Polygon3DElement !== sdk.Polygon3DInteractiveElement)) {
     constructors.push({ constructor: sdk.Polygon3DElement, interactive: false });
   }
   let failure: unknown;
@@ -47,7 +48,7 @@ export function createGoogleCoveragePolygon(
         fillColor: style.fillColor,
         strokeColor: style.strokeColor,
         strokeWidth: style.strokeWidth,
-        zIndex: 0,
+        zIndex: style.zIndex??0,
       });
       element.path = path;
       if (holes.length) element.innerPaths = holes;
@@ -57,4 +58,18 @@ export function createGoogleCoveragePolygon(
     }
   }
   throw failure instanceof Error ? failure : new Error("Google 3D polygons are unavailable");
+}
+
+/** Decorative casing has no interactive SDK element and never contributes a hit. */
+export function createGoogleContainerPolygons(sdk:GoogleMaps3DLibrary,rings:GeoJSON.Position[][],kind:string,active:boolean):{
+  polygon:GoogleCoveragePolygon;casing?:GoogleCoveragePolygon;
+}{
+  const style=containerFootprintStyle(kind,active);
+  const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(style.color,style.opacity),
+    strokeColor:style.color,strokeWidth:style.width,zIndex:style.order+1});
+  // Older supported SDKs may expose only interactive polygons. Do not make a
+  // second hit target or fail a usable map merely to add decorative casing.
+  const casing=sdk.Polygon3DElement?createGoogleCoveragePolygon(sdk,rings,{fillColor:'#00000000',strokeColor:style.casing,
+    strokeWidth:style.width+2*style.casingWidth,zIndex:style.order,interactive:false}):undefined;
+  return {polygon,...(casing?{casing}:{})};
 }

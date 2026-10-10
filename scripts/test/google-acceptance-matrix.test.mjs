@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {googleAcceptanceCases,googleRequiredChecks,googleFullChecks,summarizeGoogleMatrix} from '../lib/google-acceptance-matrix.mjs';
+import {ACCEPTED_PERFORMANCE_POLICY,navigationPerformanceFinding} from '../lib/live-performance-policy.mjs';
 const commit='a'.repeat(40),runner='b'.repeat(40);
 function reports(){return Object.fromEntries(googleAcceptanceCases().map(item=>{
   const checks=[...googleRequiredChecks,...googleFullChecks].map(name=>({name,passed:true}));
@@ -55,5 +56,18 @@ test('camera events, RAF, missing input, stutter and pan-only motion cannot pass
     const result=reports(),first=result[Object.keys(result)[0]];
     first.checks.find(check=>check.name==='navigation-15-rotation-3').detail[key]=value;
     assert.equal(summarizeGoogleMatrix(result,commit,runner).accepted,false,key);
+  }
+});
+test('accepted performance is explicit and cannot conceal missing functional motion or altered metrics',()=>{
+  const values=reports();
+  for(const report of Object.values(values)){
+    report.performancePolicy=ACCEPTED_PERFORMANCE_POLICY;
+    for(const check of report.checks.filter(c=>c.name.startsWith('navigation-'))){check.detail.p95FrameMs=90;
+      check.detail.performanceFinding=navigationPerformanceFinding(check.detail,report.performancePolicy);}
+  }
+  assert(summarizeGoogleMatrix(values,commit,runner).accepted);
+  for(const key of ['inputSamples','cameraMovedMetres','peakHeadingChangedDegrees','peakTiltChangedDegrees']){
+    const changed=structuredClone(values);changed[Object.keys(changed)[0]].checks.find(c=>c.name==='navigation-15-rotation-3').detail[key]=0;
+    assert(!summarizeGoogleMatrix(changed,commit,runner).accepted,key);
   }
 });

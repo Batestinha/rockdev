@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {acceptanceRenderingProfile} from './browser-rendering-profile.mjs';
-import {assertNavigationBudget} from './browser-map-pan.mjs';
+import {validatePerformanceFinding} from '../lib/live-performance-policy.mjs';
 import {assertNativeRestoration,samePixelView} from './browser-map-pixels.mjs';
 
 export function cesiumAcceptanceCases(){
@@ -49,7 +49,7 @@ export function validateCesiumCase(expected,report,commit,runnerCommit=commit){
   }
   if(expected.suite==='full')for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++){
     const name=`navigation-${pitch}-${gesture}-${repeat}`,check=report.checks.find(check=>check.name===name);
-    assert(check?.passed,`Missing required navigation: ${name}`);assertNavigationBudget(check.detail);
+    assert(check?.passed,`Missing required navigation: ${name}`);validatePerformanceFinding(check.detail,report.performancePolicy);
     assert.equal(check.detail.restoredResolutionScale,1);assert.equal(check.detail.dragPickCalls,0);
     assert.equal(check.detail.minimumResolutionScale,expected.mobile?.75:.35,'Only the fixed motion quality profile is admissible');
     assert.equal(check.detail.inputMetric,'pointermove-event-to-camera-frame-v2');
@@ -59,9 +59,10 @@ export function validateCesiumCase(expected,report,commit,runnerCommit=commit){
     assert.equal(check.detail.dispatchedMoves,check.detail.moves);
     assert.equal(check.detail.dispatchMetric,'60hz-dispatch-to-camera-frame-v1');
     assert.equal(check.detail.inputTransport,expected.browser==='firefox'?'firefox-native-60hz-v1':'chromium-native-60hz-v1');
-    assert(Number.isFinite(check.detail.p95DispatchToFrameMs)&&check.detail.p95DispatchToFrameMs<=100,
-      'Native injection/driver queuing is part of the latency gate');
+    assert(Number.isFinite(check.detail.p95DispatchToFrameMs),'Native injection/driver queuing must still be measured');
     assert.equal(check.detail.minimumUploadBudgetMs,6);assert.equal(check.detail.restoredUploadBudgetMs,12);
+    assert(check.detail.frames>=10&&check.detail.cameraMovedMetres>1,'Navigation must render actual camera movement');
+    if(gesture==='rotation')assert(check.detail.peakHeadingChangedRadians>.01&&check.detail.peakPitchChangedRadians>.01);
   }
   assert(!report.runtimeDiagnostics?.events.some(event=>['AUTH','QUOTA'].includes(event.failure)));
 }

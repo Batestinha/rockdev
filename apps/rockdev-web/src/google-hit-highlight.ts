@@ -1,6 +1,7 @@
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import type {MapHit} from './map-hits.js';
-import {createGoogleCoveragePolygon} from './google-coverage-polygons.js';
+import {createGoogleCoveragePolygon,googleCoverageFillColor} from './google-coverage-polygons.js';
+import {mapHitHighlightColor} from './container-footprint-style.js';
 export function googleHitHighlight(sdk:GoogleMaps3DLibrary,hit:MapHit):HTMLElement[]{
   const elements:HTMLElement[]=[];
   const draw=(geometry:GeoJSON.Geometry):void=>{
@@ -12,7 +13,8 @@ export function googleHitHighlight(sdk:GoogleMaps3DLibrary,hit:MapHit):HTMLEleme
       const Constructor=sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement;
       elements.push(new Constructor({path:geometry.coordinates.map(([lng,lat])=>({lng,lat})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
         strokeColor:'#facc15',strokeWidth:7,drawsOccludedSegments:true,zIndex:999}));
-    }else if(geometry.type==='Polygon')elements.push(createGoogleCoveragePolygon(sdk,geometry.coordinates,{strokeColor:'#facc15',strokeWidth:5,fillColor:'#facc151f'}).element);
+    }else if(geometry.type==='Polygon')elements.push(createGoogleCoveragePolygon(sdk,geometry.coordinates,{strokeColor:mapHitHighlightColor(hit),strokeWidth:5,
+      fillColor:googleCoverageFillColor(mapHitHighlightColor(hit),.12),zIndex:999,...(sdk.Polygon3DElement?{interactive:false}:{})}).element);
     else if(geometry.type==='MultiPoint')geometry.coordinates.forEach(coordinates=>draw({type:'Point',coordinates}));
     else if(geometry.type==='MultiLineString')geometry.coordinates.forEach(coordinates=>draw({type:'LineString',coordinates}));
     else if(geometry.type==='MultiPolygon')geometry.coordinates.forEach(coordinates=>draw({type:'Polygon',coordinates}));

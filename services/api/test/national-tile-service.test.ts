@@ -93,6 +93,48 @@ describe("national imagery delivery",()=>{
     await expect(service.tile('ortofotos',catalog.catalogVersion,17,62227,50352)).rejects.toMatchObject({code:'provider_transport_failed'});
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+  it('omits subpixel source components without combining distant islands into false coverage',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,coverage:{type:'MultiPolygon',coordinates:[rectangle([-17.29,32.38,-16.27,33.13]).coordinates,
+      rectangle([-31.13,39.65,-31.11,39.69]).coordinates]},hosted:[]}];
+    const fetcher=vi.fn(async()=>{throw new TypeError('offline');});
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    const root=await service.browserTile('ortofotos',catalog.catalogVersion,0,0,0);
+    expect(root.complete).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+    expect(root.diagnostics).toMatchObject({failures:[],notices:[{sourceId:base.sourceId,reason:'subpixel_coverage'}]});
+    expect((await sharp(root.bytes).raw().toBuffer()).every(v=>v===0)).toBe(true);
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,5,14,12)).rejects.toMatchObject({code:'provider_transport_failed'});
+  });
+  it('uses only the honest coarse hosted overview at all five previously failing coordinates, with zero DGT WMS calls',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,footprint=rectangle([-9.52,36.96,-6.19,42.16]);
+    catalog.coverage=[...['2018','2021','2004-2006','2025'].map((year,i)=>({...base,sourceId:'dgt-'+year,sourceVersion:year,
+      resolutionMetres:i===2?.5:.25,coverage:footprint,hosted:[],online:{...base.online!,minimumZoom:i<2?5:14}})),
+      {...base,sourceId:'local-overview',sourceVersion:'2018-wmts',resolutionMetres:18.7683105469,online:undefined,coverage:footprint,
+        hosted:[{archiveUrl:'https://example.test/overview.pmtiles',archiveSha256:'a'.repeat(64),archiveByteSize:1000,coverage:footprint,minimumZoom:0,maximumZoom:13}]}];
+    vi.spyOn(PMTiles.prototype,'getZxy').mockResolvedValue({data:Uint8Array.from(await png(135)).buffer});
+    const fetcher=vi.fn(async()=>{throw new TypeError('must not reach WMS');});
+    const service=new NationalTileService(catalog,memory(),{archiveRoot:'/fixture',fetch:fetcher as typeof fetch});
+    for(const xyz of [[4,7,6],[4,7,5],[2,1,1],[0,0,0],[3,3,2]] as const){
+      const tile=await service.browserTile('ortofotos',catalog.catalogVersion,...xyz);
+      expect(tile.complete,xyz.join('/')).toBe(true);expect(tile.diagnostics?.failures).toEqual([]);
+      const data=await sharp(tile.bytes).ensureAlpha().raw().toBuffer();
+      expect(data.some((v,i)=>i%4===3&&v>0),xyz.join('/')).toBe(true);
+      expect(tile.resolvedSources?.map(s=>s.sourceId)).toEqual(['local-overview']);
+      expect(tile.diagnostics?.notices?.every(n=>n.reason==='unsupported_scale')).toBe(true);
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('does not confuse a missing local overview archive with expected empty ocean',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,online:undefined,coverage:rectangle(bounds),hosted:[{archiveUrl:'https://example.test/overview.pmtiles',
+      archiveSha256:'a'.repeat(64),archiveByteSize:1000,coverage:rectangle(bounds),minimumZoom:0,maximumZoom:13}]}];
+    vi.spyOn(PMTiles.prototype,'getZxy').mockResolvedValue(undefined);
+    const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})},service=new NationalTileService(catalog,cache,{archiveRoot:'/fixture'});
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'hosted_imagery_unavailable'});
+    const ocean=await service.browserTile('ortofotos',catalog.catalogVersion,9,1,1);
+    expect(ocean.complete).toBe(true);expect(ocean.diagnostics?.notices?.[0]?.reason).toBe('outside_reviewed_coverage');
+    expect(cache.put).toHaveBeenCalledOnce();
+  });
   it('limits saved-area provider dependencies and pixels to the requested extent',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
     const split=(bounds[0]+bounds[2])/2;
@@ -224,7 +266,8 @@ describe("national imagery delivery",()=>{
   });
   it('bounds diagnostic headers even with maximum-length source metadata',()=>{
     const header=imageryDiagnosticsHeader({policy:'resolution-first-v1',tile:[3,2,3],localPublicationRevision:'1',retryAfterSeconds:60,
-      failures:Array.from({length:30},()=>({sourceId:'x'.repeat(240),sourceVersion:'v'.repeat(240),reason:'failed'})),contributions:['source']});
+      failures:Array.from({length:30},()=>({sourceId:'x'.repeat(240),sourceVersion:'v'.repeat(240),reason:'failed'})),contributions:['source'],
+      notices:Array.from({length:30},()=>({sourceId:'n'.repeat(240),sourceVersion:'v'.repeat(240),reason:'subpixel_coverage' as const}))});
     expect(header.length).toBeLessThanOrEqual(3500);expect(JSON.parse(decodeURIComponent(header)).truncated).toBe(true);
   });
   it.each([

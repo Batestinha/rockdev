@@ -16,7 +16,11 @@ describe('shared map navigation context',()=>{
     expect(context.footprints.map(p=>p.place.placeId)).toEqual(['r','rr','a','aa','s','ss']);
     expect(context.footprints.filter(p=>p.interactive).map(p=>p.place.placeId)).toEqual(['rr','aa','ss']);
     expect(context.footprints.filter(p=>p.active).map(p=>p.place.placeId)).toEqual(['s']);
-    expect(containerFootprintGeoJson(context.footprints).features).toHaveLength(6);
+    const features=containerFootprintGeoJson(context.footprints).features;
+    expect(features).toHaveLength(6);
+    expect(features.map(f=>f.properties?.color)).toEqual(['#A78BFA','#A78BFA','#22D3EE','#22D3EE','#FACC15','#FACC15']);
+    expect(features.at(-1)?.properties).toMatchObject({placeId:'s',opacity:.12,width:3});
+    expect(features.find(f=>f.id==='a')?.properties).toMatchObject({opacity:.035,width:1.5,interactive:false});
   });
   it('does not resurrect hidden siblings or their descendants after filtering out container kinds',()=>{
     const expansion=hierarchyContext(tree,'b',new Set()).expansion!;

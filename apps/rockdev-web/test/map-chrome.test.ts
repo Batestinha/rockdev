@@ -83,7 +83,8 @@ describe("compact map chrome", () => {
 
   it("keeps the compact scan key visible and bounds expanded legend content", () => {
     const legend = declarationBlock(".rockdev-map-legend");
-    expect(legend).toContain("width: 360px;");
+    expect(legend).toContain("width: 236px;");
+    expect(declarationBlock('.rockdev-map-legend[open]')).toContain('width: 236px;');
     expect(legend).toContain("height: auto;");
     expect(legend).toContain("max-height: min(420px, calc(100% - 20px));");
     expect(legend).toContain("overflow-y: auto;");

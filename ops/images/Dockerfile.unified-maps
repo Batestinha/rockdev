@@ -36,7 +36,9 @@ COPY --from=payload --chown=0:0 /api/ /src/services/api/dist/
 COPY db/migrations/274_map_pack_v11_imagery_provenance.sql /src/db/migrations/
 COPY db/migrations/275_published_imagery_overviews.sql /src/db/migrations/
 COPY scripts/prepare-mainland-topographic-deployment.ts scripts/prepare-orthophoto-catalog-repair.ts scripts/publish-geospatial-map-data.ts scripts/build-mainland-topographic.py /src/scripts/
+COPY scripts/prepare-mainland-imagery-deployment.ts scripts/build-mainland-imagery-overview.py /src/scripts/
 COPY scripts/lib/reviewed-orthophoto-fallbacks.ts scripts/lib/orthophoto-mosaic-binding.ts /src/scripts/lib/
+COPY scripts/lib/orthophoto-delivery-policy.ts /src/scripts/lib/
 COPY ops/geospatial/evidence/orthophoto-fallback-review-2026-10-09.json /src/ops/geospatial/evidence/
 
 # Preserve every existing acquisition URL for retained releases and rollback.
@@ -44,3 +46,9 @@ COPY ops/geospatial/evidence/orthophoto-fallback-review-2026-10-09.json /src/ops
 FROM retained AS map-acquisition
 COPY --link --from=terrain --chown=0:0 /terrain.pmtiles /usr/share/nginx/html/mainland-terrain-6d1ba036a32b26260be58df97ab7ea82a38c2b4a7d3312bb240c249730e5731e.pmtiles
 COPY --link --from=terrain --chown=0:0 /contours.pmtiles /usr/share/nginx/html/mainland-contours-59a8a97cf0b17ce52d655efd8da74601880526e631ef374fca3f3f62141ed187.pmtiles
+
+# Forward imagery release: preserve the complete acquisition parent and add
+# only the verified overview under its full digest-qualified immutable name.
+FROM retained AS imagery-acquisition
+ARG OVERVIEW_FILE
+COPY --link --from=overview --chown=0:0 /mainland-dgt-2018-overview.pmtiles /usr/share/nginx/html/${OVERVIEW_FILE}

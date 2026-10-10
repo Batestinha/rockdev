@@ -31,6 +31,15 @@ describe('Cesium raster failure/recovery semantics',()=>{
     expect(f.provider.tileDiagnostics().failedTiles).toEqual([]);expect(f.error).toHaveBeenLastCalledWith(undefined);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it('retains informational no-data without showing an outage or scheduling a paid-map refresh',async()=>{
+    vi.useFakeTimers();const recovered=vi.fn(),f=setup(recovered),notices=[{sourceId:'island',sourceVersion:'2023',reason:'subpixel_coverage'}];
+    const diagnostic=encodeURIComponent(JSON.stringify({tile:[0,0,0],failures:[],notices}));
+    vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png','x-rockdev-imagery-diagnostics':diagnostic}})));
+    await f.provider.requestImage(0,0,0);
+    expect(f.provider.tileDiagnostics()).toMatchObject({failedTiles:[],notices:[{tile:'0/0/0',sources:notices}],recovery:[]});
+    expect(f.error).toHaveBeenLastCalledWith(undefined);expect(recovered).not.toHaveBeenCalled();expect(vi.getTimerCount()).toBe(0);
+    await f.provider.requestImage(0,0,0);expect(fetch).toHaveBeenCalledOnce();
+  });
   it('does not keep background retries after the tile leaves the viewport',async()=>{
     vi.useFakeTimers();const f=setup(vi.fn());vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([1]),{headers:{'content-type':'image/png','x-rockdev-imagery':'partial'}})));
     await f.provider.requestImage(1,1,2);expect(f.provider.tileDiagnostics().recovery).toHaveLength(1);

@@ -144,9 +144,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
   const characteristics=await evaluate("(()=>{const r=document.querySelector('[data-map-control-section=\"characteristics\"]').getBoundingClientRect();return {left:r.left,right:r.right};})()");
   assert(characteristics.left>=-1&&characteristics.right<=391,'Inline characteristic filters exceed phone width');
-  assert(await evaluate("['objects','stages','characteristics'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  assert(await evaluate("['objects','stages'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await tap('[data-map-control-section="characteristics"] > summary');
   await tap('.characteristic-filter-list--inline input[type="checkbox"]');
   await eventually(()=>evaluate("document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
+  await tap('.rockdev-map-legend > summary');await tap('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=\"characteristics\"]').open&&document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
+  await tap('[data-map-control-section="characteristics"] > summary');
   await named('Clear characteristics');
   await record('phone-inline-map-characteristics-and-expanded-filter-sections',true);
   await tap('.rockdev-map-legend > summary');

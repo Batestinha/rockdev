@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGoogleCoveragePolygon, googleCoverageFillColor, googleCoveragePath } from "../src/google-coverage-polygons.js";
+import { createGoogleCoveragePolygon, googleCoverageFillColor, googleCoveragePath,createGoogleContainerPolygons } from "../src/google-coverage-polygons.js";
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor } from "../src/google-maps-loader.js";
 
 const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4]];
@@ -12,6 +12,15 @@ function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonC
 }
 
 describe('Google 3D scan coverage polygons',()=>{
+  it('uses one interactive coloured boundary with a lower, noninteractive dark casing',()=>{
+    const calls:{interactive:boolean;options:Record<string,unknown>|undefined}[]=[];
+    class Interactive {path:unknown;constructor(options?:Record<string,unknown>){calls.push({interactive:true,options});}}
+    class Plain {path:unknown;constructor(options?:Record<string,unknown>){calls.push({interactive:false,options});}}
+    const {polygon,casing}=createGoogleContainerPolygons(sdk(Interactive as unknown as GooglePolygonConstructor,Plain as unknown as GooglePolygonConstructor),[ring],'AREA',true);
+    expect(polygon.interactive).toBe(true);expect(casing?.interactive).toBe(false);
+    expect(calls).toEqual([{interactive:true,options:expect.objectContaining({strokeColor:'#22D3EE',strokeWidth:3,fillColor:'#22D3EE1f',zIndex:13})},
+      {interactive:false,options:expect.objectContaining({strokeColor:'#172B36',strokeWidth:5,fillColor:'#00000000',zIndex:12})}]);
+  });
   it('assigns the path after construction and omits empty inner paths',()=>{
     let options:Record<string,unknown>|undefined;
     class Interactive {path:unknown;innerPaths:unknown;constructor(value?:Record<string,unknown>){options=value;}}

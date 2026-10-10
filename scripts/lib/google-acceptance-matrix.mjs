@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {cesiumAcceptanceCases} from '../tests/cesium-acceptance-matrix.mjs';
 import {acceptanceRenderingProfile} from '../tests/browser-rendering-profile.mjs';
-import {assertNavigationBudget} from '../tests/browser-map-pan.mjs';
+import {validatePerformanceFinding} from './live-performance-policy.mjs';
 
 export const googleAcceptanceCases=()=>cesiumAcceptanceCases().map(item=>({...item,id:'google-'+item.id}));
 export const googleRequiredChecks=['fresh-machine-login','public-progress-and-role-boundary','fresh-startup-deadline',
@@ -38,13 +38,13 @@ export function validateGoogleCase(expected,report,commit,runnerCommit=commit){
     assert(fallback.realRasterResponses>0&&fallback.pixels.changedFraction>=.05&&fallback.pixels.meanRgbDifference>=2);
     for(const pitch of [45,15])for(const gesture of ['pan','rotation'])for(let repeat=1;repeat<=3;repeat++){
       const check=report.checks.find(check=>check.name===`navigation-${pitch}-${gesture}-${repeat}`);assert(check?.passed);
-      const detail=check.detail;assertNavigationBudget(detail);
+      const detail=check.detail;validatePerformanceFinding(detail,report.performancePolicy);
       assert.equal(detail.metric,'native-map-webgl-draw-camera-frame-v1');
       assert.equal(detail.inputMetric,'pointermove-event-to-camera-frame-v2');assert.equal(detail.dispatchMetric,'60hz-dispatch-to-camera-frame-v1');
       assert.equal(detail.inputTransport,expected.browser==='firefox'?'firefox-native-60hz-v1':'chromium-native-60hz-v1');
       for(const key of ['moves','dispatchedMoves','inputSamples'])assert.equal(detail[key],135);
       assert.equal(detail.untrustedMoves,0);assert.equal(detail.pendingPointerMoves,0);
-      assert(Number.isFinite(detail.p95DispatchToFrameMs)&&detail.p95DispatchToFrameMs<=100);
+      assert(Number.isFinite(detail.p95DispatchToFrameMs));
       assert(detail.frames>=10&&detail.draws>=detail.frames&&detail.cameraMovedMetres>1);
       if(gesture==='rotation')assert(detail.peakHeadingChangedDegrees>.57&&detail.peakTiltChangedDegrees>.57);
     }

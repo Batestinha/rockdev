@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {cesiumAcceptanceCases,summarizeCesiumMatrix} from '../tests/cesium-acceptance-matrix.mjs';
+import {ACCEPTED_PERFORMANCE_POLICY,navigationPerformanceFinding} from '../lib/live-performance-policy.mjs';
 const commit='a'.repeat(40);
 function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>{
   const names=['fresh-machine-login','public-progress-and-role-boundary','fresh-startup-deadline','single-active-map-renderer',
@@ -14,7 +15,8 @@ function complete(){return Object.fromEntries(cesiumAcceptanceCases().map(item=>
     inputMetric:'pointermove-event-to-camera-frame-v2',inputSamples:135,moves:135,pendingPointerMoves:0,
     dispatchedMoves:135,untrustedMoves:0,dispatchMetric:'60hz-dispatch-to-camera-frame-v1',p95DispatchToFrameMs:45,
     inputTransport:item.browser==='firefox'?'firefox-native-60hz-v1':'chromium-native-60hz-v1',
-    restoredResolutionScale:1,minimumResolutionScale:item.mobile?.75:.35,dragPickCalls:0,minimumUploadBudgetMs:6,restoredUploadBudgetMs:12}}));
+    restoredResolutionScale:1,minimumResolutionScale:item.mobile?.75:.35,dragPickCalls:0,minimumUploadBudgetMs:6,restoredUploadBudgetMs:12,
+    frames:45,cameraMovedMetres:100,peakHeadingChangedRadians:.2,peakPitchChangedRadians:.1}}));
   const state={width:800,height:600,position:[1,2,3],direction:[0,0,-1],up:[0,1,0],tilesLoaded:true,
     pending:0,processing:0,resolutionScale:1,moving:false,imageryLayers:0},stability={quietMs:500,samples:6};
   checks.find(c=>c.name==='native-raster-baseline-stable').detail={state,stability};
@@ -57,4 +59,23 @@ test('application and test-only runner revisions are independently pinned across
   const reports=complete(),runner='b'.repeat(40);for(const report of Object.values(reports))report.runnerCommit=runner;
   assert(summarizeCesiumMatrix(reports,commit,runner).accepted);
   assert.equal(summarizeCesiumMatrix(reports,commit,commit).accepted,false);
+});
+test('explicit user performance acceptance keeps failed numeric evidence but never waives lost input, rotation, imagery or startup',()=>{
+  const reports=complete();
+  for(const report of Object.values(reports)){
+    report.performancePolicy=ACCEPTED_PERFORMANCE_POLICY;
+    for(const check of report.checks.filter(c=>c.name.startsWith('navigation-'))){
+      check.detail.p95FrameMs=95;check.detail.p95DispatchToFrameMs=148;
+      check.detail.performanceFinding=navigationPerformanceFinding(check.detail,report.performancePolicy);
+      assert.equal(check.detail.performanceFinding.numericLimitsPassed,false);
+    }
+  }
+  assert(summarizeCesiumMatrix(reports,commit).accepted);
+  for(const change of [r=>{r.checks.find(c=>c.name==='navigation-15-rotation-3').detail.inputSamples=134;},
+    r=>{r.checks.find(c=>c.name==='navigation-15-rotation-3').detail.cameraMovedMetres=0;},
+    r=>{r.checks.find(c=>c.name==='navigation-15-rotation-3').detail.peakPitchChangedRadians=0;},
+    r=>{r.checks.find(c=>c.name==='navigation-15-rotation-3').detail.performanceFinding.numericLimitsPassed=true;},
+    r=>{r.checks.find(c=>c.name==='live-dgt-raster-render').passed=false;},r=>{r.checks.find(c=>c.name==='fresh-startup-deadline').passed=false;}]){
+    const changed=structuredClone(reports);change(changed[Object.keys(changed)[0]]);assert(!summarizeCesiumMatrix(changed,commit).accepted);
+  }
 });

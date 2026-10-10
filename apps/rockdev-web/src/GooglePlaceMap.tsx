@@ -18,7 +18,8 @@ import { discoveryMarkerImage } from "./discovery-marker.js";
 import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
-import { createGoogleCoveragePolygon, googleCoverageFillColor } from "./google-coverage-polygons.js";
+import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
+import {orderedContainerFootprints} from './container-footprint-style.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
@@ -424,9 +425,9 @@ export function GooglePlaceMap(props: Props) {
     const instance=map.current,sdk=library.current;
     if(!instance||!sdk||!props.active)return;
     const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
-    for(const {place,active,interactive} of footprints){
-      const polygon=createGoogleCoveragePolygon(sdk,place.footprint.coordinates,{fillColor:googleCoverageFillColor('#facc15',active?.12:.035),
-        strokeColor:'#facc15',strokeWidth:active?3:1.5});
+    for(const {place,active,interactive} of orderedContainerFootprints(footprints)){
+      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active);
+      if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
         event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[placeMapHit(place)!],place.labelPoint.coordinates as [number,number]);

@@ -32,6 +32,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { type ContainerPlace } from "./place-map-hierarchy.js";
 import {containerFootprintGeoJson} from './map-hierarchy-context.js';
+import {CONTAINER_BOUNDARY_CASING,mapHitHighlightColor} from './container-footprint-style.js';
 import {attachMapLibreRasterRecovery} from './maplibre-raster-recovery.js';
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
 import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
@@ -513,9 +514,12 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-selected-footprint", {type:"geojson",data:emptyProfile()});
   instance.addLayer({id:"rockdev-selected-footprint-fill",type:"fill",source:"rockdev-selected-footprint",
-    paint:{"fill-color":"#facc15","fill-opacity":["coalesce",["get","opacity"],0.16]}});
+    layout:{"fill-sort-key":["get","order"]},paint:{"fill-color":["get","color"],"fill-opacity":["get","opacity"]}});
+  // Decorative casing is deliberately excluded from the map-hit layer list.
+  instance.addLayer({id:"rockdev-selected-footprint-casing",type:"line",source:"rockdev-selected-footprint",
+    layout:{"line-sort-key":["get","order"]},paint:{"line-color":CONTAINER_BOUNDARY_CASING,"line-width":["+",["get","width"],2]}});
   instance.addLayer({id:"rockdev-selected-footprint-line",type:"line",source:"rockdev-selected-footprint",
-    paint:{"line-color":"#facc15","line-width":["coalesce",["get","width"],4]}});
+    layout:{"line-sort-key":["get","order"]},paint:{"line-color":["get","color"],"line-width":["get","width"]}});
   instance.addLayer({
     id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
@@ -1131,10 +1135,11 @@ export function PlaceMap({
   },[accessOverlay,approachDraft,mapRevision]);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active)return;
-    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{}}]:[]};
+    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{color:mapHitHighlightColor(highlightedHit)}}]:[]};
     if(!instance.getSource(id)){instance.addSource(id,{type:'geojson',data});
       instance.addLayer({id:id+'-point',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':21,'circle-color':'#facc15','circle-opacity':.25,'circle-stroke-color':'#facc15','circle-stroke-width':3}});
-      instance.addLayer({id:id+'-line',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':'#facc15','line-width':5}});
+      instance.addLayer({id:id+'-casing',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':CONTAINER_BOUNDARY_CASING,'line-width':7}});
+      instance.addLayer({id:id+'-line',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':['get','color'],'line-width':5}});
     }else setMapSourceData(instance.getSource(id) as GeoJSONSource,data);
   },[highlightedHit,mapRevision,active]);
 
@@ -1279,9 +1284,7 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-selected-footprint") as GeoJSONSource | undefined;
-    setMapSourceData(source, containerFootprints?containerFootprintGeoJson(containerFootprints):selectedFootprint ? {type:"FeatureCollection",features:[{
-      type:"Feature",geometry:selectedFootprint.footprint,properties:{},
-    }]} : emptyProfile());
+    setMapSourceData(source,containerFootprintGeoJson(containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[])));
   },[containerFootprints,selectedFootprint,footprintFocusRevision,mapRevision,active]);
 
   useEffect(()=>{

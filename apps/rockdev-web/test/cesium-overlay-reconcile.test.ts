@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Event as CesiumEvent} from 'cesium';
+import {Event as CesiumEvent,Color,JulianDate} from 'cesium';
 import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
 import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
@@ -13,6 +13,26 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('keeps level-specific ground fills, cased outlines, ordering and a single sibling hit',()=>{
+    const {overlays}=setup(),onMapHits=vi.fn(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+    const containerFootprints=['REGION','AREA','SECTOR'].map((kind,i)=>({place:{placeId:kind,name:kind,kind,footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:i===2,interactive:i===1}));
+    overlays.sync({hierarchyPlaces:[],containerFootprints,onMapHits} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+    const time=JulianDate.now();
+    for(const [kind,hex,order,active] of [['REGION','#A78BFA',0,false],['AREA','#22D3EE',10,false],['SECTOR','#FACC15',22,true]] as const){
+      const fill=overlays.data.entities.getById('footprint:'+kind+':0')?.polygon!,edge=overlays.data.entities.getById('footprint:'+kind+':0:edge:0')?.polyline!;
+      expect(fill.material?.getValue(time).color).toEqual(Color.fromCssColorString(hex).withAlpha(active?.12:.035));
+      expect(fill.zIndex?.getValue()).toBe(order);expect(edge.zIndex?.getValue()).toBe(order);
+      expect(edge.width?.getValue()).toBe((active?3:1.5)+2);
+      expect(edge.material?.getValue(time)).toMatchObject({color:Color.fromCssColorString(hex),outlineColor:Color.fromCssColorString('#172B36'),outlineWidth:1});
+    }
+    const body=overlays.data.entities.getById('footprint:AREA:0'),edge=overlays.data.entities.getById('footprint:AREA:0:edge:0');
+    overlays.action([{id:body},{id:edge}])?.run();
+    expect(onMapHits.mock.calls[0]![0].hits.map((hit:{key:string})=>hit.key)).toEqual(['place:AREA']);
+    expect(overlays.action([{id:overlays.data.entities.getById('footprint:REGION:0')}])).toBeUndefined();
+    overlays.highlight({key:'place:AREA',id:'AREA',name:'Area',kind:'PLACE',objectType:'AREA',geometry} as never);
+    expect(overlays.highlightData.entities.getById('highlight:0:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#22D3EE').withAlpha(.12));
+    overlays.destroy();
+  });
   it('collects all native picks including clustered entity arrays without duplicate casing hits',async()=>{
     const {overlays,viewer}=setup(),onMapHits=vi.fn();
     overlays.setInteractionProps({onMapHits} as never);

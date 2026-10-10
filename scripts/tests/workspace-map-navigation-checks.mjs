@@ -54,7 +54,12 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
   const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details, .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
   assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','underlays','overlays','tools']);
-  assert(sections.slice(0,3).every(section=>section.open));
+  assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width"),236);
+  await click('[data-map-control-section="characteristics"] > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show discovery candidates\"],[aria-label=\"Show development places\"]').length"),0);
   // Scan-cell overlaps have separate coverage checks; start this hierarchy
   // traversal with that optional overlay disabled through its actual control.
@@ -76,6 +81,14 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     assert(firstContext.some(item=>item.placeId===place.placeId),`Missing context footprint: ${place.name}`);
   for(const place of [navigationRegion,navigationArea,navigationSector])assert(!firstContext.find(item=>item.placeId===place.placeId).interactive);
   assert(firstContext.find(item=>item.placeId===navigationOtherSector.placeId).interactive);
+  for(const [place,color] of [[navigationRegion,'#A78BFA'],[navigationArea,'#22D3EE'],[navigationSector,'#FACC15']]){
+    const item=firstContext.find(item=>item.placeId===place.placeId);
+    assert.equal(item.color,color);assert.equal(item.opacity,item.active?.12:.035);assert.equal(item.width,item.active?3:1.5);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-container-boundary="${place.kind}"]')).borderTopColor`),
+      {REGION:'rgb(167, 139, 250)',AREA:'rgb(34, 211, 238)',SECTOR:'rgb(250, 204, 21)'}[place.kind]);
+  }
+  assert(await evaluate(`${map}.getLayer('rockdev-selected-footprint-casing')?.type==='line'`));
+  await record('level-coloured-boundaries-and-object-swatches',true);
   await record('explicit-open-path-retains-sibling-footprints-at-all-levels',true);
   // Candidate + promoted place are distinct hits: do not silently prefer a type.
   const beforeOverlap=await camera();await tap(navigationBoulder.location.coordinates);
@@ -173,7 +186,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await touchControl('[data-map-control-section="objects"] > summary');
   await touchControl('[data-map-control-section="underlays"] > summary');
   await touchControl('.rockdev-map-legend > summary');await touchControl('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("['objects','stages','characteristics','underlays'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  await eventually(()=>evaluate("['objects','stages','underlays'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
   // Put the overlap in the narrow uncovered map strip. A genuine map tap while
   // controls are open must close that surface and open the separate drawer.
   await jump(navigationBoulder.location.coordinates,18);

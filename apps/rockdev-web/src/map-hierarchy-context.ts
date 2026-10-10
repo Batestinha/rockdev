@@ -2,6 +2,7 @@ import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,map
   type CharacteristicFilterQueryV2,type MapHierarchyExpansion,type RockdevPlaceV4,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import type {ContainerPlace} from './place-map-hierarchy.js';
 import {filterMapPlaces,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {containerFootprintStyle,orderedContainerFootprints} from './container-footprint-style.js';
 
 export interface MapContainerFootprint {
   place:ContainerPlace;
@@ -21,9 +22,9 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
   return {expansion,footprints};
 }
 export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[]):GeoJSON.FeatureCollection {
-  return {type:'FeatureCollection',features:footprints.map(({place,active,interactive})=>({
+  return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).map(({place,active,interactive})=>({
     type:'Feature',id:place.placeId,geometry:place.footprint,
-    properties:{placeId:place.placeId,active,interactive,opacity:active?.12:.035,width:active?3:1.5},
+    properties:{placeId:place.placeId,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active)},
   }))};
 }
 

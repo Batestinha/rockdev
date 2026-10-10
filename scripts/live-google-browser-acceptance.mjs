@@ -7,7 +7,7 @@ import {chromium,firefox} from 'playwright-core';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './tests/browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
-import {assertNavigationBudget} from './tests/browser-map-pan.mjs';
+import {livePerformancePolicy,navigationPerformanceFinding} from './lib/live-performance-policy.mjs';
 import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart,remainingStartupMs} from './tests/live-map-development-session.mjs';
 import {nativeMapSnapshot} from './tests/map-retention-browser-checks.mjs';
 import {openMapControls,openMapControlSection,savedNormalUnderlays} from './tests/live-map-controls.mjs';
@@ -18,6 +18,7 @@ import {googleLiveCredits,googleVisibleMapPixels,liveMapLibrePixels,safeGoogleEr
 import {pixelDifference} from './tests/browser-map-pixels.mjs';
 
 process.umask(0o077);
+const performancePolicy=livePerformancePolicy(); // Reject an invalid policy before browser login or paid admission.
 const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 assert.equal(execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim(),'','Live evidence requires a clean frozen runner');
 const args={};assert.equal((process.argv.length-2)%2,0);
@@ -116,7 +117,7 @@ try{
     for(const pitch of [45,15])for(let repeat=1;repeat<=3;repeat++)for(const gesture of ['pan','rotation']){
       await restore();await setGooglePitch(page,pitch);stage=`navigation-${pitch}-${gesture}-${repeat}`;
       const metrics=await measureGoogleNavigation(page,{gesture});
-      try{assertNavigationBudget(metrics);record(stage,metrics);}catch(error){failed=true;checks.push({name:stage,passed:false,diagnostic:safeGoogleError(error),detail:metrics});}
+      try{metrics.performanceFinding=navigationPerformanceFinding(metrics,performancePolicy);record(stage,metrics);}catch(error){failed=true;checks.push({name:stage,passed:false,diagnostic:safeGoogleError(error),detail:metrics});}
       assert(await toggle.isChecked(),'Navigation must remain on the native Google map');
     }
     await restore();await setGooglePitch(page,45);
@@ -181,7 +182,7 @@ try{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
   const diagnosticOnly=software||!headed||process.env.ROCKDEV_LIVE_DIAGNOSTIC==='1';
   const report={provider:'google-maps',browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera,
-    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,sourceProof,development:development?.proof,renderingProfile,runtimeDiagnostics,
+    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,sourceProof,development:development?.proof,renderingProfile,runtimeDiagnostics,performancePolicy,
     diagnosticOnly,accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,
     mapRuntimeRequests,providerResponses,rasterResponses,fieldWrites:0,fixtureResponses:false};
   await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});

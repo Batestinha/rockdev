@@ -4,12 +4,13 @@ import {execFileSync} from 'node:child_process';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium,firefox} from 'playwright-core';
-import {measureMapPan,measureMapRotation,assertNavigationBudget,inspectMapScene,setMapPitch,preserveMapView} from './tests/browser-map-pan.mjs';
+import {measureMapPan,measureMapRotation,inspectMapScene,setMapPitch,preserveMapView} from './tests/browser-map-pan.mjs';
 import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} from './tests/browser-rendering-profile.mjs';
 import {unusedLoopbackPort} from './tests/firefox-graphics-probe.mjs';
 import {mapPixels,pixelDifference,stableMapPixels,nativeRestorationDifference,assertNativeRestoration} from './tests/browser-map-pixels.mjs';
 import {summarizeCpuProfile} from './tests/browser-cpu-profile.mjs';
 import {installNavigationProfile} from './tests/browser-navigation-profile.mjs';
+import {livePerformancePolicy,navigationPerformanceFinding} from './lib/live-performance-policy.mjs';
 import {registerFirefoxPointer} from './tests/firefox-pointer-actions.mjs';
 import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
 import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart,remainingStartupMs} from './tests/live-map-development-session.mjs';
@@ -43,10 +44,11 @@ let browser,context,page,renderingProfile,runtimeDiagnostics,development,sourceP
 const software=process.env.ROCKDEV_TEST_GPU==='software',headed=process.env.ROCKDEV_BROWSER_HEADED!=='0';
 process.once('SIGTERM',()=>{stage+='-timeout';void browser?.close();});
 const checks=[],errors=[],blockedWrites=[],mapRuntimeRequests=[],tileResults=[],assetFailures=[];
+const performancePolicy=livePerformancePolicy();
 const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true,role:args.role}));};
 const recordNavigation=(name,metrics)=>{
   try{
-    if(args.performance!=='baseline'&&process.env.ROCKDEV_TEST_GPU!=='software')assertNavigationBudget(metrics);
+    if(args.performance!=='baseline'&&process.env.ROCKDEV_TEST_GPU!=='software')metrics.performanceFinding=navigationPerformanceFinding(metrics,performancePolicy);
     record(name,metrics);
   }catch(error){
     // Keep the failed gate and a failing exit status, while still testing the
@@ -463,28 +465,32 @@ try{
     const nativeFrame=await stableMapPixels(page),nativePixels=nativeFrame.pixels;
     record('native-raster-baseline-stable',{state:nativeFrame.state,stability:nativeFrame.stability});
     await page.screenshot({path:join(args.output,'map-native-before-dgt.png')});
+    let rasterDifference;
     try{
       await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'true');
       await page.waitForFunction(()=>{
         const raster=window.__rockdevCesiumDiagnostics?.().scene?.raster;
         return raster?.rendered>0&&raster.pending===0;
       },{},{timeout:110000});
-      let difference;
       for(let sample=0;sample<30;sample++){
-        difference=pixelDifference(nativePixels,await mapPixels(page));
-        if(difference.changedFraction>=.05&&difference.meanRgbDifference>=2)break;
+        rasterDifference=pixelDifference(nativePixels,await mapPixels(page));
+        if(rasterDifference.changedFraction>=.05&&rasterDifference.meanRgbDifference>=2)break;
         await page.waitForTimeout(100);
       }
-      assert(difference.changedFraction>=.05&&difference.meanRgbDifference>=2,'DGT must change rendered ground pixels');
+      assert(rasterDifference.changedFraction>=.05&&rasterDifference.meanRgbDifference>=2,'DGT must change rendered ground pixels');
       const detail=await page.evaluate(()=>window.__rockdevCesiumDiagnostics().scene.raster);
       assert(!detail.lastFailure&&detail.failedTiles.length===0,'Every visible failed XYZ must recover, not just a neighboring tile: '+JSON.stringify(detail));
-      record('live-dgt-raster-render',{...detail,pixels:difference});
+      record('live-dgt-raster-render',{...detail,pixels:rasterDifference});
       record('raster-credits-clear-of-expanded-controls',await checkCredits());
       await page.screenshot({path:join(args.output,'map-dgt.png')});
     }catch(error){
+      const screenshot='map-dgt-failed.png';
+      // Capture the failing ground, not the native textures restored in finally.
+      await page.screenshot({path:join(args.output,screenshot)});
+      const detail=await page.evaluate(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster);
       failed=true;checks.push({name:'live-dgt-raster-render',passed:false,error:error.name,
-        detail:await page.evaluate(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster)});
-      console.log(JSON.stringify({check:'live-dgt-raster-render',passed:false}));
+        assertion:String(error.message).slice(0,2000),pixels:rasterDifference,screenshot,detail});
+      console.log(JSON.stringify({check:'live-dgt-raster-render',passed:false,error:error.name,assertion:String(error.message).slice(0,2000),pixels:rasterDifference,screenshot,detail}));
     }finally{if(await raster.getAttribute('aria-checked')==='true')await raster.click();}
     assert.equal(await raster.getAttribute('aria-checked'),'false');
     assert.equal((await inspectMapScene(page)).imageryLayers,0,'Disabling overlays must restore native textures');
@@ -585,7 +591,7 @@ try{
   await context?.close().catch(()=>{});await browser?.close().catch(()=>{});
   const diagnosticOnly=process.env.ROCKDEV_LIVE_DIAGNOSTIC==='1'||process.env.ROCKDEV_SERIAL_POINTER==='1'||process.env.ROCKDEV_PLAYWRIGHT_POINTER==='1'||process.env.ROCKDEV_FIREFOX_NATIVE_STREAM==='1'||process.env.ROCKDEV_POINTER_STREAM==='1'||process.env.ROCKDEV_FIREFOX_ACTIONS==='1'||args.suite==='dgt-transport'||args.performance==='baseline'||(args.performance?.startsWith('profile')??false)||process.env.ROCKDEV_TEST_GPU==='software';
   const report={browser:args.browser,role:args.role,mobile,suite:args.suite??'full',camera:requestedCamera,
-    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,sourceProof,development:development?.proof,renderingProfile,runtimeDiagnostics,diagnosticOnly,
+    sourceCommit:process.env.ROCKDEV_ACCEPTANCE_COMMIT,runnerCommit,sourceProof,development:development?.proof,renderingProfile,runtimeDiagnostics,diagnosticOnly,performancePolicy,
     accepted:!failed&&!diagnosticOnly&&renderingProfile?.qualified===true,authenticated,failed,checks,errors,blockedWrites,
     mapRuntimeRequests,tileResults:tileResults.reduce((counts,r)=>{const key=r.kind+':'+r.status;counts[key]=(counts[key]??0)+1;return counts;},{}),assetFailures,
     fieldWrites:0,fixtureResponses:false};

@@ -8,7 +8,8 @@ import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
-import {readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
+import {readMapControlPreferences,writeMapControlPreferences,reopenedMapControlSections,type MapControlSection} from './map-control-preferences.js';
+import {CONTAINER_BOUNDARY_COLORS} from './container-footprint-style.js';
 import {useLanguage} from './language.js';
 
 export interface MapLegendControls {
@@ -36,8 +37,8 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
   const [sections,setSections]=useState(()=>readMapControlPreferences(typeof localStorage==='undefined'?undefined:localStorage).sections);
   const details=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(controls&&details.current&&details.current.open!==controls.open)details.current.open=controls.open;
-    if(controls?.open&&window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches)
-      setSections(current=>({...current,objects:true,stages:true,characteristics:true}));
+    if(controls?.open)setSections(current=>reopenedMapControlSections(current,
+      window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches));
   },[controls?.open]);
   const updateSection=(key:MapControlSection,open:boolean)=>setSections(current=>{if(current[key]===open)return current;
     const next={...current,[key]:open};writeMapControlPreferences(localStorage,{sections:next});return next;});
@@ -50,7 +51,8 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onKindsChange([...mapVectorKinds])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onKindsChange([])}>{t('None')}</Button></div>
     <div className="legend-vector-filters">{mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
       <Checkbox aria-label={t('Show {kind} objects',{kind:t(vectorLabels[kind])})} checked={selectedKinds.includes(kind)} onChange={event=>onKindsChange(toggle(selectedKinds,kind,event.target.checked))}/>
-      {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t]);
+      {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}{kind in CONTAINER_BOUNDARY_COLORS?<i className="legend-container-boundary" aria-hidden="true"
+        data-container-boundary={kind} style={{borderColor:CONTAINER_BOUNDARY_COLORS[kind as keyof typeof CONTAINER_BOUNDARY_COLORS]}}/>:null}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t]);
   const stageFilters=useMemo(()=>onStagesChange?<>
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onStagesChange([...mapVectorStages])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onStagesChange([])}>{t('None')}</Button></div>
     <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>

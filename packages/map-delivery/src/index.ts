@@ -16,17 +16,21 @@ export class NationalTileError extends Error {
 }
 export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void> }
 export interface TileDelivery { bytes:Buffer; complete:boolean;diagnostics?:ImageryTileDiagnostics;resolvedSources?:ResolvedImagerySource[] }
+export type ImageryNoDataReason='outside_reviewed_coverage'|'subpixel_coverage'|'unsupported_scale';
+export type ImageryNoDataNotice={sourceId:string;sourceVersion:string;reason:ImageryNoDataReason};
 export interface ImageryTileDiagnostics {
   policy:typeof ORTHOPHOTO_SELECTION_POLICY;tile:[number,number,number];localPublicationRevision:string|null;
   failures:{sourceId:string;sourceVersion:string;reason:string}[];contributions:string[];retryAfterSeconds:number|null;
+  notices?:ImageryNoDataNotice[];
 }
 export function imageryDiagnosticsHeader(diagnostics:ImageryTileDiagnostics):string {
   const safe=(value:string)=>value.replace(/[^A-Za-z0-9._:-]/gu,'_').slice(0,160);
   const bounded={...diagnostics,failures:diagnostics.failures.slice(0,8).map(f=>({sourceId:safe(f.sourceId),sourceVersion:safe(f.sourceVersion),reason:safe(f.reason)})),
-    contributions:diagnostics.contributions.slice(0,8).map(safe),truncated:diagnostics.failures.length>8||diagnostics.contributions.length>8};
+    ...(diagnostics.notices?{notices:diagnostics.notices.slice(0,8).map(f=>({sourceId:safe(f.sourceId),sourceVersion:safe(f.sourceVersion),reason:f.reason}))}:{}),
+    contributions:diagnostics.contributions.slice(0,8).map(safe),truncated:diagnostics.failures.length>8||diagnostics.contributions.length>8||(diagnostics.notices?.length??0)>8};
   let result=encodeURIComponent(JSON.stringify(bounded));
-  while(result.length>3500&&(bounded.failures.length||bounded.contributions.length)){
-    bounded.truncated=true;if(bounded.contributions.length)bounded.contributions.pop();else bounded.failures.pop();result=encodeURIComponent(JSON.stringify(bounded));
+  while(result.length>3500&&(bounded.failures.length||bounded.contributions.length||bounded.notices?.length)){
+    bounded.truncated=true;if(bounded.notices?.length)bounded.notices.pop();else if(bounded.contributions.length)bounded.contributions.pop();else bounded.failures.pop();result=encodeURIComponent(JSON.stringify(bounded));
   }
   return result;
 }
@@ -37,7 +41,7 @@ export interface PublishedImageryCandidate {
 export interface PublishedImageryProvider {
   candidates(revision:string,z:number,x:number,y:number):Promise<PublishedImageryCandidate[]>;
 }
-type ImageryCandidate=PublishedImageryCandidate&{local:boolean;origin:ResolvedImagerySource['origin'];delivery:()=>Promise<TileDelivery|undefined>};
+type ImageryCandidate=PublishedImageryCandidate&{local:boolean;origin:ResolvedImagerySource['origin'];unsupportedScale?:boolean;delivery:()=>Promise<TileDelivery|undefined>};
 export interface TileExtent {west:number;south:number;east:number;north:number}
 export class NationalTileCache implements TileCache {
   private touching=false;
@@ -178,11 +182,19 @@ function extentHasPixelFootprint(bounds:TileExtent,z:number):boolean {
   return Math.max((bounds.east-bounds.west)/360*scale,
     (mercatorY(bounds.north)-mercatorY(bounds.south))/(2*Math.PI)*scale)>=1;
 }
+function displayPolygons(area:RockdevGeoJsonArea,z:number){
+  // Test each island/component, not a rectangle spanning an archipelago.
+  return (area.type==='Polygon'?[area.coordinates]:area.coordinates).filter(coordinates=>{
+    const [west,south,east,north]=polygonBounds({type:'Polygon',coordinates})[0]!;
+    return extentHasPixelFootprint({west,south,east,north},z);
+  });
+}
 async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number,extent?:TileExtent):Promise<Buffer> {
   // An area smaller than a display pixel has no useful imagery footprint at
   // this scale. Avoid antialiasing noise triggering continent-scale requests.
   if(extent&&!extentHasPixelFootprint(extent,z))return Buffer.alloc(SIZE*SIZE*4);
-  const polygons=area.type==="Polygon"?[area.coordinates]:area.coordinates;
+  const polygons=displayPolygons(area,z);
+  if(!polygons.length)return Buffer.alloc(SIZE*SIZE*4);
   const paths=polygons.map(polygon=>polygon.map(ring=>ring.map(([lon,lat],i)=>
     `${i===0?"M":"L"}${(((lon+180)/360*2**z-x)*SIZE).toFixed(3)},${(((1-mercatorY(lat)/Math.PI)/2*2**z-y)*SIZE).toFixed(3)}`).join(" ")+"Z").join(" "));
   const scope=extent?extentArea(extent):undefined;
@@ -258,7 +270,7 @@ export class NationalTileService {
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y).filter(s=>(!this.options.offlineOnly||
       s.rights.offlineAllowed&&s.rights.redistributionAllowed)&&(!extent||
       polygonBounds(s.coverage).some(b=>boundsIntersect(b,[extent.west,extent.south,extent.east,extent.north]))));
-    const key=createHash("sha256").update(canonicalJson({deliveryVersion:4,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,z,x,y,sources:candidates,
+    const key=createHash("sha256").update(canonicalJson({deliveryVersion:5,policy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:localPublicationRevision??null,revision,sourceId,z,x,y,sources:candidates,
       ...(extent?{extent}:{} )})).digest("hex");
     const recent=this.options.recordProvenance?undefined:this.recent.get(key);if(recent)return {bytes:recent,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
@@ -267,13 +279,13 @@ export class NationalTileService {
     if(this.pending.size>=128) throw new NationalTileError("tile_capacity_busy",429);
     const work=(async()=>{
       const hit=this.options.recordProvenance?undefined:await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
-      const result=await this.queuedRender(candidates,z,x,y,localPublicationRevision);
+      const result=await this.queuedRender(candidates,z,x,y,localPublicationRevision,{sourceId,sourceVersion});
       if(result.complete)this.remember(key,result.bytes);
       return result;
     })().finally(()=>this.pending.delete(key));
     this.pending.set(key,work);return work;
   }
-  private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
+  private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number,localPublicationRevision:string|undefined,identity:{sourceId:string;sourceVersion:string}):Promise<TileDelivery> {
     if(this.activeRenders>=4)await new Promise<void>(resolve=>this.renderQueue.push(resolve));
     else this.activeRenders++;
     try {
@@ -285,23 +297,30 @@ export class NationalTileService {
         const latitude=tileBounds(z,x,y)[1],sampling=!online&&maxHostedZoom>=0&&z>maxHostedZoom?
           40075016.68557849*Math.cos(latitude*Math.PI/180)/(256*2**maxHostedZoom):0;
         return {...source,resolutionMetres:source.resolutionMetres===null?null:Math.max(source.resolutionMetres,sampling),local:!online,origin:'CATALOG' as const,
+          unsupportedScale:!online&&!source.hosted.some(archive=>z>=archive.minimumZoom),
           pixels:async()=>undefined,delivery:()=>this.sourcePixels(source,z,x,y)};
       }),...local.map(source=>({...source,local:true,origin:'PUBLISHED_LOCAL' as const,delivery:async()=>{const bytes=await source.pixels();return bytes?{bytes,complete:true}:undefined;}}))];
       candidates.sort(compareOrthophotoQuality);
-      return await this.render(candidates,z,x,y,localPublicationRevision);
+      return await this.render(candidates,z,x,y,localPublicationRevision,candidates.length?[]:[{...identity,reason:'outside_reviewed_coverage'}]);
     }
     finally {
       const next=this.renderQueue.shift();
       if(next)next();else this.activeRenders--;
     }
   }
-  private async render(sources:ImageryCandidate[],z:number,x:number,y:number,localPublicationRevision?:string):Promise<TileDelivery> {
+  private async render(sources:ImageryCandidate[],z:number,x:number,y:number,localPublicationRevision:string|undefined,notices:ImageryNoDataNotice[]):Promise<TileDelivery> {
     const result=Buffer.alloc(SIZE*SIZE*4),resolvedSources:ResolvedImagerySource[]=[];let failed=false,contributed=false,emptyOnly=true;
     const diagnostics:ImageryTileDiagnostics={policy:ORTHOPHOTO_SELECTION_POLICY,tile:[z,x,y],localPublicationRevision:localPublicationRevision??null,
-      failures:[],contributions:[],retryAfterSeconds:null};
+      failures:[],contributions:[],retryAfterSeconds:null,notices};
     // Native resolution, then acquisition date; local wins equivalent quality.
     for(const source of sources) {
       const coverageMask=await mask(source.coverage,z,x,y,this.options.extent);
+      const notice=(reason:ImageryNoDataReason)=>notices.push({sourceId:source.sourceId,sourceVersion:source.sourceVersion,reason});
+      if(!coverageMask.some((n,i)=>i%4===3&&n>0)){
+        notice(!displayPolygons(source.coverage,z).length||this.options.extent&&!extentHasPixelFootprint(this.options.extent,z)
+          ?'subpixel_coverage':'outside_reviewed_coverage');continue;
+      }
+      if(source.unsupportedScale){notice('unsupported_scale');continue;}
       if(!coverageMask.some((n,i)=>i%4===3&&n>0&&result[i]===0))continue;
       try {
         const delivery=await source.delivery();
@@ -333,11 +352,12 @@ export class NationalTileService {
   }
   private async sourcePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<TileDelivery|undefined> {
     const bounds=tileBounds(z,x,y);
-    const local=Buffer.alloc(SIZE*SIZE*4);
+    const local=Buffer.alloc(SIZE*SIZE*4);let hostedUnavailable=false;
     const coverageMask=await mask(source.coverage,z,x,y,this.options.extent);
     for(const hosted of source.hosted) {
-      if(!this.options.archiveRoot || z<hosted.minimumZoom ||
+      if(z<hosted.minimumZoom ||
         !polygonBounds(hosted.coverage).some(b=>boundsIntersect(b,bounds)))continue;
+      if(!this.options.archiveRoot){hostedUnavailable=true;continue;}
       const file=basename(new URL(hosted.archiveUrl).pathname);
       if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.pmtiles$/u.test(file)) throw new Error("invalid hosted archive name");
       let archive=this.archives.get(hosted.archiveSha256);
@@ -368,10 +388,11 @@ export class NationalTileService {
               parent.copy(pixels,(row*SIZE+column)*4,(py*SIZE+px)*4,(py*SIZE+px)*4+4);
             }
           }
-        }
+        }else hostedUnavailable=true;
       } catch {
         // An unavailable retained archive must not prevent official delivery.
         this.archives.delete(hosted.archiveSha256);
+        hostedUnavailable=true;
         continue;
       }
       if(pixels) {
@@ -382,9 +403,11 @@ export class NationalTileService {
         if(z<=hosted.maximumZoom&&coverageMask.every((n,i)=>i%4!==3||n===0||local[i]!>=n))return {bytes:local,complete:true};
       }
     }
-    if(!source.online)return {bytes:local,complete:true};
-    const minimum=source.online.minimumZoom??0,maximum=source.online.maximumZoom??24;
-    if(z<minimum||z>maximum)return {bytes:local,complete:true};
+    const minimum=source.online?.minimumZoom??0,maximum=source.online?.maximumZoom??24;
+    if(!source.online||z<minimum||z>maximum){
+      if(hostedUnavailable&&!local.some((n,i)=>i%4===3&&n>0))throw new NationalTileError('hosted_imagery_unavailable',503);
+      return {bytes:local,complete:!hostedUnavailable};
+    }
     try {
       const fallback=await this.onlinePixels(source,z,x,y);
       // Coarse hosted overviews fill online nodata, never mask finer pixels.
@@ -419,7 +442,6 @@ export class NationalTileService {
     }catch(error) {
       // Empty pixels can be a local coastal/nodata gap. Do not trip the whole
       // provider circuit or advertise an outage for otherwise healthy tiles.
-      if(error instanceof NationalTileError&&error.code==='provider_empty_image')throw error;
       const cause=(error as {cause?:{code?:string}}).cause?.code??"";
       const failure=error instanceof NationalTileError?error.code
         : /TLS|CERT|SSL/u.test(cause)?"provider_tls_failed"
@@ -429,6 +451,7 @@ export class NationalTileService {
       const key=JSON.stringify([source.sourceId,source.sourceVersion,z,x,y]),retryAt=Date.now()+60000;
       if(this.tileFailures.size>=1024&&!this.tileFailures.has(key))this.tileFailures.delete(this.tileFailures.keys().next().value!);
       this.tileFailures.set(key,{sourceId:source.sourceId,failure,retryAt});
+      if(failure==='provider_empty_image')throw new NationalTileError(failure,503);
       const changed=this.health.get(source.sourceId)?.failure!==failure;this.health.set(source.sourceId,{failure,retryAt});
       if(changed)await this.options.health?.(source,failure).catch(()=>undefined);
       throw new NationalTileError(failure,503);
