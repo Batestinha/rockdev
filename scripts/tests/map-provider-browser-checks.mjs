@@ -6,7 +6,7 @@ export async function nativeZoomSnapshot(page,mode){
   const snapshot=await nativeMapSnapshot(page,mode);
   const scale=await page.evaluate(mode=>{
     const native=window.__retentionNative[mode];
-    if(mode==='maplibre')return {zoom:native.getZoom()};
+    if(mode==='maplibre')return {zoom:native.getZoom(),moving:native.isMoving()};
     let latitude,range,height,fov;
     if(mode==='google-maps'){
       latitude=native.center.lat;range=native.range;height=native.clientHeight;fov=native.fov*Math.PI/180;
@@ -27,7 +27,7 @@ export async function waitForNativeZoom(page,mode,expected,tolerance=.005){
   let last;
   for(let attempt=0;attempt<40;attempt++){
     await page.waitForTimeout(250);last=await nativeZoomSnapshot(page,mode);
-    if(Math.abs(last.zoom-expected)<tolerance)return last;
+    if(!last.moving&&Math.abs(last.zoom-expected)<tolerance)return last;
   }
   assert.fail(`${mode} did not settle at zoom ${expected}: ${JSON.stringify(last)}`);
 }
@@ -37,7 +37,7 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
     await page.locator('.rockdev-map-legend > summary').waitFor();
     // Bootstrap arrives after the map shell. Wait for the authorized controls
     // before deciding whether Administration has already reopened on reload.
-    await page.getByRole('button',{name:'Administration',exact:true,includeHidden:true}).waitFor({state:'attached'});
+    await page.getByRole('button',{name:'Administration',exact:true,includeHidden:true}).first().waitFor({state:'attached'});
     const header=page.locator('.ant-collapse-header').filter({hasText:/^Map behavior$/});
     // A responsive breakpoint can reopen the retained Administration drawer.
     // Use that surface directly; its resize handle legitimately covers the
