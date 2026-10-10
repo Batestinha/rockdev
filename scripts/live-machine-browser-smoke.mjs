@@ -146,7 +146,7 @@ try{
       const catalog=await fetch('/api/v4/rockdev/map-catalog').then(r=>r.json()),source=catalog.sources.find(s=>s.sourceId==='ortofotos');
       if(source?.kind!=='XYZ_RASTER')throw Error('Expected the current published XYZ delivery');
       const results=[];
-      for(const z of [16,17,19]){
+      for(const z of [16,17,18,19]){
         const x=Math.floor((camera[0]+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(camera[1]*Math.PI/180))/Math.PI)/2*2**z);
         const url=new URL(source.urlTemplate.replaceAll('{z}',String(z)).replaceAll('{x}',String(x)).replaceAll('{y}',String(y))),start=performance.now();
         if(url.origin!==location.origin)throw Error('Unexpected map delivery origin');

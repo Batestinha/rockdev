@@ -49,13 +49,27 @@ export async function loginMachine(page,credential){
     await page.locator('canvas.maplibregl-canvas').waitFor({state:'visible',timeout:45000});
   }catch{throw Error('Fresh machine browser login failed; credential-bearing browser call logs were discarded');}
 }
-export async function verifyLiveBuild(context,{entry,sha256}){
+export function validateLiveImageryBinding(catalog,expectedCatalogVersion){
+  assert(catalog?.schemaVersion===4&&catalog.contract==='topomare.rockdev.map-catalog.v4','Unexpected live map catalogue');
+  if(expectedCatalogVersion!==undefined)assert.equal(catalog.catalogVersion,expectedCatalogVersion,'Live catalogue changed');
+  const sources=catalog.sources?.filter(source=>source.sourceId==='ortofotos');
+  assert(sources?.length===1,'Expected one shared orthophoto mosaic');
+  const source=sources[0];assert(source.kind==='XYZ_RASTER'&&source.mosaic===true&&typeof source.sourceVersion==='string');
+  const url=new URL(source.urlTemplate),path='/api/v4/rockdev/map-tiles/ortofotos/'+source.sourceVersion+'/{z}/{x}/{y}.png';
+  assert(url.origin===origin&&url.pathname===encodeURI(path)&&source.urlTemplate.includes(path),
+    'Live orthophoto tile URL differs from its source revision; no paid start is permitted');
+  return {catalogVersion:catalog.catalogVersion,sourceVersion:source.sourceVersion,matched:true};
+}
+export async function verifyLiveBuild(context,{entry,sha256,catalogVersion=process.env.ROCKDEV_ACCEPTANCE_CATALOG}){
   assert(/^\/assets\/index-[\w-]+\.js$/u.test(entry)&&/^[a-f0-9]{64}$/u.test(sha256),'Exact expected compiled source is required');
   const index=await context.request.get(origin+'/');assert.equal(index.status(),200);
   assert((await index.text()).includes('src="'+entry+'"'),'The served build changed');
   const asset=await context.request.get(origin+entry);assert.equal(asset.status(),200);
   assert.equal(createHash('sha256').update(await asset.body()).digest('hex'),sha256,'Live asset differs from the frozen build');
-  return {entry,sha256,matched:true};
+  const response=await context.request.get(origin+'/api/v4/rockdev/map-catalog',{headers:{'cache-control':'no-cache'}});
+  assert.equal(response.status(),200,'Live imagery catalogue must be readable before a paid start');
+  const imagery=validateLiveImageryBinding(await response.json(),catalogVersion);
+  return {entry,sha256,matched:true,imagery};
 }
 export function validateLiveStart(input,{provider,binding,previousStarts}){
   assert.equal(previousStarts,0,'A case may not spend another start or fall back to another provider');
