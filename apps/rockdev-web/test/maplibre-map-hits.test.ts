@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {mapLibreHits,type MapLibreHitContext} from '../src/maplibre-map-hits.js';
+import {createMapLibreHitDispatcher,mapLibreHits,type MapLibreHitContext} from '../src/maplibre-map-hits.js';
 import type {RockdevPlaceV4,DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 
 const point={type:'Point' as const,coordinates:[-9,38]};
@@ -38,5 +38,58 @@ describe('MapLibre native typed hit collection',()=>{
     const native=map(Array.from({length:2001},(_,id)=>feature('vector','roads-fill',{id})));
     const result=await mapLibreHits(native as never,{x:0,y:0},context);
     expect(result.hits).toHaveLength(1000);expect(result.truncated).toBe(true);
+  });
+  it('dispatches ordinary hits synchronously instead of losing them to a refresh microtask',async()=>{
+    const native=map([feature('rockdev-places','rockdev-places',{id:'sector'})]),deliver=vi.fn();
+    let latest=context;
+    queueMicrotask(()=>{latest={...context,places:[{...place,name:'Refreshed sector'}]};});
+    createMapLibreHitDispatcher().dispatch(native as never,{x:0,y:0},()=>latest,deliver);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0]![0].hits[0].name).toBe('Sector');
+    await Promise.resolve();expect(latest).not.toBe(context);expect(deliver).toHaveBeenCalledTimes(1);
+  });
+  it('resolves delayed clusters using refreshed facts and filters, keeping the click camera',async()=>{
+    const native=map([feature('rockdev-detector-candidates','cluster',{cluster_id:7}),
+      feature('rockdev-places','rockdev-places',{id:'sector'})]);
+    let release!:(leaves:unknown[])=>void;
+    const leaves=new Promise<unknown[]>(resolve=>{release=resolve;});
+    native.getSource=()=>({getClusterLeaves:vi.fn(()=>leaves)});
+    let latest={...context,candidates:[candidate('a'),candidate('b')]};
+    const pending=mapLibreHits(native as never,{x:0,y:0},()=>latest);
+    latest={...latest,places:[{...place,name:'Updated sector'}],candidates:[candidate('b')]};
+    native.unproject=()=>({lng:1,lat:2});native.getZoom=()=>20;
+    release([{properties:{id:'a'}},{properties:{id:'b'}}]);
+    const result=await pending;
+    expect(result.hits.map(hit=>hit.key).sort()).toEqual(['candidate:b','place:sector']);
+    expect(result.hits.find(hit=>hit.kind==='PLACE')?.name).toBe('Updated sector');
+    expect(result.coordinate).toEqual([-9,38]);expect(result.zoom).toBe(16);
+  });
+  it('does not resurrect hidden cluster members or noninteractive ancestor footprints',async()=>{
+    const native=map([feature('rockdev-detector-candidates','cluster',{cluster_id:7}),
+      feature('rockdev-selected-footprint','footprints',{placeId:'sector'},footprint)], [{properties:{id:'a'}}]);
+    let latest={...context,candidates:[candidate('a')]};
+    const pending=mapLibreHits(native as never,{x:0,y:0},()=>latest);
+    latest={...latest,candidatesVisible:false,footprints:[{place:place as never,active:true,interactive:false}]};
+    expect((await pending).hits).toEqual([]);
+  });
+  it('a late cluster response cannot overwrite a newer click or a cancelled view',async()=>{
+    const native=map([feature('rockdev-detector-candidates','cluster',{cluster_id:7})]);
+    let release!:(leaves:unknown[])=>void;
+    native.getSource=()=>({getClusterLeaves:vi.fn(()=>new Promise<unknown[]>(resolve=>{release=resolve;}))});
+    const ctx={...context,candidates:[candidate('a')]},dispatcher=createMapLibreHitDispatcher(),deliver=vi.fn();
+    dispatcher.dispatch(native as never,{x:0,y:0},()=>ctx,deliver);
+    const ordinary=map([feature('rockdev-places','rockdev-places',{id:'sector'})]);
+    dispatcher.dispatch(ordinary as never,{x:0,y:0},()=>ctx,deliver);
+    release([{properties:{id:'a'}}]);await new Promise(resolve=>setTimeout(resolve,0));
+    expect(deliver).toHaveBeenCalledTimes(1);expect(deliver.mock.calls[0]![0].hits[0].key).toBe('place:sector');
+    dispatcher.dispatch(native as never,{x:0,y:0},()=>ctx,deliver);dispatcher.cancel();
+    release([{properties:{id:'a'}}]);await new Promise(resolve=>setTimeout(resolve,0));
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+  it('drops removed parking extras while a cluster is loading',async()=>{
+    const native=map([feature('rockdev-detector-candidates','cluster',{cluster_id:7})],[{properties:{id:'a'}}]);
+    const removed={key:'parking:p',kind:'PARKING' as const,id:'p',name:'Old parking',objectType:'Parking',geometry:point};
+    const result=await mapLibreHits(native as never,{x:0,y:0},()=>context,[removed]);
+    expect(result.hits).toEqual([]);
   });
 });

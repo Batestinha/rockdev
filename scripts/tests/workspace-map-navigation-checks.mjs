@@ -11,9 +11,17 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await eventually(()=>evaluate(`!${map}.isMoving()`));
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   };
+  await evaluate(`window.workspaceNavigationClicks=[];${map}.on('click',event=>{
+    const m=${map};if(window.workspaceNavigationClicks.length<40)window.workspaceNavigationClicks.push({
+      at:performance.now(),point:{x:event.point.x,y:event.point.y},coordinate:event.lngLat.toArray(),
+      target:event.originalEvent.target?.className,center:m.getCenter().toArray(),zoom:m.getZoom(),
+      hits:m.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]])
+        .slice(0,40).map(f=>({source:f.source,layer:f.layer.id,id:f.properties?.id,cluster:f.properties?.cluster_id}))});
+  });undefined`);
   const tap=async coordinate=>{
     await settled();
-    const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`);
+    const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect(),x=r.x+p.x,y=r.y+p.y;
+      if(document.elementFromPoint(x,y)!==m.getCanvas())throw Error('Navigation map hit is covered');return{x,y};})()`);
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   };
@@ -74,6 +82,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeOverlap);
   assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice strong').length"),2);
   await evaluate("document.querySelector('.map-hit-choice').focus()");await delay(100);assert.equal(await camera(),beforeOverlap);
+  for(let refresh=0;refresh<3;refresh++){
   await click('[aria-label="Show Potential · Machine"]');
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===1"));
   assert.equal(await title(),'Choose an object','Reconciliation must not silently select the remaining result');
@@ -85,6 +94,8 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     {layers:['rockdev-detector-candidates']}).length>0`));
   await settled();await tap(navigationBoulder.location.coordinates);
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===2"));
+  assert.equal(await camera(),beforeOverlap,'Repeated filter refreshes must keep the chooser camera stationary');
+  }
   await choose(navigationBoulder.name,true);await eventually(async()=>await title()===navigationBoulder.name);
   const boulderContext=await footprints();
   assert(boulderContext.find(item=>item.placeId===navigationSector.placeId)?.active);

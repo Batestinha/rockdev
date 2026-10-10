@@ -1124,6 +1124,7 @@ try {
     facts:await facts().catch(caught=>({error:caught.message})),body:await evaluate('document.body.innerText').catch(caught=>caught.message),
     reactErrors:await evaluate('window.workspaceDiscoveryFixture?.reactErrors').catch(()=>undefined),
     navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics').catch(()=>undefined),
+    navigationClicks:await evaluate('window.workspaceNavigationClicks').catch(()=>undefined),
     reactCommits:await evaluate('window.workspaceReactCommits').catch(()=>undefined),
     reactComponentCommits:await evaluate('window.workspaceReactComponentCommits').catch(()=>undefined),
     nestedReactUpdates:await evaluate('window.workspaceNestedReactUpdates').catch(()=>undefined),

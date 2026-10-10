@@ -28,12 +28,12 @@ import maplibregl, {
   type StyleSpecification,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { type ContainerPlace } from "./place-map-hierarchy.js";
 import {containerFootprintGeoJson} from './map-hierarchy-context.js';
 import {attachMapLibreRasterRecovery} from './maplibre-raster-recovery.js';
-import {mapLibreHits,type MapLibreHitContext} from './maplibre-map-hits.js';
+import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
 import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
@@ -611,10 +611,16 @@ export function PlaceMap({
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
-  const mapHitsRef=useRef(onMapHits);mapHitsRef.current=onMapHits;
+  const mapHitsRef=useRef(onMapHits);
   const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay}),
     [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay]);
-  const hitContext=useRef(context);hitContext.current=context;
+  const hitContext=useRef(context);
+  const [hitDispatch]=useState(createMapLibreHitDispatcher);
+  // Native events must see committed props, never speculative transition renders.
+  useLayoutEffect(()=>{mapHitsRef.current=onMapHits;hitContext.current=context;},[onMapHits,context]);
+  useLayoutEffect(()=>()=>hitDispatch.cancel(),[hitDispatch,active,selectedPlaceId,selectedDetectorCandidateId,
+    footprintFocusRevision,approachDraft,geometryDraft,markerPlacementEnabled,coordinatePicking,terrainTool,inspectCoordinate,selectingScanCells,
+    roadsEnabled,poisEnabled,buildingsEnabled,showScanCoverage]);
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
   const activeRef = useRef(active); activeRef.current = active;
@@ -786,6 +792,7 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      hitDispatch.cancel();
       if(event.originalEvent.target instanceof Element&&event.originalEvent.target.closest('[data-approach-vertex]'))return;
       if(touchContext.suppressNative())return;
       contextMenuRef.current?.(undefined);
@@ -824,10 +831,9 @@ export function PlaceMap({
         return;
       }
       if(mapHitsRef.current){
-        const context=hitContext.current;
-        try{const collection=await mapLibreHits(instance,event.point,context);
-          if(map.current===instance&&hitContext.current===context)mapHitsRef.current?.(collection);
-        }catch{/* A data refresh can retire a cluster while its bounded leaves load. */}
+        hitDispatch.dispatch(instance,event.point,()=>hitContext.current,collection=>{
+          if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);
+        });
         return;
       }
       // Legacy embedded map consumers retain their one-feature callbacks.
@@ -964,6 +970,7 @@ export function PlaceMap({
     });
     resize.observe(container.current);
     return () => {
+      hitDispatch.cancel();
       releaseRasterRecovery();
       resize.disconnect();
       loaded.current = false;
@@ -1108,9 +1115,11 @@ export function PlaceMap({
     for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
       button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
       if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();
-        if(mapHitsRef.current){const context=hitContext.current;void mapLibreHits(instance,instance.project(parking.coordinate),context,[{
+        if(mapHitsRef.current){hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
+          if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);
+        },[{
           key:'parking:'+parking.parkingId,kind:'PARKING',id:parking.parkingId,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},
-          activate:()=>accessOverlay?.onParking(parking.parkingId)}]).then(collection=>{if(hitContext.current===context)mapHitsRef.current?.(collection);}).catch(()=>undefined);}
+          activate:()=>accessOverlay?.onParking(parking.parkingId)}]);}
         else accessOverlay?.onParking(parking.parkingId);});
       markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
     const click=(event:maplibregl.MapMouseEvent)=>{if(mapHitsRef.current||approachDraft||!accessOverlay)return;

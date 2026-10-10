@@ -35,7 +35,7 @@ try{
     await writeFile(join(output,'owned-resources.json'),JSON.stringify({owner:'workspace-ui-regressions',transient:ownedStatic},null,2)+'\n');
     const env={...environment,VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:String(enabled)};
     await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','build',attempt],env);
-    const modes=enabled?['regressions','navigation','presentation']:['run','smoke','coverage','layout','regressions','navigation','presentation'];
+    const modes=enabled?['navigation','regressions','presentation']:['navigation','run','smoke','coverage','layout','regressions','presentation'];
     for(const mode of modes)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],env);
     if(!enabled)for(const role of ['viewer','operator','admin']){
       const roleEnv={...env,ROCKDEV_FIXTURE_ROLE:role};
