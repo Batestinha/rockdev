@@ -67,6 +67,13 @@ export async function assertWorkspaceCredits(page){
 // Zero-paid long-credit regression using real Cesium CreditDisplay and the full
 // production interface. Google remains an SDK fixture, not live acceptance.
 export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
+  const closeRetainedPanel=async()=>{
+    const close=page.getByRole('button',{name:'Hide side panel',exact:true});
+    if(await close.isVisible()){
+      await close.click();
+      await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);
+    }
+  };
   const select=async name=>{
     await openMapControls(page);
     if(name==='MapLibre'){
@@ -79,7 +86,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
   };
   for(const provider of ['Cesium ion','Google Maps 3D','MapLibre']){
-    await page.setViewportSize({width:1440,height:1000});await select(provider);
+    await page.setViewportSize({width:1440,height:1000});await closeRetainedPanel();await select(provider);
     if(provider==='Cesium ion'){
       await openMapControlSection(page,'underlays');
       const raster=page.getByRole('switch',{name:'Show Orthophotos',exact:true});if(!await raster.isChecked())await raster.click();
@@ -87,6 +94,10 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
     }
     for(const [width,height] of [[1440,1000],[320,568],[360,640],[390,844],[430,932],[568,320],[844,390]]){
       const viewport={width,height};await page.setViewportSize(viewport);await page.waitForTimeout(500);
+      // Administration is deliberately retained by the preceding checks. Its
+      // mobile drawer may cover the legend after a breakpoint change; dismiss
+      // it through the real UI before testing unobstructed map chrome.
+      await closeRetainedPanel();
       for(const expanded of [true,false]){
         const controls=page.locator('.rockdev-map-legend');
         if(await controls.evaluate(element=>element.open)!==expanded)await controls.locator(':scope > summary').click();

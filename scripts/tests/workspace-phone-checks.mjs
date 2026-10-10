@@ -25,7 +25,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   }
   if(survey)return;
   await evaluate(`window.phoneInput=[];window.phoneClickCount=0;for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
-    if(type==='click')window.phoneClickCount+=1;
+    if(type==='click'){window.phoneClickCount+=1;if(window.phoneTouchTarget?.contains(e.target))window.phoneTargetClickCount+=1;}
     if(window.phoneInput.length===200)window.phoneInput.shift();const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);},true)`);
   const resize=async(width,height)=>{
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
@@ -33,14 +33,23 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   };
   const tap=async(selector,resolveTarget)=>{
     const resolve=resolveTarget??`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`;
-    const point=await eventually(()=>evaluate(`(()=>{const e=${resolve};if(!e||e.disabled||!e.getClientRects().length)throw Error('Missing touch control: '+${JSON.stringify(selector)});
-      e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-      const top=document.elementFromPoint(x,y);if(!e.contains(top))throw Error('Touch control is covered: '+${JSON.stringify(selector)}+' by '+top?.outerHTML.slice(0,300));return {x,y};})()`),5000);
-    const clicksBefore=await evaluate('window.phoneClickCount');
+    // Scrolling and a sheet resize can move the target after a synchronous
+    // bounding-box read. Require resting, uncovered geometry before trusted
+    // touch input; a click somewhere else must not count as a successful tap.
+    const ready=()=>eventually(()=>evaluate(`(async()=>{const e=${resolve};if(!e||e.disabled||!e.getClientRects().length)throw Error('Missing touch control: '+${JSON.stringify(selector)});
+      e.scrollIntoView({block:'center',behavior:'instant'});let last,stableSince=performance.now();const deadline=stableSince+3000;
+      while(performance.now()<deadline){await new Promise(requestAnimationFrame);const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+        if(!e.isConnected||e.disabled||!e.getClientRects().length)throw Error('Touch control changed: '+${JSON.stringify(selector)});
+        const top=document.elementFromPoint(x,y),point={x,y};
+        if(!last||Math.hypot(x-last.x,y-last.y)>.25||!e.contains(top))stableSince=performance.now();
+        if(performance.now()-stableSince>=150){window.phoneTouchTarget=e;window.phoneTargetClickCount=0;return {...point,clicksBefore:window.phoneClickCount};}last=point;
+      }throw Error('Touch control never settled uncovered: '+${JSON.stringify(selector)});})()`),5000);
+    let point=await ready();
     await tapPoint(point);await delay(350);
     // Chromium can suppress the first synthesized click after a raw CDP touch
     // gesture. Retry only when the browser emitted no click at all.
-    if(await evaluate('window.phoneClickCount')===clicksBefore){await tapPoint(point);await delay(350);}
+    if(await evaluate('window.phoneClickCount')===point.clicksBefore){point=await ready();await tapPoint(point);await delay(350);}
+    assert(await evaluate('window.phoneTargetClickCount>0'),'Trusted touch missed its intended control: '+selector);
   };
   const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length>0&&!e.disabled)`);
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
