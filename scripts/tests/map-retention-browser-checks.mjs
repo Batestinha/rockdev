@@ -74,6 +74,25 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);
     }
   };
+  const resize=async(width,height)=>{
+    const wasCompact=await page.evaluate(()=>matchMedia('(max-width:800px), (max-width:1000px) and (max-height:500px)').matches);
+    await page.setViewportSize({width,height});
+    const compact=width<=800||width<=1000&&height<=500;
+    // The responsive React effect deliberately reopens a retained task panel.
+    // CSS/media queries can update before that effect, especially during a
+    // software-rendered Cesium resize. A fixed delay followed by isVisible()
+    // can therefore dismiss nothing, then let Administration open over a tap.
+    const taskPanel=await page.evaluate(()=>new URL(location).searchParams.get('panel'));
+    if(wasCompact!==compact&&(!compact||taskPanel==='administration')){
+      await page.waitForFunction(compact=>{
+        const panel=document.querySelector('#workspace-context');
+        return panel&&!panel.hidden&&(!compact||panel.dataset.sheetDetent==='near-full');
+      },compact);
+    }
+    await closeRetainedPanel();
+    await page.waitForTimeout(500);
+    assert(await page.locator('#workspace-context').evaluate(panel=>panel.hidden),'Map chrome requires the retained panel to be dismissed');
+  };
   const select=async name=>{
     await openMapControls(page);
     if(name==='MapLibre'){
@@ -86,18 +105,17 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
   };
   for(const provider of ['Cesium ion','Google Maps 3D','MapLibre']){
-    await page.setViewportSize({width:1440,height:1000});await closeRetainedPanel();await select(provider);
+    await resize(1440,1000);await select(provider);
     if(provider==='Cesium ion'){
       await openMapControlSection(page,'underlays');
       const raster=page.getByRole('switch',{name:'Show Orthophotos',exact:true});if(!await raster.isChecked())await raster.click();
       await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster?.rendered>0);
     }
     for(const [width,height] of [[1440,1000],[320,568],[360,640],[390,844],[430,932],[568,320],[844,390]]){
-      const viewport={width,height};await page.setViewportSize(viewport);await page.waitForTimeout(500);
+      const viewport={width,height};await resize(width,height);
       // Administration is deliberately retained by the preceding checks. Its
       // mobile drawer may cover the legend after a breakpoint change; dismiss
       // it through the real UI before testing unobstructed map chrome.
-      await closeRetainedPanel();
       for(const expanded of [true,false]){
         const controls=page.locator('.rockdev-map-legend');
         if(await controls.evaluate(element=>element.open)!==expanded)await controls.locator(':scope > summary').click();
@@ -113,7 +131,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       }
     }
     if(provider==='Cesium ion'){
-      await page.setViewportSize({width:390,height:844});await openMapControlSection(page,'underlays');
+      await resize(390,844);await openMapControlSection(page,'underlays');
       // Negative controls establish that this regression catches both original
       // defects. These CSS mutations exist only in this isolated fixture page.
       const originalLayout=await page.addStyleTag({content:'.cesium-map-credits{font-family:Inter,ui-sans-serif,system-ui,sans-serif;line-height:1.3}.cesium-map-credits .cesium-widget-credits{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.cesium-map-credits .cesium-credit-textContainer{flex:1 1 200px;min-width:0}.cesium-map-credits .cesium-credit-logoContainer{float:none;margin:0}'});
@@ -128,7 +146,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       visualChecks.push({check:'footer-resizes-after-imagery-disabled',...short,passed:true});
     }
   }
-  await page.setViewportSize({width:1440,height:1000});
+  await resize(1440,1000);
 }
 
 export async function runMapRetentionChecks(page,{functional,checks,visualChecks,counts,setBudgetZero,refreshConfiguration}){
