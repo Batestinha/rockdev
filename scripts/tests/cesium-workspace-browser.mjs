@@ -21,6 +21,7 @@ import {installGoogleSdkFixture} from './google-sdk-fixture.mjs';
 import {assertWorkspaceCredits,runMapRetentionChecks,runCreditLayoutDiagnostic} from './map-retention-browser-checks.mjs';
 import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 import {longOrthophotoCredit,longProviderCredits} from './long-map-credit-fixture.mjs';
+import {DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema} from '@topomare/rockdev-contracts';
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
@@ -49,6 +50,7 @@ const server=createServer(async(req,res)=>{
   }catch{res.writeHead(404,headers);res.end();}
 });
 const requests={},unknown=[],errors=[],checks=[],visualChecks=[],functional=[],startCounts={'cesium-ion':0,'google-maps':0};
+let sharedAppearance={schemaVersion:1,revision:1,containerColors:{...DEFAULT_CONTAINER_BOUNDARY_COLORS},updatedAt:'2026-10-10T12:00:00.000Z',updatedBy:null};
 const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()},accountId='00000000-0000-4000-8000-000000000001';
 let browser,page,starts=0,rootHttpRequests=0,finishProfile,failed=false,failure,graphics,budgetZero=false;
 const counts={total:0,queued:0,running:0,completed:0,retrying:0,skipped:0,unavailable:0};
@@ -125,6 +127,13 @@ try{
     }
     if(path==='/api/v2/rockdev/maps/3d/observations')return route.fulfill({status:204,headers});
     if(path==='/api/v1/rockdev/notifications')return json({items:[],unread:0,highWater:0,nextBefore:null});
+    if(path==='/api/v1/rockdev/map-appearance'){
+      if(req.method()==='POST'){
+        assert(retention);const input=RockdevMapAppearanceUpdateV1Schema.parse(req.postDataJSON());assert.equal(input.expectedRevision,sharedAppearance.revision);
+        sharedAppearance={...sharedAppearance,revision:sharedAppearance.revision+1,containerColors:input.containerColors};
+      }
+      return json(sharedAppearance);
+    }
     if(path==='/api/v1/rockdev/grouping-policy')return json({schemaVersion:1,revision:1,distances:{sectorMetres:50,areaMetres:500,regionMetres:5000},updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v1/rockdev/map-nodes/viewport')return json({schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:[],nodes:[],truncated:false});
     if(path==='/api/v6/rockdev/places/children')return json({schemaVersion:1,contract:'topomare.rockdev.map-children.v1',parentPlaceId:url.searchParams.get('parentPlaceId'),places:[],nextCursor:null});

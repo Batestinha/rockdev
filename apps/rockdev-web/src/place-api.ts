@@ -1,5 +1,6 @@
 import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
+  RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBootstrapV5Schema,
   RockdevPlaceDetailV6Schema,
@@ -130,6 +131,16 @@ export async function loadMapNodeViewport(input:unknown,signal?:AbortSignal){
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v1/rockdev/map-nodes/viewport?${parameters}`,signal?{signal}:{});
   return MapNodeViewportV1Schema.parse(await placeResponseJson(response,64*1_048_576));
+}
+
+export async function loadSharedMapAppearance(signal?:AbortSignal){
+  const response=await request('/v1/rockdev/map-appearance',signal?{signal}:{});
+  return RockdevMapAppearanceV1Schema.parse(await placeResponseJson(response,16_384));
+}
+export async function updateSharedMapAppearance(input:unknown){
+  const response=await request('/v1/rockdev/map-appearance',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify(RockdevMapAppearanceUpdateV1Schema.parse(input))});
+  return RockdevMapAppearanceV1Schema.parse(await placeResponseJson(response,16_384));
 }
 
 export async function loadGroupingPolicy(signal?:AbortSignal){

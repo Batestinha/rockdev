@@ -596,7 +596,7 @@ function applyTerrainSource(
 }
 
 export function PlaceMap({
-  hierarchyPlaces, hierarchyExpansion, containerFootprints, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
+  hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
   mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
@@ -1135,13 +1135,13 @@ export function PlaceMap({
   },[accessOverlay,approachDraft,mapRevision]);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active)return;
-    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{color:mapHitHighlightColor(highlightedHit)}}]:[]};
+    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{color:mapHitHighlightColor(highlightedHit,containerColors)}}]:[]};
     if(!instance.getSource(id)){instance.addSource(id,{type:'geojson',data});
       instance.addLayer({id:id+'-point',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':21,'circle-color':'#facc15','circle-opacity':.25,'circle-stroke-color':'#facc15','circle-stroke-width':3}});
       instance.addLayer({id:id+'-casing',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':CONTAINER_BOUNDARY_CASING,'line-width':7}});
       instance.addLayer({id:id+'-line',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':['get','color'],'line-width':5}});
     }else setMapSourceData(instance.getSource(id) as GeoJSONSource,data);
-  },[highlightedHit,mapRevision,active]);
+  },[highlightedHit,containerColors,mapRevision,active]);
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active||!accessOverlay||accessFitRevision<=0||lastAccessFit.current===accessFitRevision)return;
@@ -1284,8 +1284,8 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-selected-footprint") as GeoJSONSource | undefined;
-    setMapSourceData(source,containerFootprintGeoJson(containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[])));
-  },[containerFootprints,selectedFootprint,footprintFocusRevision,mapRevision,active]);
+    setMapSourceData(source,containerFootprintGeoJson(containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),containerColors));
+  },[containerFootprints,selectedFootprint,containerColors,footprintFocusRevision,mapRevision,active]);
 
   useEffect(()=>{
     if(!active||!map.current||!candidateGroupExplore||lastGroupExplore.current===candidateGroupExplore.revision)return;

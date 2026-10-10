@@ -11,6 +11,11 @@ const tree=[place('r','REGION',null),place('rr','REGION',null),place('a','AREA',
   place('s','SECTOR','a'),place('ss','SECTOR','a'),place('b','BOULDER','s'),place('bb','BOULDER','ss'),place('ab','BOULDER','aa')];
 const options={kinds:mapVectorKinds,stages:defaultMapVectorStages,query:'',characteristics:[],remoteMatchedIds:new Set<string>()};
 describe('shared map navigation context',()=>{
+  it('publishes configured MapLibre footprint colors without mutating hierarchy or geometry',()=>{
+    const context=hierarchyContext(tree,'b',new Set(tree.map(p=>p.placeId))),colors={REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'};
+    const before=containerFootprintGeoJson(context.footprints).features,after=containerFootprintGeoJson(context.footprints,colors).features;
+    expect(after).toEqual(before.map(feature=>({...feature,properties:{...feature.properties,color:colors[feature.properties!.kind as keyof typeof colors]}})));
+  });
   it.each(['s','b'])('retains orange sectors and ancestors for %s without extra ancestor click targets',id=>{
     const context=hierarchyContext(tree,id,new Set(tree.map(p=>p.placeId)));
     expect(context.footprints.map(p=>p.place.placeId)).toEqual(['r','rr','a','aa','s','ss']);

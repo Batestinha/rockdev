@@ -13,7 +13,7 @@ export function MapBehaviorKey(){
     </details>
     <details><summary>{t('Container marker behavior')}</summary>
       <p>{t('S, A and R identify sectors, areas and regions. Their badge is derived from child lifecycles and shows Early or Advanced.')}</p>
-      <p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level: purple regions, cyan areas and orange sectors. Selecting a boulder keeps its container context.')}</p>
+      <p>{t('Opening a container reveals its immediate children. Neighboring containers remain available at each level, using the configured region, area and sector colors. Selecting a boulder keeps its container context.')}</p>
       <p>{t('Without an open selection, zoom controls the visible hierarchy level. Object, stage and characteristic filters always apply.')}</p>
     </details>
   </>;

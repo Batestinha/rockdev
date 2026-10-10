@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGoogleCoveragePolygon, googleCoverageFillColor, googleCoveragePath,createGoogleContainerPolygons } from "../src/google-coverage-polygons.js";
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor } from "../src/google-maps-loader.js";
+import {googleHitHighlight} from '../src/google-hit-highlight.js';
 
 const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4]];
 function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonConstructor|undefined):GoogleMaps3DLibrary{
@@ -12,6 +13,15 @@ function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonC
 }
 
 describe('Google 3D scan coverage polygons',()=>{
+  it('uses configured colors for both Google container strokes and translucent fills',()=>{
+    const calls:Record<string,unknown>[]=[];
+    class Polygon {path:unknown;constructor(options:Record<string,unknown>){calls.push(options);}}
+    createGoogleContainerPolygons(sdk(Polygon as unknown as GooglePolygonConstructor,undefined),[ring],'SECTOR',true,{REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'});
+    expect(calls).toEqual([expect.objectContaining({strokeColor:'#ABCDEF',fillColor:'#ABCDEF1f',strokeWidth:3})]);
+    googleHitHighlight(sdk(Polygon as unknown as GooglePolygonConstructor,undefined),{kind:'PLACE',objectType:'SECTOR',geometry:{type:'Polygon',coordinates:[ring]}} as never,
+      {REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'});
+    expect(calls[1]).toMatchObject({strokeColor:'#ABCDEF',fillColor:'#ABCDEF1f',strokeWidth:5});
+  });
   it('uses one interactive coloured boundary with a lower, noninteractive dark casing',()=>{
     const calls:{interactive:boolean;options:Record<string,unknown>|undefined}[]=[];
     class Interactive {path:unknown;constructor(options?:Record<string,unknown>){calls.push({interactive:true,options});}}

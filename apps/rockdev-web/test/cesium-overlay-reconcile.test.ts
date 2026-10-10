@@ -13,6 +13,19 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('updates Cesium footprint fills, strokes and current highlights in the retained viewer',()=>{
+    const {overlays,viewer}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]},time=JulianDate.now();
+    const props={hierarchyPlaces:[],containerFootprints:[{place:{placeId:'s',name:'Sector',kind:'SECTOR',footprint:geometry},active:true,interactive:false}]};
+    const view={west:-10,east:-8,south:38,north:40,zoom:15};
+    overlays.sync(props as never,view);
+    const sources=viewer.dataSources.add.mock.calls.length;
+    overlays.sync({...props,containerColors:{REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'}} as never,view);
+    expect(overlays.data.entities.getById('footprint:s:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF').withAlpha(.12));
+    expect(overlays.data.entities.getById('footprint:s:0:edge:0')?.polyline?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF'));
+    overlays.highlight({kind:'PLACE',objectType:'SECTOR',geometry} as never);
+    expect(overlays.highlightData.entities.getById('highlight:0:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF').withAlpha(.12));
+    expect(viewer.dataSources.add).toHaveBeenCalledTimes(sources);overlays.destroy();
+  });
   it('keeps level-specific ground fills, cased outlines, ordering and a single sibling hit',()=>{
     const {overlays}=setup(),onMapHits=vi.fn(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
     const containerFootprints=['REGION','AREA','SECTOR'].map((kind,i)=>({place:{placeId:kind,name:kind,kind,footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:i===2,interactive:i===1}));

@@ -1,5 +1,6 @@
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor, GooglePolygonElement } from "./google-maps-loader.js";
 import {containerFootprintStyle} from './container-footprint-style.js';
+import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
 export interface GoogleCoveragePolygon {
   element: GooglePolygonElement;
@@ -61,10 +62,10 @@ export function createGoogleCoveragePolygon(
 }
 
 /** Decorative casing has no interactive SDK element and never contributes a hit. */
-export function createGoogleContainerPolygons(sdk:GoogleMaps3DLibrary,rings:GeoJSON.Position[][],kind:string,active:boolean):{
+export function createGoogleContainerPolygons(sdk:GoogleMaps3DLibrary,rings:GeoJSON.Position[][],kind:string,active:boolean,colors?:ContainerBoundaryColors):{
   polygon:GoogleCoveragePolygon;casing?:GoogleCoveragePolygon;
 }{
-  const style=containerFootprintStyle(kind,active);
+  const style=containerFootprintStyle(kind,active,colors);
   const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(style.color,style.opacity),
     strokeColor:style.color,strokeWidth:style.width,zIndex:style.order+1});
   // Older supported SDKs may expose only interactive polygons. Do not make a

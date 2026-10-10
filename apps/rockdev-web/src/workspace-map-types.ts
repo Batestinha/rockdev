@@ -16,6 +16,7 @@ import type {MapHierarchyExpansion} from '@topomare/rockdev-contracts';
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
 import type {MapHit,MapHitCollection} from './map-hits.js';
 import type {MapPresentation} from './map-presentation.js';
+import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
 export type TerrainMeasurement = {
   kind: "ELEVATION";
@@ -51,6 +52,7 @@ export interface TrailSegmentFacts {
 }
 // Shared contract: tool state remains in the workspace, not in either renderer.
 export type WorkspaceMapProps = {
+  containerColors?:ContainerBoundaryColors;
   presentation?:MapPresentation;
   onMapHits?:(collection:MapHitCollection)=>void;
   highlightedHit?:MapHit;

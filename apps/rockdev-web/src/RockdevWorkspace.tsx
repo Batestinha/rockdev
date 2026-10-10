@@ -156,6 +156,8 @@ import type {Map3DProvider} from '@topomare/rockdev-contracts';
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
+import {ContainerColors} from './ContainerColors.js';
+import {useContainerColors} from './use-container-colors.js';
 import {MapHitChooser} from './MapHitChooser.js';
 import {collectMapHits,placeMapHit,candidateMapHit,scanMapHit,accessMapHits,mapHitBounds,reconcileMapHitCollection,refreshMapHit,type MapHit,type MapHitCollection} from './map-hits.js';
 import {readMapAppearance,applySavedPackBasemap,MAP_APPEARANCE_KEY,type MapPresentation} from './map-presentation.js';
@@ -458,6 +460,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
+  const containerAppearance=useContainerColors(offline.online);
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
     (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13||
@@ -1647,6 +1650,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
+                  containerColors={containerAppearance.colors}
                   presentation={presentation}
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
@@ -1722,7 +1726,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 />
                 <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
                 {mainView==='map'?mobilePropose:null}
-                <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
+                <MapLegend containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
                   controls={{open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
                     candidatesAvailable:offline.online,
@@ -1821,7 +1825,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
-            {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/><GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
+            {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
+              <ContainerColors policy={containerAppearance.policy} online={offline.online} loading={containerAppearance.loading} error={containerAppearance.error}
+                onReload={containerAppearance.refresh} onSave={containerAppearance.save}/>
+              <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}

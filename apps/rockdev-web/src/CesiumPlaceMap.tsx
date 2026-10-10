@@ -266,12 +266,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{overlays.current?.setInteractionProps(props);});
   useEffect(()=>{
     if(!renderReady.current||!props.active||!overlays.current||!view)return;overlays.current.sync(props,view,profile);
-  },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
+  },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.containerColors,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
     props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
     props.scanningOrigin,props.draftMarker,props.selectedFootprint,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,
     props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,props.prioritySelection,props.priorityRulePreview,
     props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled]);
-  useEffect(()=>{if(props.active)overlays.current?.highlight(props.highlightedHit);},[props.active,props.highlightedHit,revision]);
+  useEffect(()=>{if(props.active)overlays.current?.highlight(props.highlightedHit);},[props.active,props.highlightedHit,props.containerColors,revision]);
   const rasterSignature=JSON.stringify([compositeRasterStack(props.rasterLayers??[],props.rasterStates??[]),props.imageryRefresh]);
   const creditSignature=JSON.stringify(props.mapAttributions??[]);
   useEffect(()=>{

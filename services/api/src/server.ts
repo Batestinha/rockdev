@@ -182,6 +182,7 @@ import {RockdevCatalogBindingService} from './rockdev/catalog-binding-service.js
 import {RockdevCatalogBindingsRequestSchema} from '@topomare/rockdev-contracts';
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
 import {RockdevGroupingPolicyService,RockdevGroupingPolicyError} from './rockdev/grouping-policy-service.js';
+import {RockdevMapAppearanceService,RockdevMapAppearanceError} from './rockdev/map-appearance-service.js';
 import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
 import {
   RockdevFieldProjectionError,
@@ -329,6 +330,7 @@ export function createServer(input: {
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const groupingPolicy=new RockdevGroupingPolicyService(input.pool);
+  const mapAppearance=new RockdevMapAppearanceService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
@@ -598,6 +600,7 @@ export function createServer(input: {
           : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
+    if(error instanceof RockdevMapAppearanceError)return reply.code(409).send({error:error.code,message:error.message});
     if(error instanceof RockdevGroupingPolicyError)return reply.code(error.code==='grouping_scope_too_large'?422:409)
       .send({error:error.code,message:error.message});
     if (error instanceof RockdevDgtAcquisitionError) {
@@ -1172,6 +1175,14 @@ export function createServer(input: {
   });
 
   {
+  server.get('/v1/rockdev/map-appearance',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapAppearance.read();}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v1/rockdev/map-appearance',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapAppearance.update(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.get('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     try{return await groupingPolicy.read();}catch(error){return domainError(error,reply);}
   }));

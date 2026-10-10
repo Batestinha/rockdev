@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "ae8e250fc69872b32e39f60108034c13f262dc5f1f63fc87c5a51e570f81a5c2",
+  "catalogueSha256": "22437cbbb634d120877d51e964375ebe5c5da94aaf9d39b71ba4d27b8f90f94f",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -1786,6 +1786,18 @@
       "id": "rockdev.post.v7.map-packs",
       "method": "POST",
       "routeTemplate": "/v7/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.map-appearance",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/map-appearance",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.map-appearance",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/map-appearance",
       "parameterPatterns": {}
     },
     {

@@ -426,7 +426,7 @@ export function GooglePlaceMap(props: Props) {
     if(!instance||!sdk||!props.active)return;
     const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
     for(const {place,active,interactive} of orderedContainerFootprints(footprints)){
-      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active);
+      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active,props.containerColors);
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
@@ -435,7 +435,7 @@ export function GooglePlaceMap(props: Props) {
       instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
     }
     return()=>{for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];};
-  },[props.active,props.selectedFootprint,props.containerFootprints,revision]);
+  },[props.active,props.selectedFootprint,props.containerFootprints,props.containerColors,revision]);
 
   useEffect(()=>{
     for(const element of accessElements.current)element.remove();accessElements.current=[];
@@ -455,8 +455,8 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.accessOverlay,props.approachDraft,props.frameWindow,revision]);
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active||!props.highlightedHit)return;
-    const elements=googleHitHighlight(sdk,props.highlightedHit);instance.append(...elements);return()=>elements.forEach(element=>element.remove());
-  },[props.active,props.highlightedHit,revision]);
+    const elements=googleHitHighlight(sdk,props.highlightedHit,props.containerColors);instance.append(...elements);return()=>elements.forEach(element=>element.remove());
+  },[props.active,props.highlightedHit,props.containerColors,revision]);
 
   useEffect(()=>{
     const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;

@@ -3,6 +3,7 @@ import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,map
 import type {ContainerPlace} from './place-map-hierarchy.js';
 import {filterMapPlaces,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {containerFootprintStyle,orderedContainerFootprints} from './container-footprint-style.js';
+import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
 export interface MapContainerFootprint {
   place:ContainerPlace;
@@ -21,10 +22,10 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
       interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)}));
   return {expansion,footprints};
 }
-export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[]):GeoJSON.FeatureCollection {
+export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[],colors?:ContainerBoundaryColors):GeoJSON.FeatureCollection {
   return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).map(({place,active,interactive})=>({
     type:'Feature',id:place.placeId,geometry:place.footprint,
-    properties:{placeId:place.placeId,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active)},
+    properties:{placeId:place.placeId,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active,colors)},
   }))};
 }
 

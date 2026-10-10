@@ -9,7 +9,7 @@ import {mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} f
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
-import {CONTAINER_BOUNDARY_COLORS} from './container-footprint-style.js';
+import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
 
 export interface MapLegendControls {
@@ -29,9 +29,9 @@ export interface MapLegendControls {
 const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
 function toggle<T extends string>(values:readonly T[],value:T,checked:boolean):T[]{return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);}
-export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls}:{
+export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
   trails?:boolean;pois?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
-  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;
+  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;containerColors?:ContainerBoundaryColors;
 }){
   const {t,dateLocale}=useLanguage();
   const [sections,setSections]=useState(()=>readMapControlPreferences(mapControlSessionStorage()).sections);
@@ -49,8 +49,8 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onKindsChange([...mapVectorKinds])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onKindsChange([])}>{t('None')}</Button></div>
     <div className="legend-vector-filters">{mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
       <Checkbox aria-label={t('Show {kind} objects',{kind:t(vectorLabels[kind])})} checked={selectedKinds.includes(kind)} onChange={event=>onKindsChange(toggle(selectedKinds,kind,event.target.checked))}/>
-      {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}{kind in CONTAINER_BOUNDARY_COLORS?<i className="legend-container-boundary" aria-hidden="true"
-        data-container-boundary={kind} style={{borderColor:CONTAINER_BOUNDARY_COLORS[kind as keyof typeof CONTAINER_BOUNDARY_COLORS]}}/>:null}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t]);
+      {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true"
+        data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof ContainerBoundaryColors]}}/>:null}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t,containerColors]);
   const stageFilters=useMemo(()=>onStagesChange?<>
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onStagesChange([...mapVectorStages])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onStagesChange([])}>{t('None')}</Button></div>
     <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>

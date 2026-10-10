@@ -97,8 +97,8 @@ export class CesiumSceneOverlays {
       else if(geometry.type==='MultiPoint')geometry.coordinates.forEach((coordinates,i)=>draw({type:'Point',coordinates},index+':'+i));
       else if(geometry.type==='LineString')this.line(source,id,geometry.coordinates,'#facc15',7);
       else if(geometry.type==='MultiLineString')geometry.coordinates.forEach((coordinates,i)=>this.line(source,id+':'+i,coordinates,'#facc15',7));
-      else if(geometry.type==='Polygon'||geometry.type==='MultiPolygon')this.area(source,id,geometry,mapHitHighlightColor(hit),.12,5,
-        mapHitHighlightColor(hit),undefined,false,{zIndex:999,casing:CONTAINER_BOUNDARY_CASING});
+      else if(geometry.type==='Polygon'||geometry.type==='MultiPolygon')this.area(source,id,geometry,mapHitHighlightColor(hit,this.props?.containerColors),.12,5,
+        mapHitHighlightColor(hit,this.props?.containerColors),undefined,false,{zIndex:999,casing:CONTAINER_BOUNDARY_CASING});
       else geometry.geometries.forEach((part,i)=>draw(part,index+':'+i));
     };draw(hit.geometry);this.viewer.scene.requestRender();
   }
@@ -210,7 +210,7 @@ export class CesiumSceneOverlays {
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
       for(const item of orderedContainerFootprints(props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]))){
-        const place=item.place,style=containerFootprintStyle(place.kind,item.active);
+        const place=item.place,style=containerFootprintStyle(place.kind,item.active,props.containerColors);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
           style.color,item.interactive?{priority:1,hits:()=>[placeMapHit(place)!],run:()=>props.onSelect(place.placeId)}:undefined,
           false,{zIndex:style.order,casing:style.casing});

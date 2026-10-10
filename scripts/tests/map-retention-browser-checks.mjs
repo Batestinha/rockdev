@@ -273,8 +273,17 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   await page.getByRole('button',{name:'Administration',exact:true}).click();
   await page.getByText('Provider accounts',{exact:true}).click();
   await page.getByText('3D usage budgets',{exact:true}).waitFor();
+  await page.getByText('Map behavior',{exact:true}).click();
+  await page.getByRole('textbox',{name:'Sector overlay hex color',exact:true}).fill('#12AB34');
+  await page.getByRole('button',{name:'Save container colors',exact:true}).click();
+  await page.getByText('Container colors saved for everyone.',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-container-boundary="SECTOR"]').evaluate(element=>element.style.borderColor),'rgb(18, 171, 52)');
   await page.getByRole('button',{name:'Hide side panel',exact:true}).click();
   assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
+  await select('google-maps');assert((await nativeMapSnapshot(page,'google-maps')).sameNative);
+  await select('cesium-ion');assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
+  assert.equal(counts()['cesium-ion'],1);assert.equal(counts()['google-maps'],1);
+  visualChecks.push({check:'shared-color-save-preserves-paid-maps',sector:'#12AB34',passed:true});
   functional.push('inventory and administration preserve the paid native instance');
   setBudgetZero();await refreshConfiguration();
   await select('google-maps');assert((await nativeMapSnapshot(page,'google-maps')).sameNative);
