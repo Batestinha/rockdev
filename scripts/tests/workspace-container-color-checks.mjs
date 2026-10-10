@@ -10,6 +10,10 @@ export async function runContainerColorChecks({cdp,evaluate,click,record,eventua
   };
   const swatches=()=>evaluate(`Object.fromEntries([...document.querySelectorAll('[data-container-boundary]')].map(e=>[e.dataset.containerBoundary,e.style.borderColor]))`);
   const disabled=()=>evaluate(`!![...document.querySelectorAll('${root} button')].find(b=>b.textContent==='Save container colors')?.disabled`);
+  // The role check preceding this one exercises Browse. Bring the real map
+  // back before recording its identity/camera or testing a palette change.
+  await evaluate("[...document.querySelectorAll('[role=tab]')].find(tab=>tab.textContent==='Map').click()");
+  await eventually(()=>evaluate(`!!${map}?.getCanvas().isConnected&&${map}.isStyleLoaded()&&!${map}.isMoving()`));
   await eventually(()=>evaluate(`!!document.querySelector('[aria-label="Sector overlay hex color"]')&&!document.querySelector('[aria-label="Sector overlay hex color"]').disabled`));
   await evaluate(`window.colorTestMap=${map};window.colorTestCamera=JSON.stringify([${map}.getCenter(),${map}.getZoom(),${map}.getBearing(),${map}.getPitch()]);`);
   const original=await swatches(),custom={REGION:'#6020A0',AREA:'#0088FF',SECTOR:'#12AB34'};
@@ -17,13 +21,13 @@ export async function runContainerColorChecks({cdp,evaluate,click,record,eventua
   await eventually(async()=>!await disabled());assert.deepEqual(await swatches(),original,'Unsaved drafts do not change the shared palette');
   await button('Save container colors');
   await eventually(()=>evaluate(`document.querySelector('${root}').textContent.includes('Container colors saved for everyone.')`));
-  assert.deepEqual(requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance').at(-1).body.containerColors,custom);
+  assert.deepEqual(requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance'&&r.body).at(-1).body.containerColors,custom);
   assert.deepEqual(await swatches(),{REGION:'rgb(96, 32, 160)',AREA:'rgb(0, 136, 255)',SECTOR:'rgb(18, 171, 52)'});
   assert(await evaluate(`window.colorTestMap===${map}&&window.colorTestCamera===JSON.stringify([${map}.getCenter(),${map}.getZoom(),${map}.getBearing(),${map}.getPitch()])`));
   await record('shared-container-colors-save-all-levels-without-map-remount-or-camera-change',true);
-  const writes=requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance').length;
+  const writes=requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance'&&r.body).length;
   await fill('Sector','#zzzzzz');await eventually(disabled);
-  assert.equal(requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance').length,writes);
+  assert.equal(requests.filter(r=>r.path==='/api/v1/rockdev/map-appearance'&&r.body).length,writes);
   await fill('Sector','#123456');externalUpdate({...custom,REGION:'#987654'});
   await evaluate("window.dispatchEvent(new Event('focus'))");
   await eventually(()=>evaluate(`document.querySelector('${root}').textContent.includes('Container colors changed elsewhere.')`));

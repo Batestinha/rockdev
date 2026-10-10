@@ -21,6 +21,7 @@ export function ContainerColors({policy,online,loading,error,onReload,onSave}:{
   return <section className="container-colors" aria-label={t('Container overlay colors')}>
     <Typography.Text strong>{t('Container overlay colors')}</Typography.Text>
     <p>{t('Shared by everyone across 2D and 3D maps. Changes affect outlines, fills and highlights, not object badges or OSM paths.')}</p>
+    {!policy&&loading?<Typography.Text role="status">{t('Loading container colors…')}</Typography.Text>:null}
     {fields.map(([kind,label])=><div className="container-color-row" key={kind}>
       <span>{t(label)}</span>
       <input type="color" aria-label={t('{kind} overlay color',{kind:t(label)})} disabled={!online||!policy||busy}
@@ -34,7 +35,7 @@ export function ContainerColors({policy,online,loading,error,onReload,onSave}:{
     {dirty&&parsed.success&&new Set(Object.values(parsed.data)).size<3?<Alert type="warning" message={t('Some container levels share a color and may be harder to distinguish.')}/>:null}
     {stale?<Alert type="warning" message={t('Container colors changed elsewhere. Reload colors before saving.')}/>:null}
     <Space wrap>
-      <Button type="primary" disabled={!online||!policy||!revision||!dirty||!parsed.success||stale||busy||loading} loading={busy} onClick={async()=>{
+      <Button type="primary" disabled={!online||!policy||!revision||!dirty||!parsed.success||stale||busy} loading={busy} onClick={async()=>{
         if(!parsed.success||!revision)return;setBusy(true);setSaveError(undefined);setSaved(false);attempt.current??=crypto.randomUUID();
         try{await onSave({expectedRevision:revision,mutationId:attempt.current,containerColors:parsed.data});setDirty(false);setSaved(true);attempt.current=undefined;}
         catch(error){setSaveError(error instanceof Error?error.message:'Container colors could not save');}

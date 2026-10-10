@@ -2,6 +2,7 @@
 export const portugueseInterface: Record<string,string> = {
   "Opening a container reveals its immediate children. Neighboring containers remain available at each level, using the configured region, area and sector colors. Selecting a boulder keeps its container context.": "Abrir um contentor revela os seus filhos imediatos. Os contentores vizinhos permanecem disponíveis em cada nível, com as cores configuradas para regiões, áreas e setores. Selecionar um bloco mantém o contexto do seu contentor.",
   "Container overlay colors": "Cores dos contornos dos contentores",
+  "Loading container colors…": "A carregar as cores dos contentores…",
   "Shared by everyone across 2D and 3D maps. Changes affect outlines, fills and highlights, not object badges or OSM paths.": "Partilhadas por todos nos mapas 2D e 3D. As alterações afetam contornos, preenchimentos e realces, não os símbolos dos objetos nem os caminhos OSM.",
   "{kind} overlay color": "Cor do contorno: {kind}",
   "{kind} overlay hex color": "Cor hexadecimal do contorno: {kind}",
