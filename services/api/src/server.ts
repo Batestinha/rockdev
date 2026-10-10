@@ -10,8 +10,10 @@ import {RockdevOfflineReplacementSyncV9} from "./rockdev/offline-replacement-syn
 import {RockdevOfflineMarkupSyncV9} from "./rockdev/offline-markup-sync-v9.js";
 import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
-import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
+import {Map3DRuntimeService} from './rockdev/map-3d-runtime-service.js';
+import {Map3DBudgetService,Map3DBudgetError} from './rockdev/map-3d-budget-service.js';
 import {Google3DRuntimeService,GoogleRuntimeError} from './rockdev/google-3d-runtime-service.js';
+import {Cesium3DRuntimeService,CesiumRuntimeError} from './rockdev/cesium-3d-runtime-service.js';
 import type {PlatformProviderAccounts} from './platform-provider-accounts.js';
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
 import { NationalAcquisitionService } from "./rockdev/national-acquisition-service.js";
@@ -22,7 +24,7 @@ import { GeographicSearchError } from "./rockdev/geographic-search-service.js";
 import { registerDiscoveryRoutes } from "./rockdev/discovery-routes.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  Google3DLoadRequestSchema,canonicalJson,
+  canonicalJson,
   CharacteristicPatchSchema,
   RockdevAccessRetireRequestSchema,
   RockdevAccessPlaceQuerySchema,
@@ -180,6 +182,7 @@ import {RockdevCatalogBindingService} from './rockdev/catalog-binding-service.js
 import {RockdevCatalogBindingsRequestSchema} from '@topomare/rockdev-contracts';
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
 import {RockdevGroupingPolicyService,RockdevGroupingPolicyError} from './rockdev/grouping-policy-service.js';
+import {RockdevMapAppearanceService,RockdevMapAppearanceError} from './rockdev/map-appearance-service.js';
 import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
 import {
   RockdevFieldProjectionError,
@@ -189,7 +192,8 @@ import {
   RockdevDgtAcquisitionError,
   RockdevDgtAcquisitionService,
 } from "./rockdev/dgt-acquisition-service.js";
-import { NationalTileCache, NationalTileError, NationalTileService } from "./rockdev/national-tile-service.js";
+import { NationalTileCache, NationalTileError, NationalTileService,imageryDiagnosticsHeader } from "./rockdev/national-tile-service.js";
+import {MapLayerService} from './rockdev/map-layer-service.js';
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
 const BoulderParamsSchema = IdParamsSchema("boulderId");
@@ -299,6 +303,7 @@ export function createServer(input: {
     merginPlaceCommands?: boolean;
     offlineSyncV9?: boolean;
     offlineSyncV10?:boolean;
+    cesium3D?:boolean;
   };
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
@@ -325,6 +330,7 @@ export function createServer(input: {
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const groupingPolicy=new RockdevGroupingPolicyService(input.pool);
+  const mapAppearance=new RockdevMapAppearanceService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
@@ -345,8 +351,10 @@ export function createServer(input: {
   const nationalAcquisition = new NationalAcquisitionService(input.pool);
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);
   const nationalCatalog=input.mapCatalog;
+  const mapLayers=new MapLayerService(input.pool);
   const nationalTiles=nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
     new NationalTileCache(input.pool,input.nationalMap.cacheRoot),{archiveRoot:input.nationalMap.archiveRoot,
+      publishedImagery:{candidates:(revision,z,x,y)=>mapLayers.imageryCandidates(revision,z,x,y)},
       health:async(source,failure)=>{await input.pool.query(`INSERT INTO rockdev.national_provider_health
         (source_id,source_version,last_success_at,last_failure_at,failure_code,retry_after,consecutive_failures)
         VALUES($1,$2,CASE WHEN $3::text IS NULL THEN clock_timestamp() END,CASE WHEN $3::text IS NOT NULL THEN clock_timestamp() END,
@@ -592,6 +600,7 @@ export function createServer(input: {
           : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
+    if(error instanceof RockdevMapAppearanceError)return reply.code(409).send({error:error.code,message:error.message});
     if(error instanceof RockdevGroupingPolicyError)return reply.code(error.code==='grouping_scope_too_large'?422:409)
       .send({error:error.code,message:error.message});
     if (error instanceof RockdevDgtAcquisitionError) {
@@ -604,7 +613,56 @@ export function createServer(input: {
     throw error;
   };
 
-  const google3DLoads = new Google3DLoadService(input.pool);
+  const map3DBudgets=new Map3DBudgetService(input.pool);
+  const map3DRuntime=input.providerAccounts?new Map3DRuntimeService(input.pool,input.providerAccounts,input.featureFlags?.cesium3D===true):undefined;
+  const map3DResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
+    reply.header('cache-control','private, no-store').header('pragma','no-cache').header('referrer-policy','no-referrer');
+    try{return await work();}catch(error){
+      if(error instanceof z.ZodError)return reply.code(400).send({error:'invalid_map_3d_request'});
+      if(error instanceof Map3DBudgetError)return reply.code(error.status).send({error:error.code,...(error.budget?{budget:error.budget}:{})});
+      // Never reflect broker/parser errors: they can contain streaming keys.
+      return reply.code(503).send({error:'map_3d_unavailable'});
+    }
+  };
+  const requireMap3D=()=>{if(!map3DRuntime)throw new Map3DBudgetError('provider_accounts_unavailable',503);return map3DRuntime;};
+  server.get('/v2/rockdev/maps/3d/configuration',async(request,reply)=>authorized(request,reply,'rockdev.view',actor=>
+    map3DResponse(reply,()=>requireMap3D().configuration(actor,request.query))));
+  server.post('/v2/rockdev/maps/3d/starts',{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.view',actor=>
+    map3DResponse(reply,()=>requireMap3D().start(actor,request.body))));
+  server.post('/v2/rockdev/maps/3d/tests',{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.admin',actor=>
+    map3DResponse(reply,()=>requireMap3D().start(actor,request.body,true))));
+  server.post('/v2/rockdev/maps/3d/observations',{bodyLimit:1024},async(request,reply)=>authorized(request,reply,'rockdev.view',actor=>
+    map3DResponse(reply,async()=>{await requireMap3D().observe(actor.topomareUserId,request.body);return reply.code(204).send();})));
+  server.post('/v2/rockdev/maps/3d/baselines',{bodyLimit:8192},async(request,reply)=>authorized(request,reply,'rockdev.admin',actor=>
+    map3DResponse(reply,()=>map3DBudgets.baseline(actor.topomareUserId,request.body))));
+  server.post('/v2/rockdev/maps/3d/development-sessions',{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.admin',actor=>
+    map3DResponse(reply,()=>map3DBudgets.createDevelopmentSession(actor.topomareUserId,request.body))));
+  server.post('/v2/rockdev/maps/3d/development-sessions/revoke',{bodyLimit:1024},async(request,reply)=>authorized(request,reply,'rockdev.admin',()=>
+    map3DResponse(reply,async()=>{const {developmentSessionId}=z.object({developmentSessionId:z.string().uuid()}).strict().parse(request.body);
+      await map3DBudgets.revokeDevelopmentSession(developmentSessionId);return reply.code(204).send();})));
+  const upgradeMap3D=(reply:FastifyReply)=>reply.code(426).send({error:'map_3d_upgrade_required',message:'Reload Rockdev to start a new 3D map. Existing loaded maps may remain open.'});
+  const cesiumRuntime=input.providerAccounts&&input.featureFlags?.cesium3D===true
+    ?new Cesium3DRuntimeService(input.pool,input.providerAccounts):undefined;
+  const cesiumResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
+    reply.header('cache-control','private, no-store').header('pragma','no-cache').header('referrer-policy','no-referrer');
+    if(!cesiumRuntime)return reply.code(503).send({error:'provider_accounts_unavailable'});
+    try{return await work();}catch(error){
+      if(error instanceof z.ZodError)return reply.code(400).send({error:'invalid_cesium_3d_request'});
+      if(error instanceof CesiumRuntimeError)return reply.code(error.code==='limit_reached'?429:409)
+        .send({error:'cesium_3d_'+error.code,...(error.allowance?{allowance:error.allowance}:{})});
+      return reply.code(503).send({error:'cesium_3d_runtime_unavailable'});
+    }
+  };
+  server.get('/v1/rockdev/maps/cesium-3d/configuration',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',()=>cesiumResponse(reply,()=>cesiumRuntime!.configuration())));
+  server.post('/v1/rockdev/maps/cesium-3d/starts',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async()=>upgradeMap3D(reply)));
+  server.post('/v1/rockdev/maps/cesium-3d/tests',{bodyLimit:4096},async(request,reply)=>
+    authorized(request,reply,'rockdev.admin',async()=>upgradeMap3D(reply)));
+  server.post('/v1/rockdev/maps/cesium-3d/observations',{bodyLimit:1024},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',actor=>cesiumResponse(reply,async()=>{
+      await cesiumRuntime!.observe(actor.topomareUserId,request.body);return reply.code(204).send();
+    })));
   const googleRuntime=input.providerAccounts?new Google3DRuntimeService(input.pool,input.providerAccounts):undefined;
   const googleResponse=async(reply:FastifyReply,work:()=>Promise<unknown>)=>{
     reply.header('cache-control','private, no-store').header('pragma','no-cache');
@@ -623,24 +681,15 @@ export function createServer(input: {
       return googleRuntime!.configuration(query.version==='2');
     })));
   server.post('/v1/rockdev/maps/google-3d/starts',{bodyLimit:4096},async(request,reply)=>
-    authorized(request,reply,'rockdev.view',actor=>googleResponse(reply,()=>googleRuntime!.start(actor.topomareUserId,request.body))));
+    authorized(request,reply,'rockdev.view',async()=>upgradeMap3D(reply)));
   server.post('/v1/rockdev/maps/google-3d/tests',{bodyLimit:4096},async(request,reply)=>
-    authorized(request,reply,'rockdev.admin',actor=>googleResponse(reply,()=>googleRuntime!.start(actor.topomareUserId,request.body,true))));
+    authorized(request,reply,'rockdev.admin',async()=>upgradeMap3D(reply)));
   server.post('/v1/rockdev/maps/google-3d/observations',{bodyLimit:1024},async(request,reply)=>
     authorized(request,reply,'rockdev.view',actor=>googleResponse(reply,async()=>{
       await googleRuntime!.observe(actor.topomareUserId,request.body);return reply.code(204).send();
     })));
   server.post("/v1/rockdev/maps/google-3d/loads", { bodyLimit: 1024 }, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async actor => {
-      Google3DLoadRequestSchema.parse(request.body);
-      try {
-        const allowance = await google3DLoads.reserve(actor.topomareUserId);
-        return reply.code(allowance.allowed ? 201 : 429).send(allowance);
-      } catch (error) {
-        server.log.error(error, "Google 3D admission check failed");
-        return reply.code(503).send({ error: "google_3d_limit_unavailable" });
-      }
-    }));
+    authorized(request, reply, "rockdev.view", async()=>upgradeMap3D(reply)));
 
   server.get("/health/live", async () => ({ status: "ok" }));
   server.get("/health/ready", async (_request, reply) => {
@@ -716,7 +765,7 @@ export function createServer(input: {
       });
     }));
 
-  registerMapLayerRoutes({server,pool:input.pool,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
+  registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
   server.get("/v4/rockdev/map-catalog", async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!input.featureFlags?.spatialEpoch || !nationalCatalog) return reply.code(503).send({error:"map_catalog_unavailable"});
@@ -728,10 +777,19 @@ export function createServer(input: {
       const p=z.object({sourceId:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),revision:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),
         z:z.coerce.number().int().min(0).max(24),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
       if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:"invalid_tile_coordinates"});
-      const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y);
+      // MapLibre changes this browser cache buster after an imagery outage.
+      // Validate it, but do not include it in provider requests or the server
+      // cache identity: the source/publication revisions still bind the pixels.
+      const q=z.object({localPublicationRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(),
+        recovery:z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional()}).strict().parse(request.query);
+      const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y,q.localPublicationRevision);
+      if(!tile.complete){const retry=tile.diagnostics?.retryAfterSeconds??60;
+        reply.header('retry-after',String(retry)).header('expires',new Date(Date.now()+retry*1000).toUTCString());}
+      if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',imageryDiagnosticsHeader(tile.diagnostics));
       return reply.header("cache-control",tile.complete?"private, max-age=86400":"private, no-store")
         .header("x-rockdev-imagery",tile.complete?"complete":"partial").type("image/png").send(tile.bytes);
-    }catch(error){if(error instanceof NationalTileError)return reply.code(error.status).header("retry-after","60").send({error:error.code});return domainError(error,reply);}
+    }catch(error){if(error instanceof NationalTileError){if(error.diagnostics)reply.header('x-rockdev-imagery-diagnostics',imageryDiagnosticsHeader(error.diagnostics));
+      return reply.code(error.status).header('cache-control','private, no-store').header("retry-after","60").send({error:error.code});}return domainError(error,reply);}
   }));
   server.get("/v4/rockdev/coverage",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!nationalCatalog)return reply.code(503).send({error:"map_catalog_unavailable"});
@@ -1025,13 +1083,13 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8,9,10]){
+  for(const version of [5,6,7,8,9,10,11]){
   if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
-        if(version>=9&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
         const body=NationalMapPackRequestSchema.parse(request.body);
+        if(version>=9&&(version<11||(body.savedSectorIds?.length??0)>0)&&input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v10_disabled'});
         if(body.schemaVersion!==version)return reply.code(400).send({error:'map_pack_version_mismatch'});
         const result=await nationalMapPacks.create(actor.topomareUserId,body);
         return reply.code(result.replayed?200:202).send(result.pack);
@@ -1121,6 +1179,14 @@ export function createServer(input: {
   });
 
   {
+  server.get('/v1/rockdev/map-appearance',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapAppearance.read();}catch(error){return domainError(error,reply);}
+  }));
+  server.post('/v1/rockdev/map-appearance',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapAppearance.update(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.get('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     try{return await groupingPolicy.read();}catch(error){return domainError(error,reply);}
   }));
@@ -1152,6 +1218,12 @@ export function createServer(input: {
           },
         );
       } catch (error) { return domainError(error, reply); }
+    }));
+  server.get('/v6/rockdev/places/children',async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async actor=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
+      try{return await places.mapChildren(actor.topomareUserId,request.query);}
+      catch(error){return domainError(error,reply);}
     }));
   server.get(`/v5/rockdev/places`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{

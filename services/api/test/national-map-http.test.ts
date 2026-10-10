@@ -46,6 +46,18 @@ describe('national map HTTP boundaries',()=>{
       expect([decoded.info.width,decoded.info.height]).toEqual([256,256]);
       expect([...decoded.data.subarray(0,4)]).toEqual([24,112,64,255]);
       expect(upstream).toHaveBeenCalledTimes(1);
+      // The Discovery health poll increments this browser cache buster after
+      // an outage. It must not become a rejected request or a new server tile.
+      for(const recovery of ['1','2','9007199254740991']){
+        const recovered=await server.inject({url:url+'?recovery='+recovery,headers});
+        expect(recovered.statusCode).toBe(200);
+        expect(recovered.rawPayload).toEqual(response.rawPayload);
+      }
+      expect(upstream).toHaveBeenCalledTimes(1);
+      for(const query of ['recovery=-1','recovery=1.5','recovery=9007199254740992','recovery=foo','recovery=1&recovery=2','unexpected=1']){
+        expect((await server.inject({url:url+'?'+query,headers})).statusCode).toBe(400);
+      }
+      expect((await server.inject(url+'?recovery=1')).statusCode).toBe(401);
       const frozen=new NationalTileService(deployed,{get:async()=>undefined,put:async()=>{}});
       expect(await frozen.tile(source.sourceId,source.sourceVersion,...coordinates)).toEqual(response.rawPayload);
       const individual=deployed.coverage[0]!;
@@ -73,6 +85,9 @@ describe('national map HTTP boundaries',()=>{
       const url='/v4/rockdev/map-tiles/ortofotos/fixture/9/243/196.png';
       const partial=await server.inject({url,headers});expect(partial.statusCode).toBe(200);
       expect(partial.headers['cache-control']).toBe('private, no-store');expect(partial.headers['x-rockdev-imagery']).toBe('partial');
+      const retried=await server.inject({url:url+'?localPublicationRevision=603&recovery=1',headers});
+      expect(retried.statusCode).toBe(200);expect(retried.headers['cache-control']).toBe('private, no-store');
+      expect(tile.mock.calls.at(-1)).toEqual(['ortofotos','fixture',9,243,196,'603']);
       tile.mockResolvedValue({bytes:Buffer.from('fixture-png'),complete:true});
       expect((await server.inject({url,headers})).headers['cache-control']).toBe('private, max-age=86400');
     }finally{await server.close();}

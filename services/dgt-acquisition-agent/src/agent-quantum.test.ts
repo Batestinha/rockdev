@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RockdevDgtAgentAcquisitionWorkSchema, RockdevDgtAcquisitionReceiptV3Schema, RockdevDgtCollectionPolicySchema } from "@topomare/rockdev-contracts";
-import { DgtAcquisitionAgent } from "./agent.js";
+import { DgtAcquisitionAgent, isTransientDgtError, sanitizedFailureCode } from "./agent.js";
+import { DgtServiceError, DgtTerminalError } from './service-error.js';
+import { SafeNetworkError } from './safe-network.js';
 import type { DgtAgentConfig } from "./config.js";
 import type { PlatformCredentialClient, RockdevAgentApiClient } from "./api-client.js";
 import { DgtProviderSession, evidenceSha256, policySetSha256 } from "./provider.js";
@@ -92,7 +94,7 @@ async function fixture() {
   const run = async (milliseconds = 100) => runDgtQuantum(await makeAgent(), {
     milliseconds, stopped: () => stopped, now: () => elapsed, afterStep: async () => undefined,
   });
-  return { api, work, sequence, run, makeAgent,
+  return { api, platform, provider, work, sequence, run, makeAgent,
     setDownload: (callback: () => void) => { onDownload = callback; },
     stop: (value: boolean) => { stopped = value; } };
 }
@@ -151,10 +153,56 @@ describe("multi-file acquisition admission checkpoints", () => {
     await f.run();
     vi.mocked(storage.verifyPublishedObject).mockResolvedValueOnce(false);
     // Direct tick avoids immediately polling the fake failed job again.
-    await (await f.makeAgent()).tick();
+    await expect((await f.makeAgent()).tick()).rejects.toBeInstanceOf(DgtTerminalError);
     expect(storage.downloadItem).toHaveBeenCalledTimes(1);
     expect(f.api.retentionEvent).toHaveBeenCalledOnce();
     expect(f.api.event.mock.calls.some(([event]) => event.event === "FAILED")).toBe(true);
     expect(f.api.receipt).not.toHaveBeenCalled();
+  });
+
+  it.each(['platform','identity','rockdev'] as const)('keeps published files through a temporary %s outage and resumes the same job',async service=>{
+    const f=await fixture();await f.run();
+    const agent=await f.makeAgent(),error=new DgtServiceError(service,503);
+    // Simulate loss of dependency availability at the next file boundary.
+    f.platform.observe.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error);
+    await expect(agent.tick()).rejects.toBe(error);
+    expect(f.work.publicationIntents).toHaveLength(1);
+    expect(f.api.retentionEvent).not.toHaveBeenCalled();
+    expect(f.api.event.mock.calls.some(([event])=>['FAILED','QUARANTINED'].includes(event.event))).toBe(false);
+    expect(sanitizedFailureCode(error)).toBe(`dependency_${service}_http_503`);
+    await f.run(720000);
+    expect(storage.downloadItem).toHaveBeenCalledTimes(3);
+    expect(f.api.receipt).toHaveBeenCalledOnce();
+    expect(f.api.receipt.mock.calls[0]?.[0]).toMatchObject({jobId:f.work.job.jobId,totalBytes:300});
+  });
+
+  it('does not terminally fail or rotate accounts on a provider timeout',async()=>{
+    const f=await fixture(),agent=await f.makeAgent(),error=new SafeNetworkError('timeout','sensitive URL must not escape');
+    f.provider.refreshItem.mockRejectedValueOnce(error);
+    await expect(agent.tick()).rejects.toBe(error);
+    expect(f.api.retentionEvent).not.toHaveBeenCalled();
+    expect(storage.downloadItem).not.toHaveBeenCalled();
+    expect(sanitizedFailureCode(error)).toBe('provider_timeout');
+    expect(f.platform.lease).toHaveBeenCalledTimes(2); // catalog + acquisition, no account switch
+    await f.run(720000);expect(f.api.receipt).toHaveBeenCalledOnce();
+  });
+
+  it('does not convert a lease-service outage into a credential failure',async()=>{
+    const f=await fixture(),agent=await f.makeAgent(),error=new DgtServiceError('platform',502);
+    f.platform.lease.mockRejectedValueOnce(error);
+    await expect(agent.tick()).rejects.toBe(error);
+    expect(f.api.retentionEvent).not.toHaveBeenCalled();
+    expect(f.api.event.mock.calls.some(([event])=>event.event==='FAILED')).toBe(false);
+  });
+
+  it('retains security failures as terminal errors, never as automatic retries',async()=>{
+    const f=await fixture(),agent=await f.makeAgent();
+    f.provider.refreshItem.mockRejectedValueOnce(new SafeNetworkError('unsafe_address','private address'));
+    await expect(agent.tick()).rejects.toMatchObject({code:'provider_unsafe_address'});
+    expect(f.api.retentionEvent).toHaveBeenCalledOnce();
+    expect(storage.downloadItem).not.toHaveBeenCalled();
+    for(const error of [new DgtServiceError('rockdev',403),new DgtServiceError('platform',400),
+      new SafeNetworkError('unsafe_url','x'),new storage.DgtStorageError('validator_drift','x'),new Error('opaque')])
+      expect(isTransientDgtError(error)).toBe(false);
   });
 });

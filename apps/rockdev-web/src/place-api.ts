@@ -1,5 +1,6 @@
 import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
+  RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBootstrapV5Schema,
   RockdevPlaceDetailV6Schema,
@@ -18,6 +19,7 @@ import {
   RockdevPlaceDeleteResponseSchema,
   RockdevPlaceFeedResponseSchema,
   RockdevPlaceTreeQuerySchema,
+  RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema,
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceMutationResponseSchema,
   RockdevParentCandidateQuerySchema,
@@ -131,6 +133,16 @@ export async function loadMapNodeViewport(input:unknown,signal?:AbortSignal){
   return MapNodeViewportV1Schema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
+export async function loadSharedMapAppearance(signal?:AbortSignal){
+  const response=await request('/v1/rockdev/map-appearance',signal?{signal}:{});
+  return RockdevMapAppearanceV1Schema.parse(await placeResponseJson(response,16_384));
+}
+export async function updateSharedMapAppearance(input:unknown){
+  const response=await request('/v1/rockdev/map-appearance',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify(RockdevMapAppearanceUpdateV1Schema.parse(input))});
+  return RockdevMapAppearanceV1Schema.parse(await placeResponseJson(response,16_384));
+}
+
 export async function loadGroupingPolicy(signal?:AbortSignal){
   const response=await request('/v1/rockdev/grouping-policy',signal?{signal}:{});
   return RockdevGroupingPolicyV1Schema.parse(await placeResponseJson(response,65_536));
@@ -161,6 +173,13 @@ export async function loadPlaceViewport(
     Object.fromEntries(Object.entries(query).map(([key,value])=>[key,key==="characteristicFilters"?JSON.stringify(value):String(value)])),
   )}`, signal ? { signal } : {});
   return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+}
+
+export async function loadMapChildrenPage(input:z.input<typeof RockdevMapChildrenQuerySchema>,signal?:AbortSignal){
+  const query=RockdevMapChildrenQuerySchema.parse(input);
+  const parameters=new URLSearchParams(Object.entries(query).filter(([,value])=>value!==undefined).map(([key,value])=>[key,String(value)]));
+  const response=await request('/v6/rockdev/places/children?'+parameters,signal?{signal}:{});
+  return RockdevMapChildrenPageSchema.parse(await placeResponseJson(response,8*1_048_576));
 }
 
 export async function loadPlaceTreeChildren(placeId:string,includeArchived:boolean,signal?:AbortSignal){

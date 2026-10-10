@@ -1,5 +1,8 @@
 # DGT 2D and optional Google 3D
 
+Legacy rollback documentation. See [Cesium ion 3D](cesium-ion-3d.md) for the active
+renderer and `npm run test:cesium-map-regressions` for current browser acceptance.
+
 Every new workspace starts with flat DGT Ortofotos Portugal. MapLibre remains
 responsible for drawing, coordinate picking, routing, measurements and offline
 maps. It cannot be pitched in 2D and does not display estimated building blocks.

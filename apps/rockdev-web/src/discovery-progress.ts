@@ -43,6 +43,10 @@ export function scanFailure(code:string|null):string {
   if(code==='OUTSIDE_MAINLAND')return 'Skipped: the cell lies outside mainland land coverage.';
   if(code==='GEOLOGY_UNSUITABLE_CELL')return 'Skipped before prediction: the entire cell has unsuitable mapped geological context.';
   if(code==='NO_VALID_SOURCE_PIXELS')return 'No usable source pixels in this cell. This is a final outcome; no retry is scheduled.';
+  if(code==='internal_failure')return 'The download worker stopped unexpectedly. Verified files are retained; an administrator must review the failure.';
+  if(code.startsWith('dependency_'))return 'A service required by the download worker was unavailable or rejected the request. Verified files are retained.';
+  if(code==='provider_timeout'||code==='provider_transport_failed'||code==='provider_unavailable')return 'The source provider could not be reached reliably. Verified files are retained.';
+  if(code==='invalid_response')return 'A source or service response did not match the expected format. The worker stopped safely.';
   if(/lease|PAUSED/u.test(code))return 'Work was interrupted and will resume automatically.';
   if(/provider|download|dgt_|range/u.test(code))return 'Source data could not be retrieved or verified.';
   return 'The scan could not finish. Completed results are retained.';

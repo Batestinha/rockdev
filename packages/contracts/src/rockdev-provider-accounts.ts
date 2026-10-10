@@ -5,7 +5,7 @@ export const ROCKDEV_PROVIDER_ACCOUNTS_PATH = "/v1/applications/rockdev/provider
 export const ROCKDEV_PROVIDER_INTERNAL_PATH = "/internal/v2/rockdev/provider-accounts";
 export const LEGACY_DGT_ACCOUNT_ID = "935f13ab-f1bd-46eb-ae19-d18e04b3d241";
 export const LEGACY_GOOGLE_ACCOUNT_ID = "c1fb63b6-73c7-4cc3-b51e-82c107b20b6d";
-export const ProviderKeySchema = z.enum(["dgt-cdd", "google-maps"]);
+export const ProviderKeySchema = z.enum(["dgt-cdd", "google-maps", "cesium-ion"]);
 export type ProviderKey = z.infer<typeof ProviderKeySchema>;
 const Id = z.string().uuid();
 const Version = z.number().int().positive().safe();
@@ -15,6 +15,8 @@ export const ProviderCredentialSchema = z.discriminatedUnion("provider", [
     password: z.string().min(1).max(4096) }).strict(),
   z.object({ provider: z.literal("google-maps"), projectId: z.string().trim().regex(/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/u),
     apiKey: z.string().trim().regex(/^[A-Za-z0-9_-]{20,200}$/u) }).strict(),
+  z.object({ provider: z.literal("cesium-ion"),
+    accessToken: z.string().trim().min(20).max(4096).regex(/^[A-Za-z0-9_.-]+$/u) }).strict(),
 ]);
 export type ProviderCredential = z.infer<typeof ProviderCredentialSchema>;
 export const ProviderValidationSchema = z.object({
@@ -50,15 +52,16 @@ export const ProviderAccountPolicySchema = z.object({
 }).strict().refine(v => new Set(v.order).size === v.order.length, {message: "Account order contains duplicates"});
 export const ProviderCredentialGrantRequestSchema = z.object({
   schemaVersion: z.literal(2), requestId: Id, provider: ProviderKeySchema,
-  purpose: z.enum(["VALIDATE", "PREVIEW", "DOWNLOAD", "GOOGLE_VIEW"]),
+  purpose: z.enum(["VALIDATE", "PREVIEW", "DOWNLOAD", "GOOGLE_VIEW", "CESIUM_VIEW"]),
   accountId: Id.optional(), expectedCredentialVersion: Version.optional(),
   excludedAccountIds: z.array(Id).max(MAX_PROVIDER_ACCOUNTS).default([]),
   acquisitionJobId: Id.optional(), requestedTtlSeconds: z.number().int().min(30).max(300),
 }).strict().superRefine((v, ctx) => {
   if ((v.purpose === "DOWNLOAD") !== (v.acquisitionJobId !== undefined))
     ctx.addIssue({code: "custom", message: "Download grants bind exactly one job"});
-  if (v.provider === "google-maps" && !["VALIDATE", "GOOGLE_VIEW"].includes(v.purpose) ||
-      v.provider === "dgt-cdd" && v.purpose === "GOOGLE_VIEW")
+  const purposes = {"google-maps": ["VALIDATE", "GOOGLE_VIEW"],
+    "cesium-ion": ["VALIDATE", "CESIUM_VIEW"], "dgt-cdd": ["VALIDATE", "PREVIEW", "DOWNLOAD"]};
+  if (!purposes[v.provider].includes(v.purpose))
     ctx.addIssue({code: "custom", message: "Invalid provider purpose"});
   if (v.purpose === "VALIDATE" && !v.accountId)
     ctx.addIssue({code: "custom", message: "Validation requires an exact account"});
@@ -73,7 +76,7 @@ export const ProviderCredentialGrantSchema = z.object({
 export type ProviderCredentialGrant = z.infer<typeof ProviderCredentialGrantSchema>;
 export const ProviderCredentialLeaseRequestSchema = z.object({
   schemaVersion: z.literal(2), requestId: Id, grantId: Id, accountId: Id, credentialVersion: Version,
-  workerSubject: z.enum(["rockdev.dgt.worker", "rockdev.google.renderer"]), acquisitionJobId: Id.optional(),
+  workerSubject: z.enum(["rockdev.dgt.worker", "rockdev.google.renderer", "rockdev.cesium.renderer"]), acquisitionJobId: Id.optional(),
 }).strict();
 export const ProviderCredentialLeaseSchema = z.object({
   schemaVersion: z.literal(2), requestId: Id, leaseId: Id, accountId: Id, credentialVersion: Version,

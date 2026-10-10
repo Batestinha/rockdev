@@ -18,13 +18,14 @@ export interface RockdevMapViewport {
 
 export function RockdevOfflinePanel({
   mapCatalog,
-  activeSourceIds,layerIds,layers,mapRevision,sourceSha256,
+  activeSourceIds,layerIds,layers,mapRevision,sourceSha256,basemap='PLAIN',
   viewport,
   onPortablePackMounted,
 }: {
   mapCatalog?: RockdevCurrentMapCatalog;
   activeSourceIds: string[];layerIds:string[];layers:MapLayerDescriptor[];
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
+  basemap?:'TOPOGRAPHIC'|'PLAIN';
   viewport?: RockdevMapViewport;
   onPortablePackMounted: (pack: MountedNationalMapPack) => void;
 }) {
@@ -57,7 +58,7 @@ export function RockdevOfflinePanel({
   return (
     <Card size="small" className="offline-panel">
       <Space direction="vertical" className="site-detail-stack">
-        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256}
+        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
           viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
           {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/> : null}
         <Space wrap>

@@ -1,11 +1,19 @@
 import {describe,it,expect} from 'vitest';
 import {discoveryCoverageStage,DiscoveryProgressSchema,DiscoveryScanCoveragePropertiesSchema} from '@topomare/rockdev-contracts';
-import {discoveryHeadline,scanAreaMessage} from '../src/discovery-progress.js';
+import {discoveryHeadline,scanAreaMessage,scanFailure} from '../src/discovery-progress.js';
 import {discoveryCoverageGeoJson} from '../src/discovery-coverage-layer.js';
 const counts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
 const area=DiscoveryScanCoveragePropertiesSchema.parse({id:'test',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,
   areas:1,scans:counts,lidar:counts,imagery:{...counts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,cellAreaSquareMetres:262144,sourceCoverage:{lidar:{measuredAreaSquareMetres:262144,validAreaSquareMetres:131072,processedAreaSquareMetres:65536,sourceRevisions:[],sourcesTruncated:false},imagery:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false}},center:[-8,39]});
 describe('discovery lifecycle presentation',()=>{
+  it('distinguishes download worker, dependency and provider failures without promising an unscheduled retry',()=>{
+    expect(scanFailure('internal_failure')).toContain('administrator must review');
+    expect(scanFailure('dependency_identity_http_503')).toContain('service required');
+    expect(scanFailure('provider_timeout')).toContain('reached reliably');
+    expect(scanFailure('invalid_response')).toContain('expected format');
+    for(const code of ['internal_failure','dependency_platform_http_503','provider_timeout','dgt_failed'])
+      expect(scanFailure(code)).not.toContain('resume automatically');
+  });
   it('keeps unmeasured source area unknown and candidate facts separate',()=>{
     expect(scanAreaMessage({...area,scans:{...counts,total:0}})).toContain('Not scanned yet');
     expect(scanAreaMessage(area)).toContain('field confirmation');

@@ -22,8 +22,9 @@ import {
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES_BUILD_KEY]:'true' };
 const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
-  'const google3d="/v1/rockdev/maps/google-3d/";fetch(google3d+"configuration?version=2");'+
-  'addEventListener("rockdev-google-3d-allowance-denied",blockNewStarts);'+
+  'const maps3d="/v2/rockdev/maps/3d/";fetch(maps3d+"configuration");'+
+  'addEventListener("rockdev-map-3d-budget-changed",refresh);const limits=["budget_unverified","budget_limit"];'+
+  'render("cesium-ion","google-maps","CESIUM_3D","GOOGLE_3D","DGT_2D");'+
   'render("rocktypes://", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
   'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
@@ -71,6 +72,7 @@ test("compiled web releases reject development mode and missing offline shell re
     await writeFile(entry, 'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).drawpileModal, true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).google3D, 'runtime');
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).map3DContractVersion, 2);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).sharedApproaches,true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).accessContractVersion,3);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).manualSelections,true);
@@ -80,8 +82,11 @@ test("compiled web releases reject development mode and missing offline shell re
       await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
       await assert.rejects(verifyWebRelease(directory,modalEnvironment),/persistent manual selections and modular source packages/u);
     }
-    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('configuration?version=2','configuration'));
-    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/quota-aware runtime Google 3D configuration/u);
+    for(const marker of ['/v2/rockdev/maps/3d/','budget_unverified','budget_limit',
+      'rockdev-map-3d-budget-changed','cesium-ion','google-maps','CESIUM_3D','GOOGLE_3D','DGT_2D']){
+      await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
+      await assert.rejects(verifyWebRelease(directory,modalEnvironment),/budget-gated combined 3D configuration/u);
+    }
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript);
     await assert.rejects(verifyWebRelease(directory,{...modalEnvironment,[SHARED_APPROACHES_BUILD_KEY]:'false'}),/must be explicitly true/u);
     const handoff=resolve(directory,'drawpile-auth/handoff.js'),source=await readFile(handoff);
@@ -192,7 +197,7 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
   assert.doesNotMatch(releaseBuilder,
     /ROCKDEV_(?:DGT_ACQUISITION|SPATIAL_EPOCH|DISCOVERY)_ENABLED=/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=254_dgt_provider_account_provenance\.sql/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=275_published_imagery_overviews\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);

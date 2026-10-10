@@ -26,6 +26,22 @@ function work(kind:string,payload:unknown) {
 const source={sourceId:"fixture",sourceVersion:"one",nativeCrs:"EPSG:3763",resolutionMetres:.5,verticalDatum:"Cascais height datum",license:"CC BY 4.0",attribution:"DGT",analysisAllowed:true,
   assets:[{fileName:"tile.tif",sha256:contentHash("raster"),byteSize:6,metricBounds:[0,0,512,512]}]};
 const terrain={source,cell:{bounds:[0,0,512,512],haloMetres:256},sourceManifestSha256:"a".repeat(64)};
+it('dispatches display overviews without running a retired image scanner or reading a TIFF',async()=>{
+  const {config}=await setup(),hash='a'.repeat(64);
+  const payload={derivation:'PUBLISHED_RGB_OVERVIEW_V1',publicationRevision:'3',sourceSha256:'b'.repeat(64),
+    input:{key:`discovery/artifacts/sha256/aa/${hash}`,sha256:hash,byteSize:256,mediaType:'application/vnd.pmtiles'},minimumSourceZoom:13,maximumSourceZoom:19};
+  const issued=work('PUBLISH_IMAGERY_OVERVIEW',payload),published:unknown[]=[],failures:unknown[]=[];
+  const runner=vi.fn(async(script:string,args:string[])=>{
+    expect(script).toBe('publish-imagery-overviews.py');
+    const input=JSON.parse(await readFile(args[args.indexOf('--input')+1]!,'utf8'));expect(input).toEqual(payload);
+    await writeFile(args[args.indexOf('--output')+1]!,JSON.stringify({schemaVersion:1,contract:'topomare.rockdev.imagery-overview.v1',status:'COMPLETED',
+      input,display:{...payload.input,key:`discovery/artifacts/sha256/cc/${'c'.repeat(64)}`,sha256:'c'.repeat(64)},
+      minimumZoom:0,maximumZoom:12,tileCount:13,imageDigest:config.imageDigest,resources:{cpuThreads:1,wallSeconds:1,peakRssMiB:20}}));
+  });
+  expect(await new DiscoveryWorker(config,{fetch:api([issued],published,failures),runNative:runner}).runOnce()).toBe(true);
+  expect(runner).toHaveBeenCalledTimes(1);expect(failures).toEqual([]);
+  expect(DiscoveryPublishSchema.parse(published[0]).receipt.contract).toBe('topomare.rockdev.imagery-overview.v1');
+});
 async function installInput(root:string) {
   const directory=join(root,"discovery","sources",terrain.sourceManifestSha256);await mkdir(directory,{recursive:true});await writeFile(join(directory,"tile.tif"),"raster");
 }

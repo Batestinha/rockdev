@@ -1,7 +1,9 @@
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
+import {poiCategoryVisible,DEFAULT_POI_CATEGORIES} from './map-annotations.js';
 import type {RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
+import {isOsmRoad,OSM_ROAD_MIN_ZOOM} from './osm-roads.js';
 export interface OsmViewport {west:number;south:number;east:number;north:number;zoom:number}
 export interface OsmFeature {key:string;geometry:GeoJSON.LineString|GeoJSON.Point;properties:Record<string,unknown>}
 export function osmTiles(view:OsmViewport,maximumZoom:number) {
@@ -14,36 +16,64 @@ export function osmTiles(view:OsmViewport,maximumZoom:number) {
   const tiles=[];for(let x=box.west;x<=box.east;x++)for(let y=box.north;y<=box.south;y++)tiles.push({z,x,y});
   return tiles;
 }
+export interface OsmSceneFeature {
+  key:string;kind:'ROAD'|'TRAIL'|'POI'|'LABEL'|'BUILDING';
+  geometry:GeoJSON.LineString|GeoJSON.Point|GeoJSON.Polygon;
+  properties:Record<string,unknown>;
+}
+export interface OsmScenePreferences {roads?:boolean;pois:boolean;names:boolean;buildings:boolean;poiCategories?:readonly string[]}
 export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],pois:boolean,signal:AbortSignal):Promise<{features:OsmFeature[];limited:boolean}> {
-  if(view.zoom<10)return {features:[],limited:false};
-  const sources=catalog.sources.filter(s=>(s.kind==='VECTOR_TRAILS_PMTILES'&&overlayIds.includes(s.sourceId))||
-    (pois&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
-  const features:OsmFeature[]=[],seen=new Set<string>();let limited=false;
+  const result=await loadOsmSceneFeatures(catalog,view,overlayIds,{pois,names:false,buildings:false},signal);
+  return {limited:result.limited,features:result.features.flatMap(f=>f.geometry.type==='Polygon'?[]:[{...f,geometry:f.geometry}])};
+}
+export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],preferences:OsmScenePreferences,signal:AbortSignal,
+  yieldForWork:()=>Promise<void>=()=>new Promise(resolve=>setTimeout(resolve,0))):Promise<{features:OsmSceneFeature[];limited:boolean}> {
+  const sources=catalog.sources.filter(s=>(view.zoom>=10&&s.kind==='VECTOR_TRAILS_PMTILES'&&overlayIds.includes(s.sourceId))||
+    (((preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM)||preferences.pois||preferences.names||preferences.buildings)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
+  const features:OsmSceneFeature[]=[],seen=new Set<string>();let limited=false,totalCoordinates=0;
   for(const source of sources){
     if(source.kind!=='VECTOR_TRAILS_PMTILES'&&source.kind!=='VECTOR_PMTILES')continue;
     const tiles=osmTiles(view,source.maximumZoom),archive=openPersistentPmtiles(source.archiveUrl,source.sourceVersion);
+    const layers:{name:string;kind:OsmSceneFeature['kind']}[]=source.kind==='VECTOR_TRAILS_PMTILES'
+      ?[{name:source.sourceLayer,kind:'TRAIL'}]:[
+        ...(preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM?[{name:'roads',kind:'ROAD' as const}]:[]),
+        ...(preferences.names?[{name:'places',kind:'LABEL' as const},...(preferences.roads&&view.zoom>=13?[{name:'roads',kind:'LABEL' as const}]:[])]:[]),
+        ...(preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
+        ...(preferences.buildings&&view.zoom>=15?[{name:'buildings',kind:'BUILDING' as const}]:[]),
+      ];
     let next=0;
     await Promise.all(Array.from({length:Math.min(4,tiles.length)},async()=>{
       while(next<tiles.length){signal.throwIfAborted();const tile=tiles[next++]!;
         const result=await archive.getZxy(tile.z,tile.x,tile.y,signal);if(!result)continue;
         if(result.data.byteLength>8*1024**2)throw Error('OSM tile exceeds its display budget');
-        const layer=new VectorTile(new Pbf(result.data)).layers[source.kind==='VECTOR_TRAILS_PMTILES'?source.sourceLayer:'pois'];
-        if(!layer)continue;
-        for(let i=0;i<Math.min(layer.length,20000);i++){
-          if(features.length>=1800){limited=true;break;}
-          const f=layer.feature(i),p=f.properties;
-          if(source.kind==='VECTOR_PMTILES'&&(Number(p.min_zoom??15)>view.zoom||(!p.name&&view.zoom<16)))continue;
-          const geo=f.toGeoJSON(tile.x,tile.y,tile.z),parts=geo.geometry.type==='MultiLineString'?geo.geometry.coordinates.map(coordinates=>({type:'LineString' as const,coordinates})):[geo.geometry];
-          for(const geometry of parts){
-            if(features.length>=1800){limited=true;break;}
-            if(geometry.type!=='LineString'&&geometry.type!=='Point')continue;
-            const coordinates=geometry.type==='Point'?[geometry.coordinates]:geometry.coordinates;
-            if(coordinates.length>20000){limited=true;continue;}
-            let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
-            for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}
-            if(east<view.west||west>view.east||north<view.south||south>view.north)continue;
-            const key=`${source.sourceId}:${f.id??''}:${JSON.stringify(geometry.coordinates)}`;
-            if(!seen.has(key)){seen.add(key);features.push({key,geometry,properties:p});}
+        await yieldForWork();signal.throwIfAborted();let sliceStarted=performance.now();
+        const decoded=new VectorTile(new Pbf(result.data));
+        for(const {name,kind} of layers){
+          const layer=decoded.layers[name];if(!layer)continue;
+          for(let i=0;i<Math.min(layer.length,20000);i++){
+            if(i%16===0&&performance.now()-sliceStarted>=2){
+              await yieldForWork();signal.throwIfAborted();sliceStarted=performance.now();
+            }
+            if(features.length>=1800||totalCoordinates>=100000){limited=true;break;}
+            const f=layer.feature(i),p=f.properties;
+            if(kind==='ROAD'&&(!isOsmRoad(p)||Number(p.min_zoom??0)>view.zoom))continue;
+            if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;
+            if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!p.name&&view.zoom<16)||
+              !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES)))continue;
+            const geo=f.toGeoJSON(tile.x,tile.y,tile.z),parts=geo.geometry.type==='MultiLineString'
+              ?geo.geometry.coordinates.map(coordinates=>({type:'LineString' as const,coordinates})):
+              geo.geometry.type==='MultiPolygon'?geo.geometry.coordinates.map(coordinates=>({type:'Polygon' as const,coordinates})):[geo.geometry];
+            for(const geometry of parts){
+              if(geometry.type!=='LineString'&&geometry.type!=='Point'&&geometry.type!=='Polygon')continue;
+              const coordinates=geometry.type==='Point'?[geometry.coordinates]:geometry.type==='Polygon'?geometry.coordinates.flat():geometry.coordinates;
+              if(features.length>=1800||coordinates.length>20000||totalCoordinates+coordinates.length>100000){limited=true;continue;}
+              let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
+              for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}
+              if(east<view.west||west>view.east||north<view.south||south>view.north)continue;
+              if(kind==='ROAD'&&geometry.type!=='LineString')continue;
+              const key=`${source.sourceId}:${name}:${kind}:${f.id??''}:${JSON.stringify(geometry.coordinates)}`;
+              if(!seen.has(key)){seen.add(key);features.push({key,kind,geometry,properties:p});totalCoordinates+=coordinates.length;}
+            }
           }
         }
       }

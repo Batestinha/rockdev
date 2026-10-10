@@ -1,4 +1,4 @@
-import {useEffect,useState,type ReactNode} from 'react';
+import {memo,startTransition,useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
 import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
@@ -7,7 +7,7 @@ import {offlineLnegMaps} from './offline-geology.js';
 import {RockTypeTree} from './RockTypeTree.js';
 import {useLanguage} from './language.js';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,rockTypes,threeD=false,compact=false}: {
+export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,viewport,inspectLayer,error,inspection,inspecting,online,children,rockTypes,threeD=false,compact=false}: {
   rockTypes?:{selection:readonly string[];setSelection:(selection:string[])=>void};
   children?:ReactNode;threeD?:boolean;compact?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
@@ -20,32 +20,31 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
   const [lnegPage,setLnegPage]=useState(1);
   const hasGeology=layers.some(layer=>layer.id==='lneg-geological-sheets');
   const west=viewport?.west,south=viewport?.south,east=viewport?.east,north=viewport?.north,zoom=viewport?.zoom;
-  useEffect(()=>{setLnegPage(1);},[west,south,east,north]);
+  useEffect(()=>{startTransition(()=>setLnegPage(1));},[west,south,east,north]);
   useEffect(()=>{if(!hasGeology||!viewport)return;
-    if(!canListLnegMaps(viewport)){setLnegMaps(undefined);setLnegError('Zoom in to list geological maps.');return;}
+    if(!canListLnegMaps(viewport)){startTransition(()=>{setLnegMaps(undefined);setLnegError('Zoom in to list geological maps.');});return;}
     const controller=new AbortController();
     void (online?loadLnegMaps({...viewport,zoom:Math.max(8,Math.min(15,Math.floor(viewport.zoom)))},lnegPage,controller.signal):
       offlineLnegMaps(viewport,lnegPage))
-      .then(value=>{if(!controller.signal.aborted){setLnegMaps(value);setLnegError(undefined);}})
-      .catch(error=>{if(!controller.signal.aborted)setLnegError(error instanceof Error?error.message:'Geological maps unavailable');});
+      .then(value=>{if(!controller.signal.aborted)startTransition(()=>{setLnegMaps(value);setLnegError(undefined);});})
+      .catch(error=>{if(!controller.signal.aborted)startTransition(()=>setLnegError(error instanceof Error?error.message:'Geological maps unavailable'));});
     return()=>controller.abort();},[hasGeology,online,west,south,east,north,zoom,lnegPage]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
-  const groups=[{title:'Geology',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind==='GEOLOGY')},
-    {title:'Imagery',states:shownStates.filter(s=>layers.find(l=>l.id===s.id)?.kind!=='GEOLOGY')}];
+  const groups=[{title:'Underlays',states:shownStates}];
   const move=(group:MapLayerState[],index:number,offset:number)=>{const other=group[index+offset];if(!other)return;
     const next=[...states],from=next.findIndex(s=>s.id===group[index]!.id),to=next.findIndex(s=>s.id===other.id);
     next[to]=next[from]!;next[from]=other;onChange(next);};
   return <section aria-label={t("Map layers")} className={`raster-layer-panel${compact?' raster-layer-panel--compact':''}`}>
     {!compact?<Typography.Title level={5}>{t("Layers")}</Typography.Title>:null}
     {children}
-    <Typography.Paragraph type="secondary">{t(compact?'Reorder within each section. Places and paths stay above.':'Top layer in each section first. Places, discovery, scan coverage and OSM overlays stay above them.')}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t('Top layer first. Reorder any underlay; objects and paths stay above.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={tm(error)}/>:null}
-    {threeD?<Typography.Paragraph type="secondary">{t("Raster settings are retained for 2D.")}</Typography.Paragraph>:null}
+    {threeD?<Typography.Paragraph type="secondary">{t("Google photorealistic textures are the 3D basemap. Optional overlays replace surface colours; orthophotos can stretch across walls. 2D layer settings are kept separately. Measurements use retained source data.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t("{group} layers",{group:t(group.title)})}>
       <Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>
       {group.states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
-      const unavailable=threeD||layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
+      const unavailable=layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
           <Switch size="small" aria-label={t("Show {layer}",{layer:t(layer.title)})} checked={state.visible} onChange={(visible:boolean)=>update(state.id,{visible})}/></div>
@@ -53,7 +52,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
           {rockTypes.selection.length===ROCK_TYPE_LEAVES.length?t('All rock types selected'):t('{count} rock types selected',{count:rockTypes.selection.length})}
           {' · '}{t(!state.visible?'Layer off':unavailable?'Shading unavailable':error?.includes('Rock types')?'Tile loading failed':rockTypes.selection.length===0?'No shading':state.opacity===0?'Opacity is zero':viewport&&viewport.zoom<layer.minimumZoom?'Zoom in to see shading':'Layer on')}
         </Typography.Paragraph>:null}
-        {unavailable?<Typography.Text role="status" type="secondary">{t(threeD?'Shown in 2D':!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
+        {unavailable?<Typography.Text role="status" type="secondary">{t(!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={t("{layer} opacity",{layer:t(layer.title)})}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
           <Space wrap><Button size="small" disabled={index===0} aria-label={t("Move {layer} up",{layer:t(layer.title)})} onClick={()=>move(group.states,index,-1)}>↑</Button>
@@ -82,7 +81,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
         </>}]} />
       </div>;
     })}</section>)}
-    {inspectLayer?<Typography.Paragraph role="status">{t("Click the 2D map to inspect the selected layer.")}</Typography.Paragraph>:null}
+    {inspectLayer?<Typography.Paragraph role="status">{t("Click the map to inspect the selected layer.")}</Typography.Paragraph>:null}
     {inspecting?<Typography.Text role="status">{t("Reading layer…")}</Typography.Text>:null}
     {inspection?<div aria-label={t("Layer inspection")} className="raster-inspection">{inspection.samples.map((sample,i)=><div key={i}>
       <strong>{sample.status==='UNAVAILABLE'?t('No published value here'):sample.value===null?t('Source at this point'):`${sample.value.toFixed(2)} ${sample.units??''}`}</strong>
@@ -93,4 +92,4 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenMap,vie
       {sample.note?<p>{sample.note}</p>:null}
     </div>)}</div>:null}
   </section>;
-}
+});

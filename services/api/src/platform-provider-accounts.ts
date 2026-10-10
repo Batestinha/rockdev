@@ -49,7 +49,8 @@ export class HttpPlatformProviderAccounts implements PlatformProviderAccounts {
     const leaseRequestId=randomUUID();
     const lease=ProviderCredentialLeaseSchema.parse(await this.post(input.provider,'leases',{
       schemaVersion:2,requestId:leaseRequestId,grantId:grant.grantId,accountId:grant.accountId,
-      credentialVersion:grant.credentialVersion,workerSubject:input.provider==='google-maps'?'rockdev.google.renderer':'rockdev.dgt.worker',
+      credentialVersion:grant.credentialVersion,workerSubject:({'google-maps':'rockdev.google.renderer',
+        'cesium-ion':'rockdev.cesium.renderer','dgt-cdd':'rockdev.dgt.worker'} as const)[input.provider],
       ...(input.acquisitionJobId?{acquisitionJobId:input.acquisitionJobId}:{}),
     }));
     if(lease.requestId!==leaseRequestId||lease.accountId!==grant.accountId||lease.credentialVersion!==grant.credentialVersion||

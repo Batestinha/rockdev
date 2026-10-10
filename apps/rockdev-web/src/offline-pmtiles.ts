@@ -1,45 +1,48 @@
 import {mountOfflineGeology} from './offline-geology.js';
 import {mountFrozenMapLayers} from "./offline-map-layers.js";
 import {
-  canonicalJson, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
+  canonicalJson,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
   NationalMapPackManifestSchema, GeographicOfflineRegionSchema, type GeographicOfflineRegion,
   type NationalMapPackManifest,
   type RockdevMapCatalogV4,
 } from "@topomare/rockdev-contracts";
 import { clearPortableImagery, mountPortableImagery, replacePortableMapSources } from "./portable-map-registry.js";
-import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
+import { PMTiles, Protocol, EtagMismatch, type RangeResponse, type Source } from "pmtiles";
+import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapWithAbort} from './map-resource-error.js';
 import { storeGeographicSearchRegion } from "./geographic-search-offline.js";
 import {verifyApproachShardBlob} from './approach-network-worker-core.js';
 import {mountPortableApproachNetworks} from './approach-network-offline.js';
+import {displayTerrainImage} from './display-terrain-png.js';
+import type {AddProtocolAction} from 'maplibre-gl';
 
 const RANGE_CACHE = "topomare-rockdev-pmtiles-ranges-v1";
 const MAXIMUM_RANGE_BYTES = 32 * 1024 * 1024;
 const USTAR_BLOCK_BYTES = 512;
 
-async function readExactRange(response: Response, expectedBytes: number): Promise<ArrayBuffer> {
+async function readExactRange(response: Response, expectedBytes: number,signal?:AbortSignal): Promise<ArrayBuffer> {
   const declared = response.headers.get("content-length");
   if (declared !== null && Number(declared) !== expectedBytes) {
-    throw new Error("PMTiles range content length differs");
+    throw new MapResourceError('INVALID_RANGE');
   }
-  if (!response.body) throw new Error("PMTiles range response has no body");
+  if (!response.body) throw new MapResourceError('INVALID_RANGE');
   const reader = response.body.getReader();
   const result = new Uint8Array(expectedBytes);
   let offset = 0;
   try {
     while (true) {
-      const next = await reader.read();
+      const next = await (signal?mapWithAbort(reader.read(),signal):reader.read());
       if (next.done) break;
       if (offset + next.value.byteLength > expectedBytes) {
-        throw new Error("PMTiles range response exceeded its bound");
+        throw new MapResourceError('INVALID_RANGE');
       }
       result.set(next.value, offset);
       offset += next.value.byteLength;
     }
   } catch (error) {
-    await reader.cancel().catch(() => undefined);
+    void reader.cancel().catch(() => undefined);
     throw error;
-  }
-  if (offset !== expectedBytes) throw new Error("PMTiles range length differs");
+  }finally{reader.releaseLock();}
+  if (offset !== expectedBytes) throw new MapResourceError('INVALID_RANGE');
   return result.buffer;
 }
 
@@ -57,12 +60,17 @@ class PersistentRangeSource implements Source {
     signal?: AbortSignal,
     etag?: string,
   ): Promise<RangeResponse> {
+    signal=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
     if (!Number.isSafeInteger(offset) || offset < 0 ||
         !Number.isSafeInteger(length) || length < 1 || length > MAXIMUM_RANGE_BYTES) {
       throw new Error("PMTiles requested an invalid or oversized byte range");
     }
-    const cache = await caches.open(RANGE_CACHE);
+    abortMapRequest(signal);
+    // Persistence is optional while online. CacheStorage can be unavailable,
+    // full, or blocked; none of those may discard a valid network response.
+    const openedCache=mapWithAbort(Promise.resolve().then(()=>caches.open(RANGE_CACHE)),signal).catch(()=>undefined);
     const cacheRequest = new Request(this.cacheKey(offset, length));
+    let networkError:MapResourceError|undefined;
     if (navigator.onLine) {
       try {
         const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
@@ -72,24 +80,45 @@ class PersistentRangeSource implements Source {
           redirect: "error",
           ...(signal ? { signal } : {}),
         });
-        if (response.status !== 206) throw new Error(`PMTiles range returned ${response.status}`);
-        const bytes = await readExactRange(response, length);
+        if(response.status===412||response.status===416){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
+        if(response.status!==206){await response.body?.cancel();throw httpMapError(response.status);}
         const returnedEtag = response.headers.get("etag") ?? undefined;
-        await cache.put(cacheRequest, new Response(bytes, {
+        if(etag&&returnedEtag!==etag){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
+        const range=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(response.headers.get('content-range')??'');
+        const start=Number(range?.[1]),end=Number(range?.[2]),total=Number(range?.[3]);
+        if(!range||![start,end,total].every(Number.isSafeInteger)||start!==offset||end<start||
+          total<=end||end!==Math.min(offset+length-1,total-1)){
+          await response.body?.cancel();throw new MapResourceError('INVALID_RANGE');
+        }
+        const bytes = await readExactRange(response,end-start+1,signal);
+        abortMapRequest(signal);
+        // Optional persistence must not delay valid online bytes, even if the
+        // browser's CacheStorage is blocked rather than explicitly rejecting.
+        void openedCache.then(cache=>cache?.put(cacheRequest, new Response(bytes, {
           headers: {
             "content-type": "application/octet-stream",
+            'content-range':response.headers.get('content-range')!,
             ...(returnedEtag ? { etag: returnedEtag } : {}),
           },
-        }));
+        }))).catch(()=>undefined);
         return { data: bytes, ...(returnedEtag ? { etag: returnedEtag } : {}) };
       } catch (error) {
-        if (signal?.aborted) throw error;
+        abortMapRequest(signal);
+        if(error instanceof EtagMismatch||!transientMapError(error))throw error;
+        networkError=safeMapError(error);
       }
     }
-    const cached = await cache.match(cacheRequest);
-    if (!cached) throw new Error("This map tile is not in the saved offline region");
+    const cache=await mapWithAbort(openedCache,signal);
+    const cached=cache?await mapWithAbort(cache.match(cacheRequest),signal).catch(()=>undefined):undefined;
+    abortMapRequest(signal);
+    if (!cached) throw networkError??new MapResourceError('OFFLINE_MISS');
+    const cachedEtag=cached.headers.get('etag')??undefined;
+    if(etag&&cachedEtag!==etag){await cached.body?.cancel();throw new EtagMismatch('Saved map archive changed');}
+    const savedRange=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(cached.headers.get('content-range')??'');
+    const expected=savedRange?Number(savedRange[2])-Number(savedRange[1])+1:length;
+    if(savedRange&&(Number(savedRange[1])!==offset||expected<1||expected>length))throw new MapResourceError('INVALID_RANGE');
     return {
-      data: await cached.arrayBuffer(),
+      data: await readExactRange(cached,expected,signal),
       ...(cached.headers.get("etag") ? { etag: cached.headers.get("etag")! } : {}),
     };
   }
@@ -127,6 +156,21 @@ class PortableBundleSource implements Source {
 }
 
 const protocol = new Protocol({ metadata: true });
+const displayTerrariumArchives=new Set<string>();
+const mapTile:AddProtocolAction=async(request,controller)=>{
+  const response=await protocol.tilev4(request,controller);
+  // PMTiles returns null for an absent raster tile. MapLibre 5's image queue
+  // never settles null images; its supported 404 path marks the tile absent
+  // and can overzoom a real ancestor. Never fabricate imagery or elevations.
+  if(response.data===null)throw new MapResourceError('HTTP',404);
+  const archive=/^pmtiles:\/\/(.+)\/\d+\/\d+\/\d+(?:\.[a-z]+)?$/u.exec(request.url)?.[1];
+  if(archive&&displayTerrariumArchives.has(archive)&&response.data instanceof Uint8Array){
+    const image=await displayTerrainImage(response.data);
+    if(controller.signal.aborted){image.close();abortMapRequest(controller.signal);}
+    return {data:image,...(response.cacheControl?{cacheControl:response.cacheControl}:{}),...(response.expires?{expires:response.expires}:{})};
+  }
+  return {data:response.data,...(response.cacheControl?{cacheControl:response.cacheControl}:{}),...(response.expires?{expires:response.expires}:{})};
+};
 let installed = false;
 const archives = new Map<string, PMTiles>();
 const nationalArchiveKeys = new Set<string>();
@@ -237,12 +281,14 @@ async function hashPortableBlob(
 }
 
 export function installPersistentPmtilesProtocol(
-  addProtocol: (scheme: string, handler: Protocol["tile"]) => void,
+  addProtocol: (scheme: string, handler: AddProtocolAction) => void,
   url: string,
   sourceVersion: string,
+  displayTerrarium=false,
 ): PMTiles {
+  if(displayTerrarium)displayTerrariumArchives.add(url);
   if (!installed) {
-    addProtocol("pmtiles", protocol.tile);
+    addProtocol("pmtiles", mapTile);
     installed = true;
   }
   const key = `${sourceVersion}\u0000${url}`;
@@ -266,7 +312,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5|6|7|8|9|10; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6|7|8|9|10|11; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
 }
 export async function verifyAndMountNationalMapPack(
@@ -324,15 +370,21 @@ export async function verifyAndMountNationalMapPack(
         polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
       const hashes=new Map<string,string>();
       for(const value of [coverage,...manifest.plan.mapLayers.layers])hashes.set(canonicalJson(value),await digest(value));
+      if(manifest.schemaVersion===11){const sources={coverage,imagery:manifest.plan.imagery};hashes.set(canonicalJson(sources),await digest(sources));}
       for(const network of manifest.plan.approachNetworks??[])hashes.set(canonicalJson(network.manifest),await digest(network.manifest));
-      const expected=createNationalMapPackPlan(manifest.plan.catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound map source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology,manifest.plan.approachNetworks);
+      const expected=createNationalMapPackPlan(manifest.plan.catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound map source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology,manifest.plan.approachNetworks,manifest.plan.imagery);
       if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map data and selection");
     } else {
       const binding=manifest!.files[index]!;
       if(binding.byteSize!==entry.byteSize)throw new Error("Map file size differs from its manifest");
       if(await hashPortableBlob(file.slice(offset,offset+entry.byteSize),8_589_934_592)!==binding.sha256)
         throw new Error("Map file digest differs from its manifest");
-      if(binding.kind==="ROUTING") {
+      if(binding.kind==='IMAGERY_PROVENANCE'){
+        if(entry.byteSize>8*1024**2)throw Error('Imagery provenance exceeds its byte bound');
+        const text=new TextDecoder('utf8',{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
+        const proof=assertPackImageryProvenance(JSON.parse(text),manifest!.plan);
+        if(text!==canonicalJson(proof))throw Error('Imagery provenance must be canonical');
+      }else if(binding.kind==="ROUTING") {
         if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw new Error("Offline routing differs from its frozen graph");
       } else if(binding.kind==='APPROACH_NETWORK_MANIFEST'){
         if(entry.byteSize>8*1024**2)throw Error('Approach manifest exceeds its size bound');
@@ -381,7 +433,7 @@ export async function verifyAndMountNationalMapPack(
   await beforeMount?.(manifest);
   // Validate all bytes before publishing any source into the map protocol.
   const mapBindings=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
+    if(binding.kind==='IMAGERY_PROVENANCE'||binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
     const source=manifest.plan.catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the source index");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`

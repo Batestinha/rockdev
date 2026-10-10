@@ -6,13 +6,13 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
-import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, RockdevMapCatalogV4Schema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
-import {readPinnedApproachShard, PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import { canonicalJson,assertPackImageryProvenance,ResolvedImagerySourceSchema,OfflineGeologyPacketSchema, NationalMapPackPlanSchema, RockdevMapCatalogV4Schema, nationalPackTiles,boundsIntersect,polygonBounds, type NationalMapPackPlan,type ResolvedImagerySource } from "@topomare/rockdev-contracts";
+import {readPinnedApproachShard, PublishedRasterReader,publishedMapRowsSql,publishedImageryCandidates,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,clipTileToExtent,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v(?:[5-9]|10)-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v(?:[5-9]|10|11)-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6|7|8|9|10=10;
+  private version:5|6|7|8|9|10|11=11;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -67,7 +67,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9,10].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9,10,11].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   private async replanV7(client:PoolClient):Promise<boolean> {
     const candidate=(await client.query<{id:string;actor_user_id:string;plan:unknown;plan_sha256:string}>(`
@@ -138,7 +138,7 @@ export class NationalMapPackWorker {
       JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id
       JOIN rockdev.national_map_pack_requests r ON r.id=p.pack_id
       WHERE w.state='READY' AND p.expires_at>clock_timestamp()
-        AND r.plan->>'schemaVersion' IN ('5','6','7','8','9')
+        AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11')
         AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e
           WHERE e.pack_id=p.pack_id AND e.event='DELIVERY_READY')
       ORDER BY p.recorded_at,p.pack_id LIMIT 1`);
@@ -150,14 +150,14 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE (r.plan->>'schemaVersion' IN ('8','9') OR EXISTS(
+      WHERE (r.plan->>'schemaVersion' IN ('8','9','10','11') OR EXISTS(
         SELECT 1 FROM rockdev.national_map_pack_publications p WHERE p.pack_id=r.id))
         AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
     let plan:NationalMapPackPlan;
     try {
       plan=NationalMapPackPlanSchema.parse(row.plan);this.version=plan.schemaVersion;
-      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch,plan.mapLayers,plan.scanCoverage,plan.geology,plan.approachNetworks))!==row.plan_sha256)
+      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch,plan.mapLayers,plan.scanCoverage,plan.geology,plan.approachNetworks,plan.imagery))!==row.plan_sha256)
         throw new Error("Map work differs from its immutable plan");
       await client.query("UPDATE rockdev.national_map_pack_work SET state='BUILDING',failure_code=NULL WHERE pack_id=$1",[row.id]);
       await this.event(client,row.id,"BUILDING",{completedFiles:row.completed_files});
@@ -215,6 +215,29 @@ export class NationalMapPackWorker {
   }
   private async buildFile(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean> {
     const file=plan.files[index]!,b=plan.request.bounds,root=this.config.dataRoot,mapRoot=this.config.archiveRoot;
+    if(file.kind==='IMAGERY_PROVENANCE'){
+      const tilesPath=this.path(plan.packId,'tiles');
+      if(!await exists(tilesPath)||(await lstat(tilesPath)).size>8*GIB)throw Error('Resolved imagery staging is unavailable');
+      const db=new DatabaseSync(tilesPath,{readOnly:true}),tiles:unknown[]=[];let size=0;
+      try{
+        const count=(db.prepare('SELECT count(*) n FROM tiles').get() as {n:number}).n;
+        if(count>20_000)throw Error('Imagery provenance exceeds its tile bound');
+        for(const raw of db.prepare(`SELECT t.z,t.x,t.y,t.sha256,t.data,p.sources FROM tiles t JOIN imagery_provenance p USING(z,x,y)
+          WHERE length(p.sources)<=8192 AND length(t.data) BETWEEN 1 AND 8388608 ORDER BY t.z,t.x,t.y LIMIT 20001`).iterate()){
+          const row=raw as {z:number;x:number;y:number;sha256:string;data:Uint8Array;sources:string};
+          if(createHash('sha256').update(row.data).digest('hex')!==row.sha256)throw Error('Resolved imagery staging digest changed');
+          const tile={coordinate:[row.z,row.x,row.y],sha256:row.sha256,sources:JSON.parse(row.sources)};
+          size+=Buffer.byteLength(canonicalJson(tile));if(size>8*1024**2-2048)throw Error('Imagery provenance exceeds its byte bound');tiles.push(tile);
+        }
+        if(tiles.length!==count)throw Error('Resolved imagery staging has incomplete provenance');
+      }finally{db.close();}
+      const proof=assertPackImageryProvenance({schemaVersion:1,contract:'topomare.rockdev.pack-imagery-provenance.v1',
+        policy:plan.imagery?.policy,localPublicationRevision:plan.imagery?.localPublicationRevision,sourceBindingSha256:file.sourceSha256,tiles},plan);
+      const bytes=Buffer.from(canonicalJson(proof));await admit(root,bytes.length);await writeFile(output,bytes,{flag:'wx',mode:0o600});
+      // Keep the exact staging until the proof's immutable FILE_READY receipt
+      // commits. The next raster or final pack cleanup releases it safely.
+      return true;
+    }
     if(file.kind==='APPROACH_NETWORK_MANIFEST'||file.kind==='APPROACH_NETWORK_SHARD'){
       const network=plan.approachNetworks?.find(n=>n.binding.releaseId===file.sourceVersion);
       if(!network||mapDigest(network.manifest)!==network.binding.manifestSha256)throw Error('Frozen authoring network manifest changed');
@@ -259,6 +282,15 @@ export class NationalMapPackWorker {
       } else {await admit(root,8*1024**2);await writeFile(planPath,canonicalJson(plan),{flag:"wx",mode:0o600});}
       if(await exists(tilesPath)&&(await lstat(tilesPath)).size>8*GIB)throw new Error("Tile staging exceeds its bound");
       const tiles=nationalPackTiles(b,file.minimumZoom!,file.maximumZoom!),keys=new Set(tiles.map(t=>t.join("/")));
+      if(file.kind!=='ORTHOPHOTO_MOSAIC'&&plan.schemaVersion===11&&await exists(tilesPath)){
+        const provenanceIndex=plan.files.findIndex(f=>f.kind==='IMAGERY_PROVENANCE');
+        if(provenanceIndex>=0&&index>provenanceIndex&&
+          (await client.query('SELECT 1 FROM rockdev.national_map_pack_file_receipts WHERE pack_id=$1 AND ordinal=$2',[plan.packId,provenanceIndex])).rowCount){
+          const retained=new DatabaseSync(tilesPath,{readOnly:true});let imagery=false;
+          try{imagery=!!retained.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imagery_provenance'").get();}finally{retained.close();}
+          if(imagery)await this.remove(client,plan.packId,tilesPath);
+        }
+      }
       const database=new DatabaseSync(tilesPath);
       try {
         database.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS tiles(z INTEGER,x INTEGER,y INTEGER,sha256 TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(z,x,y))");
@@ -266,7 +298,7 @@ export class NationalMapPackWorker {
         if(existing.length>20_000||existing.some(t=>!keys.has(`${t.z}/${t.x}/${t.y}`)))throw new Error("Retained tile coordinates differ from selected extent");
         if(file.kind==='ORTHOPHOTO_MOSAIC'){
           database.exec('CREATE TABLE IF NOT EXISTS imagery_extent(id INTEGER PRIMARY KEY CHECK(id=1),sha256 TEXT NOT NULL)');
-          const expected=mapDigest({version:2,extent:b});
+          const expected=mapDigest(plan.schemaVersion===11?{version:3,extent:b,sourceBinding:file.sourceSha256,imagery:plan.imagery}:{version:2,extent:b});
           const retained=database.prepare('SELECT sha256 FROM imagery_extent WHERE id=1').get() as {sha256:string}|undefined;
           if(retained&&retained.sha256!==expected)throw Error('Retained imagery extent differs from the request');
           if(!retained){
@@ -290,18 +322,36 @@ export class NationalMapPackWorker {
         }
         const done=new Set(existing.map(t=>`${t.z}/${t.x}/${t.y}`));
         const remaining=tiles.filter(t=>!done.has(t.join("/")));
+        const recordProvenance=file.kind==='ORTHOPHOTO_MOSAIC'&&plan.schemaVersion===11;
+        if(recordProvenance){
+          database.exec('CREATE TABLE IF NOT EXISTS imagery_provenance(z INTEGER,x INTEGER,y INTEGER,sources TEXT NOT NULL,PRIMARY KEY(z,x,y))');
+          const proofs=database.prepare('SELECT count(*) n FROM imagery_provenance p JOIN tiles t USING(z,x,y)').get() as {n:number};
+          if(proofs.n!==existing.length)throw Error('Retained imagery lacks its atomically recorded provenance');
+        }
+        const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
         // Raw official imagery is retained in this selected pack, with its exact
         // output digests; the shared online cache is independently evictable.
         const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot,
-          ...(file.kind==='ORTHOPHOTO_MOSAIC'?{extent:b}:{})});
+          ...(file.kind==='ORTHOPHOTO_MOSAIC'?{extent:b}:{}),...(recordProvenance?{recordProvenance:true,offlineOnly:true,publishedImagery:{candidates:async(revision:string,z:number,x:number,y:number)=>{
+            if(!plan.imagery||revision!==plan.imagery.localPublicationRevision)throw Error('Local imagery revision differs from the frozen pack');
+            const bounds=publishedTileBounds(z,x,y);
+            const rows=plan.imagery.publications.filter(p=>polygonBounds(p.receipt.footprint).some(b=>boundsIntersect(b,[...bounds])))
+              .map(p=>({revision:p.revision,receipt:p.receipt,...(p.overview?{overview:p.overview}:{}),source_sha256:p.source.sourceSha256,native_resolution:p.source.nativeResolutionMetres,
+                manifest:{...p.source}}));
+            return publishedImageryCandidates(rows,reader,z,x,y);
+          }}}:{})});
         const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
-        const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
         const cartaPacket=layer?.kind==='GEOLOGY'?OfflineGeologyPacketSchema.parse((await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0]?.packet):undefined;
         if(cartaPacket&&mapDigest(cartaPacket)!==plan.geology?.contextSha256)throw Error('Frozen geology context changed');
         for(const [z,x,y] of remaining.slice(0,64)) {
           await admit(root,8*1024**2);
-          let bytes:Buffer;
-          if(file.kind==='ORTHOPHOTO_MOSAIC')bytes=await service.tile(file.sourceId,file.sourceVersion,z,x,y);
+          let bytes:Buffer,sources:ResolvedImagerySource[]|undefined;
+          if(file.kind==='ORTHOPHOTO_MOSAIC'){
+            if(recordProvenance){const delivery=await service.browserTile(file.sourceId,file.sourceVersion,z,x,y,plan.imagery!.localPublicationRevision);
+              if(!delivery.complete||!delivery.resolvedSources)throw new NationalTileError('partial_provider_outage',503);
+              bytes=delivery.bytes;sources=ResolvedImagerySourceSchema.array().max(160).parse(delivery.resolvedSources);
+            }else bytes=await service.tile(file.sourceId,file.sourceVersion,z,x,y);
+          }
           else if(layer?.kind==='GEOLOGY'){
             if(!cartaPacket||layer.revision!==cartaPacket.revision)throw Error('Frozen geology revision differs from the pack');
             if(cartaPacket.schemaVersion===2){
@@ -331,7 +381,14 @@ export class NationalMapPackWorker {
             const rows=candidates.filter(row=>cells.has(`${row.source_sha256}:${canonicalJson(row.receipt.footprint)}`));
             bytes=await reader.tile(rows,layer.kind,z,x,y,file.kind==='DERIVED_VALUES');
           }
-          database.prepare("INSERT INTO tiles VALUES(?,?,?,?,?)").run(z,x,y,createHash("sha256").update(bytes).digest("hex"),bytes);
+          const sourceJson=sources?canonicalJson(sources):undefined;
+          if(sourceJson&&Buffer.byteLength(sourceJson)>8192)throw Error('Imagery tile provenance exceeds its byte bound');
+          database.exec('BEGIN IMMEDIATE');
+          try{
+            database.prepare("INSERT INTO tiles VALUES(?,?,?,?,?)").run(z,x,y,createHash("sha256").update(bytes).digest("hex"),bytes);
+            if(sourceJson)database.prepare('INSERT INTO imagery_provenance VALUES(?,?,?,?)').run(z,x,y,sourceJson);
+            database.exec('COMMIT');
+          }catch(error){database.exec('ROLLBACK');throw error;}
         }
         if(remaining.length>64)return false;
       } finally {database.close();}
@@ -339,7 +396,8 @@ export class NationalMapPackWorker {
       await run(this.config.nationalPython??"/opt/geospatial/bin/python",[this.config.nationalImageryScript??"/workspace/scripts/build-national-pack-imagery.py",
         "--tiles",tilesPath,"--output",output,"--plan",planPath,"--source",file.sourceId],root,output);
       await run(this.config.pmtilesExecutable,["verify",output],root);
-      await this.remove(client,plan.packId,tilesPath);await this.remove(client,plan.packId,planPath);return true;
+      if(file.kind!=='ORTHOPHOTO_MOSAIC'||plan.schemaVersion!==11)await this.remove(client,plan.packId,tilesPath);
+      await this.remove(client,plan.packId,planPath);return true;
     }
     if(file.kind==="ROUTING")throw new Error("Routing files are retired from new map downloads");
     const source=plan.catalog.sources.find(s=>s.sourceId===file.sourceId);

@@ -12,6 +12,7 @@ const mapCatalogApi = await readFile(
 );
 const mapLayers = await readFile(new URL("../src/useMapLayers.ts", import.meta.url), "utf8");
 const legend = await readFile(new URL("../src/MapLegend.tsx", import.meta.url), "utf8");
+const cesiumStyles = await readFile(new URL("../src/cesium-map.css", import.meta.url), "utf8");
 
 function declarationBlock(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
@@ -21,12 +22,38 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
-  it('preserves the Google view preference while temporarily editing access on the main map',()=>{
+  it('removes Map tools and its Place marker button without removing Propose or active editors',()=>{
+    expect(legend).not.toContain("section('tools'");
+    expect(legend).not.toContain('controls.tools');
+    expect(workspace).not.toContain('mapLegendTools');
+    expect(workspace).not.toContain('t("Place marker")');
+    expect(workspace).toContain('t("Propose")');
+    expect(workspace).toContain('onCoordinatePick={(longitude, latitude) => {');
+    expect(declarationBlock('.workspace-map-notices .draft-marker-sheet')).toContain('background: var(--workspace-ffffff);');
+  });
+  it('closes the entire mobile search surface and keeps retained-work notices below map controls',()=>{
+    expect(workspace).toContain('const mobileSearchVisible=mobileSearchOpen||filtersOpen;');
+    expect(workspace).toContain('const closeMobileSearch=()=>{setMobileSearchOpen(false);setFiltersOpen(false);};');
+    expect(workspace).toContain('className="workspace-global-notices"');
+    expect(styles).not.toContain('.app-shell-content > .rockdev-alert');
+    expect(declarationBlock('.workspace-global-notices')).toContain('z-index: 4;');
+    expect(declarationBlock('.workspace-global-notices .ant-btn')).toContain('white-space: normal;');
+  });
+  it('places OSM roads directly above the independent OSM trails control',()=>{
+    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeGreaterThan(0);
+    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeLessThan(legend.indexOf('aria-label={t("Show OSM trails")}'));
+    expect(workspace).toContain('roadsEnabled={osm.layers.roads}');
+    expect(workspace).toContain('roadsAvailable:osmPoisAvailable');
+  });
+  it('keeps native editing in the Cesium view without forcing a 2D handoff',()=>{
     const effect=workspace.slice(workspace.indexOf("useEffect(()=>{if(accessMap)"),workspace.indexOf("[Boolean(accessMap)]",workspace.indexOf("useEffect(()=>{if(accessMap)")));
     expect(effect).toContain("setCanvasTool('BROWSE')");
     expect(effect).not.toContain('setSelectingScanCells');
     expect(effect).not.toContain('setViewMode');
-    expect(workspace).toContain('if (googleUnavailableReason&&!accessMap)');
+    expect(workspace).toContain("viewMode==='GOOGLE_3D'&&googleFeatureFallback");
+    expect(workspace).toContain("const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode");
+    expect(workspace).not.toContain('const mapEditing=');
+    expect(workspace).not.toContain('googleUnavailableReason');
   });
   it("keeps archived, busted and characteristics filters in the map legend rather than the toolbar", () => {
     const toolbar=workspace.slice(workspace.indexOf('<Card size="small" className="rockdev-command-bar"'),workspace.indexOf('</Card>',workspace.indexOf('className="rockdev-command-bar"')));
@@ -35,7 +62,7 @@ describe("compact map chrome", () => {
     expect(toolbar).not.toContain('CharacteristicFilterControl');
     expect(workspace).toContain('characteristicFilters:<CharacteristicFilterControl inline');
     expect(legend).toContain('controls.archiveFilter');
-    expect(legend).toContain('className="legend-characteristic-filters"');
+    expect(legend).toContain("section('characteristics','Characteristics'");
   });
 
   it("never hides the live rock-type raster behind the offline feature flag", () => {
@@ -65,18 +92,31 @@ describe("compact map chrome", () => {
 
   it("keeps the compact scan key visible and bounds expanded legend content", () => {
     const legend = declarationBlock(".rockdev-map-legend");
-    expect(legend).toContain("width: 205px;");
+    expect(legend).toContain("width: 236px;");
+    expect(declarationBlock('.rockdev-map-legend[open]')).toContain('width: 236px;');
     expect(legend).toContain("height: auto;");
     expect(legend).toContain("max-height: min(420px, calc(100% - 20px));");
     expect(legend).toContain("overflow-y: auto;");
     expect(legend).toContain("overflow-x: hidden;");
   });
 
-  it("renders attribution as a substantially smaller edge strip", () => {
-    const attribution = declarationBlock(".map-attribution");
-    expect(attribution).toContain("padding: 1px 3px;");
-    expect(attribution).toContain("font-size: 9px;");
-    expect(attribution).toContain("line-height: 1.1;");
+  it("keeps the unified attribution compact without inheriting the SDK's smaller font", () => {
+    const attribution = declarationBlock(".map-unified-attribution .map-attribution");
+    expect(attribution).toContain("padding: 2px 5px;");
+    expect(attribution).toContain("font-size: 11px;");
+    expect(attribution).toContain("line-height: 1.3;");
+    expect(cesiumStyles).toMatch(/\.cesium-map-credits \.cesium-widget-credits\s*\{[^}]*font-size: inherit;/u);
+    const boundedLegend=declarationBlock('.rockdev-map-workspace .rockdev-map-frame .rockdev-map-legend');
+    expect(boundedLegend).toContain('margin: 0;');
+    expect(boundedLegend).toContain('top: var(--map-legend-top);');
+    expect(cesiumStyles).toContain('display: flow-root;');
+    expect(cesiumStyles).not.toContain('flex: 1 1 200px');
+    const action=declarationBlock('.rockdev-map-frame .workspace-mobile-propose-fab');
+    expect(action).toContain('position: absolute;');
+    expect(action).toContain('var(--map-credit-height, 30px)');
+    expect(action).toContain('var(--map-native-credit-height)');
+    expect(workspace).toContain("{mainView==='browse'?mobilePropose:null}");
+    expect(workspace).toContain("{mainView==='map'?mobilePropose:null}");
   });
 
   it("does not render or calculate an imagery-availability toast", () => {

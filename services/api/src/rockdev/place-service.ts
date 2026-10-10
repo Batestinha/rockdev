@@ -54,6 +54,8 @@ import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
 import { RockdevPlaceCommandService } from "./place-command-service.js";
+import {RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema} from '@topomare/rockdev-contracts';
+import {mapChildrenCursor,nextMapChildrenCursor} from './map-children-cursor.js';
 
 interface ContainerRow {
   id: string;
@@ -528,6 +530,52 @@ export class RockdevPlaceService {
     } finally {
       if(!snapshotClient)client.release();
     }
+  }
+
+  async mapChildren(actorUserId:string,raw:unknown){
+    const query=RockdevMapChildrenQuerySchema.parse(raw);
+    await this.requirePermission(actorUserId,'rockdev.view');
+    let cursor:ReturnType<typeof mapChildrenCursor>;
+    try{cursor=mapChildrenCursor(query);}catch{throw new RockdevPlaceError('invalid_cursor','Map child cursor is invalid for this parent or viewport');}
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query("SET LOCAL statement_timeout='5s'");
+      if(query.parentPlaceId){
+        const permitted=await client.query<{available:boolean}>(`WITH RECURSIVE ancestors AS (
+          SELECT id,parent_id,lifecycle,tombstoned_at,1 depth FROM rockdev.development_place_containers WHERE id=$1
+          UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at,child.depth+1
+            FROM rockdev.development_place_containers parent JOIN ancestors child ON parent.id=child.parent_id WHERE child.depth<32)
+          SELECT EXISTS(SELECT 1 FROM ancestors) AND NOT EXISTS(SELECT 1 FROM ancestors
+            WHERE tombstoned_at IS NOT NULL OR (NOT $2 AND lifecycle='ARCHIVED')
+              OR rockdev.product_place_is_quarantined(id,NULL)) available`,[query.parentPlaceId,query.includeArchived]);
+        if(!permitted.rows[0]?.available)throw new RockdevPlaceError('place_not_found','Map parent is unavailable');
+      }
+      const page=await client.query<{kind:'B'|'C';id:string}>(`WITH children AS (
+        SELECT 'C'::text kind,place.id FROM rockdev.development_place_containers place
+        WHERE place.parent_id IS NOT DISTINCT FROM $1::uuid AND place.tombstoned_at IS NULL
+          AND ($2::boolean OR place.lifecycle<>'ARCHIVED') AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
+          AND ($5::double precision IS NULL OR ST_Intersects(place.footprint,ST_MakeEnvelope($5,$6,$7,$8,4326)))
+        UNION ALL SELECT 'B'::text,boulder.id FROM rockdev.boulders boulder
+        WHERE boulder.parent_place_id IS NOT DISTINCT FROM $1::uuid AND boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND ($2::boolean OR boulder.archived_at IS NULL) AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
+          AND ($5::double precision IS NULL OR ST_Intersects(boulder.location,ST_MakeEnvelope($5,$6,$7,$8,4326))))
+        SELECT kind,id FROM children WHERE $3::text IS NULL OR (kind,id)>($3::text,$4::uuid)
+        ORDER BY kind,id LIMIT $9`,[query.parentPlaceId??null,query.includeArchived,cursor?.kind??null,cursor?.id??null,
+        query.west??null,query.south??null,query.east??null,query.north??null,query.limit+1]);
+      const selected=page.rows.slice(0,query.limit),canCurate=await this.mayCurate(actorUserId);
+      const containerIds=selected.filter(row=>row.kind==='C').map(row=>row.id),boulderIds=selected.filter(row=>row.kind==='B').map(row=>row.id);
+      const containers=containerIds.length?await client.query<ContainerRow>(`${this.containerSelect()} WHERE place.id=ANY($1::uuid[])`,[containerIds]):{rows:[]};
+      const boulders=boulderIds.length?await client.query<BoulderRow>(`${this.boulderSelect()} WHERE boulder.id=ANY($1::uuid[])`,[boulderIds]):{rows:[]};
+      const records=new Map<string,RockdevPlaceV5>([
+        ...containers.rows.map(row=>[row.id,this.containerRecord(row,actorUserId,canCurate)] as const),
+        ...boulders.rows.map(row=>[row.id,this.boulderRecord(row,actorUserId,canCurate)] as const),
+      ]);
+      const result=RockdevMapChildrenPageSchema.parse({schemaVersion:1,contract:'topomare.rockdev.map-children.v1',
+        parentPlaceId:query.parentPlaceId??null,places:selected.map(row=>records.get(row.id)),
+        nextCursor:page.rows.length>query.limit?nextMapChildrenCursor(query,selected.at(-1)!):null});
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 
   async treeV4(

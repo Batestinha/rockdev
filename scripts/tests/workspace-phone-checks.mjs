@@ -1,7 +1,7 @@
 // Real Workspace and touch input at phone dimensions; synthetic API boundary only.
 import assert from 'node:assert/strict';
 
-export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,tapPoint}){
+export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,phoneSector,offlineFieldEnabled,tapPoint}){
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
   const survey=process.env.ROCKDEV_PHONE_SURVEY==='true';
   for(const [width,height] of [[320,568],[360,640],[390,844],[430,932],[568,320],[844,390],[390,450]]){
@@ -25,30 +25,39 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   }
   if(survey)return;
   await evaluate(`window.phoneInput=[];window.phoneClickCount=0;for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click'])document.addEventListener(type,e=>{
-    if(type==='click')window.phoneClickCount+=1;
-    if(window.phoneInput.length<200){const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}},true)`);
+    if(type==='click'){window.phoneClickCount+=1;if(window.phoneTouchTarget?.contains(e.target))window.phoneTargetClickCount+=1;}
+    if(window.phoneInput.length===200)window.phoneInput.shift();const row={type,x:e.clientX,y:e.clientY,tag:e.target.tagName,target:e.target?.closest('button,[role=separator]')?.outerHTML.slice(0,180)??e.target?.tagName};window.phoneInput.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);},true)`);
   const resize=async(width,height)=>{
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
     await evaluate('window.scrollTo(0,0)');await delay(350);
   };
-  const tap=async(selector)=>{
-    const point=await eventually(()=>evaluate(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!e||e.disabled)throw Error('Missing touch control: '+${JSON.stringify(selector)});
-      e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-      const top=document.elementFromPoint(x,y);if(!e.contains(top))throw Error('Touch control is covered: '+${JSON.stringify(selector)}+' by '+top?.outerHTML.slice(0,300));return {x,y};})()`),5000);
-    const clicksBefore=await evaluate('window.phoneClickCount');
+  const tap=async(selector,resolveTarget)=>{
+    const resolve=resolveTarget??`[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`;
+    // Scrolling and a sheet resize can move the target after a synchronous
+    // bounding-box read. Require resting, uncovered geometry before trusted
+    // touch input; a click somewhere else must not count as a successful tap.
+    const ready=()=>eventually(()=>evaluate(`(async()=>{const e=${resolve};if(!e||e.disabled||!e.getClientRects().length)throw Error('Missing touch control: '+${JSON.stringify(selector)});
+      e.scrollIntoView({block:'center',behavior:'instant'});let last,stableSince=performance.now();const deadline=stableSince+3000;
+      while(performance.now()<deadline){await new Promise(requestAnimationFrame);const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+        if(!e.isConnected||e.disabled||!e.getClientRects().length)throw Error('Touch control changed: '+${JSON.stringify(selector)});
+        const top=document.elementFromPoint(x,y),point={x,y};
+        if(!last||Math.hypot(x-last.x,y-last.y)>.25||!e.contains(top))stableSince=performance.now();
+        if(performance.now()-stableSince>=150){window.phoneTouchTarget=e;window.phoneTargetClickCount=0;return {...point,clicksBefore:window.phoneClickCount};}last=point;
+      }throw Error('Touch control never settled uncovered: '+${JSON.stringify(selector)});})()`),5000);
+    let point=await ready();
     await tapPoint(point);await delay(350);
     // Chromium can suppress the first synthesized click after a raw CDP touch
     // gesture. Retry only when the browser emitted no click at all.
-    if(await evaluate('window.phoneClickCount')===clicksBefore){await tapPoint(point);await delay(350);}
+    if(await evaluate('window.phoneClickCount')===point.clicksBefore){point=await ready();await tapPoint(point);await delay(350);}
+    assert(await evaluate('window.phoneTargetClickCount>0'),'Trusted touch missed its intended control: '+selector);
   };
-  const named=async(text,tag='button')=>{
-    await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
-      const e=[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length>0&&!e.disabled);
-      if(!e)throw Error('Missing enabled touch target: '+${JSON.stringify(text)});e.dataset.phoneTarget='true';})()`);
-    await tap('[data-phone-target]');
-  };
-  const fit=async(name)=>{
-    const clipped=await evaluate(`(()=>{const rail=document.querySelector('#workspace-context'),outer=rail.getBoundingClientRect();
+  const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length>0&&!e.disabled)`);
+  const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
+    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
+    return [...(row?.querySelectorAll(':scope > div > button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
+  const fit=async(name,selector='#workspace-context')=>{
+    assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
+    const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
       return [...rail.querySelectorAll('button,input,textarea,.ant-select,.ant-card-head-title')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')
         .map(e=>({label:e.getAttribute('aria-label')??e.textContent.trim().slice(0,80),left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right}))
         .filter(r=>r.left<outer.left-1||r.right>outer.right+1);})()`);
@@ -69,6 +78,16 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(350);
   };
   const panelHeight=()=>evaluate("document.querySelector('#workspace-context').getBoundingClientRect().height");
+  const settledSheet=async detent=>{
+    // React's data attribute changes before the 220 ms height transition is
+    // painted. Check the declared resting geometry before reading it or starting
+    // another gesture; do not retry gestures or weaken the expected dimensions.
+    await eventually(()=>evaluate(`(()=>{const panel=document.querySelector('#workspace-context');
+      const expected=${JSON.stringify(detent)}==='near-full'?innerHeight-16:
+        ${JSON.stringify(detent)}==='intermediate'?innerHeight/2:Math.min(152,Math.max(120,innerHeight*.17));
+      return panel?.dataset.sheetDetent===${JSON.stringify(detent)}&&!panel.dataset.dragging&&
+        Math.abs(panel.getBoundingClientRect().height-expected)<=2;})()`),3000);
+  };
   const handle=()=>evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()");
   const fill=async(selector,value)=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing form field');
     Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
@@ -76,7 +95,6 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await resize(390,844);
   await tap('[aria-label="Account and settings"]');await tap('.app-shell-utilities [aria-label="Idioma"]');
   await named('English','.ant-select-item-option');await eventually(()=>evaluate("document.documentElement.lang==='en'"));
-  await tap('[aria-label="Account and settings"]');
   if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
     await tap('[aria-label="Account and settings"]');
   await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
@@ -93,35 +111,31 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
-  await evaluate(`(()=>{document.querySelector('[data-phone-target]')?.removeAttribute('data-phone-target');
-    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.textContent.includes('Fixture boulder'));
-    const button=[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()==='Show on map');
-    if(!button)throw Error('Missing Fixture boulder map action');button.dataset.phoneTarget='true';})()`);
-  await tap('[data-phone-target]');
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await browsePlace('Fixture boulder');
+  await settledSheet('intermediate');
   const intermediateHeight=await panelHeight();
   assert(Math.abs(intermediateHeight-422)<=2,'Map selection did not open at the 50% intermediate detent');
   await record('phone-map-selection-opens-intermediate',true);
   const downToPeek=await handle();await gesture(downToPeek,{x:downToPeek.x,y:downToPeek.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  await settledSheet('peek');
   const peekHeight=await panelHeight();
   assert(peekHeight>=120&&peekHeight<=153,'Sheet did not settle at the peek detent');
   assert(await evaluate("document.querySelector('.workspace-detail-panel--compact')!==null"),'Peek does not expose a glanceable card');
   assert.equal(await evaluate("[...document.querySelectorAll('#workspace-context button')].some(e=>e.textContent.trim()==='Details')"),false,'Peek still exposes the Details button');
   await record('phone-sheet-peek-without-expand-button',true);
   const upToIntermediate=await handle();await gesture(upToIntermediate,{x:upToIntermediate.x,y:upToIntermediate.y-260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   const start=await handle();await gesture(start,{x:start.x,y:start.y-350});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='near-full'"));
+  await settledSheet('near-full');
   assert((await panelHeight())>800,'Touch drag did not snap to the near-full detent');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),mapHeight,'Dragging the sheet rebuilt the map geometry');
   await record('phone-sheet-snaps-near-full',true);
   const down=await handle();await gesture(down,{x:down.x,y:down.y+300});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   assert(Math.abs((await panelHeight())-intermediateHeight)<=2,'Sheet did not snap exactly back to intermediate');
   await record('phone-sheet-snaps-intermediate',true);
   const downAgain=await handle();await gesture(downAgain,{x:downAgain.x,y:downAgain.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  await settledSheet('peek');
   const dismiss=await handle();await gesture(dismiss,{x:dismiss.x,y:dismiss.y+240});
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   assert.equal(await evaluate("new URLSearchParams(location.search).has('place')"),false,'Dismissing the selection card kept the map selection');
@@ -131,20 +145,29 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.notDeepEqual(await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()"),center,'Trusted touch pan did not move map');
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
   await tap('[aria-label="Open search"]');
-  await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters');
-  await tap('[aria-label="Filter characteristics"]');
-  await eventually(()=>evaluate("!!document.querySelector('.characteristic-filter-list')"));
-  const popover=await evaluate("(()=>{const r=document.querySelector('.ant-popover').getBoundingClientRect();return {left:r.left,right:r.right};})()");
-  assert(popover.left>=-1&&popover.right<=391,'Characteristic popover exceeds phone width');
-  await record('phone-characteristic-popover',true);await tap('.workspace-filter-toggle');await tap('.workspace-filter-toggle');
-  // A different button dismisses the portaled characteristic popover.
-  await tap('.workspace-filter-toggle');
-  await tap('[aria-label="Close search"]');
+  await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters','.rockdev-command-bar');
+  await tap('.workspace-mobile-search[aria-label="Close search"]');
+  await eventually(()=>evaluate("document.querySelector('.rockdev-command-bar').dataset.mobileOpen==='false'&&document.querySelector('.workspace-mobile-search').getAttribute('aria-expanded')==='false'"));
+  await record('phone-header-close-hides-search-and-expanded-filters',true);
+  await tap('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
+  const characteristics=await evaluate("(()=>{const r=document.querySelector('[data-map-control-section=\"characteristics\"]').getBoundingClientRect();return {left:r.left,right:r.right};})()");
+  assert(characteristics.left>=-1&&characteristics.right<=391,'Inline characteristic filters exceed phone width');
+  assert(await evaluate("['objects','stages'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await tap('[data-map-control-section="characteristics"] > summary');
+  await tap('.characteristic-filter-list--inline input[type="checkbox"]');
+  await eventually(()=>evaluate("document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
+  await tap('.rockdev-map-legend > summary');await tap('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open&&document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
+  await named('Clear characteristics');
+  await tap('[data-map-control-section="characteristics"] > summary');
+  await record('phone-inline-map-characteristics-and-expanded-filter-sections',true);
+  await tap('.rockdev-map-legend > summary');
   await tap('[aria-label="Account and settings"]');
-  await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Scanning plan\"]')"));
+  await named('Discovery');await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Live detection activity\"]')"));
   assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Task surfaces must open at the near-full detent');
-  if(fixtureRole==='viewer')assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Scanning plan\"] button')].some(e=>e.textContent.trim()==='Add stage')"),false,'Viewer can modify scanning stages');
-  await fit('phone-scanning-plan');
+  if(fixtureRole!=='admin'&&fixtureRole!=='full')assert.equal(await evaluate("document.querySelectorAll('.manual-scanning-selections').length"),0,'Non-admin can modify the scanning queue');
+  await fit('phone-current-discovery-panel');
   const panelCanScroll=()=>evaluate("(()=>{const p=document.querySelector('#workspace-context');return p.scrollHeight>p.clientHeight;})()");
   if(!await panelCanScroll()){
     const expanded=await handle();await gesture(expanded,{x:expanded.x,y:300});
@@ -156,23 +179,23 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const sticky=await evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect(),p=document.querySelector('#workspace-context').getBoundingClientRect();return Math.abs(r.top-p.top)<2;})()");
   assert(sticky,'Scrolled panel lost its resize handle');await record('phone-touch-panel-scroll-and-sticky-handle',true);
   if(fixtureRole==='admin'){
-    const rootOrder=()=>evaluate(`[...document.querySelectorAll('[aria-label="Scanning plan"] > article.priority-rule')]
-      .map(e=>e.getAttribute('aria-label')??e.id)`);
-    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections do not start first by default');
-    await tap('[aria-label="Move explicit manual selections down"]');
-    assert.equal((await rootOrder())[1],'Explicit manual selections','Manual selections could not move between scanning stages');
-    await tap('[aria-label="Move explicit manual selections up"]');
-    assert.equal((await rootOrder())[0],'Explicit manual selections','Manual selections could not return to the default queue position');
-    await named('Add group');await named('Add stage');await fit('phone-scanning-stage-and-group-controls');
+    const names=()=>evaluate("[...document.querySelectorAll('.manual-selection-list > article > strong')].map(e=>e.textContent)");
+    await eventually(async()=> (await names()).length===2);
+    assert.deepEqual(await names(),['Fixture selection 1','Fixture selection 2']);
+    await evaluate("(()=>{const row=[...document.querySelectorAll('.manual-selection-list > article')].find(e=>e.querySelector('strong').textContent==='Fixture selection 2');[...row.querySelectorAll('button')].find(e=>e.textContent==='Up').dataset.phoneQueue='true';})()");
+    await tap('[data-phone-queue]');await eventually(async()=> (await names())[0]==='Fixture selection 2');
+    await named('Pause queue');await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections').innerText.includes('The selection queue is paused.')"));
+    await named('Resume queue');await eventually(()=>evaluate("!document.querySelector('.manual-scanning-selections').innerText.includes('The selection queue is paused.')"));
+    await fit('phone-current-selection-queue-reorder-and-pause');
   }
   // Near-full intentionally sits above the floating chrome. Step it down before
   // using the app-level view switch, just as a user would.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
-  await fit('phone-browse-and-context');
+  await record('phone-browse-closes-context-sheet',true);
   await named('Map','.workspace-mobile-view-switch .ant-segmented-item');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await named('Propose');await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -188,7 +211,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
       const input=document.querySelector('.create-location-card input[aria-label="Choose boulder photos"]');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
     await fit('phone-multiple-photo-selection');await named('Create');
-    await eventually(()=>evaluate("document.querySelectorAll('.photo-card').length===2"));
+    await eventually(()=>evaluate("document.querySelectorAll('.workspace-detail-panel[aria-label=\"Phone UI photo fixture\"]:not([hidden]) .photo-card').length===2"));
     await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')"));await named('Retry');
     await eventually(()=>evaluate("!document.querySelector('.photo-upload-item')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-protected-photo-cards`);}
@@ -200,24 +223,53 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Phone test problem')"));
     await fit('phone-saved-problem-details');await named('Back');
   }
-  await evaluate(`window.workspaceDiscoveryFixture.openPhoneAccess(${JSON.stringify(phoneSector)})`);
-  await eventually(()=>evaluate("document.body.innerText.includes('Complete authored approach')"));
-  const accessHandle=await handle();await gesture(accessHandle,{x:accessHandle.x,y:100});
+  // Use the real sector selection and permission-bound access tab. A synthetic
+  // sibling portal can render inside a hidden drawer and bypass capability checks.
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    await tap('[aria-label="Hide side panel"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  }
+  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
+  await browsePlace(phoneSector.name);await settledSheet('intermediate');
+  await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));
+  await named('Access & approach','[role="tab"]');
+  await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel:not([hidden])')?.innerText.includes('Complete authored approach')"));
+  const accessHandle=await handle();await gesture(accessHandle,{x:accessHandle.x,y:accessHandle.y-350});await settledSheet('near-full');
   for(const width of [320,390,430]){await resize(width,844);await fit(`phone-${width}-saved-access-and-approaches`);}
   await resize(390,844);
-  await named('Add parking');await eventually(()=>evaluate("!!document.querySelector('.ant-modal input')"));
-  await modalFit('phone-parking-map-dialog');
-  await resize(390,450);await named('Cancel');await record('phone-parking-dialog-cancel-with-reduced-viewport',true);
-  await resize(390,844);
-  await named('Draw approach');await eventually(()=>evaluate("document.body.innerText.includes('Draw a complete Sector approach')"));
-  await modalFit('phone-authored-approach-dialog');
-  await tap('.ant-modal-close');
+  const accessButtons=await evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())");
+  assert.equal(accessButtons.includes('Add parking'),fixtureRole==='admin');
+  assert.equal(accessButtons.includes('Draw approach'),fixtureRole==='admin');
+  await record(`phone-${fixtureRole}-real-access-permissions`,true);
+  if(fixtureRole==='admin'){
+    await evaluate('window.phoneAccessMap=window.workspaceDiscoveryFixture.map; true');
+    await named('Add parking');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Place parking\"] input')"));
+    assert.equal(await evaluate("document.querySelectorAll('.ant-modal:not([hidden])').length"),0,'Parking editing must use the workspace, not a map-blocking dialog');
+    await fit('phone-parking-workspace-editor');
+    await resize(390,450);await fit('phone-parking-editor-reduced-viewport');await named('Cancel');
+    await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
+    await resize(390,844);
+    await named('Draw approach');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Draw an approach from parking\"]')"));
+    await fit('phone-authored-approach-workspace-editor');await named('Cancel');
+    await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
+    assert(await evaluate('window.phoneAccessMap===window.workspaceDiscoveryFixture.map'),'Access editing replaced the retained map');
+  }
   await named('Back');
-  await evaluate('window.workspaceDiscoveryFixture.openPhoneOffline()');
-  await eventually(()=>evaluate("document.body.innerText.includes('Import file')"));
-  for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
-  await named('Back');
-  const finalHandle=await handle();await gesture(finalHandle,{x:finalHandle.x,y:730});
+  if(offlineFieldEnabled){
+    if(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent==='near-full'")){
+      const reveal=await handle();await gesture(reveal,{x:reveal.x,y:reveal.y+300});await settledSheet('intermediate');
+    }
+    await tap('.workspace-mobile-sync[aria-label="Offline & Sync"]');await settledSheet('near-full');
+    await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel[aria-label=\"Offline & Sync\"]:not([hidden])')?.innerText.includes('Import file')"));
+    for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
+    await named('Back');
+  }else{
+    assert.equal(await evaluate("document.querySelectorAll('.workspace-mobile-sync,.workspace-detail-panel[aria-label=\"Offline & Sync\"]').length"),0);
+    await record('phone-disabled-offline-feature-has-no-launcher-or-panel',true);
+  }
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    const finalHandle=await handle();await gesture(finalHandle,{x:finalHandle.x,y:730});
+  }
   if(await evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent!=='closed'")){
     for(let step=0;step<3&&!await evaluate("document.querySelector('#workspace-context').hidden");step++){
       const closingHandle=await handle();await gesture(closingHandle,{x:closingHandle.x,y:842});
@@ -227,10 +279,17 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('[aria-label="Account and settings"]');
   await tap('.app-shell-utilities [aria-label="Language"]');await named('Português','.ant-select-item-option');
   await eventually(()=>evaluate("document.documentElement.lang==='pt-PT'"));
-  await tap('[aria-label="Account and settings"]');
-  await resize(320,568);await tap('[aria-label="Abrir pesquisa"]');await tap('.workspace-filter-toggle');await fit('phone-320-portuguese-filters');
-  await tap('[aria-label="Filtrar características"]');await delay(500);
-  const translatedPopover=await evaluate("(()=>{const r=document.querySelector('.characteristic-filter-popover').getBoundingClientRect();return {left:r.left,right:r.right};})()");
-  assert(translatedPopover.left>=-1&&translatedPopover.right<=321,'Portuguese characteristic filters exceed phone width');
-  await record('phone-320-portuguese-characteristics',true);
+  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+    await tap('[aria-label="Account and settings"]');
+  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+  await resize(320,568);
+  const notices=await evaluate("(()=>{const root=document.querySelector('.workspace-global-notices'),buttons=[...root.querySelectorAll('button')];return {count:root.children.length,overflow:root.scrollWidth>root.clientWidth+1,buttons:buttons.map(button=>{const r=button.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};})};})()");
+  assert(!notices.overflow&&notices.buttons.every(button=>button.left>=0&&button.right<=320&&button.height>=44),'Retained work notices must fit a translated narrow phone without clipping actions');
+  await tap('.rockdev-map-legend > summary');
+  await record('phone-320-retained-work-notices-leave-map-controls-reachable',true,notices);
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
+  const translated=await evaluate("(()=>{const e=document.querySelector('[data-map-control-section=\"characteristics\"]'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,text:e.querySelector('summary').textContent};})()");
+  assert(translated.left>=-1&&translated.right<=321,'Portuguese characteristic filters exceed phone width');
+  assert(translated.text.includes('Características'));
+  await record('phone-320-portuguese-inline-characteristics',true);
 }

@@ -1,4 +1,4 @@
-export type MapViewMode = "DGT_2D" | "GOOGLE_3D";
+export type MapViewMode = "DGT_2D" | "CESIUM_3D" | "GOOGLE_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number }
 export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
@@ -42,17 +42,18 @@ export function googleZoom(latitude: number, range: number, height: number, fov 
 // Map3DElement.bounds restricts its camera; it is NOT the visible viewport.
 // Intersect the four frustum corner rays with the ground plane. Inflate for
 // relief and round to a stable bbox. Product queries clip broad cameras to the
-// supported national extent. maxTilt=65 and fixed fov=35 keep rays below horizon.
+// supported national extent. Horizon-facing corners are bounded to a local
+// query footprint; allowing a 75° tilt must not request an enormous bbox.
 export function googleViewport(camera: MapCamera, range: number, tilt: number,
   width: number, height: number, fov = GOOGLE_FOV): MapViewport {
-  const angle = radians(clamp(tilt, 0, 65));
+  const angle = radians(clamp(tilt, 0, 75));
   const halfY = Math.tan(radians(clamp(fov, 10, 35) / 2));
   const halfX = halfY * Math.max(1, width) / Math.max(1, height);
   const altitude = range * Math.cos(angle);
   const heading = radians(camera.bearing);
   const points: [number, number][] = [[0, 0]];
   for (const x of [-halfX, halfX]) for (const y of [-halfY, halfY]) {
-    const distance = altitude / Math.max(0.01, Math.cos(angle) - y * Math.sin(angle));
+    const distance = Math.min(Math.max(1000,range*8),altitude / Math.max(0.01, Math.cos(angle) - y * Math.sin(angle)));
     const right = x * distance;
     const forward = -range * Math.sin(angle) + distance * (Math.sin(angle) + y * Math.cos(angle));
     points.push([right * Math.cos(heading) + forward * Math.sin(heading),

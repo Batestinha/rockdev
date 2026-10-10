@@ -7,6 +7,7 @@ import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema }
 import { boundsIntersect, polygonBounds } from "./national-geography.js";
 import { RockdevMapCatalogV4Schema, type RockdevMapCatalogV4 } from "./rockdev-map.js";
 import { GeographicSearchSnapshotSchema, type GeographicSearchSnapshot } from "./rockdev-search.js";
+import {FrozenPackImagerySchema,NationalPackPresentationSchema,PackImageryProvenanceSchema,type FrozenPackImagery} from './rockdev-pack-imagery.js';
 
 export const NationalPackBoundsSchema = z.object({
   west: z.number().min(-31.7).max(-5.8), east: z.number().min(-31.7).max(-5.8),
@@ -16,7 +17,8 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  presentation:NationalPackPresentationSchema.optional(),
   savedSectorIds:z.array(UuidSchema).max(128).optional(),
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
   sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean().optional(),
@@ -25,21 +27,23 @@ export const NationalMapPackRequestSchema = z.object({
 }).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length &&
   (r.schemaVersion<7||r.layerIds.includes('lneg-geological-sheets')) &&
   (r.schemaVersion>=8 ? r.includeRouting===undefined : typeof r.includeRouting==='boolean')&&
+  (r.schemaVersion===11?Boolean(r.presentation)&&r.presentation?.localPublicationRevision===r.mapRevision:r.presentation===undefined)&&
   (r.schemaVersion>=9?r.savedSectorIds!==undefined&&new Set(r.savedSectorIds).size===r.savedSectorIds.length:r.savedSectorIds===undefined), "Map sources must be unique and recent packs must include geology");
 export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
 
 export const NationalMapPackFilePlanSchema = z.object({
   layerId:z.string().max(80).optional(),
   sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
-  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET", "GEOLOGY_USAGE",'APPROACH_NETWORK_MANIFEST','APPROACH_NETWORK_SHARD']),
-  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/usage\.pmtiles|geology\/[a-f0-9]{64}|approach-network\/[a-f0-9]{64}\.json)$/u),
+  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "IMAGERY_PROVENANCE", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET", "GEOLOGY_USAGE",'APPROACH_NETWORK_MANIFEST','APPROACH_NETWORK_SHARD']),
+  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|imagery\/provenance\.json|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/usage\.pmtiles|geology\/[a-f0-9]{64}|approach-network\/[a-f0-9]{64}\.json)$/u),
   sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
   minimumZoom: z.number().int().min(0).max(19).nullable(),
   maximumZoom: z.number().int().min(0).max(19).nullable(),
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9","topomare.rockdev.map-pack-plan.v10"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9","topomare.rockdev.map-pack-plan.v10","topomare.rockdev.map-pack-plan.v11"]),
+  imagery:FrozenPackImagerySchema.optional(),
   approachNetworks:z.array(NationalPackApproachNetworkSchema).min(1).max(128).optional(),
   savedSectorContext:NationalPackSavedSectorContextSchema.optional(),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
@@ -47,6 +51,17 @@ export const NationalMapPackPlanSchema = z.object({
   mapLayers:MapLayerCatalogSchema,scanCoverage:DiscoveryScanCoverageSchema,geology:OfflineGeologyBindingSchema.optional(),
   createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(2).max(384),
 }).strict().superRefine((p,ctx) => {
+  const provenance=p.files.filter(f=>f.kind==='IMAGERY_PROVENANCE'),mosaics=p.files.filter(f=>f.kind==='ORTHOPHOTO_MOSAIC');
+  if(p.schemaVersion===11){
+    if(!p.imagery||p.imagery.localPublicationRevision!==p.request.presentation?.localPublicationRevision||
+      p.imagery.policy!==p.request.presentation?.imageryPolicy||p.mapLayers.revision!==p.imagery.localPublicationRevision||
+      provenance.length!==mosaics.length||provenance.some(f=>f.path!=='imagery/provenance.json'||f.sourceSha256!==mosaics[0]?.sourceSha256))
+      ctx.addIssue({code:'custom',message:'Pack v11 requires the frozen imagery policy, local revision and resolved tile provenance'});
+    const topographic=['dgt-mainland-topographic-terrain','dgt-mainland-topographic-contours'];
+    if(p.request.presentation?.basemap==='TOPOGRAPHIC'&&topographic.some(id=>!p.files.some(f=>f.sourceId===id&&f.kind==='PMTILES'))||
+      p.request.presentation?.basemap==='PLAIN'&&topographic.some(id=>p.files.some(f=>f.sourceId===id)))
+      ctx.addIssue({code:'custom',message:'Downloaded basemap assets must match the selected presentation'});
+  }else if(p.imagery!==undefined||provenance.length)ctx.addIssue({code:'custom',message:'Resolved imagery provenance requires pack v11'});
   if(p.schemaVersion!==p.request.schemaVersion||p.contract!==`topomare.rockdev.map-pack-plan.v${p.schemaVersion}`||
     (p.schemaVersion>=6)!==Boolean(p.geology))ctx.addIssue({code:'custom',message:'Map pack version must bind its frozen geology context'});
   if(p.schemaVersion>=8&&(p.files.some(f=>f.kind==='ROUTING')||p.catalog.trailRoutingGraph!==undefined))
@@ -56,9 +71,10 @@ export const NationalMapPackPlanSchema = z.object({
     ctx.addIssue({code:'custom',message:'Authoring networks and shared Sector context require map-pack v9 or later'});
   if(p.schemaVersion>=9){
     const networks=p.approachNetworks??[];
+    const needsNetwork=p.schemaVersion<11||(p.request.savedSectorIds?.length??0)>0||p.approachNetworks!==undefined;
     if(!p.savedSectorContext||JSON.stringify(p.savedSectorContext.sectorIds)!==JSON.stringify(p.request.savedSectorIds)||
       p.savedSectorContext.workspaceContract!==(p.schemaVersion===9?'topomare.rockdev.offline.v13':'topomare.rockdev.offline.v14')||
-      networks.filter(n=>n.role==='CURRENT').length!==1||new Set(networks.map(n=>n.binding.releaseId)).size!==networks.length)
+      needsNetwork&&networks.filter(n=>n.role==='CURRENT').length!==1||new Set(networks.map(n=>n.binding.releaseId)).size!==networks.length)
       ctx.addIssue({code:'custom',message:'Recent packs require one current network and their versioned saved Sector workspace context'});
     const expected=networks.flatMap(n=>[{sha256:n.binding.manifestSha256,byteSize:null,kind:'APPROACH_NETWORK_MANIFEST',sourceVersion:n.binding.releaseId},
       ...n.shardIds.map(id=>{const s=n.manifest.shards.find(s=>s.shardId===id)!;return {sha256:s.sha256,byteSize:s.byteSize,kind:'APPROACH_NETWORK_SHARD',sourceVersion:n.binding.releaseId};})]);
@@ -99,7 +115,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9","topomare.rockdev.map-pack.v10"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9","topomare.rockdev.map-pack.v10","topomare.rockdev.map-pack.v11"]),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -120,7 +136,7 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10)]), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11)]), packId: UuidSchema, requestId: UuidSchema,
   replannedFromPackId: UuidSchema.optional(),
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
@@ -148,7 +164,23 @@ export function nationalPackTiles(bounds: z.infer<typeof NationalPackBoundsSchem
   return tiles;
 }
 
-export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string, geographicSearch: GeographicSearchSnapshot,mapLayers:MapLayerCatalog,scanCoverage:DiscoveryScanCoverage,geology?:OfflineGeologyBinding,approachNetworks?:NationalPackApproachNetwork[]): NationalMapPackPlan {
+export function assertPackImageryProvenance(raw:unknown,plan:NationalMapPackPlan){
+  const proof=PackImageryProvenanceSchema.parse(raw),mosaic=plan.files.find(f=>f.kind==='ORTHOPHOTO_MOSAIC');
+  if(plan.schemaVersion!==11||!mosaic||proof.sourceBindingSha256!==mosaic.sourceSha256||proof.policy!==plan.imagery?.policy||
+    proof.localPublicationRevision!==plan.imagery.localPublicationRevision)throw Error('Imagery provenance differs from the frozen plan');
+  const keys=new Set(nationalPackTiles(plan.request.bounds,mosaic.minimumZoom!,mosaic.maximumZoom!).map(t=>t.join('/')));
+  const bounds:[number,number,number,number]=[plan.request.bounds.west,plan.request.bounds.south,plan.request.bounds.east,plan.request.bounds.north];
+  const approved=new Set([...plan.catalog.coverage.filter(source=>source.product==='ORTHOPHOTO'&&source.state==='READY'&&
+    source.rights.offlineAllowed&&source.rights.redistributionAllowed&&polygonBounds(source.coverage).some(b=>boundsIntersect(b,bounds)))
+    .map(source=>JSON.stringify(['CATALOG',source.sourceId,source.sourceVersion])),
+    ...plan.imagery.publications.map(p=>JSON.stringify(['PUBLISHED_LOCAL',p.source.sourceId,p.source.sourceVersion]))]);
+  if(proof.tiles.length!==keys.size||proof.tiles.some(tile=>!keys.has(tile.coordinate.join('/'))||
+    tile.sources.some(s=>!approved.has(JSON.stringify([s.origin,s.sourceId,s.sourceVersion])))))
+    throw Error('Imagery provenance contains missing tiles or unbound source identities');
+  return proof;
+}
+
+export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string, geographicSearch: GeographicSearchSnapshot,mapLayers:MapLayerCatalog,scanCoverage:DiscoveryScanCoverage,geology?:OfflineGeologyBinding,approachNetworks?:NationalPackApproachNetwork[],imagery?:FrozenPackImagery): NationalMapPackPlan {
   const request = NationalMapPackRequestSchema.parse(input);
   if (request.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the map before requesting this download");
   const b = request.bounds, bounds:[number,number,number,number] = [b.west,b.south,b.east,b.north];
@@ -165,12 +197,19 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
     const common = { sourceId, sourceVersion: source.sourceVersion, path: `maps/${index}.pmtiles`,
       minimumZoom, maximumZoom, plannedTiles: nationalPackTiles(b,minimumZoom,maximumZoom).length };
     if (source.kind === "XYZ_RASTER" && "mosaic" in source && source.mosaic) {
-      const coverage = catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" && polygonBounds(s.coverage).some(p=>boundsIntersect(p,bounds)));
-      if (!coverage.length) throw new Error("No verified orthophoto coverage is available for this selection");
+      // v11 resolves the best imagery among redistributable sources. An
+      // online-only fallback must neither enter a pack nor prohibit an otherwise
+      // licensed pack. Legacy plans retain their original admission/digest.
+      const coverage = catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" && polygonBounds(s.coverage).some(p=>boundsIntersect(p,bounds))&&
+        (request.schemaVersion!==11||s.state==='READY'&&s.rights.offlineAllowed&&s.rights.redistributionAllowed));
+      if (!coverage.length&&!imagery?.publications.length) throw new Error("No verified orthophoto coverage is available for this selection");
       if (coverage.some(s => s.state!=="READY" || !s.rights.offlineAllowed || !s.rights.redistributionAllowed)) {
         throw new Error("Ortofotos cannot be downloaded for this selection: source access or offline rights are unverified");
       }
-      files.push({ ...common, kind: "ORTHOPHOTO_MOSAIC", sourceSha256: coverageDigest(coverage), sourceByteSize: null });
+      const sourceSha256=coverageDigest(request.schemaVersion===11?{coverage,imagery}:coverage);
+      files.push({ ...common, kind: "ORTHOPHOTO_MOSAIC", sourceSha256, sourceByteSize: null });
+      if(request.schemaVersion===11)files.push({sourceId:'resolved-imagery-provenance',sourceVersion:source.sourceVersion,kind:'IMAGERY_PROVENANCE',
+        path:'imagery/provenance.json',sourceSha256,sourceByteSize:null,minimumZoom:null,maximumZoom:null,plannedTiles:0});
     } else {
       if (!("archiveUrl" in source) || !source.rights.offlineAllowed || !source.rights.redistributionAllowed)
         throw new Error(`${source.title} does not permit offline map downloads`);
@@ -222,7 +261,7 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       kind:'GEOLOGY_ASSET',path:`geology/${artifact.sha256}`,sourceSha256:artifact.sha256,sourceByteSize:artifact.byteSize,
       minimumZoom:null,maximumZoom:null,plannedTiles:0});
   }
-  if(request.schemaVersion>=9){
+  if(request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0||approachNetworks!==undefined)){
     if(!approachNetworks)throw Error('This map download needs its frozen pedestrian authoring network');
     for(const raw of approachNetworks){const network=NationalPackApproachNetworkSchema.parse(raw);
       if(coverageDigest(network.manifest)!==network.binding.manifestSha256)throw Error('Authoring network manifest differs from its pinned digest');
@@ -238,5 +277,5 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
   return NationalMapPackPlanSchema.parse({ schemaVersion: request.schemaVersion, contract: `topomare.rockdev.map-pack-plan.v${request.schemaVersion}`,
     ...(request.schemaVersion>=9?{approachNetworks,savedSectorContext:{workspaceContract:request.schemaVersion===9?
       'topomare.rockdev.offline.v13':'topomare.rockdev.offline.v14',sectorIds:request.savedSectorIds}}:{}),
-    packId, request, catalog, geographicSearch,mapLayers,scanCoverage,...(geology?{geology}:{}), createdAt, files });
+    packId, request, catalog, geographicSearch,mapLayers,scanCoverage,...(geology?{geology}:{}),...(imagery?{imagery}:{}), createdAt, files });
 }

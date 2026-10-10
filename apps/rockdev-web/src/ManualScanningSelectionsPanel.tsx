@@ -19,6 +19,7 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
   const [name,setName]=useState(''),[kind,setKind]=useState<'FRESH'|'MAINTENANCE'>('FRESH');
   const [geology,setGeology]=useState(true),[settlements,setSettlements]=useState(true),[pauseAfter,setPauseAfter]=useState(false);
   const [editing,setEditing]=useState<ScanningSelection>();
+  const [historyOpen,setHistoryOpen]=useState(false);
   const [targetId,setTargetId]=useState<string>(),[sourceId,setSourceId]=useState<string>(),[featureIds,setFeatureIds]=useState<string[]>([]),[wholeSource,setWholeSource]=useState(true);
   const [features,setFeatures]=useState<Awaited<ReturnType<typeof loadScanningSourceFeatures>>['items']>([]),[featuresLoading,setFeaturesLoading]=useState(false);
   const [editingSource,setEditingSource]=useState<ScanningSourcePackage>(),[sourceLabel,setSourceLabel]=useState(''),[sourceKey,setSourceKey]=useState(''),[adapterKey,setAdapterKey]=useState('geojson-file');
@@ -50,6 +51,8 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
     return()=>controller.abort();
   },[snapshotId,online]);
   const active=status?.items.filter(item=>!['CANCELLED','COMPLETED'].includes(item.state))??[];
+  const history=status?.items.filter(item=>['CANCELLED','COMPLETED'].includes(item.state))
+    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))??[];
   const queued=active.filter(item=>['QUEUED','PAUSED'].includes(item.state)).sort((a,b)=>
     Number(a.kind==='MAINTENANCE')-Number(b.kind==='MAINTENANCE')||(a.queuePosition??0)-(b.queuePosition??0));
   const activeIds=active.map(item=>item.id).join(':');
@@ -119,6 +122,20 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
     setNotice(t('{value1} refreshed from {value2}; existing selections remain pinned to their reviewed snapshot.',{value1:source.label,value2:file.name}));
   });
   const disabled=!online||busy;
+  const renderSelection=(item:ScanningSelection)=><article key={item.id} className="discovery-work-row">
+    <strong>{item.name}</strong> <span>{t(stateLabel[item.state])} · {t(item.kind==='FRESH'?'Fresh':'Maintenance')} · {t('{count} cells',{count:item.cellCount.toLocaleString(dateLocale)})}</span>
+    {item.preparing?<small>{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
+    <small>{t('Geology {geology} · settlements {settlements} · {count} source packages',{geology:t(item.filters.geology?'on':'off'),settlements:t(item.filters.settlements?'on':'off'),count:item.sourceCount})}</small>
+    <Space wrap>
+      {item.state==='DRAFT'?<Button size="small" disabled={!item.cellCount||disabled} onClick={()=>void run(()=>mutate(item,'QUEUE'))}>{t('Queue')}</Button>:null}
+      {item.state==='QUEUED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'PAUSE'))}>{t('Pause')}</Button>:null}
+      {item.state==='PAUSED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'RESUME'))}>{t('Resume')}</Button>:null}
+      {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" disabled={disabled||!!editing} onClick={()=>editCells(item)}>{t('Edit cells')}</Button>:null}
+      {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" danger disabled={disabled||editing?.id===item.id} onClick={()=>void run(()=>mutate(item,'CANCEL'))}>{t('Cancel')}</Button>:null}
+      {['QUEUED','PAUSED'].includes(item.state)?<><Button size="small" disabled={disabled||queued[queued.indexOf(item)-1]?.kind!==item.kind} onClick={()=>move(item,-1)}>{t('Up')}</Button>
+        <Button size="small" disabled={disabled||queued[queued.indexOf(item)+1]?.kind!==item.kind} onClick={()=>move(item,1)}>{t('Down')}</Button></>:null}
+    </Space>
+  </article>;
   if(!canAdmin)return null;
   return <section className="discovery-progress-card manual-scanning-selections" aria-label={t('Manual scanning selections')}>
     <Typography.Title level={4}>{t('Manual scanning selections')}</Typography.Title>
@@ -140,20 +157,12 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
         {editing?<Button disabled={busy} onClick={resetEditor}>{t('Cancel edit')}</Button>:null}</Space>
     </div>
     {status?.queuePaused?<Alert type="info" message={t('The selection queue is paused. Running work may finish; no next selection is admitted.')}/>:null}
-    <div className="manual-selection-list">{status?.items.map(item=><article key={item.id} className="discovery-work-row">
-      <strong>{item.name}</strong> <span>{t(stateLabel[item.state])} · {t(item.kind==='FRESH'?'Fresh':'Maintenance')} · {t('{count} cells',{count:item.cellCount.toLocaleString(dateLocale)})}</span>
-      {item.preparing?<small>{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
-      <small>{t('Geology {geology} · settlements {settlements} · {count} source packages',{geology:t(item.filters.geology?'on':'off'),settlements:t(item.filters.settlements?'on':'off'),count:item.sourceCount})}</small>
-      <Space wrap>
-        {item.state==='DRAFT'?<Button size="small" disabled={!item.cellCount||disabled} onClick={()=>void run(()=>mutate(item,'QUEUE'))}>{t('Queue')}</Button>:null}
-        {item.state==='QUEUED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'PAUSE'))}>{t('Pause')}</Button>:null}
-        {item.state==='PAUSED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'RESUME'))}>{t('Resume')}</Button>:null}
-        {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" disabled={disabled||!!editing} onClick={()=>editCells(item)}>{t('Edit cells')}</Button>:null}
-        {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" danger disabled={disabled||editing?.id===item.id} onClick={()=>void run(()=>mutate(item,'CANCEL'))}>{t('Cancel')}</Button>:null}
-        {['QUEUED','PAUSED'].includes(item.state)?<><Button size="small" disabled={disabled||queued[queued.indexOf(item)-1]?.kind!==item.kind} onClick={()=>move(item,-1)}>{t('Up')}</Button>
-          <Button size="small" disabled={disabled||queued[queued.indexOf(item)+1]?.kind!==item.kind} onClick={()=>move(item,1)}>{t('Down')}</Button></>:null}
-      </Space>
-    </article>)}</div>
+    <div className="manual-selection-list">{active.map(renderSelection)}</div>
+    {status&&!active.length?<Typography.Paragraph type="secondary">{t('No active selections.')}</Typography.Paragraph>:null}
+    {history.length?<details className="manual-selection-history" open={historyOpen} onToggle={event=>setHistoryOpen(event.currentTarget.open)}>
+      <summary>{t('History ({count})',{count:history.length.toLocaleString(dateLocale)})}</summary>
+      {historyOpen?<div className="manual-selection-list">{history.map(renderSelection)}</div>:null}
+    </details>:null}
     <Collapse items={[{key:'areas',label:t('Administrative source packages'),children:<>
       <Typography.Paragraph type="secondary">{t('Choose a whole dataset or named features. These areas are selection tools, not statements of walking permission.')}</Typography.Paragraph>
       <Space direction="vertical" style={{width:'100%'}}>

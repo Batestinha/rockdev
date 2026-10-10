@@ -310,6 +310,25 @@ export const RockdevPlaceFeedResponseSchema = z.object({
 }).strict();
 export type RockdevPlaceFeedResponse = z.infer<typeof RockdevPlaceFeedResponseSchema>;
 
+/** Immediate, viewport-bounded children for explicit map browsing. Context
+ * geometry is independent of presentation filters, not of access/archive rules. */
+export const RockdevMapChildrenQuerySchema=z.object({
+  parentPlaceId:UuidSchema.optional(),includeArchived:RockdevPlaceArchiveQuerySchema,
+  limit:z.coerce.number().int().min(1).max(500).default(200),
+  cursor:z.string().min(1).max(512).regex(/^[A-Za-z0-9_-]+$/u).optional(),
+  west:z.coerce.number().min(-180).max(180).optional(),east:z.coerce.number().min(-180).max(180).optional(),
+  south:z.coerce.number().min(-90).max(90).optional(),north:z.coerce.number().min(-90).max(90).optional(),
+}).strict().superRefine((q,ctx)=>{
+  const bounds=[q.west,q.south,q.east,q.north],count=bounds.filter(n=>n!==undefined).length;
+  if(count!==0&&(count!==4||q.west!>=q.east!||q.south!>=q.north!||q.east!-q.west!>30||q.north!-q.south!>20))
+    ctx.addIssue({code:'custom',message:'Map child bounds must be complete, ordered and bounded'});
+});
+export type RockdevMapChildrenQuery=z.infer<typeof RockdevMapChildrenQuerySchema>;
+export const RockdevMapChildrenPageSchema=z.object({
+  schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.map-children.v1'),
+  parentPlaceId:UuidSchema.nullable(),places:z.array(RockdevPlaceV5Schema).max(500),nextCursor:z.string().max(512).nullable(),
+}).strict();
+
 const PointProposalCommon = {
   mutationId: UuidSchema,
   name: PlaceNameSchema,

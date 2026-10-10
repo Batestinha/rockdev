@@ -178,6 +178,10 @@ describe("DGT provider boundary", () => {
 });
 
 describe("validator-bound Range resume", () => {
+  it.each([408,425,429,500,502,503,504])('classifies HTTP %s before requiring validators, retaining resumable data',status=>{
+    try{validateRangeResponse(status,{},42,{totalBytes:100,validator:{kind:'ETAG',value:'"frozen"'}});throw new Error('accepted');}
+    catch(error){expect(error).toMatchObject({code:'provider_unavailable'});}
+  });
   it("prefers a strong ETag and rejects weak validators", () => {
     expect(responseValidator({ etag: '"strong"', "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT" }))
       .toEqual({ kind: "ETAG", value: '"strong"' });

@@ -1,5 +1,5 @@
 import {FROZEN_MAP_CHANGED,frozenMapLayers} from "./offline-map-layers.js";
-import {useCallback,useEffect,useState} from 'react';
+import {startTransition,useCallback,useEffect,useState} from 'react';
 import {DiscoveryProgressSchema,DiscoveryScanCoverageSchema as DiscoveryCoverageSchema,type DiscoveryProgress,type DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 
@@ -12,7 +12,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
   useEffect(()=>{const update=()=>setVisible(document.visibilityState!=='hidden');document.addEventListener('visibilitychange',update);
     return()=>document.removeEventListener('visibilitychange',update);},[]);
   useEffect(()=>{if(!online||!visible||(!active&&!coverageActive))return;
-    const clock=setInterval(()=>setNow(Date.now()),5000);return()=>clearInterval(clock);},[online,visible,active,coverageActive]);
+    const clock=setInterval(()=>startTransition(()=>setNow(Date.now())),5000);return()=>clearInterval(clock);},[online,visible,active,coverageActive]);
   const refresh=useCallback(()=>setRevision(n=>n+1),[]);
   useEffect(()=>{const mounted=()=>{const pack=frozenMapLayers();if(!online&&pack){setCoverage(pack.coverage);setCoverageQuery(query);setCoverageError(false);}};
     mounted();window.addEventListener(FROZEN_MAP_CHANGED,mounted);return()=>window.removeEventListener(FROZEN_MAP_CHANGED,mounted);},[online]);
@@ -28,8 +28,8 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     const load=async()=>{try{
       const r=await apiRequest('/v5/rockdev/detector/progress',{signal:c.signal});
       if(!r.ok)throw Error('Progress unavailable');const next=DiscoveryProgressSchema.parse(await r.json());
-      if(!c.signal.aborted){setProgress(next);setProgressError(false);setNow(Date.now());}
-    }catch{if(!c.signal.aborted)setProgressError(true);}
+      if(!c.signal.aborted)startTransition(()=>{setProgress(next);setProgressError(false);setNow(Date.now());});
+    }catch{if(!c.signal.aborted)startTransition(()=>setProgressError(true));}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),5000);}};
     void load();return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,revision]);
@@ -37,11 +37,11 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     if(!online||!coverageActive||!visible||!coverageEnabled)return;
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
-      if(!query){setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);return;}
+      if(!query){startTransition(()=>{setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);});return;}
       const r=await apiRequest(`/v7/rockdev/detector/coverage?${query}`,{signal:c.signal});
       if(!r.ok)throw Error('Coverage unavailable');const next=DiscoveryCoverageSchema.parse(await r.json());
-      if(!c.signal.aborted){setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());}
-    }catch{if(!c.signal.aborted)setCoverageError(true);}
+      if(!c.signal.aborted)startTransition(()=>{setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());});
+    }catch{if(!c.signal.aborted)startTransition(()=>setCoverageError(true));}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
     timer=setTimeout(()=>void load(),250);return()=>{c.abort();clearTimeout(timer);};
   },[online,coverageActive,visible,query,revision,coverageEnabled]);

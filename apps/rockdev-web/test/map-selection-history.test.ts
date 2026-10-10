@@ -11,9 +11,10 @@ describe('map panel selection history',()=>{
     expect(history.pop()).toEqual(sector);expect(history.pop()).toEqual(area);expect(history.pop()).toBeUndefined();
   });
   it('retains the cluster snapshot when entering a candidate',()=>{
-    const group:MapPanelSelection={kind:'CANDIDATE_GROUP',group:{choice:{ids:['a','b'],coordinate:[-9,38],zoom:17},candidates:[]}};
+    const group:MapPanelSelection={kind:'HITS',collection:{hits:['a','b'].map(id=>({key:'candidate:'+id,kind:'CANDIDATE',id,
+      name:id,objectType:'Boulder',geometry:{type:'Point',coordinates:[-9,38]}})),coordinate:[-9,38],zoom:17,truncated:false}};
     const history=rememberMapPanelSelection([],group,{kind:'CANDIDATE',candidateId:'a'});
-    expect(history.pop()).toBe(group);expect(mapPanelSelectionKey(group)).toBe('candidates:a,b');
+    expect(history.pop()).toBe(group);expect(mapPanelSelectionKey(group)).toBe('hits:candidate:a,candidate:b');
     expect(mapPanelSelectionKey({kind:'CANDIDATE',candidateId:'a'})).not.toBe(mapPanelSelectionKey(place('a')));
   });
   it('bounds the history without mutating the previous stack',()=>{

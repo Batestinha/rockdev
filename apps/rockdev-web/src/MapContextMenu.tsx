@@ -21,12 +21,14 @@ export function MapContextMenu({point,onClose,onOpenSheet,onOpenMap,onHighlightU
     place();
     const resize=new ResizeObserver(place);
     resize.observe(menu);
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    // Moving keyboard focus must not scroll the workspace and immediately trip
+    // our scroll-to-dismiss listener, particularly after returning from an editor.
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true});
     const dismiss=(e:PointerEvent)=>{if(!menu.contains(e.target as Node))onClose();};
     const close=()=>onClose();
     document.addEventListener('pointerdown',dismiss);window.addEventListener('resize',close);window.addEventListener('scroll',close,true);
     return()=>{resize.disconnect();document.removeEventListener('pointerdown',dismiss);window.removeEventListener('resize',close);window.removeEventListener('scroll',close,true);
-      if(menu.contains(document.activeElement)&&previous instanceof HTMLElement)previous.focus();};
+      if(menu.contains(document.activeElement)&&previous instanceof HTMLElement)previous.focus({preventScroll:true});};
   },[point,onClose]);
   const publishedSheets=geology?.samples[0]?.sheets?.filter(sheet=>sheet.published)??[];
   const live=context&&'selectedScale' in context?context:undefined;

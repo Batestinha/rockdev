@@ -56,6 +56,21 @@ const currentCatalog = {
 } as unknown as RockdevMapCatalog;
 
 describe("two-resolution terrain selection", () => {
+  it('renders the national flat hillshade at overview zooms without relaxing terrain/analysis guards',()=>{
+    const source={...currentCatalog.sources.find(source=>source.sourceId==='arrabida-terrain-render')!,
+      sourceId:'dgt-mainland-topographic-terrain',minimumZoom:0,maximumZoom:14,nativeResolutionMetres:10};
+    const national={...currentCatalog,sources:[source]} as RockdevMapCatalog;
+    const box={west:-9.18,south:38.41,east:-9.02,north:38.49};
+    for(const zoom of [0,8,11,13,14,17]){
+      expect(terrainSourceForViewport(national,{...box,zoom},'HILLSHADE')?.sourceId).toBe(source.sourceId);
+      if(zoom<15)expect(terrainSourceForViewport(national,{...box,zoom})).toBeUndefined();
+    }
+    expect(analyticalTerrainSourceForPoints(national,[[-9.1,38.45]])).toBeUndefined();
+    expect(terrainSourceForViewport(national,{...box,west:-9.3,zoom:8},'HILLSHADE')).toBeUndefined();
+    const analytical={...national,sources:[{...source,terrainPurpose:'ANALYSIS'}]} as RockdevMapCatalog;
+    expect(terrainSourceForViewport(analytical,{...box,zoom:8},'HILLSHADE')).toBeUndefined();
+  });
+
   it("uses the 10 m base below zoom 15", () => {
     expect(terrainSourceForViewport(currentCatalog, {
       west: -9.1, south: 38.4, east: -8.9, north: 38.5, zoom: 14.99,

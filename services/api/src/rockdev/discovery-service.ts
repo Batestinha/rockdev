@@ -1,6 +1,8 @@
 import {freezeJobPriority,refreshCellPriority,pendingPriorityInputRefresh,queuePriorityInputRefresh,finishPriorityEvaluation,hasDynamicPriorityRules} from './discovery-priority-service.js';
 import {pendingScratchRetention,pendingTemporaryArtifacts} from './discovery-storage-service.js';
 import { publishMapProducts } from "./discovery-map-publication.js";
+import {pendingImageryOverviews,queueImageryOverviews,publishImageryOverview} from './imagery-overview-publication.js';
+import {ImageryOverviewPayloadSchema} from '@topomare/rockdev-contracts';
 import { MapPublicationPayloadSchema } from "@topomare/rockdev-contracts";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -113,12 +115,15 @@ export class DiscoveryService {
   }
 
   async pending() {
+    if(await pendingImageryOverviews(this.pool))return true;
     if(await pendingPolygonReplacements(this.pool))return true;
     if(await pendingSettlementRescan(this.pool))return true;
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
     if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
+      JOIN rockdev.national_processing_control p USING(territory) WHERE (rockdev.scanning_job_allowed(j) OR
+        j.kind='PUBLISH_IMAGERY_OVERVIEW' AND rockdev.imagery_overview_parent_valid(j.payload))
+      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
       AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))) pending`)).rows[0]!.pending)return true;
     if(await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool))return true;
@@ -127,7 +132,8 @@ export class DiscoveryService {
     if(await pendingHumanFindSources(this.pool)||await pendingDiscoveryReconciliation(this.pool)||await this.learning.pending())return true;
     return await pendingScratchRetention(this.pool)||await pendingTemporaryArtifacts(this.pool);
   }
-  async claim(serviceClass:"foreground"|"background"="background"):Promise<DiscoveryWork|undefined> {
+  async claim(serviceClass:"foreground"|"background"="background",supportsImageryOverviews=false):Promise<DiscoveryWork|undefined> {
+    if(serviceClass==='background'&&supportsImageryOverviews)await discoveryTransaction(this.pool,queueImageryOverviews);
     await discoveryTransaction(this.pool,c=>queuePolygonReplacements(c));
     if(serviceClass==='background')await discoveryTransaction(this.pool,c=>queueSettlementRescan(c,input=>this.register(input,null,c)));
     await queuePriorityInputRefresh(this.pool);
@@ -151,11 +157,13 @@ export class DiscoveryService {
           AND rockdev.discovery_manual_job(j) AND rockdev.scanning_job_allowed(j) LIMIT 1`)).rowCount)return;
       const row=(await c.query<JobRow>(`SELECT j.* FROM rockdev.discovery_jobs j
         JOIN rockdev.national_processing_control p USING(territory)
-        WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
+        WHERE (rockdev.scanning_job_allowed(j) OR
+          j.kind='PUBLISH_IMAGERY_OVERVIEW' AND $3::boolean AND rockdev.imagery_overview_parent_valid(j.payload))
+          AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (($2='foreground' AND rockdev.discovery_manual_job(j)) OR
             ($2='background' AND NOT rockdev.discovery_manual_job(j)))
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
-          AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
+          AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
             WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))
         ORDER BY rockdev.discovery_manual_job(j) DESC,
           (j.kind IN ('TRAIN','EVALUATE')) DESC,
@@ -170,7 +178,7 @@ export class DiscoveryService {
           coalesce((rockdev.discovery_geographic_job_order(j)->>'distance')::float,0),
           rockdev.discovery_finish_rank(j,$1) DESC,
           j.queued_at,j.id
-        FOR UPDATE OF j SKIP LOCKED LIMIT 1`,[this.worker.imageDigest??null,serviceClass])).rows[0];
+        FOR UPDATE OF j SKIP LOCKED LIMIT 1`,[this.worker.imageDigest??null,serviceClass,supportsImageryOverviews])).rows[0];
       if(!row)return;
       if((row.kind==="TRAIN"||row.kind==="EVALUATE")&&await this.learning.isStale((row.payload as {snapshot:unknown}).snapshot,c)) {
         await c.query("UPDATE rockdev.discovery_jobs SET state='CANCELLED',failure_code='stale_training_evidence',lease_id=NULL,lease_until=NULL WHERE id=$1",[row.id]);return;
@@ -186,7 +194,7 @@ export class DiscoveryService {
           row.checkpoint=null;
         }
       }
-      await freezeJobPriority(c,row.id);
+      if(row.kind!=='PUBLISH_IMAGERY_OVERVIEW')await freezeJobPriority(c,row.id);
       await c.query(`INSERT INTO rockdev.scanning_job_decisions(job_id,execution_id,stage_id,manual_request_ids,decision)
         SELECT $1,control.execution_id,p.stage_id,coalesce((SELECT array_agg(m.request_id) FROM rockdev.scanning_manual_cells m
           WHERE m.cell_x=floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float/512)::int
@@ -195,7 +203,7 @@ export class DiscoveryService {
         LEFT JOIN rockdev.scanning_plan_cells p ON p.revision=control.revision
           AND p.cell_x=floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float/512)::int
           AND p.cell_y=floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float/512)::int
-        WHERE control.execution_id IS NOT NULL ON CONFLICT DO NOTHING`,[row.id]);
+        WHERE control.execution_id IS NOT NULL AND j.kind<>'PUBLISH_IMAGERY_OVERVIEW' ON CONFLICT DO NOTHING`,[row.id]);
       const lease=randomUUID();const claimed=await c.query(`UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,
         lease_until=clock_timestamp()+interval '5 minutes',attempts=attempts+1,runtime_progress=NULL,progress_at=NULL WHERE id=$1 RETURNING state`,[row.id,lease]);
       if(claimed.rows[0]?.state!=="RUNNING")return;
@@ -209,8 +217,8 @@ export class DiscoveryService {
     const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes',
       runtime_progress=coalesce($3::jsonb,j.runtime_progress),progress_at=CASE WHEN $3::jsonb IS NULL THEN j.progress_at ELSE clock_timestamp() END
       FROM rockdev.national_processing_control p WHERE j.id=$1 AND j.lease_id=$2 AND j.state='RUNNING'
-      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
-      AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
+      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
+      AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
         WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
     return result.rowCount===1;
   }
@@ -239,13 +247,13 @@ export class DiscoveryService {
           discoveryFail("human_find_changed","the recorded boulder moved or was archived before this source scan completed");
       }
       const completed=request.receipt.status==="COMPLETED";
-      if(!["PUBLISH_MAP_LAYERS","REFRESH_PRIORITIES"].includes(job.kind)&&(completed||request.receipt.status==="NO_DATA")) {
+      if(!["PUBLISH_MAP_LAYERS","PUBLISH_IMAGERY_OVERVIEW","REFRESH_PRIORITIES"].includes(job.kind)&&(completed||request.receipt.status==="NO_DATA")) {
         const paused=await c.query(`SELECT 1 FROM rockdev.national_processing_control p WHERE p.territory=(SELECT territory FROM rockdev.discovery_jobs WHERE id=$1) AND p.paused AND $2 NOT IN ('TRAIN','EVALUATE')
           UNION ALL SELECT 1 FROM rockdev.discovery_learning_control l WHERE $2 IN ('TRAIN','EVALUATE') AND l.modality=$3 AND l.paused LIMIT 1`,
           [job.id,job.kind,"snapshot" in job.payload?job.payload.snapshot.modality:null]);
         if(paused.rowCount)discoveryFail("lease_lost","processing was paused before publication; retained work can resume later");
       }
-      const expected=job.kind==="REFRESH_PRIORITIES"?"topomare.rockdev.priority-evaluation.v1":job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?"topomare.rockdev.discovery-evaluation-receipt.v1":"topomare.rockdev.discovery-source-receipt.v1";
+      const expected=job.kind==='PUBLISH_IMAGERY_OVERVIEW'?'topomare.rockdev.imagery-overview.v1':job.kind==="REFRESH_PRIORITIES"?"topomare.rockdev.priority-evaluation.v1":job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?"topomare.rockdev.discovery-evaluation-receipt.v1":"topomare.rockdev.discovery-source-receipt.v1";
       if(request.receipt.contract!==expected)discoveryFail("receipt_kind","receipt belongs to a different work kind");
       if(request.receipt.resources.cpuThreads!==1||request.receipt.resources.peakRssMiB>1792||request.receipt.resources.wallSeconds>1200)discoveryFail("resource_budget","receipt exceeded its worker resource budget");
       await c.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,$4,$5)`,
@@ -330,6 +338,8 @@ export class DiscoveryService {
         if(!('revision' in job.payload)||job.payload.revision!==receipt.revision||actual.evaluated!==receipt.evaluated||actual.total!==receipt.total||
           (completed&&actual.evaluated!==actual.total))discoveryFail('priority_evaluation_binding','Evaluation receipt does not match its rule revision and measured progress');
         if(completed)await finishPriorityEvaluation(c,receipt.revision);
+      } else if(job.kind==='PUBLISH_IMAGERY_OVERVIEW') {
+        await publishImageryOverview(c,job.id,ImageryOverviewPayloadSchema.parse(job.payload),request.receipt);
       } else if(job.kind==="PUBLISH_MAP_LAYERS") {
         await publishMapProducts(c,job.id,MapPublicationPayloadSchema.parse(job.payload),request.receipt);
       } else await this.learning.publish(c,job.kind,job.payload,request.receipt,receiptId);

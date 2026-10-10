@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "04d2f63751ef1b58f010b930f56597bdc41f2280dac98d70292067dc192a7c7b",
+  "catalogueSha256": "22437cbbb634d120877d51e964375ebe5c5da94aaf9d39b71ba4d27b8f90f94f",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -1173,6 +1173,72 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.get.v2.maps.3d.configuration",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/maps/3d/configuration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.starts",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/starts",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.observations",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/observations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.tests",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/tests",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.baselines",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/baselines",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.development-sessions",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/development-sessions",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.maps.3d.development-sessions.revoke",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/maps/3d/development-sessions/revoke",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.maps.cesium-3d.configuration",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/maps/cesium-3d/configuration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.cesium-3d.observations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/cesium-3d/observations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.cesium-3d.starts",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/cesium-3d/starts",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.maps.cesium-3d.tests",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/maps/cesium-3d/tests",
+      "parameterPatterns": {}
+    },
+    {
       "id": "rockdev.get.v1.maps.google-3d.configuration",
       "method": "GET",
       "routeTemplate": "/v1/rockdev/maps/google-3d/configuration",
@@ -1720,6 +1786,18 @@
       "id": "rockdev.post.v7.map-packs",
       "method": "POST",
       "routeTemplate": "/v7/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.map-appearance",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/map-appearance",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.map-appearance",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/map-appearance",
       "parameterPatterns": {}
     },
     {
@@ -2325,6 +2403,34 @@
       "method": "POST",
       "routeTemplate": "/v2/rockdev/scanning/sources/refresh/fail",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v6.places.children",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/places/children",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v11.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v11/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v11.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v11.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }

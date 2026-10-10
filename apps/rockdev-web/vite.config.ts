@@ -1,7 +1,9 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
-import {readFileSync} from 'node:fs';
+import {readFileSync,readdirSync,createReadStream,statSync} from 'node:fs';
+import {resolve,sep,extname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
 export const ROCKDEV_SERVICE_WORKER_IMPORTS = [] as const;
@@ -19,6 +21,34 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
+      {name:'cesium-static-runtime',
+        configureServer(server){
+          const root=fileURLToPath(new URL('../../node_modules/cesium/Build/Cesium/',import.meta.url));
+          server.middlewares.use('/cesium/',(request,response,next)=>{
+            let path:string;
+            try{path=resolve(root,decodeURIComponent((request.url??'').split('?')[0]!).replace(/^\/+/,''));}
+            catch{return next();}
+            if(!path.startsWith(root+sep)&&!path.startsWith(root))return next();
+            const relative=path.slice(root.length);
+            if(!/^(Workers|ThirdParty|Assets|Widgets)\//u.test(relative))return next();
+            try{if(!statSync(path).isFile())return next();}catch{return next();}
+            // Module workers must themselves opt into the parent's Drawpile
+            // isolation policy. This middleware runs before Vite's headers.
+            response.setHeader('Cross-Origin-Embedder-Policy','require-corp');
+            response.setHeader('Cross-Origin-Resource-Policy','same-origin');
+            response.setHeader('content-type',({'.js':'application/javascript','.json':'application/json',
+              '.wasm':'application/wasm','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml'} as Record<string,string>)[extname(path)]??'application/octet-stream');
+            createReadStream(path).pipe(response);
+          });
+        },
+        generateBundle(){
+          const root=fileURLToPath(new URL('../../node_modules/cesium/Build/Cesium/',import.meta.url));
+          const emit=(relative:string)=>{for(const entry of readdirSync(resolve(root,relative),{withFileTypes:true})){
+            const name=relative+'/'+entry.name;if(entry.isDirectory())emit(name);
+            else if(entry.isFile())this.emitFile({type:'asset',fileName:'cesium/'+name,source:readFileSync(resolve(root,name))});
+          }};
+          for(const directory of ['Workers','ThirdParty','Assets','Widgets'])emit(directory);
+        }},
       // Keep the app-hosted login handoff in incremental compiled-only images.
       {name:'retain-drawpile-login-handoff',apply:'build',generateBundle(){
         for(const name of ['index.html','handoff.js','style.css'])this.emitFile({type:'asset',
@@ -56,11 +86,15 @@ export default defineConfig(({ mode }) => {
         },
         injectManifest: {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
-          globIgnores: ['drawpile-auth/**'],
+          globIgnores: ['drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
         },
       }),
     ],
+    define:{CESIUM_BASE_URL:JSON.stringify('/cesium/')},
+    build:{rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id){
+      if(/node_modules\/(?:@cesium\/|cesium\/)/u.test(id))return 'cesium-scene';
+    }}}},
     server: {
       host: "127.0.0.1",
       allowedHosts: ["rockdev.localhost"],

@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {DEFAULT_ROCK_TYPE_SELECTION,ROCK_TYPE_TAXONOMY_VERSION,RockTypeSelectionSchema} from '@topomare/rockdev-contracts';
 const key='rockdev-rock-type-selection-v1';
 export function useRockTypeSelection(){
@@ -9,5 +9,5 @@ export function useRockTypeSelection(){
     return [...DEFAULT_ROCK_TYPE_SELECTION];
   });
   useEffect(()=>{try{localStorage.setItem(key,JSON.stringify({taxonomyVersion:ROCK_TYPE_TAXONOMY_VERSION,selection}));}catch{/* Storage can be unavailable. */}},[selection]);
-  return {selection,setSelection};
+  return useMemo(()=>({selection,setSelection}),[selection]);
 }

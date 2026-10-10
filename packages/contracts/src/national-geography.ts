@@ -19,11 +19,26 @@ export function polygonBounds(area: RockdevGeoJsonArea): GeographicBounds[] {
 export function boundsIntersect(a: GeographicBounds, b: GeographicBounds): boolean {
   return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 }
+/** Acquisition quality, not publication time or an upscaled output tile's size.
+ * Residency breaks equivalent-quality ties; it never outranks better imagery. */
+export const ORTHOPHOTO_SELECTION_POLICY = "resolution-first-v1" as const;
+export type OrthophotoQuality = {
+  resolutionMetres:number|null;
+  acquiredAt:string|null;
+  sourceId:string;
+  local?:boolean;
+};
+export function compareOrthophotoQuality(a:OrthophotoQuality,b:OrthophotoQuality):number {
+  const resolution=(a.resolutionMetres??Infinity)-(b.resolutionMetres??Infinity);
+  return (Number.isNaN(resolution)?0:resolution) ||
+    (b.acquiredAt??"").localeCompare(a.acquiredAt??"") || Number(!!b.local)-Number(!!a.local) ||
+    a.sourceId.localeCompare(b.sourceId);
+}
 export function coverageAtTile(sources: readonly RockdevCoverageV4[], z: number, x: number, y: number): RockdevCoverageV4[] {
   const bounds=tileBounds(z,x,y);
   return sources.filter(source => source.product === "ORTHOPHOTO" && source.state === "READY" &&
     source.minimumZoom <= z && source.maximumZoom >= z && polygonBounds(source.coverage).some(b => boundsIntersect(b,bounds)))
-    .sort((a,b) => (b.acquiredAt??"").localeCompare(a.acquiredAt??"") || (a.resolutionMetres??Infinity)-(b.resolutionMetres??Infinity) || a.sourceId.localeCompare(b.sourceId));
+    .sort(compareOrthophotoQuality);
 }
 export function areaContains(area: RockdevGeoJsonArea, point: [number,number]): boolean {
   const inRing=(ring: [number,number][]) => {

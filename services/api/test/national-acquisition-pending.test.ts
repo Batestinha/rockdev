@@ -21,6 +21,10 @@ describe('national acquisition pending admission',()=>{
     await expect(new NationalAcquisitionService(pool).pending()).resolves.toBe(true);
     const admission=queries.find(sql=>sql.includes('WITH automatic_frontier AS MATERIALIZED'))!;
     expect(admission).toContain('JOIN rockdev.scanning_acquisition_frontier');
+    expect(admission).toContain('ready_manual_batches AS MATERIALIZED');
+    expect(admission).toContain('manual_frontier AS MATERIALIZED');
+    expect(admission.match(/scanning_manual_ready\(/g)).toHaveLength(1);
+    expect(admission).not.toContain('m.cell_x BETWEEN floor(cell.cell_x');
     expect(admission).toContain("active.state IN ('PREVIEW','DOWNLOAD','REGISTER')");
     expect(admission).not.toContain('scanning_acquisition_allowed');
     expect(client.release).toHaveBeenCalledOnce();

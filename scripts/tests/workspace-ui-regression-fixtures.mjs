@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+export {currentScanningStatus,currentSelectionCells,currentScanningMutation} from './workspace-current-scanning-fixture.mjs';
 import sharp from 'sharp';
 import {ROCK_TYPE_TAXONOMY_VERSION,RockTypeTileV1Schema,MapLayerDescriptorSchema,
   ScanningPlanSchema,ScanningPlanStatusSchema,ScanningManualRequestSchema,ScanningManualOrderRequestSchema,ScanningManualAmendRequestSchema} from '@topomare/rockdev-contracts';

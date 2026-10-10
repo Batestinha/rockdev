@@ -1,5 +1,5 @@
 import {useLanguage} from './language.js';
-import {useEffect,useRef,useState} from 'react';
+import {memo,useEffect,useRef,useState} from 'react';
 import {Alert,Button,InputNumber,Typography} from 'antd';
 import {RockdevGroupingDistancesV1Schema,RockdevGroupingPolicyV1Schema,type RockdevGroupingDistancesV1,
   type RockdevGroupingPolicyV1,type RockdevGroupingPolicyPreviewV1} from '@topomare/rockdev-contracts';
@@ -11,7 +11,7 @@ const fields=[{key:'sectorMetres',label:'Sector',maximum:10_000},{key:'areaMetre
 function cachedPolicy(){try{return RockdevGroupingPolicyV1Schema.parse(JSON.parse(localStorage.getItem(cacheKey)??'null'));}catch{return undefined;}}
 function retainPolicy(policy:RockdevGroupingPolicyV1){try{localStorage.setItem(cacheKey,JSON.stringify(policy));}catch{/* The connected control still works without a cache. */}}
 
-export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;online:boolean;onApplied:()=>void}){
+export const GroupingDistances=memo(function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;online:boolean;onApplied:()=>void}){
   const {t,tm}=useLanguage();
   const [policy,setPolicy]=useState< RockdevGroupingPolicyV1|undefined>(cachedPolicy);
   const [values,setValues]=useState<Partial<Record<keyof RockdevGroupingDistancesV1,number|null>>>(policy?.distances??{});
@@ -66,4 +66,4 @@ export function GroupingDistances({canEdit,online,onApplied}:{canEdit:boolean;on
     {saved?<Typography.Text role="status">{t("Grouping distances saved.")}</Typography.Text>:null}
     {error?<Alert type="error" message={tm(error)} action={online?<Button size="small" disabled={busy} onClick={()=>setReload(value=>value+1)}>{t("Reload distances")}</Button>:undefined}/>:null}
   </section>;
-}
+});

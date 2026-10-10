@@ -1,3 +1,5 @@
+import { startActivityProvider } from "./activity-provider-runtime.js";
+import { readRockdevActivity } from "./activity-provider.js";
 import {startScanningMaintenance} from './rockdev/scanning-maintenance.js';
 import {startScanningSourceMaintenance} from './rockdev/scanning-source-maintenance.js';
 import { AccessService } from "./access-service.js";
@@ -146,4 +148,6 @@ const shutdown = async (): Promise<void> => {
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
+const activityProvider = await startActivityProvider(query => readRockdevActivity(pool, query));
+server.addHook("onClose", async () => { await activityProvider?.close(); });
 await server.listen({ host: config.httpHost, port: config.httpPort });

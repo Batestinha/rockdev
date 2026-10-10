@@ -70,7 +70,7 @@ export async function discoveryDownloadProgress(c:PoolClient) {
       greatest(download_last_event,download_heartbeat_at,download_completed_at,updated_at) "lastActivityAt",
       download_completed_at "completedAt",download_heartbeat_at "heartbeatAt",
       coalesce(download_lease_until>clock_timestamp() AND download_phase IN ('DOWNLOADING','VALIDATING'),false) "workerAlive",
-      CASE WHEN download_phase IN ('RETRYING','NEEDS_ATTENTION') THEN coalesce(failure_code,download_failure,registration_failure) ELSE NULL END "failureCode",
+      CASE WHEN download_phase IN ('RETRYING','NEEDS_ATTENTION') THEN coalesce(download_failure,failure_code,registration_failure) ELSE NULL END "failureCode",
       CASE WHEN download_phase='RETRYING' THEN coalesce(registration_retry_at,retry_after) ELSE NULL END "retryAt",
       CASE WHEN download_phase IN ('DOWNLOADING','VALIDATING') AND item.ordinal IS NOT NULL THEN
         jsonb_build_object('ordinal',item.ordinal,'collection',item.collection_id,'name',item.item_id,
@@ -85,8 +85,9 @@ export async function discoveryDownloadProgress(c:PoolClient) {
   const status=summary.paused?'PAUSED':summary.downloading?'DOWNLOADING':summary.validating?'VALIDATING':
     summary.discovering?'DISCOVERING':summary.registrationRunning?'REGISTERING':
     summary.needsAttention?'NEEDS_ATTENTION':summary.retrying?'RETRYING':
+    summary.registering?'WAITING_FOR_REGISTRATION':
     !summary.automatic&&!summary.manual?'DISABLED':summary.queuedAreas&&summary.backlogLimit!==null&&summary.processingBacklog>=summary.backlogLimit&&!summary.manual?'WAITING_FOR_PROCESSING':
-    summary.registering?'WAITING_FOR_REGISTRATION':summary.queuedAreas?'QUEUED':'IDLE';
+    summary.queuedAreas?'QUEUED':'IDLE';
   return {status,queuedAreas:summary.queuedAreas,processingBacklog:summary.processingBacklog,backlogLimit:summary.backlogLimit,
     lastActivityAt:summary.lastActivityAt,recent};
 }

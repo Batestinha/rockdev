@@ -1,0 +1,106 @@
+import { it, expect } from "vitest";
+import pg from "pg";
+import { ActivityQuerySchema, activityKey } from "../src/activity-contract.js";
+import { readRockdevActivity } from "../src/activity-provider.js";
+import { readSqlActivity } from "../src/activity-sql.js";
+
+const url = process.env.ACTIVITY_TEST_DATABASE_URL;
+const at = new Date().toISOString();
+const projection = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_build_object(
+ 'id',id,'title','Guide '||id,'state',CASE WHEN id%2=0 THEN 'queued' ELSE 'running' END,
+ 'executor',CASE WHEN id%4=0 THEN 'worker-one' ELSE 'worker-two' END,
+ 'created_at','${at}','updated_at','${at}') AS j FROM generate_series(1,72) id`;
+it.skipIf(!url)(
+  "projects native schema, paginates exact counts, and applies blockers before filtering",
+  async () => {
+    expect(new URL(url!).pathname).toBe("/activity_rockdev");
+    const pool = new pg.Pool({ connectionString: url });
+    try {
+      await readRockdevActivity(
+        pool,
+        ActivityQuerySchema.parse({ view: "all" }),
+      );
+      const first = await readSqlActivity(
+        pool,
+        "rockdev",
+        projection,
+        ActivityQuerySchema.parse({ limit: 50 }),
+      );
+      expect(first.counts).toEqual({
+        total: 72,
+        running: 36,
+        waiting: 36,
+        attention: 0,
+      });
+      expect(first.tasks).toHaveLength(50);
+      const last = await readSqlActivity(
+        pool,
+        "rockdev",
+        projection,
+        ActivityQuerySchema.parse({
+          after: activityKey(first.tasks.at(-1)!, "active"),
+        }),
+      );
+      expect(last.tasks).toHaveLength(22);
+      expect(
+        new Set([...first.tasks, ...last.tasks].map((t) => t.id)).size,
+      ).toBe(72);
+      const attention = await readSqlActivity(
+        pool,
+        "rockdev",
+        projection,
+        ActivityQuerySchema.parse({
+          view: "attention",
+          admissionBlocks: [
+            {
+              source: "rockdev",
+              activity: "guide-processing",
+              code: "runtime_configuration_unavailable",
+            },
+          ],
+        }),
+      );
+      expect(attention.tasks).toHaveLength(36);
+      expect(attention.counts.running).toBe(36);
+      expect(attention.counts.attention).toBe(36);
+      const exactWorker = await readSqlActivity(
+        pool,
+        "rockdev",
+        projection,
+        ActivityQuerySchema.parse({
+          view: "attention",
+          admissionBlocks: [
+            {
+              source: "rockdev",
+              activity: "guide-processing",
+              executor: "worker-one",
+              code: "runtime_configuration_unavailable",
+            },
+          ],
+        }),
+      );
+      expect(exactWorker.counts).toEqual({
+        total: 72,
+        running: 36,
+        waiting: 18,
+        attention: 18,
+      });
+      expect(
+        exactWorker.tasks.every((task) => task.executor === "worker-one"),
+      ).toBe(true);
+      const leased = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_build_object('id','expired','state','running','lease_expires_at',now()-interval '1 minute','created_at',now(),'updated_at',now()) AS j`;
+      expect(
+        (
+          await readSqlActivity(
+            pool,
+            "rockdev",
+            leased,
+            ActivityQuerySchema.parse({}),
+          )
+        ).tasks[0]?.state,
+      ).toBe("waiting");
+    } finally {
+      await pool.end();
+    }
+  },
+);

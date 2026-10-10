@@ -1,56 +1,233 @@
 import assert from 'node:assert/strict';
-import {navigationSector,navigationBoulder} from './workspace-map-navigation-fixtures.mjs';
-export async function runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay}){
-  const map='window.workspaceDiscoveryFixture.map';
+import {navigationSector,navigationBoulder,navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,
+  navigationOtherSector,navigationNeighborBoulder} from './workspace-map-navigation-fixtures.mjs';
+export async function runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint}){
+  const map='window.workspaceDiscoveryFixture.map',detail='.workspace-detail-panel:not([hidden])';
   const camera=()=>evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom()])`);
-  const detail='.workspace-detail-panel:not([hidden])';
   const title=()=>evaluate(`document.querySelector('${detail} .workspace-panel-title')?.textContent`);
+  const markerIds=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).map(feature=>feature.properties.id)`);
+  const footprints=()=>evaluate(`(async()=>{const source=${map}.getSource('rockdev-selected-footprint');return source?(await source.getData()).features.map(feature=>feature.properties):[];})()`);
+  const settled=async()=>{
+    await eventually(()=>evaluate(`!${map}.isMoving()`));
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  };
+  await evaluate(`window.workspaceNavigationClicks=[];${map}.on('click',event=>{
+    const m=${map};if(window.workspaceNavigationClicks.length<40)window.workspaceNavigationClicks.push({
+      at:performance.now(),point:{x:event.point.x,y:event.point.y},coordinate:event.lngLat.toArray(),
+      target:event.originalEvent.target?.className,center:m.getCenter().toArray(),zoom:m.getZoom(),
+      hits:m.queryRenderedFeatures([[event.point.x-3,event.point.y-3],[event.point.x+3,event.point.y+3]])
+        .slice(0,40).map(f=>({source:f.source,layer:f.layer.id,id:f.properties?.id,cluster:f.properties?.cluster_id}))});
+  });undefined`);
   const tap=async coordinate=>{
-    const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`);
+    await settled();
+    const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect(),x=r.x+p.x,y=r.y+p.y;
+      if(document.elementFromPoint(x,y)!==m.getCanvas())throw Error('Navigation map hit is covered');return{x,y};})()`);
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   };
+  const choose=async(name,keyboard=false)=>{
+    await evaluate(`(()=>{document.querySelector('[data-navigation-choice]')?.removeAttribute('data-navigation-choice');
+      const button=[...document.querySelectorAll('.map-hit-choice')].find(button=>button.querySelector('strong')?.textContent===${JSON.stringify(name)});
+      if(!button)throw Error('Missing chooser entry: '+${JSON.stringify(name)});button.dataset.navigationChoice='true';})()`);
+    if(keyboard){
+      await cdp('Page.bringToFront');
+      await evaluate("document.querySelector('[data-navigation-choice]').focus()");
+      await eventually(()=>evaluate("document.activeElement===document.querySelector('[data-navigation-choice]')"));
+      await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
+      await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    }else await click('[data-navigation-choice]');
+  };
+  const inspectContainer=async place=>{
+    const before=await camera();
+    await tap(place.labelPoint.coordinates);
+    await eventually(async()=> [place.name,'Choose an object'].includes(await title()));
+    if(await title()==='Choose an object'){
+      assert.equal(await camera(),before,'An overlapping container must use the stationary chooser');
+      await choose(place.name);
+    }
+    await eventually(async()=>await title()===place.name);
+    await eventually(async()=> (await footprints()).some(item=>item.placeId===place.placeId&&item.active));
+    await settled();
+    assert(await evaluate("document.querySelector('.rockdev-map-legend').open"),'Desktop selection must keep Map & layers open');
+  };
+  const jump=async(center,zoom)=>{await evaluate(`${map}.jumpTo({center:${JSON.stringify(center)},zoom:${zoom}});undefined`);await delay(600);};
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
-  await eventually(()=>evaluate(`(()=>{const m=${map};if(m.getZoom()!==16){m.jumpTo({center:[-9.091,38.441],zoom:16});return false;}
-    return m.queryRenderedFeatures({layers:['rockdev-places']}).some(f=>f.properties.id==='${navigationSector.placeId}');})()`));
-  await tap(navigationSector.labelPoint.coordinates);
-  await eventually(async()=>await title()===navigationSector.name);
-  await eventually(()=>evaluate(`${map}.getZoom()>=17&&${map}.queryRenderedFeatures({layers:['rockdev-places']}).some(f=>f.properties.id==='${navigationBoulder.placeId}')`));
-  assert.equal(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Explore children')`),false);
-  await record('container-click-directly-explores-children',true);
-  // The candidate is exactly underneath this promoted detector-origin place.
-  await tap(navigationBoulder.location.coordinates);
-  await eventually(async()=>await title()===navigationBoulder.name);
-  assert.equal(await evaluate(`new URL(location.href).searchParams.get('candidate')`),null);
-  await record('promoted-human-place-wins-overlapping-candidate-click',true);
+  const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details, .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
+  assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','underlays','overlays']);
+  assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
+  assert(sections.slice(4).every(section=>!section.open));
+  assert.equal(await evaluate("[...document.querySelectorAll('.rockdev-map-legend button')].filter(button=>button.textContent==='Place marker').length"),0);
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width"),236);
+  await click('[data-map-control-section="characteristics"] > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await click('[data-map-control-section="characteristics"] > summary');
+  await record('session-controls-preserve-characteristics-on-desktop-reopen',true);
+  assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show discovery candidates\"],[aria-label=\"Show development places\"]').length"),0);
+  // Scan-cell overlaps have separate coverage checks; start this hierarchy
+  // traversal with that optional overlay disabled through its actual control.
+  await click('[data-map-control-section="overlays"] > summary');
+  if(await evaluate('document.querySelector(\'[aria-label="Show scan coverage"]\')?.getAttribute("aria-checked")==="true"'))
+    await click('[aria-label="Show scan coverage"]');
+  await click('[data-map-control-section="overlays"] > summary');
+  await record('filter-first-controls-have-no-duplicate-master-switches',true);
+  await jump([-9.091,38.441],12);
+  await eventually(async()=> (await markerIds()).includes(navigationRegion.placeId));
+  await inspectContainer(navigationRegion);
+  await eventually(async()=>{const items=await footprints();return [navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea].every(place=>items.some(item=>item.placeId===place.placeId));});
+  await inspectContainer(navigationArea);
+  await eventually(async()=>{const ids=await markerIds();return [navigationSector,navigationOtherSector].every(place=>ids.includes(place.placeId));});
+  await inspectContainer(navigationSector);
+  await eventually(async()=> (await markerIds()).includes(navigationBoulder.placeId));
+  const firstContext=await footprints();
+  for(const place of [navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector])
+    assert(firstContext.some(item=>item.placeId===place.placeId),`Missing context footprint: ${place.name}`);
+  for(const place of [navigationRegion,navigationArea,navigationSector])assert(!firstContext.find(item=>item.placeId===place.placeId).interactive);
+  assert(firstContext.find(item=>item.placeId===navigationOtherSector.placeId).interactive);
+  for(const [place,color] of [[navigationRegion,'#A855F7'],[navigationArea,'#22D3EE'],[navigationSector,'#F4511E']]){
+    const item=firstContext.find(item=>item.placeId===place.placeId);
+    assert.equal(item.color,color);assert.equal(item.opacity,item.active?.12:.035);assert.equal(item.width,item.active?3:1.5);
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-container-boundary="${place.kind}"]')).borderTopColor`),
+      {REGION:'rgb(168, 85, 247)',AREA:'rgb(34, 211, 238)',SECTOR:'rgb(244, 81, 30)'}[place.kind]);
+  }
+  assert(await evaluate(`${map}.getLayer('rockdev-selected-footprint-casing')?.type==='line'`));
+  await record('level-coloured-boundaries-and-object-swatches',true);
+  await record('explicit-open-path-retains-sibling-footprints-at-all-levels',true);
+  // Candidate + promoted place are distinct hits: do not silently prefer a type.
+  const beforeOverlap=await camera();await tap(navigationBoulder.location.coordinates);
+  await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeOverlap);
+  assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice strong').length"),2);
+  await evaluate("document.querySelector('.map-hit-choice').focus()");await delay(100);assert.equal(await camera(),beforeOverlap);
+  for(let refresh=0;refresh<3;refresh++){
+  await click('[aria-label="Show Potential · Machine"]');
+  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===1"));
+  assert.equal(await title(),'Choose an object','Reconciliation must not silently select the remaining result');
+  assert.equal(await camera(),beforeOverlap);
+  await click('[aria-label="Show Potential · Machine"]');
+  // A filter change crosses React and the GeoJSON worker. Camera-idle alone
+  // does not mean the candidate has been painted and is ready for hit testing.
+  await eventually(()=>evaluate(`${map}.queryRenderedFeatures(${map}.project(${JSON.stringify(navigationBoulder.location.coordinates)}),
+    {layers:['rockdev-detector-candidates']}).length>0`));
+  await settled();await tap(navigationBoulder.location.coordinates);
+  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===2"));
+  assert.equal(await camera(),beforeOverlap,'Repeated filter refreshes must keep the chooser camera stationary');
+  }
+  await choose(navigationBoulder.name,true);await eventually(async()=>await title()===navigationBoulder.name);
+  const boulderContext=await footprints();
+  assert(boulderContext.find(item=>item.placeId===navigationSector.placeId)?.active);
+  assert(boulderContext.find(item=>item.placeId===navigationOtherSector.placeId)?.interactive);
+  await record('mixed-overlap-chooser-keeps-camera-and-boulder-retains-neighbor-sectors',true);
   await click(`${detail} .workspace-panel-heading-actions button:first-child`);
-  await eventually(async()=>await title()===navigationSector.name);
-  await delay(400);const beforeClose=await camera();
-  await click(`${detail} [aria-label="Close selection"]`);
-  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  await eventually(async()=>await title()==='Choose an object');
+  await choose(navigationBoulder.name);await eventually(async()=>await title()===navigationBoulder.name);
+  // Explicit pan keeps the neighboring sector out from underneath the menu.
+  await jump(navigationOtherSector.labelPoint.coordinates,18);
+  await eventually(async()=> (await markerIds()).includes(navigationOtherSector.placeId));
+  assert(!(await markerIds()).includes(navigationNeighborBoulder.placeId),'Zoom alone must not open the closed sibling');
+  const beforeSibling=await camera();await inspectContainer(navigationOtherSector);
+  await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
+  assert.notEqual(await camera(),beforeSibling,'Choosing the sibling must fit its own footprint');
+  const switched=await footprints();assert(switched.some(item=>item.placeId===navigationSector.placeId&&item.interactive));
+  assert(!(await markerIds()).includes(navigationBoulder.placeId),'Previous branch children must collapse');
+  await record('sibling-vector-opens-and-fits-new-branch-without-zoom-expanding-others',true);
+  await tap(navigationNeighborBoulder.location.coordinates);await eventually(async()=>await title()===navigationNeighborBoulder.name);
+  await click('[aria-label="Show Sector objects"]');
+  await eventually(async()=> (await footprints()).some(item=>item.placeId===navigationSector.placeId&&!item.interactive));
+  assert(!(await markerIds()).includes(navigationSector.placeId));await click('[aria-label="Show Sector objects"]');
+  const beforeClose=await camera();await click(`${detail} [aria-label="Close selection"]`);
+  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).length===0);
   assert.equal(await camera(),beforeClose);
-  assert.equal(await evaluate(`new URL(location.href).searchParams.get('place')`),null);
-  await record('back-restores-container-and-close-clears-without-camera-jump',true);
-  await evaluate(`${map}.jumpTo({center:[-9.091,38.441],zoom:18});undefined`);
-  await eventually(()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).length>0`));
-  await tap([-9.091,38.441]);
-  await eventually(()=>evaluate(`document.querySelector('#workspace-context .discovery-map-choices')?.textContent.includes('3 nearby candidates')`));
-  assert.equal(await evaluate(`!!document.querySelector('.rockdev-map-frame .discovery-map-choices')`),false);
-  await click('#workspace-context .discovery-map-choices li button');
-  await eventually(()=>evaluate(`!!new URL(location.href).searchParams.get('candidate')`));
-  await click(`${detail} .workspace-panel-heading-actions button:first-child`);
-  await eventually(()=>evaluate(`document.querySelector('#workspace-context .discovery-map-choices')?.textContent.includes('3 nearby candidates')`));
-  await record('cluster-summary-in-panel-and-back-restores-summary',true);
-  const groupCamera=await camera();await click(`${detail} [aria-label="Close selection"]`);
-  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));assert.equal(await camera(),groupCamera);
-  await record('cluster-close-clears-visualization-without-navigation',true);
-  await evaluate(`${map}.jumpTo({center:[-9.091,38.441],zoom:16});undefined`);
-  await eventually(()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).some(f=>f.properties.id==='${navigationSector.placeId}')`));
-  await tap(navigationSector.labelPoint.coordinates);
-  await eventually(async()=>await title()===navigationSector.name);
-  await click('[aria-label="Language"]');
-  await eventually(()=>evaluate(`!!document.querySelector('.ant-select-item-option[title="Português"]')`));
-  await click('.ant-select-item-option[title="Português"]');
-  await eventually(async()=>await title()==='Navigation sector, Califórnia e Pedra do Sol');
-  await record('merged-container-keeps-all-names-and-relocalizes-without-reload',true);
+  await record('filtered-context-is-outline-only-and-close-clears-without-camera-jump',true);
+  await jump([-9.09,38.442],18);const beforeCluster=await camera();await tap([-9.09,38.442]);
+  await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeCluster);
+  assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('objects at this location')"));
+  assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-frame .map-hit-chooser').length"),0);
+  await click('.map-hit-choice');await eventually(()=>evaluate("!!new URL(location.href).searchParams.get('candidate')"));
+  await click(`${detail} .workspace-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
+  await record('clusters-use-shared-panel-chooser-and-back-restores-it',true);
+  await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  // The traversal started in Discovery. Dismiss its independent task panel
+  // before switching to the phone viewport; its near-full drawer deliberately
+  // covers the floating map controls until the user hides it.
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    await click('#workspace-context [aria-label="Hide side panel"]');
+    await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  }
+  if(await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
+  await evaluate(`window.workspaceNavigationTouchDiagnostics=[];
+    for(const type of ['pointerdown','pointerup','pointercancel','touchstart','touchend','mousedown','mouseup','click','toggle'])document.addEventListener(type,event=>{
+      const row={type,time:performance.now(),trusted:event.isTrusted,x:event.clientX,y:event.clientY,
+        target:event.target?.outerHTML?.slice(0,200),open:document.querySelector('.rockdev-map-legend')?.open};
+      if(window.workspaceNavigationTouchDiagnostics.length<200)window.workspaceNavigationTouchDiagnostics.push(row);
+      queueMicrotask(()=>row.prevented=event.defaultPrevented);
+    },true)`);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});await delay(400);
+  const touch=async point=>{
+    await tapPoint(point);await delay(250);
+  };
+  const touchControl=async selector=>{
+    // Scrolling/resizing the desktop layout into its mobile sheet is
+    // asynchronous. Deliver one touch only after the target is stationary.
+    const point=await eventually(()=>evaluate(`(async()=>{const e=document.querySelector(${JSON.stringify(selector)});
+      if(!e||!e.getClientRects().length||e.disabled)return null;e.scrollIntoView({block:'center',behavior:'instant'});
+      const before=e.getBoundingClientRect();await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      if(Math.abs(r.x-before.x)+Math.abs(r.y-before.y)+Math.abs(r.width-before.width)+Math.abs(r.height-before.height)>.5)return null;
+      if(!e.contains(document.elementFromPoint(x,y)))return null;return{x,y};})()`));
+    await touch(point);
+  };
+  // Switching into the compact layout restores an active Discovery workspace
+  // as its near-full task drawer. Close it through the phone control itself.
+  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
+    await touchControl('#workspace-context [aria-label="Hide side panel"]');
+    await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  }
+  await touchControl('.rockdev-map-legend > summary');
+  if(process.env.ROCKDEV_TEST_TOUCH_DIAGNOSTICS==='1')console.log(JSON.stringify({navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics')}));
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
+  await touchControl('[data-map-control-section="objects"] > summary');
+  await touchControl('[data-map-control-section="underlays"] > summary');
+  await touchControl('.rockdev-map-legend > summary');await touchControl('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("['stages','underlays'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&['objects','characteristics','overlays'].every(key=>!document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  await record('session-controls-preserve-collapsed-objects-and-expanded-underlays-on-mobile',true);
+  // Put the overlap in the narrow uncovered map strip. A genuine map tap while
+  // controls are open must close that surface and open the separate drawer.
+  await jump(navigationBoulder.location.coordinates,18);
+  await evaluate(`(()=>{const m=${map},r=m.getCanvas().getBoundingClientRect(),legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
+    const x=Math.max(4,(legend.left-r.left)/2),p=m.project(${JSON.stringify(navigationBoulder.location.coordinates)});
+    m.jumpTo({center:m.unproject([p.x+r.width/2-x,p.y])});})()`);await delay(400);
+  const mobileCamera=await camera();
+  const target=await evaluate(`(()=>{const m=${map},r=m.getCanvas().getBoundingClientRect(),p=m.project(${JSON.stringify(navigationBoulder.location.coordinates)}),x=r.x+p.x,y=r.y+p.y;
+    if(document.elementFromPoint(x,y)!==m.getCanvas())throw Error('Mobile map hit is covered');return{x,y};})()`);
+  await touch(target);await eventually(async()=>await title()==='Choose an object');
+  assert.equal(await camera(),mobileCamera);
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
+  assert(await evaluate("[...document.querySelectorAll('.map-hit-choice')].every(button=>button.getBoundingClientRect().height>=44)"));
+  await evaluate(`(()=>{const button=[...document.querySelectorAll('.map-hit-choice')].find(button=>button.querySelector('strong').textContent===${JSON.stringify(navigationBoulder.name)});button.dataset.mobileChoice='true';})()`);
+  await touchControl('[data-mobile-choice]');await eventually(async()=>await title()===navigationBoulder.name);
+  assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId&&item.interactive));
+  assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
+  await record('mobile-touch-chooser-closes-separate-controls-and-preserves-sibling-context',true);
+  const reloadControls=async()=>{
+    const before=await evaluate('performance.timeOrigin');
+    await cdp('Page.reload',{ignoreCache:true});
+    // Page.reload returns before the old document/context is discarded. Do not
+    // accept its still-mounted controls as evidence that the new page is ready.
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&document.querySelectorAll('[data-map-control-section]').length===5`));
+  };
+  const savedSections=await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])");
+  await reloadControls();
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),savedSections);
+  await record('section-state-survives-reload-in-the-same-tab-session',true);
+  // A new tab/session has an empty session store even when the old persistent
+  // preferences still exist. Exercise that boundary without touching map/layer
+  // preferences, account storage or protected offline drafts.
+  await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
+  await reloadControls();
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),
+    [['objects',true],['stages',true],['characteristics',false],['underlays',false],['overlays',false]]);
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
+  await record('fresh-mobile-session-restores-defaults-without-importing-legacy-persistent-state',true);
 }

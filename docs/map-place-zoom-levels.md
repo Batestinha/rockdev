@@ -29,3 +29,29 @@ place identity and footprint remain intact.
 
 Geographic assignment distances are separate global administration settings;
 see [Geographic container distances](geographic-container-distances.md).
+
+## Shared container colors
+
+Administration → Map behavior → Container overlay colors controls Region,
+Area and Sector colors for everyone. Each level has a color picker and a
+six-digit hex input. Save applies the draft; Reset defaults prepares the default
+palette for an explicit save: purple regions (`#A855F7`), cyan areas (`#22D3EE`),
+and red-orange sectors (`#F4511E`). This does not alter object badges, OSM
+roads/trails, grouping, geometry, or filtering.
+
+MapLibre, Cesium and Google use the same settings for context/active outlines,
+translucent fills, hover/focus highlights and legend swatches. Changing colors
+does not remount a native map, move the camera, or request another 3D admission.
+Connected viewers refresh settings on focus and every minute while visible.
+Offline viewers retain the last validated palette, or the defaults before any
+successful load. An administrator's unsaved draft is not overwritten by refresh.
+
+The `/v1/rockdev/map-appearance` GET requires `rockdev.view`; POST requires
+`rockdev.admin` and normal browser CSRF protection. Updates validate all three
+colors, use an expected revision and idempotent mutation ID, and retain immutable
+actor-attributed revisions. Stale edits require reloading, not last-write-wins.
+
+Deployment must register both routes in Platform's authoritative catalogue and
+apply migration `276_container_boundary_colors.sql` before enabling the matching
+API/UI. Rollback retains the additive migration and audit rows; the previous
+application may ignore the settings, but must not drop or rewrite their history.

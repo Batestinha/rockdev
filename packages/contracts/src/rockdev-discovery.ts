@@ -1,4 +1,5 @@
 import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
+import {ImageryOverviewPayloadSchema,ImageryOverviewReceiptSchema} from './rockdev-imagery-overviews.js';
 import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
 import {DiscoveryRockfallFeedbackSchema} from './rockdev-discovery-feedback.js';
 import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
@@ -110,6 +111,7 @@ export const DiscoveryPriorityReceiptSchema=z.object({schemaVersion:z.literal(1)
   status:z.enum(['CHECKPOINT','COMPLETED']),revision:z.number().int().positive(),evaluated:z.number().int().nonnegative(),total:z.number().int().nonnegative(),
   imageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),resources:DiscoveryResourceUsageSchema}).strict();
 export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
+  z.object({...workBase,kind:z.literal('PUBLISH_IMAGERY_OVERVIEW'),payload:ImageryOverviewPayloadSchema}).strict(),
   z.object({...workBase,kind:z.literal("REFRESH_PRIORITIES"),payload:z.object({revision:z.number().int().positive()}).strict()}).strict(),
   z.object({ ...workBase, kind: z.literal("PUBLISH_MAP_LAYERS"), payload: MapPublicationPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
@@ -119,7 +121,7 @@ export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
 ]);
 export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
 export const DiscoveryPublishSchema = z.object({ jobId: UuidSchema, leaseId: UuidSchema, workSha256: Sha256Schema,
-  receipt: z.union([DiscoveryPriorityReceiptSchema, MapPublicationReceiptSchema, DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
+  receipt: z.union([ImageryOverviewReceiptSchema,DiscoveryPriorityReceiptSchema, MapPublicationReceiptSchema, DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
 }).strict();
 export const DiscoverySourceRegistrationSchema = z.object({
   source: DiscoveryRasterSourceSchema, modality: DiscoveryModalitySchema,

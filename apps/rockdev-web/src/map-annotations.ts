@@ -1,5 +1,6 @@
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM,OSM_ROAD_COLORS,OSM_ROAD_CASING} from './osm-roads.js';
 
 export const MAP_FONT = "Noto Sans Regular";
 export const MAP_GLYPH_URL = "/map-assets/fonts/{fontstack}/{range}.pbf";
@@ -12,10 +13,16 @@ export const POI_CATEGORIES = [
   { value: "OTHER", label: "Other landmarks", kinds: [] },
 ] as const;
 export const DEFAULT_POI_CATEGORIES = POI_CATEGORIES.map(category => category.value);
+export function poiCategory(kind:string){
+  return POI_CATEGORIES.find(c=>(c.kinds as readonly string[]).includes(kind))?.value??'OTHER';
+}
+export function poiCategoryVisible(kind:string,categories:readonly string[]){return categories.includes(poiCategory(kind));}
 export interface MapAnnotationPreferences {
+  roadsEnabled?: boolean;
   namesEnabled: boolean; poisEnabled: boolean; poiCategories: readonly string[]; buildingsEnabled: boolean;
 }
 export const DEFAULT_MAP_ANNOTATIONS: MapAnnotationPreferences = {
+  roadsEnabled: false,
   namesEnabled: true, poisEnabled: true, poiCategories: DEFAULT_POI_CATEGORIES, buildingsEnabled: false,
 };
 const visibility = (enabled: boolean) => ({ visibility: enabled ? "visible" as const : "none" as const });
@@ -40,6 +47,15 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
   for (const source of catalog.sources) {
     if (source.kind !== "VECTOR_PMTILES" || source.role !== "VECTOR_BASEMAP" || source.vectorSchema !== "PROTOMAPS") continue;
     const name = `rockdev-map-${source.sourceId}`, prefix = annotationLayerPrefix(source.sourceId);
+    const roadFilter:ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['in',['get','kind'],['literal',[...OSM_ROAD_KINDS]]]];
+    const roadWidth:ExpressionSpecification=['match',['get','kind'],'highway',3.5,'major_road',3,2];
+    layers.push({id:`${prefix}roads-casing`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
+      filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
+      paint:{'line-color':OSM_ROAD_CASING,'line-width':['+',roadWidth,2],'line-opacity':.9}},
+      {id:`${prefix}roads-fill`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
+        filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
+        paint:{'line-color':['match',['get','kind'],'highway',OSM_ROAD_COLORS.highway,'major_road',OSM_ROAD_COLORS.major_road,OSM_ROAD_COLORS.minor_road],
+          'line-width':roadWidth}});
     layers.push({ id: `${prefix}buildings-3d`, type: "fill-extrusion", source: name, "source-layer": "buildings", minzoom: 15,
       filter: ["==", ["geometry-type"], "Polygon"], layout: visibility(preferences.buildingsEnabled),
       paint: { "fill-extrusion-color": "#c9c6be", "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": false,
@@ -48,7 +64,7 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
           ["case", [">", ["var", "height"], ["var", "base"]], ["var", "height"], ["+", ["var", "base"], 6]]],
         "fill-extrusion-base": ["max", 0, ["to-number", ["get", "min_height"], 0]] } });
     layers.push({ id: `${prefix}street-names`, type: "symbol", source: name, "source-layer": "roads", minzoom: 13,
-      filter: ["has", "name"], layout: { ...labelLayout, ...visibility(preferences.namesEnabled), "symbol-placement": "line",
+      filter: ["all",["has", "name"],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
         "text-rotation-alignment": "map", "text-size": 11, "text-max-angle": 35, "symbol-spacing": 300 }, paint: labelPaint });
     layers.push({ id: `${prefix}place-names`, type: "symbol", source: name, "source-layer": "places",
       filter: ["all", ["has", "name"], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],

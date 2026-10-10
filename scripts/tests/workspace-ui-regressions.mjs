@@ -10,7 +10,8 @@ assert(output&&isAbsolute(output),'Usage: npm run test:workspace-ui-regressions 
 const repository=resolve(import.meta.dirname,'../..');
 await mkdir(output,{mode:0o700}); // Do not adopt or overwrite another run's resources.
 const ownedStatic=[],reports=[];
-const environment={...process.env,NODE_ENV:'production',NODE_OPTIONS:'--max-old-space-size=1536',ROCKDEV_FIXTURE_ROLE:'full'};
+const environment={...process.env,NODE_ENV:'production',NODE_OPTIONS:'--max-old-space-size=3072',ROCKDEV_FIXTURE_ROLE:'full',ROCKDEV_TEST_REQUIRE_FROZEN:'1',
+  VITE_ROCKDEV_SHARED_APPROACHES_ENABLED:'true',VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED:'true'};
 const run=(args,env=environment)=>new Promise((resolve,reject)=>{
   const child=spawn(process.execPath,args,{cwd:repository,env,stdio:'inherit'});
   child.once('error',reject);
@@ -23,23 +24,41 @@ try{
   for(const name of ['contracts','web-ui'])await run(['node_modules/typescript/bin/tsc','-p',`packages/${name}/tsconfig.json`]);
   await run(['node_modules/vitest/vitest.mjs','run','--maxWorkers=1',
     'apps/rockdev-web/test/map-chrome.test.ts','apps/rockdev-web/test/workspace-map-layers.test.ts',
-    'apps/rockdev-web/test/problem-characteristics.test.ts','apps/rockdev-web/test/scanning-plan-order.test.ts']);
+    'apps/rockdev-web/test/place-feed-updates.test.ts',
+    'apps/rockdev-web/test/problem-characteristics.test.ts','apps/rockdev-web/test/scanning-plan-order.test.ts',
+    'apps/rockdev-web/test/map-presentation.test.ts','apps/rockdev-web/test/map-control-preferences.test.ts',
+    'apps/rockdev-web/test/map-hierarchy-context.test.ts','apps/rockdev-web/test/map-hits.test.ts',
+    'apps/rockdev-web/test/map-hit-spatial.test.ts','apps/rockdev-web/test/maplibre-map-hits.test.ts',
+    'apps/rockdev-web/test/maplibre-raster-recovery.test.ts','apps/rockdev-web/test/visible-tile-recovery.test.ts']);
   for(const enabled of [false,true]){
     const attempt=join(output,`offline-${enabled}`);await mkdir(attempt,{mode:0o700});
     const staticRoot=join(attempt,'static');ownedStatic.push(staticRoot);
     await writeFile(join(output,'owned-resources.json'),JSON.stringify({owner:'workspace-ui-regressions',transient:ownedStatic},null,2)+'\n');
     const env={...environment,VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:String(enabled)};
     await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','build',attempt],env);
-    await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','regressions',attempt],env);
+    if(!enabled)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','role',attempt],{...env,ROCKDEV_FIXTURE_ROLE:'admin'});
+    // Exercise shared navigation/context behavior before repeating the full
+    // phone matrix. Keep every case, but surface shared failures earlier.
+    const modes=enabled?['navigation','regressions','presentation']:['navigation','run','smoke','coverage','layout','regressions','presentation'];
+    for(const mode of modes)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],env);
+    for(const role of ['viewer','operator','admin']){
+      const roleEnv={...env,ROCKDEV_FIXTURE_ROLE:role};
+      for(const mode of enabled?['phone']:['role','phone']){
+        if(!enabled&&role==='admin'&&mode==='role')continue; // Already exercised above; no case is removed.
+        await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],roleEnv);
+      }
+    }
     for(const name of await readdir(attempt))if(name.startsWith('browser-')){
       const path=join(attempt,name,'report.json'),report=JSON.parse(await readFile(path,'utf8'));
-      assert(report.passed);reports.push({path,offlineFieldEnabled:enabled,checks:report.checks.map(c=>c.name)});
+      assert(report.passed&&report.frozenSources&&!report.diagnosticOnly);
+      reports.push({path,offlineFieldEnabled:enabled,role:report.fixtureRole,frozenSources:true,checks:report.checks.map(c=>c.name)});
     }
     await rm(staticRoot,{recursive:true,force:true});
   }
   await run(['--import','tsx','scripts/tests/scanning-plan-browser.mjs',join(output,'scanning-plan')]);
   const plan=JSON.parse(await readFile(join(output,'scanning-plan','proof.json'),'utf8'));
-  assert(plan.checks.length>0);assert.deepEqual(plan.errors,[]);reports.push({path:join(output,'scanning-plan','proof.json'),checks:plan.checks});
+  assert(plan.checks.length>0);assert.deepEqual(plan.errors,[]);reports.push({path:join(output,'scanning-plan','proof.json'),
+    scope:'Legacy scanning-plan component compatibility only; current manual-selection UI is covered by workspace regressions and phone checks.',checks:plan.checks});
   passed=true;
 }finally{
   for(const path of ownedStatic)await rm(path,{recursive:true,force:true});

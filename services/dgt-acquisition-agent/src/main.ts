@@ -56,7 +56,14 @@ while (!stopping) {
   catch (error) {
     // Never log provider bodies, URLs, credentials, cookies, grants, leases, or filesystem paths.
     console.error(JSON.stringify({ event: "dgt_agent_tick_failed", code: sanitizedFailureCode(error) }));
-    if (runOnce) throw error;
+    if (runOnce) {
+      // The scheduler sees failure and applies bounded backoff. Do not dump
+      // raw exception stacks (provider URLs or credentials may be in them).
+      console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',outcome:'failed',
+        reason:sanitizedFailureCode(error),retryAt:null}));
+      process.exitCode=1;
+      break;
+    }
   }
   await writeFile(readinessPath, "ready\n", { mode: 0o600 });
   if (runOnce) break;

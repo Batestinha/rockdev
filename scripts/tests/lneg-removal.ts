@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import {readFile} from 'node:fs/promises';
 import pg from "pg";
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -18,6 +19,8 @@ async function migrate(client: pg.Client, migrations: MigrationFile[]) {
   for (const migration of migrations) {
     await client.query("BEGIN");
     try {
+      if(migration.version==='236_purge_outside_arrabida_lidar_history.sql')
+        await client.query(await readFile(new URL('./migration-boundary-fixture.sql',import.meta.url),'utf8'));
       await client.query(sqlForRunnerTransaction(migration.version, migration.sql));
       await client.query("INSERT INTO rockdev.schema_migrations(version,sha256) VALUES ($1,$2)",
         [migration.version, migration.sha256]);

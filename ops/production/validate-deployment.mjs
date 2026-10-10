@@ -3,6 +3,8 @@ import {validateNationalGeospatialDeployment} from "./national-deployment-contra
 
 import { constants } from "node:fs";
 import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { activityEnabled, validateActivityBoundary } from "./activity-policy.mjs";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
 import { isAbsolute, join, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -82,6 +84,11 @@ const productionMigrationTargets = new Set([
   "268_manual_scanning_selections.sql","269_scanning_source_snapshot_provenance.sql",
   "26301_discovery_candidate_projection.sql","270_discovery_candidate_projection.sql",
   "271_regrouping_association_retirement_origin.sql",
+  "272_cesium_3d_runtime_accounts.sql",
+  "273_map_3d_provider_budgets.sql",
+  "274_map_pack_v11_imagery_provenance.sql",
+  "275_published_imagery_overviews.sql",
+  "276_container_boundary_colors.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -272,7 +279,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "266_catalog_v6_entry_free_access_boundary.sql","267_map_pack_v10_entry_free_workspace.sql",
     "268_manual_scanning_selections.sql","269_scanning_source_snapshot_provenance.sql",
     "26301_discovery_candidate_projection.sql","270_discovery_candidate_projection.sql",
-    "271_regrouping_association_retirement_origin.sql"].includes(migrationTarget),
+    "271_regrouping_association_retirement_origin.sql","272_cesium_3d_runtime_accounts.sql","273_map_3d_provider_budgets.sql",
+    "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
@@ -359,6 +367,7 @@ export function validateRenderedCompose(
   environment,
   { allowExample = false, projectName = "rockdev" } = {},
 ) {
+  validateActivityBoundary(model, environment, "api", "activity-rockdev");
   invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
@@ -382,7 +391,9 @@ export function validateRenderedCompose(
     for (const mount of service.volumes ?? []) {
       const source = typeof mount === "string" ? mount : String(mount.source ?? "");
       invariant(!source.includes("docker.sock"), `compose_docker_socket:${serviceName}`);
-      invariant(typeof mount !== "object" || mount.type !== "bind", `compose_source_bind:${serviceName}`);
+      invariant(typeof mount !== "object" || mount.type !== "bind" ||
+        (activityEnabled(environment) && serviceName === "api" && mount.target === "/run/topomare-activity"),
+      `compose_source_bind:${serviceName}`);
     }
   }
   const expectedPorts = new Map([
@@ -689,7 +700,7 @@ export function validateRenderedCompose(
     "drawpile-export-database", "drawpile-recording-control",
     "drawpile-recording-database"]) invariant(model.networks?.[name]?.internal === true,
     `network_not_internal:${name}`);
-  invariant(Object.keys(model.networks ?? {}).length === 14, "network_count_invalid");
+  invariant(Object.keys(model.networks ?? {}).length === (activityEnabled(environment) ? 15 : 14), "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
     "map-data", "map-pack-data", "detector-data", "dgt-acquisition-data"]) {
@@ -765,6 +776,7 @@ export function renderCompose(
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
+    ...(activityEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.activity.yaml")] : []),
     ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));
 }

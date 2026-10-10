@@ -11,6 +11,7 @@ import {DiscoveryError,discoveryDigest,discoveryUuid} from "./discovery-support.
 // Completed acquisitions from earlier scanners retain their original provenance.
 // The current scanner records a separate association instead of rewriting those cells.
 import {refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
+import {scanningEligibleAcquisitionIdsCtes} from './scanning-acquisition-frontier.js';
 
 const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
   AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id
@@ -131,25 +132,7 @@ export class NationalAcquisitionService {
       // queue state. Calling scanning_acquisition_allowed for every national cell
       // repeatedly evaluates manual-stage gates and exceeds the host admission
       // probe deadline once a versioned plan is active.
-      return (await db.query<{pending:boolean}>(`WITH automatic_frontier AS MATERIALIZED (
-        SELECT (r.inputs->>'acquisitionPlanId')::uuid plan_id,f.cell_x,f.cell_y
-        FROM rockdev.scanning_control c JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision
-        JOIN rockdev.scanning_acquisition_frontier f ON f.revision=c.revision
-        JOIN rockdev.scanning_stage_progress s ON s.execution_id=c.execution_id AND s.stage_id=f.stage_id
-        WHERE s.state='ACTIVE' AND rockdev.scanning_stage_allowed(s.stage_id)
-          AND NOT c.paused AND rockdev.discovery_automatic_scanning()
-      ),eligible_ids AS MATERIALIZED (
-        SELECT cell.id FROM automatic_frontier f JOIN rockdev.national_acquisition_cells cell
-          ON cell.plan_id=f.plan_id AND cell.cell_x=f.cell_x AND cell.cell_y=f.cell_y
-        UNION
-        SELECT cell.id FROM rockdev.national_acquisition_cells cell
-        WHERE rockdev.scanning_manual_ready() AND EXISTS(
-          SELECT 1 FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
-          WHERE rockdev.scanning_manual_ready(b.id) AND b.inputs->>'acquisitionPlanId'=cell.plan_id::text AND m.state IN ('PENDING','BLOCKED')
-            AND NOT (m.mask->>'fullyExcluded')::boolean
-            AND m.cell_x BETWEEN floor(cell.cell_x*8000.0/512)::int AND ceil((cell.cell_x+1)*8000.0/512)::int-1
-            AND m.cell_y BETWEEN floor(cell.cell_y*8000.0/512)::int AND ceil((cell.cell_y+1)*8000.0/512)::int-1)
-      ),next AS MATERIALIZED (
+      return (await db.query<{pending:boolean}>(`${scanningEligibleAcquisitionIdsCtes},next AS MATERIALIZED (
         SELECT cell FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
           AND cell.state='QUEUED' AND cell.retry_after<=clock_timestamp()
@@ -218,10 +201,12 @@ export class NationalAcquisitionService {
         return;
       }
       const row=(await c.query<{id:string;cell_x:number;cell_y:number;state:string;preview_id:string|null;acquisition_job_id:string|null;
-        actor_user_id:string;attempts:number;manual:boolean;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual
-        FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
+        actor_user_id:string;attempts:number;manual:boolean;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`${scanningEligibleAcquisitionIdsCtes}
+        SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual
+        FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
+        JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
-        WHERE rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id) AND NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
+        WHERE NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
         ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,
           CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'phase')::int END,
           CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'band')::int END,
@@ -237,8 +222,8 @@ export class NationalAcquisitionService {
           if(receipt){await c.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER',updated_at=clock_timestamp(),failure_code=NULL WHERE id=$1",[row.id]);return;}
           const job=await this.dgt.readJob(row.actor_user_id,row.acquisition_job_id!);
           if(['FAILED','CANCELLED'].includes(job.state)) {
-            await c.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code=$2,updated_at=clock_timestamp() WHERE id=$1",[row.id,`dgt_${job.state.toLowerCase()}`]);
-            await this.event(row.id,'DOWNLOAD_STOPPED',{jobId:row.acquisition_job_id,state:job.state});
+            await c.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code=$2,updated_at=clock_timestamp() WHERE id=$1",[row.id,job.failureCode??`dgt_${job.state.toLowerCase()}`]);
+            await this.event(row.id,'DOWNLOAD_STOPPED',{jobId:row.acquisition_job_id,state:job.state,failureCode:job.failureCode??null});
           }
           return;
         }

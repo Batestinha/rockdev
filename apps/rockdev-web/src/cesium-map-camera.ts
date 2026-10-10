@@ -1,0 +1,100 @@
+import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,Rectangle,type Viewer,type Ray,type Scene} from 'cesium';
+import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
+const circumference=40075016.68557849;
+// Coarse globe triangles and transient depth passes are not usable ground.
+// Keep navigation/editing within the physical above-ground Earth envelope.
+function usableHeight(height:number|undefined):height is number{
+  return height!==undefined&&Number.isFinite(height)&&height>=-1000&&height<=10000;
+}
+export function cameraRange(camera:MapCamera,height:number,fov=Math.PI/3){
+  return circumference*Math.cos(CMath.toRadians(camera.center[1]))/512/2**camera.zoom*
+    Math.max(1,height)/(2*Math.tan(fov/2));
+}
+/** Only depth-backed scene positions are acceptable for edits. Never silently
+ * save ellipsoid intersections where mesh/terrain has not loaded or in sky. */
+export function pickSceneSurface(viewer:Viewer,point:Cartesian2):Cartographic|undefined{
+  if(!viewer.scene.pickPositionSupported)return;
+  const value=viewer.scene.pickPosition(point);if(!value)return;
+  const coordinate=Cartographic.fromCartesian(value);
+  if(!coordinate||!Number.isFinite(coordinate.longitude)||!Number.isFinite(coordinate.latitude)||Math.abs(coordinate.latitude)>CMath.toRadians(85)||!usableHeight(coordinate.height))return;
+  return coordinate;
+}
+export function pickSceneCoordinate(viewer:Viewer,point:Cartesian2):[number,number]|undefined{
+  const coordinate=pickSceneSurface(viewer,point);if(!coordinate)return;
+  return [CMath.toDegrees(coordinate.longitude),CMath.toDegrees(coordinate.latitude)];
+}
+/** drillPick/height sampling use offscreen passes. Read editor coordinates only
+ * after a fresh main-view render, never from one of those stale depth buffers. */
+export function pickSceneCoordinateAfterRender(viewer:Viewer,point:Cartesian2):Promise<[number,number]|undefined>{
+  if(viewer.isDestroyed())return Promise.resolve(undefined);
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>{remove();resolve(undefined);},2000);
+    const remove=viewer.scene.postRender.addEventListener(()=>{
+      remove();clearTimeout(timer);resolve(viewer.isDestroyed()?undefined:pickSceneCoordinate(viewer,point));
+    });viewer.scene.requestRender();
+  });
+}
+export type SceneRayPicker=(ray:Ray,scene:Scene)=>Cartesian3|undefined;
+export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA,pick?:SceneRayPicker):MapCamera{
+  const canvas=viewer.canvas,point=new Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2);
+  // No ground in the centre pixel (sky or unloaded mesh) means retain the last
+  // valid anchor. Guessing an ellipsoid hit would shift a renderer handoff.
+  // A depth pixel has finite GPU precision (several centimetres even while
+  // subpixel). Handoffs use the native rendered-mesh ray intersection, shared
+  // with the bounded collision cache, so rounding cannot accumulate.
+  const ray=pick?viewer.camera.getPickRay(point):undefined,hit=ray?pick?.(ray,viewer.scene):undefined;
+  const candidate=hit?Cartographic.fromCartesian(hit):undefined;
+  const surface=pick?(candidate&&usableHeight(candidate.height)?candidate:undefined):pickSceneSurface(viewer,point);
+  const target=surface?Cartesian3.fromRadians(surface.longitude,surface.latitude,surface.height):undefined;
+  const ground=target;
+  if(!ground)return previous;
+  const cartographic=Cartographic.fromCartesian(ground),center:[number,number]=[CMath.toDegrees(cartographic.longitude),CMath.toDegrees(cartographic.latitude)];
+  const distance=Cartesian3.distance(viewer.camera.positionWC,ground),frustum=viewer.camera.frustum;
+  const fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
+  const zoom=Math.log2(circumference*Math.cos(cartographic.latitude)*Math.max(1,canvas.clientHeight)/(1024*Math.max(1,distance)*Math.tan(fov/2)));
+  return {center,zoom:Math.max(0,Math.min(22,zoom)),bearing:CMath.toDegrees(viewer.camera.heading)};
+}
+export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera.pitch,heightHint?:number){
+  const frustum=viewer.camera.frustum,fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
+  const center=Cartesian3.fromDegrees(...next.center);
+  // sampleHeight queries only the already rendered scene to place the camera,
+  // not to derive or persist terrain measurements.
+  const height=heightHint??(viewer.scene.sampleHeightSupported?viewer.scene.sampleHeight(Cartographic.fromDegrees(...next.center)):undefined);
+  const target=usableHeight(height)?Cartesian3.fromDegrees(...next.center,height):center;
+  const offset=new HeadingPitchRange(CMath.toRadians(next.bearing),
+    Math.max(-Math.PI/2,Math.min(-Math.PI/12,pitch)),Math.max(8,cameraRange(next,viewer.canvas.clientHeight,fov)));
+  viewer.camera.lookAt(target,offset);
+  viewer.camera.lookAtTransform(Matrix4.IDENTITY);viewer.scene.requestRender();
+  return {target,offset};
+}
+export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
+  // computeViewRectangle includes the ellipsoid horizon, not just the local
+  // photorealistic view. Query the frustum's tangent-plane footprint instead.
+  const {clientWidth:width,clientHeight:height}=viewer.canvas;
+  const surface=pickSceneSurface(viewer,new Cartesian2(width/2,height/2));
+  const target=Cartesian3.fromDegrees(...camera.center,surface?.height??0);
+  const plane=Plane.fromPointNormal(target,Ellipsoid.WGS84.geodeticSurfaceNormal(target));
+  const points:[number,number][]=[camera.center];
+  for(const x of [0,width])for(const y of [0,height]){
+    const ray=viewer.camera.getPickRay(new Cartesian2(x,y));
+    const hit=ray?IntersectionTests.rayPlane(ray,plane):undefined;
+    if(hit){const c=Cartographic.fromCartesian(hit);points.push([CMath.toDegrees(c.longitude),CMath.toDegrees(c.latitude)]);}
+  }
+  const span=Math.min(170,360*Math.max(width,height)/(512*2**camera.zoom)*4);
+  const pad=Math.max(.001,span/40),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+  return {west:Math.max(-180,camera.center[0]-span,Math.min(...xs)-pad),
+    east:Math.min(180,camera.center[0]+span,Math.max(...xs)+pad),
+    south:Math.max(-85,camera.center[1]-span,Math.min(...ys)-pad),
+    north:Math.min(85,camera.center[1]+span,Math.max(...ys)+pad),zoom:camera.zoom};
+}
+export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0){
+  if(!coordinates.length)return;
+  const west=Math.min(...coordinates.map(c=>c[0]!)),east=Math.max(...coordinates.map(c=>c[0]!)),
+    south=Math.min(...coordinates.map(c=>c[1]!)),north=Math.max(...coordinates.map(c=>c[1]!));
+  if(east-west<1e-6&&north-south<1e-6){moveSceneCamera(viewer,{center:[west,south],zoom:18,bearing:0});return;}
+  const padding=Math.max(.00005,Math.max(east-west,north-south)*.15);
+  const rectangle=Rectangle.fromDegrees(west-padding,south-padding,east+padding,north+padding);
+  viewer.camera.setView({destination:rectangle});
+  if(bottomInset>0)viewer.camera.zoomOut(viewer.camera.positionCartographic.height*Math.min(1,bottomInset/Math.max(1,viewer.canvas.clientHeight)));
+  viewer.scene.requestRender();
+}

@@ -31,6 +31,23 @@ export const MAP_NODE_COLLISION_PIXELS = 44;
 const MAX_ZOOM = 22;
 type Point = [number, number];
 export type MapNodeViewportBoundsV1 = {west:number;south:number;east:number;north:number};
+/** An explicit browse path overrides automatic zoom expansion. Containers on
+ * the path reveal their immediate children; siblings remain named containers.
+ * Undefined retains the legacy, zoom-driven browsing contract. */
+export type MapHierarchyExpansion = {openContainerIds:readonly string[]};
+
+export function mapHierarchyExpansion(places:readonly RockdevPlaceV4[],selectedId:string|undefined):MapHierarchyExpansion|undefined {
+  if(!selectedId)return undefined;
+  const byId=new Map(places.map(place=>[place.placeId,place])),seen=new Set<string>(),path:string[]=[];
+  let current=byId.get(selectedId);
+  if(!current)return undefined;
+  while(current&&!seen.has(current.placeId)){
+    seen.add(current.placeId);
+    if(current.kind!=="BOULDER")path.unshift(current.placeId);
+    current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;
+  }
+  return {openContainerIds:path};
+}
 
 function mercator(point: Point, zoom: number): Point {
   const latitude = Math.max(-85.051129, Math.min(85.051129, point[1]));
@@ -49,7 +66,7 @@ function markerPoint(place: RockdevPlaceV4): Point | null {
  * COUNT_GROUP remains readable for compatibility; place feeds never emit one.
  */
 export function buildMapNodesV1(places: readonly RockdevPlaceV4[], zoom: number,
-  viewport?: MapNodeViewportBoundsV1): MapNodeV1[] {
+  viewport?: MapNodeViewportBoundsV1, expansion?:MapHierarchyExpansion): MapNodeV1[] {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const children = new Map<string, RockdevPlaceV4[]>();
   for (const place of places) if (place.parentPlaceId && byId.has(place.parentPlaceId)) {
@@ -84,13 +101,14 @@ export function buildMapNodesV1(places: readonly RockdevPlaceV4[], zoom: number,
   // The shared camera URL stores five decimals. Match that precision so a
   // renderer round trip cannot cross a boundary through floating point noise.
   const level = Number(Math.max(0,Math.min(MAX_ZOOM,zoom)).toFixed(5));
+  const opened=expansion?new Set(expansion.openContainerIds):undefined;
   const nodes:MapNodeV1[]=[];
   const visited=new Set<string>();
   const visit=(place:RockdevPlaceV4) => {
     if (visited.has(place.placeId)) return; visited.add(place.placeId);
     const descendants=children.get(place.placeId) ?? [];
     const threshold=place.kind==='BOULDER'?Infinity:MAP_PLACE_EXPANSION_ZOOMS[place.kind];
-    if (descendants.length && (level>threshold || !markerPoint(place))) {
+    if (descendants.length && (opened?opened.has(place.placeId):level>threshold || !markerPoint(place))) {
       for (const child of descendants) visit(child);
       return;
     }

@@ -23,6 +23,10 @@ import {WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
+import {useMapHierarchy} from './useMapHierarchy.js';
+import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
+import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
+import {placeFootprintBounds} from './place-map-hierarchy.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {DgtAcquisitionPanel} from './DgtAcquisitionPanel.js';
 import {ProviderAccountsPanel} from './ProviderAccountsPanel.js';
@@ -31,7 +35,7 @@ import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema,
   ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
-import {buildMapNodesV1,mapPlaceOverlapV1,type MapNodeV1} from '@topomare/rockdev-contracts';
+import {type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
@@ -91,11 +95,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
-import { MapAttribution } from "./MapAttribution.js";
+import { WorkspaceAttribution } from "./WorkspaceAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
@@ -119,7 +123,7 @@ import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
 import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
-import {workspaceDisplayCatalog,workspaceOfflineSourceIds} from './workspace-map-layers.js';
+import {workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceMapAttributions} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {offlineBoulderDraftPlaces} from "./offline-boulder-drafts.js";
@@ -135,23 +139,34 @@ import {
   deletePlace,
   loadParentCandidates,
   loadMapNodeViewport,
-  loadPlaceTreeChildren,
   renamePlace,
   transitionPlace,
   loadRockdevBootstrap,
   loadPlaceDetail,
 } from "./place-api.js";
 import { WorkspaceMap } from "./WorkspaceMap.js";
-import {DiscoveryCandidateChoices,type DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
-import {rememberMapPanelSelection,type MapPanelSelection,type CandidateGroupSelection} from './map-selection-history.js';
+import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
+import {rememberMapPanelSelection,type MapPanelSelection} from './map-selection-history.js';
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
 import {clipRockdevNationalViewport,type MapViewMode} from "./map-view-policy.js";
-import {useGoogle3DConfiguration} from './google-3d-runtime-api.js';
+import {useMap3DConfiguration} from './map-3d-api.js';
+import {canStart3D,choosePreferred3DProvider,providerMode,googleUnsupportedReason,type Map3DProviderPreference} from './map-renderer-policy.js';
+import {readMapProviderPreference,writeMapProviderPreference} from './map-provider-preference.js';
+import {MapProviderPanel} from './MapProviderPanel.js';
+import type {Map3DProvider} from '@topomare/rockdev-contracts';
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
+import {MapBehaviorKey} from './MapBehaviorKey.js';
+import {ContainerColors} from './ContainerColors.js';
+import {useContainerColors} from './use-container-colors.js';
+import {MapHitChooser} from './MapHitChooser.js';
+import {collectMapHits,placeMapHit,candidateMapHit,scanMapHit,accessMapHits,mapHitBounds,reconcileMapHitCollection,refreshMapHit,type MapHit,type MapHitCollection} from './map-hits.js';
+import {readMapAppearance,applySavedPackBasemap,MAP_APPEARANCE_KEY,type MapPresentation} from './map-presentation.js';
+import {MapBasemapControl} from './MapBasemapControl.js';
+import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
 import {useLanguage} from './language.js';
-import {filterMapCandidates,filterMapPlaces,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
+import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
   isValidDraftMarkerCoordinate,
@@ -253,7 +268,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [offlinePanelOpen,setOfflinePanelOpen]=useState(()=>offlineFieldEnabled&&initialLocation().panel==='offline');
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
-  const [legendOpen,setLegendOpen]=useState(false);
+  const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches).open);
+  const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(mapControlSessionStorage(),{open});},[]);
+  const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState("");
   const [inventoryKind,setInventoryKind]=useState<RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON'|'PHOTO'|'PROBLEM'|'CANDIDATE'>();
   const [inventoryLifecycle,setInventoryLifecycle]=useState<RockdevPlaceLifecycle|'UNREVIEWED'|'ARCHIVED'>();
@@ -327,15 +344,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string|undefined>(()=>initialLocation().place);
-  const [selectedMapNode,setSelectedMapNode]=useState<MapNodeV1>();
-  const [candidateGroup,setCandidateGroup]=useState<CandidateGroupSelection>();
-  const [candidateGroupExplore,setCandidateGroupExplore]=useState<{coordinate:[number,number];zoom:number;revision:number}>();
   const selectionHistory=useRef<MapPanelSelection[]>([]);
   const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string>();
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number}>();
-  const [overlapChooserOpen,setOverlapChooserOpen]=useState(false);
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean}>();
+  const [mapHits,setMapHits]=useState<MapHitCollection>();
+  const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
+  const [highlightedHit,setHighlightedHit]=useState<MapHit>();
+  const mapHitPlaces=useRef<readonly RockdevPlaceV4[]>([]);
   const [footprintFocusRevision,setFootprintFocusRevision]=useState(0);
-  const [selectedChildren,setSelectedChildren]=useState<{parentId:string;places:RockdevPlaceV4[]}>();
   const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV4>();
   const [transitionCapability, setTransitionCapability] = useState<RockdevPlaceActionCapability>();
   const [actionStatus, setActionStatus] = useState<string>();
@@ -373,7 +389,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const element=mapWorkspace.current;
     if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`);
   });
-  const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const [legendSheetCode,setLegendSheetCode]=useState<string>();
   const [legendMap,setLegendMap]=useState<LnegMapSummary>();
@@ -385,17 +400,25 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const outlineRequest=useRef(0);
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
   const osm=useOsmLayers();
+  const [mapAppearance,setMapAppearance]=useState(()=>readMapAppearance(localStorage));
+  useEffect(()=>{try{localStorage.setItem(MAP_APPEARANCE_KEY,JSON.stringify(mapAppearance));}catch{/* Optional preferences. */}},[mapAppearance]);
   // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>mapCatalog?workspaceDisplayCatalog(mapCatalog):undefined,[mapCatalog]);
   const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY').map(s=>s.sourceId)??[],[mapCatalog]);
   const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
-  const [googleLabelsEnabled, setGoogleLabelsEnabled] = useState(true);
-  const [googleLoading, setGoogleLoading] = useState(false);
-  const [googleError, setGoogleError] = useState<string>();
-  const [googleAttempt, setGoogleAttempt] = useState(0);
-  const [googleAdmission,setGoogleAdmission]=useState<string>();
-  const googleConfiguration = useGoogle3DConfiguration();
+  const [cesiumLabelsEnabled, setCesiumLabelsEnabled] = useState(true);
+  const [cesiumLoading, setCesiumLoading] = useState(false);
+  const [cesiumError, setCesiumError] = useState<string>();
+  const [cesiumAttempt, setCesiumAttempt] = useState(0);
+  const [mapAdmissions,setMapAdmissions]=useState<Partial<Record<Map3DProvider,boolean>>>({});
+  const last3DProvider=useRef<Map3DProvider>('cesium-ion');
+  const map3DConfiguration=useMap3DConfiguration();
+  const cesiumConfiguration=map3DConfiguration.value?.providers.find(p=>p.provider==='cesium-ion');
+  const googleConfiguration=map3DConfiguration.value?.providers.find(p=>p.provider==='google-maps');
+  const recordMapAdmission=useCallback((provider:Map3DProvider,admitted:boolean)=>{
+    setMapAdmissions(current=>current[provider]===admitted?current:{...current,[provider]:admitted});
+  },[]);
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
@@ -409,7 +432,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
-  const [detectorEnabled, setDetectorEnabled] = useState(true);
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
@@ -440,6 +462,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
+  const containerAppearance=useContainerColors(offline.online);
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
     (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13||
@@ -487,17 +510,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
   },[mapContext,offline.online,geologyRevision]);
   const selectingScanCells=canvasTool==='SCAN_CELLS';
-  const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');setViewMode('DGT_2D');};
+  const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');};
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
     if(canvasTool!=='INSPECT')raster.setInspectLayer(undefined);},[canvasTool]);
-  useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen]);
+  useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');if(compactLayout)setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen,compactLayout]);
   useEffect(()=>{const pop=()=>{const next=initialLocation();setOfflinePanelOpen(offlineFieldEnabled&&next.panel==='offline');setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
-    selectionHistory.current=[];setCandidateGroup(undefined);setSelectedMapNode(undefined);setPendingContainerExploreId(undefined);setExploreNode(undefined);setCandidateGroupExplore(undefined);
+    selectionHistory.current=[];setPendingContainerExploreId(undefined);setExploreNode(undefined);
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
     setBrowseMode(next.browseMode??'tree');setBrowseSort(next.browseSort??'path');setBrowseArchive(next.browseArchive??'ACTIVE');
     setBrowseBoulder(next.boulder);setIncludeArchived(['ARCHIVED','ALL'].includes(next.browseArchive??''));
-    setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);setLegendOpen(false);
+    setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
+    setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);
     if(isCompactWorkspace()){
+      setLegendOpen(false);
       const nextDetent=next.place||next.candidate?'intermediate':'closed';setSheetDetent(nextDetent);setPanelOpen(nextDetent!=='closed');
     }};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
@@ -511,13 +536,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedScanCells=prioritySelection.cells;
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
-  const hasSheetSelection=Boolean(selectedPlaceId||selectedMapNode||selectedDetectorCandidateId||candidateGroup);
+  const hasSheetSelection=Boolean(selectedPlaceId||selectedDetectorCandidateId||mapHits||mapHitDetail||scanDetailsOpen);
   const openPanelFull=useCallback(()=>{setPanelOpen(true);setSheetDetent('near-full');},[]);
   const openSelectionCard=useCallback(()=>{setPanelOpen(true);setSheetDetent(compactLayout?'intermediate':'near-full');},[compactLayout]);
   const dismissMobileSheet=useCallback(()=>{
-    selectionHistory.current=[];setCandidateGroup(undefined);setPendingContainerExploreId(undefined);setExploreNode(undefined);setCandidateGroupExplore(undefined);
-    setPanelOpen(false);setSheetDetent('closed');setOverlapChooserOpen(false);
-    setSelectedMapNode(undefined);setSelectedPlaceId(undefined);setDetailsOpen(false);
+    setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
+    selectionHistory.current=[];setPendingContainerExploreId(undefined);setExploreNode(undefined);
+    setPanelOpen(false);setSheetDetent('closed');
+    setSelectedPlaceId(undefined);setDetailsOpen(false);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);setDetectorDetailsOpen(false);
   },[]);
   const closeMapSelection=useCallback(()=>{
@@ -565,6 +591,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(createOpen||geometryOpen||positionOpen||scanDetailsOpen)openPanelFull();},
     [createOpen,geometryOpen,positionOpen,scanDetailsOpen,openPanelFull]);
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV5>();
+  const [providerPreference,setProviderPreference]=useState<{actorId:string|undefined;value:Map3DProviderPreference}>(()=>({
+    actorId:offline.actorId,value:readMapProviderPreference(mapControlSessionStorage(),offline.actorId)}));
+  const effectiveProviderPreference=bootstrap?.capabilities.canAdmin===true?
+    (providerPreference.actorId===offline.actorId?providerPreference.value:readMapProviderPreference(mapControlSessionStorage(),offline.actorId)):'automatic';
+  const changeProviderPreference=(value:Map3DProviderPreference)=>{
+    if(!bootstrap?.capabilities.canAdmin)return;
+    setProviderPreference({actorId:offline.actorId,value});writeMapProviderPreference(mapControlSessionStorage(),offline.actorId,value);
+  };
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
   const createLatitude = Form.useWatch("latitude", createForm);
@@ -640,14 +674,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     createParentContextId, offline.online, offline.snapshot]);
 
   const editorMap=geometryOpen?geometryMap:positionOpen?positionMap:accessMap;
-  const mapEditing = createOpen || geometryOpen || positionOpen || Boolean(accessMap) || canvasTool !== "BROWSE";
-  const googleUnavailableReason = googleConfiguration.unavailableReason(
-    googleAdmission===`${googleConfiguration.selectionRevision}:${googleAttempt}`) ??
-    (!offline.online ? "Google 3D needs an online connection." : mapEditing ? "Finish the current map tool to use 3D." : undefined);
-  const effectiveViewMode = googleUnavailableReason ? "DGT_2D" : viewMode;
-  useEffect(() => { if (googleUnavailableReason&&!accessMap) setViewMode("DGT_2D"); }, [googleUnavailableReason,Boolean(accessMap)]);
-  // Clearing canvasTool already cancels scan selection. Its legacy setter also
-  // overwrites viewMode, which must survive this temporary precision-edit view.
+  const map3DBudgets=useMemo(()=>map3DConfiguration.value?.providers.map(provider=>provider.budget),[map3DConfiguration.value]);
+  const [adminSections,setAdminSections]=useState<string[]>([]);
+  const cesiumUnavailableReason=!offline.online?'3D needs an online connection.':
+    choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,last3DProvider.current)?undefined:
+      map3DConfiguration.error??(map3DConfiguration.value?(effectiveProviderPreference==='automatic'?
+        'No verified 3D budget is available. Check Administration → Accounts.':
+        'The selected provider is unavailable or has no verified budget. Choose Automatic or another provider in Administration → Map behavior.'):'Checking 3D budgets…');
+  const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode;
+  const googleFeatureFallback=googleUnsupportedReason({
+    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),selectingScanCells});
+  useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
+  // Editing uses either renderer; all draft state remains in the workspace.
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
 
@@ -694,18 +732,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setLoading(true);
+      startTransition(()=>setLoading(true));
       const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal);
       void request
-        .then((feed) => { if(!controller.signal.aborted){setPlaceFeed({schemaVersion:5,contract:'topomare.rockdev.places.v5',
-          places:feed.places,truncated:feed.truncated});setPlaceFeedError(undefined);} })
+        .then((feed) => { if(!controller.signal.aborted)startTransition(()=>{setPlaceFeed({schemaVersion:5,contract:'topomare.rockdev.places.v5',
+          places:feed.places,truncated:feed.truncated});setPlaceFeedError(undefined);}); })
         .catch((caught: Error & { status?: number }) => {
           if (controller.signal.aborted) return;
-          setPlaceFeedError(caught.message);
-          if ([401,403].includes(caught.status ?? 0)) setPlaceFeed(undefined);
-        }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+          // Access revocations still clear protected presentation immediately.
+          if ([401,403].includes(caught.status ?? 0)){setPlaceFeed(undefined);setPlaceFeedError(caught.message);}
+          else startTransition(()=>setPlaceFeedError(caught.message));
+        }).finally(() => { if (!controller.signal.aborted) startTransition(()=>setLoading(false)); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
@@ -743,7 +782,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     ? offline.snapshot.workspace.mapCatalog?.catalogVersion : undefined,reloadVersion]);
 
   useEffect(() => {
-    if (!offline.online || (workspace!=='discovery'&&!detectorEnabled&&!legendOpen)) {
+    if (!offline.online || !active) {
       setDetectorStatus(undefined);
       if(!offline.online)setDetectorCandidates([]);
       setDetectorStatusError(undefined);
@@ -761,7 +800,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
     });
     return () => controller.abort();
-  }, [detectorReloadVersion, offline.online, reloadVersion, workspace, detectorEnabled, legendOpen]);
+  }, [detectorReloadVersion, offline.online, reloadVersion, active]);
 
   useEffect(()=>{
     setSelectedDetectorCandidate(current=>current?.candidateId===selectedDetectorCandidateId?current:undefined);setDetectorDetailsError(undefined);
@@ -774,7 +813,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
   useEffect(() => {
-    if (!active || view !== "MAP" || !offline.online || !detectorEnabled || !viewport) {
+    if (!active || view !== "MAP" || !offline.online || !viewport) {
       setDetectorLoading(false);
       return;
     }
@@ -791,7 +830,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     const controller = new AbortController();
-    setDetectorLoading(true);setDetectorError(undefined);
+    startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
     const timer = window.setTimeout(() => {
       void loadDetectorCandidateSnapshot({
         west: viewport.west,
@@ -804,14 +843,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
         includeExcluded:detectorExcluded,
       }, detectorSnapshot.current, controller.signal, (page)=>{
-        if(!controller.signal.aborted){setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);}
+        if(!controller.signal.aborted)startTransition(()=>{setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);});
       }).then(() => {
-        if(!controller.signal.aborted)setDetectorError(undefined);
+        if(!controller.signal.aborted)startTransition(()=>setDetectorError(undefined));
       }).catch((caught) => {
         if (!controller.signal.aborted) {
-          setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available.");
+          startTransition(()=>setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available."));
         }
-      }).finally(()=>{if(!controller.signal.aborted)setDetectorLoading(false);});
+      }).finally(()=>{if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));});
     }, 180);
     return () => {
       window.clearTimeout(timer);
@@ -820,7 +859,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [
     active, view,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
-    detectorEnabled,
     detectorMinimumScore,
     detectorReloadVersion,
     reloadVersion,
@@ -878,18 +916,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[placeTab,selectedPlace?.kind,selectedPlace?.placeId]);
   const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
-  useEffect(()=>{
-    setSelectedChildren(undefined);
-    if(!selectedFootprint)return;
-    if(!offline.online){setSelectedChildren({parentId:selectedFootprint.placeId,
-      places:offlinePlaces.filter(place=>place.parentPlaceId===selectedFootprint.placeId)});return;}
-    const controller=new AbortController();
-    void loadPlaceTreeChildren(selectedFootprint.placeId,includeArchived,controller.signal).then(children=>{
-      if(!controller.signal.aborted)setSelectedChildren({parentId:selectedFootprint.placeId,places:children});
-    }).catch(()=>{if(!controller.signal.aborted)setSelectedChildren(undefined);});
-    return()=>controller.abort();
-  },[selectedFootprint?.placeId,selectedFootprint?.geometryRevision,mainView,detailsOpen,offline.online,
-    offlinePlaces,includeArchived,reloadVersion]);
+  const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
+  const hierarchy=useMapHierarchy({selectedId:hierarchyContextOpen&&mainView==='map'?selectedPlaceId:undefined,selected:selectedPlace,
+    ancestorIds:selectedAncestorChain.map(place=>place.placeId),knownPlaces:placeFeed?.places??[],offlinePlaces,
+    online:offline.online,viewport,includeArchived,revision:reloadVersion});
   useEffect(()=>{
     if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedAncestorChain([]);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
     setSelectedPlaceRecord(current=>current?.placeId===selectedPlaceId?current:undefined);setSelectedPlaceError(undefined);
@@ -933,22 +963,24 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return()=>controller.abort();
   },[placeCollaborators]);
   const selectedMapItemId = selectedPlaceId;
-  const selectedNodePlaceIds=useMemo(()=>selectedMapNode?.children.map(child=>child.placeId)??[],[selectedMapNode]);
-  const currentPanelSelection:MapPanelSelection|undefined=candidateGroup?{kind:'CANDIDATE_GROUP',group:candidateGroup}
-    :selectedMapNode?{kind:'NODE',node:selectedMapNode}
+  const currentPanelSelection:MapPanelSelection|undefined=mapHits?{kind:'HITS',collection:mapHits}
+    :mapHitDetail?{kind:'FEATURE',hit:mapHitDetail,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}
+    :scanDetailsOpen&&selectedScanArea?{kind:'SCAN_CELL',cellId:selectedScanArea.id,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}
     :detailsOpen&&selectedPlaceId?{kind:'PLACE',placeId:selectedPlaceId}
-    :detectorDetailsOpen&&selectedDetectorCandidateId?{kind:'CANDIDATE',candidateId:selectedDetectorCandidateId}:undefined;
+    :detectorDetailsOpen&&selectedDetectorCandidateId?{kind:'CANDIDATE',candidateId:selectedDetectorCandidateId,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}:undefined;
   const currentPanelSelectionRef=useRef(currentPanelSelection);currentPanelSelectionRef.current=currentPanelSelection;
   const showMapSelection=useCallback((selection:MapPanelSelection)=>{
-    setOfflinePanelOpen(false);setOverlapChooserOpen(false);setPendingContainerExploreId(undefined);
-    setExploreNode(undefined);setCandidateGroupExplore(undefined);setScanDetailsOpen(false);
-    openSelectionCard();setMobileSearchOpen(false);setLegendOpen(false);setGeographicSelection(undefined);
-    setSelectedMapNode(selection.kind==='NODE'?selection.node:undefined);
-    setCandidateGroup(selection.kind==='CANDIDATE_GROUP'?selection.group:undefined);
-    setSelectedPlaceId(selection.kind==='PLACE'?selection.placeId:undefined);setDetailsOpen(selection.kind==='PLACE');
+    setOfflinePanelOpen(false);setPendingContainerExploreId(undefined);
+    setExploreNode(undefined);setScanDetailsOpen(selection.kind==='SCAN_CELL');
+    if(selection.kind==='SCAN_CELL'){
+      setWorkspace('discovery');setSelectedScanArea(discoveryProgress.coverage?.features.find(feature=>String(feature.id)===selection.cellId)?.properties);
+    }
+    openSelectionCard();setMobileSearchOpen(false);if(compactLayout)setLegendOpen(false);setGeographicSelection(undefined);
+    setMapHits(selection.kind==='HITS'?selection.collection:undefined);setMapHitDetail(selection.kind==='FEATURE'?selection.hit:undefined);setHighlightedHit(undefined);
+    setSelectedPlaceId(selection.kind==='PLACE'?selection.placeId:selection.kind==='HITS'?selection.collection.contextPlaceId:selection.contextPlaceId);setDetailsOpen(selection.kind==='PLACE');
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(selection.kind==='CANDIDATE'?selection.candidateId:undefined);
     setDetectorDetailsOpen(selection.kind==='CANDIDATE');
-  },[openSelectionCard]);
+  },[openSelectionCard,compactLayout,discoveryProgress.coverage]);
   const navigateMapSelection=useCallback((selection:MapPanelSelection)=>{
     selectionHistory.current=rememberMapPanelSelection(selectionHistory.current,currentPanelSelectionRef.current,selection);
     showMapSelection(selection);
@@ -959,17 +991,31 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectMapPlace=useCallback((placeId:string)=>{
     navigateMapSelection({kind:'PLACE',placeId});setPendingContainerExploreId(placeId);
   },[navigateMapSelection]);
-  const selectDetectorCandidate=useCallback((candidateId:string)=>navigateMapSelection({kind:'CANDIDATE',candidateId}),[navigateMapSelection]);
+  const selectDetectorCandidate=useCallback((candidateId:string)=>navigateMapSelection({kind:'CANDIDATE',candidateId,
+    ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}),[navigateMapSelection,selectedPlaceId]);
+  const selectMapHit=useCallback((hit:MapHit)=>{
+    setHighlightedHit(undefined);
+    if(hit.kind==='PLACE'){selectMapPlace(hit.id);return;}
+    if(hit.kind==='CANDIDATE'){selectDetectorCandidate(hit.id);return;}
+    if(hit.kind==='SCAN_CELL'){navigateMapSelection({kind:'SCAN_CELL',cellId:hit.id,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});return;}
+    navigateMapSelection({kind:'FEATURE',hit,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});
+  },[selectMapPlace,selectDetectorCandidate,navigateMapSelection,selectedPlaceId]);
+  const selectMapHits=useCallback((collection:MapHitCollection)=>{
+    const next=collectMapHits(collection.hits,{...collection,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});
+    if(next.hits.length===1&&!next.truncated){selectMapHit(next.hits[0]!);return;}
+    if(next.hits.length)navigateMapSelection({kind:'HITS',collection:next});
+  },[selectedPlaceId,selectMapHit,navigateMapSelection]);
   const selectCandidateGroup=useCallback((choice:DiscoveryCandidateChoice)=>{
     const ids=new Set(choice.ids),candidates=detectorCandidates.filter(candidate=>ids.has(candidate.candidateId));
-    if(candidates.length)navigateMapSelection({kind:'CANDIDATE_GROUP',group:{choice,candidates}});
-  },[navigateMapSelection,detectorCandidates]);
+    if(candidates.length)selectMapHits(collectMapHits(candidates.map(candidate=>candidateMapHit(candidate)),{
+      coordinate:choice.coordinate,...(choice.zoom!==undefined?{zoom:choice.zoom}:{})}));
+  },[selectMapHits,detectorCandidates]);
   const selectMapNode=useCallback((node:MapNodeV1)=>{
     if(node.kind==='PLACE'){selectMapPlace(node.placeId);return;}
-    navigateMapSelection({kind:'NODE',node});
-    if(node.nextExpansionZoom===null)setOverlapChooserOpen(true);
-    else setExploreNode({node,revision:Date.now()});
-  },[navigateMapSelection,selectMapPlace]);
+    const places=new Map(mapHitPlaces.current.map(place=>[place.placeId,place]));
+    selectMapHits(collectMapHits(node.children.flatMap(child=>{const place=places.get(child.placeId),hit=place&&placeMapHit(place);return hit?[hit]:[];}),{
+      coordinate:node.point,...(node.nextExpansionZoom!==null?{zoom:node.nextExpansionZoom}:{})}));
+  },[selectMapHits,selectMapPlace]);
   const showBrowsePlaceOnMap=useCallback((placeId:string)=>{
     const request=++searchLocateRequest.current;
     selectMapPlace(placeId);setMainView('map');setView('MAP');
@@ -1004,33 +1050,29 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind))&&
     (!query||place.name.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase())))??[],
     [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind,query]);
-  const mapPlaces=useMemo(()=>selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces,[selectedPlace,filteredPlaces]);
-  const visibleSelectedChildren=useMemo(()=>selectedChildren?.places.filter(place=>includeBusted||place.lifecycle!=="BUSTED")??[],[selectedChildren?.places,includeBusted]);
-  const visibleMapPlaces=useMemo(()=>filterMapPlaces(mapPlaces,visibleVectorKinds,visibleVectorStages),[mapPlaces,visibleVectorKinds,visibleVectorStages]);
-  const mapHierarchyPlaces=useMemo(()=>placesVisible?[...new Map([...visibleMapPlaces,
-    ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
-      visibleSelectedChildren:[])]:[])].map(place=>[place.placeId,place])).values()]
-      .filter(place=>includeBusted||place.lifecycle!=="BUSTED"):[],
-      [placesVisible,visibleMapPlaces,selectedFootprint,selectedChildren?.parentId,visibleSelectedChildren,includeBusted]);
+  const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
+    .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
+  const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
+    [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
+  const mapHierarchyPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
+    query,...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
+    characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
+    ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}),
+    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion]);
+  mapHitPlaces.current=mapHierarchyPlaces;
+  const containerFootprints=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,
+    new Set(mapHierarchyPlaces.map(place=>place.placeId))).footprints,[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+  const visibleSelectedChildren=useMemo(()=>mapHierarchyPlaces.filter(place=>place.parentPlaceId===selectedPlaceId),[mapHierarchyPlaces,selectedPlaceId]);
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
     if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
-    if(selectedChildren?.parentId!==pendingContainerExploreId)return;
     setPendingContainerExploreId(undefined);
-    const children=visibleSelectedChildren;if(!children.length)return;
-    const level=viewport?.zoom??11,finalNodes=buildMapNodesV1(children,22);
-    const overlap=finalNodes[0]?mapPlaceOverlapV1(finalNodes,finalNodes[0].key,22,children):null;
-    if(overlap&&overlap.immediateMemberCount===finalNodes.length){selectMapNode(overlap);return;}
-    const parentNode=buildMapNodesV1(mapHierarchyPlaces,level,viewport).find(node=>node.kind==='PLACE'&&node.placeId===selectedPlace.placeId);
-    const points=children.flatMap(child=>{const point=child.kind==='BOULDER'?child.location:child.labelPoint;return point?[point.coordinates as [number,number]]:[];});
-    if(!points.length)return;
-    const west=Math.min(...points.map(p=>p[0])),east=Math.max(...points.map(p=>p[0]));
-    const south=Math.min(...points.map(p=>p[1])),north=Math.max(...points.map(p=>p[1]));
+    const bounds=placeFootprintBounds(selectedPlace),[[west,south],[east,north]]=bounds;
     const node:MapNodeV1={kind:'PLACE',key:`place:${selectedPlace.placeId}`,placeId:selectedPlace.placeId,
-      point:[(west+east)/2,(south+north)/2],bounds:[[west,south],[east,north]],immediateMemberCount:1,
-      underlyingPlaceCount:children.length+1,children:[],nextExpansionZoom:parentNode?.nextExpansionZoom??Math.min(22,level+1)};
-    setExploreNode({node,revision:Date.now()});
-  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedChildren,visibleSelectedChildren,mapHierarchyPlaces,viewport,selectMapNode]);
+      point:[(west+east)/2,(south+north)/2],bounds,immediateMemberCount:1,
+      underlyingPlaceCount:1,children:[],nextExpansionZoom:20};
+    setExploreNode({node,revision:Date.now(),fitBounds:true});
+  },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
       (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
@@ -1038,6 +1080,37 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'}
         [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
         [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query]);
+  useEffect(()=>{
+    const places=new Map(mapHierarchyPlaces.map(place=>[place.placeId,place]));
+    const candidates=new Map(visibleDetectorCandidates.map(candidate=>[candidate.candidateId,candidate]));
+    const approaches=(effectiveViewMode==='DGT_2D'?mapAppearance.twoD:mapAppearance.threeD).approaches;
+    const access=new Map(accessOverlay&&approaches?accessMapHits(accessOverlay).map(hit=>[hit.key,hit]):[]);
+    const resolve=(hit:MapHit):MapHit|undefined=>{
+      if(hit.kind==='PLACE'){const place=places.get(hit.id);return refreshMapHit(hit,place?placeMapHit(place,undefined,
+        place.parentPlaceId?contextPlaces.find(parent=>parent.placeId===place.parentPlaceId)?.name:undefined):undefined);}
+      if(hit.kind==='CANDIDATE'){const candidate=candidates.get(hit.id);return refreshMapHit(hit,candidate?candidateMapHit(candidate):undefined);}
+      if(hit.kind==='APPROACH'||hit.kind==='PARKING')return refreshMapHit(hit,access.get(hit.key));
+      if(hit.kind==='SCAN_CELL'){
+        const feature=scanCoverageVisible&&discoveryProgress.coverage?.features.find(feature=>String(feature.id)===hit.id);
+        return refreshMapHit(hit,feature?scanMapHit(feature):undefined);
+      }
+      if(hit.kind==='ROAD'&&!osm.layers.roads||hit.kind==='TRAIL'&&!osm.layers.trails||hit.kind==='POI'&&!osm.layers.pois)return;
+      return hit;
+    };
+    setMapHits(current=>current?reconcileMapHitCollection(current,resolve):current);
+    setHighlightedHit(current=>current?resolve(current):current);
+    if(mapHitDetail){const next=resolve(mapHitDetail);if(next!==mapHitDetail){setMapHitDetail(next);
+      // An invalidated detail becomes an empty chooser, never an unrelated
+      // result. Back navigation and the original hierarchy remain available.
+      if(!next)setMapHits(collectMapHits([],{...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}));}}
+  },[mapHierarchyPlaces,contextPlaces,visibleDetectorCandidates,osm.layers,scanCoverageVisible,discoveryProgress.coverage,
+    mapAppearance,effectiveViewMode,accessOverlay,mapHitDetail,selectedPlaceId]);
+  const zoomToMapHits=useCallback(()=>{
+    if(!mapHits)return;const bounds=mapHitBounds(mapHits.hits);if(!bounds)return;
+    const [[w,s],[e,n]]=bounds;
+    setExploreNode({node:{kind:'COUNT_GROUP',key:'hit-chooser',point:mapHits.coordinate??[(w+e)/2,(s+n)/2],bounds,
+      immediateMemberCount:mapHits.hits.length,underlyingPlaceCount:mapHits.hits.length,children:[],nextExpansionZoom:Math.min(22,mapHits.zoom??Math.ceil(viewport?.zoom??14)+2)},revision:Date.now()});
+  },[mapHits,viewport?.zoom]);
   const creatableKinds:RockdevPlaceKind[] = (["BOULDER", "SEARCH_AREA"] as RockdevPlaceKind[]).filter((kind) =>
     offline.online ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true:
       kind==="BOULDER"&&offline.canCapture("rockdev.boulder.add"));
@@ -1060,12 +1133,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, onBootstrap,reloadVersion]);
 
-  const visibleRasters=effectiveViewMode==='DGT_2D'?raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
-    layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom)):[];
-  const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
-  const mapAttributions=Array.from(new Map([...osmAttribution,...visibleRasters.flatMap(layer=>layer.provider?
-    [{text:layer.provider.attribution,url:layer.provider.url}]:layer.sources.map(source=>({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'})))]
-    .map(credit=>[credit.text,credit])).values());
+  const googleRasterStates=useMemo(()=>raster.threeDStates.map(state=>({...state,visible:false})),[raster.threeDStates]);
+  const activeRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:effectiveViewMode==='GOOGLE_3D'?googleRasterStates:raster.states;
+  const setActiveRasterStates=useCallback((next:typeof raster.states|((previous:typeof raster.states)=>typeof raster.states))=>{
+    const states=typeof next==='function'?next(activeRasterStates):next;
+    if(effectiveViewMode==='CESIUM_3D'){raster.setThreeDStates(states);return;}
+    raster.setStates(states);
+    if(effectiveViewMode==='GOOGLE_3D'&&states.some(state=>state.visible&&state.opacity>0)){
+      setCesiumError('Google 3D cannot drape DGT or geology layers. This layer is shown in MapLibre; return to 3D to reuse the loaded native map.');setViewMode('DGT_2D');
+    }
+  },[effectiveViewMode,activeRasterStates,raster.setThreeDStates,raster.setStates]);
+  const visibleRasters=raster.layers.filter(layer=>activeRasterStates.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
+    layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
+  const mapAttributions=workspaceMapAttributions(displayMapCatalog,mapAppearance.twoD.basemap,effectiveViewMode==='DGT_2D',
+    !!(osm.layers.trails&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: t(statePresentation[value].label) })),
     [t],
@@ -1078,7 +1159,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     setError(undefined);
     setDraftMarker(coordinate);
-    setLegendOpen(true);
     setCanvasTool("BROWSE");
   }, []);
 
@@ -1192,12 +1272,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setSelectedPlaceRecord(createdPlace);
       setDetailsOpen(createdPlace !== undefined && !keepPhotoWorkspace);
       if (createdPlace) {
-        setPlaceFeed((current) => current ? {
-          ...current,
-          places: [createdPlace, ...current.places.filter(
-            (place) => place.placeId !== createdPlace.placeId,
-          )],
-        } : current);
+        setPlaceFeed(insertCreatedPlace(createdPlace));
       }
       if (offline.online) {
         setReloadVersion((current) => current + 1);
@@ -1261,7 +1336,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number]) => {
     setOfflinePanelOpen(false);
     setMainView('map');
-    setGeometryOpen(false);setPositionOpen(false);setLegendOpen(false);openPanelFull();
+    setGeometryOpen(false);setPositionOpen(false);if(compactLayout)setLegendOpen(false);openPanelFull();
     if(pickedCoordinate)setDraftMarker(pickedCoordinate);
     if(createdInline||queuedInline){setCreatedInline(undefined);setQueuedInline(undefined);setCreateMutationId(undefined);}
     if(createMutationId&&!createdInline&&!queuedInline){if(pickedCoordinate){setPhotoGps(undefined);createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}setCreateOpen(true);return createMutationId;}
@@ -1294,7 +1369,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const applyPhotoGps=(coordinate:[number,number])=>{
     createForm.setFieldsValue({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
-    setPhotoGps(coordinate);setPendingPhotoGps(undefined);setDraftMarker(coordinate);setViewMode('DGT_2D');
+    setPhotoGps(coordinate);setPendingPhotoGps(undefined);setDraftMarker(coordinate);
     setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
     setPhotoImportNotice('Photo GPS records the camera location. Check or correct the position before creating the place.');
   };
@@ -1348,10 +1423,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         mutationId,
         expectedAggregateRevision: place.aggregateRevision,
       });
-      setPlaceFeed((current) => current ? {
-        ...current,
-        places: current.places.filter((candidate) => candidate.placeId !== place.placeId),
-      } : current);
+      setPlaceFeed(removeDeletedPlace(place.placeId));
       setSelectedPlaceId(undefined);
       setDetailsOpen(false);
       setDeletePlaceRecord(undefined);
@@ -1367,28 +1439,52 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedCreateParent = parentCandidates?.candidates.find((candidate) =>
     candidate.placeId === createParentPlaceId);
 
-  const mapLegendView=<MapLayerControl viewMode={effectiveViewMode} onViewModeChange={mode=>{
+  const changeMapViewMode=useCallback((mode:MapViewMode)=>{
     setMapContext(undefined);
-    if(mode==='GOOGLE_3D'&&googleError){setGoogleError(undefined);setGoogleAttempt(value=>value+1);}
-    setViewMode(mode);
-  }} {...(googleUnavailableReason?{threeDUnavailableReason:googleUnavailableReason}:{})}
-    threeDLoading={googleLoading} googleLabelsEnabled={googleLabelsEnabled} onGoogleLabelsChange={setGoogleLabelsEnabled}/>;
+    if(mode==='DGT_2D'){setViewMode(mode);return;}
+    const provider=choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,last3DProvider.current);if(!provider)return;
+    if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
+    if(cesiumError){setCesiumError(undefined);setCesiumAttempt(value=>value+1);}
+    last3DProvider.current=provider;setViewMode(providerMode(provider));
+  },[cesiumError,map3DConfiguration.value,mapAdmissions,googleFeatureFallback,effectiveProviderPreference]);
+  const changeDevelopmentProvider=useCallback((provider:Map3DProvider)=>{
+    if(!map3DConfiguration.value?.development?.active||(!mapAdmissions[provider]&&!canStart3D(map3DConfiguration.value,provider)))return;
+    // Keep the existing grant-scoped diagnostic shortcut consistent with the
+    // administrator's session choice instead of overriding a pin invisibly.
+    if(bootstrap?.capabilities.canAdmin)changeProviderPreference(provider);
+    if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
+    setMapContext(undefined);setCesiumError(undefined);setCesiumAttempt(value=>value+1);
+    last3DProvider.current=provider;setViewMode(providerMode(provider));
+  },[map3DConfiguration.value,mapAdmissions,googleFeatureFallback,bootstrap?.capabilities.canAdmin,offline.actorId]);
+  const map3DFailure=useCallback((provider:Map3DProvider,message:string)=>{
+    recordMapAdmission(provider,false);
+    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,'google-maps',provider):undefined;
+    setCesiumError(message+(fallback?' Falling back to Google 3D.':' Continue in MapLibre.'));
+    if(fallback){last3DProvider.current=fallback;setViewMode(providerMode(fallback));}else setViewMode('DGT_2D');
+  },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback,effectiveProviderPreference]);
+  const inspectRasterLayer=useCallback((id:string)=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);},[raster.setInspectLayer]);
+  const presentation:MapPresentation={basemap:mapAppearance.twoD.basemap,underlays:activeRasterStates,
+    overlays:{roads:osm.layers.roads,trails:osm.layers.trails,pois:osm.layers.pois,
+      approaches:(effectiveViewMode==='DGT_2D'?mapAppearance.twoD:mapAppearance.threeD).approaches,scanCoverage:scanCoverageVisible},
+    filters:{kinds:visibleVectorKinds,stages:visibleVectorStages,characteristics:characteristicFilters,archived:includeArchived}};
+  const mapLegendView=<><MapBasemapControl value={mapAppearance.twoD.basemap} disabled={effectiveViewMode!=='DGT_2D'}
+    onChange={basemap=>setMapAppearance(current=>({...current,twoD:{...current.twoD,basemap}}))}/>
+    <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
+    {...(map3DBudgets?{budgets:map3DBudgets}:{})}
+    {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
+    {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
+    threeDLoading={cesiumLoading} cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLabelsChange={setCesiumLabelsEnabled}/></>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
-    <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
+    <RasterLayerPanel compact layers={raster.layers} states={activeRasterStates} onChange={setActiveRasterStates}
       rockTypes={raster.rockTypes}
       {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
-      threeD={effectiveViewMode==='GOOGLE_3D'} online={offline.online} error={raster.error??rasterTileError}
+      threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
-      onInspect={id=>{setViewMode('DGT_2D');setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
+      onInspect={inspectRasterLayer}/>
   </>;
-  const mapLegendTools=<div className="legend-map-tools">
-    <Space wrap size="small" className="map-tool-buttons">
-      <Button size="small" icon={<Crosshair size={15}/>} type={canvasTool==='PLACE_MARKER'?'primary':'default'} onClick={()=>{
-        setTerrainTool('NONE');setCanvasTool(canvasTool==='PLACE_MARKER'?'BROWSE':'PLACE_MARKER');
-      }}>{t("Place marker")}</Button>
-    </Space>
-    {draftMarker?<div className="draft-marker-sheet">
+  const mapInteractionNotices=<>
+    {draftMarker&&!editorMap&&!createOpen?<div className="draft-marker-sheet">
       <Typography.Text strong>{t("Draft marker")}</Typography.Text>
       <Typography.Text type="secondary">{draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}</Typography.Text>
       {nearbyDraftPlace?<Alert type="warning" showIcon message={t("Existing location within {distance} m",{distance:Math.round(nearbyDraftPlace.distance)})} description={t("Open it instead of creating a duplicate.")}/>:null}
@@ -1402,7 +1498,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       description={[trailFacts.trailClass?t(trailFacts.trailClass.toLocaleLowerCase().replaceAll('_',' ')):undefined,trailFacts.surface?t(trailFacts.surface):undefined,
         trailFacts.accessClass?t('access: {value1}',{value1:t(trailFacts.accessClass.toLocaleLowerCase())}):undefined,
         t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')}/>:null}
-  </div>;
+  </>;
   const candidateLayerMessage=!offline.online?'Discovery candidates need an online connection.':detectorError??detectorStatusError;
   const connectivityAlert=!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
     message={t("Connection required for live Rockdev actions")}
@@ -1412,16 +1508,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
   const mapBottomInset=compactLayout&&panelOpen?sheetHeight(sheetDetent,window.innerHeight):0;
   const changeMainView=(next:MainView)=>{
-    setMainView(next);setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
+    setMainView(next);if(compactLayout)setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
     if(compactLayout&&!hasSheetSelection)changeMobileSheet('closed');
   };
+  const mobileSearchVisible=mobileSearchOpen||filtersOpen;
+  const closeMobileSearch=()=>{setMobileSearchOpen(false);setFiltersOpen(false);};
   const closeMobileAccountMenu=()=>window.dispatchEvent(new Event('topomare:close-account-menu'));
   const openWorkspaceSection=(section:'discovery'|'administration')=>{
-    selectionHistory.current=[];setCandidateGroup(undefined);setPendingContainerExploreId(undefined);setExploreNode(undefined);setCandidateGroupExplore(undefined);
+    setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
+    selectionHistory.current=[];setPendingContainerExploreId(undefined);setExploreNode(undefined);
     closeMobileAccountMenu();setOfflinePanelOpen(false);setWorkspace(section);openPanelFull();
-    setDetailsOpen(false);setDetectorDetailsOpen(false);setScanDetailsOpen(false);setSelectedMapNode(undefined);
+    setDetailsOpen(false);setDetectorDetailsOpen(false);setScanDetailsOpen(false);
     // Hide editors without discarding their drafts; existing resume actions remain available.
-    setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setLegendOpen(false);
+    setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);if(compactLayout)setLegendOpen(false);
   };
   const workspaceSectionButtons=<>
     <Button type={workspace==='discovery'&&!offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
@@ -1431,6 +1530,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {offlineFieldEnabled?<Button type={offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
       aria-pressed={offlinePanelOpen&&panelOpen} onClick={()=>{closeMobileAccountMenu();setOfflinePanelOpen(true);openPanelFull();}}>{t("Offline & Sync")}</Button>:null}
   </>;
+  const mobilePropose=canCreate?<Button className="workspace-mobile-propose-fab" data-panel-open={panelOpen} type="primary" shape="round" icon={<MapPinPlus size={20}/>}
+    onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null;
 
   return (
     <>
@@ -1438,9 +1539,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Segmented className="workspace-mobile-view-switch" aria-label={t("Views")} value={mainView}
           onChange={value=>changeMainView(value as MainView)}
           options={[{value:'map',label:t('Map')},{value:'browse',label:t('Browse')}]}/>
-        <Button type="text" className="workspace-mobile-search" icon={mobileSearchOpen?<X size={20}/>:<Search size={20}/>}
-          aria-label={t(mobileSearchOpen?"Close search":"Open search")} aria-expanded={mobileSearchOpen}
-          onClick={()=>setMobileSearchOpen(open=>!open)}/>
+        <Button type="text" className="workspace-mobile-search" icon={mobileSearchVisible?<X size={20}/>:<Search size={20}/>}
+          aria-label={t(mobileSearchVisible?"Close search":"Open search")} aria-expanded={mobileSearchVisible}
+          onClick={()=>{if(mobileSearchVisible)closeMobileSearch();else setMobileSearchOpen(true);}}/>
         {offlineFieldEnabled?<Button type="text" className="workspace-mobile-sync" icon={<RefreshCw size={19}/>} aria-label={t("Offline & Sync")}
           onClick={()=>{setOfflinePanelOpen(true);openPanelFull();}}/>:null}
       </div>,mobileNavigationTarget):null}
@@ -1450,7 +1551,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <nav className="workspace-view-tabs" aria-label={t("Views")}><Tabs activeKey={mainView} onChange={key=>changeMainView(key as MainView)}
         tabBarExtraContent={<nav className="workspace-panel-launcher" aria-label={t("Side panel sections")}>{workspaceSectionButtons}</nav>}
         items={[{key:'map',label:t('Map')},{key:'browse',label:t('Browse')}]}/></nav>
-      <Card size="small" className="rockdev-command-bar" data-mobile-open={mobileSearchOpen||filtersOpen}>
+      <Card size="small" className="rockdev-command-bar" data-mobile-open={mobileSearchVisible}>
         <Input
           allowClear
           prefix={<Search size={17} />}
@@ -1461,12 +1562,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onChange={(event) => {
             setOfflinePanelOpen(false);setQuery(event.target.value);
             if(event.target.value.trim())setMainView('map');
-            openPanelFull();setLegendOpen(false);setDetailsOpen(false);setDetectorDetailsOpen(false);
+            openPanelFull();if(compactLayout)setLegendOpen(false);setDetailsOpen(false);setDetectorDetailsOpen(false);
             setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
           }}
         />
         <Button className="workspace-mobile-search-close" type="text" icon={<X size={20}/>} aria-label={t("Close search")}
-          onClick={()=>{setMobileSearchOpen(false);setFiltersOpen(false);}}/>
+          onClick={closeMobileSearch}/>
         {canvasTool!=='BROWSE'?<Button type="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t("Done")}</Button>:null}
         <Button
           aria-label={t("Refresh locations")}
@@ -1503,9 +1604,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <input ref={photoProposalInput} className="photo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
           aria-label={t("Choose geotagged proposal photo")} onChange={event=>{const file=event.target.files?.[0],replace=replaceProposalPhoto.current;replaceProposalPhoto.current=false;event.target.value='';if(file)void importPhotoProposal(file,replace);}}/>
       </Card>
-      {canCreate?<Button className="workspace-mobile-propose-fab" data-panel-open={panelOpen} type="primary" shape="round" icon={<MapPinPlus size={20}/>}
-        onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null}
+      {mainView==='browse'?mobilePropose:null}
 
+      <div className="workspace-global-notices">
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
       {mainView==='browse'?connectivityAlert:null}
       {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline ? t("A saved boulder photo workspace is available") : queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline ? t("Resume photos and topos") : queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
@@ -1527,6 +1628,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
       {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
+      </div>
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
           void (async()=>offline.online?loadGeologyOutline(unit,raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision):offlineGeologyOutline(unit))().then(value=>{
@@ -1559,19 +1661,26 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/>:null}
-        {mainView==='map'?<section className="rockdev-results" aria-label={t("Development locations")} aria-busy={loading}>
+        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
                 <WorkspaceMap
+                  containerColors={containerAppearance.colors}
+                  presentation={presentation}
+                  creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
-                  viewMode={effectiveViewMode} active={active}
-                  googleAttempt={googleAttempt}
-                  onGoogleAdmissionChange={setGoogleAdmission}
-                  {...(googleConfiguration.selectionRevision ? { googleSelectionRevision:googleConfiguration.selectionRevision } : {})}
-                  googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
-                  onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
+                  viewMode={effectiveViewMode} active={active&&mainView==='map'}
+                  retryRevision={cesiumAttempt} onAdmissionChange={recordMapAdmission}
+                  {...(cesiumConfiguration?.selectionRevision ? {cesiumSelectionRevision:cesiumConfiguration.selectionRevision} : {})}
+                  {...(googleConfiguration?.selectionRevision ? {googleSelectionRevision:googleConfiguration.selectionRevision} : {})}
+                  {...(cesiumConfiguration?{cesiumCredentialStates:cesiumConfiguration.accounts}:{})}
+                  {...(googleConfiguration?{googleCredentialStates:googleConfiguration.accounts}:{})}
+                  labelsEnabled={cesiumLabelsEnabled} onLoading={setCesiumLoading} onFailure={map3DFailure}
+                  onRequireMapLibre={reason=>{setCesiumError(reason);setViewMode('DGT_2D');}}
                   hierarchyPlaces={mapHierarchyPlaces}
+                  onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
+                  {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={containerFootprints}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={visibleDetectorCandidates}
@@ -1579,31 +1688,24 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   showScanCoverage={scanCoverageVisible}
                   scanCoverageStale={discoveryProgress.coverageStale}
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
-                  rasterLayers={raster.layers} rasterStates={raster.states}
+                  rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   onRasterError={setRasterTileError}
                   inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
                   selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
-                  onScanCoverageSelect={id=>{
-                    setWorkspace('discovery');setOfflinePanelOpen(false);
-                    openPanelFull();
-                    const area=discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties;
-                    setSelectedScanArea(area);setScanDetailsOpen(true);setLegendOpen(false);
-                  }}
+                  onScanCoverageSelect={cellId=>navigateMapSelection({kind:'SCAN_CELL',cellId,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})})}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
-                  showDetectorCandidates={detectorEnabled}
+                  showDetectorCandidates={offline.online}
                   imageryRefresh={imageryRefresh}
                   {...(selectedDetectorCandidateId
                     ? { selectedDetectorCandidateId }
                     : {})}
                   {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
-                  {...(selectedMapNode?{selectedNodeKey:selectedMapNode.key}:{})}
-                  selectedNodePlaceIds={selectedNodePlaceIds}
                   onNodeSelect={selectMapNode}
                   {...(exploreNode?{exploreNode}:{})}
-                  {...(overlapChooserOpen&&selectedMapNode?{fanNode:selectedMapNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
                   overlaySourceIds={osm.layers.trails?osmTrails:[]}
+                  roadsEnabled={osm.layers.roads}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
                   terrainEnabled={false}
                   namesEnabled={false} poisEnabled={osm.layers.pois}
@@ -1618,7 +1720,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onSelect={selectMapPlace}
                   onDetectorCandidateSelect={selectDetectorCandidate}
                   onCandidateGroupSelect={selectCandidateGroup}
-                  {...(candidateGroupExplore?{candidateGroupExplore}:{})}
                   {...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{})}
                   {...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{})}
                   {...(accessOverlay?{accessOverlay,accessFitRevision}:{})}
@@ -1638,24 +1739,25 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                {mapAttributions.length > 0 ? (
-                  <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
-                ) : null}
-                <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
-                  scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={detectorEnabled&&offline.online} places={placesVisible} rasters={visibleRasters}
-                  controls={{open:legendOpen,onOpenChange:setLegendOpen,view:mapLegendView,onPlacesVisible:setPlacesVisible,
-                    candidatesAvailable:offline.online,onCandidatesVisible:enabled=>{setDetectorEnabled(enabled);if(!enabled&&(candidateGroup||selectedDetectorCandidateId))closeMapSelection();},
+                <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
+                {mainView==='map'?mobilePropose:null}
+                <MapLegend containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
+                  scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
+                  controls={{open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
+                    candidatesAvailable:offline.online,
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
                     vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:changeVisibleVectorStages,
                     archiveFilter:<Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);setBrowseArchive(event.target.checked?'ALL':'ACTIVE');}}>{t("Archived")}</Checkbox>,
                     characteristicFilters:<CharacteristicFilterControl inline value={characteristicFilters} onChange={setCharacteristicFilters}/>,characteristicFilterCount:new Set(characteristicFilters.map(filter=>filter.key)).size,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
+                    roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
-                    rasters:mapLegendRasters,tools:mapLegendTools,
-                    groupingDistances:<GroupingDistances canEdit={bootstrap?.capabilities.canAdmin===true} online={offline.online}
-                      onApplied={()=>setReloadVersion(value=>value+1)}/>}}/>
+                    approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
+                      ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
+                    rasters:mapLegendRasters}}/>
                 <div className="workspace-map-notices">
+                  {mapInteractionNotices}
                   {connectivityAlert}
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
                   {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}
@@ -1664,7 +1766,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map data is unavailable")} description={mapCatalogError}
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
-                  {googleError?<Alert type="info" className="google-map-error" message={googleError}/>:null}
+                  {hierarchy.error&&view==='MAP'?<Alert type="warning" message={t('Map context is incomplete')} description={hierarchy.error}/>:null}
+                  {cesiumError?<Alert type="info" className="google-map-error" message={cesiumError}/>:null}
                 </div>
               </div>
               {terrainMeasurement ? (
@@ -1679,7 +1782,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           </div>
 
 
-        </section>:null}
+        </section>
 
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
@@ -1693,13 +1796,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
             </Tag>
             <RockdevOfflinePanel {...(mapCatalog?{mapCatalog}:{})} activeSourceIds={mapCatalog?.schemaVersion===4?
-            workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails):[]}
+            workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails,mapAppearance.twoD.basemap):[]}
+            basemap={mapAppearance.twoD.basemap}
             layerIds={visibleRasters.filter(layer=>layer.id!=='lneg-rock-types'&&layer.offlineAllowed&&layer.availability==='READY').map(layer=>layer.id)}
             layers={raster.layers}
             {...(raster.catalog?{mapRevision:raster.catalog.revision}:{})}
             {...(rasterSource?{sourceSha256:rasterSource}:{})}
             {...(viewport?{viewport}:{})}
-            onPortablePackMounted={pack=>setPortablePackRevision(pack.outerSha256)}/></WorkspacePanel>:null}
+            onPortablePackMounted={pack=>{setPortablePackRevision(pack.outerSha256);
+              setMapAppearance(current=>applySavedPackBasemap(current,pack.manifest.plan.request.presentation?.basemap));}}/></WorkspacePanel>:null}
           {workspace==='places'?<Typography.Text type="secondary">{t("Choose a section, or select a place or candidate.")}</Typography.Text>:null}
           {mainView==='map'&&hasSearch&&(!query.trim()||useRecordSearch)?<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
             {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} includeBusted={includeBusted} filters={characteristicFilters}
@@ -1723,18 +1828,26 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(entry.location)setDiscoveryLocate(current=>({coordinate:entry.location!.coordinates as [number,number],revision:(current?.revision??0)+1}));}}
             onSelectGeographic={entry=>{
               searchLocateRequest.current++;
-              selectionHistory.current=[];setCandidateGroup(undefined);setSelectedMapNode(undefined);setPendingContainerExploreId(undefined);
-              setExploreNode(undefined);setCandidateGroupExplore(undefined);
+              selectionHistory.current=[];setPendingContainerExploreId(undefined);
+              setExploreNode(undefined);
               setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setSelectedPlaceId(undefined);
               setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);setDetectorDetailsOpen(false);setDetailsOpen(false);
               setView('MAP');
             }}/>:null}
 
-          {workspace==='administration'&&bootstrap?.capabilities.canAdmin?<Collapse items={[
-            {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel/>},
+          {bootstrap?.capabilities.canAdmin?<div hidden={workspace!=='administration'}><Collapse activeKey={adminSections}
+            onChange={keys=>setAdminSections(Array.isArray(keys)?keys:[keys])} items={[
+            {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
-          ]}/>:null}
+            {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
+              <MapProviderPanel preference={effectiveProviderPreference} onPreference={changeProviderPreference} viewMode={effectiveViewMode}
+                onOpen={()=>{setMainView('map');changeMapViewMode('CESIUM_3D');}}
+                {...(cesiumUnavailableReason?{unavailableReason:cesiumUnavailableReason}:{})} loading={cesiumLoading}/>
+              <ContainerColors policy={containerAppearance.policy} online={offline.online} loading={containerAppearance.loading} error={containerAppearance.error}
+                onReload={containerAppearance.refresh} onSave={containerAppearance.save}/>
+              <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
+          ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}
             onChanged={discoveryProgress.refresh}/>:null}
@@ -1744,6 +1857,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             coverageUpdating={discoveryProgress.coverageUpdating} coverageVisible={scanCoverageVisible}
             selected={discoveryProgress.coverage?.features.find(f=>f.id===selectedScanArea?.id)?.properties??selectedScanArea}
             onSelect={setSelectedScanArea} detailsOpen={!offlinePanelOpen&&scanDetailsOpen&&!geometryOpen&&!positionOpen&&!createOpen} onDetailsOpen={open=>{if(open)setOfflinePanelOpen(false);setScanDetailsOpen(open);}}
+            onBack={backMapSelection}
             onLocate={locateScanArea} onRefresh={discoveryProgress.refresh} visibleCandidates={visibleDetectorCandidates.length}
             filtered={visibleVectorKinds.length!==mapVectorKinds.length||visibleVectorStages.length!==mapVectorStages.length||detectorMinimumScore>0||detectorExcluded}/>:null}
           {workspace === "discovery" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery}
@@ -1802,7 +1916,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </section>
           ) : null}
 
-          <WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>setCreateOpen(false)}>
+          {/* No form exists before a proposal starts. Once started, keep it
+              mounted when closed so draft fields and photo state survive. */}
+          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>setCreateOpen(false)}>
             {createdInline?<>
               <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setPlaceTab('media');selectMapPlace(createdInline.placeId);
@@ -1917,7 +2033,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               </Form>
             </section>
             </>}
-          </WorkspacePanel>
+          </WorkspacePanel>:null}
 
           {workspace==='discovery'&&offline.online?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <DetectorReviewPanel
@@ -1940,7 +2056,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                         />
                       </label>
                       <Typography.Text type="secondary">
-                        {detectorEnabled ? t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""}) : detectorStatus?.candidateCount ? t("Enable discovery candidates in Map tools to show them on the map.") : t("No discovery candidates are available to display.")}
+                        {t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""})}
                       </Typography.Text>
                       {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
@@ -1948,30 +2064,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </aside>
       </div>
 
-      <WorkspacePanel title={t("Nearby discovery candidates")} open={!offlinePanelOpen&&Boolean(candidateGroup)&&mainView==='map'}
+      <WorkspacePanel title={t('Choose an object')} open={!offlinePanelOpen&&!!mapHits&&mainView==='map'}
         compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
-        {candidateGroup?<DiscoveryCandidateChoices choice={candidateGroup.choice} candidates={candidateGroup.candidates}
-          onZoom={(coordinate,zoom)=>setCandidateGroupExplore({coordinate,zoom,revision:Date.now()})}
-          onSelect={selectDetectorCandidate}/>:null}
+        {mapHits?<MapHitChooser collection={mapHits} onSelect={selectMapHit} onHighlight={setHighlightedHit} onZoom={zoomToMapHits}/>:null}
       </WorkspacePanel>
-      <WorkspacePanel
-        title={t("Nearby places")}
-        open={!offlinePanelOpen&&selectedMapNode?.kind==='COUNT_GROUP'&&mainView==='map'}
-        compact={compactLayout&&sheetDetent==='peek'}
-        onBack={backMapSelection} onClose={closeMapSelection}
-      >
-        {selectedMapNode?.kind==='COUNT_GROUP'?<Space direction="vertical" className="site-detail-stack">
-          <Typography.Text>{t("{nodes} visible map nodes · {places} underlying places",{nodes:selectedMapNode.immediateMemberCount,places:selectedMapNode.underlyingPlaceCount})}</Typography.Text>
-          {selectedMapNode.children.map(child=><Button key={child.key} type="link" onClick={()=>selectMapPlace(child.placeId)}>
-            {child.name} · {child.kind}</Button>)}
+      <WorkspacePanel title={mapHitDetail?.name??t('Object details')} open={!offlinePanelOpen&&!!mapHitDetail&&mainView==='map'}
+        compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
+        {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
+          {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
+          {Object.entries(mapHitDetail.properties??{}).filter(([,value])=>typeof value==='string'||typeof value==='number').slice(0,12)
+            .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
+          {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}
         </Space>:null}
       </WorkspacePanel>
-      <Modal title={t("Choose an overlapping place")} open={overlapChooserOpen} footer={null} onCancel={()=>setOverlapChooserOpen(false)}>
-        <Space direction="vertical" className="site-detail-stack">
-          <Typography.Text>{t("Choose one of these nearby places to inspect.")}</Typography.Text>
-          {selectedMapNode?.children.map(child=><Button key={child.key} onClick={()=>selectMapPlace(child.placeId)}>{child.name} · {child.kind}</Button>)}
-        </Space>
-      </Modal>
       <WorkspacePanel
         title={selectedPlace?.name ?? t("Location details")}
         open={!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
@@ -1986,7 +2091,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <Space direction="vertical" size="middle" className="site-detail-stack">
-            {selectedPlace.kind!=='BOULDER'&&selectedChildren?.parentId===selectedPlace.placeId&&visibleSelectedChildren.length?<>
+            {selectedPlace.kind!=='BOULDER'&&visibleSelectedChildren.length?<>
               <Typography.Text type="secondary">{t("{count} immediate child places",{count:visibleSelectedChildren.length})}</Typography.Text>
               {visibleSelectedChildren.map(child=><Button key={child.placeId} type="link" onClick={()=>selectMapPlace(child.placeId)}>
                 {child.name} · {child.kind}</Button>)}
@@ -2031,7 +2136,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',
                   {value1:selectedPlace.groupCounts.advanced,value2:selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
-                {selectedChildren?.parentId===selectedPlace.placeId?<Typography.Text>{t('{count} immediate child places',{count:visibleSelectedChildren.length})}</Typography.Text>:null}
+                {selectedPlace.kind!=='BOULDER'?<Typography.Text>{t('{count} immediate child places',{count:visibleSelectedChildren.length})}</Typography.Text>:null}
               </Space>
             </Card>
             <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>
@@ -2111,8 +2216,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {...(detectorStatus ? { status: detectorStatus } : {})}
             onInspect={(_coordinate,sourceSha256) => {
               setMainView('map');setView("MAP");
-              if(sourceSha256){setViewMode('DGT_2D');setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
-                raster.setStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
+              if(sourceSha256){setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
+                setActiveRasterStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
@@ -2125,7 +2230,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               const objectId=selectedDetectorCandidate.objectId;
               setSelectedDetectorCandidate(current=>current?.objectId===objectId?{...current,reviewedPlaceId:place.placeId,status:place.lifecycle}:current);
               setDetectorCandidates(current=>current.filter(c=>c.objectId!==objectId));
-              setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);setPlacesVisible(true);
+              setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);
             }}
           />
         ) : null}

@@ -3,21 +3,55 @@ import {open,realpath,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {PMTiles,TileType,Compression} from 'pmtiles';
 import sharp from 'sharp';
-import {MapPublicationReceiptSchema,type MapPublicationReceipt,type MapProduct,type DiscoveryArtifact} from '@topomare/rockdev-contracts';
-export type PublishedMapRow={revision:string;receipt:MapPublicationReceipt;manifest:Record<string,unknown>;source_sha256:string;native_resolution:number};
+import {MapPublicationReceiptSchema,PublishedImageryOverviewSchema,ImageryOverviewReceiptSchema,assertImageryOverviewParent,canonicalJson,
+  type PublishedImageryOverview,type ImageryOverviewReceipt,type MapPublicationReceipt,type MapProduct,type DiscoveryArtifact} from '@topomare/rockdev-contracts';
+import type {PublishedImageryCandidate} from './index.js';
+export type PublishedMapRow={revision:string;receipt:MapPublicationReceipt;manifest:Record<string,unknown>;source_sha256:string;native_resolution:number;
+  overview?:PublishedImageryOverview|null};
 type Row=PublishedMapRow;
 type MapProductKind=MapProduct['kind'];
-export const publishedMapRowsSql=`WITH selected AS (
-  SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,s.manifest
+const mapRowsSql=(extra='')=>`WITH selected AS (
+  SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality,p.source_sha256) p.*,s.manifest,
+    CASE WHEN overview.revision IS NOT NULL THEN jsonb_build_object('revision',overview.revision::text,'receipt',overview.receipt) END overview
   FROM rockdev.discovery_map_publications p JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_sha256
+  LEFT JOIN rockdev.imagery_overview_publications overview ON overview.parent_revision=p.revision AND overview.revision<=$1::bigint
   WHERE p.revision<=$1::bigint AND p.modality=$6 AND ($7::text IS NULL OR p.source_sha256=$7)
+    ${extra}
     AND ST_Intersects(p.geography,ST_MakeEnvelope($2,$3,$4,$5,4326))
-  ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
-    (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.revision DESC)
-  SELECT revision::text,receipt,manifest,source_sha256,native_resolution FROM selected
+  ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.source_sha256,p.revision DESC)
+  SELECT revision::text,receipt,manifest,source_sha256,native_resolution,overview FROM selected
   ORDER BY native_resolution,(manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,revision::bigint DESC LIMIT $8`;
+export const publishedMapRowsSql=mapRowsSql();
+export const publishedImageryRowsSql=mapRowsSql(`AND p.receipt->>'status'='COMPLETED' AND EXISTS(
+  SELECT 1 FROM jsonb_array_elements(p.receipt->'products') product
+  WHERE product->>'kind'='IMAGERY' AND ((product->>'minimumZoom')::integer<=$9 OR overview.revision IS NOT NULL))`);
 export function publishedTileBounds(z:number,x:number,y:number){const lat=(row:number)=>Math.atan(Math.sinh(Math.PI*(1-2*row/2**z)))*180/Math.PI;
   return [x/2**z*360-180,lat(y+1),(x+1)/2**z*360-180,lat(y)] as const;}
+/** Only already-published display products participate. Request paths never
+ * read or process a source TIFF and cannot substitute evidence imagery. */
+export function publishedImageryCandidates(rows:readonly PublishedMapRow[],reader:PublishedRasterReader,z:number,x:number,y:number):PublishedImageryCandidate[]{
+  const eligible=rows.filter(row=>row.receipt.status==='COMPLETED'&&row.receipt.modality==='VISUAL'&&
+    row.receipt.products.some(p=>p.kind==='IMAGERY'&&(p.minimumZoom<=z||row.overview)));
+  if(eligible.length>128)throw Error('Published imagery exceeds its bounded source budget');
+  return eligible.flatMap(row=>{
+    const receipt=MapPublicationReceiptSchema.parse(row.receipt),product=receipt.products.find(p=>p.kind==='IMAGERY');
+    if(receipt.status!=='COMPLETED'||receipt.modality!=='VISUAL'||!product)return [];
+    let display=product.display;
+    if(z<product.minimumZoom){
+      if(!row.overview)return [];
+      const overview=PublishedImageryOverviewSchema.parse(row.overview);
+      assertImageryOverviewParent(overview.receipt.input,row.revision,receipt);
+      if(z<overview.receipt.minimumZoom||z>overview.receipt.maximumZoom)return [];
+      display=overview.receipt.display;
+    }
+    const latitude=publishedTileBounds(z,x,y)[1],overzoom=z>product.maximumZoom?
+      40075016.68557849*Math.cos(latitude*Math.PI/180)/(256*2**product.maximumZoom):0;
+    return [{sourceId:String(row.manifest.sourceId),sourceVersion:String(row.manifest.sourceVersion),
+      resolutionMetres:Math.max(row.native_resolution,product.resolutionMetres,overzoom),
+      acquiredAt:typeof row.manifest.acquiredAt==='string'?row.manifest.acquiredAt:null,coverage:receipt.footprint,
+      pixels:()=>reader.artifactPixels(display,z,x,y)}];
+  });
+}
 export async function retainedMapArtifactPath(root:string,artifact:DiscoveryArtifact){
   const expected=`discovery/artifacts/sha256/${artifact.sha256.slice(0,2)}/${artifact.sha256}`;
   if(artifact.key!==expected)throw Error('Unexpected discovery artifact path');
@@ -56,6 +90,16 @@ export class PublishedRasterReader {
       [h.leafDirectoryOffset,h.leafDirectoryLength],[h.tileDataOffset,h.tileDataLength]])
       if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset!<0||length!<0||offset!+length!>artifact.byteSize)
         throw Error('Local raster archive section exceeds its bound');
+  }
+  async verifyImageryOverview(raw:ImageryOverviewReceipt){
+    const receipt=ImageryOverviewReceiptSchema.parse(raw);
+    await this.verifyRasterArchive(receipt.display,receipt.minimumZoom,receipt.maximumZoom);
+    const archive=await this.archive(receipt.display),header=await archive.getHeader();
+    if(header.tileCompression!==Compression.None||header.numAddressedTiles!==receipt.tileCount)
+      throw Error('Overview archive differs from its measured tile count');
+    const metadata=await archive.getMetadata() as Record<string,unknown>;
+    if(metadata.name!=='IMAGERY'||metadata.derivation!==receipt.input.derivation||metadata.encoding!=='DISPLAY_RGBA'||
+      canonicalJson(metadata.input)!==canonicalJson(receipt.input))throw Error('Overview archive differs from its immutable input');
   }
   async artifactPixels(artifact:DiscoveryArtifact,z:number,x:number,y:number){
     const archive=await this.archive(artifact),header=await archive.getHeader();

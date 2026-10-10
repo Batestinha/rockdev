@@ -1,11 +1,11 @@
 import {useLanguage} from './language.js';
 import {Switch,Typography} from 'antd';
 import {useEffect,useState} from 'react';
+import {OSM_LAYER_STORAGE_KEY,parseOsmLayerPreferences} from './osm-layer-preferences.js';
 export function useOsmLayers() {
-  const [layers,setLayers]=useState(()=>{try{const s=JSON.parse(localStorage.getItem('rockdev-osm-overlays-v1')??'{}');
-    return {trails:typeof s.trails==='boolean'?s.trails:true,pois:typeof s.pois==='boolean'?s.pois:true};
-  }catch{return {trails:true,pois:true};}});
-  useEffect(()=>{try{localStorage.setItem('rockdev-osm-overlays-v1',JSON.stringify(layers));}catch{/* Storage may be disabled. */}},[layers]);
+  const [layers,setLayers]=useState(()=>{try{return parseOsmLayerPreferences(localStorage.getItem(OSM_LAYER_STORAGE_KEY));}
+    catch{return parseOsmLayerPreferences(null);}});
+  useEffect(()=>{try{localStorage.setItem(OSM_LAYER_STORAGE_KEY,JSON.stringify(layers));}catch{/* Storage may be disabled. */}},[layers]);
   return {layers,setLayers};
 }
 export function OsmLayerControls({trails,pois,onTrails,onPois,trailsAvailable,poisAvailable,zoom=0}:{
