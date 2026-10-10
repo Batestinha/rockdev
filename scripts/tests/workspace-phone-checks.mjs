@@ -69,6 +69,16 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(350);
   };
   const panelHeight=()=>evaluate("document.querySelector('#workspace-context').getBoundingClientRect().height");
+  const settledSheet=async detent=>{
+    // React's data attribute changes before the 220 ms height transition is
+    // painted. Check the declared resting geometry before reading it or starting
+    // another gesture; do not retry gestures or weaken the expected dimensions.
+    await eventually(()=>evaluate(`(()=>{const panel=document.querySelector('#workspace-context');
+      const expected=${JSON.stringify(detent)}==='near-full'?innerHeight-16:
+        ${JSON.stringify(detent)}==='intermediate'?innerHeight/2:Math.min(152,Math.max(120,innerHeight*.17));
+      return panel?.dataset.sheetDetent===${JSON.stringify(detent)}&&!panel.dataset.dragging&&
+        Math.abs(panel.getBoundingClientRect().height-expected)<=2;})()`),3000);
+  };
   const handle=()=>evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()");
   const fill=async(selector,value)=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing form field');
     Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
@@ -97,33 +107,30 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     const button=[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent.trim()==='Show on map');
     if(!button)throw Error('Missing Fixture boulder map action');button.dataset.phoneTarget='true';})()`);
   await tap('[data-phone-target]');
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   const intermediateHeight=await panelHeight();
   assert(Math.abs(intermediateHeight-422)<=2,'Map selection did not open at the 50% intermediate detent');
   await record('phone-map-selection-opens-intermediate',true);
   const downToPeek=await handle();await gesture(downToPeek,{x:downToPeek.x,y:downToPeek.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
-  // React publishes the detent before the 220 ms CSS height transition ends.
-  // Wait for its exact settled size, not an intermediate animation frame.
-  await eventually(async()=>Math.abs((await panelHeight())-Math.min(152,Math.max(120,844*.17)))<=2,3000);
+  await settledSheet('peek');
   const peekHeight=await panelHeight();
   assert(peekHeight>=120&&peekHeight<=153,'Sheet did not settle at the peek detent');
   assert(await evaluate("document.querySelector('.workspace-detail-panel--compact')!==null"),'Peek does not expose a glanceable card');
   assert.equal(await evaluate("[...document.querySelectorAll('#workspace-context button')].some(e=>e.textContent.trim()==='Details')"),false,'Peek still exposes the Details button');
   await record('phone-sheet-peek-without-expand-button',true);
   const upToIntermediate=await handle();await gesture(upToIntermediate,{x:upToIntermediate.x,y:upToIntermediate.y-260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   const start=await handle();await gesture(start,{x:start.x,y:start.y-350});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='near-full'"));
+  await settledSheet('near-full');
   assert((await panelHeight())>800,'Touch drag did not snap to the near-full detent');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),mapHeight,'Dragging the sheet rebuilt the map geometry');
   await record('phone-sheet-snaps-near-full',true);
   const down=await handle();await gesture(down,{x:down.x,y:down.y+300});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   assert(Math.abs((await panelHeight())-intermediateHeight)<=2,'Sheet did not snap exactly back to intermediate');
   await record('phone-sheet-snaps-intermediate',true);
   const downAgain=await handle();await gesture(downAgain,{x:downAgain.x,y:downAgain.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='peek'"));
+  await settledSheet('peek');
   const dismiss=await handle();await gesture(dismiss,{x:dismiss.x,y:dismiss.y+240});
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   assert.equal(await evaluate("new URLSearchParams(location.search).has('place')"),false,'Dismissing the selection card kept the map selection');
@@ -175,7 +182,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Near-full intentionally sits above the floating chrome. Step it down before
   // using the app-level view switch, just as a user would.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
-  await eventually(()=>evaluate("document.querySelector('#workspace-context')?.dataset.sheetDetent==='intermediate'"));
+  await settledSheet('intermediate');
   await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));

@@ -1125,6 +1125,7 @@ try {
     reactErrors:await evaluate('window.workspaceDiscoveryFixture?.reactErrors').catch(()=>undefined),
     navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics').catch(()=>undefined),
     navigationClicks:await evaluate('window.workspaceNavigationClicks').catch(()=>undefined),
+    phoneSheet:await evaluate("(()=>{const p=document.querySelector('#workspace-context');return p?{detent:p.dataset.sheetDetent,dragging:p.dataset.dragging,hidden:p.hidden,rect:p.getBoundingClientRect().toJSON(),viewport:[innerWidth,innerHeight]}:null;})()").catch(()=>undefined),
     reactCommits:await evaluate('window.workspaceReactCommits').catch(()=>undefined),
     reactComponentCommits:await evaluate('window.workspaceReactComponentCommits').catch(()=>undefined),
     nestedReactUpdates:await evaluate('window.workspaceNestedReactUpdates').catch(()=>undefined),
