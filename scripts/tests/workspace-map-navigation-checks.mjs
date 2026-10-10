@@ -210,17 +210,22 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId&&item.interactive));
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await record('mobile-touch-chooser-closes-separate-controls-and-preserves-sibling-context',true);
+  const reloadControls=async()=>{
+    const before=await evaluate('performance.timeOrigin');
+    await cdp('Page.reload',{ignoreCache:true});
+    // Page.reload returns before the old document/context is discarded. Do not
+    // accept its still-mounted controls as evidence that the new page is ready.
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&document.querySelectorAll('[data-map-control-section]').length===5`));
+  };
   const savedSections=await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])");
-  await cdp('Page.reload',{ignoreCache:true});
-  await eventually(()=>evaluate("document.querySelectorAll('[data-map-control-section]').length===5"));
+  await reloadControls();
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),savedSections);
   await record('section-state-survives-reload-in-the-same-tab-session',true);
   // A new tab/session has an empty session store even when the old persistent
   // preferences still exist. Exercise that boundary without touching map/layer
   // preferences, account storage or protected offline drafts.
   await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
-  await cdp('Page.reload',{ignoreCache:true});
-  await eventually(()=>evaluate("document.querySelectorAll('[data-map-control-section]').length===5"));
+  await reloadControls();
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),
     [['objects',true],['stages',true],['characteristics',false],['underlays',false],['overlays',false]]);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
