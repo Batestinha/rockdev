@@ -24,7 +24,12 @@ export function installGoogleSdkFixture(){
         this.dispatchEvent(Object.assign(new Event('gmp-steadychange'),{isSteady:true}));
       },10);
     }
-    flyCameraTo({endCamera}){fixture.flights++;Object.assign(this,endCamera);this.changed();}
+    flyCameraTo({endCamera}){fixture.flights++;Object.assign(this,endCamera);
+      // The real quarterly SDK can move its geographic target while resolving
+      // a relative-ground flight. A no-op camera mock hid the retained-handoff
+      // defect; emulate that adjustment independently of Rockdev's correction.
+      if(endCamera.altitudeMode==='RELATIVE_TO_GROUND')this.center={...endCamera.center,lat:endCamera.center.lat-.000052,altitude:125};
+      this.changed();}
   }
   class Marker extends HTMLElement {constructor(options){super();Object.assign(this,options);}}
   class Pin extends HTMLElement {constructor(options){super();Object.assign(this,options);}}

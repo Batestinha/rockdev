@@ -109,8 +109,21 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
   }
   await zoom('cesium-ion');
   setBudgetZero();await refreshConfiguration();
+  let outgoingMode='cesium-ion';
   for(const [name,mode]of [['Google Maps 3D','google-maps'],['Cesium ion','cesium-ion']]){
-    await admin();await choose(name);await open(mode);assert((await nativeMapSnapshot(page,mode)).sameNative);
+    await admin();await choose(name);const before=await nativeMapSnapshot(page,outgoingMode);
+    await open(mode);const after=await nativeMapSnapshot(page,mode);
+    const degreeError=Math.max(...before.center.map((v,i)=>Math.abs(v-after.center[i])));
+    checks.push({check:'retained-provider-centre',before,after,degreeError,passed:degreeError<1e-7&&after.sameNative});
+    assertCentre(before.center,after.center);assert(after.sameNative);outgoingMode=mode;
+    if(mode==='google-maps'){
+      await page.evaluate(()=>{const map=window.__retentionNative['google-maps'];
+        map.dispatchEvent(new Event('wheel',{bubbles:true}));map.center={lng:map.center.lng,lat:map.center.lat+.00003,altitude:map.center.altitude};});
+      await page.waitForTimeout(250);
+      const moved=await nativeMapSnapshot(page,mode);
+      assert(Math.abs(moved.center[1]-after.center[1]-.00003)<1e-9,'Native wheel input must release the temporary camera target');
+      functional.push('Native input releases the Google ground target instead of snapping back after the next steady event');
+    }
   }
   assert.deepEqual(counts(),{'cesium-ion':1,'google-maps':1});
   functional.push('Both native maps survive administrator switching and are reusable with exhausted daily/monthly budgets');

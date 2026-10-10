@@ -219,7 +219,10 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
     await page.evaluate(mode=>{
       const native=window.__retentionNative[mode];
       if(mode==='maplibre'){const c=native.getCenter();native.jumpTo({center:[c.lng+.000123456789,c.lat-.000065432109],bearing:native.getBearing()+7});}
-      else if(mode==='google-maps')native.center={...native.center,lng:native.center.lng-.000082345678,lat:native.center.lat+.000054321098};
+      else if(mode==='google-maps'){
+        native.dispatchEvent(new Event('pointerdown',{bubbles:true}));
+        native.center={...native.center,lng:native.center.lng-.000082345678,lat:native.center.lat+.000054321098};
+      }
       else{native.camera.moveRight(12.3456789);native.scene.requestRender();}
     },from);
     await page.waitForTimeout(1000);

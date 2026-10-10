@@ -31,6 +31,7 @@ import {placeMapHit,candidateMapHit,osmMapHit,accessMapHits,scanMapHit,geometryC
 import {collectSpatialMapHits,type MapHitTarget} from './map-hit-spatial.js';
 import {googleMapHitProjection} from './google-map-hit-projection.js';
 import {googleHitHighlight} from './google-hit-highlight.js';
+import {preserveGoogleGroundTarget} from './google-camera-anchor.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -98,6 +99,7 @@ export function GooglePlaceMap(props: Props) {
   const focused=useRef({access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision});
   const sceneIsSteady=useRef(false);
   const pendingGroundTarget=useRef<MapCamera|undefined>(undefined);
+  const resolvedGroundTarget=useRef<MapCamera|undefined>(undefined);
   const cameraFrame=useRef<number|undefined>(undefined);
   const touchContext=useMobileMapContextMenu(()=>{
     latest.current.onRequireMapLibre?.('Google 3D cannot pick a terrain coordinate for a long press. Continue in MapLibre; the 3D map stays loaded.');
@@ -168,6 +170,7 @@ export function GooglePlaceMap(props: Props) {
     cancelGroundTarget();
     camera.current = next;
     pendingGroundTarget.current=next;
+    sceneIsSteady.current=false;
     // The quarterly SDK can ignore a relative-ground flight to terrain that
     // has not rendered yet. Move to the requested view first, then resolve its
     // ground altitude when that scene is ready.
@@ -184,12 +187,14 @@ export function GooglePlaceMap(props: Props) {
     if(cameraFrame.current!==undefined)cancelAnimationFrame(cameraFrame.current);
     cameraFrame.current=undefined;
     pendingGroundTarget.current=undefined;
+    resolvedGroundTarget.current=undefined;
   }
 
   function finishGroundTarget(){
     const instance=map.current,next=pendingGroundTarget.current;
     if(!instance||!next||!sceneIsSteady.current||!latest.current.active)return;
     pendingGroundTarget.current=undefined;
+    resolvedGroundTarget.current=next;
     // Camera animations support RELATIVE_TO_GROUND, unlike marker clamping.
     // Zero relative altitude keeps the target on the terrain in mountain areas.
     instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1], altitude: 0 },
@@ -263,7 +268,9 @@ export function GooglePlaceMap(props: Props) {
     };
     const initialSceneReady=(event:Event)=>{
       sceneIsSteady.current=(event as Event & {isSteady?:boolean}).isSteady===true;
-      if(sceneIsSteady.current){setSceneReady(true);finishGroundTarget();
+      if(sceneIsSteady.current){setSceneReady(true);
+        if(resolvedGroundTarget.current&&map.current)preserveGoogleGroundTarget(map.current,resolvedGroundTarget.current.center);
+        finishGroundTarget();
         if(!reportedReady){reportedReady=true;latest.current.onReady?.();}}
     };
     const retained = new GoogleMapSession({
@@ -287,7 +294,7 @@ export function GooglePlaceMap(props: Props) {
         instance.style.width = "100%"; instance.style.height = "100%";
         for (const event of cameraEvents) instance.addEventListener(event, scheduleReport);
         instance.addEventListener('gmp-steadychange',initialSceneReady);
-        instance.addEventListener('pointerdown',cancelGroundTarget);
+        for(const event of ['pointerdown','wheel','keydown'])instance.addEventListener(event,cancelGroundTarget,{capture:true,passive:true});
         // Google POI labels are for orientation. No Places requests are needed.
         instance.addEventListener("gmp-click", event => {
           if(touchContext.suppressNative())return;
@@ -312,7 +319,7 @@ export function GooglePlaceMap(props: Props) {
       frame.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
       map.current?.removeEventListener('gmp-steadychange',initialSceneReady);
-      map.current?.removeEventListener('pointerdown',cancelGroundTarget);
+      for(const event of ['pointerdown','wheel','keydown'])map.current?.removeEventListener(event,cancelGroundTarget,true);
       markers.current.clear(); icons.current.clear();clusterIdentity.current.clear();
       for (const value of osmElements.current.values()) value.element.remove();
       osmElements.current.clear();
