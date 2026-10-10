@@ -3,25 +3,7 @@ import {nativeMapSnapshot} from './map-retention-browser-checks.mjs';
 import {openMapControls} from './live-map-controls.mjs';
 
 export async function nativeZoomSnapshot(page,mode){
-  const snapshot=await nativeMapSnapshot(page,mode);
-  const scale=await page.evaluate(mode=>{
-    const native=window.__retentionNative[mode];
-    if(mode==='maplibre')return {zoom:native.getZoom(),moving:native.isMoving()};
-    let latitude,range,height,fov;
-    if(mode==='google-maps'){
-      latitude=native.center.lat;range=native.range;height=native.clientHeight;fov=native.fov*Math.PI/180;
-    }else{
-      const scene=native.scene,canvas=native.canvas,tiles=Array.from({length:scene.primitives.length},(_,i)=>scene.primitives.get(i)).find(p=>p._root&&typeof p.getHeight==='function');
-      const hit=tiles.pick(native.camera.getPickRay({x:canvas.clientWidth/2,y:canvas.clientHeight/2}),scene._frameState);
-      assertHit(hit);
-      latitude=scene.mapProjection.ellipsoid.cartesianToCartographic(hit).latitude*180/Math.PI;
-      const eye=native.camera.positionWC;range=Math.hypot(eye.x-hit.x,eye.y-hit.y,eye.z-hit.z);height=canvas.clientHeight;fov=native.camera.frustum.fovy;
-    }
-    const metresPerPixel=range*2*Math.tan(fov/2)/height;
-    return {zoom:Math.log2(40075016.686*Math.cos(latitude*Math.PI/180)/(512*metresPerPixel)),range,height,fov,metresPerPixel};
-    function assertHit(hit){if(!hit)throw Error('Zoom verification requires the rendered ground surface');}
-  },mode);
-  return {...snapshot,...scale};
+  return nativeMapSnapshot(page,mode,undefined,true);
 }
 export async function waitForNativeZoom(page,mode,expected,tolerance=.005){
   let last;

@@ -8,8 +8,9 @@ import {longOrthophotoCredit} from './long-map-credit-fixture.mjs';
 // Only the runner calls this diagnostic seam. It reads native instances from
 // the compiled React tree; no production globals, fake camera reports or URL
 // rounding are accepted as renderer-to-renderer position evidence.
-export async function nativeMapSnapshot(page,mode,anchor){
-  return page.evaluate(({mode,anchor})=>{
+export async function nativeMapSnapshot(page,mode,anchor,measureZoom=false){
+  return page.evaluate(({mode,anchor,measureZoom})=>{
+    try{
     const slot=document.querySelector(`[data-map-renderer="${mode}"]`);
     if(!slot||slot.hidden)throw Error('Requested renderer is not visible: '+mode);
     let native;
@@ -33,11 +34,15 @@ export async function nativeMapSnapshot(page,mode,anchor){
     const sameNative=!saved[mode]||saved[mode]===native;
     // MapLibre may release its unbilled context when hidden; paid maps may not.
     saved[mode]=native;
-    let center,pixelError,depthCenter,surfaceHeight;
+    let center,pixelError,depthCenter,surfaceHeight,scale;
     if(mode==='maplibre'){
       const c=native.getCenter();center=[c.lng,c.lat];
+      if(measureZoom)scale={zoom:native.getZoom(),moving:native.isMoving()};
       if(anchor){const pixel=native.project(anchor),canvas=native.getCanvas();pixelError=Math.hypot(pixel.x-canvas.clientWidth/2,pixel.y-canvas.clientHeight/2);}
-    }else if(mode==='google-maps')center=[native.center.lng,native.center.lat];
+    }else if(mode==='google-maps'){
+      center=[native.center.lng,native.center.lat];
+      if(measureZoom)scale=cameraScale(center[1],native.range,native.clientHeight,native.fov*Math.PI/180);
+    }
     else{
       native.render();const scene=native.scene,canvas=native.canvas,point={x:canvas.clientWidth/2,y:canvas.clientHeight/2};
       const depth=scene.pickPosition(point);if(!depth)throw Error('A rendered surface is required for a handoff assertion');
@@ -48,6 +53,11 @@ export async function nativeMapSnapshot(page,mode,anchor){
       const depthPosition=ellipsoid.cartesianToCartographic(depth);depthCenter=[depthPosition.longitude*180/Math.PI,depthPosition.latitude*180/Math.PI];
       center=[position.longitude*180/Math.PI,position.latitude*180/Math.PI];
       surfaceHeight=position.height;
+      // Measure the centre and scale from this same rendered-frame ray hit.
+      // A second browser evaluation can cross a tileset refinement/render and
+      // inspect an obsolete selected-tile list.
+      if(measureZoom){const eye=native.camera.positionWC;
+        scale=cameraScale(center[1],Math.hypot(eye.x-hit.x,eye.y-hit.y,eye.z-hit.z),canvas.clientHeight,native.camera.frustum.fovy);}
       if(anchor){const cartographic={longitude:anchor[0]*Math.PI/180,latitude:anchor[1]*Math.PI/180,height:0};
         cartographic.height=tileset.getHeight(cartographic,scene)??position.height;
         const world=ellipsoid.cartographicToCartesian(cartographic);native.render();
@@ -55,8 +65,13 @@ export async function nativeMapSnapshot(page,mode,anchor){
         pixelError=Math.hypot(pixel.x-point.x,pixel.y-point.y);
       }
     }
-    return {mode,center,depthCenter,surfaceHeight,pixelError,sameNative,googleContractMock};
-  },{mode,anchor});
+    return {mode,center,depthCenter,surfaceHeight,pixelError,sameNative,googleContractMock,...scale};
+    function cameraScale(latitude,range,height,fov){
+      const metresPerPixel=range*2*Math.tan(fov/2)/height;
+      return {zoom:Math.log2(40075016.686*Math.cos(latitude*Math.PI/180)/(512*metresPerPixel)),range,height,fov,metresPerPixel};
+    }
+    }catch(error){throw new Error(`${mode} native camera inspection failed: ${error?.name??error?.constructor?.name}: ${error?.message??String(error)}\n${error?.stack??''}`);}
+  },{mode,anchor,measureZoom});
 }
 
 export async function assertWorkspaceCredits(page){
