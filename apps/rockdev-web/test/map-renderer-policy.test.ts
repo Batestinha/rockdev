@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {choose3DProvider,googleUnsupportedReason} from '../src/map-renderer-policy.js';
+import {choose3DProvider,choosePreferred3DProvider,googleUnsupportedReason} from '../src/map-renderer-policy.js';
 import type {Map3DConfiguration} from '@topomare/rockdev-contracts';
 const configuration=(cesium=true,google=true):Map3DConfiguration=>({schemaVersion:2,providers:(['cesium-ion','google-maps'] as const).map(provider=>({
   provider,available:true,selectionRevision:1,accounts:[],budget:{provider,verified:true,allowed:provider==='cesium-ion'?cesium:google,
@@ -34,5 +34,27 @@ describe('retained renderer and bounded fallback policy',()=>{
     expect(googleUnsupportedReason({rasterStates:[{id:'ortofotos',visible:true,opacity:1}]})).toContain('cannot drape');
     expect(googleUnsupportedReason({selectingScanCells:true})).toContain('Drag-box');
     expect(googleUnsupportedReason({rasterStates:[{id:'ortofotos',visible:false,opacity:1}]})).toBeUndefined();
+  });
+  it('opens a pinned Google provider with an untouched Cesium bank and no development grant',()=>{
+    expect(choosePreferred3DProvider(configuration(),{},'google-maps')).toBe('google-maps');
+    expect(choosePreferred3DProvider(configuration(),{'cesium-ion':true},'google-maps')).toBe('google-maps');
+    expect(choosePreferred3DProvider(configuration(),{'google-maps':true},'cesium-ion','google-maps')).toBe('cesium-ion');
+  });
+  it('never substitutes the other provider for an unavailable, exhausted or failed manual choice',()=>{
+    expect(choosePreferred3DProvider(configuration(true,false),{},'google-maps')).toBeUndefined();
+    expect(choosePreferred3DProvider(configuration(false,true),{},'cesium-ion')).toBeUndefined();
+    expect(choosePreferred3DProvider(configuration(),{},'cesium-ion','cesium-ion','cesium-ion')).toBeUndefined();
+    expect(choosePreferred3DProvider(undefined,{'cesium-ion':true},'google-maps')).toBeUndefined();
+    const config=configuration();config.providers[1]!.budget.verified=false;
+    expect(choosePreferred3DProvider(config,{},'google-maps')).toBeUndefined();
+  });
+  it('reuses either pinned map at zero budget and preserves ordinary automatic policy',()=>{
+    for(const provider of ['cesium-ion','google-maps'] as const){
+      expect(choosePreferred3DProvider(configuration(false,false),{[provider]:true},provider)).toBe(provider);
+      expect(choosePreferred3DProvider(undefined,{[provider]:true},provider)).toBe(provider);
+    }
+    expect(choosePreferred3DProvider(configuration(),{},'automatic')).toBe('cesium-ion');
+    expect(choosePreferred3DProvider(configuration(false,true),{},'automatic')).toBe('google-maps');
+    expect(choosePreferred3DProvider(configuration(),{'google-maps':true},'automatic','google-maps')).toBe('google-maps');
   });
 });

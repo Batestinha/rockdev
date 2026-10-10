@@ -151,7 +151,9 @@ import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaborat
 import {loadActorLabels} from "./actor-labels-api.js";
 import {clipRockdevNationalViewport,type MapViewMode} from "./map-view-policy.js";
 import {useMap3DConfiguration} from './map-3d-api.js';
-import {canStart3D,choose3DProvider,providerMode,googleUnsupportedReason} from './map-renderer-policy.js';
+import {canStart3D,choosePreferred3DProvider,providerMode,googleUnsupportedReason,type Map3DProviderPreference} from './map-renderer-policy.js';
+import {readMapProviderPreference,writeMapProviderPreference} from './map-provider-preference.js';
+import {MapProviderPanel} from './MapProviderPanel.js';
 import type {Map3DProvider} from '@topomare/rockdev-contracts';
 import { MapLegend } from "./MapLegend.js";
 import {GroupingDistances} from './GroupingDistances.js';
@@ -589,6 +591,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(createOpen||geometryOpen||positionOpen||scanDetailsOpen)openPanelFull();},
     [createOpen,geometryOpen,positionOpen,scanDetailsOpen,openPanelFull]);
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV5>();
+  const [providerPreference,setProviderPreference]=useState<{actorId:string|undefined;value:Map3DProviderPreference}>(()=>({
+    actorId:offline.actorId,value:readMapProviderPreference(mapControlSessionStorage(),offline.actorId)}));
+  const effectiveProviderPreference=bootstrap?.capabilities.canAdmin===true?
+    (providerPreference.actorId===offline.actorId?providerPreference.value:readMapProviderPreference(mapControlSessionStorage(),offline.actorId)):'automatic';
+  const changeProviderPreference=(value:Map3DProviderPreference)=>{
+    if(!bootstrap?.capabilities.canAdmin)return;
+    setProviderPreference({actorId:offline.actorId,value});writeMapProviderPreference(mapControlSessionStorage(),offline.actorId,value);
+  };
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
   const createLatitude = Form.useWatch("latitude", createForm);
@@ -667,8 +677,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const map3DBudgets=useMemo(()=>map3DConfiguration.value?.providers.map(provider=>provider.budget),[map3DConfiguration.value]);
   const [adminSections,setAdminSections]=useState<string[]>([]);
   const cesiumUnavailableReason=!offline.online?'3D needs an online connection.':
-    choose3DProvider(map3DConfiguration.value,mapAdmissions,last3DProvider.current)?undefined:
-      map3DConfiguration.error??(map3DConfiguration.value?'No verified 3D budget is available. Check Administration → Accounts.':'Checking 3D budgets…');
+    choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,last3DProvider.current)?undefined:
+      map3DConfiguration.error??(map3DConfiguration.value?(effectiveProviderPreference==='automatic'?
+        'No verified 3D budget is available. Check Administration → Accounts.':
+        'The selected provider is unavailable or has no verified budget. Choose Automatic or another provider in Administration → Map behavior.'):'Checking 3D budgets…');
   const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode;
   const googleFeatureFallback=googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),selectingScanCells});
@@ -1430,23 +1442,26 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const changeMapViewMode=useCallback((mode:MapViewMode)=>{
     setMapContext(undefined);
     if(mode==='DGT_2D'){setViewMode(mode);return;}
-    const provider=choose3DProvider(map3DConfiguration.value,mapAdmissions,last3DProvider.current);if(!provider)return;
+    const provider=choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,last3DProvider.current);if(!provider)return;
     if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
     if(cesiumError){setCesiumError(undefined);setCesiumAttempt(value=>value+1);}
     last3DProvider.current=provider;setViewMode(providerMode(provider));
-  },[cesiumError,map3DConfiguration.value,mapAdmissions,googleFeatureFallback]);
+  },[cesiumError,map3DConfiguration.value,mapAdmissions,googleFeatureFallback,effectiveProviderPreference]);
   const changeDevelopmentProvider=useCallback((provider:Map3DProvider)=>{
     if(!map3DConfiguration.value?.development?.active||(!mapAdmissions[provider]&&!canStart3D(map3DConfiguration.value,provider)))return;
+    // Keep the existing grant-scoped diagnostic shortcut consistent with the
+    // administrator's session choice instead of overriding a pin invisibly.
+    if(bootstrap?.capabilities.canAdmin)changeProviderPreference(provider);
     if(provider==='google-maps'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');return;}
     setMapContext(undefined);setCesiumError(undefined);setCesiumAttempt(value=>value+1);
     last3DProvider.current=provider;setViewMode(providerMode(provider));
-  },[map3DConfiguration.value,mapAdmissions,googleFeatureFallback]);
+  },[map3DConfiguration.value,mapAdmissions,googleFeatureFallback,bootstrap?.capabilities.canAdmin,offline.actorId]);
   const map3DFailure=useCallback((provider:Map3DProvider,message:string)=>{
     recordMapAdmission(provider,false);
-    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choose3DProvider(map3DConfiguration.value,mapAdmissions,'google-maps',provider):undefined;
+    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,'google-maps',provider):undefined;
     setCesiumError(message+(fallback?' Falling back to Google 3D.':' Continue in MapLibre.'));
     if(fallback){last3DProvider.current=fallback;setViewMode(providerMode(fallback));}else setViewMode('DGT_2D');
-  },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback]);
+  },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback,effectiveProviderPreference]);
   const inspectRasterLayer=useCallback((id:string)=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);},[raster.setInspectLayer]);
   const presentation:MapPresentation={basemap:mapAppearance.twoD.basemap,underlays:activeRasterStates,
     overlays:{roads:osm.layers.roads,trails:osm.layers.trails,pois:osm.layers.pois,
@@ -1826,6 +1841,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
             {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
+              <MapProviderPanel preference={effectiveProviderPreference} onPreference={changeProviderPreference} viewMode={effectiveViewMode}
+                onOpen={()=>{setMainView('map');changeMapViewMode('CESIUM_3D');}}
+                {...(cesiumUnavailableReason?{unavailableReason:cesiumUnavailableReason}:{})} loading={cesiumLoading}/>
               <ContainerColors policy={containerAppearance.policy} online={offline.online} loading={containerAppearance.loading} error={containerAppearance.error}
                 onReload={containerAppearance.refresh} onSave={containerAppearance.save}/>
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},

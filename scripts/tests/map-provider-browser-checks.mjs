@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import {nativeMapSnapshot} from './map-retention-browser-checks.mjs';
+import {openMapControls} from './live-map-controls.mjs';
+
+export async function nativeZoomSnapshot(page,mode){
+  const snapshot=await nativeMapSnapshot(page,mode);
+  const scale=await page.evaluate(mode=>{
+    const native=window.__retentionNative[mode];
+    if(mode==='maplibre')return {zoom:native.getZoom()};
+    let latitude,range,height,fov;
+    if(mode==='google-maps'){
+      latitude=native.center.lat;range=native.range;height=native.clientHeight;fov=native.fov*Math.PI/180;
+    }else{
+      const scene=native.scene,canvas=native.canvas,tiles=Array.from({length:scene.primitives.length},(_,i)=>scene.primitives.get(i)).find(p=>p._root&&typeof p.getHeight==='function');
+      const hit=tiles.pick(native.camera.getPickRay({x:canvas.clientWidth/2,y:canvas.clientHeight/2}),scene._frameState);
+      assertHit(hit);
+      latitude=scene.mapProjection.ellipsoid.cartesianToCartographic(hit).latitude*180/Math.PI;
+      const eye=native.camera.positionWC;range=Math.hypot(eye.x-hit.x,eye.y-hit.y,eye.z-hit.z);height=canvas.clientHeight;fov=native.camera.frustum.fovy;
+    }
+    const metresPerPixel=range*2*Math.tan(fov/2)/height;
+    return {zoom:Math.log2(40075016.686*Math.cos(latitude*Math.PI/180)/(512*metresPerPixel)),range,height,fov,metresPerPixel};
+    function assertHit(hit){if(!hit)throw Error('Zoom verification requires the rendered ground surface');}
+  },mode);
+  return {...snapshot,...scale};
+}
+
+export async function runMapProviderChecks(page,{functional,checks,counts,setBudgetZero,restoreBudget,refreshConfiguration,setAdmin}){
+  const admin=async()=>{
+    await page.locator('.rockdev-map-legend > summary').waitFor();
+    // Bootstrap arrives after the map shell. Wait for the authorized controls
+    // before deciding whether Administration has already reopened on reload.
+    await page.getByRole('button',{name:'Administration',exact:true,includeHidden:true}).waitFor({state:'attached'});
+    const header=page.locator('.ant-collapse-header').filter({hasText:/^Map behavior$/});
+    // A responsive breakpoint can reopen the retained Administration drawer.
+    // Use that surface directly; its resize handle legitimately covers the
+    // account menu while the drawer is nearly full.
+    if(await header.isVisible()){
+      if(await header.getAttribute('aria-expanded')!=='true')await header.click();
+      await page.getByRole('combobox',{name:'3D provider',exact:true}).waitFor();return;
+    }
+    const account=page.getByRole('button',{name:'Account and settings',exact:true});
+    if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
+    await page.getByRole('button',{name:'Administration',exact:true}).click();
+    if(await header.getAttribute('aria-expanded')!=='true')await header.click();
+    await page.getByRole('combobox',{name:'3D provider',exact:true}).waitFor();
+  };
+  const choose=async name=>{
+    await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).locator('.ant-select-selector').click();
+    await page.locator('.ant-select-item-option').filter({hasText:new RegExp('^'+name+'$')}).click();
+  };
+  const close=async()=>{
+    const button=page.getByRole('button',{name:/^Hide (side )?panel$/});if(await button.isVisible())await button.click();
+  };
+  const open=async mode=>{
+    await page.getByRole('button',{name:'Open selected 3D view',exact:true}).click();
+    if(mode==='cesium-ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
+    else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
+    await close();await page.waitForTimeout(1500);
+  };
+  const assertCentre=(a,b)=>assert(Math.max(...a.map((value,i)=>Math.abs(value-b[i])))<1e-7,'Switch/zoom must preserve the geographic centre');
+  const zoom=async mode=>{
+    const before=await nativeZoomSnapshot(page,mode);
+    const slot=mode==='google-maps'?page.frameLocator('[data-map-renderer="google-maps"] iframe'):page.locator(`[data-map-renderer="${mode}"]`);
+    await slot.getByRole('button',{name:'Zoom in',exact:true}).click();await page.waitForTimeout(1200);
+    const after=await nativeZoomSnapshot(page,mode);
+    assert(Math.abs(after.zoom-before.zoom-1)<.005,`${mode} zoom + must be one level: ${before.zoom} → ${after.zoom}`);assertCentre(before.center,after.center);
+    await slot.getByRole('button',{name:'Zoom out',exact:true}).click();await page.waitForTimeout(1200);
+    const restored=await nativeZoomSnapshot(page,mode);assert(Math.abs(restored.zoom-before.zoom)<.005);assertCentre(before.center,restored.center);
+    checks.push({check:'native-zoom-buttons',mode,before,after,restored,googleContractMock:mode==='google-maps',passed:true});
+    console.log(JSON.stringify({check:'native-zoom-buttons',mode,zoomBefore:before.zoom,zoomAfter:after.zoom,passed:true}));
+  };
+  await page.locator('[data-map-renderer="maplibre"] canvas').waitFor();await page.waitForTimeout(1500);
+  await zoom('maplibre');
+  await admin();assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':0});
+  await choose('Google Maps 3D');await page.waitForTimeout(200);assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':0});
+  const before=await nativeMapSnapshot(page,'maplibre');await open('google-maps');
+  assertCentre(before.center,(await nativeMapSnapshot(page,'google-maps')).center);
+  assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':1});await zoom('google-maps');
+  functional.push('Administration opens Google first with normal daily budget and no development grant; selecting alone spends no start');
+  await openMapControls(page);await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();
+  await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();await page.waitForTimeout(1000);
+  assert((await nativeMapSnapshot(page,'google-maps')).sameNative);assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':1});
+  await admin();await choose('Cesium ion');setBudgetZero();await refreshConfiguration();
+  assert(await page.getByRole('button',{name:'Open selected 3D view',exact:true}).isDisabled());
+  assert.deepEqual(counts(),{'cesium-ion':0,'google-maps':1});
+  functional.push('Pinned unavailable Cesium is blocked instead of opening retained Google or spending a new start');
+  restoreBudget();await refreshConfiguration();await open('cesium-ion');await zoom('cesium-ion');
+  setBudgetZero();await refreshConfiguration();
+  for(const [name,mode]of [['Google Maps 3D','google-maps'],['Cesium ion','cesium-ion']]){
+    await admin();await choose(name);await open(mode);assert((await nativeMapSnapshot(page,mode)).sameNative);
+  }
+  assert.deepEqual(counts(),{'cesium-ion':1,'google-maps':1});
+  functional.push('Both native maps survive administrator switching and are reusable with exhausted daily/monthly budgets');
+  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(500);await admin();await choose('Google Maps 3D');
+  await page.getByRole('button',{name:'Open selected 3D view',exact:true}).scrollIntoViewIfNeeded();
+  const box=await page.getByRole('button',{name:'Open selected 3D view',exact:true}).boundingBox();assert(box&&box.x>=0&&box.x+box.width<=390);
+  await close();await admin();
+  assert((await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
+  await page.reload();await admin();
+  assert((await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
+  assert.deepEqual(counts(),{'cesium-ion':1,'google-maps':1});
+  functional.push('Mobile selection is accessible; close/reopen/reload remembers the tab preference without auto-starting 3D');
+  setAdmin(false);await page.reload();await page.locator('[data-map-renderer="maplibre"] canvas').waitFor();
+  assert.equal(await page.getByRole('combobox',{name:'3D provider',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Administration',exact:true}).count(),0);
+  functional.push('Non-administrators cannot access the provider-testing surface');
+}

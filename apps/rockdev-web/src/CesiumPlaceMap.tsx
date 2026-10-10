@@ -164,7 +164,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           // native camera controller handles the next drag.
           finally{v!.scene.requestRender();}
         }));
-        resize=new ResizeObserver(()=>{if(v&&!v.isDestroyed()&&latest.current.active){v.resize();v.scene.requestRender();}});
+        resize=new ResizeObserver(()=>{if(v&&!v.isDestroyed()&&latest.current.active){v.resize();report();}});
         resize.observe(host.current!);document.addEventListener('visibilitychange',suspend);suspend();
         const mobile=window.matchMedia('(max-width: 800px)').matches;
         // Resource supports credits in pinned Cesium 1.146 (as used by
@@ -367,8 +367,13 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     fitSceneCoordinates(viewer.current,[...props.accessOverlay.parkings.map(p=>p.coordinate),
       ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])],props.mapBottomInset);
   },[props.accessFitRevision,props.active,revision]);
-  const navigate=(delta:number,north=false)=>{if(viewer.current)moveCamera(
-    {...camera.current,zoom:Math.max(0,Math.min(22,camera.current.zoom+delta)),bearing:north?0:camera.current.bearing});};
+  const navigate=(delta:number,north=false)=>{
+    const v=viewer.current;if(!v||v.isDestroyed())return;
+    // A sidebar resize changes the frustum, and a wheel gesture may precede
+    // the debounced report. Step from the rendered camera, not that old report.
+    v.render();const current=viewCamera(v,camera.current,cameraSurface.current);
+    moveCamera({...current,zoom:Math.max(0,Math.min(22,current.zoom+delta)),bearing:north?0:current.bearing});
+  };
   return <div className="cesium-map-wrapper"><div className="site-map cesium-place-map" role="region" aria-label={t('Cesium 3D locations map')}
     onPointerDown={touch.onPointerDown} onPointerMove={touch.onPointerMove} onPointerUp={touch.onPointerUp}
     onPointerCancel={touch.onPointerCancel} onContextMenu={event=>event.preventDefault()}>

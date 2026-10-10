@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {clipRockdevNationalViewport,googleGroundCoordinate,googleRange,googleViewport,googleZoom,preserveCameraHandoffSelection,type MapCamera} from "../src/map-view-policy.js";
+import {cameraRange} from '../src/cesium-map-camera.js';
 
 describe("Google camera handoff", () => {
   it('reveals inventory selections despite a saved URL camera, then preserves later 2D/3D camera changes',()=>{
@@ -19,6 +20,26 @@ describe("Google camera handoff", () => {
     for(const latitude of [center[1]-.003,center[1],center[1]+.003])
       for(const correction of [.9999,1,1.0001])expect(googleZoom(latitude,range*correction,height)).toBe(14);
     for(const zoom of [13.99,14.01,14.4])expect(googleZoom(center[1],googleRange({center,zoom,bearing:0},height),height)).toBeCloseTo(zoom,8);
+  });
+  it('uses the same screen scale and one-level (2x) zoom step across the 2D and 3D camera models',()=>{
+    for(const latitude of [32.7,38.44,41.15])for(const height of [320,568,860])for(const zoom of [9,14,17,18]){
+      const camera:MapCamera={center:[-9.09,latitude],zoom,bearing:47},closer={...camera,zoom:zoom+1};
+      const pixels=40_075_016.686*Math.cos(latitude*Math.PI/180)/(512*2**zoom);
+      const google=googleRange(camera,height),cesium=cameraRange(camera,height);
+      expect(google*2*Math.tan(35*Math.PI/360)/height).toBeCloseTo(pixels,6);
+      expect(cesium*2*Math.tan(Math.PI/6)/height).toBeCloseTo(pixels,6);
+      expect(googleRange(closer,height)/google).toBeCloseTo(.5,10);
+      expect(cameraRange(closer,height)/cesium).toBeCloseTo(.5,10);
+      expect(googleZoom(latitude,googleRange(closer,height),height)).toBeCloseTo(zoom+1,8);
+    }
+  });
+  it('documents the non-identical close-range limit rather than claiming false full-range parity',()=>{
+    const camera:MapCamera={center:[-9.09,38.44],zoom:22,bearing:0},height=568;
+    expect(googleRange(camera,height)).toBe(30);
+    expect(googleZoom(camera.center[1],googleRange(camera,height),height)).toBeLessThan(22);
+    // Cesium has its own 8 m terrain/collision safety limit; MapLibre has no
+    // camera-to-ground distance. Native wheel/pinch acceleration also differs.
+    expect(Math.max(8,cameraRange(camera,height))).toBe(8);
   });
   it("covers tilted frustum corners, responds to heading/aspect, and stays local at street scale", () => {
     const camera: MapCamera = { center: [-9.09, 38.44], zoom: 17, bearing: 0 };

@@ -19,6 +19,7 @@ import {installNavigationProfile} from './browser-navigation-profile.mjs';
 import {startFirefoxCpuProfile} from './firefox-cpu-profile.mjs';
 import {installGoogleSdkFixture} from './google-sdk-fixture.mjs';
 import {assertWorkspaceCredits,runMapRetentionChecks,runCreditLayoutDiagnostic} from './map-retention-browser-checks.mjs';
+import {runMapProviderChecks} from './map-provider-browser-checks.mjs';
 import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 import {longOrthophotoCredit,longProviderCredits} from './long-map-credit-fixture.mjs';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema} from '@topomare/rockdev-contracts';
@@ -31,6 +32,8 @@ const requestedRoot=process.env.ROCKDEV_TEST_WEB_ROOT;
 assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_ROOT must be absolute');
 const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
+const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
+let fixtureAdmin=retention;
 assert(['firefox','chromium'].includes(browserName));
 const html=await readFile(join(root,'index.html'),'utf8'),entry=html.match(/src="(\/assets\/index-[^"]+\.js)"/)?.[1];
 assert(entry,'Build the production frontend before running the full-workspace fixture');
@@ -70,7 +73,7 @@ try{
   const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});page=await context.newPage();
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
   await page.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));});
-  if(retention)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);
+  if(retention&&!providerTesting)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     const json=value=>route.fulfill({json:value,headers});
@@ -99,7 +102,7 @@ try{
     requests[path]=(requests[path]??0)+1;
     if(path==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic full workspace'}});
     if(path==='/api/health/live')return json({ok:true});
-    if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:retention,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
+    if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:fixtureAdmin,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
     if(path==='/api/v4/rockdev/map-catalog')return json({...catalog,sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos')
       .map(source=>retention?{...source,attribution:longOrthophotoCredit}:source),
       ...(retention?[{...catalog.sources.find(source=>source.kind==='VECTOR_PMTILES'),sourceId:'owned-roads',title:'Owned OSM road fixture',
@@ -109,13 +112,14 @@ try{
     if(path==='/api/v4/rockdev/map-layers')return json({...rasterMapLayers,generatedAt:new Date().toISOString()});
     if(path.startsWith('/api/v4/rockdev/map-layer-tiles/'))return bytes(raster);
     if(path==='/api/v2/rockdev/maps/3d/configuration')return json({schemaVersion:2,
-      ...(retention?{development:{active:true,remainingStarts:20-starts}}:{}),providers:['cesium-ion','google-maps'].map(provider=>({
-      provider,selectionRevision:1,available:retention||provider==='cesium-ion',accounts:[{accountId,credentialVersion:1,enabled:true}],budget:{provider,verified:true,allowed:!budgetZero&&!retention,
+      ...(retention&&!providerTesting?{development:{active:true,remainingStarts:20-starts}}:{}),providers:['cesium-ion','google-maps'].map(provider=>({
+      provider,selectionRevision:1,available:retention||provider==='cesium-ion',accounts:[{accountId,credentialVersion:1,enabled:true}],budget:{provider,verified:true,allowed:!budgetZero&&(!retention||providerTesting),
         monthlyLimit:1000,monthlyUsed:budgetZero?1000:startCounts[provider],monthlyRemaining:budgetZero?0:1000-startCounts[provider],todayRelease:32,carriedBalance:0,
-        availableToday:retention||budgetZero?0:32-startCounts[provider],developmentUsed:retention?startCounts[provider]:0}}))});
+        availableToday:(retention&&!providerTesting)||budgetZero?0:32-startCounts[provider],developmentUsed:retention&&!providerTesting?startCounts[provider]:0}}))});
     if(path==='/api/v2/rockdev/maps/3d/starts'){
       const input=req.postDataJSON();assert(['cesium-ion','google-maps'].includes(input.provider));
-      if(retention){assert.equal(input.sessionId,binding.sessionId);assert.equal(input.developmentSessionId,binding.developmentSessionId);}
+      if(retention&&!providerTesting){assert.equal(input.sessionId,binding.sessionId);assert.equal(input.developmentSessionId,binding.developmentSessionId);}
+      if(providerTesting)assert.equal(input.developmentSessionId,undefined,'Provider testing alone must not bypass daily budgets');
       assert(!budgetZero,'Zero budget may not trigger a new start');starts++;startCounts[input.provider]++;
       const common={schemaVersion:2,provider:input.provider,requestId:input.requestId,accountId,credentialVersion:1,label:'Synthetic fixture only'};
       if(input.provider==='google-maps'){assert(retention);return json({...common,apiKey:'synthetic-browser-fixture-key-only'});}
@@ -155,7 +159,13 @@ try{
   const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor({timeout:60000});
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   if(retention){
-    if(process.env.ROCKDEV_TEST_CREDIT_LAYOUT_ONLY==='1'){
+    if(providerTesting){
+      await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
+        restoreBudget:()=>{budgetZero=false;},setAdmin:value=>{fixtureAdmin=value;},refreshConfiguration:async()=>{
+          const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v2/rockdev/maps/3d/configuration');
+          await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);
+        }});
+    }else if(process.env.ROCKDEV_TEST_CREDIT_LAYOUT_ONLY==='1'){
       await runCreditLayoutDiagnostic(page,{visualChecks,output});
     }else{
     await runMapRetentionChecks(page,{functional,checks,visualChecks,counts:()=>startCounts,setBudgetZero:()=>{budgetZero=true;},

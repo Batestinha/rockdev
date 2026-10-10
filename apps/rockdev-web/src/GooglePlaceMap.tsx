@@ -63,13 +63,16 @@ export function GooglePlaceMap(props: Props) {
       const instance=map.current;if(!instance)return camera.current;
       const {lat,lng}=instance.center;
       if(![lat,lng,instance.range,instance.heading].every(Number.isFinite))return camera.current;
-      return {center:[lng,lat],zoom:googleZoom(lat,instance.range,container.current?.clientHeight||700),bearing:instance.heading};
+      return {center:[lng,lat],zoom:googleZoom(lat,instance.range,cameraHeight()),bearing:instance.heading};
     });
     return()=>props.registerCameraReader?.(undefined);
   },[props.registerCameraReader]);
   const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
   const map = useRef<GoogleMapElement | undefined>(undefined);
+  // The SDK host fills the map's border box; the wrapper's clientHeight can
+  // differ. Camera conversions must use the actual native viewport.
+  const cameraHeight=()=>map.current?.clientHeight||mapHost.current?.clientHeight||container.current?.clientHeight||700;
   const library = useRef<GoogleMaps3DLibrary | undefined>(undefined);
   const session = useRef<GoogleMapSession | undefined>(undefined);
   const camera = useRef<MapCamera>(DEFAULT_MAP_CAMERA);
@@ -170,7 +173,7 @@ export function GooglePlaceMap(props: Props) {
     // ground altitude when that scene is ready.
     instance.center={lng:next.center[0],lat:next.center[1]};
     instance.heading=next.bearing;
-    instance.range=googleRange(next,container.current?.clientHeight||700);
+    instance.range=googleRange(next,cameraHeight());
     cameraFrame.current=requestAnimationFrame(()=>{
       cameraFrame.current=undefined;
       finishGroundTarget();
@@ -191,19 +194,23 @@ export function GooglePlaceMap(props: Props) {
     // Zero relative altitude keeps the target on the terrain in mountain areas.
     instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1], altitude: 0 },
       altitudeMode: library.current!.AltitudeMode.RELATIVE_TO_GROUND, heading: next.bearing,
-      range: googleRange(next, container.current?.clientHeight || 700), tilt: instance.tilt }, durationMillis: 0 });
+      range: googleRange(next, cameraHeight()), tilt: instance.tilt }, durationMillis: 0 });
   }
 
   function changeZoom(delta: number) {
     const instance = map.current;
     if (!instance) return;
     cancelGroundTarget();
-    const next = { ...camera.current, zoom: Math.max(0, Math.min(22, camera.current.zoom + delta)) };
+    // Use the current SDK distance, including wheel/pinch and resize changes
+    // that have not reached the debounced workspace camera report yet.
+    const height=cameraHeight(),{lat,lng}=instance.center;
+    const next:MapCamera = {center:[lng,lat],bearing:instance.heading,
+      zoom:Math.max(0,Math.min(22,googleZoom(lat,instance.range,height)+delta))};
     camera.current = next;
     // Preserve the SDK's terrain-resolved target, including its altitude.
     // Flying to relative altitude zero solves that target again and can move
     // the latitude even when only a different viewing distance was requested.
-    instance.range = googleRange(next, container.current?.clientHeight || 700);
+    instance.range = googleRange(next, height);
   }
 
   function openContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
@@ -244,9 +251,9 @@ export function GooglePlaceMap(props: Props) {
       // Zooming around an unchanged SDK target retains the logical location,
       // including after an internal terrain adjustment during inspection.
       const center: [number,number]=targetUnchanged?camera.current.center:[lng,lat];
-      camera.current = { center, zoom: googleZoom(center[1], instance.range, element.clientHeight), bearing: instance.heading };
+      camera.current = { center, zoom: googleZoom(center[1], instance.range, cameraHeight()), bearing: instance.heading };
       latest.current.onCameraChange(camera.current);
-      const viewport=googleViewport(camera.current, instance.range, instance.tilt, element.clientWidth, element.clientHeight);
+      const viewport=googleViewport(camera.current, instance.range, instance.tilt, instance.clientWidth||element.clientWidth, cameraHeight());
       latest.current.onViewportChange?.(viewport);setOsmViewport(viewport);
       setZoom(camera.current.zoom);
     };
@@ -267,7 +274,7 @@ export function GooglePlaceMap(props: Props) {
         handedOff.current=next.revision;
         setZoom(next.zoom);
         return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },
-          range: googleRange(next, container.current?.clientHeight || 700), heading: next.bearing,
+          range: googleRange(next, cameraHeight()), heading: next.bearing,
           tilt: GOOGLE_INITIAL_TILT, maxTilt: 75, fov: GOOGLE_FOV,
           // Rockdev's OSM-label switch controls its own retained source data.
           // Google's native POI labels are not equivalent to those preferences.
