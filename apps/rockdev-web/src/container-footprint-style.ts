@@ -1,5 +1,5 @@
 /** Boundary colours are independent of lifecycle badges and editing geometry. */
-export const CONTAINER_BOUNDARY_COLORS={REGION:'#A78BFA',AREA:'#22D3EE',SECTOR:'#FACC15'} as const;
+export const CONTAINER_BOUNDARY_COLORS={REGION:'#A855F7',AREA:'#22D3EE',SECTOR:'#F4511E'} as const;
 export const CONTAINER_BOUNDARY_CASING='#172B36';
 export function containerFootprintStyle(kind:string,active:boolean){
   const level=kind==='REGION'?0:kind==='AREA'?1:kind==='SECTOR'?2:0;

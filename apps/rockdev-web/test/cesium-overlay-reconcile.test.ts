@@ -18,7 +18,7 @@ describe('incremental OSM entities',()=>{
     const containerFootprints=['REGION','AREA','SECTOR'].map((kind,i)=>({place:{placeId:kind,name:kind,kind,footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:i===2,interactive:i===1}));
     overlays.sync({hierarchyPlaces:[],containerFootprints,onMapHits} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
     const time=JulianDate.now();
-    for(const [kind,hex,order,active] of [['REGION','#A78BFA',0,false],['AREA','#22D3EE',10,false],['SECTOR','#FACC15',22,true]] as const){
+    for(const [kind,hex,order,active] of [['REGION','#A855F7',0,false],['AREA','#22D3EE',10,false],['SECTOR','#F4511E',22,true]] as const){
       const fill=overlays.data.entities.getById('footprint:'+kind+':0')?.polygon!,edge=overlays.data.entities.getById('footprint:'+kind+':0:edge:0')?.polyline!;
       expect(fill.material?.getValue(time).color).toEqual(Color.fromCssColorString(hex).withAlpha(active?.12:.035));
       expect(fill.zIndex?.getValue()).toBe(order);expect(edge.zIndex?.getValue()).toBe(order);

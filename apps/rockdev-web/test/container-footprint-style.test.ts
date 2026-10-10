@@ -1,10 +1,17 @@
 import {describe,expect,it} from 'vitest';
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor} from '../src/container-footprint-style.js';
+import {trailPresentation} from '../src/presentation-registry.js';
 describe('container boundaries independent of lifecycle and provider',()=>{
-  it.each([['REGION','#A78BFA'],['AREA','#22D3EE'],['SECTOR','#FACC15']])('keeps %s level colour on context, active and hover/focus', (kind,color)=>{
+  it.each([['REGION','#A855F7'],['AREA','#22D3EE'],['SECTOR','#F4511E']])('keeps %s level colour on context, active and hover/focus', (kind,color)=>{
     expect(containerFootprintStyle(kind!,false)).toMatchObject({color,opacity:.035,width:1.5,casing:'#172B36',casingWidth:1});
     expect(containerFootprintStyle(kind!,true)).toMatchObject({color,opacity:.12,width:3});
     expect(mapHitHighlightColor({kind:'PLACE',objectType:kind!})).toBe(color);
+  });
+  it('does not reuse an OSM path or track colour for sector outlines',()=>{
+    const sector=containerFootprintStyle('SECTOR',true);
+    expect(Object.values(trailPresentation).map(style=>style.color.toUpperCase())).not.toContain(sector.color);
+    expect(sector.casing).toBe('#172B36');
+    expect(new Set(['REGION','AREA','SECTOR'].map(kind=>containerFootprintStyle(kind,true).color)).size).toBe(3);
   });
   it('draws broad context first, active above peers, without mutating hit order',()=>{
     const items=[{place:{kind:'SECTOR'},active:true},{place:{kind:'REGION'},active:true},{place:{kind:'AREA'},active:false},

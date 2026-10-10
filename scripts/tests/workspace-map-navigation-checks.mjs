@@ -85,11 +85,11 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     assert(firstContext.some(item=>item.placeId===place.placeId),`Missing context footprint: ${place.name}`);
   for(const place of [navigationRegion,navigationArea,navigationSector])assert(!firstContext.find(item=>item.placeId===place.placeId).interactive);
   assert(firstContext.find(item=>item.placeId===navigationOtherSector.placeId).interactive);
-  for(const [place,color] of [[navigationRegion,'#A78BFA'],[navigationArea,'#22D3EE'],[navigationSector,'#FACC15']]){
+  for(const [place,color] of [[navigationRegion,'#A855F7'],[navigationArea,'#22D3EE'],[navigationSector,'#F4511E']]){
     const item=firstContext.find(item=>item.placeId===place.placeId);
     assert.equal(item.color,color);assert.equal(item.opacity,item.active?.12:.035);assert.equal(item.width,item.active?3:1.5);
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-container-boundary="${place.kind}"]')).borderTopColor`),
-      {REGION:'rgb(167, 139, 250)',AREA:'rgb(34, 211, 238)',SECTOR:'rgb(250, 204, 21)'}[place.kind]);
+      {REGION:'rgb(168, 85, 247)',AREA:'rgb(34, 211, 238)',SECTOR:'rgb(244, 81, 30)'}[place.kind]);
   }
   assert(await evaluate(`${map}.getLayer('rockdev-selected-footprint-casing')?.type==='line'`));
   await record('level-coloured-boundaries-and-object-swatches',true);

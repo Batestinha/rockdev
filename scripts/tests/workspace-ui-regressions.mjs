@@ -36,12 +36,14 @@ try{
     await writeFile(join(output,'owned-resources.json'),JSON.stringify({owner:'workspace-ui-regressions',transient:ownedStatic},null,2)+'\n');
     const env={...environment,VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:String(enabled)};
     await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','build',attempt],env);
+    // Exercise shared navigation/context behavior before repeating the full
+    // phone matrix. Keep every case, but surface shared failures earlier.
+    const modes=enabled?['navigation','regressions','presentation']:['navigation','run','smoke','coverage','layout','regressions','presentation'];
+    for(const mode of modes)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],env);
     for(const role of ['viewer','operator','admin']){
       const roleEnv={...env,ROCKDEV_FIXTURE_ROLE:role};
       for(const mode of enabled?['phone']:['role','phone'])await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],roleEnv);
     }
-    const modes=enabled?['navigation','regressions','presentation']:['navigation','run','smoke','coverage','layout','regressions','presentation'];
-    for(const mode of modes)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],env);
     for(const name of await readdir(attempt))if(name.startsWith('browser-')){
       const path=join(attempt,name,'report.json'),report=JSON.parse(await readFile(path,'utf8'));
       assert(report.passed&&report.frozenSources&&!report.diagnosticOnly);
