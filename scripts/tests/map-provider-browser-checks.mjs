@@ -23,6 +23,14 @@ export async function nativeZoomSnapshot(page,mode){
   },mode);
   return {...snapshot,...scale};
 }
+export async function waitForNativeZoom(page,mode,expected,tolerance=.005){
+  let last;
+  for(let attempt=0;attempt<40;attempt++){
+    await page.waitForTimeout(250);last=await nativeZoomSnapshot(page,mode);
+    if(Math.abs(last.zoom-expected)<tolerance)return last;
+  }
+  assert.fail(`${mode} did not settle at zoom ${expected}: ${JSON.stringify(last)}`);
+}
 
 export async function runMapProviderChecks(page,{functional,checks,counts,setBudgetZero,restoreBudget,refreshConfiguration,setAdmin}){
   const admin=async()=>{
@@ -61,11 +69,11 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
   const zoom=async mode=>{
     const before=await nativeZoomSnapshot(page,mode);
     const slot=mode==='google-maps'?page.frameLocator('[data-map-renderer="google-maps"] iframe'):page.locator(`[data-map-renderer="${mode}"]`);
-    await slot.getByRole('button',{name:'Zoom in',exact:true}).click();await page.waitForTimeout(1200);
-    const after=await nativeZoomSnapshot(page,mode);
+    await slot.getByRole('button',{name:'Zoom in',exact:true}).click();
+    const after=await waitForNativeZoom(page,mode,before.zoom+1);
     assert(Math.abs(after.zoom-before.zoom-1)<.005,`${mode} zoom + must be one level: ${before.zoom} → ${after.zoom}`);assertCentre(before.center,after.center);
-    await slot.getByRole('button',{name:'Zoom out',exact:true}).click();await page.waitForTimeout(1200);
-    const restored=await nativeZoomSnapshot(page,mode);assert(Math.abs(restored.zoom-before.zoom)<.005);assertCentre(before.center,restored.center);
+    await slot.getByRole('button',{name:'Zoom out',exact:true}).click();
+    const restored=await waitForNativeZoom(page,mode,before.zoom);assertCentre(before.center,restored.center);
     checks.push({check:'native-zoom-buttons',mode,before,after,restored,googleContractMock:mode==='google-maps',passed:true});
     console.log(JSON.stringify({check:'native-zoom-buttons',mode,zoomBefore:before.zoom,zoomAfter:after.zoom,passed:true}));
   };
