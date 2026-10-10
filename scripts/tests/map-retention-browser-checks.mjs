@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import {join} from 'node:path';
+import {assertCreditGeometry,workspaceCreditGeometry} from './browser-map-credits.mjs';
+import {openMapControls,openMapControlSection} from './live-map-controls.mjs';
+import {longOrthophotoCredit} from './long-map-credit-fixture.mjs';
 
 // Only the runner calls this diagnostic seam. It reads native instances from
 // the compiled React tree; no production globals, fake camera reports or URL
@@ -55,59 +59,65 @@ export async function nativeMapSnapshot(page,mode,anchor){
 }
 
 export async function assertWorkspaceCredits(page){
-  const credit=page.locator('.cesium-credit-textContainer').filter({hasText:'Synthetic Google attribution'});
+  const credit=page.locator('.cesium-map-credits:not([hidden]) .cesium-credit-textContainer');
   await credit.waitFor({state:'visible',timeout:15000});
-  // A viewport setter and a wall-clock delay do not establish a browser paint
-  // boundary. Let resize observers run before sampling the actual geometry.
-  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const geometry=await page.evaluate(()=>{
-    const text=[...document.querySelectorAll('.cesium-credit-textContainer')].find(node=>node.textContent.includes('Synthetic Google attribution'));
-    const footer=text.closest('.map-unified-attribution')??text.closest('.cesium-map-credits')??text;
-    const a=footer.getBoundingClientRect(),b=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
-    const overlap=Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
-    const frame=document.querySelector('.rockdev-map-frame'),legend=document.querySelector('.rockdev-map-legend');
-    return {overlap,fontSize:parseFloat(getComputedStyle(text).fontSize),text:text.textContent,
-      footerRect:a.toJSON(),legendRect:b.toJSON(),frameRect:frame.getBoundingClientRect().toJSON(),
-      legendMargin:getComputedStyle(legend).margin,legendTop:getComputedStyle(legend).top,
-      reservedHeight:getComputedStyle(frame).getPropertyValue('--map-credit-height'),
-      visible:a.width>0&&a.height>0&&a.left>=0&&a.right<=innerWidth+1&&a.bottom<=innerHeight+1};
-  });
-  assert(geometry.visible,'Provider credit must remain inside the viewport');
-  assert(geometry.fontSize>=11,'Mandatory provider attribution must remain readable: '+JSON.stringify(geometry));
-  assert.equal(geometry.overlap,0,'Mandatory credits must not overlap Map & layers: '+JSON.stringify(geometry));
-  return geometry;
+  return assertCreditGeometry(await workspaceCreditGeometry(page));
 }
 
-// Isolated zero-paid diagnosis. This does not qualify as retention or live
-// provider acceptance and deliberately keeps every original layout assertion.
-export async function runCreditLayoutDiagnostic(page,{visualChecks}){
+// Zero-paid long-credit regression using real Cesium CreditDisplay and the full
+// production interface. Google remains an SDK fixture, not live acceptance.
+export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
   const select=async name=>{
+    await openMapControls(page);
+    if(name==='MapLibre'){
+      const toggle=page.getByRole('switch',{name:'Enable 3D view',exact:true});if(await toggle.isChecked())await toggle.click();
+      await page.locator('[data-map-renderer="maplibre"] canvas.maplibregl-canvas').waitFor();return;
+    }
     await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
     await page.locator('.ant-select-item-option').filter({hasText:name}).click();
     if(name==='Cesium ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
   };
-  await select('Cesium ion');
-  const sections=page.locator('[data-map-control-section="overlays"]');
-  if(!await sections.evaluate(element=>element.open))await sections.locator(':scope > summary').click();
-  const road=page.getByRole('switch',{name:'Show OSM roads',exact:true});if(!await road.isChecked())await road.click();
-  await select('Google Maps 3D');
-  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500}]){
-    await page.setViewportSize(viewport);await page.waitForTimeout(500);
-  }
-  await select('Cesium ion');
-  for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500},{width:390,height:844}]){
-    await page.setViewportSize(viewport);await page.waitForTimeout(1000);
-    const samples=[];
-    for(let index=0;index<8;index++){
-      samples.push(await page.evaluate(()=>{const footer=document.querySelector('.map-unified-attribution'),frame=footer.parentElement;
-        return {height:footer.getBoundingClientRect().height,reserved:getComputedStyle(frame).getPropertyValue('--map-credit-height'),
-          parent:frame.className,width:footer.getBoundingClientRect().width,children:[...footer.children].map(child=>({height:child.getBoundingClientRect().height,
-            hidden:child.hidden,display:getComputedStyle(child).display})),time:performance.now()};}));await page.waitForTimeout(250);
+  for(const provider of ['Cesium ion','Google Maps 3D','MapLibre']){
+    await page.setViewportSize({width:1440,height:1000});await select(provider);
+    if(provider==='Cesium ion'){
+      await openMapControlSection(page,'underlays');
+      const raster=page.getByRole('switch',{name:'Show Orthophotos',exact:true});if(!await raster.isChecked())await raster.click();
+      await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster?.rendered>0);
     }
-    console.log(JSON.stringify({creditLayoutSamples:{viewport,samples}}));
-    visualChecks.push({viewport,...await assertWorkspaceCredits(page),passed:true});
+    for(const [width,height] of [[1440,1000],[320,568],[360,640],[390,844],[430,932],[568,320],[844,390]]){
+      const viewport={width,height};await page.setViewportSize(viewport);await page.waitForTimeout(500);
+      for(const expanded of [true,false]){
+        const controls=page.locator('.rockdev-map-legend');
+        if(await controls.evaluate(element=>element.open)!==expanded)await controls.locator(':scope > summary').click();
+        const geometry=assertCreditGeometry(await workspaceCreditGeometry(page));
+        if(provider==='Cesium ion'){
+          assert(geometry.text.includes(longOrthophotoCredit.text),'The full production-length DGT credit must be present');
+          for(const text of ['Google Maps','Upgrade for commercial use.','IBCAO'])assert(geometry.text.includes(text),'Missing provider credit '+text);
+          assert(geometry.images.length>0,'The native Cesium logo must remain rendered');
+        }
+        if(geometry.compact)assert(geometry.fabRect,'Exercise the visible Propose button, not a hidden action');
+        visualChecks.push({check:'long-credit-layout',provider,viewport,expanded,...geometry,passed:true});
+        if(output&&width===390)await page.screenshot({path:join(output,provider.replaceAll(' ','-')+'-credits-'+expanded+'.png')});
+      }
+    }
+    if(provider==='Cesium ion'){
+      await page.setViewportSize({width:390,height:844});await openMapControlSection(page,'underlays');
+      // Negative controls establish that this regression catches both original
+      // defects. These CSS mutations exist only in this isolated fixture page.
+      const originalLayout=await page.addStyleTag({content:'.cesium-map-credits{font-family:Inter,ui-sans-serif,system-ui,sans-serif;line-height:1.3}.cesium-map-credits .cesium-widget-credits{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.cesium-map-credits .cesium-credit-textContainer{flex:1 1 200px;min-width:0}.cesium-map-credits .cesium-credit-logoContainer{float:none;margin:0}'});
+      const old=await workspaceCreditGeometry(page);assert(old.height>96);assert.throws(()=>assertCreditGeometry(old),/Credit footer/);
+      await originalLayout.evaluate(element=>element.remove());
+      const oldButton=await page.addStyleTag({content:'.rockdev-map-frame .workspace-mobile-propose-fab{position:fixed;bottom:20px}'});
+      const overlap=await workspaceCreditGeometry(page);assert(overlap.fabOverlap>0);assert.throws(()=>assertCreditGeometry(overlap),/Propose/);
+      await oldButton.evaluate(element=>element.remove());
+      visualChecks.push({check:'original-credit-defects-rejected',oldHeight:old.height,oldFabOverlap:overlap.fabOverlap,passed:true});
+      await page.getByRole('switch',{name:'Show Orthophotos',exact:true}).click();
+      const short=assertCreditGeometry(await workspaceCreditGeometry(page));assert(!short.text.includes(longOrthophotoCredit.text));
+      visualChecks.push({check:'footer-resizes-after-imagery-disabled',...short,passed:true});
+    }
   }
+  await page.setViewportSize({width:1440,height:1000});
 }
 
 export async function runMapRetentionChecks(page,{functional,checks,visualChecks,counts,setBudgetZero,refreshConfiguration}){
@@ -242,6 +252,9 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   await select('cesium-ion');assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
   assert.equal(counts()['cesium-ion'],1);assert.equal(counts()['google-maps'],1);
   functional.push('zero daily/monthly balance does not evict or re-admit loaded maps');
+  await runCreditLayoutDiagnostic(page,{visualChecks});
+  assert.equal(counts()['cesium-ion'],1);assert.equal(counts()['google-maps'],1);
+  functional.push('full-length provider/imagery credits: seven viewport sizes, expanded/collapsed controls, Propose separation and original-defect negative controls');
   await select('maplibre');
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-osm-overlays-v1')).roads),true);
   await page.reload();await summary.waitFor();

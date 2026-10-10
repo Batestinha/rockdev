@@ -20,6 +20,7 @@ import {startFirefoxCpuProfile} from './firefox-cpu-profile.mjs';
 import {installGoogleSdkFixture} from './google-sdk-fixture.mjs';
 import {assertWorkspaceCredits,runMapRetentionChecks,runCreditLayoutDiagnostic} from './map-retention-browser-checks.mjs';
 import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
+import {longOrthophotoCredit,longProviderCredits} from './long-map-credit-fixture.mjs';
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
@@ -97,7 +98,8 @@ try{
     if(path==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic full workspace'}});
     if(path==='/api/health/live')return json({ok:true});
     if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:retention,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
-    if(path==='/api/v4/rockdev/map-catalog')return json({...catalog,sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos'),
+    if(path==='/api/v4/rockdev/map-catalog')return json({...catalog,sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos')
+      .map(source=>retention?{...source,attribution:longOrthophotoCredit}:source),
       ...(retention?[{...catalog.sources.find(source=>source.kind==='VECTOR_PMTILES'),sourceId:'owned-roads',title:'Owned OSM road fixture',
         archiveUrl:'https://browser-fixture.invalid/roads.pmtiles',minimumZoom:6,archiveByteSize:roads.length},
         {...catalog.sources.find(source=>source.kind==='VECTOR_TRAILS_PMTILES'),sourceId:'owned-trails',title:'Owned OSM trail fixture',
@@ -116,7 +118,7 @@ try{
       const common={schemaVersion:2,provider:input.provider,requestId:input.requestId,accountId,credentialVersion:1,label:'Synthetic fixture only'};
       if(input.provider==='google-maps'){assert(retention);return json({...common,apiKey:'synthetic-browser-fixture-key-only'});}
       return json({...common,root:fixture.tileset,
-        endpoint:{url:'https://tile.googleapis.com/v1/3dtiles/root.json?key=synthetic-test-key',attributions:[{html:'Synthetic Google attribution',showOnScreen:true}]}});
+        endpoint:{url:'https://tile.googleapis.com/v1/3dtiles/root.json?key=synthetic-test-key',attributions:retention?longProviderCredits:[{html:'Synthetic Google attribution',showOnScreen:true}]}});
     }
     if(retention&&path.startsWith('/platform-api/v1/applications/rockdev/provider-accounts/')){
       const provider=path.split('/').at(-1);return json({provider,revision:1,selectionRevision:1,preferredAccountId:null,accounts:[]});
@@ -145,15 +147,15 @@ try{
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   if(retention){
     if(process.env.ROCKDEV_TEST_CREDIT_LAYOUT_ONLY==='1'){
-      await runCreditLayoutDiagnostic(page,{visualChecks});
+      await runCreditLayoutDiagnostic(page,{visualChecks,output});
     }else{
     await runMapRetentionChecks(page,{functional,checks,visualChecks,counts:()=>startCounts,setBudgetZero:()=>{budgetZero=true;},
       refreshConfiguration:async()=>{
         const response=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v2/rockdev/maps/3d/configuration');
         await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);
       }});
-    assert.equal(starts,2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
     }
+    assert.equal(starts,2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
     await page.screenshot({path:join(output,'workspace.png')});
   }else{
   await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();

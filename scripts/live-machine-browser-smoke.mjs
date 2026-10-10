@@ -16,6 +16,7 @@ import {startFirefoxCpuProfile} from './tests/firefox-cpu-profile.mjs';
 import {machineCredential,loginMachine,verifyLiveBuild,authorizeLiveCase,validateLiveStart,remainingStartupMs} from './tests/live-map-development-session.mjs';
 import {nativeMapSnapshot} from './tests/map-retention-browser-checks.mjs';
 import {openMapControlSection,savedNormalUnderlays} from './tests/live-map-controls.mjs';
+import {assertCreditGeometry,workspaceCreditGeometry} from './tests/browser-map-credits.mjs';
 
 process.umask(0o077);
 const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
@@ -57,21 +58,7 @@ const recordNavigation=(name,metrics)=>{
     console.log(JSON.stringify({check:name,passed:false,detail:metrics}));
   }
 };
-const checkCredits=async()=>{
-  const layout=await page.evaluate(()=>{
-    const credits=document.querySelector('.cesium-map-credits').getBoundingClientRect();
-    const footer=document.querySelector('.map-unified-attribution').getBoundingClientRect();
-    const legend=document.querySelector('.rockdev-map-legend').getBoundingClientRect();
-    return {visible:credits.width>0&&credits.height>0,oneFooter:document.querySelectorAll('.cesium-widget-credits').length===1,
-      clear:legend.bottom+4<=footer.top,withinViewport:footer.bottom<=innerHeight+1&&footer.top>=0,
-      height:footer.height,fontSize:getComputedStyle(document.querySelector('.cesium-credit-textContainer')).fontSize};
-  });
-  assert(layout.visible&&layout.oneFooter&&layout.clear&&layout.withinViewport,JSON.stringify(layout));
-  assert(Number.parseFloat(layout.fontSize)>=11&&Number.parseFloat(layout.fontSize)<=12,
-    'Required credits must remain readable and compact: '+JSON.stringify(layout));
-  assert(layout.height<=(mobile?96:48),'Credit footer must not take over the map: '+JSON.stringify(layout));
-  return layout;
-};
+const checkCredits=async()=>assertCreditGeometry(await workspaceCreditGeometry(page));
 try{
   const firefoxPort=args.browser==='firefox'?await unusedLoopbackPort():undefined;
   browser=await engine.launch(browserLaunchOptions(args.browser,{software,headed,firefoxPort}));
@@ -465,7 +452,7 @@ try{
     const nativeFrame=await stableMapPixels(page),nativePixels=nativeFrame.pixels;
     record('native-raster-baseline-stable',{state:nativeFrame.state,stability:nativeFrame.stability});
     await page.screenshot({path:join(args.output,'map-native-before-dgt.png')});
-    let rasterDifference;
+    let rasterDifference,rasterCheck='live-dgt-raster-render';
     try{
       await raster.click();assert.equal(await raster.getAttribute('aria-checked'),'true');
       await page.waitForFunction(()=>{
@@ -481,16 +468,17 @@ try{
       const detail=await page.evaluate(()=>window.__rockdevCesiumDiagnostics().scene.raster);
       assert(!detail.lastFailure&&detail.failedTiles.length===0,'Every visible failed XYZ must recover, not just a neighboring tile: '+JSON.stringify(detail));
       record('live-dgt-raster-render',{...detail,pixels:rasterDifference});
-      record('raster-credits-clear-of-expanded-controls',await checkCredits());
+      rasterCheck='raster-credits-clear-of-expanded-controls';
+      record(rasterCheck,await checkCredits());
       await page.screenshot({path:join(args.output,'map-dgt.png')});
     }catch(error){
-      const screenshot='map-dgt-failed.png';
+      const screenshot=rasterCheck==='live-dgt-raster-render'?'map-dgt-failed.png':'map-dgt-credits-failed.png';
       // Capture the failing ground, not the native textures restored in finally.
       await page.screenshot({path:join(args.output,screenshot)});
       const detail=await page.evaluate(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster);
-      failed=true;checks.push({name:'live-dgt-raster-render',passed:false,error:error.name,
+      failed=true;checks.push({name:rasterCheck,passed:false,error:error.name,
         assertion:String(error.message).slice(0,2000),pixels:rasterDifference,screenshot,detail});
-      console.log(JSON.stringify({check:'live-dgt-raster-render',passed:false,error:error.name,assertion:String(error.message).slice(0,2000),pixels:rasterDifference,screenshot,detail}));
+      console.log(JSON.stringify({check:rasterCheck,passed:false,error:error.name,assertion:String(error.message).slice(0,2000),pixels:rasterDifference,screenshot,detail}));
     }finally{if(await raster.getAttribute('aria-checked')==='true')await raster.click();}
     assert.equal(await raster.getAttribute('aria-checked'),'false');
     assert.equal((await inspectMapScene(page)).imageryLayers,0,'Disabling overlays must restore native textures');

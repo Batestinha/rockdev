@@ -100,6 +100,14 @@ describe("compact map chrome", () => {
     const boundedLegend=declarationBlock('.rockdev-map-workspace .rockdev-map-frame .rockdev-map-legend');
     expect(boundedLegend).toContain('margin: 0;');
     expect(boundedLegend).toContain('top: var(--map-legend-top);');
+    expect(cesiumStyles).toContain('display: flow-root;');
+    expect(cesiumStyles).not.toContain('flex: 1 1 200px');
+    const action=declarationBlock('.rockdev-map-frame .workspace-mobile-propose-fab');
+    expect(action).toContain('position: absolute;');
+    expect(action).toContain('var(--map-credit-height, 30px)');
+    expect(action).toContain('var(--map-native-credit-height)');
+    expect(workspace).toContain("{mainView==='browse'?mobilePropose:null}");
+    expect(workspace).toContain("{mainView==='map'?mobilePropose:null}");
   });
 
   it("does not render or calculate an imagery-availability toast", () => {

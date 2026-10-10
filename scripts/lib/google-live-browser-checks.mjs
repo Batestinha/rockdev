@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import {googleMapFrame,googleNativeView} from '../tests/google-map-navigation.mjs';
+import {assertCreditGeometry,workspaceCreditGeometry} from '../tests/browser-map-credits.mjs';
 
 export async function googleLiveCredits(page){
+  const dataCredits=assertCreditGeometry(await workspaceCreditGeometry(page));
   const frame=await googleMapFrame(page),native=await frame.evaluate(()=>window.__rockdevGoogleLive.credits());
   const box=await page.locator('[data-map-renderer="google-maps"] iframe').boundingBox();assert(box);
   const application=await page.evaluate(()=>{
@@ -17,10 +19,11 @@ export async function googleLiveCredits(page){
   for(const credit of credits){
     assert(credit.loaded,'Native attribution image must be loaded');
     assert(credit.rect.left>=-1&&credit.rect.right<=application.width+1&&credit.rect.top>=0&&credit.rect.bottom<=application.height+1);
-    assert(!overlaps(credit.rect,application.footer)&&!overlaps(credit.rect,application.legend),'Native provider attribution must not be covered');
+    assert(!overlaps(credit.rect,application.footer)&&!overlaps(credit.rect,application.legend)&&
+      (!dataCredits.fabRect||!overlaps(credit.rect,dataCredits.fabRect)),'Native provider attribution must not be covered');
   }
   assert(application.footer.bottom<=application.height+1&&application.legend.bottom+4<=application.footer.top);
-  return {nativeCredits:credits,application,insideNativeViewport:true};
+  return {nativeCredits:credits,application,dataCredits,insideNativeViewport:true};
 }
 
 // A transient screenshot sample, never a tile cache. The region excludes the

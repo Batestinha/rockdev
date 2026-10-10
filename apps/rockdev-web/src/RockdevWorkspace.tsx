@@ -1518,6 +1518,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {offlineFieldEnabled?<Button type={offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
       aria-pressed={offlinePanelOpen&&panelOpen} onClick={()=>{closeMobileAccountMenu();setOfflinePanelOpen(true);openPanelFull();}}>{t("Offline & Sync")}</Button>:null}
   </>;
+  const mobilePropose=canCreate?<Button className="workspace-mobile-propose-fab" data-panel-open={panelOpen} type="primary" shape="round" icon={<MapPinPlus size={20}/>}
+    onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null;
 
   return (
     <>
@@ -1590,8 +1592,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <input ref={photoProposalInput} className="photo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
           aria-label={t("Choose geotagged proposal photo")} onChange={event=>{const file=event.target.files?.[0],replace=replaceProposalPhoto.current;replaceProposalPhoto.current=false;event.target.value='';if(file)void importPhotoProposal(file,replace);}}/>
       </Card>
-      {canCreate?<Button className="workspace-mobile-propose-fab" data-panel-open={panelOpen} type="primary" shape="round" icon={<MapPinPlus size={20}/>}
-        onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null}
+      {mainView==='browse'?mobilePropose:null}
 
       <div className="workspace-global-notices">
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
@@ -1726,6 +1727,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onViewportChange={updateViewport}
                 />
                 <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
+                {mainView==='map'?mobilePropose:null}
                 <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
                   controls={{open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
