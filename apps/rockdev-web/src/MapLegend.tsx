@@ -8,7 +8,7 @@ import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
-import {readMapControlPreferences,writeMapControlPreferences,reopenedMapControlSections,type MapControlSection} from './map-control-preferences.js';
+import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
 import {CONTAINER_BOUNDARY_COLORS} from './container-footprint-style.js';
 import {useLanguage} from './language.js';
 
@@ -24,7 +24,7 @@ export interface MapLegendControls {
   trailsEnabled:boolean;trailsAvailable:boolean;onTrailsEnabled:(visible:boolean)=>void;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
-  zoom:number;rasters:ReactNode;tools:ReactNode;editingActive?:boolean;
+  zoom:number;rasters:ReactNode;
 }
 const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
@@ -34,16 +34,14 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
   rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;
 }){
   const {t,dateLocale}=useLanguage();
-  const [sections,setSections]=useState(()=>readMapControlPreferences(typeof localStorage==='undefined'?undefined:localStorage).sections);
+  const [sections,setSections]=useState(()=>readMapControlPreferences(mapControlSessionStorage()).sections);
   const details=useRef<HTMLDetailsElement>(null);
   useEffect(()=>{if(controls&&details.current&&details.current.open!==controls.open)details.current.open=controls.open;
-    if(controls?.open)setSections(current=>reopenedMapControlSections(current,
-      window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches));
   },[controls?.open]);
   const updateSection=(key:MapControlSection,open:boolean)=>setSections(current=>{if(current[key]===open)return current;
-    const next={...current,[key]:open};writeMapControlPreferences(localStorage,{sections:next});return next;});
+    const next={...current,[key]:open};writeMapControlPreferences(mapControlSessionStorage(),{sections:next});return next;});
   const section=(key:MapControlSection,title:string,content:ReactNode,summary?:string)=>
-    <details data-map-control-section={key} aria-label={t(title)} className={key==='characteristics'?'legend-characteristic-filters':'legend-control-group'} open={sections[key]||Boolean(key==='tools'&&(draftMarker||controls?.editingActive))}
+    <details data-map-control-section={key} aria-label={t(title)} className={key==='characteristics'?'legend-characteristic-filters':'legend-control-group'} open={sections[key]}
       onToggle={event=>updateSection(key,event.currentTarget.open)}><summary>{t(title)}{summary?<small> · {summary}</small>:null}</summary>{content}</details>;
   const selectedKinds=controls?.vectorKinds??mapVectorKinds.filter(kind=>places||candidates&&(!candidateKind||candidateKind===kind));
   const selectedStages=controls?.vectorStages??mapVectorStages,onKindsChange=controls?.onVectorKindsChange,onStagesChange=controls?.onVectorStagesChange;
@@ -81,7 +79,6 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
           <Typography.Text type="secondary">{t('Places and discovery candidates use the object, stage and characteristic filters.')}</Typography.Text>
           {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
         </>,overlaySummary||t('None'))}
-        {section('tools','Map tools',controls.tools,draftMarker||controls.editingActive?t('active'):undefined)}
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>
           <p>{t('Shape and main colour identify the object. The small badge shows its review or lifecycle stage.')}</p>

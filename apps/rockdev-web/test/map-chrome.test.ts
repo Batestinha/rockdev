@@ -22,6 +22,14 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
+  it('removes Map tools and its Place marker button without removing Propose or active editors',()=>{
+    expect(legend).not.toContain("section('tools'");
+    expect(legend).not.toContain('controls.tools');
+    expect(workspace).not.toContain('mapLegendTools');
+    expect(workspace).not.toContain('t("Place marker")');
+    expect(workspace).toContain('t("Propose")');
+    expect(workspace).toContain('onCoordinatePick={(longitude, latitude) => {');
+  });
   it('closes the entire mobile search surface and keeps retained-work notices below map controls',()=>{
     expect(workspace).toContain('const mobileSearchVisible=mobileSearchOpen||filtersOpen;');
     expect(workspace).toContain('const closeMobileSearch=()=>{setMobileSearchOpen(false);setFiltersOpen(false);};');

@@ -158,9 +158,9 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('.characteristic-filter-list--inline input[type="checkbox"]');
   await eventually(()=>evaluate("document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
   await tap('.rockdev-map-legend > summary');await tap('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=\"characteristics\"]').open&&document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
-  await tap('[data-map-control-section="characteristics"] > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open&&document.querySelector('.legend-characteristic-filters > summary').textContent.includes('· 1')"));
   await named('Clear characteristics');
+  await tap('[data-map-control-section="characteristics"] > summary');
   await record('phone-inline-map-characteristics-and-expanded-filter-sections',true);
   await tap('.rockdev-map-legend > summary');
   await tap('[aria-label="Account and settings"]');

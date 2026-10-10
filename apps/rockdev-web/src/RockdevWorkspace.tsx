@@ -160,7 +160,7 @@ import {MapHitChooser} from './MapHitChooser.js';
 import {collectMapHits,placeMapHit,candidateMapHit,scanMapHit,accessMapHits,mapHitBounds,reconcileMapHitCollection,refreshMapHit,type MapHit,type MapHitCollection} from './map-hits.js';
 import {readMapAppearance,applySavedPackBasemap,MAP_APPEARANCE_KEY,type MapPresentation} from './map-presentation.js';
 import {MapBasemapControl} from './MapBasemapControl.js';
-import {readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
+import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
 import {useLanguage} from './language.js';
 import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
@@ -264,8 +264,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [offlinePanelOpen,setOfflinePanelOpen]=useState(()=>offlineFieldEnabled&&initialLocation().panel==='offline');
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
-  const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(localStorage,window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches).open);
-  const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(localStorage,{open});},[]);
+  const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches).open);
+  const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(mapControlSessionStorage(),{open});},[]);
   const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState("");
   const [inventoryKind,setInventoryKind]=useState<RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON'|'PHOTO'|'PROBLEM'|'CANDIDATE'>();
@@ -1144,7 +1144,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     setError(undefined);
     setDraftMarker(coordinate);
-    setLegendOpen(true);
     setCanvasTool("BROWSE");
   }, []);
 
@@ -1466,13 +1465,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={inspectRasterLayer}/>
   </>;
-  const mapLegendTools=<div className="legend-map-tools">
-    <Space wrap size="small" className="map-tool-buttons">
-      <Button size="small" icon={<Crosshair size={15}/>} type={canvasTool==='PLACE_MARKER'?'primary':'default'} onClick={()=>{
-        setTerrainTool('NONE');setCanvasTool(canvasTool==='PLACE_MARKER'?'BROWSE':'PLACE_MARKER');
-      }}>{t("Place marker")}</Button>
-    </Space>
-    {draftMarker?<div className="draft-marker-sheet">
+  const mapInteractionNotices=<>
+    {draftMarker&&!editorMap&&!createOpen?<div className="draft-marker-sheet">
       <Typography.Text strong>{t("Draft marker")}</Typography.Text>
       <Typography.Text type="secondary">{draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}</Typography.Text>
       {nearbyDraftPlace?<Alert type="warning" showIcon message={t("Existing location within {distance} m",{distance:Math.round(nearbyDraftPlace.distance)})} description={t("Open it instead of creating a duplicate.")}/>:null}
@@ -1486,7 +1480,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       description={[trailFacts.trailClass?t(trailFacts.trailClass.toLocaleLowerCase().replaceAll('_',' ')):undefined,trailFacts.surface?t(trailFacts.surface):undefined,
         trailFacts.accessClass?t('access: {value1}',{value1:t(trailFacts.accessClass.toLocaleLowerCase())}):undefined,
         t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')}/>:null}
-  </div>;
+  </>;
   const candidateLayerMessage=!offline.online?'Discovery candidates need an online connection.':detectorError??detectorStatusError;
   const connectivityAlert=!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
     message={t("Connection required for live Rockdev actions")}
@@ -1742,8 +1736,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
-                    rasters:mapLegendRasters,tools:mapLegendTools,editingActive:!!editorMap||canvasTool==='PLACE_MARKER'||selectingScanCells}}/>
+                    rasters:mapLegendRasters}}/>
                 <div className="workspace-map-notices">
+                  {mapInteractionNotices}
                   {connectivityAlert}
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
                   {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}

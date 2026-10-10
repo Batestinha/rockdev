@@ -53,13 +53,17 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   const jump=async(center,zoom)=>{await evaluate(`${map}.jumpTo({center:${JSON.stringify(center)},zoom:${zoom}});undefined`);await delay(600);};
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
   const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details, .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
-  assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','underlays','overlays','tools']);
+  assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','underlays','overlays']);
   assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
+  assert(sections.slice(4).every(section=>!section.open));
+  assert.equal(await evaluate("[...document.querySelectorAll('.rockdev-map-legend button')].filter(button=>button.textContent==='Place marker').length"),0);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width"),236);
   await click('[data-map-control-section="characteristics"] > summary');
   await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
   await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await click('[data-map-control-section="characteristics"] > summary');
+  await record('session-controls-preserve-characteristics-on-desktop-reopen',true);
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show discovery candidates\"],[aria-label=\"Show development places\"]').length"),0);
   // Scan-cell overlaps have separate coverage checks; start this hierarchy
   // traversal with that optional overlay disabled through its actual control.
@@ -186,7 +190,8 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await touchControl('[data-map-control-section="objects"] > summary');
   await touchControl('[data-map-control-section="underlays"] > summary');
   await touchControl('.rockdev-map-legend > summary');await touchControl('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("['objects','stages','underlays'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await eventually(()=>evaluate("['stages','underlays'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&['objects','characteristics','overlays'].every(key=>!document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
+  await record('session-controls-preserve-collapsed-objects-and-expanded-underlays-on-mobile',true);
   // Put the overlap in the narrow uncovered map strip. A genuine map tap while
   // controls are open must close that surface and open the separate drawer.
   await jump(navigationBoulder.location.coordinates,18);
@@ -205,4 +210,19 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId&&item.interactive));
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await record('mobile-touch-chooser-closes-separate-controls-and-preserves-sibling-context',true);
+  const savedSections=await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])");
+  await cdp('Page.reload',{ignoreCache:true});
+  await eventually(()=>evaluate("document.querySelectorAll('[data-map-control-section]').length===5"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),savedSections);
+  await record('section-state-survives-reload-in-the-same-tab-session',true);
+  // A new tab/session has an empty session store even when the old persistent
+  // preferences still exist. Exercise that boundary without touching map/layer
+  // preferences, account storage or protected offline drafts.
+  await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
+  await cdp('Page.reload',{ignoreCache:true});
+  await eventually(()=>evaluate("document.querySelectorAll('[data-map-control-section]').length===5"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),
+    [['objects',true],['stages',true],['characteristics',false],['underlays',false],['overlays',false]]);
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
+  await record('fresh-mobile-session-restores-defaults-without-importing-legacy-persistent-state',true);
 }

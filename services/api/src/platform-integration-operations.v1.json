@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "235b1875bf1f34d93bce93fbf380e1cefc8bf9cba9d21757ebedf149c0038888",
+  "catalogueSha256": "ae8e250fc69872b32e39f60108034c13f262dc5f1f63fc87c5a51e570f81a5c2",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2391,6 +2391,34 @@
       "method": "POST",
       "routeTemplate": "/v2/rockdev/scanning/sources/refresh/fail",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v6.places.children",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/places/children",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v11.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v11/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v11.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v11.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v11/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }

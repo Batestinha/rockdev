@@ -588,8 +588,7 @@ body {
   gap: 6px;
 }
 
-.map-measure-tools,
-.map-tool-buttons {
+.map-measure-tools {
   width: 100%;
 }
 
@@ -829,14 +828,12 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .legend-coverage-controls .ant-slider { margin: 7px 4px; }
 .legend-control-group > summary,
 .map-legend-content section > details > summary { cursor: pointer; padding-block: 3px; font-weight: 600; }
-.legend-map-tools { display: grid; gap: 7px; padding-top: 5px; }
 .rock-type-filters { display: grid; gap: 5px; min-width: 0; margin-block: 6px; }
 .rock-type-tree { max-height: 160px; overflow: auto; overscroll-behavior: contain; }
 .rock-type-row { display: flex; align-items: center; gap: 5px; min-height: 28px; }
 .rock-type-row .ant-checkbox-wrapper { font-size: 13px; min-width: 0; }
 .rock-type-expand { width: 24px; min-width: 24px; height: 28px; border: 0; background: transparent; cursor: pointer; }
 .rock-type-swatch { display: block; width: 12px; height: 12px; margin-inline: 6px; flex-shrink: 0; border: 1px solid var(--workspace-ffffff80); }
-.rockdev-map-legend .draft-marker-sheet { gap: 6px; }
 .rockdev-map-legend .ant-alert { padding: 6px 7px; font-size: 12px; }
 .rockdev-map-legend .ant-alert-message,
 .rockdev-map-legend .ant-alert-description { font-size: 12px; }

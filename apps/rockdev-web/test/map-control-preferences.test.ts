@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest';
-import {readMapControlPreferences,writeMapControlPreferences,reopenedMapControlSections} from '../src/map-control-preferences.js';
+import {MAP_CONTROL_PREFERENCES_KEY,readMapControlPreferences,writeMapControlPreferences} from '../src/map-control-preferences.js';
 describe('map control preferences',()=>{
   it('opens desktop with Objects and Stages expanded and Characteristics collapsed; mobile uses a closed surface',()=>{
-    expect(readMapControlPreferences(undefined)).toMatchObject({open:true,sections:{objects:true,stages:true,characteristics:false,underlays:false,overlays:false,tools:false}});
+    expect(readMapControlPreferences(undefined)).toEqual({open:true,sections:{objects:true,stages:true,characteristics:false,underlays:false,overlays:false}});
     expect(readMapControlPreferences(undefined,true).open).toBe(false);
   });
   it('preserves user choices while merging a change and rejects invalid stored values',()=>{
@@ -12,16 +12,26 @@ describe('map control preferences',()=>{
     expect(readMapControlPreferences(storage)).toMatchObject({open:true,sections:{objects:false,underlays:true,stages:true}});
     value='{broken';expect(readMapControlPreferences(storage).open).toBe(true);
   });
-  it('ignores legacy Characteristics expansion and collapses on every opening without changing other desktop sections',()=>{
-    let value=JSON.stringify({sections:{objects:false,characteristics:true,underlays:true}});
-    const storage={getItem:()=>value,setItem:(_key:string,next:string)=>{value=next;}};
-    const sections=readMapControlPreferences(storage).sections;
-    expect(sections).toMatchObject({objects:false,characteristics:false,underlays:true});
-    const expanded={...sections,characteristics:true};
-    writeMapControlPreferences(storage,{sections:expanded});
-    expect(JSON.parse(value).sections.characteristics).toBe(false);
-    expect(reopenedMapControlSections(expanded,false)).toEqual(sections);
-    expect(reopenedMapControlSections(expanded,true)).toEqual({...sections,objects:true,stages:true});
-    expect(expanded.characteristics).toBe(true);
+  it.each([false,true])('remembers all sections across close/reopen and remount in the same session (mobile=%s)',mobile=>{
+    const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)};
+    const sections={objects:false,stages:false,characteristics:true,underlays:true,overlays:true};
+    writeMapControlPreferences(storage,{open:true,sections});
+    for(const open of [false,true,false,true]){
+      writeMapControlPreferences(storage,{open});
+      expect(readMapControlPreferences(storage,mobile)).toEqual({open,sections});
+    }
+    expect(JSON.parse(values.get(MAP_CONTROL_PREFERENCES_KEY)!).sections).toEqual(sections);
+    expect(readMapControlPreferences({getItem:()=>null},mobile)).toEqual(readMapControlPreferences(undefined,mobile));
+  });
+  it('does not import persistent legacy state or removed tool sections into a new session',()=>{
+    const values=new Map([['rockdev-map-controls-v1',JSON.stringify({open:false,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}})]]);
+    expect(readMapControlPreferences({getItem:key=>values.get(key)??null})).toEqual(readMapControlPreferences(undefined));
+    expect(readMapControlPreferences({getItem:()=>JSON.stringify({sections:{tools:true}})}).sections).not.toHaveProperty('tools');
+  });
+  it('continues with defaults if session storage is disabled or corrupt',()=>{
+    const storage={getItem:()=>{throw Error('blocked');},setItem:()=>{throw Error('blocked');}};
+    expect(readMapControlPreferences(storage,true)).toEqual(readMapControlPreferences(undefined,true));
+    expect(()=>writeMapControlPreferences(storage,{open:true})).not.toThrow();
+    expect(()=>writeMapControlPreferences(undefined,{open:true})).not.toThrow();
   });
 });
