@@ -1,5 +1,5 @@
 import {outdoorSources} from './outdoor-sources.js';
-import {areaContains,boundsIntersect,polygonBounds} from '@topomare/rockdev-contracts';
+import {areaContains,boundsIntersect,polygonBounds,outdoorWayMinimumZoom} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {poiCategoryVisible,DEFAULT_POI_CATEGORIES} from './map-annotations.js';
@@ -70,6 +70,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             }
             if(features.length>=1800||totalCoordinates>=100000){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
+            if('outdoorContract' in source&&(kind==='ROAD'||kind==='TRAIL')&&outdoorWayMinimumZoom(p)>view.zoom)continue;
             if(kind==='ROAD'&&((!p.highway&&!isOsmRoad(p))||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!('outdoorContract' in source)&&!p.name&&view.zoom<16)||

@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec';
-import {classifyOutdoorFeature,outdoorWayFacts,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {validateStyleMin,featureFilter} from '@maplibre/maplibre-gl-style-spec';
+import {classifyOutdoorFeature,outdoorWayFacts,outdoorWayMinimumZoom,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
 import {catalogStyle} from '../src/PlaceMap.js';
 import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '../src/map-annotations.js';
@@ -13,6 +13,13 @@ function memoryStorage():Storage{const data=new Map<string,string>();return {get
 const actor='11111111-1111-4111-8111-111111111111';
 afterEach(()=>vi.restoreAllMocks());
 describe('outdoor display semantics',()=>{
+  it('declutters minor ways at overview zooms while preserving rated hiking and larger roads',()=>{
+    expect(outdoorWayMinimumZoom({highway:'primary'})).toBe(6);
+    expect(outdoorWayMinimumZoom({highway:'track'})).toBe(11);
+    expect(outdoorWayMinimumZoom({highway:'path',sac_scale:'hiking'})).toBe(10);
+    expect(outdoorWayMinimumZoom({highway:'path'})).toBe(12);
+    expect(outdoorWayMinimumZoom({highway:'residential'})).toBe(12);
+  });
   it('validates the complete outdoor, legacy context, imagery and contour stack',()=>{
     const coverage=rectangle([-32,29,-5,43]);
     const vector={kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceVersion:'v1',coverage,minimumZoom:6,maximumZoom:16};
@@ -62,6 +69,11 @@ describe('outdoor display semantics',()=>{
     const catalog={sources:[{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1',
       coverage:rectangle([-32,29,-5,43])},{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'context',vectorSchema:'PROTOMAPS'}]} as unknown as RockdevMapCatalog;
     const layers=[...outdoorMapLayers(catalog,DEFAULT_MAP_ANNOTATIONS,true,true),...mapAnnotationLayers(catalog,DEFAULT_MAP_ANNOTATIONS)];
+    const land=layers.find(layer=>layer.id.endsWith(':landcover'))!;
+    if(!('filter' in land))throw Error('Land cover filter missing');
+    const landFilter=featureFilter(land.filter);
+    expect(landFilter.filter({zoom:11},{type:3,properties:{leisure:'nature_reserve',boundary:'protected_area'}})).toBe(false);
+    expect(landFilter.filter({zoom:11},{type:3,properties:{natural:'bare_rock'}})).toBe(true);
     const errors=validateStyleMin({version:8,glyphs:'https://example.test/{fontstack}/{range}.pbf',sources:{
       'rockdev-map-outdoor':{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']},
       'rockdev-map-context':{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']}},layers});

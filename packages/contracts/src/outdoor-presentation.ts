@@ -11,6 +11,13 @@ export const OUTDOOR_DIFFICULTIES=[
 export const OUTDOOR_NEUTRAL='#826a50';
 export const OUTDOOR_WAY_COLORS={restricted:'#ac7772',paved:'#92928b',unpaved:'#a89275',unknown:'#b8b2a7'} as const;
 export const OUTDOOR_VISIBILITY={clear:[8,2],faint:[2,4],unknown:[6,2,1,2]} as const;
+export const OUTDOOR_WAY_ZOOMS={motorway:6,trunk:6,primary:6,secondary:8,tertiary:10,track:11} as const;
+export function outdoorWayMinimumZoom(properties:Record<string,unknown>):number {
+  return properties.sac_scale?10:OUTDOOR_WAY_ZOOMS[String(properties.highway) as keyof typeof OUTDOOR_WAY_ZOOMS]??12;
+}
+export function outdoorWayZoomExpression():unknown[]{
+  return ['case',['has','sac_scale'],10,['match',['get','highway'],...Object.entries(OUTDOOR_WAY_ZOOMS).flat(),12]];
+}
 /** Native Cesium dash materials use a 16-bit pattern. */
 export function outdoorDashMask(pattern:readonly number[]):number {
   const length=pattern.reduce((a,b)=>a+b,0);let mask=0;
