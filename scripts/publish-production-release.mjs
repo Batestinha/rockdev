@@ -245,7 +245,7 @@ export function validateGeospatialAcquisitionInventory(inventory) {
       `geospatial acquisition artifact ${sourceId}`,
     );
     if (typeof sourceId !== "string" || sourceId.length < 1 || sourceId.length > 200 ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u.test(artifact.fileName ?? "") ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav)$/u.test(artifact.fileName ?? "") ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
         artifact.byteSize > 64 * 1024 * 1024 * 1024) {
@@ -348,7 +348,8 @@ async function main() {
   const { inventoryPath, receiptRoot, sourceRoot } = parsePublicationArguments(process.argv.slice(2));
   const inventory = await stableJson(inventoryPath);
   const expectedArtifacts = inventory?.schemaVersion === "rockdev.oci-release-inventory.v1"
-    ? EXPECTED_ARTIFACTS
+    ? [...EXPECTED_ARTIFACTS,...(inventory.geospatialAcquisition?.artifacts?.some(artifact=>artifact.fileName.endsWith('.nav'))
+      ? [["navigation","ROCKDEV_NAVIGATION_IMAGE","ghcr.io/batestinha/rockdev-navigation"]] : [])]
     : inventory?.schemaVersion === "rockdev.drawpile-toolchain-inventory.v1"
       ? EXPECTED_TOOLCHAIN_ARTIFACTS
       : undefined;

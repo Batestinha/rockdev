@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@mapbox/vector-tile": "2.0.5",
+    "@stadiamaps/ferrostar": "0.57.0",
     "@topomare/rockdev-contracts": "0.1.0",
     "@topomare/rockdev-web-ui": "0.1.0",
     "antd": "^5.29.3",
@@ -21,6 +22,7 @@
     "pmtiles": "^4.4.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "routewasm": "0.3.3",
     "supercluster": "^8.0.1",
     "vite-plugin-pwa": "^1.2.0",
     "workbox-precaching": "7.4.1",

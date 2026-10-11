@@ -49,7 +49,9 @@ describe("device map pack installation",()=>{
   let directory:MemoryDirectory;
   beforeEach(()=>{
     vi.clearAllMocks();directory=new MemoryDirectory();
-    vi.stubGlobal("navigator",{storage:{getDirectory:async()=>directory,estimate:async()=>({quota:1_000_000,usage:0})}});
+    let tail=Promise.resolve();
+    vi.stubGlobal("navigator",{locks:{request:(_name:string,work:()=>Promise<unknown>)=>{const next=tail.then(work);tail=next.then(()=>undefined,()=>undefined);return next;}},
+      storage:{getDirectory:async()=>directory,estimate:async()=>({quota:1_000_000,usage:0})}});
     vi.mocked(verifyAndMountNationalMapPack).mockResolvedValue({outerSha256:sha,byteSize:8,
       manifest:{plan:{packId}}} as Awaited<ReturnType<typeof verifyAndMountNationalMapPack>>);
   });

@@ -1,0 +1,46 @@
+import {readFile} from 'node:fs/promises';
+import {afterEach,beforeAll,describe,expect,it,vi} from 'vitest';
+import * as core from '@stadiamaps/ferrostar/ferrostar_bg.js';
+import {RockdevNavigationController,type NavigationProvider} from '../src/navigation-controller.js';
+let bytes:Uint8Array;
+beforeAll(async()=>{
+  const {instance}=await WebAssembly.instantiate(await readFile(new URL('../../../node_modules/@stadiamaps/ferrostar/ferrostar_bg.wasm',import.meta.url)),{'./ferrostar_bg.js':core});
+  core.__wbg_set_wasm(instance.exports);(instance.exports.__wbindgen_start as ()=>void)();
+  bytes=new Uint8Array(await readFile(new URL('./fixtures/navigation/valhalla-osrm.json',import.meta.url)));
+});
+afterEach(()=>vi.unstubAllGlobals());
+describe('Ferrostar foreground navigation',()=>{
+  it('parses real Valhalla instructions and releases location and provider resources',async()=>{
+    vi.stubGlobal('document',{visibilityState:'visible'});
+    let callback:PositionCallback|undefined;const clear=vi.fn();
+    const geo={watchPosition:vi.fn((fn:PositionCallback)=>{callback=fn;return 7;}),clearWatch:clear} as unknown as Geolocation;
+    const provider:NavigationProvider={route:async()=>bytes,stop:vi.fn()};
+    const controller=new RockdevNavigationController(provider,()=>{},geo,async()=>core);
+    await controller.preview({origin:[-93.2,44.9],destination:[-93.3,45],mode:'walking',language:'en-US'});
+    expect(controller.state.phase).toBe('PREVIEW');expect(controller.state.route!.steps.length).toBeGreaterThan(2);
+    controller.start();controller.start();expect(geo.watchPosition).toHaveBeenCalledTimes(1);
+    const point=controller.state.route!.geometry[0]!;
+    callback!({coords:{longitude:point.lng,latitude:point.lat,accuracy:5},timestamp:Date.now()} as GeolocationPosition);
+    expect(controller.state.progress?.distanceRemaining).toBeGreaterThan(0);
+    expect(controller.state.instruction).toBeTruthy();
+    controller.stop();expect(clear).toHaveBeenCalledWith(7);expect(controller.state.phase).toBe('IDLE');expect(provider.stop).toHaveBeenCalled();
+  });
+  it('does not resurrect a route after stop or let poor/stale fixes advance it',async()=>{
+    vi.stubGlobal('document',{visibilityState:'visible'});
+    let resolve!:(value:Uint8Array)=>void;const provider={route:()=>new Promise<Uint8Array>(r=>{resolve=r;}),stop:vi.fn()};
+    const controller=new RockdevNavigationController(provider,()=>{},{} as Geolocation,async()=>core);
+    const result=controller.preview({origin:[0,0],destination:[1,1],mode:'walking',language:'en-US'});
+    controller.stop();resolve(bytes);await result;expect(controller.state).toEqual({phase:'IDLE',pending:false,follow:false});
+  });
+  it('recovers missed short steps, reaches arrival, and clears the location watch',async()=>{
+    vi.stubGlobal('document',{visibilityState:'visible'});
+    let callback:PositionCallback|undefined;const clear=vi.fn();
+    const geo={watchPosition:(fn:PositionCallback)=>{callback=fn;return 9;},clearWatch:clear} as unknown as Geolocation;
+    const controller=new RockdevNavigationController({route:async()=>bytes,stop:vi.fn()},()=>{},geo,async()=>core);
+    await controller.preview({origin:[24.7,59.4],destination:[24.73,59.45],mode:'walking',language:'en-US'});
+    const geometry=controller.state.route!.geometry;controller.start();
+    for(const p of [...geometry,...Array(10).fill(geometry.at(-1))])callback!({coords:{longitude:p.lng,latitude:p.lat,accuracy:5},timestamp:Date.now()} as GeolocationPosition);
+    expect(controller.state.phase).toBe('ARRIVED');expect(clear).toHaveBeenCalledOnce();
+    expect(controller.state.instruction).toBe('You have arrived');
+  });
+});

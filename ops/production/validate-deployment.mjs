@@ -89,6 +89,7 @@ const productionMigrationTargets = new Set([
   "274_map_pack_v11_imagery_provenance.sql",
   "275_published_imagery_overviews.sql",
   "276_container_boundary_colors.sql",
+  "277_actor_map_preferences.sql", "278_map_pack_v12_navigation.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -190,10 +191,11 @@ function dgtAcquisitionEnabled(environment) {
 }
 
 function activeSteadyServices(environment) {
-  return steadyServices;
+  return navigationEnabled(environment) ? [...steadyServices, "navigation"] : steadyServices;
 }
 
-function activeImageKeys(environment) { return imageKeys; }
+function navigationEnabled(environment) { return environment.has("ROCKDEV_NAVIGATION_IMAGE"); }
+function activeImageKeys(environment) { return navigationEnabled(environment) ? [...imageKeys, "ROCKDEV_NAVIGATION_IMAGE"] : imageKeys; }
 function activeOperatorServices(environment) { return operatorServices; }
 
 function composeProfileArguments(dgtEnabled, collaborationEnabled = false, legacyFieldWritersEnabled = false) {
@@ -280,7 +282,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "268_manual_scanning_selections.sql","269_scanning_source_snapshot_provenance.sql",
     "26301_discovery_candidate_projection.sql","270_discovery_candidate_projection.sql",
     "271_regrouping_association_retirement_origin.sql","272_cesium_3d_runtime_accounts.sql","273_map_3d_provider_budgets.sql",
-    "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql"].includes(migrationTarget),
+    "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql",
+    "277_actor_map_preferences.sql","278_map_pack_v12_navigation.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
@@ -362,6 +365,27 @@ export function validateMerginCommandWorkers(model,environment) {
   }
 }
 
+export function validateNavigationBoundary(model, environment) {
+  const enabled = navigationEnabled(environment), service = model.services?.navigation;
+  invariant(Boolean(service) === enabled, "navigation_service_flag_mismatch");
+  if (!enabled) return;
+  invariant(service.image === environment.get("ROCKDEV_NAVIGATION_IMAGE") &&
+    service.user === "62004:62004" && service.read_only === true && service.restart === "no" &&
+    service.cpus === 1 && Number(service.mem_limit) === 768 * 1024 ** 2 && Number(service.memswap_limit) === 768 * 1024 ** 2 &&
+    service.pids_limit === 64 && service.init === true && service.privileged !== true &&
+    (service.cap_drop ?? []).includes("ALL") && (service.cap_add ?? []).length === 0 &&
+    (service.security_opt ?? []).includes("no-new-privileges:true") &&
+    JSON.stringify(serviceNetworks(service)) === JSON.stringify(["backend"]) &&
+    model.networks?.backend?.internal === true && (service.ports ?? []).length === 0 &&
+    (service.volumes ?? []).length === 0 && (service.secrets ?? []).length === 0 &&
+    JSON.stringify(service.command) === JSON.stringify(["valhalla_service", "/graph/config.json", "2"]) &&
+    model.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN === "http://navigation:8002" &&
+    model.services.api.environment.ROCKDEV_OFFLINE_NAVIGATION_ENABLED === "true" &&
+    model.services.api.environment.ROCKDEV_OUTDOOR_MAP_ENABLED === "true" &&
+    model.services.api.depends_on.navigation.condition === "service_healthy",
+  "navigation_boundary_invalid");
+}
+
 export function validateRenderedCompose(
   model,
   environment,
@@ -372,6 +396,7 @@ export function validateRenderedCompose(
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
   const dgtEnabled = dgtAcquisitionEnabled(environment);
+  validateNavigationBoundary(model, environment);
   invariant(!model.services?.["national-data-seed"] && !model.services?.["national-detector-bootstrap"] &&
     !model.services?.["detector-tuning-worker"], "retired_discovery_service_present");
   for (const serviceName of [...activeSteadyServices(environment), ...activeOperatorServices(environment)]) {
@@ -776,6 +801,7 @@ export function renderCompose(
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
+    ...(navigationEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.navigation.yaml")] : []),
     ...(activityEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.activity.yaml")] : []),
     ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));

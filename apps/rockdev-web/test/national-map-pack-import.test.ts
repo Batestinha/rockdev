@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { canonicalJson,nationalPackTiles,assertPackImageryProvenance,NationalMapPackRequestSchema, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema,
-  GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { canonicalJson,RockdevMapCatalogV5Schema,NationalMapPackPlanSchema,nationalPackTiles,assertPackImageryProvenance,NationalMapPackRequestSchema, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema,
+  GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan, type NavigationDataset } from "@topomare/rockdev-contracts";
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { buildPortableV5 } from "../../../services/map-pack-worker/src/portable-v5.js";
@@ -16,6 +16,12 @@ import { portableImagery, clearPortableImagery } from "../src/portable-map-regis
 import {authoringNetworkFixture} from './approach-network-fixture.js';
 import {clearPortableApproachNetworks,savedApproachNetwork,requireSavedApproachShard} from '../src/approach-network-offline.js';
 import {runApproachWorker} from '../src/approach-network-worker-core.js';
+import {navigationDatasetFixture} from '../../../scripts/tests/navigation-dataset-fixture.js';
+import {installNavigationDataset} from '../src/navigation-storage.js';
+vi.mock('../src/navigation-storage.js',()=>({installNavigationDataset:vi.fn(async(dataset:NavigationDataset,_signal:AbortSignal,_progress:unknown,bundle:Blob)=>{
+  expect(digest(new Uint8Array(await bundle.arrayBuffer()))).toBe(dataset.bundle.sha256);
+  return {id:'11111111-1111-4111-8111-111111111111',dataset};
+})}));
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
   snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated test",territories:["MAINLAND","MADEIRA","AZORES"]});
@@ -53,10 +59,14 @@ describe("verified national map bundle import",()=>{
     const packetV2=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',
       revision:'7',releaseId,manifestSha256:'d'.repeat(64),bounds:routeBounds,observedAt:'2026-09-24T12:00:00Z',features:[],maps:[]});
     const routingBytes=Buffer.from('route');
+    const navigation=navigationDatasetFixture();
     const network=authoringNetworkFixture();
     const bundle=async(frozen:NationalMapPackPlan,invalidProvenance=false)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
+        if(binding.kind==='NAVIGATION_BUNDLE'){
+          const path=join(root,randomUUID()+'.nav');await writeFile(path,navigation.bytes);paths.push(path);continue;
+        }
         if(binding.kind==='IMAGERY_PROVENANCE'){
           const mosaic=frozen.files.find(f=>f.kind==='ORTHOPHOTO_MOSAIC')!;
           const tiles=nationalPackTiles(frozen.request.bounds,mosaic.minimumZoom!,mosaic.maximumZoom!)
@@ -150,6 +160,8 @@ describe("verified national map bundle import",()=>{
       const completedV8=await bundle(v8);
       expect((await verifyAndMountNationalMapPack(completedV8,graphFree)).schemaVersion).toBe(8);
       await expect(verifyAndMountNationalMapPack(completedV8,terrainRetired)).rejects.toThrow(/saved map data/);
+      const outdoorUpgrade=RockdevMapCatalogV5Schema.parse({...terrainRetired,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',trailRoutingGraph:undefined});
+      expect((await verifyAndMountNationalMapPack(completedV8,outdoorUpgrade)).schemaVersion).toBe(8);
       const v9=planNationalMapPack(graphFree,{...v8.request,schemaVersion:9,requestId:randomUUID(),savedSectorIds:[]},
         randomUUID(),v8.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection]);
       expect(v9.files.filter(file=>file.kind.startsWith('APPROACH_NETWORK_'))).toHaveLength(2);
@@ -177,6 +189,19 @@ describe("verified national map bundle import",()=>{
         v10.createdAt,geography,layers,emptyScanCoverage,binding,[network.selection])).toThrow(/offline rights/);
       expect(v11.approachNetworks).toBeUndefined();expect(v11.files.filter(f=>f.kind==='IMAGERY_PROVENANCE')).toHaveLength(1);
       expect((await verifyAndMountNationalMapPack(await bundle(v11),graphFree)).schemaVersion).toBe(11);
+      const v5=RockdevMapCatalogV5Schema.parse({...graphFree,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',
+        catalogVersion:'outdoor-navigation-fixture',navigationEnabled:true,navigationDatasets:[navigation.dataset]});
+      const v12=planNationalMapPack(v5,{...v11Request,schemaVersion:12,requestId:randomUUID(),catalogVersion:v5.catalogVersion,
+        navigationDatasetId:navigation.dataset.datasetId},randomUUID(),v10.createdAt,geography,layers,emptyScanCoverage,binding,undefined,imagery);
+      const completedV12=await bundle(v12);
+      expect((await verifyAndMountNationalMapPack(completedV12,v5)).navigation?.datasetId).toBe(navigation.dataset.datasetId);
+      expect(installNavigationDataset).toHaveBeenCalledTimes(1);
+      expect(()=>NationalMapPackPlanSchema.parse({...v12,navigationDataset:undefined})).toThrow();
+      expect(()=>NationalMapPackPlanSchema.parse({...v12,navigationDataset:{...navigation.dataset,engineVersion:'unreviewed'}})).toThrow();
+      expect(()=>NationalMapPackPlanSchema.parse({...v12,files:v12.files.filter(file=>file.kind!=='NAVIGATION_BUNDLE')})).toThrow();
+      const changedNavigation={...v5,navigationDatasets:[{...navigation.dataset,engineVersion:'unreviewed'}]};
+      await expect(verifyAndMountNationalMapPack(completedV12,changedNavigation)).rejects.toThrow(/saved map sources|approved map data|saved map data/);
+      expect(installNavigationDataset).toHaveBeenCalledTimes(1);
       const priorWrites=writes;
       await expect(verifyAndMountNationalMapPack(await bundle(v11,true),graphFree)).rejects.toThrow(/provenance/);
       expect(writes).toBe(priorWrites);
@@ -201,5 +226,5 @@ describe("verified national map bundle import",()=>{
       await verifyAndMountNationalMapPack(await bundle(v8),graphFree);
       expect(savedApproachNetwork(network.selection.binding.manifestSha256)).toEqual(network.manifest);
     } finally {await rm(root,{recursive:true,force:true});}
-  });
+  },20_000);
 });

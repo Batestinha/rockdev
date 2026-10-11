@@ -5,6 +5,7 @@
   "secretRoot": "/etc/topomare/rockdev/secrets",
   "composeFiles": [
     "ops/production/compose.yaml",
+    "ops/production/compose.navigation.yaml",
     "ops/production/compose.activity.yaml"
   ],
   "composeProfiles": [

@@ -1,3 +1,6 @@
+import {NavigationPanel} from './NavigationPanel.js';
+import {useNavigation} from './use-navigation.js';
+import {useMapPreferences} from './use-map-preferences.js';
 import {offlinePlaceDrafts} from "./offline-field-journal.js";
 import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './offline-geology.js';
 import { loadOfflineWorkspace } from "./offline-api.js";
@@ -404,7 +407,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{try{localStorage.setItem(MAP_APPEARANCE_KEY,JSON.stringify(mapAppearance));}catch{/* Optional preferences. */}},[mapAppearance]);
   // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>mapCatalog?workspaceDisplayCatalog(mapCatalog):undefined,[mapCatalog]);
-  const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY').map(s=>s.sourceId)??[],[mapCatalog]);
+  const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY'||'outdoorContract' in s).map(s=>s.sourceId)??[],[mapCatalog]);
   const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
   const [cesiumLabelsEnabled, setCesiumLabelsEnabled] = useState(true);
@@ -468,6 +471,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13||
       storedOfflineWorkspace?.schemaVersion===14))
     ? storedOfflineWorkspace:undefined;
+  const navigation=useNavigation(offline.online,offline.actorId);
+  const navigationAvailable=mapCatalog?.schemaVersion===5&&mapCatalog.navigationEnabled;
+  const poiPreferences=useMapPreferences(offline.actorId,offline.online);
   const offlineDrafts=useMemo(()=>offlinePlaceDrafts(offline.queue,offline.actorId),[offline.queue,offline.actorId]);
   const offlineBoulderDrafts=useMemo(()=>offlineBoulderDraftPlaces(offline.queue,offline.actorId),
     [offline.queue,offline.actorId]);
@@ -681,7 +687,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       map3DConfiguration.error??(map3DConfiguration.value?(effectiveProviderPreference==='automatic'?
         'No verified 3D budget is available. Check Administration → Accounts.':
         'The selected provider is unavailable or has no verified budget. Choose Automatic or another provider in Administration → Map behavior.'):'Checking 3D budgets…');
-  const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode;
+  const effectiveViewMode = !offline.online||navigation.state.phase!=='IDLE' ? 'DGT_2D' : viewMode;
   const googleFeatureFallback=googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),selectingScanCells});
   useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
@@ -1637,6 +1643,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
         {...(pointGeology?{context:pointGeology}:{})} contextLoading={pointGeologyLoading}
         {...(pointGeologyError?{contextError:pointGeologyError}:{})} actions={[
+          ...(navigationAvailable?[{label:t('Route from here'),run:()=>{navigation.controller.stop();navigation.setOrigin(mapContext!.coordinate);}},{label:t('Route to here'),run:()=>{navigation.controller.stop();navigation.setDestination(mapContext!.coordinate);}}]:[]),
           ...(geologyOutline?[{label:t('Clear geological unit outline'),run:()=>{outlineRequest.current++;setGeologyOutline(undefined);}}]:[]),
         ...(canCreate?[{label:t(createMutationId?'Use coordinates in place draft':'Propose a place here'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
         {label:t('Place a marker here'),run:()=>updateDraftMarker(mapContext.coordinate)},
@@ -1664,7 +1671,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
-                <WorkspaceMap
+                <WorkspaceMap navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} poiCategories={poiPreferences.categories}
                   containerColors={containerAppearance.colors}
                   presentation={presentation}
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
@@ -1739,11 +1746,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
+                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection}/>:null}
                 <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
                 {mainView==='map'?mobilePropose:null}
-                <MapLegend containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
+                <MapLegend outdoor={Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source))} containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
-                  controls={{open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
+                  controls={{poiCategories:poiPreferences.categories,onPoiCategoryChange:poiPreferences.change,preferenceError:poiPreferences.error,open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
                     candidatesAvailable:offline.online,
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
                     vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:changeVisibleVectorStages,
@@ -1795,7 +1803,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
               {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
             </Tag>
-            <RockdevOfflinePanel {...(mapCatalog?{mapCatalog}:{})} activeSourceIds={mapCatalog?.schemaVersion===4?
+            <RockdevOfflinePanel {...(mapCatalog?{mapCatalog}:{})} activeSourceIds={mapCatalog && mapCatalog.schemaVersion>=4?
             workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails,mapAppearance.twoD.basemap):[]}
             basemap={mapAppearance.twoD.basemap}
             layerIds={visibleRasters.filter(layer=>layer.id!=='lneg-rock-types'&&layer.offlineAllowed&&layer.availability==='READY').map(layer=>layer.id)}
@@ -2072,7 +2080,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
         {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
           {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
-          {Object.entries(mapHitDetail.properties??{}).filter(([,value])=>typeof value==='string'||typeof value==='number').slice(0,12)
+          {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
             .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
           {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}
         </Space>:null}

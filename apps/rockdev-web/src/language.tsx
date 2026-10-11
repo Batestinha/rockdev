@@ -3,6 +3,7 @@ import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {portugueseInterface} from "./language-pt-interface.js";
 import {portugueseDynamicMessages} from "./language-pt-dynamic.js";
 import {portugueseScanning} from './language-pt-scanning.js';
+import {portugueseNavigation} from './language-pt-navigation.js';
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 export type RockdevLanguage = "en" | "pt";
@@ -12,6 +13,7 @@ const portuguese: Record<string, string> = {
   ...portugueseInterface,
   ...portugueseDynamicMessages,
   ...portugueseScanning,
+  ...portugueseNavigation,
   "Finish at exact shared join": "Terminar na junção partilhada exata",
   "Choose a Sector": "Escolher um setor",
   "Sector/path associations · {value1}": "Associações setor/percurso · {value1}",

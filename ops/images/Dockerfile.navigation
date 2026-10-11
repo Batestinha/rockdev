@@ -1,0 +1,14 @@
+# Graph context contains config.json, immutable tiles/, and graph-receipt.json.
+# Runtime and builder use the same reviewed native Valhalla binary.
+ARG VALHALLA_IMAGE=ghcr.io/valhalla/valhalla@sha256:18cb42988e03c70dc4bc4ca095a259ec4db5e5df928be65956fc1c64c280b47a
+FROM ${VALHALLA_IMAGE} AS navigation
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY --chown=62004:62004 config.json graph-receipt.json /graph/
+COPY --chown=62004:62004 tiles/ /graph/tiles/
+USER 62004:62004
+ENTRYPOINT []
+CMD ["valhalla_service", "/graph/config.json", "2"]

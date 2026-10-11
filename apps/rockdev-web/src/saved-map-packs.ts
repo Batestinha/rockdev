@@ -1,12 +1,14 @@
-import { NationalMapPackStatusSchema, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+import { NationalMapPackStatusSchema, type NationalMapPackStatus, type RockdevNationalMapCatalog } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { verifyAndMountNationalMapPack, type MountedNationalMapPack } from "./offline-pmtiles.js";
 
 import {verifySavedApproachContext} from './saved-approach-context.js';
 import type {RockdevOfflineWorkspace} from './offline-storage.js';
+import {removeNavigationDataset} from './navigation-storage.js';
 
 const DIRECTORY = "rockdev-map-packs-v1";
 const CHUNK_BYTES = 8 * 1024 * 1024;
+const MUTATION_LOCK='rockdev-map-pack-mutations-v1';
 const partName=(actorId:string,packId:string)=>`${actorId}-${packId}.part`;
 const markerName=(actorId:string,packId:string)=>`${actorId}-${packId}.json`;
 
@@ -18,6 +20,7 @@ interface InstalledPack {
   sha256: string;
   catalogVersion: string;
   installedAt: string;
+  navigationId?:string|undefined;
 }
 
 function isInstalledPack(value: unknown): value is InstalledPack {
@@ -28,7 +31,8 @@ function isInstalledPack(value: unknown): value is InstalledPack {
     typeof pack.sha256 === "string" && /^[a-f0-9]{64}$/u.test(pack.sha256) &&
     pack.fileName === `rockdev-portugal-${pack.sha256}.rockdev-map-pack` &&
     typeof pack.byteSize === "number" && Number.isSafeInteger(pack.byteSize) && pack.byteSize > 0 &&
-    typeof pack.catalogVersion === "string" && typeof pack.installedAt === "string";
+    typeof pack.catalogVersion === "string" && typeof pack.installedAt === "string"&&
+    (pack.navigationId===undefined||/^[a-f0-9-]{36}$/u.test(pack.navigationId));
 }
 
 async function directory(): Promise<FileSystemDirectoryHandle> {
@@ -54,7 +58,7 @@ async function exactBytes(response: Response, length: number): Promise<Uint8Arra
   return bytes;
 }
 
-export async function installedMapPacks(actorId: string): Promise<InstalledPack[]> {
+export async function installedMapPacks(actorId: string|undefined): Promise<InstalledPack[]> {
   const root = await directory();
   const result: InstalledPack[] = [];
   for await (const [name, handle] of (root as FileSystemDirectoryHandle & {
@@ -62,23 +66,30 @@ export async function installedMapPacks(actorId: string): Promise<InstalledPack[
   }).entries()) {
     if (handle.kind !== "file" || !name.endsWith(".json")) continue;
     try {
-      const value: unknown = JSON.parse(await (await (handle as FileSystemFileHandle).getFile()).text());
-      if (isInstalledPack(value) && value.actorId === actorId && name === markerName(actorId,value.packId)) result.push(value);
+      const file=await (handle as FileSystemFileHandle).getFile();if(file.size>65536)continue;
+      const value: unknown = JSON.parse(await file.text());
+      if (isInstalledPack(value) && (actorId===undefined||value.actorId === actorId) && name === markerName(value.actorId,value.packId)) result.push(value);
     } catch { /* An interrupted metadata write cannot publish a pack. */ }
   }
   return result.sort((a, b) => b.installedAt.localeCompare(a.installedAt));
 }
 
 export async function removeInstalledMapPack(packId: string, actorId: string): Promise<void> {
-  if (!(await installedMapPacks(actorId)).some(pack=>pack.packId===packId))
+  return navigator.locks.request(MUTATION_LOCK,async()=>{
+  const pack=(await installedMapPacks(actorId)).find(pack=>pack.packId===packId);
+  if (!pack)
     throw new Error("This area is not installed for this account");
   const root = await directory();
   // Remove the commit marker first. Drafts and protected media use other storage.
   await root.removeEntry(markerName(actorId,packId));
   await root.removeEntry(partName(actorId,packId)).catch(() => undefined);
+  if(pack.navigationId&&!(await installedMapPacks(undefined)).some(other=>other.navigationId===pack.navigationId))
+    await removeNavigationDataset(pack.navigationId).catch(()=>undefined);
+  });
 }
 
-export async function openInstalledMapPack(packId: string, actorId: string, catalog: RockdevMapCatalogV4,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
+export async function openInstalledMapPack(packId: string, actorId: string, catalog: RockdevNationalMapCatalog,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
+  return navigator.locks.request(MUTATION_LOCK,async()=>{
   const pack = (await installedMapPacks(actorId)).find(item => item.packId === packId);
   if (!pack) throw new Error("This area is not installed");
   const file = await (await (await directory()).getFileHandle(partName(actorId,packId))).getFile();
@@ -87,10 +98,12 @@ export async function openInstalledMapPack(packId: string, actorId: string, cata
   if (mounted.outerSha256 !== pack.sha256 || mounted.manifest.plan.packId !== packId)
     throw new Error("The saved area failed integrity verification");
   return mounted;
+  });
 }
 
-export async function installMapPackFromFile(file: File, actorId: string, catalog: RockdevMapCatalogV4,
+export async function installMapPackFromFile(file: File, actorId: string, catalog: RockdevNationalMapCatalog,
   onProgress?: (done: number, total: number) => void,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
+  return navigator.locks.request(MUTATION_LOCK,async()=>{
   const mounted = await verifyAndMountNationalMapPack(file, catalog, onProgress,manifest=>verifySavedApproachContext(manifest,actorId,workspace));
   const root = await directory();
   const packId = mounted.manifest.plan.packId;
@@ -104,8 +117,9 @@ export async function installMapPackFromFile(file: File, actorId: string, catalo
     await writable.close();
   } catch (error) { await writable.abort(); throw error; }
   await publish(root, { actorId, packId, fileName: `rockdev-portugal-${mounted.outerSha256}.rockdev-map-pack`, byteSize: file.size,
-    sha256: mounted.outerSha256, catalogVersion: catalog.catalogVersion, installedAt: new Date().toISOString() });
+    sha256: mounted.outerSha256, catalogVersion: catalog.catalogVersion, installedAt: new Date().toISOString(),navigationId:mounted.navigation?.id });
   return mounted;
+  });
 }
 
 async function publish(root: FileSystemDirectoryHandle, pack: InstalledPack): Promise<void> {
@@ -115,8 +129,9 @@ async function publish(root: FileSystemDirectoryHandle, pack: InstalledPack): Pr
   catch (error) { await writable.abort(); throw error; }
 }
 
-export async function downloadAndInstallMapPack(input: NationalMapPackStatus, actorId: string, catalog: RockdevMapCatalogV4,
+export async function downloadAndInstallMapPack(input: NationalMapPackStatus, actorId: string, catalog: RockdevNationalMapCatalog,
   onProgress?: (done: number, total: number) => void,workspace?:RockdevOfflineWorkspace): Promise<MountedNationalMapPack> {
+  return navigator.locks.request(MUTATION_LOCK,async()=>{
   const status = NationalMapPackStatusSchema.parse(input);
   if (status.state !== "READY" || !status.fileName || !status.sha256 ||
       (status.schemaVersion>=8 && status.catalogVersion !== catalog.catalogVersion))
@@ -148,11 +163,12 @@ export async function downloadAndInstallMapPack(input: NationalMapPackStatus, ac
   if (mounted.outerSha256 !== status.sha256 || mounted.byteSize !== status.byteSize ||
       mounted.manifest.plan.packId !== status.packId) throw new Error("Downloaded area differs from its publication");
   await publish(root, { actorId, packId: status.packId, fileName: status.fileName, byteSize: status.byteSize,
-    sha256: status.sha256, catalogVersion: catalog.catalogVersion, installedAt: new Date().toISOString() });
+    sha256: status.sha256, catalogVersion: catalog.catalogVersion, installedAt: new Date().toISOString(),navigationId:mounted.navigation?.id });
   return mounted;
+  });
 }
 
-export async function reopenInstalledMapPacks(actorId: string, catalog: RockdevMapCatalogV4,
+export async function reopenInstalledMapPacks(actorId: string, catalog: RockdevNationalMapCatalog,
   onMounted: (pack: MountedNationalMapPack) => void,workspace?:RockdevOfflineWorkspace): Promise<number> {
   for (const pack of await installedMapPacks(actorId)) {
     try {

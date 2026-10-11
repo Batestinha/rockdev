@@ -36,6 +36,10 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
         activate:()=>context.access?.onPaths([choice])});
     }else if(layer==='rockdev-scan-coverage-fill'){
       hits.push({key:'scan:'+id,kind:'SCAN_CELL',id,name:String(p.name??id),objectType:'Scan cell',stage:String(p.stage??''),geometry:feature.geometry,properties:p});
+    }else if(layer.startsWith('rockdev-outdoor:')){
+      if(/:(roads|trails)(-surface|-labels)?$/u.test(layer))hits.push(osmMapHit(layer.includes(':roads')?'ROAD':'TRAIL',id,feature.geometry,p));
+      else if(layer.endsWith(':buildings'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
+      else if(/:(pois|gates|barriers|natural-lines|waterways|infrastructure|boundaries)$/u.test(layer))hits.push(osmMapHit('POI',id,feature.geometry,p));
     }else if(layer.endsWith('roads-fill')||layer.endsWith('roads-casing'))hits.push(osmMapHit('ROAD',id,feature.geometry,p));
     else if(layer.endsWith('trails'))hits.push(osmMapHit('TRAIL',id,feature.geometry,p));
     else if(layer.endsWith('poi-icons')||layer.endsWith('poi-labels'))hits.push(osmMapHit('POI',id,feature.geometry,p));

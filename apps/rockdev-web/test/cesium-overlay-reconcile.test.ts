@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {Event as CesiumEvent,Color,JulianDate} from 'cesium';
 import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
 import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
+import {outdoorWayFacts,outdoorDashMask} from '@topomare/rockdev-contracts';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function setup(){
   vi.useFakeTimers();vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
@@ -13,6 +14,21 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('shares outdoor difficulty, surface, visibility and full selection attributes',async()=>{
+    const {overlays}=setup(),onMapHits=vi.fn();overlays.setInteractionProps({onMapHits} as never);
+    const feature:OsmSceneFeature={key:'outdoor-trail',kind:'TRAIL',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},
+      properties:{highway:'path',surface:'asphalt',sac_scale:'mountain_hiking',trail_visibility:'bad',access:'private',osmWayId:123,name:'Owned path'}};
+    const pending=overlays.syncOsm([feature],{onMapHits} as never);await vi.runAllTimersAsync();await pending;
+    const fill=overlays.osm.entities.getById('osm:outdoor-trail')!,casing=overlays.osm.entities.getById('osm:outdoor-trail:casing')!;
+    const facts=outdoorWayFacts(feature.properties),time=JulianDate.now();
+    expect(fill.polyline?.material?.getValue(time)).toMatchObject({color:Color.fromCssColorString(facts.color),dashPattern:outdoorDashMask(facts.dash)});
+    expect(casing.polyline?.material?.getValue(time).color).toEqual(Color.fromCssColorString(facts.casing));
+    expect(fill.polyline?.zIndex?.getValue()).toBeGreaterThan(casing.polyline?.zIndex?.getValue());
+    overlays.action([{id:fill},{id:casing}])?.run();
+    expect(onMapHits.mock.calls[0]![0].hits).toHaveLength(1);
+    expect(JSON.stringify(onMapHits.mock.calls[0]![0].hits)).toContain('mountain_hiking');
+    overlays.destroy();
+  });
   it('updates Cesium footprint fills, strokes and current highlights in the retained viewer',()=>{
     const {overlays,viewer}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]},time=JulianDate.now();
     const props={hierarchyPlaces:[],containerFootprints:[{place:{placeId:'s',name:'Sector',kind:'SECTOR',footprint:geometry},active:true,interactive:false}]};

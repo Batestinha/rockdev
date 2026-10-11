@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, stat, writeFile, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,16 +82,18 @@ async function sha256File(path) {
 
 function parseArguments() {
   const args = process.argv.slice(2);
-  if (args.length !== 10 || args[0] !== "--env" ||
+  if (![10,12].includes(args.length) || (args.length===12 && args[10]!=="--navigation-config") || args[0] !== "--env" ||
       args[2] !== "--toolchain-inventory" || args[4] !== "--geospatial-manifest" ||
       args[6] !== "--geospatial-input" || args[8] !== "--output") {
-    fail("usage: build-production-release.mjs --env /absolute/release-build.env --toolchain-inventory /absolute/toolchain-inventory.json --geospatial-manifest /absolute/deployment-manifest.json --geospatial-input /absolute/input-directory --output /absolute/new-directory");
+    fail("usage: build-production-release.mjs --env /absolute/release-build.env --toolchain-inventory /absolute/toolchain-inventory.json --geospatial-manifest /absolute/deployment-manifest.json --geospatial-input /absolute/input-directory --output /absolute/new-directory [--navigation-config /absolute/native-config.json]");
   }
   const environmentPath = resolve(args[1]);
   const toolchainInventoryPath = resolve(args[3]);
   const geospatialManifestPath = resolve(args[5]);
   const geospatialInputPath = resolve(args[7]);
   const outputPath = resolve(args[9]);
+  const navigationConfigPath=args[11];
+  if(navigationConfigPath && (!isAbsolute(navigationConfigPath)||resolve(navigationConfigPath)!==navigationConfigPath))fail("navigation config must be an absolute normalized path");
   if (!isAbsolute(args[1]) || !isAbsolute(args[3]) || !isAbsolute(args[5]) ||
       !isAbsolute(args[7]) || !isAbsolute(args[9]) || outputPath === "/" ||
       geospatialInputPath === "/") {
@@ -99,6 +101,7 @@ function parseArguments() {
   }
   return {
     environmentPath,
+    navigationConfigPath,
     toolchainInventoryPath,
     geospatialManifestPath,
     geospatialInputPath,
@@ -192,7 +195,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
-  if (![4,5].includes(manifest?.schemaVersion)) fail("new geospatial releases require deployment schema 4 or 5");
+  if (![4,5,6].includes(manifest?.schemaVersion)) fail("new geospatial releases require deployment schema 4, 5 or 6");
   validateGeospatialDeploymentManifest(manifest);
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
@@ -200,7 +203,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   if (entries.some((entry) => !entry.isFile()) ||
       expectedFileNames.some((fileName) =>
         typeof fileName !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u.test(fileName)) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav)$/u.test(fileName)) ||
       JSON.stringify(entries.map((entry) => entry.name).sort()) !==
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
@@ -286,6 +289,7 @@ async function buildTarget({
   outputPath,
   buildArgs,
   buildContexts = [],
+  contextPath = ".",
 }) {
   const archivePath = join(outputPath, `${role}.oci.tar`);
   const metadataPath = join(outputPath, `${role}.metadata.json`);
@@ -299,7 +303,7 @@ async function buildTarget({
     argumentsList.push("--build-context", `${name}=${path}`);
   }
   for (const [key, value] of buildArgs) argumentsList.push("--build-arg", `${key}=${value}`);
-  argumentsList.push(".");
+  argumentsList.push(contextPath);
   run("docker", argumentsList);
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
   const digest = metadata["containerimage.digest"];
@@ -384,6 +388,7 @@ async function buildDrawpileExportRuntimeIntegrity(outputPath, buildArgs) {
 async function main() {
   const {
     environmentPath,
+    navigationConfigPath,
     toolchainInventoryPath,
     geospatialManifestPath,
     geospatialInputPath,
@@ -419,6 +424,7 @@ async function main() {
   }
   const toolchainInventoryRead = await readStablePrivateJson(toolchainInventoryPath);
   const geospatialManifestRead = await readStablePrivateJson(geospatialManifestPath);
+  if(geospatialManifestRead.value.schemaVersion===6&&!navigationConfigPath)fail("deployment v6 requires --navigation-config bound to its graph receipt");
   const geospatial = await validateGeospatialBuildInput(
     geospatialManifestRead,
     geospatialInputPath,
@@ -459,6 +465,19 @@ async function main() {
       outputPath,
       buildArgs,
     }));
+  }
+  if(geospatialManifestRead.value.schemaVersion===6){
+    if(!navigationConfigPath)fail("deployment v6 requires --navigation-config bound to its graph receipt");
+    const receipt=geospatialManifestRead.value.nationalDerivations.find(item=>item.kind==="VALHALLA_NAVIGATION")?.receipt;
+    if(!receipt)fail("deployment v6 omits its graph receipt");
+    const receiptPath=join(outputPath,"navigation-build-receipt.json"),contextPath=join(outputPath,"navigation-context");
+    await writeFile(receiptPath,JSON.stringify(receipt)+"\n",{flag:"wx",mode:0o600});
+    run("node",["--import","tsx","scripts/prepare-navigation-image.ts",receiptPath,navigationConfigPath,
+      join(geospatialInputPath,"navigation-"+receipt.dataset.bundle.sha256+".nav"),contextPath]);
+    try{artifacts.push(await buildTarget({role:"navigation",runtimeImageKey:"ROCKDEV_NAVIGATION_IMAGE",
+      repository:"ghcr.io/batestinha/rockdev-navigation",target:"navigation",dockerfile:join(ROOT,"ops/images/Dockerfile.navigation"),
+      outputPath,contextPath,buildArgs:[["ROCKDEV_SOURCE_COMMIT",commit],["ROCKDEV_SOURCE_TREE",tree]]}));
+    }finally{await rm(contextPath,{recursive:true});}
   }
   if (!sameSourceIdentity({ commit, tree }, await worktreeSourceIdentity(ROOT))) {
     fail("source changed while the release images were built");
@@ -509,7 +528,7 @@ async function main() {
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
     "# Activation flags remain in the reviewed production runtime environment.",
-    "ROCKDEV_MIGRATION_TARGET=275_published_imagery_overviews.sql",
+    "ROCKDEV_MIGRATION_TARGET=278_map_pack_v12_navigation.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

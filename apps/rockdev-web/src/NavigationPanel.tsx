@@ -1,0 +1,37 @@
+import {useEffect,useState} from 'react';
+import {Button,Select,Checkbox} from 'antd';
+import type {GeographicSearchEntry} from '@topomare/rockdev-contracts';
+import type {useNavigation} from './use-navigation.js';
+import {useLanguage} from './language.js';
+export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnType<typeof useNavigation>;searchSelection?:GeographicSearchEntry|undefined}){
+  const {t,language}=useLanguage(),[voice,setVoice]=useState(false),[error,setError]=useState<string>();
+  const {state,controller,origin,destination,mode,setMode}=navigation;
+  const guiding=state.phase==='NAVIGATING',[open,setOpen]=useState(false);
+  useEffect(()=>{if(origin||destination)setOpen(true);},[origin,destination]);
+  return <details className="rockdev-navigation-panel" aria-label={t('Navigation')} open={open}
+    onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>{t('Navigation')}</summary>
+    <small>{t('Keep Rockdev visible during guidance.')}</small>
+    {!guiding&&state.phase!=='ARRIVED'?<>
+      <p>{t('Choose a start and destination from the map menu.')}</p>
+      <div>{t('Start')}: {origin?`${origin[1].toFixed(5)}, ${origin[0].toFixed(5)}`:t('Not selected')}</div>
+      <div>{t('Destination')}: {destination?`${destination[1].toFixed(5)}, ${destination[0].toFixed(5)}`:t('Not selected')}</div>
+      <Button size="small" onClick={()=>navigator.geolocation.getCurrentPosition(position=>{navigation.setOrigin([position.coords.longitude,position.coords.latitude]);setError(undefined);},()=>setError(t('Location is unavailable')),{enableHighAccuracy:true,maximumAge:0,timeout:20_000})}>{t('Use my location')}</Button>
+      {searchSelection?<Button size="small" onClick={()=>navigation.setDestination(searchSelection.location.coordinates)}>{t('Route to search result')}</Button>:null}
+      <Select aria-label={t('Travel mode')} value={mode} onChange={value=>{controller.stop();setMode(value);}}
+        options={[{value:'walking',label:t('Walking')},{value:'cycling',label:t('Cycling')},{value:'car',label:t('Car')}]}/>
+      <Button disabled={!origin||!destination||state.pending} loading={state.pending} onClick={()=>void controller.preview({origin:origin!,destination:destination!,mode,language:language==='pt'?'pt-PT':'en-US'})}>{t('Calculate route')}</Button>
+      {state.phase==='PREVIEW'?<><Checkbox checked={voice} onChange={event=>setVoice(event.target.checked)}>{t('Spoken instructions')}</Checkbox>
+        <Button type="primary" onClick={()=>controller.start(voice)}>{t('Start navigation')}</Button></>:null}
+    </>:<>
+      <p role="status">{state.phase==='ARRIVED'?t('You have arrived'):state.instruction}</p>
+      {state.progress?<p>{Math.round(state.progress.distanceToNextManeuver)} m · {(state.progress.distanceRemaining/1000).toFixed(1)} km · {Math.ceil(state.progress.durationRemaining/60)} min</p>:null}
+      {guiding?<Button onClick={()=>controller.follow(true)}>{t('Recenter')}</Button>:null}
+    </>}
+    {state.route&&state.phase==='PREVIEW'?<p>{(state.route.distance/1000).toFixed(1)} km · {Math.ceil(state.route.steps.reduce((n,step)=>n+step.duration,0)/60)} min</p>:null}
+    {state.phase!=='IDLE'||state.pending?<Button onClick={()=>controller.stop()}>{t('Stop navigation')}</Button>:null}
+    {state.pending&&guiding?<p role="status">{t('Recalculating route…')}</p>:null}
+    {state.voiceAvailable===false?<p>{t('A voice for this language is unavailable. Follow the on-screen instructions.')}</p>:null}
+    {state.error||error?<p role="alert">{t(state.error??error!)}</p>:null}
+  </details>;
+}

@@ -1,3 +1,5 @@
+import {outdoorSources} from './outdoor-sources.js';
+import {areaContains,boundsIntersect,polygonBounds} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {poiCategoryVisible,DEFAULT_POI_CATEGORIES} from './map-annotations.js';
@@ -28,19 +30,31 @@ export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport
 }
 export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],preferences:OsmScenePreferences,signal:AbortSignal,
   yieldForWork:()=>Promise<void>=()=>new Promise(resolve=>setTimeout(resolve,0))):Promise<{features:OsmSceneFeature[];limited:boolean}> {
+  const outdoor=outdoorSources(catalog).filter(source=>polygonBounds(source.coverage).some(b=>boundsIntersect(b,[view.west,view.south,view.east,view.north])));
   const sources=catalog.sources.filter(s=>(view.zoom>=10&&s.kind==='VECTOR_TRAILS_PMTILES'&&overlayIds.includes(s.sourceId))||
     (((preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM)||preferences.pois||preferences.names||preferences.buildings)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'));
+  sources.unshift(...outdoor);
   const features:OsmSceneFeature[]=[],seen=new Set<string>();let limited=false,totalCoordinates=0;
   for(const source of sources){
     if(source.kind!=='VECTOR_TRAILS_PMTILES'&&source.kind!=='VECTOR_PMTILES')continue;
     const tiles=osmTiles(view,source.maximumZoom),archive=openPersistentPmtiles(source.archiveUrl,source.sourceVersion);
-    const layers:{name:string;kind:OsmSceneFeature['kind']}[]=source.kind==='VECTOR_TRAILS_PMTILES'
+    const layers:{name:string;kind:OsmSceneFeature['kind']}[]='outdoorContract' in source?[
+      ...(preferences.roads&&view.zoom>=6?[{name:'roads',kind:'ROAD' as const}]:[]),
+      ...(overlayIds.includes(source.sourceId)&&view.zoom>=10?[{name:'trails',kind:'TRAIL' as const}]:[]),
+      ...(preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
+      ...(preferences.buildings&&view.zoom>=15?[{name:'buildings',kind:'BUILDING' as const}]:[]),
+      ...(preferences.names&&view.zoom>=14?[
+        ...(preferences.roads?[{name:'roads',kind:'LABEL' as const}]:[]),
+        ...(overlayIds.includes(source.sourceId)?[{name:'trails',kind:'LABEL' as const}]:[]),
+      ]:[]),
+      ]:source.kind==='VECTOR_TRAILS_PMTILES'
       ?[{name:source.sourceLayer,kind:'TRAIL'}]:[
         ...(preferences.roads&&view.zoom>=OSM_ROAD_MIN_ZOOM?[{name:'roads',kind:'ROAD' as const}]:[]),
         ...(preferences.names?[{name:'places',kind:'LABEL' as const},...(preferences.roads&&view.zoom>=13?[{name:'roads',kind:'LABEL' as const}]:[])]:[]),
         ...(preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
         ...(preferences.buildings&&view.zoom>=15?[{name:'buildings',kind:'BUILDING' as const}]:[]),
       ];
+    if(!layers.length)continue;
     let next=0;
     await Promise.all(Array.from({length:Math.min(4,tiles.length)},async()=>{
       while(next<tiles.length){signal.throwIfAborted();const tile=tiles[next++]!;
@@ -56,9 +70,9 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             }
             if(features.length>=1800||totalCoordinates>=100000){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
-            if(kind==='ROAD'&&(!isOsmRoad(p)||Number(p.min_zoom??0)>view.zoom))continue;
+            if(kind==='ROAD'&&((!p.highway&&!isOsmRoad(p))||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;
-            if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!p.name&&view.zoom<16)||
+            if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!('outdoorContract' in source)&&!p.name&&view.zoom<16)||
               !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES)))continue;
             const geo=f.toGeoJSON(tile.x,tile.y,tile.z),parts=geo.geometry.type==='MultiLineString'
               ?geo.geometry.coordinates.map(coordinates=>({type:'LineString' as const,coordinates})):
@@ -66,6 +80,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             for(const geometry of parts){
               if(geometry.type!=='LineString'&&geometry.type!=='Point'&&geometry.type!=='Polygon')continue;
               const coordinates=geometry.type==='Point'?[geometry.coordinates]:geometry.type==='Polygon'?geometry.coordinates.flat():geometry.coordinates;
+              if(!('outdoorContract' in source)&&name!=='places'&&outdoor.some(detail=>coordinates.some(c=>areaContains(detail.coverage,[c[0]!,c[1]!]))))continue;
               if(features.length>=1800||coordinates.length>20000||totalCoordinates+coordinates.length>100000){limited=true;continue;}
               let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
               for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}

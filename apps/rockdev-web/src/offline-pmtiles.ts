@@ -1,10 +1,11 @@
+import {installNavigationDataset} from './navigation-storage.js';
 import {mountOfflineGeology} from './offline-geology.js';
 import {mountFrozenMapLayers} from "./offline-map-layers.js";
 import {
-  canonicalJson,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
+  canonicalJson,mapCatalogV4,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
   NationalMapPackManifestSchema, GeographicOfflineRegionSchema, type GeographicOfflineRegion,
   type NationalMapPackManifest,
-  type RockdevMapCatalogV4,
+  type RockdevNationalMapCatalog,
 } from "@topomare/rockdev-contracts";
 import { clearPortableImagery, mountPortableImagery, replacePortableMapSources } from "./portable-map-registry.js";
 import { PMTiles, Protocol, EtagMismatch, type RangeResponse, type Source } from "pmtiles";
@@ -249,7 +250,7 @@ function parsePortablePmtilesHeader(bytes: Uint8Array, fileSize: number) {
   return header;
 }
 
-async function hashPortableBlob(
+export async function hashPortableBlob(
   blob: Blob,
   maximumBytes: number,
   onProgress?: (completed: number, total: number) => void,
@@ -312,11 +313,12 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5|6|7|8|9|10|11; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6|7|8|9|10|11|12; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
+  navigation?:{id:string;datasetId:string}|undefined;
 }
 export async function verifyAndMountNationalMapPack(
-  file: File, catalog: RockdevMapCatalogV4,
+  file: File, catalog: RockdevNationalMapCatalog,
   onProgress?: (completed: number, total: number) => void,
   beforeMount?: (manifest:NationalMapPackManifest)=>void|Promise<void>,
 ): Promise<MountedNationalMapPack> {
@@ -345,9 +347,11 @@ export async function verifyAndMountNationalMapPack(
       // Legacy bundles retain their frozen catalog, including retired sources
       // that were never selected. Compare only the maps this bundle will mount;
       // their complete source and coverage bindings must still be approved.
-      if(manifest.schemaVersion>=8 && canonicalJson(manifest.plan.catalog)!==canonicalJson(catalog))
+      const approvedCatalog=manifest.schemaVersion<12?mapCatalogV4(catalog):catalog;
+      const legacyProjection=manifest.schemaVersion<8||(catalog.schemaVersion===5&&manifest.schemaVersion<12);
+      if(!legacyProjection && canonicalJson(manifest.plan.catalog)!==canonicalJson(approvedCatalog))
         throw new Error("Use the saved map data that belongs to this bundle before mounting it");
-      if(manifest.schemaVersion<8){
+      if(legacyProjection){
         const sourceIds=new Set(manifest.files.filter(file=>file.kind==='PMTILES'||file.kind==='ORTHOPHOTO_MOSAIC')
           .map(file=>file.sourceId));
         const products=new Set(manifest.plan.catalog.sources.filter(source=>sourceIds.has(source.sourceId)).flatMap(source=>
@@ -356,13 +360,13 @@ export async function verifyAndMountNationalMapPack(
           source.role==='LIDAR_DEM'?['terrainModel' in source?source.terrainModel:'DTM']:[]));
         const archiveUrls=new Set(manifest.plan.catalog.sources.filter(source=>sourceIds.has(source.sourceId))
           .flatMap(source=>'archiveUrl' in source?[source.archiveUrl]:[]));
-        const stable=(value:RockdevMapCatalogV4)=>({schemaVersion:value.schemaVersion,contract:value.contract,
+        const stable=(value:RockdevNationalMapCatalog)=>({schemaVersion:value.schemaVersion,contract:value.contract,
           territory:value.territory,use:value.use,
           coverage:value.coverage.filter(coverage=>products.has(coverage.product)||
             [...sourceIds].some(id=>coverage.sourceId===id||coverage.sourceId.startsWith(`${id}:`))||
             coverage.hosted.some(archive=>archiveUrls.has(archive.archiveUrl))).sort((a,b)=>a.sourceId.localeCompare(b.sourceId)),
           sources:value.sources.filter(source=>sourceIds.has(source.sourceId)).sort((a,b)=>a.sourceId.localeCompare(b.sourceId))});
-        if(canonicalJson(stable(manifest.plan.catalog))!==canonicalJson(stable(catalog)))
+        if(canonicalJson(stable(manifest.plan.catalog))!==canonicalJson(stable(approvedCatalog)))
           throw new Error('The saved map sources differ from the approved source index');
       }
       const b=manifest.plan.request.bounds;
@@ -370,7 +374,7 @@ export async function verifyAndMountNationalMapPack(
         polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
       const hashes=new Map<string,string>();
       for(const value of [coverage,...manifest.plan.mapLayers.layers])hashes.set(canonicalJson(value),await digest(value));
-      if(manifest.schemaVersion===11){const sources={coverage,imagery:manifest.plan.imagery};hashes.set(canonicalJson(sources),await digest(sources));}
+      if(manifest.schemaVersion>=11){const sources={coverage,imagery:manifest.plan.imagery};hashes.set(canonicalJson(sources),await digest(sources));}
       for(const network of manifest.plan.approachNetworks??[])hashes.set(canonicalJson(network.manifest),await digest(network.manifest));
       const expected=createNationalMapPackPlan(manifest.plan.catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound map source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology,manifest.plan.approachNetworks,manifest.plan.imagery);
       if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map data and selection");
@@ -384,7 +388,7 @@ export async function verifyAndMountNationalMapPack(
         const text=new TextDecoder('utf8',{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
         const proof=assertPackImageryProvenance(JSON.parse(text),manifest!.plan);
         if(text!==canonicalJson(proof))throw Error('Imagery provenance must be canonical');
-      }else if(binding.kind==="ROUTING") {
+      }else if(binding.kind==="ROUTING"||binding.kind==='NAVIGATION_BUNDLE') {
         if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw new Error("Offline routing differs from its frozen graph");
       } else if(binding.kind==='APPROACH_NETWORK_MANIFEST'){
         if(entry.byteSize>8*1024**2)throw Error('Approach manifest exceeds its size bound');
@@ -431,9 +435,15 @@ export async function verifyAndMountNationalMapPack(
   if(!manifest||offset+1024!==file.size||new Uint8Array(await file.slice(offset).arrayBuffer()).some(b=>b!==0))
     throw new Error("Offline bundle has trailing or missing bytes");
   await beforeMount?.(manifest);
+  const navigationIndex=manifest.files.findIndex(binding=>binding.kind==='NAVIGATION_BUNDLE');
+  let navigation:MountedNationalMapPack['navigation'];
+  if(navigationIndex>=0){const entry=entries[navigationIndex]!;
+    const installed=await installNavigationDataset(manifest.plan.navigationDataset!,new AbortController().signal,undefined,file.slice(entry.offset,entry.offset+entry.size));
+    navigation={id:installed.id,datasetId:installed.dataset.datasetId};
+  }
   // Validate all bytes before publishing any source into the map protocol.
   const mapBindings=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind==='IMAGERY_PROVENANCE'||binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
+    if(binding.kind==='NAVIGATION_BUNDLE'||binding.kind==='IMAGERY_PROVENANCE'||binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
     const source=manifest.plan.catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the source index");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
@@ -487,5 +497,5 @@ export async function verifyAndMountNationalMapPack(
   mountOfflineGeology(geology,cartaAssets,usageBinding);
   mountFrozenMapLayers({...manifest.plan.mapLayers,layers},manifest.plan.scanCoverage,valueArchives);
   mountPortableApproachNetworks(manifest.plan.approachNetworks??[],networkFiles);
-  return {schemaVersion:manifest.schemaVersion,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
+  return {schemaVersion:manifest.schemaVersion,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest,navigation};
 }

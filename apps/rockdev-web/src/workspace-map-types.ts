@@ -52,6 +52,8 @@ export interface TrailSegmentFacts {
 }
 // Shared contract: tool state remains in the workspace, not in either renderer.
 export type WorkspaceMapProps = {
+  navigation?:import('./navigation-controller.js').NavigationState;
+  onNavigationPan?:()=>void;
   containerColors?:ContainerBoundaryColors;
   presentation?:MapPresentation;
   onMapHits?:(collection:MapHitCollection)=>void;

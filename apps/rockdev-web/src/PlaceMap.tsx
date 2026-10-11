@@ -1,3 +1,6 @@
+import {applyNavigationMap} from './navigation-map.js';
+import {outdoorSources,outdoorMapLayers,applyOutdoorMap,installOutdoorImages} from './outdoor-map-style.js';
+import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {useLanguage} from './language.js';
 import type {WorkspaceApproachDraft,WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import type {ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
@@ -177,6 +180,7 @@ export function catalogStyle(
     const source = sourceName(catalog, vectorBase);
     const prefix = baseLayerPrefix(vectorBase.sourceId);
     const layout = visibility(visibleBaseSourceIds(catalog,baseSourceId).has(vectorBase.sourceId));
+    if('outdoorContract' in vectorBase)continue;
     if (vectorBase.sourceLayer) {
       layers.push({
         id: `${prefix}generic`, type: "line", source, "source-layer": vectorBase.sourceLayer,
@@ -243,6 +247,9 @@ export function catalogStyle(
       );
     }
   }
+  const outdoor=outdoorMapLayers({...catalog,sources:selected} as RockdevMapCatalog,annotations,overlaySourceIds.some(id=>outdoorSources(catalog).some(source=>source.sourceId===id)),_hillshadeEnabled);
+  const outdoorBackground=outdoor.filter(layer=>layer.id.endsWith(':landcover')||layer.id.includes(':texture-'));
+  layers.push(...outdoorBackground as unknown as Record<string,unknown>[]);
   for (const base of bases.filter((source) => source.kind !== "VECTOR_PMTILES")) {
     const prefix = baseLayerPrefix(base.sourceId);
     const layout = visibility(base.sourceId === baseSourceId);
@@ -282,10 +289,15 @@ export function catalogStyle(
         id: `${prefix}contours`, type: "line", source, layout,
         "source-layer": overlay.sourceLayer ?? "contours",
         paint: {
-          "line-color": "#5a4631", "line-opacity": 0.72,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.45, 17, 1.25],
+          "line-color": "#8b694a", "line-opacity": 0.72,
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, ["case",["==",["get","interval"],100],0.8,0.4],17,["case",["==",["get","interval"],100],1.6,0.8]],
         },
       });
+      layers.push({id:`${prefix}contour-labels`,type:'symbol',source,'source-layer':overlay.sourceLayer??'contours',minzoom:11,
+        filter:['all',['has','elevation'],['>=',['coalesce',['get','interval'],0],50]],
+        layout:{...layout,'symbol-placement':'line','symbol-spacing':300,'text-field':['concat',['to-string',['round',['get','elevation']]],' m'],
+          'text-font':[MAP_FONT],'text-size':10,'text-max-angle':25},
+        paint:{'text-color':'#795a3f','text-halo-color':'#fffbea','text-halo-width':1.2}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
       layers.push(
         {
@@ -346,7 +358,7 @@ export function catalogStyle(
     sources[hillshadeSource] = { ...(sources[source] as Record<string, unknown>) };
     layers.push({
       id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source: hillshadeSource,
-      paint: { "hillshade-exaggeration": 0.16, "hillshade-shadow-color": "#59615a",
+      paint: { "hillshade-exaggeration": 0.55, "hillshade-shadow-color": "#59615a",
         "hillshade-highlight-color": "#d6d5cc", "hillshade-accent-color": "#92988e" },
       layout: { visibility: "none" },
     });
@@ -355,6 +367,21 @@ export function catalogStyle(
   // initialization. An arbitrary first BASE source may be on another island,
   // and must not become an uncached prerequisite for opening an offline pack.
   const residentCatalog={...catalog,sources:selected} as RockdevMapCatalog;
+  layers.push(...outdoor.filter(layer=>!outdoorBackground.includes(layer)) as unknown as Record<string,unknown>[]);
+  if(outdoor.length){
+    for(let i=layers.length-1;i>=0;i--){const layer=layers[i]!;
+      // MapLibre's within expression does not support polygon features. Keep
+      // earth/ocean context, but let the outdoor archive own detail fills.
+      if(String(layer.id).startsWith('rockdev-base:')&&['landcover','landuse','park','buildings'].some(id=>String(layer.id).endsWith(':'+id))){
+        layer.filter=['==',1,0];continue;
+      }
+      if(String(layer.id).startsWith('rockdev-base:')&&String(layer.id).endsWith(':water')){
+        layer.filter=['all',['==',['geometry-type'],'Polygon'],['in',['get','kind'],['literal',['ocean','sea','bay']]]];continue;
+      }
+      if(String(layer.id).startsWith('rockdev-base:')&&['landcover','landuse','water','water-lines','waterway','buildings','boundaries','roads'].some(id=>String(layer.id).endsWith(':'+id))||
+        selected.some(source=>source.role==='TRAIL_OVERLAY'&&String(layer.id).startsWith(overlayLayerPrefix(source.sourceId))))layer.filter=outsideOutdoorFilter(residentCatalog,layer.filter);
+    }
+  }
   layers.push(...mapAnnotationLayers(residentCatalog, annotations) as unknown as Record<string, unknown>[]);
   return style as unknown as StyleSpecification;
 }
@@ -597,7 +624,7 @@ function applyTerrainSource(
 
 export function PlaceMap({
   hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
-  mapCatalog, baseSourceId, overlaySourceIds,
+  navigation,onNavigationPan,mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   onNodeSelect, selectedNodeKey, selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS, exploreNode, fanNode,
@@ -768,7 +795,7 @@ export function PlaceMap({
     const releaseRasterRecovery=attachMapLibreRasterRecovery(instance);
     const initializeInteractiveMap = () => {
       if (loaded.current) return;
-      installPoiIcons(instance);
+      installPoiIcons(instance);installOutdoorImages(instance);
       addInteractiveLayers(
         instance,
         hierarchyPlacesRef.current,
@@ -1204,11 +1231,27 @@ export function PlaceMap({
     instance.jumpTo({ center: cameraRequest.center, zoom: cameraRequest.zoom, bearing: cameraRequest.bearing, pitch: 0 });
   }, [active, cameraRequest, mapRevision, mapRevealRevision]);
 
+  const lastNavigationRoute=useRef<import('@stadiamaps/ferrostar').Route|undefined>(undefined);
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!navigation)return;
+    applyNavigationMap(instance,navigation);
+    if(navigation.phase==='PREVIEW'&&navigation.route&&lastNavigationRoute.current!==navigation.route){
+      const bounds=navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});
+    }
+    lastNavigationRoute.current=navigation.route;
+    if(navigation.follow&&navigation.position)instance.easeTo({center:navigation.position,zoom:Math.max(instance.getZoom(),16),duration:300});
+  },[navigation,mapRevision]);
+  useEffect(()=>{const instance=map.current;if(!instance||!onNavigationPan)return;
+    instance.on('dragstart',onNavigationPan);return()=>{instance.off('dragstart',onNavigationPan);};
+  },[onNavigationPan,mapRevision]);
+
   useEffect(() => {
     const instance = map.current;
     if (instance && loaded.current) applyMapAnnotations(instance, mapCatalog,
       { namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled });
-  }, [mapCatalog, mapRevision, namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled]);
+    if(instance&&loaded.current)applyOutdoorMap(instance,mapCatalog,{namesEnabled,roadsEnabled,poisEnabled,poiCategories,buildingsEnabled},
+      outdoorSources(mapCatalog).some(source=>overlaySourceIds.includes(source.sourceId)),hillshadeEnabled);
+  }, [mapCatalog, mapRevision, namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled,overlaySourceIds,hillshadeEnabled]);
 
   useEffect(() => {
     const instance = map.current;

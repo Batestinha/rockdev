@@ -1,3 +1,5 @@
+import {outsideOutdoorFilter} from './outdoor-sources.js';
+import {OUTDOOR_POI_GROUPS,outdoorPoiCategory} from '@topomare/rockdev-contracts';
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM,OSM_ROAD_COLORS,OSM_ROAD_CASING} from './osm-roads.js';
@@ -5,16 +7,16 @@ import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM,OSM_ROAD_COLORS,OSM_ROAD_CASING} from '
 export const MAP_FONT = "Noto Sans Regular";
 export const MAP_GLYPH_URL = "/map-assets/fonts/{fontstack}/{range}.pbf";
 export const POI_CATEGORIES = [
-  { value: "OUTDOORS", label: "Beaches, rocks & viewpoints", kinds: ["beach", "bare_rock", "rock", "peak", "cave_entrance", "viewpoint", "waterfall", "spring", "saddle", "cliff", "nature_reserve"] },
-  { value: "TRANSPORT", label: "Parking & transport", kinds: ["parking", "bicycle_parking", "bus_stop", "bus_station", "station", "halt", "ferry_terminal", "taxi", "airport", "aerodrome"] },
-  { value: "FACILITIES", label: "Water, toilets & services", kinds: ["drinking_water", "toilets", "shower", "picnic_site", "shelter", "information", "clinic", "hospital", "pharmacy", "police"] },
+  { value: "OUTDOORS", label: "Nature", kinds: ["beach", "bare_rock", "rock", "peak", "cave_entrance", "viewpoint", "waterfall", "spring", "saddle", "cliff", "nature_reserve"] },
+  { value: "TRANSPORT", label: "Transport", kinds: ["parking", "bicycle_parking", "bus_stop", "bus_station", "station", "halt", "ferry_terminal", "taxi", "airport", "aerodrome"] },
+  { value: "FACILITIES", label: "Facilities", kinds: ["drinking_water", "toilets", "shower", "picnic_site", "shelter", "information", "clinic", "hospital", "pharmacy", "police"] },
   { value: "FOOD", label: "Food & shops", kinds: ["restaurant", "cafe", "fast_food", "bar", "pub", "supermarket", "convenience", "bakery", "ice_cream"] },
   { value: "STAY", label: "Accommodation", kinds: ["hotel", "hostel", "guest_house", "motel", "apartment", "camp_site", "caravan_site", "alpine_hut"] },
   { value: "OTHER", label: "Other landmarks", kinds: [] },
 ] as const;
-export const DEFAULT_POI_CATEGORIES = POI_CATEGORIES.map(category => category.value);
+export const DEFAULT_POI_CATEGORIES:readonly string[] = ['OUTDOORS'];
 export function poiCategory(kind:string){
-  return POI_CATEGORIES.find(c=>(c.kinds as readonly string[]).includes(kind))?.value??'OTHER';
+  return outdoorPoiCategory(kind);
 }
 export function poiCategoryVisible(kind:string,categories:readonly string[]){return categories.includes(poiCategory(kind));}
 export interface MapAnnotationPreferences {
@@ -22,7 +24,7 @@ export interface MapAnnotationPreferences {
   namesEnabled: boolean; poisEnabled: boolean; poiCategories: readonly string[]; buildingsEnabled: boolean;
 }
 export const DEFAULT_MAP_ANNOTATIONS: MapAnnotationPreferences = {
-  roadsEnabled: false,
+  roadsEnabled: true,
   namesEnabled: true, poisEnabled: true, poiCategories: DEFAULT_POI_CATEGORIES, buildingsEnabled: false,
 };
 const visibility = (enabled: boolean) => ({ visibility: enabled ? "visible" as const : "none" as const });
@@ -35,8 +37,8 @@ const labelLayout = {
 };
 
 export function poiCategoryFilter(categories: readonly string[]): ExpressionSpecification {
-  const known = POI_CATEGORIES.flatMap(category => [...category.kinds]);
-  const selected = POI_CATEGORIES.filter(category => categories.includes(category.value)).flatMap(category => [...category.kinds]);
+  const known = Object.values(OUTDOOR_POI_GROUPS).flat();
+  const selected = Object.entries(OUTDOOR_POI_GROUPS).filter(([category])=>categories.includes(category)).flatMap(([,kinds])=>[...kinds]);
   return ["any", ["in", ["get", "kind"], ["literal", selected]],
     ...(categories.includes("OTHER") ? [["!", ["in", ["get", "kind"], ["literal", known]]]] : [])] as unknown as ExpressionSpecification;
 }
@@ -86,7 +88,7 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
           ...POI_CATEGORIES.filter(category => category.value !== "OTHER").flatMap(category => [[...category.kinds], category.value]), "OTHER"]] as unknown as ExpressionSpecification,
         "icon-size": 0.6, "icon-padding": 4, "icon-pitch-alignment": "viewport", "icon-rotation-alignment": "viewport" } });
   }
-  return layers;
+  return layers.map(layer=>layer.id.endsWith(':place-names')?layer:{...layer,filter:outsideOutdoorFilter(catalog,'filter' in layer?layer.filter:undefined)!});
 }
 
 export function applyMapAnnotations(map: MapLibreMap, catalog: RockdevMapCatalog | undefined, preferences: MapAnnotationPreferences): void {

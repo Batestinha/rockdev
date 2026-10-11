@@ -23,6 +23,7 @@ import {runMapProviderChecks} from './map-provider-browser-checks.mjs';
 import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 import {longOrthophotoCredit,longProviderCredits} from './long-map-credit-fixture.mjs';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema} from '@topomare/rockdev-contracts';
+import {runWorkspaceNavigationChecks} from './workspace-navigation-browser-checks.mjs';
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
@@ -32,6 +33,7 @@ const requestedRoot=process.env.ROCKDEV_TEST_WEB_ROOT;
 assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_ROOT must be absolute');
 const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
+const navigationTesting=retention&&process.env.ROCKDEV_TEST_NAVIGATION==='1';
 const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
 const refiningTerrain=providerTesting&&process.env.ROCKDEV_TEST_REFINING_TERRAIN==='1';
 let fixtureAdmin=retention;
@@ -108,12 +110,21 @@ try{
     if(path==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic full workspace'}});
     if(path==='/api/health/live')return json({ok:true});
     if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:fixtureAdmin,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
+    if(path==='/api/v5/rockdev/map-catalog')return navigationTesting
+      ?json({...catalog,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',trailRoutingGraph:undefined,navigationEnabled:true,navigationDatasets:[],sources:catalog.sources.filter(s=>s.sourceId==='ortofotos')})
+      :route.fulfill({status:404,headers}); // Explicit legacy-catalog compatibility fixture.
+    if(navigationTesting&&path==='/api/v4/rockdev/navigation/route'){
+      assert(['walking','cycling','car'].includes(req.postDataJSON().mode));
+      return bytes(await readFile('apps/rockdev-web/test/fixtures/navigation/valhalla-osrm.json'),'application/json');
+    }
+    if(navigationTesting&&path==='/api/v5/rockdev/geology/context')return route.fulfill({status:503,json:{error:'fixture_geology_unavailable'},headers});
     if(path==='/api/v4/rockdev/map-catalog')return json({...catalog,sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos')
       .map(source=>retention?{...source,attribution:longOrthophotoCredit}:source),
       ...(retention?[{...catalog.sources.find(source=>source.kind==='VECTOR_PMTILES'),sourceId:'owned-roads',title:'Owned OSM road fixture',
         archiveUrl:'https://browser-fixture.invalid/roads.pmtiles',minimumZoom:6,archiveByteSize:roads.length},
         {...catalog.sources.find(source=>source.kind==='VECTOR_TRAILS_PMTILES'),sourceId:'owned-trails',title:'Owned OSM trail fixture',
           archiveUrl:'https://browser-fixture.invalid/roads.pmtiles',archiveByteSize:roads.length}]:[])]});
+    if(path==='/api/v4/rockdev/map-preferences')return json({schemaVersion:1,actorId:'10000000-0000-4000-8000-000000000099',categories:['OUTDOORS']});
     if(path==='/api/v4/rockdev/map-layers')return json({...rasterMapLayers,generatedAt:new Date().toISOString()});
     if(path.startsWith('/api/v4/rockdev/map-layer-tiles/'))return bytes(raster);
     if(path==='/api/v2/rockdev/maps/3d/configuration')return json({schemaVersion:2,
@@ -166,7 +177,11 @@ try{
   const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor({timeout:60000});
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   if(retention){
-    if(providerTesting){
+    if(navigationTesting){
+      await context.grantPermissions(['geolocation'],{origin:base});
+      await context.setGeolocation({longitude:-93.2,latitude:44.9,accuracy:5});
+      await runWorkspaceNavigationChecks(page,{functional,output});
+    }else if(providerTesting){
       await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
         ...(refiningTerrain?{refineTerrain:async()=>{
           releaseFine();
@@ -190,7 +205,7 @@ try{
         await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);
       }});
     }
-    assert.equal(starts,2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
+    assert.equal(starts,navigationTesting?0:2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
     await page.screenshot({path:join(output,'workspace.png')});
   }else{
   await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();

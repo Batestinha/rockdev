@@ -87,6 +87,7 @@ export function prepareMainlandTopographicDeployment(input:{previous:unknown;rec
       derivation:{algorithm,sourceReleaseId:'MDT10m2024_PTcontinente',sourceSha256:sourceSha,receiptSha256}}
       :{kind:'VECTOR_PMTILES',role:'LIDAR_CONTOURS',sourceLayer:'contours'}),
   }));
+  if(previous.schemaVersion===6)throw Error('Use an outdoor-aware terrain publication after deployment v6');
   const corrected=reviewedOrthophotoQuality(previous.catalog),fallbacks=reviewedOrthophotoFallbacks();
   if(fallbacks.some(fallback=>corrected.some(source=>source.sourceId===fallback.sourceId)))
     throw Error('A reviewed fallback already exists; review its immutable version before publishing');

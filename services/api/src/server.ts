@@ -1,3 +1,6 @@
+import {NavigationService,NavigationError} from './rockdev/navigation-service.js';
+import {mapCatalogV4,RockdevMapCatalogV5Schema,type RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
+import {MapPreferencesService,MapPreferencesConflict} from './rockdev/map-preferences-service.js';
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import {localizeContainerNames} from './rockdev/container-names.js';
 import { RockdevOfflineSyncV9Error, RockdevOfflineSyncV9Service } from "./rockdev/offline-sync-v9-service.js";
@@ -292,7 +295,10 @@ export function createServer(input: {
     serviceToken: string;
     maximumPngBytes: number;
   };
-  mapCatalog?: RockdevMapCatalogV4;
+  mapCatalog?: RockdevNationalMapCatalog;
+  navigationOrigin?:string;
+  outdoorMapEnabled?:boolean;
+  offlineNavigationEnabled?:boolean;
   nationalMap?: { cacheRoot: string; archiveRoot: string };
   discoveryWorker?: { token: string; imageDigest: string };
   dgtAgentImageDigest?: string;
@@ -331,6 +337,7 @@ export function createServer(input: {
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const groupingPolicy=new RockdevGroupingPolicyService(input.pool);
   const mapAppearance=new RockdevMapAppearanceService(input.pool);
+  const mapPreferences=new MapPreferencesService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
@@ -350,7 +357,14 @@ export function createServer(input: {
   const discovery = new DiscoveryService(input.pool,input.discoveryWorker?{imageDigest:input.discoveryWorker.imageDigest}:{});
   const nationalAcquisition = new NationalAcquisitionService(input.pool);
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);
-  const nationalCatalog=input.mapCatalog;
+  const nationalCatalog=input.mapCatalog?mapCatalogV4(input.mapCatalog):undefined;
+  const navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,input.mapCatalog?.territory):undefined;
+  const publicMapCatalog=nationalCatalog?RockdevMapCatalogV5Schema.parse({...nationalCatalog,
+    schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',trailRoutingGraph:undefined,
+    navigationEnabled:Boolean(navigation)||(Boolean(input.offlineNavigationEnabled)&&input.mapCatalog?.schemaVersion===5&&input.mapCatalog.navigationDatasets.length>0),
+    sources:input.outdoorMapEnabled?input.mapCatalog!.sources:nationalCatalog.sources,
+    navigationDatasets:input.offlineNavigationEnabled&&input.mapCatalog?.schemaVersion===5?input.mapCatalog.navigationDatasets:[],
+  }):undefined;
   const mapLayers=new MapLayerService(input.pool);
   const nationalTiles=nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
     new NationalTileCache(input.pool,input.nationalMap.cacheRoot),{archiveRoot:input.nationalMap.archiveRoot,
@@ -403,9 +417,9 @@ export function createServer(input: {
   const offline = new RockdevOfflineFieldService(
     input.pool,
     input.access,
-    input.mapCatalog,
+    nationalCatalog,
   );
-  const nationalMapPacks = new NationalMapPackService(input.pool, input.mapCatalog,approachNetwork);
+  const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork);
 
   server.get("/v6/rockdev/browse/paths",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async()=>{
@@ -600,6 +614,8 @@ export function createServer(input: {
           : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
+    if(error instanceof NavigationError)return reply.code(error.status).send({error:error.code,message:error.message});
+    if(error instanceof MapPreferencesConflict)return reply.code(409).send({error:'idempotency_conflict',message:error.message});
     if(error instanceof RockdevMapAppearanceError)return reply.code(409).send({error:error.code,message:error.message});
     if(error instanceof RockdevGroupingPolicyError)return reply.code(error.code==='grouping_scope_too_large'?422:409)
       .send({error:error.code,message:error.message});
@@ -767,6 +783,15 @@ export function createServer(input: {
 
   registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
+  server.get('/v5/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
+    return reply.header('cache-control','private, no-store').send(publicMapCatalog);
+  }));
+  server.post('/v4/rockdev/navigation/route',{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    if(!navigation)return reply.code(503).send({error:'navigation_unavailable'});
+    try{return await navigation.route(request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.get("/v4/rockdev/map-catalog", async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!input.featureFlags?.spatialEpoch || !nationalCatalog) return reply.code(503).send({error:"map_catalog_unavailable"});
     return nationalCatalog;
@@ -1083,7 +1108,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8,9,10,11]){
+  for(const version of [5,6,7,8,9,10,11,12]){
   if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1179,6 +1204,14 @@ export function createServer(input: {
   });
 
   {
+  server.get('/v4/rockdev/map-preferences',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapPreferences.read(actor.topomareUserId);}catch(error){return domainError(error,reply);}
+  }));
+  server.patch('/v4/rockdev/map-preferences',{bodyLimit:2048},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    reply.header('cache-control','private, no-store');
+    try{return await mapPreferences.patch(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.get('/v1/rockdev/map-appearance',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     reply.header('cache-control','private, no-store');
     try{return await mapAppearance.read();}catch(error){return domainError(error,reply);}

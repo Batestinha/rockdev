@@ -1303,3 +1303,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) .rockdev-map-frame { --map-credit-bottom: calc(var(--rockdev-mobile-intermediate-height) + 4px); }
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) .rockdev-map-frame { --map-credit-bottom: calc(var(--rockdev-mobile-near-full-height) + 4px); }
 }
+
+.rockdev-navigation-panel{position:absolute;right:12px;top:72px;z-index:6;width:min(300px,calc(100% - 24px));max-height:55vh;overflow:auto;padding:12px;border-radius:10px;background:var(--workspace-ffffff);color:var(--workspace-17382d);box-shadow:0 2px 10px #0003;font-size:13px}
+.rockdev-navigation-panel .ant-btn,.rockdev-navigation-panel .ant-select{margin:4px 4px 4px 0}.rockdev-navigation-panel p{margin:6px 0}
+.rockdev-navigation-panel:not([open]){width:auto;max-width:calc(100% - 24px)}
+.rockdev-navigation-panel>summary{font-weight:600;cursor:pointer}.rockdev-navigation-panel[open]>summary{margin-bottom:8px}

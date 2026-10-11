@@ -143,6 +143,8 @@ services:
       ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-key
       ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE: /run/secrets/drawpile-activity-token
       ROCKDEV_MAP_CATALOG_FILE: /map-data/catalog.json
+      ROCKDEV_OUTDOOR_MAP_ENABLED: ${ROCKDEV_OUTDOOR_MAP_ENABLED:-false}
+      ROCKDEV_OFFLINE_NAVIGATION_ENABLED: ${ROCKDEV_OFFLINE_NAVIGATION_ENABLED:-false}
       ROCKDEV_MAP_CACHE_ROOT: /map-cache
       ROCKDEV_DISCOVERY_TOKEN_FILE: /run/secrets/detector-import-token
       ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector

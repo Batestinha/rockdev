@@ -28,9 +28,9 @@ export function presentWorkspaceMap(props:WorkspaceMapProps):WorkspaceMapProps {
   const presentation=props.presentation;if(!presentation)return props;
   const {accessOverlay,...rest}=props;
   const overlays=props.mapCatalog?.sources.filter(source=>
-    presentation.overlays.trails&&source.role==='TRAIL_OVERLAY'||presentation.basemap==='TOPOGRAPHIC'&&source.sourceId===TOPO_CONTOUR_SOURCE).map(source=>source.sourceId)??[];
+    presentation.overlays.trails&&(source.role==='TRAIL_OVERLAY'||'outdoorContract' in source)||presentation.basemap==='TOPOGRAPHIC'&&source.sourceId===TOPO_CONTOUR_SOURCE).map(source=>source.sourceId)??[];
   return {...rest,rasterStates:presentation.underlays,roadsEnabled:presentation.overlays.roads,poisEnabled:presentation.overlays.pois,
-    showScanCoverage:presentation.overlays.scanCoverage,hillshadeEnabled:presentation.basemap==='TOPOGRAPHIC',overlaySourceIds:overlays,
+    showScanCoverage:presentation.overlays.scanCoverage,hillshadeEnabled:presentation.basemap==='TOPOGRAPHIC'&&!presentation.underlays.some(layer=>layer.visible&&layer.opacity>=1),overlaySourceIds:overlays,
     ...(accessOverlay&&(presentation.overlays.approaches||props.approachDraft)?{accessOverlay}:{})};
 }
 export function migrateUnderlays(input:unknown,threeD=false):MapLayerState[]{

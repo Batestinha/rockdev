@@ -27,6 +27,65 @@ geodata and a 20% free bulk-storage reserve. Evidence and active inputs are
 pinned. Online browsing and selected offline packs do not require any places.
 Historical contracts and snapshots remain readable; deployed SQL is append-only.
 
+## Outdoor display and navigation release
+
+The outdoor display source is an immutable OSM PMTiles archive with its own
+versioned feature contract. Catalog v5 selects that archive for detailed ways,
+land cover, water, infrastructure, boundaries and POIs; Protomaps supplies general
+geographic context. Renderers suppress overlapping legacy detail. Catalog v4 and
+existing offline packs retain their original readers. Existing DGT terrain and
+100/50/10 m contours remain the elevation sources; island elevation acquisition is
+outside this release. Aerial imagery remains the initial view. Plain omits
+contours, hillshade and textures while retaining shared ways and POIs.
+
+Ferrostar controls foreground guidance, with route previews, progress, arrival,
+location-quality handling and rerouting. The private Valhalla service computes
+online walking, cycling and car routes. RouteWasm computes routes and reroutes in
+a browser worker from the separately verified OPFS graph. Native Valhalla 3.9.1
+graph tiles are qualified against the pinned RouteWasm 4.0.0 engine on Chrome and
+Firefox. No display geometry is used as a routable graph or analytical input.
+Background guidance pauses when the page is hidden; the interface tells users to
+keep Rockdev visible and waits for a fresh location before resuming.
+
+Map-pack v12 optionally includes the complete Portugal navigation graph so routes
+can cross the selected display extent. Its download size is shown before request.
+This release uses approximately 579 MB for that graph, including all hierarchy
+levels and mainland, Madeira and Azores coverage. Runtime and graph hashes, version,
+coverage and byte inventory are bound by the pack and deployment-v6 contracts.
+Partial or corrupt downloads do not become ready. Legacy packs remain usable with
+their available data and show whether navigation data is present.
+
+POI preferences use authenticated `/v4/rockdev/map-preferences` GET/PATCH requests.
+Each actor's category mutations queue locally and are acknowledged independently;
+retries cannot replay an old choice over newer accepted changes. Nature is the
+initial category, including natural springs and viewpoints. Services are opt-in,
+and an intentionally empty selection remains empty. New packs contain every POI
+category. All original symbols, textures, fonts and legend resources are available
+offline. Renderer classification, SAC colors and pictograms share one contract;
+Google's native line API uses solid lines and exposes the complete mapped tags on
+selection.
+
+Build display and routing outputs independently with `extract-outdoor-features.py`,
+`build-outdoor-display.ts` and `build-navigation-bundle.ts`. Bind their separate
+receipts to one OSM snapshot using `prepare-outdoor-deployment.ts`; keep all previous
+archives and retired routing receipts. `prepare-navigation-image.ts` verifies the
+same bundle and reproduces the bounded native configuration. A full v6 release
+build requires `--navigation-config` pointing to the original receipt-bound native
+configuration. Apply append-only migrations 277 and 278,
+then publish the image-only API, web, map-pack worker, operator, acquisition and
+navigation images through the signed host release system. The host's navigation
+allowlist transition precedes the application cutover. Preserve the previous signed
+release, catalog, manifest, runtime configuration and generated security overlay;
+rollback restores that matching set before the previous application is reloaded.
+Run host builds through `topomare-guarded-build` with the expected growth reservation.
+
+Qualification covers real offline/cold-start route generation and rerouting on a
+Pixel 7a and Galaxy S9 in Chrome and Firefox, plus recorded location playback for
+guidance. It does not represent a live walking GPS or background-navigation test.
+Renderer fixtures exercise camera retention, picking, decluttering and existing
+decode budgets; real archive views cover Arrábida, Sintra, Lisbon, Estrela and islands
+at overview/close scales with vector and aerial backgrounds.
+
 ## Execution record
 
 - Local branch `feat/national-coverage` is based on the exact production head.

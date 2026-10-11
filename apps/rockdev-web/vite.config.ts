@@ -4,11 +4,12 @@ import { VitePWA } from "vite-plugin-pwa";
 import {readFileSync,readdirSync,createReadStream,statSync} from 'node:fs';
 import {resolve,sep,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {navigationRuntimePlugin} from './navigation-runtime-plugin.js';
 
 export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
 export const ROCKDEV_SERVICE_WORKER_IMPORTS = [] as const;
 export const ROCKDEV_OFFLINE_ASSET_GLOBS = [
-  "**/*.{js,css,html,svg,woff2,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt",
+  "**/*.{js,css,html,svg,woff2,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt", "navigation-runtime/NOTICE.txt",
 ] as const;
 export const ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES = 33_554_432;
 
@@ -19,8 +20,10 @@ export default defineConfig(({ mode }) => {
     environment.ROCKDEV_DEV_PLATFORM_PROXY_TARGET ?? "http://127.0.0.1:3200";
 
   return {
+    worker:{format:'es'},
     plugins: [
       react(),
+      navigationRuntimePlugin(),
       {name:'cesium-static-runtime',
         configureServer(server){
           const root=fileURLToPath(new URL('../../node_modules/cesium/Build/Cesium/',import.meta.url));

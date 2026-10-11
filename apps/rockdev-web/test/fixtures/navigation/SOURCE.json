@@ -1,0 +1,5 @@
+{
+  "source": "https://github.com/stadiamaps/ferrostar",
+  "commit": "4e2d7f647952c0a4060efd584e6edfc6148092b9",
+  "fixture": "common/ferrostar/src/fixtures/valhalla_osrm_response.json"
+}

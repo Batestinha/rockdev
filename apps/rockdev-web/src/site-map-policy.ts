@@ -78,8 +78,8 @@ export function visibleBaseSourceIds(catalog:RockdevMapCatalog,selectedId:string
   const defaultId=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP')?.sourceId;
   const ids=new Set(selectedId?[selectedId]:defaultId?[defaultId]:[]);
   const selected=catalog.sources.find(source=>source.sourceId===selectedId);
-  if(selected&&usesVectorFallback(selected)) {
-    const vector=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP');
+  if(selected&&(usesVectorFallback(selected)||'outdoorContract' in selected)) {
+    const vector=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP'&&!('outdoorContract' in source));
     if(vector)ids.add(vector.sourceId);
   }
   return ids;
@@ -88,7 +88,7 @@ export function visibleBaseSourceIds(catalog:RockdevMapCatalog,selectedId:string
 export function overlayLayerIds(source: RockdevMapSource): string[] {
   const prefix = overlayLayerPrefix(source.sourceId);
   if (source.role === "LIDAR_SLOPE") return [`${prefix}slope`];
-  if (source.role === "LIDAR_CONTOURS") return [`${prefix}contours`];
+  if (source.role === "LIDAR_CONTOURS") return [`${prefix}contours`, `${prefix}contour-labels`];
   if (source.role === "GEOLOGY_OVERLAY") return [`${prefix}geology`];
   if (source.role === "TRAIL_OVERLAY") {
     return [`${prefix}casing`, `${prefix}trails`, `${prefix}labels`];

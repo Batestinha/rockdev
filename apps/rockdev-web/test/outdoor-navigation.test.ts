@@ -1,0 +1,68 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec';
+import {classifyOutdoorFeature,outdoorWayFacts,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {outdoorMapLayers} from '../src/outdoor-map-style.js';
+import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers} from '../src/map-annotations.js';
+import {MapPreferenceQueue} from '../src/map-preferences.js';
+import {abortableNavigation,boundedRouteBytes} from '../src/navigation-provider.js';
+
+function memoryStorage():Storage{const data=new Map<string,string>();return {get length(){return data.size;},key:i=>[...data.keys()][i]??null,
+  getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v);},removeItem:k=>{data.delete(k);},clear:()=>data.clear()};}
+const actor='11111111-1111-4111-8111-111111111111';
+afterEach(()=>vi.restoreAllMocks());
+describe('outdoor display semantics',()=>{
+  it('keeps paved paths and unknown attributes, and never exposes MTB or route-network decoration',()=>{
+    const paved=classifyOutdoorFeature({highway:'path',surface:'asphalt','mtb:scale':'4',network:'lwn',ref:'PR 1'},'LineString');
+    expect(paved[0]?.layer).toBe('trails');expect(paved[0]?.properties).not.toHaveProperty('mtb:scale');
+    expect(paved[0]?.properties).not.toHaveProperty('network');
+    expect(outdoorWayFacts(paved[0]!.properties)).toMatchObject({surface:'paved',difficulty:null,visibility:'unknown',restricted:false});
+    expect(outdoorWayFacts({highway:'footway'})).toMatchObject({surface:'unknown',track:null,difficulty:null});
+  });
+  it.each(OUTDOOR_DIFFICULTIES)('classifies $tag from its actual tag',difficulty=>{
+    expect(outdoorWayFacts({highway:'path',sac_scale:difficulty.tag})).toMatchObject({color:difficulty.color,difficulty:difficulty.grade});
+  });
+  it('classifies intermittent water, natural lines, restrictions and opt-in services independently',()=>{
+    expect(classifyOutdoorFeature({waterway:'stream',intermittent:'yes'},'LineString')[0]).toMatchObject({layer:'water',properties:{intermittent:'yes'}});
+    expect(classifyOutdoorFeature({natural:'earth_bank'},'LineString')[0]?.layer).toBe('natural');
+    expect(classifyOutdoorFeature({amenity:'drinking_water'},'Point')[0]?.properties).toMatchObject({category:'FACILITIES',icon:'water'});
+    expect(classifyOutdoorFeature({natural:'spring'},'Point')[0]?.properties.category).toBe('OUTDOORS');
+    expect(outdoorWayFacts({highway:'path',foot:'no'}).restricted).toBe(true);
+  });
+  it('produces a valid style and retains general place names with authoritative detail',()=>{
+    const catalog={sources:[{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1',
+      coverage:rectangle([-32,29,-5,43])},{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'context',vectorSchema:'PROTOMAPS'}]} as unknown as RockdevMapCatalog;
+    const layers=[...outdoorMapLayers(catalog,DEFAULT_MAP_ANNOTATIONS,true,true),...mapAnnotationLayers(catalog,DEFAULT_MAP_ANNOTATIONS)];
+    const errors=validateStyleMin({version:8,glyphs:'https://example.test/{fontstack}/{range}.pbf',sources:{
+      'rockdev-map-outdoor':{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']},
+      'rockdev-map-context':{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']}},layers});
+    expect(errors.map(e=>e.message)).toEqual([]);
+    expect(layers.find(l=>l.id.endsWith('place-names'))).toBeDefined();
+    expect(outdoorMapLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,poiCategories:[]},false,false)
+      .filter(l=>l.id.includes('texture-')).every(l=>l.layout?.visibility==='none')).toBe(true);
+  });
+});
+describe('actor map preferences',()=>{
+  it('preserves empty selections and ordered rapid edits across tabs and clock changes',()=>{
+    const storage=memoryStorage(),a=new MapPreferenceQueue(actor,storage),b=new MapPreferenceQueue(actor,storage);
+    vi.spyOn(Date,'now').mockReturnValue(100);
+    a.change('OUTDOORS',false);b.change('OUTDOORS',true);a.change('OUTDOORS',false);
+    expect(a.categories()).toEqual([]);expect(a.pending().map(p=>p.categories.OUTDOORS)).toEqual([false,true,false]);
+    expect(new MapPreferenceQueue('22222222-2222-4222-8222-222222222222',storage).categories()).toEqual(['OUTDOORS']);
+    expect(()=>a.accept({schemaVersion:1,actorId:crypto.randomUUID(),categories:[]})).toThrow(/different account/);
+  });
+  it('acks only its own mutation while retaining pending changes over a new server snapshot',()=>{
+    const a=new MapPreferenceQueue(actor,memoryStorage());a.change('OUTDOORS',false);a.change('FOOD',true);
+    a.accept({schemaVersion:1,actorId:actor,categories:['TRANSPORT']},a.pending()[0]!.mutationId);
+    expect(a.categories()).toEqual(['TRANSPORT','FOOD']);expect(a.pending()).toHaveLength(1);
+  });
+});
+describe('bounded navigation work',()=>{
+  it('rejects a terminated worker even if the SDK promise never settles',async()=>{
+    const controller=new AbortController(),result=abortableNavigation(new Promise(()=>{}),controller.signal);
+    controller.abort();await expect(result).rejects.toMatchObject({name:'AbortError'});
+  });
+  it('bounds streamed responses without trusting content-length',async()=>{
+    const response=new Response(new Uint8Array(4*1024**2+1));await expect(boundedRouteBytes(response)).rejects.toThrow(/bound/);
+    expect(new TextDecoder().decode(await boundedRouteBytes(new Response('{}')))).toBe('{}');
+  });
+});

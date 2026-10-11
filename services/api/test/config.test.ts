@@ -12,6 +12,15 @@ afterEach(async () => {
 });
 
 describe("Rockdev API startup configuration", () => {
+  it('enables the independently gated outdoor display and offline routing settings',async()=>{
+    const fixture=await createFixture();
+    const defaults=await loadConfig(fixture.environment);
+    expect(defaults.outdoorMapEnabled).toBe(false);expect(defaults.offlineNavigationEnabled).toBe(false);
+    const config=await loadConfig({...fixture.environment,ROCKDEV_OUTDOOR_MAP_ENABLED:'true',ROCKDEV_OFFLINE_NAVIGATION_ENABLED:'true',
+      ROCKDEV_NAVIGATION_ORIGIN:'http://navigation:8002'});
+    expect(config.outdoorMapEnabled).toBe(true);expect(config.offlineNavigationEnabled).toBe(true);
+    expect(config.navigationOrigin).toBe('http://navigation:8002');
+  });
   it("accepts RockDB's public API mount without allowing unrelated paths", async () => {
     const fixture = await createFixture();
     const config = await loadConfig({

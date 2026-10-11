@@ -113,7 +113,7 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
             if(parsed.releaseId!==network.binding.releaseId||!network.shardIds.includes(parsed.shardId)||descriptor?.sha256!==file.sha256||
               canonicalJson(parsed.bounds)!==canonicalJson(descriptor.bounds))throw Error('Authoring network shard identity changed');
           }
-        } else if(file.kind!=="ROUTING") {
+        } else if(file.kind!=="ROUTING"&&file.kind!=="NAVIGATION_BUNDLE") {
           const bytes=Buffer.alloc(127);await readFully(h,bytes,offset);
           const header=parsePmtilesHeader(bytes,entry.size);
           if(header.minimumZoom<file.minimumZoom!||header.maximumZoom>file.maximumZoom!)throw new Error("Map tile zoom differs from plan");

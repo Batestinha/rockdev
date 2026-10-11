@@ -58,7 +58,7 @@ export function RockdevOfflinePanel({
   return (
     <Card size="small" className="offline-panel">
       <Space direction="vertical" className="site-detail-stack">
-        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
+        {(mapCatalog?.schemaVersion===4||mapCatalog?.schemaVersion===5) ? <NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
           viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
           {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/> : null}
         <Space wrap>

@@ -26,8 +26,8 @@ describe('independent OSM roads across renderers',()=>{
   it('migrates old saved preferences without losing trails or POIs',()=>{
     expect(parseOsmLayerPreferences('{"trails":false,"pois":true}')).toEqual({roads:false,trails:false,pois:true});
     expect(parseOsmLayerPreferences('{"roads":true,"trails":false,"pois":false}')).toEqual({roads:true,trails:false,pois:false});
-    expect(parseOsmLayerPreferences('bad')).toEqual({roads:false,trails:true,pois:true});
-    expect(parseOsmLayerPreferences('null')).toEqual({roads:false,trails:true,pois:true});
+    expect(parseOsmLayerPreferences('bad')).toEqual({roads:true,trails:true,pois:true});
+    expect(parseOsmLayerPreferences('null')).toEqual({roads:true,trails:true,pois:true});
   });
   it('classifies only actual roads, without enabling paths, rail or ferry lines',()=>{
     for(const kind of ['highway','major_road','minor_road'])expect(isOsmRoad({kind})).toBe(true);
@@ -52,6 +52,6 @@ describe('independent OSM roads across renderers',()=>{
     const roads=layers.filter(layer=>layer.id.endsWith('roads-fill')||layer.id.endsWith('roads-casing'));
     expect(roads).toHaveLength(2);expect(roads.every(layer=>layer.layout?.visibility==='visible')).toBe(true);
     expect(layers.find(layer=>layer.id.endsWith('street-names'))?.layout?.visibility).toBe('none');
-    expect(mapAnnotationLayers(catalog,DEFAULT_MAP_ANNOTATIONS).find(layer=>layer.id.endsWith('roads-fill'))?.layout?.visibility).toBe('none');
+    expect(mapAnnotationLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:false}).find(layer=>layer.id.endsWith('roads-fill'))?.layout?.visibility).toBe('none');
   });
 });

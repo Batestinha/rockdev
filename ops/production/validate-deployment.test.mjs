@@ -16,6 +16,7 @@ import {
   validateGeospatialDeploymentManifest,
   validateReleaseEnvironment,
   validateRenderedCompose,
+  validateNavigationBoundary,
   validateMerginCommandWorkers,
   validateMerginProvisioningManifest,
 } from "./validate-deployment.mjs";
@@ -228,11 +229,16 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
       }, processFixture, { error(value) {
         assert.deepEqual(JSON.parse(value), { event: "dgt_agent_tick_failed", code: "fixture_failure" });
         events.push("sanitized-error");
+      }, log(value) {
+        const result=JSON.parse(value);
+        assert.equal(result.schemaVersion,'topomare.worker-result.v1');
+        assert.equal(result.outcome,'failed');
+        assert.ok(!value.includes(failure.message),'worker result must not expose internal failures');
       } }, () => {
         throw new Error("one-shot or stopped entrypoint must not sleep");
       },dgtQuantumMilliseconds,runDgtQuantum,{now:()=>elapsed});
     } catch (error) { rejection = error; }
-    return { events, rejection, failure };
+    return { events, rejection, failure, exitCode:processFixture.exitCode };
   }
 
   await t.test("enabled one-shot refreshes then claims exactly once", async () => {
@@ -253,7 +259,8 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
   for (const failAt of ["refresh", "claim"]) {
     await t.test(`${failAt} failure remains terminal and sanitized`, async () => {
       const result = await scenario({ failAt });
-      assert.equal(result.rejection, result.failure);
+      assert.equal(result.rejection, undefined);
+      assert.equal(result.exitCode,1);
       assert.equal(result.events.at(-1), "sanitized-error");
       assert.equal(result.events.filter((event) => event === "claim-one").length, failAt === "claim" ? 1 : 0);
     });
@@ -894,4 +901,21 @@ test("activity overlay remains opt-in, private and confined to its owning servic
     assert.throws(()=>validateRenderedCompose(writable,settings,{allowExample:true}),/activity_provider_boundary_invalid/u);
     assert.throws(()=>validateRenderedCompose(model,environment,{allowExample:true}),/activity_network_invalid/u);
   } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
+
+test("navigation uses a private, bounded image service selected by its release image", async()=>{
+  const directory=await mkdtemp(join(tmpdir(),"rockdev-navigation-compose-"));
+  try{
+    const file=join(directory,"release.env"), image="ghcr.io/batestinha/rockdev-navigation@sha256:"+"a".repeat(64);
+    await writeFile(file,(await readFile(environmentPath,"utf8"))+"\nROCKDEV_NAVIGATION_IMAGE="+image+"\n");
+    const env=parseEnvironment(await readFile(file,"utf8")),model=renderCompose(file);
+    assert.doesNotThrow(()=>validateRenderedCompose(model,env,{allowExample:true}));
+    for(const mutate of [m=>m.services.navigation.ports=[{published:"8002"}],m=>m.services.navigation.networks.egress={},
+      m=>m.services.navigation.user="0:0",m=>m.services.navigation.mem_limit*=2,m=>m.services.navigation.restart="always",
+      m=>m.services.navigation.volumes=[{source:"/",target:"/host"}],m=>m.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN="https://other.invalid"]){
+      const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateNavigationBoundary(changed,env),/navigation_boundary_invalid/);
+    }
+    assert.throws(()=>validateNavigationBoundary(model,environment),/navigation_service_flag_mismatch/);
+  }finally{await rm(directory,{recursive:true,force:true});}
 });

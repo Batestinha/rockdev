@@ -6,7 +6,7 @@ import sharp from "sharp";
 export * from './lneg-composite.js';
 import { PMTiles } from "pmtiles";
 import { canonicalJson, coverageAtTile, boundsIntersect, polygonBounds, tileBounds,compareOrthophotoQuality,ORTHOPHOTO_SELECTION_POLICY,
-  type ResolvedImagerySource,type RockdevCoverageV4, type RockdevGeoJsonArea, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+  type ResolvedImagerySource,type RockdevCoverageV4, type RockdevGeoJsonArea, type RockdevNationalMapCatalog } from "@topomare/rockdev-contracts";
 import type { Pool as DatabasePool } from "pg";
 
 const SIZE=256, MAX_BYTES=8*1024*1024, GIB=1024**3;
@@ -243,7 +243,7 @@ export class NationalTileService {
   private readonly health=new Map<string,{failure:string;retryAt:number}>();
   private readonly tileFailures=new Map<string,{sourceId:string;failure:string;retryAt:number}>();
   private readonly probes=new Map<string,Promise<Buffer>>();
-  constructor(readonly catalog:RockdevMapCatalogV4,private readonly cache:TileCache,
+  constructor(readonly catalog:RockdevNationalMapCatalog,private readonly cache:TileCache,
     private readonly options:{fetch?:typeof fetch;archiveRoot?:string;extent?:TileExtent;publishedImagery?:PublishedImageryProvider;recordProvenance?:boolean;offlineOnly?:boolean;
       health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>}={}) {}
   providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}

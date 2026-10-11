@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Checkbox, InputNumber, Select, Space, Tag, Typography } from "antd";
 import { Download, Upload } from "lucide-react";
-import { ORTHOPHOTO_SELECTION_POLICY,NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+import { ORTHOPHOTO_SELECTION_POLICY,NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevNationalMapCatalog } from "@topomare/rockdev-contracts";
 import { createNationalMapPack, loadNationalMapPack } from "./national-map-pack-api.js";
 import { type MountedNationalMapPack } from "./offline-pmtiles.js";
 import { downloadAndInstallMapPack, installMapPackFromFile, installedMapPacks, openInstalledMapPack, reopenInstalledMapPacks,
@@ -13,7 +13,7 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {sharedApproachesEnabled} from './combined-features.js';
 
 export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevision,sourceSha256,basemap='PLAIN',viewport,online,actorId,onMounted,onSavePhotos,onSaveWorkspace}:{
-  catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
+  catalog:RockdevNationalMapCatalog;sourceIds:string[];layerIds:string[];layers:MapLayerDescriptor[];viewport?:RockdevMapViewport|undefined;online:boolean;
   actorId:string;
   mapRevision?:string|undefined;sourceSha256?:string|undefined;
   basemap?:'TOPOGRAPHIC'|'PLAIN';
@@ -33,6 +33,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   });
   const [error,setError]=useState<string>();const [busy,setBusy]=useState(false);const [progress,setProgress]=useState<number>();
   const [includePhotos,setIncludePhotos]=useState(false);
+  const [includeNavigation,setIncludeNavigation]=useState(true);
+  const navigationArea=catalog.schemaVersion===5&&viewport?catalog.navigationDatasets.find(area=>{
+    const b=area.coverage;return viewport.west>=b.west&&viewport.east<=b.east&&viewport.south>=b.south&&viewport.north<=b.north;
+  }):undefined;
   const [photoProgress,setPhotoProgress]=useState<{saved:number;total:number}>();
   const [photoResult,setPhotoResult]=useState<{photos:number;bytes:number}>();
   const [mounted,setMounted]=useState<MountedNationalMapPack>();const input=useRef<HTMLInputElement>(null);
@@ -70,7 +74,8 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
         if(workspace?.schemaVersion!==14)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
       if(!mapRevision)throw Error('Wait for the map imagery publication revision before saving this area.');
-      const selection={schemaVersion:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
+      const selection={schemaVersion:catalog.schemaVersion===5?12 as const:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
+        ...(includeNavigation&&navigationArea?{navigationDatasetId:navigationArea.datasetId}:{}),
         presentation:{basemap,imageryPolicy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:mapRevision},
         layerIds:[...new Set([...layerIds.filter(id=>id!=='ortofotos'),'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds};
@@ -124,6 +129,10 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       <Checkbox checked={includePhotos} disabled={!onSavePhotos} onChange={event=>setIncludePhotos(event.target.checked)}>
         {t("Save protected photos separately with this area")}
       </Checkbox>
+      <Checkbox checked={includeNavigation&&!!navigationArea} disabled={!navigationArea} onChange={event=>setIncludeNavigation(event.target.checked)}>
+        {t('Include offline routing and navigation')}
+      </Checkbox>
+      <Typography.Text type="secondary">{navigationArea?t('Navigation data: {size} MB',{size:(navigationArea.bundle.byteSize/1024**2).toFixed(0)}):t('Offline navigation data is not yet available for this extent.')}</Typography.Text>
       {sharedApproachesEnabled?<Select mode="multiple" aria-label={t('Saved Sector approaches')} placeholder={t('Include saved Sector approaches')}
         style={{width:'100%'}} disabled={!savedSectors.length} maxCount={128} value={savedSectorIds} onChange={setSavedSectorIds}
         showSearch optionFilterProp="label" options={savedSectors.map(p=>({value:p.placeId,label:p.name??p.placeId}))}/>:null}
@@ -151,7 +160,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       <Typography.Text type="secondary">{t("Only selected map sources and layers are saved. A transparent gap means that layer has no saved coverage here. Server downloads expire after seven days.")}</Typography.Text>
       <Typography.Text type="secondary">{t("Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.")}</Typography.Text>
       <Button size="small" disabled={busy} onClick={()=>{void removeGeographicSearchRegions().catch(e=>setError(e instanceof Error?e.message:t("Could not remove downloaded search")));}}>{t("Remove downloaded place search")}</Button>
-      {mounted?<Typography.Text type="secondary">{t("The open bundle covers {south}–{north}° N, {east}–{west}° W. Downloaded layers are available within this extent.",{south:mounted.manifest.plan.request.bounds.south.toFixed(3),north:mounted.manifest.plan.request.bounds.north.toFixed(3),east:Math.abs(mounted.manifest.plan.request.bounds.east).toFixed(3),west:Math.abs(mounted.manifest.plan.request.bounds.west).toFixed(3)})}</Typography.Text>:null}
+      {mounted?<><Typography.Text>{t(mounted.navigation?'Map and navigation data verified on this device':'Map saved · no offline navigation data in this pack')}</Typography.Text><Typography.Text type="secondary">{t("The open bundle covers {south}–{north}° N, {east}–{west}° W. Downloaded layers are available within this extent.",{south:mounted.manifest.plan.request.bounds.south.toFixed(3),north:mounted.manifest.plan.request.bounds.north.toFixed(3),east:Math.abs(mounted.manifest.plan.request.bounds.east).toFixed(3),west:Math.abs(mounted.manifest.plan.request.bounds.west).toFixed(3)})}</Typography.Text></>:null}
       {error?<Alert type="error" showIcon message={tm(error)}/>:null}
     </Space>
   </Card>;

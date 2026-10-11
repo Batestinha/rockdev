@@ -173,10 +173,10 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   if(!await overlays.evaluate(element=>element.open))await overlays.locator(':scope > summary').click();
   await roadToggle.waitFor();
   await page.waitForFunction(()=>{const toggle=document.querySelector('[role="switch"][aria-label="Show OSM roads"]');return toggle&&!toggle.disabled;});
-  assert(await roadToggle.isEnabled());assert(!await roadToggle.isChecked());
+  assert(await roadToggle.isEnabled());assert(await roadToggle.isChecked());
   const initialTrails=await trailToggle.isChecked();
   const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="overlays"]').querySelectorAll('[role="switch"]')).indexOf(element));
-  assert.equal(roadIndex,0,'OSM roads must be above trails and POIs');await roadToggle.click();
+  assert.equal(roadIndex,0,'OSM roads must be above trails and POIs');
   const roadsVisible=async(mode,enabled)=>{
     await page.waitForFunction(({mode,enabled})=>{
       const native=window.__retentionNative?.[mode];if(!native)return false;
@@ -187,7 +187,17 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
       }
       const source=Array.from({length:native.dataSources.length},(_,index)=>native.dataSources.get(index)).find(source=>source.name==='OpenStreetMap');
       return !!source&&(source.entities.values.some(entity=>entity.show&&entity.id.includes(':roads:ROAD:')&&entity.polyline))===enabled;
-    },{mode,enabled},{timeout:20000});
+    },{mode,enabled},{timeout:20000}).catch(async error=>{
+      console.log(JSON.stringify({roadVisibilityFailure:{mode,enabled,details:await page.evaluate(mode=>{
+        const native=window.__retentionNative?.[mode];
+        return {messages:document.querySelector('[data-map-renderer="'+mode+'"]')?.textContent?.slice(-1000),
+          diagnostics:window.__rockdevCesiumDiagnostics?.(),
+          sources:mode==='cesium-ion'&&native?Array.from({length:native.dataSources.length},(_,i)=>{
+            const s=native.dataSources.get(i);return {name:s.name,count:s.entities.values.length,
+              entities:s.entities.values.slice(0,4).map(e=>({id:e.id,show:e.show,polyline:!!e.polyline}))};
+          }):undefined};
+      },mode)}}));throw error;
+    });
   };
   const roadPixels=async mode=>{
     const canvas=page.locator(`[data-map-renderer="${mode}"] ${mode==='cesium-ion'?'.cesium-widget canvas':'canvas.maplibregl-canvas'}`);

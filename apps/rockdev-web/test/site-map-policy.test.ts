@@ -207,3 +207,17 @@ describe("MapLibre container ownership", () => {
     expect(terrainConfigurationNeedsApply(null, undefined)).toBe(false);
   });
 });
+
+describe('outdoor display source ownership',()=>{
+  it('retains geographic context behind the detailed outdoor source',()=>{
+    const catalog={sources:[
+      {sourceId:'outdoor',role:'VECTOR_BASEMAP',kind:'VECTOR_PMTILES',outdoorContract:'v1'},
+      {sourceId:'context',role:'VECTOR_BASEMAP',kind:'VECTOR_PMTILES',vectorSchema:'PROTOMAPS'},
+      {sourceId:'contours',role:'LIDAR_CONTOURS',kind:'VECTOR_PMTILES'},
+    ]} as unknown as RockdevMapCatalog;
+    const operations=mapSelectionVisibilityOperations(catalog,'outdoor',[]);
+    expect(operations).toContainEqual({layerId:'rockdev-base:context:earth',visibility:'visible'});
+    expect(operations).toContainEqual({layerId:'rockdev-overlay:contours:contours',visibility:'none'});
+    expect(operations).toContainEqual({layerId:'rockdev-overlay:contours:contour-labels',visibility:'none'});
+  });
+});

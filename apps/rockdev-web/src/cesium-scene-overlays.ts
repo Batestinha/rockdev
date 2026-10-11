@@ -1,3 +1,4 @@
+import {outdoorWayFacts,outdoorPoiSvg,outdoorDashMask} from '@topomare/rockdev-contracts';
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   type Cartographic,type Entity,type Viewer} from 'cesium';
@@ -5,7 +6,7 @@ import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topo
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidatePresentation,candidateStatusPresentation,
-  candidateClusterColor,trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
+  candidateClusterColor,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import {discoveryMarkerImage} from './discovery-marker.js';
 import {isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
@@ -13,7 +14,7 @@ import {GoogleClusterIdentity} from './google-cluster-identity.js';
 import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
 import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
-import {buildingMapFacts,poiCategory} from './map-annotations.js';
+import {buildingMapFacts} from './map-annotations.js';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import {OSM_CREDIT_HTML} from './map-credit.js';
 import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
@@ -118,7 +119,7 @@ export class CesiumSceneOverlays {
       return ctx.getImageData(0,0,80,80);
     });
   }
-  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement,size=36,label=false){
+  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false){
     return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':undefined),
       billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
         heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
@@ -128,11 +129,11 @@ export class CesiumSceneOverlays {
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
-  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed=false,restricted=false,zIndex=2,casing?:string){
+  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed:boolean|readonly number[]=false,restricted=false,zIndex=2,casing?:string){
     if(coordinates.length<2)return;
     source.entities.add({id,polyline:{positions:coordinates.map(position),width:width+(casing?2:0),clampToGround:true,zIndex,
       classificationType:ClassificationType.CESIUM_3D_TILE,
-      material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:12}):
+      material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:16,...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
         restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke)}});
   }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
@@ -295,29 +296,27 @@ export class CesiumSceneOverlays {
         for(const entityId of previous?.ids??[]){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
         const start=source.entities.values.length;
         if(feature.kind==='ROAD'&&g.type==='LineString'){
-          const style=osmRoadStyle(p);
+          const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
           // Ground primitives are batched by material, not insertion order.
           // An explicit stack keeps the wider casing below its fill, and both
           // below trails/editor lines even after an asynchronous rebuild.
-          this.line(source,id+':casing',g.coordinates,OSM_ROAD_CASING,style.width+2,false,false,0);
+          this.line(source,id+':casing',g.coordinates,'casing' in style?style.casing:OSM_ROAD_CASING,style.width+2,false,false,0);
           this.line(source,id,g.coordinates,style.color,style.width,false,false,1);
           const action={priority:-10,hits:()=>[osmMapHit('ROAD',feature.key,g,p)],run:()=>undefined};
           this.osmActions.set(id,action);this.osmActions.set(id+':casing',action);
         }else if(feature.kind==='TRAIL'&&g.type==='LineString'){
-          const style=trailPresentation[p.trailClass as keyof typeof trailPresentation]??trailPresentation.PATH;
-          const restricted=p.accessClass==='PRIVATE'||p.accessClass==='PROHIBITED';
-          if(restricted)this.line(source,id+':casing',g.coordinates,RESTRICTED_TRAIL_CASING,6);
-          this.line(source,id,g.coordinates,style.color,3,style.dash[1]!==0);
+          const style=outdoorWayFacts(p);
+          this.line(source,id+':casing',g.coordinates,style.casing,style.width+1.8,false,false,2);
+          this.line(source,id,g.coordinates,style.color,style.width,style.dash,false,3);
           const action={priority:-10,hits:()=>[osmMapHit('TRAIL',feature.key,g,p)],run:()=>this.osmProps?.onTrailSegment?.(p)};
-          this.osmActions.set(id,action);if(restricted)this.osmActions.set(id+':casing',action);
+          this.osmActions.set(id,action);this.osmActions.set(id+':casing',action);
         }else if(feature.kind==='BUILDING'&&g.type==='Polygon'){
           this.area(source,id,g,'#c9c6be',.2,1,'#c9c6be',{priority:-30,hits:()=>[osmMapHit('BUILDING',feature.key,g,p)],run:()=>this.osmProps?.onBuildingSelect?.(buildingMapFacts(p))});
         }else{
           const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
           if(!point)continue;
           if(feature.kind==='POI'){
-            const glyph={OUTDOORS:'◇',TRANSPORT:'↔',FACILITIES:'i',FOOD:'☕',STAY:'⌂',OTHER:'·'}[poiCategory(String(p.kind??''))];
-            this.marker(source,id,point,name,this.glyph(glyph),20,Boolean(p.name)&&props.namesEnabled!==false);
+            this.marker(source,id,point,name,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''))),20,Boolean(p.name)&&props.namesEnabled!==false);
             this.osmActions.set(id,{priority:-10,hits:()=>[osmMapHit('POI',feature.key,g,p)],run:()=>undefined});
           }else source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,

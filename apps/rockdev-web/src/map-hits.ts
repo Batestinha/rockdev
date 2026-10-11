@@ -22,7 +22,7 @@ export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void)
     ...(activate?{activate}:{})};
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
-  const raw=properties.osmWayId??properties.osm_id??properties.id??id;
+  const raw=properties['@id']?String(properties['@type']??'way')+'/'+String(properties['@id']):properties.osmWayId??properties.osm_id??properties.id??id;
   // Anonymous vector features must not collapse into one empty-ID entry. Tile
   // clipping can duplicate a feature, so prefer its published OSM ID whenever present.
   const identity=String(raw||geometryIdentity(geometry)),key=(kind==='ROAD'||kind==='TRAIL'?'osm:way:':`osm:${kind.toLowerCase()}:`)+identity;

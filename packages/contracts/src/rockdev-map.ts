@@ -1,3 +1,5 @@
+import {NavigationDatasetSchema} from './rockdev-navigation.js';
+import {canonicalJson} from './canonical-json.js';
 import { z } from "zod";
 import {
   GeoJsonPointSchema,
@@ -993,7 +995,34 @@ export const RockdevMapCatalogV4Schema = z.object({
   }
 });
 export type RockdevMapCatalogV4 = z.infer<typeof RockdevMapCatalogV4Schema>;
-export type RockdevCurrentMapCatalog = RockdevMapCatalogV3 | RockdevMapCatalogV4;
+export const OutdoorVectorSourceV1Schema=VectorPmtilesSourceV3Schema.extend({
+  vectorSchema:z.literal('ROCKDEV_OUTDOOR_V1'),role:z.literal('VECTOR_BASEMAP'),
+  outdoorContract:z.literal('topomare.rockdev.outdoor-vector.v1'),
+  osmTimestamp:IsoDateTimeSchema,sourceLayer:z.undefined().optional(),
+}).strict();
+export type OutdoorVectorSourceV1=z.infer<typeof OutdoorVectorSourceV1Schema>;
+export const RockdevMapCatalogV5Schema=RockdevMapCatalogV4Schema.innerType().extend({
+  schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.map-catalog.v5'),
+  sources:z.array(z.union([OutdoorVectorSourceV1Schema,RockdevMapSourceV4Schema])).min(1).max(1000),
+  navigationEnabled:z.boolean().default(false),trailRoutingGraph:z.undefined().optional(),navigationDatasets:z.array(NavigationDatasetSchema).max(1000).default([]),
+}).strict().superRefine((catalog,context)=>{
+  if(!catalog.sources.some(source=>!('outdoorContract' in source)))
+    context.addIssue({code:'custom',message:'A legacy-compatible context source is required for v4 readers'});
+  for(const key of ['coverage','sources'] as const)if(new Set(catalog[key].map(source=>source.sourceId)).size!==catalog[key].length)
+    context.addIssue({code:'custom',path:[key],message:'Source IDs must be unique'});
+  if(new Set(catalog.navigationDatasets.map(dataset=>dataset.datasetId)).size!==catalog.navigationDatasets.length)
+    context.addIssue({code:'custom',message:'Navigation dataset IDs must be unique'});
+});
+export type RockdevMapCatalogV5=z.infer<typeof RockdevMapCatalogV5Schema>;
+export const RockdevNationalMapCatalogSchema=z.union([RockdevMapCatalogV5Schema,RockdevMapCatalogV4Schema]);
+export type RockdevNationalMapCatalog=z.infer<typeof RockdevNationalMapCatalogSchema>;
+export function mapCatalogV4(catalog:RockdevNationalMapCatalog):RockdevMapCatalogV4 {
+  if(catalog.schemaVersion===4)return catalog;
+  const {navigationDatasets:_,navigationEnabled:__,...rest}=catalog;
+  return RockdevMapCatalogV4Schema.parse({...rest,schemaVersion:4,contract:'topomare.rockdev.map-catalog.v4',
+    sources:catalog.sources.filter(source=>!('outdoorContract' in source))});
+}
+export type RockdevCurrentMapCatalog = RockdevMapCatalogV3 | RockdevMapCatalogV4 | RockdevMapCatalogV5;
 
 export const RockdevGeospatialDeploymentV4Schema=RockdevGeospatialDeploymentV3Schema.innerType().extend({
   schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.geospatial-deployment.v4"),
@@ -1063,14 +1092,65 @@ export const RockdevGeospatialDeploymentV5Schema=RockdevGeospatialDeploymentV4Sc
 });
 export type RockdevGeospatialDeploymentV5=z.infer<typeof RockdevGeospatialDeploymentV5Schema>;
 
+// Display detail and Valhalla data have separate identities and immutable bytes.
+export const RockdevGeospatialDeploymentV6Schema=RockdevGeospatialDeploymentV5Schema.innerType().extend({
+  schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.geospatial-deployment.v6'),catalog:RockdevMapCatalogV5Schema,
+  retiredArtifacts:RockdevGeospatialDeploymentV5Schema.innerType().shape.retiredArtifacts.min(0),
+  nationalDerivations:z.array(z.object({kind:z.enum(['NATIONAL_DSM','NATIONAL_TRAILS','NATIONAL_IMAGERY',
+    'MAINLAND_TOPOGRAPHIC_DISPLAY','OUTDOOR_DISPLAY','VALHALLA_NAVIGATION']),receiptSha256:Sha256Schema,
+    receipt:z.record(z.unknown()),outputs:z.array(z.object({artifactId:NonEmptyIdentifierSchema,sha256:Sha256Schema}).strict()).min(1).max(8192),
+  }).strict()).min(1).max(100),
+}).strict().superRefine((deployment,context)=>{
+  const issue=(message:string)=>context.addIssue({code:'custom',message});
+  const bindings=new Map<string,{archiveUrl:string;archiveSha256:string;archiveByteSize:number}>();
+  for(const source of deployment.catalog.sources)if('archiveUrl' in source)bindings.set(source.sourceId,source);
+  for(const coverage of deployment.catalog.coverage)for(const [i,archive] of coverage.hosted.entries()){
+    if([...bindings.values()].some(b=>b.archiveUrl===archive.archiveUrl&&b.archiveSha256===archive.archiveSha256&&b.archiveByteSize===archive.archiveByteSize))continue;
+    const id=i===0?coverage.sourceId:`${coverage.sourceId}-${i}`;
+    if(bindings.has(id))issue('Conflicting hosted coverage identity');bindings.set(id,archive);
+  }
+  for(const dataset of deployment.catalog.navigationDatasets)bindings.set('navigation:'+dataset.datasetId,
+    {archiveUrl:dataset.bundle.url,archiveSha256:dataset.bundle.sha256,archiveByteSize:dataset.bundle.byteSize});
+  const current=new Map(deployment.artifacts.map(a=>[a.sourceId,a]));
+  if(current.size!==deployment.artifacts.length||bindings.size!==current.size||new Set(deployment.artifacts.map(a=>a.artifactId)).size!==current.size||
+    new Set(deployment.artifacts.map(a=>a.fileName)).size!==current.size)issue('Artifact inventory must exactly match hosted bindings');
+  for(const [id,binding] of bindings){const artifact=current.get(id);
+    if(!artifact||artifact.sha256!==binding.archiveSha256||artifact.byteSize!==binding.archiveByteSize||artifact.byteSize>64*1024**3||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(pmtiles|nav)$/u.test(artifact.fileName)||
+      binding.archiveUrl!==`${deployment.publicMapOrigin}/maps/${artifact.fileName}`||
+      artifact.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${artifact.fileName}`)issue('Unbound outdoor or navigation artifact: '+id);
+  }
+  const retained=new Map([...deployment.artifacts,...deployment.retiredArtifacts].map(a=>[a.artifactId,a]));
+  if(retained.size!==deployment.artifacts.length+deployment.retiredArtifacts.length||deployment.retiredArtifacts.some(a=>
+    !a.fileName.endsWith('.pbf')||a.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${a.fileName}`))issue('Retirement evidence must remain distinct');
+  for(const [list,available] of [[deployment.changedArtifactIds,new Set(retained.keys())],
+    [deployment.changedCatalogIds,new Set([...bindings.keys(),...deployment.catalog.sources.map(s=>s.sourceId)])]] as const)
+    if(new Set(list).size!==list.length||list.some(id=>!available.has(id)))issue('Changed IDs must be unique bound artifacts or sources');
+  for(const derivation of deployment.nationalDerivations)for(const output of derivation.outputs)
+    if(retained.get(output.artifactId)?.sha256!==output.sha256)issue('Derivation output differs from retained evidence');
+  for(const dataset of deployment.catalog.navigationDatasets)
+    if(!deployment.nationalDerivations.some(d=>d.kind==='VALHALLA_NAVIGATION'&&canonicalJson(d.receipt.dataset??null)===canonicalJson(dataset)&&
+      d.outputs.some(output=>output.artifactId===current.get('navigation:'+dataset.datasetId)?.artifactId&&output.sha256===dataset.bundle.sha256)))
+      issue('Navigation catalog differs from its complete graph build receipt');
+  for(const source of deployment.catalog.sources.filter(s=>'outdoorContract' in s)){
+    if(!deployment.nationalDerivations.some(d=>d.kind==='OUTDOOR_DISPLAY'&&
+      (d.receipt.archive as {sha256?:unknown}|undefined)?.sha256===source.archiveSha256&&
+      (d.receipt.source as {snapshotAt?:unknown}|undefined)?.snapshotAt===source.osmTimestamp))
+      issue('Outdoor display catalog differs from its build receipt');
+  }
+  if(deployment.previousCatalogVersion===deployment.catalog.catalogVersion)issue('Publication needs a new catalog revision');
+});
+export type RockdevGeospatialDeploymentV6=z.infer<typeof RockdevGeospatialDeploymentV6Schema>;
+
 export const RockdevMapCatalogSchema = z.union([
+  RockdevMapCatalogV5Schema,
   RockdevMapCatalogV4Schema,
   RockdevMapCatalogV3Schema,
   RockdevMapCatalogV2Schema,
   RockdevMapCatalogV1Schema,
 ]);
 export type RockdevMapCatalog = z.infer<typeof RockdevMapCatalogSchema>;
-export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2 | RockdevMapSourceV3 | RockdevMapSourceV4;
+export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2 | RockdevMapSourceV3 | RockdevMapSourceV4 | OutdoorVectorSourceV1;
 
 export const RockdevDetectorCandidateV1Schema = z.object({
   candidateId: UuidSchema,

@@ -20,7 +20,7 @@ describe('Google uses Rockdev’s same OSM feature source, preferences and actio
   it('preserves the trail classification, restricted casing and inspection action',()=>{
     const feature:OsmSceneFeature={key:'path',kind:'TRAIL',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]},properties:{name:'Private path',trailClass:'PATH',accessClass:'PRIVATE'}};
     const callbacks=options(),element=createGoogleOsmElement(sdk,feature,callbacks) as unknown as Element;
-    expect(element.options).toMatchObject({altitudeMode:'CLAMP_TO_GROUND',strokeWidth:3,path:[{lng:-9,lat:38},{lng:-9.01,lat:38.01}]});
+    expect(element.options).toMatchObject({altitudeMode:'CLAMP_TO_GROUND',strokeWidth:2.5,path:[{lng:-9,lat:38},{lng:-9.01,lat:38.01}]});
     expect(element.attributes['aria-label']).toBe('OSM trail: Private path');
     element.dispatchEvent(new Event('gmp-click'));expect(callbacks.onTrail).toHaveBeenCalledWith(feature.properties);
   });
@@ -31,7 +31,7 @@ describe('Google uses Rockdev’s same OSM feature source, preferences and actio
   });
   it('hides POI text while retaining its category symbol when labels are disabled',()=>{
     const element=createGoogleOsmElement(sdk,{key:'poi',kind:'POI',geometry:{type:'Point',coordinates:[-9,38]},properties:{name:'Café local',kind:'cafe'}},{...options(),names:false}) as unknown as Element;
-    expect(element.options.label).toBe('');expect((element.children[0] as Element).options.glyphText).toBe('☕');
+    expect(element.options.label).toBe('');expect(String((element.children[0] as Element).options.glyphSrc)).toMatch(/^data:image\/svg\+xml/);
   });
   it('keeps OSM building holes and routes picking to Rockdev building facts',()=>{
     const ring=[[-9,38],[-9.01,38],[-9.01,38.01],[-9,38]],callbacks=options();

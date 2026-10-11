@@ -73,6 +73,9 @@ const EnvironmentSchema = z
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
     ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
+    ROCKDEV_OUTDOOR_MAP_ENABLED:z.enum(['true','false']).default('false').transform(value=>value==='true'),
+    ROCKDEV_OFFLINE_NAVIGATION_ENABLED:z.enum(['true','false']).default('false').transform(value=>value==='true'),
+    ROCKDEV_NAVIGATION_ORIGIN:z.string().url().refine(value=>{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash;}).optional(),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
     ROCKDEV_DISCOVERY_TOKEN_FILE: z.string().min(1).optional(),
@@ -122,6 +125,9 @@ export interface ApiConfig {
   drawpileActivityToken?: string;
   drawpileExternalAuth?: { origin: string; group: string; keyId: string; privateKey: string };
   mapCatalogFile?: string;
+  navigationOrigin?:string;
+  outdoorMapEnabled:boolean;
+  offlineNavigationEnabled:boolean;
   mapCacheRoot?: string;
   discoveryWorker?: { token: string; imageDigest: string };
   dgtAgentImageDigest?: string;
@@ -256,6 +262,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: environment.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: environment.ROCKDEV_DRAWPILE_SIGNING_KEY_ID,
     ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: environment.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
+    ROCKDEV_OUTDOOR_MAP_ENABLED:environment.ROCKDEV_OUTDOOR_MAP_ENABLED,
+    ROCKDEV_OFFLINE_NAVIGATION_ENABLED:environment.ROCKDEV_OFFLINE_NAVIGATION_ENABLED,
+    ROCKDEV_NAVIGATION_ORIGIN:environment.ROCKDEV_NAVIGATION_ORIGIN,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
     ROCKDEV_DISCOVERY_TOKEN_FILE: environment.ROCKDEV_DISCOVERY_TOKEN_FILE,
@@ -389,6 +398,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     databaseUrl,
     httpHost: parsed.ROCKDEV_HTTP_HOST,
     httpPort: parsed.ROCKDEV_HTTP_PORT,
+    outdoorMapEnabled:parsed.ROCKDEV_OUTDOOR_MAP_ENABLED,
+    offlineNavigationEnabled:parsed.ROCKDEV_OFFLINE_NAVIGATION_ENABLED,
+    ...(parsed.ROCKDEV_NAVIGATION_ORIGIN?{navigationOrigin:parsed.ROCKDEV_NAVIGATION_ORIGIN}:{}),
     platformAuthorization: {
       origin: parsed.ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN,
       issuer: parsed.ROCKDEV_PLATFORM_OIDC_ISSUER,

@@ -112,3 +112,8 @@ export * from './cesium-3d-runtime.js';
 export * from './map-3d-budget.js';
 export * from './rockdev-pack-imagery.js';
 export * from './rockdev-imagery-overviews.js';
+
+export * from './rockdev-map-preferences.js';
+export * from './rockdev-navigation.js';
+export * from './outdoor-presentation.js';
+export * from './outdoor-features.js';

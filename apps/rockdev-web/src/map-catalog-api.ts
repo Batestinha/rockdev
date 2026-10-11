@@ -1,6 +1,6 @@
 import { portableImagery } from "./portable-map-registry.js";
 import {
-  RockdevMapCatalogV4Schema,
+  RockdevNationalMapCatalogSchema,
   type RockdevGeoJsonArea,
   type RockdevMapCatalog,
   type RockdevMapSource,
@@ -8,13 +8,14 @@ import {
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { parseServerContract } from "./server-contract.js";
 
-export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevMapCatalogV4> {
-  const response = await apiRequest(
-    "/v4/rockdev/map-catalog",
+export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevNationalMapCatalog> {
+  let response = await apiRequest(
+    "/v5/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
+  if(response.status===404)response=await apiRequest("/v4/rockdev/map-catalog",signal?{signal}:undefined);
   if (!response.ok) throw new Error(`map data request failed (${response.status})`);
-  return parseServerContract(RockdevMapCatalogV4Schema, await response.json(), "map data");
+  return parseServerContract(RockdevNationalMapCatalogSchema, await response.json(), "map data");
 }
 
 export function isImageryRole(role: RockdevMapSource["role"]): boolean {

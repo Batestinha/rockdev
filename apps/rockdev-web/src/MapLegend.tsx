@@ -1,3 +1,5 @@
+import {POI_CATEGORIES} from './map-annotations.js';
+import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,OUTDOOR_VISIBILITY,type RockdevPoiCategory} from '@topomare/rockdev-contracts';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button,Checkbox,Slider,Switch,Typography} from 'antd';
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
@@ -13,6 +15,7 @@ import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type ContainerBoundaryColors} from '@t
 import {useLanguage} from './language.js';
 
 export interface MapLegendControls {
+  poiCategories?:readonly string[];onPoiCategoryChange?:(category:RockdevPoiCategory,enabled:boolean)=>void;preferenceError?:string|undefined;
   open:boolean;onOpenChange:(open:boolean)=>void;view:ReactNode;
   candidatesAvailable:boolean;candidateMessage?:string;onCandidatesRefresh:()=>void;
   vectorKinds:readonly MapVectorKind[];vectorStages:readonly MapVectorStage[];
@@ -29,8 +32,8 @@ export interface MapLegendControls {
 const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
 function toggle<T extends string>(values:readonly T[],value:T,checked:boolean):T[]{return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);}
-export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
-  trails?:boolean;pois?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
+export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
+  trails?:boolean;pois?:boolean;outdoor?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
   rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;containerColors?:ContainerBoundaryColors;
 }){
   const {t,dateLocale}=useLanguage();
@@ -73,6 +76,10 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
           <div className="map-tool-toggle"><Typography.Text>{t('OSM roads')}</Typography.Text><Switch aria-label={t("Show OSM roads")} checked={!!controls.roadsEnabled} disabled={!controls.roadsAvailable} onChange={visible=>controls.onRoadsEnabled?.(visible)}/></div>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM trails')}</Typography.Text><Switch aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM points of interest')}</Typography.Text><Switch aria-label={t('Show OSM points of interest')} checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>
+          {controls.onPoiCategoryChange?<div aria-label={t('POI categories')}>{POI_CATEGORIES.map(category=><label className="legend-filter-row" key={category.value}>
+            <Checkbox checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)}/>{t(category.label)}</label>)}</div>:null}
+          {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}
+          {outdoor?<OutdoorMapKey/>:null}
           {controls.onApproachesEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Approach paths')}</Typography.Text><Switch aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled}/></div>:null}
           <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
           {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={value=>controls.onCoverageOpacity(value/100)}/>{scanKey}</>:null}
@@ -86,10 +93,20 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
           {(candidates?Object.values(candidateStatusPresentation):Object.values(lifecyclePresentation)).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}
           <MapBehaviorKey/></section>:null}
         {rasters.map(layer=><section key={layer.id}><Typography.Text strong>{layer.title}</Typography.Text>{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</section>)}
-        {trails?<section>{Object.values(trailPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-line" style={{borderColor:item.color,borderTopStyle:item.dash[1]?'dashed':'solid'}}/>{t(item.label)}</span>)}</section>:null}
+        {trails&&outdoor?<OutdoorMapKey/>:trails?<section>{Object.values(trailPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-line" style={{borderColor:item.color,borderTopStyle:item.dash[1]?'dashed':'solid'}}/>{t(item.label)}</span>)}</section>:null}
         {pois?<p>{t('Outdoor landmarks, parking, facilities, food and accommodation. More appear as you zoom in.')}</p>:null}{scanKey}
       </>}
       {selection?<div className="legend-row"><span className="legend-outline" style={{borderColor:'#facc15'}}/>{t('Selected priority cells')}</div>:null}
       {draftMarker?<div className="legend-row"><span className="legend-symbol" style={{background:'#f97316'}}>⌖</span>{t('Draft marker')}</div>:null}
     </div></details>;
+}
+
+function OutdoorMapKey(){
+  const {t}=useLanguage();
+  return (<div aria-label={t('Outdoor map key')}>
+            {[...OUTDOOR_DIFFICULTIES,{tag:'unknown',label:'Unrated path',color:OUTDOOR_NEUTRAL}].map(item=><span className="legend-row" key={item.tag}><span className="legend-line" style={{borderColor:item.color}}/>{t(item.label)}</span>)}
+            {Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=><span className="legend-row" key={name}><svg width="34" height="12" aria-hidden="true"><path d="M0 6H34" stroke={OUTDOOR_NEUTRAL} strokeWidth="2" strokeDasharray={dash.join(' ')}/></svg>{t('Trail visibility: {value}',{value:t(name)})}</span>)}
+            <p>{t('Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.')}</p>
+            <p>{t('Brown contours show elevations in metres. Restrictions and difficulty colours describe mapped tags; they do not guarantee access or route suitability.')}</p>
+          </div>);
 }

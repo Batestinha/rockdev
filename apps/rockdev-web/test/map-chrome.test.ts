@@ -51,7 +51,7 @@ describe("compact map chrome", () => {
     expect(effect).not.toContain('setSelectingScanCells');
     expect(effect).not.toContain('setViewMode');
     expect(workspace).toContain("viewMode==='GOOGLE_3D'&&googleFeatureFallback");
-    expect(workspace).toContain("const effectiveViewMode = !offline.online ? 'DGT_2D' : viewMode");
+    expect(workspace).toContain("const effectiveViewMode = !offline.online||navigation.state.phase!=='IDLE' ? 'DGT_2D' : viewMode");
     expect(workspace).not.toContain('const mapEditing=');
     expect(workspace).not.toContain('googleUnavailableReason');
   });

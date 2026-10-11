@@ -1,3 +1,4 @@
+import {mapCatalogV4} from '@topomare/rockdev-contracts';
 import {freezeOfflineLneg} from './geology-offline-service.js';
 import {MapLayerService} from "./map-layer-service.js";
 import {discoveryScanCoverage} from "./discovery-progress-service.js";
@@ -25,17 +26,17 @@ export class NationalMapPackService {
         await client.query("COMMIT");
         return {pack:await this.readFrom(client,actor,prior.rows[0].id),replayed:true};
       }
-      if(!this.catalog||this.catalog.schemaVersion!==4)throw new RockdevMapPackError("source_unavailable","The national map source index is unavailable");
+      if(!this.catalog||(this.catalog.schemaVersion!==4&&this.catalog.schemaVersion!==5))throw new RockdevMapPackError("source_unavailable","The national map source index is unavailable");
       const active=await client.query<{actor_count:string;total:string}>(`SELECT count(*) FILTER(WHERE r.actor_user_id=$1)::text actor_count,count(*)::text total
         FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
       if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");
       const id=randomUUID();let plan;
       const geology=await freezeOfflineLneg(client,request.bounds);
-      try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
+      try {plan=planNationalMapPack(request.schemaVersion===12?this.catalog:mapCatalogV4(this.catalog),request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
         await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
         await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client),geology?.binding,
         request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0)?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client):undefined,
-        request.schemaVersion===11?await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
+        request.schemaVersion>=11?await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
       catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
       await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
         VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,request.requestId,actor,digest,JSON.stringify(plan),mapDigest(plan)]);
@@ -60,7 +61,7 @@ export class NationalMapPackService {
       jsonb_array_length(r.plan->'files') total_files,w.state,w.completed_files,w.failure_code,
       p.file_name,p.sha256,p.byte_size,p.expires_at FROM rockdev.national_map_pack_requests r
       JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
-      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11')`,[id,actor]);
+      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11','12')`,[id,actor]);
     const row=result.rows[0];if(!row)throw new RockdevMapPackError("map_pack_not_found","This map download was not found");
     const expired=row.expires_at&&new Date(row.expires_at).getTime()<=Date.now();
     return NationalMapPackStatusSchema.parse({schemaVersion:row.request.schemaVersion,packId:id,requestId:row.request_id,

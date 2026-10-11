@@ -24,7 +24,7 @@ describe("map names, POIs and buildings", () => {
     const style = catalogStyle(catalog, "photo", [], false, true);
     for (const name of ["place-names", "poi-labels"])
       expect(style.layers.find(layer => layer.id.endsWith(name))?.layout?.visibility).toBe("visible");
-    expect(style.layers.find(layer=>layer.id.endsWith('street-names'))?.layout?.visibility).toBe('none');
+    expect(style.layers.find(layer=>layer.id.endsWith('street-names'))?.layout?.visibility).toBe('visible');
     const roads=mapAnnotationLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:true});
     expect(roads.find(layer=>layer.id.endsWith('street-names'))?.layout?.visibility).toBe('visible');
     expect(style.layers.find(layer => layer.id.endsWith("buildings-3d"))?.layout?.visibility).toBe("none");
