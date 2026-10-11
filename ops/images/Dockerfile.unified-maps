@@ -73,5 +73,5 @@ FROM retained AS outdoor-acquisition
 ARG OUTDOOR_FILE
 ARG NAVIGATION_FILE
 COPY --chown=0:0 ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
-COPY --link --from=outdoor --chown=0:0 /${OUTDOOR_FILE} /usr/share/nginx/html/${OUTDOOR_FILE}
-COPY --link --from=navigation --chown=0:0 /${NAVIGATION_FILE} /usr/share/nginx/html/${NAVIGATION_FILE}
+COPY --link --from=outdoor --chown=0:0 --chmod=0444 /${OUTDOOR_FILE} /usr/share/nginx/html/${OUTDOOR_FILE}
+COPY --link --from=navigation --chown=0:0 --chmod=0444 /${NAVIGATION_FILE} /usr/share/nginx/html/${NAVIGATION_FILE}
