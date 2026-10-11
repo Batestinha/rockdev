@@ -28,8 +28,15 @@ export const OUTDOOR_POI_GROUPS:Record<RockdevPoiCategory,readonly string[]>={
   FOOD:['restaurant','cafe','fast_food','bar','pub','supermarket','convenience','bakery','ice_cream'],
   STAY:['hotel','hostel','guest_house','motel','apartment','camp_site','caravan_site','alpine_hut'],OTHER:[],
 };
-export function outdoorPoiCategory(kind:string):RockdevPoiCategory {
+export function outdoorPoiCategory(kind:string,properties:Record<string,unknown>={}):RockdevPoiCategory {
+  if(properties.shop&&properties.shop!=='no'&&!properties.amenity&&!properties.tourism&&!properties.historic&&!properties.natural)return 'FOOD';
   return (Object.entries(OUTDOOR_POI_GROUPS).find(([,kinds])=>kinds.includes(kind))?.[0] as RockdevPoiCategory|undefined)??'OTHER';
+}
+/** Raw tags take precedence over the archive's precomputed category hint. */
+export function outdoorPoiCategoryExpression():unknown[]{
+  return ['case',['all',['!=',['coalesce',['get','shop'],''],''],['!=',['get','shop'],'no'],
+    ...['amenity','tourism','historic','natural'].map(key=>['==',['coalesce',['get',key],''],''])],'FOOD',
+    ['match',['get','kind'],...Object.entries(OUTDOOR_POI_GROUPS).filter(([,kinds])=>kinds.length).flatMap(([category,kinds])=>[[...kinds],category]),'OTHER']];
 }
 export const OUTDOOR_CATEGORY_COLORS:Record<RockdevPoiCategory,string>={OUTDOORS:'#36734b',TRANSPORT:'#315b9c',FACILITIES:'#237e91',FOOD:'#a85628',STAY:'#795b96',OTHER:'#69655b'};
 export const OUTDOOR_PICTOGRAMS={
@@ -46,13 +53,13 @@ export const OUTDOOR_PICTOGRAMS={
   gate:'M4 4v23M24 4v23M4 8h20v12H4m0-12l20 12',
 } as const;
 export type OutdoorIcon=keyof typeof OUTDOOR_PICTOGRAMS;
-export function outdoorPoiIcon(kind:string):OutdoorIcon {
+export function outdoorPoiIcon(kind:string,properties:Record<string,unknown>={}):OutdoorIcon {
   if(['spring','waterfall','drinking_water','water_point'].includes(kind))return 'water';
   if(kind==='tree')return 'tree';if(kind==='cave_entrance')return 'cave';if(kind==='viewpoint')return 'view';
   if(['gate','lift_gate','kissing_gate','stile','bollard'].includes(kind))return 'gate';
-  return {OUTDOORS:'mountain',TRANSPORT:'parking',FACILITIES:'facility',FOOD:'food',STAY:'bed',OTHER:'landmark'}[outdoorPoiCategory(kind)] as OutdoorIcon;
+  return {OUTDOORS:'mountain',TRANSPORT:'parking',FACILITIES:'facility',FOOD:'food',STAY:'bed',OTHER:'landmark'}[outdoorPoiCategory(kind,properties)] as OutdoorIcon;
 }
-export function outdoorPoiSvg(kind:string){return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#fffdf7" stroke="${OUTDOOR_CATEGORY_COLORS[outdoorPoiCategory(kind)]}"/><path transform="translate(2 2)" d="${OUTDOOR_PICTOGRAMS[outdoorPoiIcon(kind)]}" fill="none" stroke="${OUTDOOR_CATEGORY_COLORS[outdoorPoiCategory(kind)]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;}
+export function outdoorPoiSvg(kind:string,properties:Record<string,unknown>={}){return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect x="1" y="1" width="30" height="30" rx="7" fill="#fffdf7" stroke="${OUTDOOR_CATEGORY_COLORS[outdoorPoiCategory(kind,properties)]}"/><path transform="translate(2 2)" d="${OUTDOOR_PICTOGRAMS[outdoorPoiIcon(kind,properties)]}" fill="none" stroke="${OUTDOOR_CATEGORY_COLORS[outdoorPoiCategory(kind,properties)]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;}
 const paths=new Set(['path','footway','pedestrian','steps','bridleway','cycleway','track']);
 export const OUTDOOR_PAVED_SURFACES=['paved','asphalt','concrete','concrete:lanes','concrete:plates','paving_stones','sett','cobblestone','metal','wood'] as const;
 export const OUTDOOR_UNPAVED_SURFACES=['unpaved','gravel','fine_gravel','compacted','ground','dirt','earth','grass','sand','rock','pebblestone','mud','woodchips'] as const;

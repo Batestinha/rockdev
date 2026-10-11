@@ -51,6 +51,7 @@ COPY scripts/prepare-mainland-imagery-deployment.ts scripts/build-mainland-image
 COPY scripts/lib/reviewed-orthophoto-fallbacks.ts scripts/lib/orthophoto-mosaic-binding.ts /src/scripts/lib/
 COPY scripts/lib/orthophoto-delivery-policy.ts /src/scripts/lib/
 COPY scripts/prepare-navigation-image.ts scripts/prepare-outdoor-deployment.ts scripts/build-outdoor-display.ts scripts/build-navigation-bundle.ts /src/scripts/
+COPY scripts/capture-navigation-schema.mjs /src/scripts/
 COPY scripts/lib/outdoor-label-point.ts /src/scripts/lib/
 COPY packages/contracts/src/outdoor-features.ts /src/packages/contracts/src/
 COPY ops/geospatial/evidence/orthophoto-fallback-review-2026-10-09.json /src/ops/geospatial/evidence/

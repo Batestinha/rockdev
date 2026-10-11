@@ -41,7 +41,7 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
   const element=new sdk.Marker3DInteractiveElement({position:{lng:point[0],lat:point[1]},
     altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:options.names?name:'',
     collisionBehavior:'OPTIONAL_AND_HIDES_LOWER_PRIORITY',sizePreserved:true,drawsWhenOccluded:true,zIndex:0});
-  element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',...(poi?{glyphSrc:new URL('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''))))}:{glyphText:'·'}),scale:poi?.5:.3}));
+  element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',...(poi?{glyphSrc:new URL('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''),p)))}:{glyphText:'·'}),scale:poi?.5:.3}));
   if(poi&&options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
   element.setAttribute('aria-label',`OSM ${poi?'point of interest':'label'}: ${name}`);return element;
 }

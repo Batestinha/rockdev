@@ -316,7 +316,7 @@ export class CesiumSceneOverlays {
           const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
           if(!point)continue;
           if(feature.kind==='POI'){
-            this.marker(source,id,point,name,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''))),20,Boolean(p.name)&&props.namesEnabled!==false);
+            this.marker(source,id,point,name,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''),p)),20,Boolean(p.name)&&props.namesEnabled!==false);
             this.osmActions.set(id,{priority:-10,hits:()=>[osmMapHit('POI',feature.key,g,p)],run:()=>undefined});
           }else source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
             fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,

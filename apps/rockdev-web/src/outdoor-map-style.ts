@@ -1,5 +1,5 @@
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
-  ROCKDEV_POI_CATEGORIES,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+  ROCKDEV_POI_CATEGORIES,outdoorPoiCategoryExpression,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
@@ -42,7 +42,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
       layer(kind+'-labels','symbol',kind,labelPaint,{...labels,...visible(enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,['has','name']],14);
     }
     layer('pois','symbol','pois',labelPaint,{...labels,...visible(preferences.poisEnabled),'text-field':preferences.namesEnabled?labels['text-field']:'','text-offset':[0,1.3],
-      'icon-image':['concat','rockdev-outdoor-',['coalesce',['get','category'],'OTHER'],'-',['coalesce',['get','icon'],'landmark']],'icon-size':.75,'symbol-sort-key':['coalesce',['get','rank'],50]},['all',poiCategoryFilter(preferences.poiCategories),['<=',['coalesce',['get','min_zoom'],12],['zoom']]],10);
+      'icon-image':['concat','rockdev-outdoor-',outdoorPoiCategoryExpression(),'-',['case',['==',outdoorPoiCategoryExpression(),'FOOD'],'food',['coalesce',['get','icon'],'landmark']]],'icon-size':.75,'symbol-sort-key':['coalesce',['get','rank'],50]},['all',poiCategoryFilter(preferences.poiCategories),['<=',['coalesce',['get','min_zoom'],12],['zoom']]],10);
   }
   return layers as unknown as LayerSpecification[];
 }

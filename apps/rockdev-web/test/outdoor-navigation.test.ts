@@ -1,8 +1,9 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec';
-import {classifyOutdoorFeature,outdoorWayFacts,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {classifyOutdoorFeature,outdoorWayFacts,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
-import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers} from '../src/map-annotations.js';
+import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '../src/map-annotations.js';
+import {osmMapHit} from '../src/map-hits.js';
 import {MapPreferenceQueue} from '../src/map-preferences.js';
 import {abortableNavigation,boundedRouteBytes} from '../src/navigation-provider.js';
 
@@ -11,6 +12,17 @@ function memoryStorage():Storage{const data=new Map<string,string>();return {get
 const actor='11111111-1111-4111-8111-111111111111';
 afterEach(()=>vi.restoreAllMocks());
 describe('outdoor display semantics',()=>{
+  it('puts every tagged shop in Food & shops while preserving explicitly tagged facilities',()=>{
+    for(const shop of ['outdoor','clothes','hardware','uncommon_local_shop']){
+      const properties={kind:shop,shop,category:'OTHER',icon:'landmark'};
+      expect(outdoorPoiCategory(shop,properties)).toBe('FOOD');
+      expect(poiCategoryVisible(shop,['FOOD'],properties)).toBe(true);
+      expect(poiCategoryVisible(shop,['OTHER'],properties)).toBe(false);
+      expect(outdoorPoiSvg(shop,properties)).toContain('#a85628');
+      expect(osmMapHit('POI',shop,{type:'Point',coordinates:[-9,39]},properties).properties).toMatchObject({category:'FOOD',icon:'food',shop});
+    }
+    expect(outdoorPoiCategory('pharmacy',{amenity:'pharmacy',shop:'chemist'})).toBe('FACILITIES');
+  });
   it('keeps paved paths and unknown attributes, and never exposes MTB or route-network decoration',()=>{
     const paved=classifyOutdoorFeature({highway:'path',surface:'asphalt','mtb:scale':'4',network:'lwn',ref:'PR 1'},'LineString');
     expect(paved[0]?.layer).toBe('trails');expect(paved[0]?.properties).not.toHaveProperty('mtb:scale');

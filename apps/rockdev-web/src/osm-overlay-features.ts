@@ -73,7 +73,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             if(kind==='ROAD'&&((!p.highway&&!isOsmRoad(p))||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='LABEL'&&(!(p.name||p['name:pt'])||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!('outdoorContract' in source)&&!p.name&&view.zoom<16)||
-              !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES)))continue;
+              !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES,p)))continue;
             const geo=f.toGeoJSON(tile.x,tile.y,tile.z),parts=geo.geometry.type==='MultiLineString'
               ?geo.geometry.coordinates.map(coordinates=>({type:'LineString' as const,coordinates})):
               geo.geometry.type==='MultiPolygon'?geo.geometry.coordinates.map(coordinates=>({type:'Polygon' as const,coordinates})):[geo.geometry];

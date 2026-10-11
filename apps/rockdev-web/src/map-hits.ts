@@ -1,4 +1,5 @@
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {outdoorPoiCategory,outdoorPoiIcon} from '@topomare/rockdev-contracts';
 import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 export type MapHitKind='PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
@@ -22,6 +23,7 @@ export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void)
     ...(activate?{activate}:{})};
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
+  if(kind==='POI'&&properties.category)properties={...properties,category:outdoorPoiCategory(String(properties.kind??''),properties),icon:outdoorPoiIcon(String(properties.kind??''),properties)};
   const raw=properties['@id']?String(properties['@type']??'way')+'/'+String(properties['@id']):properties.osmWayId??properties.osm_id??properties.id??id;
   // Anonymous vector features must not collapse into one empty-ID entry. Tile
   // clipping can duplicate a feature, so prefer its published OSM ID whenever present.
