@@ -14,7 +14,9 @@ import {encodeRockTypeSelection,type OfflineLnegRegion,type MapLayerCatalog} fro
 import {emptyScanCoverage} from '../../../scripts/tests/map-layer-fixture.js';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '../src/styles.css';
+import {initializePreferences} from '../src/workspace-preferences.js';
 
+initializePreferences({language:'en',theme:'light'});
 declare const __PROPOSAL_FIXTURE__:{deviceId:string;snapshot:RockdevOfflineSnapshot;region:OfflineLnegRegion;layers:MapLayerCatalog};
 const {deviceId,snapshot,region,layers}=__PROPOSAL_FIXTURE__;
 let connected=!new URL(location.href).searchParams.has('offline');

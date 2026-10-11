@@ -22,6 +22,7 @@ import {
 import {CharacteristicTags,characteristicStarOptions} from "./TopoProblemDetails.js";
 import {sharedApproachesEnabled} from './combined-features.js';
 import {SharedApproachPanel} from './SharedApproachPanel.js';
+import {formatCoordinateLines,parseCoordinateLines} from './coordinate-text.js';
 
 type AccessData=Awaited<ReturnType<typeof loadPlaceAccess>>;
 type Parking=AccessData["parkings"][number];
@@ -36,24 +37,12 @@ interface RouteFields {
   viaCoordinates?:string;steepness?:CharacteristicStars;safety?:CharacteristicStars;
 }
 
-function coordinateLines(value:string|undefined):[number,number][]{
-  if(!value?.trim())return [];
-  return value.split(/\r?\n/u).filter(line=>line.trim()).map((line,index)=>{
-    const parts=line.split(",").map(part=>Number(part.trim()));
-    if(parts.length!==2||!Number.isFinite(parts[0])||!Number.isFinite(parts[1])||
-      parts[0]! < -180||parts[0]! > 180||parts[1]! < -90||parts[1]! > 90){
-      throw new Error(`Route point ${index+1} must be longitude, latitude`);
-    }
-    return [parts[0]!,parts[1]!] as [number,number];
-  });
-}
-
 function stars(value:CharacteristicReadValue|undefined):CharacteristicStars|undefined{
   return value&&"stars" in value.value?value.value.stars:undefined;
 }
 
 function routeFields(route:RockdevApproachRouteRecord):RouteFields{
-  const coordinates=route.geometry.coordinates.slice(1,-1).map(point=>`${point[0]}, ${point[1]}`).join("\n");
+  const coordinates=formatCoordinateLines(route.geometry.coordinates.slice(1,-1));
   return {name:route.name,parkingId:route.parkingId,
     destinationId:route.destination.kind==="BOULDER"?route.destination.boulderId:route.destination.accessPointId,
     ...(route.estimatedMinutes!==undefined?{estimatedMinutes:route.estimatedMinutes}:{}),
@@ -162,7 +151,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
       const authored:CharacteristicMutationValue[]=[];
       if(values.steepness)authored.push({key:"APPROACH_STEEPNESS",valueSchemaVersion:1,value:{stars:values.steepness}});
       if(values.safety)authored.push({key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:values.safety}});
-      const geometry={type:"LineString" as const,coordinates:[parking.location.coordinates,...coordinateLines(values.viaCoordinates),destination.location]};
+      const geometry={type:"LineString" as const,coordinates:[parking.location.coordinates,...parseCoordinateLines(values.viaCoordinates),destination.location]};
       const common={mutationId:crypto.randomUUID(),observedAt:new Date().toISOString(),name:values.name,
         parkingId:parking.parkingId,destination:destination.endpoint,estimatedMinutes:values.estimatedMinutes,
         ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),provenance:editingRoute?.provenance??{source:"MANUAL" as const},
@@ -242,8 +231,8 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
         <Form.Item name="name" label={t("Route name")} rules={[{required:true,whitespace:true,max:240}]}><Input/></Form.Item>
         <Form.Item name="parkingId" label={t("Parking")} rules={[{required:true}]}><Select options={(data?.parkings??[]).map(item=>({value:item.parkingId,label:item.name}))}/></Form.Item>
         <Form.Item name="destinationId" label={t("Destination")} rules={[{required:true}]}><Select options={destinations.map(item=>({value:item.id,label:item.label}))}/></Form.Item>
-        <Form.Item name="viaCoordinates" label={t("Route points between start and destination")} extra="Optional: one longitude, latitude pair per line. Start and destination are added exactly from their saved points.">
-          <Input.TextArea rows={4} placeholder={"-9.42010, 38.69520\n-9.41960, 38.69580"}/></Form.Item>
+        <Form.Item name="viaCoordinates" label={t("Route points between start and destination")} extra={t("Optional: one latitude, longitude pair per line. Start and destination are added exactly from their saved points.")}>
+          <Input.TextArea rows={4} placeholder={"38.69520, -9.42010\n38.69580, -9.41960"}/></Form.Item>
         <Form.Item name="estimatedMinutes" label={t("Estimated walking time (minutes)")} rules={[{type:"number",min:1,max:1440}]}><InputNumber min={1} max={1440}/></Form.Item>
         <Form.Item name="steepness" label={t("Approach steepness")}><Select allowClear options={steepnessStarOptions} placeholder={t("Not recorded")}/></Form.Item>
         <Form.Item name="safety" label={t("Approach safety")}><Select allowClear options={safetyStarOptions} placeholder={t("Not recorded")}/></Form.Item>
@@ -257,8 +246,8 @@ function PointForm({form,capacity=false}:{form:FormInstance<PointFields>;capacit
   const {t,tm}=useLanguage();
   return <Form<PointFields> form={form} layout="vertical">
     <Form.Item name="name" label={t("Name")} rules={[{required:true,whitespace:true,max:240}]}><Input autoFocus/></Form.Item>
-    <Space align="start"><Form.Item name="longitude" label={t("Longitude")} rules={[{required:true,type:"number",min:-180,max:180}]}><InputNumber min={-180} max={180} precision={7}/></Form.Item>
-      <Form.Item name="latitude" label={t("Latitude")} rules={[{required:true,type:"number",min:-90,max:90}]}><InputNumber min={-90} max={90} precision={7}/></Form.Item></Space>
+    <Space align="start" wrap><Form.Item name="latitude" label={t("Latitude")} rules={[{required:true,type:"number",min:-90,max:90}]}><InputNumber min={-90} max={90} precision={7}/></Form.Item>
+      <Form.Item name="longitude" label={t("Longitude")} rules={[{required:true,type:"number",min:-180,max:180}]}><InputNumber min={-180} max={180} precision={7}/></Form.Item></Space>
     {capacity?<Form.Item name="capacity" label={t("Approximate capacity")} rules={[{type:"number",min:1}]}><InputNumber min={1}/></Form.Item>:null}
     <Form.Item name="notes" label={t("Notes")} rules={[{max:10000}]}><Input.TextArea rows={3}/></Form.Item>
   </Form>;

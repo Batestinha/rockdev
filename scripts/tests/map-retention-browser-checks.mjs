@@ -298,7 +298,7 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   }
   await page.setViewportSize({width:1440,height:1000});
   functional.push('full provider credits readable inside the expandable map menu at desktop and mobile widths');
-  await page.getByRole('tab',{name:'Browse',exact:true}).click();
+  await page.getByRole('tab',{name:'List',exact:true}).click();
   await page.getByRole('tab',{name:'Map',exact:true}).click();
   assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
   await page.getByRole('button',{name:'Administration',exact:true}).click();

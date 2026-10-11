@@ -1,6 +1,11 @@
 # Photo proposals and rock-type shading
 
-Propose offers **From coordinates** and **From geotagged photo**. Photo proposals
+Desktop and mobile Propose offer **From coordinates** and **From geotagged photo**;
+the mobile floating button opens a compact action menu. Map context actions also
+offer **Propose a place here**. Each entry has its own location guidance and keeps
+the same draft and Create action. Only the photo entry displays the GPS photo
+selector. Ordinary attachments are available to every Boulder draft and never
+change its position. Photo proposals
 require Boulder and protected-photo grants. JPEG, PNG and WebP GPS metadata is
 read on the device in a bounded worker. The original file stays in the existing
 protected photo queue. GPS is the camera position and must be reviewed; coordinate
@@ -8,10 +13,18 @@ edits make the position source MANUAL. Importing into a draft preserves its name
 notes and position until the user chooses **Use photo coordinates**. Missing or
 invalid GPS leaves the photograph attached for manual or map-picked positioning.
 The physical feature can be Boulder or Short cliff.
-The open proposal panel always offers **Choose geotagged photo** or **Replace
+The photo proposal panel offers **Choose geotagged photo** or **Replace
 geotagged photo**. Replacement removes only the previous proposal photo and
 preserves other attachments and form fields. The new GPS position requires the
 same explicit choice; cancellation or a rejected file leaves the draft intact.
+
+All Rockdev web photo inputs share library selection, mobile rear-camera capture,
+and desktop drag and drop. Attachments accept several files; location photos and
+saved-photo replacements accept one. Acquisition retains original file bytes and
+uses the existing validation, upload and replacement handlers. Camera capture does
+not imply embedded GPS: an untagged photo uses the same manual/map fallback.
+User-facing coordinate fields and pairs use latitude first; map/API geometry
+remains longitude first. The Map and List views retain their existing saved URLs.
 
 Offline capture uses the existing account-scoped encrypted store and v9 journal:
 PHOTO_ADD depends on BOULDER_CREATE and references its local place identity.
@@ -60,6 +73,14 @@ reads. Run the real workspace and workers with:
 ```sh
 node --import tsx scripts/tests/proposals-rocks-browser.mjs
 ```
+
+For the photo UI alone, set `ROCKDEV_BROWSER_PHOTOS_ONLY=1` on that command.
+`node apps/rockdev-web/test/photo-sources-browser.mjs` checks desktop/mobile
+selection, drop cardinality, disabled states, cancellation, original bytes, and
+Portuguese labels. The offline photo and replacement browser journeys also
+exercise the shared picker through encrypted capture, redraw, confirmation and
+upload recovery. Browser tests verify the rear-camera input binding; opening a
+device's native camera and its GPS settings still requires a physical-device check.
 
 The journey uses synthetic accounts and services in Chromium, Firefox and a
 mobile Chromium viewport. It verifies original upload bytes, lost completion
