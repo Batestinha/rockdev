@@ -16,6 +16,10 @@ export function navigationRuntimePlugin():Plugin {
     });
   },generateBundle(){
     for(const name of ['valhalla_wasm.js','valhalla_wasm.wasm'])this.emitFile({type:'asset',fileName:'navigation-runtime/'+digest+'/'+name,source:readFileSync(new URL(name,directory))});
-    this.emitFile({type:'asset',fileName:'navigation-runtime/NOTICE.txt',source:readFileSync(new URL('../../node_modules/routewasm/NOTICE',import.meta.url))});
+    const notices=[['RouteWasm 0.3.3','../../node_modules/routewasm/LICENSE'],
+      ['RouteWasm bundled dependencies','../../node_modules/routewasm/NOTICE'],
+      ['Ferrostar 0.57.0','./licenses/ferrostar-BSD-3-Clause.txt']]
+      .map(([name,path])=>name+'\n'+readFileSync(new URL(path!,import.meta.url),'utf8')).join('\n\n');
+    this.emitFile({type:'asset',fileName:'navigation-runtime/NOTICE.txt',source:notices});
   }};
 }
