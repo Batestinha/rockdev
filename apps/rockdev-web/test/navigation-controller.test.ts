@@ -8,7 +8,7 @@ beforeAll(async()=>{
   core.__wbg_set_wasm(instance.exports);(instance.exports.__wbindgen_start as ()=>void)();
   bytes=new Uint8Array(await readFile(new URL('./fixtures/navigation/valhalla-osrm.json',import.meta.url)));
 });
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();});
 describe('Ferrostar foreground navigation',()=>{
   it('parses real Valhalla instructions and releases location and provider resources',async()=>{
     vi.stubGlobal('document',{visibilityState:'visible'});
@@ -42,5 +42,46 @@ describe('Ferrostar foreground navigation',()=>{
     for(const p of [...geometry,...Array(10).fill(geometry.at(-1))])callback!({coords:{longitude:p.lng,latitude:p.lat,accuracy:5},timestamp:Date.now()} as GeolocationPosition);
     expect(controller.state.phase).toBe('ARRIVED');expect(clear).toHaveBeenCalledOnce();
     expect(controller.state.instruction).toBe('You have arrived');
+  });
+  it('ignores queued location and permission callbacks from a stopped watch',async()=>{
+    vi.stubGlobal('document',{visibilityState:'visible'});
+    const watches:{success:PositionCallback;error:PositionErrorCallback}[]=[];
+    const geo={watchPosition:(success:PositionCallback,error:PositionErrorCallback)=>{watches.push({success,error});return watches.length;},clearWatch:vi.fn()} as unknown as Geolocation;
+    const controller=new RockdevNavigationController({route:async()=>bytes,stop:vi.fn()},()=>{},geo,async()=>core);
+    const request={origin:[-93.2,44.9],destination:[-93.3,45],mode:'walking',language:'en-US'} as const;
+    await controller.preview({...request,origin:[...request.origin],destination:[...request.destination]});controller.start();
+    const point=controller.state.route!.geometry[0]!;
+    const fix={coords:{longitude:point.lng,latitude:point.lat,accuracy:5},timestamp:Date.now()} as GeolocationPosition;
+    controller.stop();watches[0]!.error({code:1} as GeolocationPositionError);
+    expect(controller.state).toEqual({phase:'IDLE',pending:false,follow:false});
+    await controller.preview({...request,origin:[...request.origin],destination:[...request.destination]});controller.start();
+    watches[0]!.success(fix);watches[0]!.error({code:1} as GeolocationPositionError);
+    expect(controller.state.position).toBeUndefined();expect(controller.state.error).toBeUndefined();
+    watches[1]!.success(fix);expect(controller.state.position).toEqual([point.lng,point.lat]);controller.stop();
+  });
+  it.each(['background','resumed','expired'] as const)('waits for a fresh fix when a reroute completes with a %s location',async(condition)=>{
+    let visibility!:()=>void;
+    const document={visibilityState:'visible',addEventListener:(_name:string,fn:()=>void)=>{visibility=fn;},removeEventListener:vi.fn()};
+    vi.stubGlobal('document',document);
+    let callback!:PositionCallback,complete!:(value:Uint8Array)=>void;
+    const geo={watchPosition:(fn:PositionCallback)=>{callback=fn;return 1;},clearWatch:vi.fn()} as unknown as Geolocation;
+    const provider={route:vi.fn().mockResolvedValueOnce(bytes).mockImplementationOnce(()=>new Promise<Uint8Array>(resolve=>{complete=resolve;})),stop:vi.fn()};
+    const controller=new RockdevNavigationController(provider,()=>{},geo,async()=>core);
+    await controller.preview({origin:[-93.2,44.9],destination:[-93.3,45],mode:'walking',language:'en-US'});controller.start();
+    const point=controller.state.route!.geometry[0]!;
+    const fix={coords:{longitude:point.lng+.003,latitude:point.lat+.003,accuracy:5},timestamp:Date.now()} as GeolocationPosition;
+    for(let i=0;i<4;i++)callback(fix);
+    expect(provider.route).toHaveBeenCalledTimes(2);expect(controller.state.pending).toBe(true);
+    if(condition==='expired')vi.spyOn(Date,'now').mockReturnValue(Date.now()+60_000);
+    else{
+      document.visibilityState='hidden';visibility();
+      if(condition==='resumed'){document.visibilityState='visible';visibility();}
+    }
+    complete(bytes);
+    await vi.waitFor(()=>expect(controller.state.pending).toBe(false));
+    expect(controller.state.error).toMatch(condition==='background'?/background/:/fresh/);
+    document.visibilityState='visible';visibility();expect(controller.state.error).toMatch(/fresh/);
+    callback({...fix,coords:{...fix.coords,longitude:point.lng,latitude:point.lat},timestamp:Date.now()});
+    expect(controller.state.error).toBeUndefined();controller.stop();
   });
 });
