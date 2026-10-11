@@ -24,12 +24,13 @@ export class RockdevNavigationController {
   state:NavigationState={phase:'IDLE',pending:false,follow:false};
   private session:NavigationSession|undefined;private navState:SerializableNavState|undefined;
   private request:NavigationRequest|undefined;private abort:AbortController|undefined;private generation=0;
-  private watch:number|undefined;private location:UserLocation|undefined;private deviationFixes=0;private retries=0;private lastReroute=0;
+  private watch:number|undefined;private watchGeneration=0;private location:UserLocation|undefined;private deviationFixes=0;private retries=0;private lastReroute=0;
   private spoken=new Set<string>();private voice=false;
   private wake:WakeLockSentinel|undefined;
   private visibility=()=>{
     if(this.state.phase!=='NAVIGATING')return;
     if(document.visibilityState==='hidden'){
+      this.location=undefined;
       if(typeof speechSynthesis!=='undefined')speechSynthesis.cancel();
       this.update({error:'Guidance is paused while Rockdev is in the background'});
     }else {this.update({error:'Waiting for a fresh location'});void this.keepAwake();}
@@ -53,8 +54,12 @@ export class RockdevNavigationController {
       let route:Route;try{route=(adapter.parseResponse(response) as Route[])[0]!;}finally{adapter.free();}
       if(!route||route.geometry.length<2)throw Error('No route is available for these points');
       this.session?.free();this.session=new core.NavigationSession(route,NAVIGATION_CONFIG);this.navState=undefined;this.deviationFixes=0;
-      this.update({route,phase:guiding?'NAVIGATING':'PREVIEW',pending:false,instruction:route.steps[0]?.instruction,error:undefined});
-      if(guiding&&this.location)this.fix(this.location);
+      const hidden=guiding&&document.visibilityState==='hidden';
+      const location=this.location;
+      const fresh=location&&Date.now()-location.timestamp.secs_since_epoch*1000-location.timestamp.nanos_since_epoch/1_000_000<=30_000;
+      this.update({route,phase:guiding?'NAVIGATING':'PREVIEW',pending:false,instruction:route.steps[0]?.instruction,
+        error:hidden?'Guidance is paused while Rockdev is in the background':guiding&&!fresh?'Waiting for a fresh location':undefined});
+      if(guiding&&!hidden&&fresh)this.fix(location);
     }catch(error){if(!abort.signal.aborted&&generation===this.generation)this.update({pending:false,error:error instanceof Error?error.message:'Route calculation failed'});}
   }
   start(voice=false){
@@ -62,14 +67,16 @@ export class RockdevNavigationController {
     if(!this.geolocation){this.update({error:'This browser does not provide location access'});return;}
     this.voice=voice;this.spoken.clear();this.update({phase:'NAVIGATING',follow:true,error:undefined});
     document.addEventListener?.('visibilitychange',this.visibility);void this.keepAwake();
+    const generation=++this.watchGeneration;
+    const current=()=>generation===this.watchGeneration&&this.state.phase==='NAVIGATING';
     this.watch=this.geolocation.watchPosition(position=>{
-      if(document.visibilityState==='hidden')return;
+      if(!current()||document.visibilityState==='hidden')return;
       if(Date.now()-position.timestamp>30_000){this.update({error:'Waiting for a fresh location'});return;}
       const c=position.coords;
       try{this.fix({coordinates:{lng:c.longitude,lat:c.latitude},horizontalAccuracy:c.accuracy,courseOverGround:undefined,speed:undefined,
         timestamp:{secs_since_epoch:Math.floor(position.timestamp/1000),nanos_since_epoch:Math.floor(position.timestamp%1000)*1_000_000}});}
       catch{this.update({error:'Guidance could not process this location. Stop and calculate a new route.'});}
-    },error=>this.update({error:error.code===1?'Location permission is required for navigation':'Location is unavailable; guidance will resume with a fresh fix'}),
+    },error=>{if(current()&&document.visibilityState!=='hidden')this.update({error:error.code===1?'Location permission is required for navigation':'Location is unavailable; guidance will resume with a fresh fix'});},
     {enableHighAccuracy:true,maximumAge:0,timeout:20_000});
   }
   private fix(location:UserLocation){
@@ -98,6 +105,7 @@ export class RockdevNavigationController {
   }
   follow(value:boolean){this.update({follow:value});}
   private release(){
+    this.watchGeneration++;
     this.generation++;this.abort?.abort();this.abort=undefined;
     if(this.watch!==undefined)this.geolocation.clearWatch(this.watch);this.watch=undefined;
     if(typeof document!=='undefined')document.removeEventListener?.('visibilitychange',this.visibility);
