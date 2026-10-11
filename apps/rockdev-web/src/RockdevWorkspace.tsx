@@ -502,7 +502,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
     if(offline.online)return;
     const controller=new AbortController();setContextGeologyLoading(true);
-    void Promise.resolve(inspectOfflineCartas([mapContext.coordinate]))
+    void Promise.resolve().then(()=>inspectOfflineCartas([mapContext.coordinate]))
       .then(result=>{if(!controller.signal.aborted)setContextGeology(result);})
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
