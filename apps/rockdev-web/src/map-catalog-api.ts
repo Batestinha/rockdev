@@ -166,6 +166,23 @@ export function mapSourceCoversViewport(
     polygon.every((ring) => !ringBoundaryEntersViewport(ring, bounds)));
 }
 
+/** A flat hillshade can draw the covered part of a viewport. Displaced terrain
+ * still requires mapSourceCoversViewport to avoid unsupported terrain edges. */
+export function mapSourceIntersectsViewport(
+  source: RockdevMapSource,
+  bounds: { west: number; south: number; east: number; north: number },
+): boolean {
+  if (!(bounds.west < bounds.east && bounds.south < bounds.north)) return false;
+  const corners: [number, number][] = [[bounds.west,bounds.south],[bounds.west,bounds.north],
+    [bounds.east,bounds.south],[bounds.east,bounds.north]];
+  if (corners.some(point=>mapSourceCoversPoint(source,point))) return true;
+  return areaPolygons(source.coverage).some(polygon=>{
+    const ring=polygon[0]??[];
+    return ring.some(([x,y])=>x>bounds.west&&x<bounds.east&&y>bounds.south&&y<bounds.north)||
+      ringBoundaryEntersViewport(ring,bounds);
+  });
+}
+
 export function mapAreaCoversPoint(
   area: RockdevGeoJsonArea,
   point: [number, number],

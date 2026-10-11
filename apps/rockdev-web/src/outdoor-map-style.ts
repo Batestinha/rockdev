@@ -1,4 +1,4 @@
-import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
+import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_LANDSCAPES,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
   ROCKDEV_POI_CATEGORIES,outdoorPoiCategoryExpression,outdoorWayZoomExpression,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
@@ -15,13 +15,14 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     const polygon=['==',['geometry-type'],'Polygon'],line=['==',['geometry-type'],'LineString'],point=['==',['geometry-type'],'Point'];
     const labels={'text-field':['coalesce',['get','name'],['get','name:pt'],''],'text-font':[MAP_FONT],'text-size':11,'text-max-width':8};
     const labelPaint={'text-color':'#303b32','text-halo-color':'#fffdf4','text-halo-width':1.4};
-    const landKind=['coalesce',['get','natural'],['get','landuse'],''];
+    const landKind=['coalesce',['get','natural'],['get','landuse'],['get','leisure'],''];
     const landPolygon=['all',polygon,['any',['has','landuse'],['==',['get','leisure'],'park'],
       ['in',['get','natural'],['literal',[...Object.keys(OUTDOOR_LAND_COLORS),'shingle','beach','fell','glacier']]]]];
     const seasonal=['any',['==',['get','intermittent'],'yes'],['all',['has','seasonal'],['!=',['get','seasonal'],'no']]];
-    layer('landcover','fill','landcover',{'fill-color':['match',landKind,...Object.entries(OUTDOOR_LAND_COLORS).flat(),'#e6e6d0'],'fill-opacity':.75},visible(true),landPolygon,7);
-    for(const [id,kinds] of [['forest',['wood','forest']],['rock',['bare_rock']],['scree',['scree','shingle']],['wetland',['wetland']]] as const)
-      layer('texture-'+id,'fill','landcover',{'fill-pattern':'rockdev-texture-'+id,'fill-opacity':.32},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],13);
+    layer('landcover','fill','landcover',{'fill-color':['match',landKind,...Object.entries(OUTDOOR_LAND_COLORS).flat(),'#e6e0cb'],'fill-opacity':1},visible(true),landPolygon,7);
+    for(const {id,kinds} of OUTDOOR_LANDSCAPES)
+      layer('texture-'+id,'fill','landcover',{'fill-pattern':'rockdev-texture-'+id,
+        'fill-opacity':['interpolate',['linear'],['zoom'],12,.45,14,.72]},visible(topographic),['all',polygon,['in',landKind,['literal',kinds]]],12);
     layer('water','fill','water',{'fill-color':'#a9d2dd','fill-opacity':.85},{},polygon,7);
     layer('seasonal-water','line','water',{'line-color':'#519db5','line-width':1,'line-dasharray':[3,3]},{},['all',polygon,seasonal],12);
     layer('waterways','line','water',{'line-color':'#519db5','line-width':['interpolate',['linear'],['zoom'],8,.5,16,1.7],
@@ -66,13 +67,11 @@ export function installOutdoorImages(map:Pick<MapLibreMap,'hasImage'|'addImage'>
     context.strokeStyle=OUTDOOR_CATEGORY_COLORS[category];context.lineWidth=1.8;context.stroke();context.translate(2,2);context.stroke(new Path2D(path));
     map.addImage(id,context.getImageData(0,0,32,32),{pixelRatio:1});
   }
-  for(const kind of ['forest','rock','scree','wetland']){
-    const id='rockdev-texture-'+kind;if(map.hasImage(id))continue;
-    const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d');if(!context)continue;
-    context.strokeStyle=kind==='forest'?'#617a50':kind==='wetland'?'#5f9692':'#8b8071';context.lineWidth=.8;
-    for(const [x,y] of [[5,7],[21,23]]){context.beginPath();if(kind==='forest'){context.moveTo(x!-3,y!+3);context.lineTo(x!,y!-3);context.lineTo(x!+3,y!+3);}
-      else if(kind==='wetland'){context.moveTo(x!-4,y!);context.lineTo(x!+4,y!);context.moveTo(x!,y!);context.lineTo(x!,y!-4);}
-      else {context.moveTo(x!-2,y!);context.lineTo(x!+2,y!-2);context.lineTo(x!+3,y!+2);if(kind==='scree')context.closePath();}context.stroke();}
-    map.addImage(id,context.getImageData(0,0,32,32));
+  for(const landscape of OUTDOOR_LANDSCAPES){
+    const id='rockdev-texture-'+landscape.id;if(map.hasImage(id))continue;
+    const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const context=canvas.getContext('2d');if(!context)continue;
+    context.scale(2,2);context.strokeStyle=landscape.ink;context.lineWidth=1.15;context.lineCap='round';context.lineJoin='round';
+    for(const [x,y] of [[6,6],[38,38]] as const){context.save();context.translate(x,y);context.stroke(new Path2D(landscape.path));context.restore();}
+    map.addImage(id,context.getImageData(0,0,128,128),{pixelRatio:2});
   }
 }

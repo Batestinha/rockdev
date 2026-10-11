@@ -24,7 +24,7 @@ const renderCoverage: { type: "Polygon"; coordinates: [number, number][][] } = {
     [-9.2, 38.5], [-9.2, 38.4],
   ]],
 };
-const currentCatalog = {
+const fixtureCatalog = {
   ...catalog,
   sources: [...catalog.sources.filter(source => source.sourceId !== "arrabida-terrain-render").map((source) => {
     if (source.sourceId === base.sourceId) {
@@ -55,7 +55,8 @@ const currentCatalog = {
   }],
 } as unknown as RockdevMapCatalog;
 
-describe("two-resolution terrain selection", () => {
+describe.each([4,5])("two-resolution terrain selection with catalog v%s", (schemaVersion) => {
+  const currentCatalog={...fixtureCatalog,schemaVersion} as RockdevMapCatalog;
   it('renders the national flat hillshade at overview zooms without relaxing terrain/analysis guards',()=>{
     const source={...currentCatalog.sources.find(source=>source.sourceId==='arrabida-terrain-render')!,
       sourceId:'dgt-mainland-topographic-terrain',minimumZoom:0,maximumZoom:14,nativeResolutionMetres:10};
@@ -66,7 +67,9 @@ describe("two-resolution terrain selection", () => {
       if(zoom<15)expect(terrainSourceForViewport(national,{...box,zoom})).toBeUndefined();
     }
     expect(analyticalTerrainSourceForPoints(national,[[-9.1,38.45]])).toBeUndefined();
-    expect(terrainSourceForViewport(national,{...box,west:-9.3,zoom:8},'HILLSHADE')).toBeUndefined();
+    expect(terrainSourceForViewport(national,{...box,west:-9.3,zoom:8},'HILLSHADE')?.sourceId).toBe(source.sourceId);
+    expect(terrainSourceForViewport(national,{west:-20,east:-19,south:32,north:33,zoom:8},'HILLSHADE')).toBeUndefined();
+    expect(terrainSourceForViewport(national,{west:-10,east:-5,south:35,north:43,zoom:7},'HILLSHADE')?.sourceId).toBe(source.sourceId);
     const analytical={...national,sources:[{...source,terrainPurpose:'ANALYSIS'}]} as RockdevMapCatalog;
     expect(terrainSourceForViewport(analytical,{...box,zoom:8},'HILLSHADE')).toBeUndefined();
   });

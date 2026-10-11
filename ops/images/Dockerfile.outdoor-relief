@@ -1,0 +1,15 @@
+# Tested static output on the digest-pinned retained runtime. API code and its
+# dependencies are unchanged; only its source binding advances with the release.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM retained AS api
+
+FROM retained AS web
+# Staging verifies regular files 0644 and directories 0755 before this copy.
+COPY --link --chown=0:0 web/ /usr/share/nginx/html/

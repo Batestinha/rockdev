@@ -84,4 +84,36 @@ export function outdoorWayFacts(p:Record<string,unknown>){
     color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:'#f8f3e4'),width:['motorway','trunk','primary'].includes(highway)?4:['secondary','tertiary'].includes(highway)?3.5:highway==='track'?3:2.5,
     dash:trail?OUTDOOR_VISIBILITY[visibility]:[1,0] as readonly number[]};
 }
-export const OUTDOOR_LAND_COLORS={wood:'#cbdcbd',forest:'#cbdcbd',scrub:'#d9dfbd',grassland:'#e2e8c2',heath:'#e7d3cf',bare_rock:'#dedbd4',scree:'#e4dfd6',sand:'#f2e6c0',wetland:'#c9ddd2',farmland:'#ece7c8'};
+/** Original landscape glyphs, in a 20 × 20 viewBox. The map and legend use
+ * the same paths; aliases describe mapped cover, never inferred vegetation. */
+export const OUTDOOR_LANDSCAPES = [
+  {id:'forest',label:'Woodland',kinds:['wood','forest'],color:'#a9cc91',ink:'#41653b',
+    path:'M10 18V11M10 14L6 11M10 12L14 9M5 12C1 12 1 7 4 6C3 2 8 1 10 4C13 1 17 3 16 6C20 8 17 13 14 12Z'},
+  {id:'scrub',label:'Scrub',kinds:['scrub'],color:'#c2d091',ink:'#64753c',
+    path:'M2 15H18M4 15C0 10 4 7 7 10C6 3 14 3 13 10C17 7 20 12 16 15M10 15V10'},
+  {id:'grass',label:'Grassland & meadows',kinds:['grassland','meadow','grass','park','village_green','recreation_ground'],color:'#d3e4a0',ink:'#6b863e',
+    path:'M3 16H17M6 16Q6 9 2 8M10 16V5M10 10L13 7M14 16Q14 10 18 9'},
+  {id:'heath',label:'Heath',kinds:['heath'],color:'#d8bdce',ink:'#956383',
+    path:'M4 17H16M10 17V5M10 12L5 8M10 14L15 10M8 4L10 2L12 4L10 6ZM3 7L5 5L7 7L5 9ZM13 9L15 7L17 9L15 11Z'},
+  {id:'rock',label:'Bare rock',kinds:['bare_rock'],color:'#c8c5bc',ink:'#797467',
+    path:'M2 15L6 6L12 3L18 15ZM6 6L11 9L12 3M11 9L9 15M11 9L18 15'},
+  {id:'scree',label:'Scree & shingle',kinds:['scree','shingle'],color:'#d7caba',ink:'#85735e',
+    path:'M2 7L5 3L8 8ZM12 10L16 5L18 11ZM5 17L8 12L11 16ZM14 17L16 14L18 18Z'},
+  {id:'sand',label:'Sand & beaches',kinds:['sand','beach'],color:'#efd390',ink:'#b18c4c',
+    path:'M2 13Q6 8 10 12T18 11M4 5H4.5M13 4H13.5M7 17H7.5M16 16H16.5'},
+  {id:'wetland',label:'Wetland',kinds:['wetland'],color:'#a6cbbd',ink:'#4c8b86',
+    path:'M1 17H7M12 17H19M3 13H17M7 13V3M7 8L3 5M7 10L10 7M14 13V5M14 9L17 6'},
+  {id:'farmland',label:'Farmland & allotments',kinds:['farmland','farm','allotments'],color:'#e5d09a',ink:'#a2894c',
+    path:'M3 17V5M9 17V5M15 17V5M3 6L1 3M3 9L5 6M9 6L7 3M9 9L11 6M15 6L13 3M15 9L17 6'},
+  {id:'orchard',label:'Orchards',kinds:['orchard'],color:'#bbcf88',ink:'#688440',
+    path:'M5 17V12M15 17V12M1 17H9M11 17H19M5 3A4 4 0 1 0 5 11A4 4 0 1 0 5 3M15 3A4 4 0 1 0 15 11A4 4 0 1 0 15 3'},
+  {id:'vineyard',label:'Vineyards',kinds:['vineyard'],color:'#c9d295',ink:'#75854b',
+    path:'M2 4H18M2 15H18M5 3V17M15 3V17M5 9Q10 2 15 9M8 10A2 2 0 1 0 12 10A2 2 0 1 0 8 10M9 13L10 15L11 13'},
+  {id:'fell',label:'Fell',kinds:['fell'],color:'#cfc6a6',ink:'#898064',
+    path:'M1 15L5 10L9 15M12 16V10M12 13L16 10M14 6L17 3L19 7'},
+  {id:'glacier',label:'Snow & ice',kinds:['glacier'],color:'#d1e8ee',ink:'#72a1b1',
+    path:'M10 2V18M3 6L17 14M3 14L17 6M7 4L10 7L13 4M7 16L10 13L13 16'},
+] as const;
+export const OUTDOOR_LAND_COLORS:Record<string,string>=Object.fromEntries(
+  OUTDOOR_LANDSCAPES.flatMap(landscape=>landscape.kinds.map(kind=>[kind,landscape.color])),
+);

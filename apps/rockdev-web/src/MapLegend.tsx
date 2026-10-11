@@ -1,5 +1,5 @@
 import {POI_CATEGORIES} from './map-annotations.js';
-import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,OUTDOOR_VISIBILITY,type RockdevPoiCategory} from '@topomare/rockdev-contracts';
+import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,OUTDOOR_VISIBILITY,OUTDOOR_LANDSCAPES,type RockdevPoiCategory} from '@topomare/rockdev-contracts';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button,Checkbox,Slider,Switch,Typography} from 'antd';
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
@@ -105,6 +105,14 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
 function OutdoorMapKey(){
   const {t}=useLanguage();
   return (<div aria-label={t('Outdoor map key')}>
+            <details><summary>{t('Landscape colours & symbols')}</summary>
+              {OUTDOOR_LANDSCAPES.map(landscape=><span className="legend-row" key={landscape.id}>
+                <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
+                  <rect width="34" height="26" rx="3" fill={landscape.color}/>
+                  <path transform="translate(7 3)" d={landscape.path} fill="none" stroke={landscape.ink} strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>{t(landscape.label)}</span>)}
+              <p>{t('Landscape symbols appear as you zoom in on the topographic map. They describe mapped land cover.')}</p>
+            </details>
             {[...OUTDOOR_DIFFICULTIES,{tag:'unknown',label:'Unrated path',color:OUTDOOR_NEUTRAL}].map(item=><span className="legend-row" key={item.tag}><span className="legend-line" style={{borderColor:item.color}}/>{t(item.label)}</span>)}
             {Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=><span className="legend-row" key={name}><svg width="34" height="12" aria-hidden="true"><path d="M0 6H34" stroke={OUTDOOR_NEUTRAL} strokeWidth="2" strokeDasharray={dash.join(' ')}/></svg>{t('Trail visibility: {value}',{value:t(name)})}</span>)}
             <p>{t('Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.')}</p>

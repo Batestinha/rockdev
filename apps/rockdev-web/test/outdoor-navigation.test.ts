@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {validateStyleMin,featureFilter} from '@maplibre/maplibre-gl-style-spec';
-import {classifyOutdoorFeature,outdoorWayFacts,outdoorWayMinimumZoom,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {classifyOutdoorFeature,outdoorWayFacts,outdoorWayMinimumZoom,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
 import {catalogStyle} from '../src/PlaceMap.js';
 import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '../src/map-annotations.js';
@@ -27,6 +27,8 @@ describe('outdoor display semantics',()=>{
       {...vector,sourceId:'context',vectorSchema:'PROTOMAPS',archiveUrl:'https://example.test/context.pmtiles'},
       {...vector,sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1',archiveUrl:'https://example.test/outdoor.pmtiles'},
       {...vector,sourceId:'contours',role:'LIDAR_CONTOURS',sourceLayer:'contours',archiveUrl:'https://example.test/contours.pmtiles'},
+      {...vector,sourceId:'terrain',kind:'RASTER_DEM_PMTILES',role:'LIDAR_DEM',tileSize:256,encoding:'terrarium',
+        resolutionClass:'RENDER',nativeResolutionMetres:10,terrainPurpose:'VISUALIZATION',archiveUrl:'https://example.test/terrain.pmtiles'},
       {...vector,kind:'VECTOR_TRAILS_PMTILES',sourceId:'trails',role:'TRAIL_OVERLAY',sourceLayer:'trails',archiveUrl:'https://example.test/trails.pmtiles'},
       {sourceId:'ortofotos',sourceVersion:'v1',kind:'XYZ_RASTER',role:'IMAGERY_BASEMAP',coverage,tileSize:256,minimumZoom:0,maximumZoom:19,
         urlTemplate:'https://example.test/{z}/{x}/{y}.png'},
@@ -35,7 +37,21 @@ describe('outdoor display semantics',()=>{
       const style=catalogStyle(catalog,base,['outdoor','contours','trails'],false,true,DEFAULT_MAP_ANNOTATIONS,true);
       expect(validateStyleMin(style).map(e=>e.message)).toEqual([]);
       expect(style.layers.find(l=>l.id==='rockdev-base:context:landcover')).toMatchObject({filter:['==',['literal',1],0]});
+      const shade=style.layers.findIndex(l=>l.type==='hillshade');
+      expect(shade).toBeGreaterThan(style.layers.findIndex(l=>l.id==='rockdev-outdoor:outdoor:landcover'));
+      for(const id of ['rockdev-outdoor:outdoor:texture-forest','rockdev-overlay:contours:contours','rockdev-outdoor:outdoor:roads','rockdev-base:ortofotos:raster'])
+        expect(style.layers.findIndex(l=>l.id===id),id+' must remain above relief').toBeGreaterThan(shade);
     }
+  });
+  it('gives each mapped landscape one matching symbol without decorating unknown cover or protected-area boundaries',()=>{
+    const catalog={sources:[{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1'}]} as unknown as RockdevMapCatalog;
+    const textures=outdoorMapLayers(catalog,DEFAULT_MAP_ANNOTATIONS,true,true).filter(l=>l.id.includes(':texture-'));
+    const matches=(properties:Record<string,string>)=>textures.filter(layer=>'filter' in layer&&featureFilter(layer.filter).filter({zoom:14},{type:3,properties})).map(l=>l.id);
+    for(const landscape of OUTDOOR_LANDSCAPES)for(const kind of landscape.kinds)
+      for(const key of ['natural','landuse','leisure'])expect(matches({[key]:kind})).toEqual(['rockdev-outdoor:outdoor:texture-'+landscape.id]);
+    expect(matches({natural:'unmapped_kind'})).toEqual([]);
+    expect(matches({leisure:'nature_reserve',boundary:'protected_area'})).toEqual([]);
+    expect(matches({natural:'wood',landuse:'farmland'})).toEqual(['rockdev-outdoor:outdoor:texture-forest']);
   });
   it('puts every tagged shop in Food & shops while preserving explicitly tagged facilities',()=>{
     for(const shop of ['outdoor','clothes','hardware','uncommon_local_shop']){

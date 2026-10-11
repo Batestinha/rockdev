@@ -249,7 +249,23 @@ export function catalogStyle(
   }
   const outdoor=outdoorMapLayers({...catalog,sources:selected} as RockdevMapCatalog,annotations,overlaySourceIds.some(id=>outdoorSources(catalog).some(source=>source.sourceId===id)),_hillshadeEnabled);
   const outdoorBackground=outdoor.filter(layer=>layer.id.endsWith(':landcover')||layer.id.includes(':texture-'));
-  layers.push(...outdoorBackground as unknown as Record<string,unknown>[]);
+  layers.push(...outdoorBackground.filter(layer=>layer.id.endsWith(':landcover')) as unknown as Record<string,unknown>[]);
+  // Shade above the coloured ground, below landscape glyphs, imagery, contours
+  // and ways. Stronger relief must not wash out navigation or elevation labels.
+  for (const dem of dems) {
+    const source = sourceName(catalog, dem);
+    const hillshadeSource = `${source}-hillshade`;
+    // Terrain and hillshade prepare tiles differently but share PMTiles bytes.
+    sources[hillshadeSource] = { ...(sources[source] as Record<string, unknown>) };
+    layers.push({
+      id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source: hillshadeSource,
+      paint: { "hillshade-exaggeration": 0.85, "hillshade-shadow-color": "#34463d",
+        "hillshade-highlight-color": "#fff5da", "hillshade-accent-color": "#59634d",
+        "hillshade-illumination-anchor": "map", "hillshade-illumination-direction": 315 },
+      layout: { visibility: "none" },
+    });
+  }
+  layers.push(...outdoorBackground.filter(layer=>layer.id.includes(':texture-')) as unknown as Record<string,unknown>[]);
   for (const base of bases.filter((source) => source.kind !== "VECTOR_PMTILES")) {
     const prefix = baseLayerPrefix(base.sourceId);
     const layout = visibility(base.sourceId === baseSourceId);
@@ -349,19 +365,6 @@ export function catalogStyle(
         },
       );
     }
-  }
-  for (const dem of dems) {
-    const source = sourceName(catalog, dem);
-    const hillshadeSource = `${source}-hillshade`;
-    // MapLibre uses different tile preparation for terrain and hillshade.
-    // Separate source instances share the same immutable PMTiles bytes.
-    sources[hillshadeSource] = { ...(sources[source] as Record<string, unknown>) };
-    layers.push({
-      id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source: hillshadeSource,
-      paint: { "hillshade-exaggeration": 0.55, "hillshade-shadow-color": "#59615a",
-        "hillshade-highlight-color": "#d6d5cc", "hillshade-accent-color": "#92988e" },
-      layout: { visibility: "none" },
-    });
   }
   // Terrain and hillshade are selected from the actual viewport after style
   // initialization. An arbitrary first BASE source may be on another island,
@@ -592,7 +595,7 @@ function terrainSourceForMap(
   },purpose);
 }
 
-function applyTerrainSource(
+export function applyTerrainSource(
   catalog: RockdevMapCatalog | undefined,
   instance: MapLibreMap,
   active: boolean,
