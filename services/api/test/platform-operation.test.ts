@@ -3,6 +3,13 @@ import { platformOperationId } from "../src/platform-operation.js";
 
 describe("Platform operation projection", () => {
   it.each([
+    ["GET", "/v5/rockdev/map-catalog", "rockdev.get.v5.map-catalog"],
+    ["GET", "/v4/rockdev/map-preferences", "rockdev.get.v4.map-preferences"],
+    ["PATCH", "/v4/rockdev/map-preferences", "rockdev.patch.v4.map-preferences"],
+    ["POST", "/v4/rockdev/navigation/route", "rockdev.post.v4.navigation.route"],
+    ["POST", "/v12/rockdev/map-packs", "rockdev.post.v12.map-packs"],
+    ["GET", "/v12/rockdev/map-packs/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02", "rockdev.get.v12.map-packs.by-packId"],
+    ["GET", "/v12/rockdev/map-packs/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/file", "rockdev.get.v12.map-packs.by-packId.file"],
     ["GET", "/v1/rockdev/map-appearance", "rockdev.get.v1.map-appearance"],
     ["POST", "/v1/rockdev/map-appearance", "rockdev.post.v1.map-appearance"],
     ["GET", "/v6/rockdev/places/children?includeArchived=false&limit=200", "rockdev.get.v6.places.children"],

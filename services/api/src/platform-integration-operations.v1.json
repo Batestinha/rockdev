@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "22437cbbb634d120877d51e964375ebe5c5da94aaf9d39b71ba4d27b8f90f94f",
+  "catalogueSha256": "5e228b7d04d2d2ac317bade821e50b909b3186ec7e54dfeaf2def618fca1a63a",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2428,6 +2428,52 @@
       "id": "rockdev.get.v11.map-packs.by-packId.file",
       "method": "GET",
       "routeTemplate": "/v11/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v5.map-catalog",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/map-catalog",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v4.map-preferences",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/map-preferences",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v4.map-preferences",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/map-preferences",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v4.navigation.route",
+      "method": "POST",
+      "routeTemplate": "/v4/rockdev/navigation/route",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v12.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v12/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v12.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v12/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v12.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v12/rockdev/map-packs/:packId/file",
       "parameterPatterns": {
         "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }

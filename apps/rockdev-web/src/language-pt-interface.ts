@@ -982,6 +982,8 @@ export const portugueseInterface: Record<string,string> = {
   "Unsuitable geology interior": "Interior de geologia inadequada",
   "Unverified imagery lead": "Indicação por imagem não verificada",
   "Update Rockdev": "Atualizar RockDev",
+  "Save any unfinished edits before updating. Protected field drafts and downloaded maps will be kept.": "Guarde as alterações em curso antes de atualizar. Os rascunhos de campo protegidos e os mapas descarregados serão mantidos.",
+  "Could not update Rockdev.": "Não foi possível atualizar o RockDev.",
   "Update queued or running": "Atualização em fila ou em curso",
   "Updated scans pending": "Análises atualizadas pendentes",
   "Updating preview…": "A atualizar pré-visualização…",

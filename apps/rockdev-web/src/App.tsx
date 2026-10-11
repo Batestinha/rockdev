@@ -12,6 +12,7 @@ import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback} from 'react';
 import {Button,Result} from 'antd';
+import { ApplicationUpdateAction } from "./ApplicationUpdateAction.js";
 
 function RockdevHome({
   session,
@@ -53,6 +54,7 @@ function RockdevHome({
         signOutLabel={t("Sign out")}
         accountMenuLabel={t("Account and settings")}
         actions={<>
+          <ApplicationUpdateAction/>
           <LanguageSelector/>
           <NotificationCenter canAdmin={canAdmin}/>
         </>}
