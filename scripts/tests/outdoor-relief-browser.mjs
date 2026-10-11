@@ -74,13 +74,24 @@ try{
   for(const [region,center,zoom,options] of [
     ['arrabida',[-9.04,38.47],13,{}],['arrabida-close',[-9.04,38.47],15,{}],
     ['sintra',[-9.405,38.783],14,{}],['estrela',[-7.612,40.322],12,{}],
-    ['portugal',[-8.2,39.5],7,{}],['madeira',[-16.95,32.75],13,{}],
+    ['portugal-overview',[-8.2,39.5],6.7,{}],['portugal',[-8.2,39.5],7,{}],['lisbon-region',[-8.78,38.89],9,{}],['madeira',[-16.95,32.75],13,{}],
     ['plain',[-9.04,38.47],15,{plain:true}],['aerial',[-9.04,38.47],13,{aerial:true}],
   ]){
     console.log(JSON.stringify({region,phase:'render'}));
     const result=await page.evaluate(({center,zoom,options})=>window.relief.pose(center,zoom,options),{center,zoom,options});
     results.push({region,...result});console.log(JSON.stringify({region,shade:result.visibleShade,comparison:result.comparison}));await page.screenshot({path:join(output,region+'.png')});
     assert.deepEqual(result.errors,[],region);
+    if(region==='portugal-overview')assert(Object.keys(result.counts).some(id=>id.startsWith('rockdev-base:')&&id.endsWith(':landcover')),'Overview land cover disappeared before outdoor detail starts');
+    if(region==='portugal'){
+      const ownership=await page.evaluate(()=>{
+        const map=window.relief.map;
+        // The centre of the detailed mainland must have no legacy roads,
+        // including fragments of merged cross-boundary road features.
+        const bounds=[map.project([-9.45,41.8]),map.project([-6.2,37.2])];
+        return map.queryRenderedFeatures(bounds,{layers:map.getStyle().layers.filter(l=>l.id.startsWith('rockdev-annotations:')&&l.id.endsWith('roads-fill')).map(l=>l.id)}).map(f=>({id:f.layer.id,properties:f.properties}));
+      });
+      assert.deepEqual(ownership,[],'Legacy roads overlap authoritative outdoor coverage');
+    }
     if(['madeira','plain','aerial'].includes(region))assert.deepEqual(result.visibleShade,[],region);
     else {
       assert.equal(result.visibleShade.length,1,region+' has no visible hillshade');

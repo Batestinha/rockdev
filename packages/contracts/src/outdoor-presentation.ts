@@ -10,6 +10,7 @@ export const OUTDOOR_DIFFICULTIES=[
 ] as const;
 export const OUTDOOR_NEUTRAL='#826a50';
 export const OUTDOOR_WAY_COLORS={restricted:'#ac7772',paved:'#92928b',unpaved:'#a89275',unknown:'#b8b2a7'} as const;
+export const OUTDOOR_ROAD_COLORS={motorway:'#eab47b',trunk:'#f4d399',primary:'#f4d399',secondary:'#fff4d5',other:'#fffdf5'} as const;
 export const OUTDOOR_VISIBILITY={clear:[8,2],faint:[2,4],unknown:[6,2,1,2]} as const;
 export const OUTDOOR_WAY_ZOOMS={motorway:6,trunk:6,primary:6,secondary:8,tertiary:10,track:11} as const;
 export function outdoorWayMinimumZoom(properties:Record<string,unknown>):number {
@@ -81,7 +82,7 @@ export function outdoorWayFacts(p:Record<string,unknown>){
   const trail=paths.has(highway);
   return {highway,trail,difficulty:difficulty?.grade??null,visibility,surface,track,restricted,
     casing:OUTDOOR_WAY_COLORS[restricted?'restricted':surface],
-    color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:'#f8f3e4'),width:['motorway','trunk','primary'].includes(highway)?4:['secondary','tertiary'].includes(highway)?3.5:highway==='track'?3:2.5,
+    color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:OUTDOOR_ROAD_COLORS[highway.replace(/_link$/u,'') as keyof typeof OUTDOOR_ROAD_COLORS]??OUTDOOR_ROAD_COLORS.other),width:['motorway','trunk','primary'].includes(highway)?4:['secondary','tertiary'].includes(highway)?3.5:highway==='track'?3:2.5,
     dash:trail?OUTDOOR_VISIBILITY[visibility]:[1,0] as readonly number[]};
 }
 /** Original landscape glyphs, in a 20 × 20 viewBox. The map and legend use

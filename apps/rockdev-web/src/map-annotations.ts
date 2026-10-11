@@ -2,7 +2,9 @@ import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from '@topomare/rockdev-contracts';
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
-import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM,OSM_ROAD_COLORS,OSM_ROAD_CASING} from './osm-roads.js';
+import {OSM_ROAD_KINDS,OSM_ROAD_MIN_ZOOM} from './osm-roads.js';
+import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
+import {OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
 
 export const MAP_FONT = "Noto Sans Regular";
 export const MAP_GLYPH_URL = "/map-assets/fonts/{fontstack}/{range}.pbf";
@@ -46,15 +48,15 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
   for (const source of catalog.sources) {
     if (source.kind !== "VECTOR_PMTILES" || source.role !== "VECTOR_BASEMAP" || source.vectorSchema !== "PROTOMAPS") continue;
     const name = `rockdev-map-${source.sourceId}`, prefix = annotationLayerPrefix(source.sourceId);
-    const roadFilter:ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['in',['get','kind'],['literal',[...OSM_ROAD_KINDS]]]];
-    const roadWidth:ExpressionSpecification=['match',['get','kind'],'highway',3.5,'major_road',3,2];
+    const roadFilter:ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['in',['get','kind'],['literal',[...OSM_ROAD_KINDS]]],
+      ['<=',['coalesce',['get','min_zoom'],0],['zoom']]];
+    const highway:ExpressionSpecification=['coalesce',['get','kind_detail'],['match',['get','kind'],'highway','motorway','major_road','primary','residential']];
     layers.push({id:`${prefix}roads-casing`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
       filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
-      paint:{'line-color':OSM_ROAD_CASING,'line-width':['+',roadWidth,2],'line-opacity':.9}},
+      paint:{'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(highway,true)}},
       {id:`${prefix}roads-fill`,type:'line',source:name,'source-layer':'roads',minzoom:OSM_ROAD_MIN_ZOOM,
         filter:roadFilter,layout:{...visibility(!!preferences.roadsEnabled),'line-cap':'round','line-join':'round'},
-        paint:{'line-color':['match',['get','kind'],'highway',OSM_ROAD_COLORS.highway,'major_road',OSM_ROAD_COLORS.major_road,OSM_ROAD_COLORS.minor_road],
-          'line-width':roadWidth}});
+        paint:{'line-color':mapRoadColor(highway),'line-width':mapWayWidth(highway)}});
     layers.push({ id: `${prefix}buildings-3d`, type: "fill-extrusion", source: name, "source-layer": "buildings", minzoom: 15,
       filter: ["==", ["geometry-type"], "Polygon"], layout: visibility(preferences.buildingsEnabled),
       paint: { "fill-extrusion-color": "#c9c6be", "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": false,
@@ -88,7 +90,10 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
 
 export function applyMapAnnotations(map: MapLibreMap, catalog: RockdevMapCatalog | undefined, preferences: MapAnnotationPreferences): void {
   if (!catalog) return;
-  for (const layer of mapAnnotationLayers(catalog, preferences)) {
+  // An old offline pack can have the current catalog but only legacy bytes.
+  // Toggling controls must not suppress its roads against an absent source.
+  const resident={...catalog,sources:catalog.sources.filter(source=>map.getSource(`rockdev-map-${source.sourceId}`))} as RockdevMapCatalog;
+  for (const layer of mapAnnotationLayers(resident, preferences)) {
     if (!map.getLayer(layer.id)) continue;
     map.setLayoutProperty(layer.id, "visibility", layer.layout?.visibility ?? "visible");
     if ("filter" in layer && layer.filter) map.setFilter(layer.id, layer.filter);

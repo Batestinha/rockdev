@@ -26,7 +26,7 @@ async function compareToggle(ids){
   return {changedFraction:changed/total,meanChannelDifference:absolute/total/3};
 }
 function counts(){const result={};for(const f of map.queryRenderedFeatures())result[f.layer.id]=(result[f.layer.id]??0)+1;return result;}
-window.relief={ready:true,async pose(center,zoom,{plain=false,aerial=false}={}){
+window.relief={ready:true,map,async pose(center,zoom,{plain=false,aerial=false}={}){
   document.querySelectorAll('.land-label').forEach(node=>node.remove());
   const shade=!plain&&!aerial;
   map.setStyle(catalogStyle(catalog,aerial?'ortofotos':'portugal-vector',[outdoor,...(plain?[]:contours)],false,true,annotations,shade),{diff:false});

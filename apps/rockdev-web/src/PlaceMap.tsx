@@ -22,7 +22,7 @@ import type {
   MapHierarchyExpansion,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
-import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1 } from "@topomare/rockdev-contracts";
+import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1,OUTDOOR_LAND_COLORS } from "@topomare/rockdev-contracts";
 import maplibregl, {
   type GeoJSONSource,
   type LngLatBoundsLike,
@@ -194,7 +194,7 @@ export function catalogStyle(
           paint: { "fill-color": "#e8e4d8" } },
         { id: `${prefix}landcover`, type: "fill", source, "source-layer": "landcover", layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
-          paint: { "fill-color": "#dce8d3", "fill-opacity": 0.72 } },
+          paint: { "fill-color": ['match',['get','kind'],...Object.entries({...OUTDOOR_LAND_COLORS,crop:OUTDOOR_LAND_COLORS.farmland,barren:OUTDOOR_LAND_COLORS.bare_rock}).flat(),'#e6e0cb'], "fill-opacity": 1 } },
         { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
           filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#e4e2d5", "fill-opacity": 0.58 } },
@@ -305,8 +305,8 @@ export function catalogStyle(
         id: `${prefix}contours`, type: "line", source, layout,
         "source-layer": overlay.sourceLayer ?? "contours",
         paint: {
-          "line-color": "#8b694a", "line-opacity": 0.72,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, ["case",["==",["get","interval"],100],0.8,0.4],17,["case",["==",["get","interval"],100],1.6,0.8]],
+          "line-color": "#8b694a", "line-opacity": ['interpolate',['linear'],['zoom'],8,.28,10,.42,12,.6,15,.72],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 8, ["case",["==",["get","interval"],100],0.35,0.25],11,["case",["==",["get","interval"],100],0.6,0.35],17,["case",["==",["get","interval"],100],1.6,0.8]],
         },
       });
       layers.push({id:`${prefix}contour-labels`,type:'symbol',source,'source-layer':overlay.sourceLayer??'contours',minzoom:11,
@@ -373,13 +373,14 @@ export function catalogStyle(
   layers.push(...outdoor.filter(layer=>!outdoorBackground.includes(layer)) as unknown as Record<string,unknown>[]);
   if(outdoor.length){
     for(let i=layers.length-1;i>=0;i--){const layer=layers[i]!;
-      // MapLibre's within expression does not support polygon features. Keep
-      // earth/ocean context, but let the outdoor archive own detail fills.
+      // Keep overview cover until detailed polygons exist at zoom 7. Exclude
+      // overlapping context geometry, including merged features that cross
+      // coverage boundaries, instead of redrawing them over outdoor detail.
       if(String(layer.id).startsWith('rockdev-base:')&&['landcover','landuse','park','buildings'].some(id=>String(layer.id).endsWith(':'+id))){
-        layer.filter=['==',['literal',1],0];continue;
+        layer.filter=outsideOutdoorFilter(residentCatalog,layer.filter,String(layer.id).endsWith(':buildings')?13:7);continue;
       }
       if(String(layer.id).startsWith('rockdev-base:')&&String(layer.id).endsWith(':water')){
-        layer.filter=['all',['==',['geometry-type'],'Polygon'],['in',['get','kind'],['literal',['ocean','sea','bay']]]];continue;
+        layer.filter=['all',['==',['geometry-type'],'Polygon'],['any',['in',['get','kind'],['literal',['ocean','sea','bay']]],outsideOutdoorFilter(residentCatalog,undefined,7)]];continue;
       }
       if(String(layer.id).startsWith('rockdev-base:')&&['landcover','landuse','water','water-lines','waterway','buildings','boundaries','roads'].some(id=>String(layer.id).endsWith(':'+id))||
         selected.some(source=>source.role==='TRAIL_OVERLAY'&&String(layer.id).startsWith(overlayLayerPrefix(source.sourceId))))layer.filter=outsideOutdoorFilter(residentCatalog,layer.filter);

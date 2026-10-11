@@ -4,6 +4,7 @@ import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
 import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
+import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
 export {outdoorSources} from './outdoor-sources.js';
 export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean):LayerSpecification[]{
   const layers:Record<string,unknown>[]=[];
@@ -27,7 +28,9 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     layer('seasonal-water','line','water',{'line-color':'#519db5','line-width':1,'line-dasharray':[3,3]},{},['all',polygon,seasonal],12);
     layer('waterways','line','water',{'line-color':'#519db5','line-width':['interpolate',['linear'],['zoom'],8,.5,16,1.7],
       'line-dasharray':['case',seasonal,['literal',[3,3]],['literal',[1,0]]]},{},line,9);
-    layer('boundaries','line','boundaries',{'line-color':['case',['==',['get','boundary'],'protected_area'],'#7a9470','#9b849b'],'line-width':1,'line-dasharray':[5,3]},{},line,8);
+    layer('boundaries','line','boundaries',{'line-color':['case',['==',['get','boundary'],'protected_area'],'#7a9470','#9b849b'],'line-width':.8,'line-dasharray':[5,3]},{},
+      ['all',line,['>=',['zoom'],['case',['==',['get','boundary'],'administrative'],
+        ['step',['to-number',['get','admin_level'],10],6,5,9,7,11,9,13],9]]],8);
     layer('buildings','fill','buildings',{'fill-color':'#d5c5b8','fill-outline-color':'#ac9b8e'},{},polygon,13);
     layer('infrastructure','line','infrastructure',{'line-color':'#77746c','line-width':1.2,'line-dasharray':[5,2]},{},line,12);
     layer('natural-lines','line','natural',{'line-color':'#8d8273','line-width':1.5,'line-dasharray':[4,1]},{},line,12);
@@ -36,12 +39,11 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     for(const kind of ['roads','trails']){
       const enabled=kind==='roads'?Boolean(preferences.roadsEnabled):trails;
       const way=['all',line,['>=',['zoom'],outdoorWayZoomExpression()]];
-      const scale=['match',['get','highway'],['motorway','trunk','primary'],1.6,['secondary','tertiary'],1.4,'track',1.2,1];
-      const width=['interpolate',['linear'],['zoom'],8,['*',.6,scale],14,['*',2.5,scale],18,['*',5,scale]];
+      const width=mapWayWidth(['get','highway']);
       const restricted=['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])];
       layer(kind+'-surface','line',kind,{'line-color':['case',restricted,OUTDOOR_WAY_COLORS.restricted,['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],OUTDOOR_WAY_COLORS.paved,['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],OUTDOOR_WAY_COLORS.unpaved,OUTDOOR_WAY_COLORS.unknown],
-        'line-width':['interpolate',['linear'],['zoom'],8,['+',['*',.6,scale],.4],14,['+',['*',2.5,scale],1.4],18,['+',['*',5,scale],1.8]],'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,kind==='roads'?6:10);
-      layer(kind,'line',kind,{'line-color':['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),kind==='trails'?'#826a50':'#f8f3e4'],
+        'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,kind==='roads'?6:10);
+      layer(kind,'line',kind,{'line-color':['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),kind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
         'line-width':width,'line-dasharray':kind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,kind==='roads'?6:10);
       layer(kind+'-labels','symbol',kind,labelPaint,{...labels,...visible(enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,['has','name']],14);
     }

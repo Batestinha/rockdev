@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
-import { buildingMapFacts, DEFAULT_MAP_ANNOTATIONS, mapAnnotationLayers, MAP_GLYPH_URL } from "../src/map-annotations.js";
+import { applyMapAnnotations,buildingMapFacts, DEFAULT_MAP_ANNOTATIONS, mapAnnotationLayers, MAP_GLYPH_URL } from "../src/map-annotations.js";
+import {featureFilter} from '@maplibre/maplibre-gl-style-spec';
 import { catalogStyle } from "../src/PlaceMap.js";
 import { replacePortableMapSources } from "../src/portable-map-registry.js";
 
@@ -45,5 +46,15 @@ describe("map names, POIs and buildings", () => {
     expect(style.terrain).toBeUndefined();
     expect(style.layers.some(layer=>layer.id.endsWith("poi-labels"))).toBe(true);
     expect(style.layers.some(layer=>layer.id.includes("photo"))).toBe(false);
+  });
+  it('keeps legacy roads after toggling controls in an offline pack without outdoor bytes',()=>{
+    const current={...catalog,sources:[...catalog.sources,{...catalog.sources[0],sourceId:'outdoor',
+      outdoorContract:'topomare.rockdev.outdoor-vector.v1'}]} as unknown as RockdevMapCatalog;
+    const filters=new Map();
+    applyMapAnnotations({getSource:(id:string)=>id==='rockdev-map-portugal'?{}:undefined,getLayer:()=>({}),
+      setLayoutProperty:()=>{},setFilter:(id:string,value:unknown)=>filters.set(id,value)} as never,
+      current,{...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:true});
+    expect(featureFilter(filters.get('rockdev-annotations:portugal:roads-fill')).filter({zoom:12},
+      {type:2,properties:{kind:'major_road'}})).toBe(true);
   });
 });

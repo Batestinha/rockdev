@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {validateStyleMin,featureFilter} from '@maplibre/maplibre-gl-style-spec';
+import {validateStyleMin,featureFilter,type ICanonicalTileID} from '@maplibre/maplibre-gl-style-spec';
 import {classifyOutdoorFeature,outdoorWayFacts,outdoorWayMinimumZoom,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
 import {catalogStyle} from '../src/PlaceMap.js';
@@ -7,6 +7,7 @@ import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '..
 import {osmMapHit} from '../src/map-hits.js';
 import {MapPreferenceQueue} from '../src/map-preferences.js';
 import {abortableNavigation,boundedRouteBytes} from '../src/navigation-provider.js';
+import {outsideOutdoorFilter} from '../src/outdoor-sources.js';
 
 function memoryStorage():Storage{const data=new Map<string,string>();return {get length(){return data.size;},key:i=>[...data.keys()][i]??null,
   getItem:k=>data.get(k)??null,setItem:(k,v)=>{data.set(k,v);},removeItem:k=>{data.delete(k);},clear:()=>data.clear()};}
@@ -36,7 +37,7 @@ describe('outdoor display semantics',()=>{
     for(const base of ['outdoor','ortofotos']){
       const style=catalogStyle(catalog,base,['outdoor','contours','trails'],false,true,DEFAULT_MAP_ANNOTATIONS,true);
       expect(validateStyleMin(style).map(e=>e.message)).toEqual([]);
-      expect(style.layers.find(l=>l.id==='rockdev-base:context:landcover')).toMatchObject({filter:['==',['literal',1],0]});
+      expect(style.layers.find(l=>l.id==='rockdev-base:context:landcover')).toHaveProperty('filter');
       const shade=style.layers.findIndex(l=>l.type==='hillshade');
       expect(shade).toBeGreaterThan(style.layers.findIndex(l=>l.id==='rockdev-outdoor:outdoor:landcover'));
       for(const id of ['rockdev-outdoor:outdoor:texture-forest','rockdev-overlay:contours:contours','rockdev-outdoor:outdoor:roads','rockdev-base:ortofotos:raster'])
@@ -97,6 +98,36 @@ describe('outdoor display semantics',()=>{
     expect(layers.find(l=>l.id.endsWith('place-names'))).toBeDefined();
     expect(outdoorMapLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,poiCategories:[]},false,false)
       .filter(l=>l.id.includes('texture-')).every(l=>l.layout?.visibility==='none')).toBe(true);
+  });
+});
+
+describe('outdoor source ownership at a coverage boundary',()=>{
+  const catalog={sources:[{outdoorContract:'topomare.rockdev.outdoor-vector.v1',minimumZoom:6,
+    coverage:{type:'MultiPolygon',coordinates:[rectangle([-9.6,36.9,-6.1,42.2]).coordinates,rectangle([-17.5,29.7,-15.7,33.3]).coordinates]}}]} as unknown as RockdevMapCatalog;
+  const tilePoint=([longitude,latitude]:number[])=>({x:(longitude!+180)/360*8192,
+    y:(1-Math.asinh(Math.tan(latitude!*Math.PI/180))/Math.PI)/2*8192});
+  const canonical:ICanonicalTileID={z:0,x:0,y:0,key:'0',equals:id=>id.z===0&&id.x===0&&id.y===0,
+    isChildOf:()=>false,toString:()=>'0/0/0',getTilePoint:coordinate=>({x:coordinate.x*8192,y:coordinate.y*8192}),
+    url:()=>{throw Error('Geometry-only fixture must not request tiles');}};
+  const feature=(type:1|2|3,coordinates:number[][][])=>({type,properties:{},geometry:coordinates.map(line=>line.map(tilePoint))});
+  it('excludes a merged road when only one part crosses coverage, retaining roads wholly outside',()=>{
+    const filter=featureFilter(outsideOutdoorFilter(catalog));
+    expect(filter.needGeometry).toBe(true);
+    // A single Protomaps feature can contain both a coastal and inland road.
+    const merged=feature(2,[[[-9,39],[-8.5,40]],[[-7,39],[-5,40]]]);
+    expect(filter.filter({zoom:7},merged,canonical)).toBe(false);
+    expect(filter.filter({zoom:7},feature(2,[[[-5,39],[-4,40]]]),canonical)).toBe(true);
+    expect(filter.filter({zoom:7},feature(2,[[[-17,32],[-16,32]]]),canonical)).toBe(false);
+    // Both endpoints outside, but the segment traverses the covered area.
+    expect(filter.filter({zoom:7},feature(2,[[[-10,39],[-5,39]]]),canonical)).toBe(false);
+  });
+  it('keeps overview land cover until detail begins, and handles polygon overlap',()=>{
+    const filter=featureFilter(outsideOutdoorFilter(catalog,undefined,7));
+    const forest=feature(3,[[[-9,39],[-8,39],[-8,40],[-9,40],[-9,39]]]);
+    expect(filter.filter({zoom:6},forest,canonical)).toBe(true);
+    expect(filter.filter({zoom:7},forest,canonical)).toBe(false);
+    const outside=feature(3,[[[-5,39],[-4,39],[-4,40],[-5,40],[-5,39]]]);
+    expect(filter.filter({zoom:7},outside,canonical)).toBe(true);
   });
 });
 describe('actor map preferences',()=>{
