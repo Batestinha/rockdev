@@ -13,10 +13,14 @@ for(const source of catalog.sources){
 const overlays=catalog.sources.filter(s=>s.role==='LIDAR_CONTOURS'||'outdoorContract' in s).map(s=>s.sourceId);
 const annotations={...DEFAULT_MAP_ANNOTATIONS,roadsEnabled:true,poisEnabled:true,namesEnabled:true};
 const errors:string[]=[],map=new maplibregl.Map({container:'map',center:[-9.04,38.47],zoom:14,attributionControl:{},
-  style:catalogStyle(catalog,catalog.sources.find(s=>'outdoorContract' in s)?.sourceId,overlays,false,true,annotations,true),canvasContextAttributes:{preserveDrawingBuffer:true}});
+  canvasContextAttributes:{preserveDrawingBuffer:true}});
 map.on('error',event=>errors.push(event.error.message));
 map.on('styleimagemissing',()=>installOutdoorImages(map));
-await new Promise<void>(resolve=>map.once('load',()=>{installOutdoorImages(map);resolve();}));
+await new Promise<void>((resolve,reject)=>{
+  map.once('error',event=>reject(event.error));
+  map.once('load',()=>{installOutdoorImages(map);resolve();});
+  map.setStyle(catalogStyle(catalog,catalog.sources.find(s=>'outdoorContract' in s)?.sourceId,overlays,false,true,annotations,true));
+});
 const idle=()=>new Promise<void>((resolve,reject)=>{
   const timer=setTimeout(()=>reject(Error('Map did not finish loading')),90_000);
   const done=()=>{clearTimeout(timer);resolve();};if(map.loaded())done();else map.once('idle',done);

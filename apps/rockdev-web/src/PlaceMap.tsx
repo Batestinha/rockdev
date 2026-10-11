@@ -373,7 +373,7 @@ export function catalogStyle(
       // MapLibre's within expression does not support polygon features. Keep
       // earth/ocean context, but let the outdoor archive own detail fills.
       if(String(layer.id).startsWith('rockdev-base:')&&['landcover','landuse','park','buildings'].some(id=>String(layer.id).endsWith(':'+id))){
-        layer.filter=['==',1,0];continue;
+        layer.filter=['==',['literal',1],0];continue;
       }
       if(String(layer.id).startsWith('rockdev-base:')&&String(layer.id).endsWith(':water')){
         layer.filter=['all',['==',['geometry-type'],'Polygon'],['in',['get','kind'],['literal',['ocean','sea','bay']]]];continue;

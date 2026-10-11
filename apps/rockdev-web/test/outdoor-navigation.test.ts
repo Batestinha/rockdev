@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec';
 import {classifyOutdoorFeature,outdoorWayFacts,outdoorPoiCategory,outdoorPoiSvg,OUTDOOR_DIFFICULTIES,rectangle,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
+import {catalogStyle} from '../src/PlaceMap.js';
 import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '../src/map-annotations.js';
 import {osmMapHit} from '../src/map-hits.js';
 import {MapPreferenceQueue} from '../src/map-preferences.js';
@@ -12,6 +13,23 @@ function memoryStorage():Storage{const data=new Map<string,string>();return {get
 const actor='11111111-1111-4111-8111-111111111111';
 afterEach(()=>vi.restoreAllMocks());
 describe('outdoor display semantics',()=>{
+  it('validates the complete outdoor, legacy context, imagery and contour stack',()=>{
+    const coverage=rectangle([-32,29,-5,43]);
+    const vector={kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceVersion:'v1',coverage,minimumZoom:6,maximumZoom:16};
+    const catalog={schemaVersion:5,catalogVersion:'qualification',sources:[
+      {...vector,sourceId:'context',vectorSchema:'PROTOMAPS',archiveUrl:'https://example.test/context.pmtiles'},
+      {...vector,sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1',archiveUrl:'https://example.test/outdoor.pmtiles'},
+      {...vector,sourceId:'contours',role:'LIDAR_CONTOURS',sourceLayer:'contours',archiveUrl:'https://example.test/contours.pmtiles'},
+      {...vector,kind:'VECTOR_TRAILS_PMTILES',sourceId:'trails',role:'TRAIL_OVERLAY',sourceLayer:'trails',archiveUrl:'https://example.test/trails.pmtiles'},
+      {sourceId:'ortofotos',sourceVersion:'v1',kind:'XYZ_RASTER',role:'IMAGERY_BASEMAP',coverage,tileSize:256,minimumZoom:0,maximumZoom:19,
+        urlTemplate:'https://example.test/{z}/{x}/{y}.png'},
+    ]} as unknown as RockdevMapCatalog;
+    for(const base of ['outdoor','ortofotos']){
+      const style=catalogStyle(catalog,base,['outdoor','contours','trails'],false,true,DEFAULT_MAP_ANNOTATIONS,true);
+      expect(validateStyleMin(style).map(e=>e.message)).toEqual([]);
+      expect(style.layers.find(l=>l.id==='rockdev-base:context:landcover')).toMatchObject({filter:['==',['literal',1],0]});
+    }
+  });
   it('puts every tagged shop in Food & shops while preserving explicitly tagged facilities',()=>{
     for(const shop of ['outdoor','clothes','hardware','uncommon_local_shop']){
       const properties={kind:shop,shop,category:'OTHER',icon:'landmark'};
