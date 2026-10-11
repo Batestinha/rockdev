@@ -33,6 +33,7 @@ const requestedRoot=process.env.ROCKDEV_TEST_WEB_ROOT;
 assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_ROOT must be absolute');
 const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
+const headed=process.env.ROCKDEV_TEST_HEADED==='1'||!retention;
 const navigationTesting=retention&&process.env.ROCKDEV_TEST_NAVIGATION==='1';
 const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
 const refiningTerrain=providerTesting&&process.env.ROCKDEV_TEST_REFINING_TERRAIN==='1';
@@ -71,8 +72,8 @@ try{
   let releaseFine;const fineReady=new Promise(resolve=>{releaseFine=resolve;});
   const roads=osmRoadArchiveFixture().bytes;
   const port=browserName==='firefox'?await unusedLoopbackPort():undefined;
-  browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed:!retention,software:retention,firefoxPort:port}));
-  graphics=await inspectBrowserRendering(browser,browserName,{headed:!retention,software:retention,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
+  browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed,software:retention,firefoxPort:port}));
+  graphics=await inspectBrowserRendering(browser,browserName,{headed,software:retention,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
   console.log(JSON.stringify({graphics,diagnosticOnly:true}));
   const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});page=await context.newPage();
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));

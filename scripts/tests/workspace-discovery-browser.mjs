@@ -784,7 +784,7 @@ try {
   await reloadPage();await settle(true,3);await evaluate('window.originalMap=window.workspaceDiscoveryFixture.map;undefined');await setLegend(true);
   assert(await evaluate("['Show OSM trails','Show OSM points of interest'].every(label=>document.querySelector('[aria-label=\"'+label+'\"]').getAttribute('aria-checked')==='false')"));
   await click('[aria-label="Show OSM trails"]');await click('[aria-label="Show OSM points of interest"]');
-  assert(await evaluate("document.querySelector('.map-edge-attribution').innerText.includes('OpenStreetMap contributors')"));
+  assert(await evaluate("document.querySelector('.map-data-credits').textContent.includes('OpenStreetMap contributors')"));
   await record('independent-osm-switches-persist-with-dynamic-legend',true);
   await openLegendGroup('Underlays');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');

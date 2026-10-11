@@ -1746,10 +1746,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection}/>:null}
-                <WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>
                 {mainView==='map'?mobilePropose:null}
+                <div className="workspace-map-controls">
                 <MapLegend outdoor={Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source))} containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
+                  credits={<WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
                   controls={{poiCategories:poiPreferences.categories,onPoiCategoryChange:poiPreferences.change,preferenceError:poiPreferences.error,open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
                     candidatesAvailable:offline.online,
@@ -1764,6 +1764,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
                     rasters:mapLegendRasters}}/>
+                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection}/>:null}
+                </div>
                 <div className="workspace-map-notices">
                   {mapInteractionNotices}
                   {connectivityAlert}

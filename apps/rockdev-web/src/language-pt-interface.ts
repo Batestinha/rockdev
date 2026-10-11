@@ -1,5 +1,7 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Credits": "Créditos",
+  "Map data credits": "Créditos do mapa",
   "Opening a container reveals its immediate children. Neighboring containers remain available at each level, using the configured region, area and sector colors. Selecting a boulder keeps its container context.": "Abrir um contentor revela os seus filhos imediatos. Os contentores vizinhos permanecem disponíveis em cada nível, com as cores configuradas para regiões, áreas e setores. Selecionar um bloco mantém o contexto do seu contentor.",
   "Container overlay colors": "Cores dos contornos dos contentores",
   "Loading container colors…": "A carregar as cores dos contentores…",

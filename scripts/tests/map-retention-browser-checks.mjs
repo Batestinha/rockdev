@@ -75,6 +75,9 @@ export async function nativeMapSnapshot(page,mode,anchor,measureZoom=false){
 }
 
 export async function assertWorkspaceCredits(page){
+  await openMapControls(page);
+  const section=page.locator('.map-data-credits');
+  if(!await section.evaluate(el=>el.open))await section.locator('summary').click();
   const credit=page.locator('.cesium-map-credits:not([hidden]) .cesium-credit-textContainer');
   await credit.waitFor({state:'visible',timeout:15000});
   return assertCreditGeometry(await workspaceCreditGeometry(page));
@@ -135,6 +138,9 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       for(const expanded of [true,false]){
         const controls=page.locator('.rockdev-map-legend');
         if(await controls.evaluate(element=>element.open)!==expanded)await controls.locator(':scope > summary').click();
+        const section=page.locator('.map-data-credits');
+        if(expanded&&!await section.evaluate(el=>el.open))await section.locator('summary').click();
+        if(!expanded)await section.evaluate(el=>{el.open=false;});
         const geometry=assertCreditGeometry(await workspaceCreditGeometry(page));
         if(provider==='Cesium ion'){
           assert(geometry.text.includes(longOrthophotoCredit.text),'The full production-length DGT credit must be present');
@@ -148,18 +154,14 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
     }
     if(provider==='Cesium ion'){
       await resize(390,844);await openMapControlSection(page,'underlays');
-      // Negative controls establish that this regression catches both original
-      // defects. These CSS mutations exist only in this isolated fixture page.
-      const originalLayout=await page.addStyleTag({content:'.cesium-map-credits{font-family:Inter,ui-sans-serif,system-ui,sans-serif;line-height:1.3}.cesium-map-credits .cesium-widget-credits{display:flex;flex-wrap:wrap;gap:4px;align-items:center}.cesium-map-credits .cesium-credit-textContainer{flex:1 1 200px;min-width:0}.cesium-map-credits .cesium-credit-logoContainer{float:none;margin:0}'});
-      const old=await workspaceCreditGeometry(page);assert(old.height>96);assert.throws(()=>assertCreditGeometry(old),/Credit footer/);
-      await originalLayout.evaluate(element=>element.remove());
-      const oldButton=await page.addStyleTag({content:'.rockdev-map-frame .workspace-mobile-propose-fab{position:fixed;bottom:20px}'});
-      const overlap=await workspaceCreditGeometry(page);assert(overlap.fabOverlap>0);assert.throws(()=>assertCreditGeometry(overlap),/Propose/);
-      await oldButton.evaluate(element=>element.remove());
-      visualChecks.push({check:'original-credit-defects-rejected',oldHeight:old.height,oldFabOverlap:overlap.fabOverlap,passed:true});
+      const section=page.locator('.map-data-credits');
+      if(await section.evaluate(el=>el.open))await section.locator('summary').click();
+      const collapsed=assertCreditGeometry(await workspaceCreditGeometry(page));
+      assert(!collapsed.contentVisible);
+      visualChecks.push({check:'credits-collapsed-with-no-map-edge-banner',passed:true});
       await page.getByRole('switch',{name:'Show Orthophotos',exact:true}).click();
       const short=assertCreditGeometry(await workspaceCreditGeometry(page));assert(!short.text.includes(longOrthophotoCredit.text));
-      visualChecks.push({check:'footer-resizes-after-imagery-disabled',...short,passed:true});
+      visualChecks.push({check:'credits-update-after-imagery-disabled',...short,passed:true});
     }
   }
   await resize(1440,1000);
@@ -283,19 +285,19 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
       return {nativeTop:frame.top+local.top,nativeBottom:frame.top+local.bottom,footerTop:footer.top,
         footerBottom:footer.bottom,legendBottom:legend.bottom,height:innerHeight};
     });
-    assert(geometry.nativeBottom<=geometry.footerTop,'Workspace data credit must not cover the native SDK viewport');
+    assert(geometry.nativeBottom<=geometry.height+1,'Native SDK credit stays inside the viewport');
     assert(geometry.legendBottom<=geometry.nativeTop,'Legend must leave the native provider credit band unobstructed');
-    assert(geometry.footerBottom<=geometry.height+1,'Data credit must remain inside the viewport');
+    assert(await page.locator('.rockdev-map-legend .map-data-credits').count()===1,'Data credits remain inside the menu');
     visualChecks.push({check:'google-native-footer-separation-contract-only',viewport,...geometry,passed:true});
   }
-  functional.push('Google SDK viewport kept above data footer and mobile sheet; synthetic footer contract only, live SDK layout still requires acceptance');
+  functional.push('Google SDK native credit band kept clear of the map menu and mobile sheet; synthetic footer contract only, live SDK layout still requires acceptance');
   await select('cesium-ion');
   for(const viewport of [{width:1440,height:1000},{width:390,height:844},{width:800,height:500},{width:390,height:844}]){
     await page.setViewportSize(viewport);await page.waitForTimeout(1000);
     visualChecks.push({check:'required-credit-layout',viewport,...await assertWorkspaceCredits(page),passed:true});
   }
   await page.setViewportSize({width:1440,height:1000});
-  functional.push('required provider credit visible, readable and outside Map & layers at desktop and mobile widths');
+  functional.push('full provider credits readable inside the expandable map menu at desktop and mobile widths');
   await page.getByRole('tab',{name:'Browse',exact:true}).click();
   await page.getByRole('tab',{name:'Map',exact:true}).click();
   assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);

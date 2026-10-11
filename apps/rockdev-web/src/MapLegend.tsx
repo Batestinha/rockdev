@@ -32,9 +32,9 @@ export interface MapLegendControls {
 const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
 function toggle<T extends string>(values:readonly T[],value:T,checked:boolean):T[]{return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);}
-export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
+export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,credits,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
   trails?:boolean;pois?:boolean;outdoor?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
-  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;containerColors?:ContainerBoundaryColors;
+  rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;credits?:ReactNode;containerColors?:ContainerBoundaryColors;
 }){
   const {t,dateLocale}=useLanguage();
   const [sections,setSections]=useState(()=>readMapControlPreferences(mapControlSessionStorage()).sections);
@@ -98,6 +98,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
       </>}
       {selection?<div className="legend-row"><span className="legend-outline" style={{borderColor:'#facc15'}}/>{t('Selected priority cells')}</div>:null}
       {draftMarker?<div className="legend-row"><span className="legend-symbol" style={{background:'#f97316'}}>⌖</span>{t('Draft marker')}</div>:null}
+      {credits}
     </div></details>;
 }
 

@@ -11,6 +11,7 @@ export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnT
   return <details className="rockdev-navigation-panel" aria-label={t('Navigation')} open={open}
     onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>{t('Navigation')}</summary>
+    <div className="navigation-panel-content">
     <small>{t('Keep Rockdev visible during guidance.')}</small>
     {!guiding&&state.phase!=='ARRIVED'?<>
       <p>{t('Choose a start and destination from the map menu.')}</p>
@@ -33,5 +34,6 @@ export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnT
     {state.pending&&guiding?<p role="status">{t('Recalculating route…')}</p>:null}
     {state.voiceAvailable===false?<p>{t('A voice for this language is unavailable. Follow the on-screen instructions.')}</p>:null}
     {state.error||error?<p role="alert">{t(state.error??error!)}</p>:null}
+    </div>
   </details>;
 }

@@ -24,9 +24,32 @@ export async function runWorkspaceNavigationChecks(page,{functional,output}){
   await panel.getByRole('button',{name:'Calculate route',exact:true}).click();
   const start=panel.getByRole('button',{name:'Start navigation',exact:true});await start.waitFor({timeout:30000});
   assert.equal(await panel.locator('[role="alert"]').count(),0);
+  // Exercise the real compiled workspace, including simultaneous expansion.
+  for(const viewport of [{width:390,height:844},{width:360,height:740},{width:844,height:390},{width:1280,height:900}]){
+    await page.setViewportSize(viewport);
+    const credits=page.locator('.map-data-credits');
+    assert.equal(await credits.evaluate(el=>el.open),false,'Credits start collapsed');
+    assert.equal(await credits.locator('.map-attribution').isVisible(),false,'No permanent credits banner');
+    for(const expanded of [false,true]){
+      if(await legend.evaluate(el=>el.parentElement.open)!==expanded)await legend.click();
+      await page.waitForTimeout(150);
+      const a=await legend.boundingBox(),b=await panel.locator('summary').boundingBox();
+      assert(a&&b&&a.y+a.height+4<=b.y,'Map and navigation summaries must never overlap');
+      const box=await panel.boundingBox();
+      assert(box&&box.x>=0&&box.x+box.width<=viewport.width+1&&box.y+box.height<=viewport.height+1,'Navigation stays inside the viewport');
+      assert(await panel.getByRole('button',{name:'Start navigation',exact:true}).isVisible(),'Navigation actions remain reachable');
+      if(expanded){
+        await credits.locator('summary').click();
+        await credits.locator('.map-attribution').waitFor({state:'visible'});
+        assert(await credits.locator('a').count()>0,'Full linked attribution remains available');
+        assert(await credits.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))<=11,'Credits stay compact');
+        await credits.locator('summary').click();
+      }
+    }
+    if(await legend.evaluate(el=>el.parentElement.open))await legend.click();
+    await page.screenshot({path:join(output,`navigation-preview-${viewport.width}x${viewport.height}.png`)});
+  }
   await page.setViewportSize({width:390,height:844});
-  const box=await panel.boundingBox();assert(box&&box.x>=0&&box.x+box.width<=390&&box.height<500,'Navigation fits a narrow screen');
-  await page.screenshot({path:join(output,'navigation-preview-mobile.png')});
   await start.click();await panel.getByRole('button',{name:'Recenter',exact:true}).waitFor();
   assert.equal(await page.locator('[data-map-renderer="maplibre"]:not([hidden])').count(),1);
   await page.screenshot({path:join(output,'navigation-active-mobile.png')});
@@ -34,5 +57,5 @@ export async function runWorkspaceNavigationChecks(page,{functional,output}){
   await panel.getByRole('button',{name:'Calculate route',exact:true}).waitFor();
   assert.equal(await panel.getByRole('button',{name:'Recenter',exact:true}).count(),0);
   await panel.locator('summary').click();assert.equal(await panel.evaluate(element=>element.open),false);
-  functional.push('compiled workspace: offline map endpoint selection without geology, route preview, mobile panel, foreground guidance, recenter and stop; synthetic authorized API, real Ferrostar runtime');
+  functional.push('compiled workspace: nonoverlapping controls in portrait, landscape and desktop; small collapsed in-menu credits; offline map endpoint selection without geology, route preview, mobile panel, foreground guidance, recenter and stop; synthetic authorized API, real Ferrostar runtime');
 }

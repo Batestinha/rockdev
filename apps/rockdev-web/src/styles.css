@@ -1223,11 +1223,10 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     box-shadow: 0 6px 18px rgb(23 56 45 / 30%);
   }
   .workspace-mobile-propose-fab[data-panel-open="true"] { display: none; }
-  /* The map action shares the measured footer's coordinate system. Keep it
-     above both our data credits and Google's unmodified native credit band. */
+  /* Keep the map action clear of the mobile sheet and the native SDK controls. */
   .rockdev-map-frame .workspace-mobile-propose-fab {
     position: absolute;
-    bottom: max(calc(var(--map-credit-bottom) + var(--map-credit-height, 30px) + var(--map-native-credit-height) + 12px), env(safe-area-inset-bottom));
+    bottom: max(calc(var(--map-bottom-inset) + var(--map-native-credit-height) + 12px), env(safe-area-inset-bottom));
     transition-property: background-color, border-color, color, box-shadow;
   }
 
@@ -1265,46 +1264,46 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
 
-/* A single attribution area, with measured space reserved for the legend.
-   Keep data credits visible; never stack a second provider bar over controls. */
+/* Map controls share one bounded stack; expanded panels scroll independently. */
 .rockdev-map-frame {
-  --map-credit-bottom: 2px; --map-legend-top: 10px; --map-native-credit-height: 0px; --map-action-height: 0px;
+  --map-bottom-inset: 2px; --map-legend-top: 10px; --map-native-credit-height: 0px; --map-action-height: 0px;
   --map-frame-height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px));
 }
-/* Keep the entire Google SDK canvas (including its own logo/terms) above our
-   separate data footer and any mobile sheet. Never cover or restyle SDK credits.
-   Reserve an additional native footer band below the legend. */
+/* Keep the native Google SDK canvas clear of the mobile sheet. */
 .rockdev-map-frame:has([data-map-renderer="google-maps"]:not([hidden])) { --map-native-credit-height: 48px; }
 .rockdev-map-frame [data-map-renderer="google-maps"] { position: relative; height: var(--map-frame-height); }
 .rockdev-map-frame [data-map-renderer="google-maps"] > iframe.site-map {
   position: absolute; inset: 0 0 auto;
-  height: calc(100% - var(--map-credit-bottom) - var(--map-credit-height, 30px) - 4px) !important;
+  height: calc(100% - var(--map-bottom-inset) - 4px) !important;
   min-height: 0;
 }
-.rockdev-map-workspace .rockdev-map-frame .map-edge-attribution.map-unified-attribution {
-  bottom: var(--map-credit-bottom); right: 2px; max-width: none;
-  overflow: visible; backdrop-filter: none;
-}
+.map-data-credits { margin-top: 6px; border-top: 1px solid var(--workspace-dce4de); font-size: 11px; line-height: 1.4; }
+.map-data-credits > summary { cursor: pointer; padding: 4px 0; color: var(--workspace-52645b); }
 .map-unified-attribution .map-attribution {
-  display: block; padding: 2px 5px; white-space: normal; overflow-wrap: anywhere; font-size: 11px; line-height: 1.3;
+  display: block; padding: 2px 0; white-space: normal; overflow-wrap: anywhere; font-size: 11px; line-height: 1.4;
 }
 .map-unified-attribution .map-attribution a { font-size: inherit; }
-.rockdev-map-workspace .rockdev-map-frame .rockdev-map-legend {
-  /* The earlier stacked-mobile layout adds an 8px margin. An absolutely
-     positioned legend must use the same origin as its reserved-height math. */
-  margin: 0;
-  top: var(--map-legend-top);
-  max-height: max(36px, calc(100% - var(--map-legend-top) - var(--map-credit-bottom) - var(--map-credit-height, 30px) - var(--map-native-credit-height) - var(--map-action-height) - 8px));
+.workspace-map-controls {
+  position: absolute; top: var(--map-legend-top); right: 10px; z-index: 6;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  width: min(300px, calc(100% - 70px)); pointer-events: none;
+  max-height: max(88px, calc(100% - var(--map-legend-top) - var(--map-bottom-inset) - var(--map-native-credit-height) - var(--map-action-height) - 8px));
 }
+.rockdev-map-frame .workspace-map-controls > details {
+  position: static; order: 0; margin: 0; min-height: 36px; max-height: none; max-width: 100%;
+  flex: 0 1 auto; overflow-y: auto; pointer-events: auto;
+}
+.rockdev-map-frame .workspace-map-controls > details:not([open]) { flex-shrink: 0; }
 @media (max-width: 800px), (max-width: 1000px) and (max-height: 500px) {
   .rockdev-map-frame { --map-legend-top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); --map-frame-height: 100dvh; }
   .rockdev-map-frame:has(.workspace-mobile-propose-fab[data-panel-open="false"]) { --map-action-height: 60px; }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="peek"]:not([hidden])) .rockdev-map-frame { --map-credit-bottom: calc(var(--rockdev-mobile-peek-height) + 4px); }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) .rockdev-map-frame { --map-credit-bottom: calc(var(--rockdev-mobile-intermediate-height) + 4px); }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) .rockdev-map-frame { --map-credit-bottom: calc(var(--rockdev-mobile-near-full-height) + 4px); }
+  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="peek"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset: calc(var(--rockdev-mobile-peek-height) + 4px); }
+  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset: calc(var(--rockdev-mobile-intermediate-height) + 4px); }
+  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset: calc(var(--rockdev-mobile-near-full-height) + 4px); }
 }
 
-.rockdev-navigation-panel{position:absolute;right:12px;top:72px;z-index:6;width:min(300px,calc(100% - 24px));max-height:55vh;overflow:auto;padding:12px;border-radius:10px;background:var(--workspace-ffffff);color:var(--workspace-17382d);box-shadow:0 2px 10px #0003;font-size:13px}
+.rockdev-navigation-panel{box-sizing:border-box;width:300px;padding:0;border-radius:10px;background:var(--workspace-ffffff);color:var(--workspace-17382d);box-shadow:0 2px 10px #0003;font-size:13px}
 .rockdev-navigation-panel .ant-btn,.rockdev-navigation-panel .ant-select{margin:4px 4px 4px 0}.rockdev-navigation-panel p{margin:6px 0}
-.rockdev-navigation-panel:not([open]){width:auto;max-width:calc(100% - 24px)}
-.rockdev-navigation-panel>summary{font-weight:600;cursor:pointer}.rockdev-navigation-panel[open]>summary{margin-bottom:8px}
+.rockdev-navigation-panel:not([open]){width:auto}
+.rockdev-navigation-panel>summary{position:sticky;top:0;z-index:2;box-sizing:border-box;min-height:36px;padding:8px 10px;font-weight:600;line-height:20px;cursor:pointer;background:var(--workspace-ffffff)}
+.navigation-panel-content{padding:0 10px 10px}

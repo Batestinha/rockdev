@@ -102,18 +102,18 @@ describe("compact map chrome", () => {
 
   it("keeps the unified attribution compact without inheriting the SDK's smaller font", () => {
     const attribution = declarationBlock(".map-unified-attribution .map-attribution");
-    expect(attribution).toContain("padding: 2px 5px;");
+    expect(attribution).toContain("padding: 2px 0;");
     expect(attribution).toContain("font-size: 11px;");
-    expect(attribution).toContain("line-height: 1.3;");
+    expect(attribution).toContain("line-height: 1.4;");
     expect(cesiumStyles).toMatch(/\.cesium-map-credits \.cesium-widget-credits\s*\{[^}]*font-size: inherit;/u);
-    const boundedLegend=declarationBlock('.rockdev-map-workspace .rockdev-map-frame .rockdev-map-legend');
+    const boundedLegend=declarationBlock('.rockdev-map-frame .workspace-map-controls > details');
     expect(boundedLegend).toContain('margin: 0;');
-    expect(boundedLegend).toContain('top: var(--map-legend-top);');
+    expect(boundedLegend).toContain('position: static;');
     expect(cesiumStyles).toContain('display: flow-root;');
     expect(cesiumStyles).not.toContain('flex: 1 1 200px');
     const action=declarationBlock('.rockdev-map-frame .workspace-mobile-propose-fab');
     expect(action).toContain('position: absolute;');
-    expect(action).toContain('var(--map-credit-height, 30px)');
+    expect(action).toContain('var(--map-bottom-inset)');
     expect(action).toContain('var(--map-native-credit-height)');
     expect(workspace).toContain("{mainView==='browse'?mobilePropose:null}");
     expect(workspace).toContain("{mainView==='map'?mobilePropose:null}");

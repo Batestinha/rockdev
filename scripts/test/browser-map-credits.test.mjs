@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {assertCreditGeometry} from '../tests/browser-map-credits.mjs';
-
-const good=()=>({visible:true,oneFooter:true,clear:true,withinViewport:true,fontSize:11,height:90,compact:true,
-  fabOverlap:0,fabLegendOverlap:0,fragments:10,images:[{loaded:true}],clipped:[],coveredLinks:[]});
-test('readable full credits retain the existing mobile and desktop height gates',()=>{
-  assertCreditGeometry(good());assertCreditGeometry({...good(),compact:false,height:48});
-  for(const patch of [{height:107.375},{compact:false,height:49},{fontSize:10},{fontSize:13}])
+const good=()=>({expanded:false,oneFooter:true,insideMenu:true,reservedHeight:'',fontSize:11,withinViewport:true,
+  fitsWidth:true,fabLegendOverlap:0,links:2,text:'OpenStreetMap · DGT',contentVisible:false,images:[]});
+test('credits remain available inside the menu without a persistent banner',()=>{
+  assertCreditGeometry(good());assertCreditGeometry({...good(),expanded:true,contentVisible:true});
+  for(const patch of [{insideMenu:false},{oneFooter:false},{reservedHeight:'40px'},{contentVisible:true},{links:0},{text:''}])
     assert.throws(()=>assertCreditGeometry({...good(),...patch}));
 });
-test('offscreen, overlapping, clipped, missing or covered attribution never qualifies',()=>{
-  for(const patch of [{fabOverlap:1},{fabLegendOverlap:1},{clear:false},{visible:false},{withinViewport:false},{oneFooter:false},
-    {fragments:0},{images:[{loaded:false}]},{clipped:['DGT']},{coveredLinks:['Google Maps']}])
+test('unreadable, overflowing or obscured map credits fail the browser check',()=>{
+  for(const patch of [{fontSize:10},{fontSize:13},{withinViewport:false},{fitsWidth:false},{fabLegendOverlap:1},
+    {expanded:true,contentVisible:false},{expanded:true,contentVisible:true,images:[{loaded:false}]}])
     assert.throws(()=>assertCreditGeometry({...good(),...patch}));
 });

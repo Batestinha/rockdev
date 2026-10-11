@@ -1,56 +1,40 @@
 import assert from 'node:assert/strict';
 
-/** Actual rendered geometry, shared by fixture and live acceptance. Inspect
- * text fragments rather than just a wrapped link's enclosing rectangle. */
+/** Credits live inside Map & layers; closed details reserve no map-edge band. */
 export async function workspaceCreditGeometry(page){
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   return page.evaluate(()=>{
-    const footer=document.querySelector('.map-unified-attribution'),legend=document.querySelector('.rockdev-map-legend');
-    if(!footer||!legend)throw Error('Workspace footer and controls are required');
-    const cesium=footer.querySelector('.cesium-map-credits:not([hidden])');
-    const text=cesium?.querySelector('.cesium-credit-textContainer')??footer.querySelector('.map-attribution');
-    if(!text)throw Error('Visible attribution text is required');
-    const a=footer.getBoundingClientRect(),b=legend.getBoundingClientRect(),frame=footer.parentElement;
-    const overlap=(a,b)=>Math.max(0,Math.min(a.right,b.right)-Math.max(a.left,b.left))*Math.max(0,Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top));
+    const credits=document.querySelector('.map-data-credits'),legend=document.querySelector('.rockdev-map-legend');
+    if(!credits||!legend)throw Error('Workspace credits and controls are required');
+    const cesium=credits.querySelector('.cesium-map-credits:not([hidden])');
+    const content=cesium??credits.querySelector('.map-attribution');
+    if(!content)throw Error('Attribution content is required');
+    const frame=credits.closest('.rockdev-map-frame'),a=credits.getBoundingClientRect(),b=legend.getBoundingClientRect();
     const fab=document.querySelector('.workspace-mobile-propose-fab'),f=fab?.getBoundingClientRect();
+    const overlap=(x,y)=>Math.max(0,Math.min(x.right,y.right)-Math.max(x.left,y.left))*Math.max(0,Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top));
     const visibleFab=f&&f.width>0&&f.height>0&&getComputedStyle(fab).visibility!=='hidden'?f:null;
-    const clipped=[],coveredLinks=[];let fragments=0;
-    const inspect=(rect,element,label)=>{
-      if(rect.width<=0||rect.height<=0)return;fragments++;
-      if(rect.left<a.left-1||rect.right>a.right+1||rect.top<a.top-1||rect.bottom>a.bottom+1)clipped.push(label);
-      const link=element.closest('a');
-      if(link&&!link.contains(document.elementFromPoint((rect.left+rect.right)/2,(rect.top+rect.bottom)/2)))coveredLinks.push(label);
-    };
-    const walker=document.createTreeWalker(cesium??text,NodeFilter.SHOW_TEXT);
-    while(walker.nextNode()){
-      const node=walker.currentNode;if(!node.textContent.trim())continue;
-      const range=document.createRange();range.selectNodeContents(node);
-      for(const rect of range.getClientRects())inspect(rect,node.parentElement,node.textContent.trim().slice(0,100));
-    }
-    const images=[...(cesium??text).querySelectorAll('img')].filter(img=>img.getBoundingClientRect().width>0).map(img=>{
-      inspect(img.getBoundingClientRect(),img,img.alt||'provider logo');return {alt:img.alt,loaded:img.complete&&img.naturalWidth>0};
-    });
-    return {visible:a.width>0&&a.height>0,oneFooter:document.querySelectorAll('.map-unified-attribution').length===1&&
-        (!cesium||cesium.querySelectorAll('.cesium-widget-credits').length===1),
-      clear:b.bottom+4<=a.top,overlap:overlap(a,b),fabOverlap:visibleFab?overlap(a,visibleFab):0,
+    const expanded=legend.open&&credits.open;
+    return {expanded,menuOpen:legend.open,creditsOpen:credits.open,insideMenu:legend.contains(credits),
+      oneFooter:document.querySelectorAll('.map-data-credits').length===1&&(!cesium||cesium.querySelectorAll('.cesium-widget-credits').length===1),
+      contentVisible:content.getBoundingClientRect().height>0&&expanded,
+      height:a.height,fontSize:parseFloat(getComputedStyle(content).fontSize),text:content.textContent,
+      links:content.querySelectorAll('a').length,images:[...content.querySelectorAll('img')].map(img=>({loaded:img.complete&&img.naturalWidth>0})),
+      fitsWidth:!expanded||content.scrollWidth<=legend.clientWidth+1,
+      withinViewport:b.left>=-1&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1,
       fabLegendOverlap:visibleFab?overlap(b,visibleFab):0,
-      withinViewport:a.left>=-1&&a.right<=innerWidth+1&&a.top>=0&&a.bottom<=innerHeight+1,
-      height:a.height,fontSize:parseFloat(getComputedStyle(text).fontSize),text:text.textContent,
       footerRect:a.toJSON(),legendRect:b.toJSON(),fabRect:visibleFab?.toJSON()??null,frameRect:frame.getBoundingClientRect().toJSON(),
-      reservedHeight:getComputedStyle(frame).getPropertyValue('--map-credit-height'),
-      compact:matchMedia('(max-width:800px), (max-width:1000px) and (max-height:500px)').matches,
-      fragments,clipped,coveredLinks,images};
+      reservedHeight:getComputedStyle(frame).getPropertyValue('--map-credit-height').trim(),
+      compact:matchMedia('(max-width:800px), (max-width:1000px) and (max-height:500px)').matches};
   });
 }
-
 export function assertCreditGeometry(layout){
-  assert(layout.visible&&layout.oneFooter&&layout.clear&&layout.withinViewport,'Credits must remain visible and clear of controls: '+JSON.stringify(layout));
-  assert(layout.fontSize>=11&&layout.fontSize<=12,'Required credits must remain readable: '+JSON.stringify(layout));
-  assert(layout.height<=(layout.compact?96:48),'Credit footer must not take over the map: '+JSON.stringify(layout));
-  assert.equal(layout.fabOverlap,0,'Propose must not cover attribution: '+JSON.stringify(layout));
-  assert.equal(layout.fabLegendOverlap,0,'Propose must not cover Map & layers: '+JSON.stringify(layout));
-  assert(layout.fragments>0&&layout.images.every(image=>image.loaded),'Credit text and logos must be rendered');
-  assert.deepEqual(layout.clipped,[],'Credit text and logos must not be clipped');
-  assert.deepEqual(layout.coveredLinks,[],'Every credit link must remain unobstructed');
+  assert(layout.oneFooter&&layout.insideMenu,'One credit section must be inside Map & layers: '+JSON.stringify(layout));
+  assert.equal(layout.reservedHeight,'','Credits must not reserve a permanent map-edge band');
+  assert(layout.fontSize>=11&&layout.fontSize<=12,'Credits must remain small and readable');
+  assert(layout.withinViewport&&layout.fitsWidth,'Map menu and wrapped credits must fit the viewport');
+  assert.equal(layout.fabLegendOverlap,0,'Propose must not cover Map & layers');
+  assert(layout.links>0&&layout.text.trim(),'Full linked attribution must remain available');
+  if(layout.expanded){assert(layout.contentVisible);assert(layout.images.every(image=>image.loaded),'Provider logos must load');}
+  else assert.equal(layout.contentVisible,false,'Collapsed credits must not create a banner');
   return layout;
 }

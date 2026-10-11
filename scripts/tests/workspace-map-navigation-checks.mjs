@@ -52,7 +52,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   };
   const jump=async(center,zoom)=>{await evaluate(`${map}.jumpTo({center:${JSON.stringify(center)},zoom:${zoom}});undefined`);await delay(600);};
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
-  const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details, .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
+  const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details[data-map-control-section], .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
   assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','underlays','overlays']);
   assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
   assert(sections.slice(4).every(section=>!section.open));
