@@ -6,19 +6,24 @@ register sources, acquire national datasets, change saved selections or start sc
 
 ## Operator activation after deployment
 
-An administrator can use **Map & layers → Protected areas and forest layers →
-Set up ICNF layers**. This explicit action registers the versioned manifest at
+An administrator can use **Administration → Datasets → Set up ICNF layers**. This explicit action registers the versioned manifest at
 `POST /v1/rockdev/overlays/install-icnf`. It is safe to retry and preserves existing
 operator settings. Enabled sources refresh on the existing maintenance worker,
-every 30 days. The existing source-package controls support manual refresh and
-disablement. Installation leaves ZIF disabled and publication blocked.
+every 30 days. The same Administration section supports upload, source configuration,
+manual refresh and disablement. Installation leaves ZIF disabled and publication blocked.
 Registered ICNF endpoints and identity fields are fixed to the reviewed manifest;
 changing refresh frequency or disabling a source cannot misattribute a different
 provider's data to ICNF.
 
-Deployment requires the seven overlay routes in Platform's authorization catalog
-and the matching Rockdev operation projection. Deploy the API, browser and
-migration 279 together. Source installation remains a separate administrator action.
+Deployment requires the existing overlay routes plus the five admin-scoped dataset
+reads in Platform's authorization catalog and the matching Rockdev operation projection:
+`GET /v2/rockdev/scanning/datasets`, `GET …/features`, `POST …/identify`,
+`POST …/preview`, and `GET …/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt`.
+Deploy the API, browser and migrations through 280 together. Migration 280 adds
+missing display pieces for retained uploads completed before overlays existed;
+it never reacquires a source or changes its authoritative geometry. Source
+installation remains a separate administrator action. This implementation does
+not deploy or restart services.
 
 ## Acquisition manifest
 
@@ -99,12 +104,40 @@ features. A busy viewport asks the user to zoom in or reduce visible layers;
 display geometry never authorizes a scan. Artificial polygon edges introduced by
 tile clipping are excluded from the displayed outlines in all three renderers.
 
-**Manual scanning selections → Select map objects** supports accent-insensitive
-name search, paginated results, source details and picking overlapping visible
-objects. Points are inspectable but cannot select cells. A geology click resolves
-the finest retained mapped unit and only its connected polygon component; it does
-not select every national occurrence of that lithology. Holes are retained and
-adjacent patches can be added explicitly.
+The panel begins with **Objects → Stages → Characteristics**, followed by the
+always-visible **Map view** controls. **Raster layers**, **Dataset overlays**,
+**OSM details** and **Rockdev data** are sibling collapsible sections. Raster
+arrows change only the raster stack; no rendering order or saved layer state
+changes with these labels. Old session expansion choices migrate from `underlays`
+to `rasters`, and `overlays` to both `osm` and `rockdev`.
+
+**Manual scanning selections → Select from datasets** offers two searchable
+controls. **Dataset** is optional; with **All datasets**, opening **Items** browses
+paginated items from all available named sources, including private uploads. Each
+item shows its dataset. Filtering or clearing the dataset retains chosen items.
+Points are displayed but disabled for selection.
+
+**Choose on map** enables the chosen dataset's overlay. With All datasets, it
+identifies only visible selectable overlays. A normal click replaces the unsaved
+selection; Ctrl-click adds without duplicates. Shift does not add. Touch users
+have Replace/Add controls. Overlaps open an item chooser, while empty clicks keep
+the selection. Done or Escape exits picking without clearing it.
+
+Geological patches are map-only: a click resolves the finest retained mapped unit
+and only its connected polygon component, preserving holes. It does not select
+every national occurrence of that lithology. Choosing geology exposes the rock
+raster above other rasters so it can be picked. Other layer order is preserved.
+
+Selection automatically updates highlights and cell previews. Save as new draft
+uses the name and filters above; Add to existing draft offers a separate draft
+chooser. Select whole dataset is an explicit secondary action for a specific
+source. Neither picking nor preview saves or queues work.
+
+The admin scanner endpoints use the same immutable geometries and display parts
+as public overlays, but can read unregistered private uploads. Public endpoints
+still exclude them. Registered publication restrictions apply to both paths,
+including preview, tiles and whole-source mutations. Uploaded sources without a
+public metadata URL expose no fabricated URL.
 
 Preview resolves exact server-side geometry from a source snapshot or geology
 release/component hash. It reports the complete count and displays up to 200
@@ -132,10 +165,12 @@ Validation covers the source adapter, immutable snapshot staging, source rights
 gates, whole-cell previews, holes, disconnected components, deduplication, pinned
 history and the existing selection worker lifecycle in disposable PostGIS fixtures.
 
-The focused checks include 56 adapter cases, two contract cases, five object/staging
-integration cases and 28 thematic/existing renderer cases. A local Chromium fixture
-also exercises name search, point inspection, preview and draft-only addition,
-asserting that preview/add never submits a queue command. The renderer checks use
+Focused checks cover global/private-source search and pagination, pinned snapshots,
+publication restrictions, legacy display backfill, and previews beyond 200 cells.
+The local Chromium fixture exercises dropdown search, map replacement and Ctrl-add,
+overlaps, missed and stale clicks, touch controls, whole-dataset selection, and
+draft-only saving. Existing free-cell selection and source-adapter administration
+have a separate browser fixture. No picker action submits a queue command. The renderer checks use
 native SDK test doubles; no live Google/Cesium account is required.
 Web typechecking on this host uses `NODE_OPTIONS=--max-old-space-size=3072`;
 Node's default heap was insufficient for the workspace.

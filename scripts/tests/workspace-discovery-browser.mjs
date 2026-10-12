@@ -84,7 +84,7 @@ if (mode === "build") {
       sources.push({path,sha256:hash(await readFile(join(repository,path)))});recorded.add(path);
     }
   // Use the application bundler so inline workers have the real browser entry.
-  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,plugins:[...(nestedUpdateDiagnostics?[nestedDiagnosticPlugin]:[]),react()],
+  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,worker:{format:'es'},plugins:[...(nestedUpdateDiagnostics?[nestedDiagnosticPlugin]:[]),react()],
     resolve:{alias:{'@topomare/rockdev-contracts':join(repository,'packages/contracts/src/index.ts')}},
     build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',sourcemap:process.env.ROCKDEV_TEST_SOURCE_MAP==='1',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
@@ -312,8 +312,10 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v2/rockdev/scanning/selections')return await fulfill(requestId,regressionFixtures?regressionFixtures.currentScanningStatus():ScanningSelectionListSchema.parse({schemaVersion:2,
       queueGeneration:0,queuePaused:false,items:[],nextCursor:null}));
     if(regressionFixtures&&path==='/api/v2/rockdev/scanning/selection-cells')return await fulfill(requestId,regressionFixtures.currentSelectionCells(url.searchParams,nativeCells));
+    if(path==='/api/v1/rockdev/overlays'||path==='/api/v2/rockdev/scanning/datasets')return await fulfill(requestId,{schemaVersion:1,layers:[]});
     if(path==='/api/v2/rockdev/scanning/sources')return await fulfill(requestId,ScanningSourceListSchema.parse({schemaVersion:1,sources:[],adapters:[]}));
     if(path==='/api/v1/rockdev/maps/google-3d/configuration')return await fulfill(requestId,{selectionRevision:1,available:false,allowance:{allowed:true}});
+    if(path==='/api/v4/rockdev/map-preferences')return await fulfill(requestId,{schemaVersion:1,actorId:'10000000-0000-4000-8000-000000000099',categories:['OUTDOORS']});
     if(path==='/api/v1/rockdev/map-appearance')return await fulfill(requestId,mapAppearance);
     if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:groupingRevision,
       distances:groupingDistances,updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
@@ -406,7 +408,7 @@ async function intercept({ requestId, request }) {
     if(path===`/api/v6/rockdev/detector/places/${fixtureBoulderId}/source`||
       (manualPlace&&path===`/api/v6/rockdev/detector/places/${manualPlace.placeId}/source`))
       return await fulfill(requestId,null);
-    if (path === "/api/v4/rockdev/map-catalog") return await fulfill(requestId,
+    if (path === "/api/v4/rockdev/map-catalog" || path === "/api/v5/rockdev/map-catalog") return await fulfill(requestId,
       mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : catalog);
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
@@ -692,7 +694,7 @@ try {
     };
     await delay(1300);assert.equal(coverageReads(),0);assert.equal(progressReads(),0);
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
-    if(!await evaluate("document.querySelector('[data-map-control-section=\"overlays\"]').open"))await click('[data-map-control-section="overlays"] > summary');
+    if(!await evaluate("document.querySelector('[data-map-control-section=\"rockdev\"]').open"))await click('[data-map-control-section="rockdev"] > summary');
     await click('[aria-label="Show scan coverage"]');
     await eventually(painted);assert(coverageReads()>0);assert.equal(progressReads(),0);
     await record('coverage-loads-and-paints-in-places',true);

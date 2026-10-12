@@ -1,5 +1,6 @@
+import {useMapPickInput} from './use-map-pick-input.js';
 import {startTransition,useEffect,useRef,useState} from 'react';
-import {Cartesian2,Cartographic,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
+import {Cartesian2,Cartographic,KeyboardEventModifier,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import './cesium-map.css';
 import type {Cesium3DEndpoint,Cesium3DObservation} from '@topomare/rockdev-contracts';
@@ -36,6 +37,7 @@ const missingSurface='The 3D surface is not ready here. Zoom in or wait for tile
 const failed='Cesium 3D could not render this view. Continue in 2D.';
 export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const {t}=useLanguage(),host=useRef<HTMLDivElement>(null),handles=useRef<HTMLDivElement>(null),credits=useRef<HTMLDivElement>(null);
+  const pickInput=useMapPickInput(host);
   const renderReady=useRef(false);
   const pendingReport=useRef<(()=>void)|undefined>(undefined);
   const latest=useRef(props);latest.current=props;
@@ -130,7 +132,8 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         moveCamera(camera.current,-Math.PI/4);
         overlays.current=new CesiumSceneOverlays(v,point=>tiles.current?.getHeight(point,v!.scene));
         handler=new ScreenSpaceEventHandler(v.canvas);
-        handler.setInputAction(async(event:{position:Cartesian2})=>{
+        const leftClick=async(event:{position:Cartesian2})=>{
+          const input={...pickInput.current};
           const p=latest.current;if(!p.active||touchRef.current.suppressNative()||p.selectingScanCells)return;
           p.onMapContextMenu?.(undefined);
           if(p.inspectCoordinate||p.markerPlacementEnabled||p.coordinatePicking||p.terrainTool!=='NONE'){
@@ -138,7 +141,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
             if(disposed||!latest.current.active)return;
             if(!coordinate){setMessage(missingSurface);return;}
             setMessage(undefined);
-            if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate);return;}
+            if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate,input);return;}
             if(p.markerPlacementEnabled){p.onDraftMarkerChange?.(coordinate);return;}
             if(p.coordinatePicking){p.onCoordinatePick(...coordinate);return;}
             const sampler=new PublishedTerrainSampler(p.rasterLayers?.find(l=>l.kind==='ELEVATION'),p.online!==false),issued=++measurement.current;
@@ -153,7 +156,10 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
             }return;
           }
           overlays.current?.action(v!.scene.drillPick(event.position,64))?.run();
-        },ScreenSpaceEventType.LEFT_CLICK);
+        };
+        handler.setInputAction(leftClick,ScreenSpaceEventType.LEFT_CLICK);
+        for(const modifier of [KeyboardEventModifier.CTRL,KeyboardEventModifier.SHIFT,KeyboardEventModifier.ALT])
+          handler.setInputAction((event:{position:Cartesian2})=>{if(latest.current.inspectCoordinate)void leftClick(event);},ScreenSpaceEventType.LEFT_CLICK,modifier);
         handler.setInputAction((event:{position:Cartesian2})=>{
           if(touchRef.current.suppressNative())return;
           const rect=v!.canvas.getBoundingClientRect();context(rect.left+event.position.x,rect.top+event.position.y);

@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
 import {canonicalJson,ICNF_OVERLAY_SOURCES,type OverlayObjectRef} from '@topomare/rockdev-contracts';
@@ -5,7 +6,7 @@ import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {installIcnfOverlays} from '../src/rockdev/overlay-registry.js';
 import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,resolveOverlayObject,previewOverlayObjects,overlayTile,
-  geologyComponents} from '../src/rockdev/overlay-service.js';
+  geologyComponents,previewScanningDataset} from '../src/rockdev/overlay-service.js';
 import {claimScanningSourceRefresh,commandScanningSelection,completeScanningSourceRefresh,configureScanningSource,
   failScanningSourceRefresh,listScanningSelections,requestScanningSourceRefresh} from '../src/rockdev/scanning-selection-service.js';
 import {scanningSourceSink} from '../src/rockdev/scanning-source-staging.js';
@@ -13,13 +14,13 @@ import {scanningSourceSink} from '../src/rockdev/scanning-source-staging.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE,receipt={kind:'FILE',name:'fixture.geojson',byteSize:1000,sha256:'a'.repeat(64)};
 type Db=Parameters<Parameters<typeof discoveryDatabaseFixture>[1]>[0];
 type Pool=Parameters<Parameters<typeof discoveryDatabaseFixture>[1]>[1];
-async function fixture(c:Db,pool:Pool){
+async function fixture(c:Db,pool:Pool,privateSource=false){
   const actor=randomUUID(),boundary=randomUUID(),sourceId=randomUUID();
   await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
     VALUES($1,$1,ST_Multi(ST_Transform(ST_MakeEnvelope(0,0,3072,2048,3763),4326)),$2,$2,$3,clock_timestamp())`,[boundary,discoveryDigest(boundary),actor]);
-  await configureScanningSource(pool,actor,{requestId:randomUUID(),expectedRevision:0,id:sourceId,key:'fixture.areas',label:'Fixture areas',
-    adapter:{key:'geojson-http',kind:'STRUCTURED_FILE',config:{url:'https://example.org/areas'}},refreshDays:30,enabled:true});
-  await c.query(`INSERT INTO rockdev.overlay_sources(source_id,definition,manifest_version,publication_allowed) VALUES($1,$2,1,true)`,
+  await configureScanningSource(pool,actor,{requestId:randomUUID(),expectedRevision:0,id:sourceId,key:'fixture.areas.'+sourceId,label:privateSource?'Private uploaded areas':'Fixture areas',
+    adapter:privateSource?{key:'geojson-file',kind:'STRUCTURED_FILE',config:{}}:{key:'geojson-http',kind:'STRUCTURED_FILE',config:{url:'https://example.org/areas'}},refreshDays:30,enabled:true});
+  if(!privateSource)await c.query(`INSERT INTO rockdev.overlay_sources(source_id,definition,manifest_version,publication_allowed) VALUES($1,$2,1,true)`,
     [sourceId,JSON.stringify({...ICNF_OVERLAY_SOURCES[0],key:'fixture.areas',title:'Fixture areas'})]);
   const geometry=(await c.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_Collect(ST_Difference(ST_MakeEnvelope(10,10,1526,1526,3763),
     ST_MakeEnvelope(510,510,1026,1026,3763)),ST_MakeEnvelope(2100,10,2200,100,3763)),4326))::jsonb g`)).rows[0].g;
@@ -49,6 +50,80 @@ describe.skipIf(!file)('versioned map objects and whole-cell selections',()=>{
       const layer=catalog.layers.find(l=>l.key==='icnf.rnap')!;
       await expect(configureScanningSource(pool,actor,{requestId:randomUUID(),id:layer.id,expectedRevision:1,key:layer.key,label:'RNAP',
         adapter:{key:'geojson-http',kind:'STRUCTURED_FILE',config:{url:'https://example.org/unrelated'}}})).rejects.toMatchObject({code:'overlay_source_configuration'});
+    });
+  });
+  it('reads private uploads only through scanner paths, paginates all datasets and retains snapshot identities',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const publicSource=await fixture(c,pool),privateSource=await fixture(c,pool,true);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect((await overlayCatalog(c)).layers.map(l=>l.id)).toEqual([publicSource.sourceId]);
+      const privateLayer=(await overlayCatalog(c,true)).layers.find(l=>l.id===privateSource.sourceId)!;
+      expect(privateLayer).toMatchObject({title:'Private uploaded areas',sourceUrl:null,metadataUrl:null,status:'READY'});
+      expect(privateLayer.tiles).toContain('/v2/rockdev/scanning/datasets/');
+      expect((await searchOverlayFeatures(c,{q:'arrabida'})).items).toHaveLength(1);
+      expect((await searchOverlayFeatures(c,{q:'arrabida'},true)).items).toHaveLength(2);
+      expect((await searchOverlayFeatures(c,{q:'private uploaded'},true)).items).toHaveLength(2);
+      const refs:OverlayObjectRef[]=[];let cursor:string|null=null;
+      do {const page=await searchOverlayFeatures(c,{limit:1,...(cursor?{cursor}:{})},true);
+        refs.push(...page.items.map(item=>item.ref));cursor=page.nextCursor;
+      }while(cursor);
+      expect(refs.filter(ref=>ref.kind==='SOURCE'&&[publicSource.sourceId,privateSource.sourceId].includes(ref.sourceId))).toHaveLength(4);
+      expect(new Set(refs.map(discoveryDigest)).size).toBe(refs.length);
+      const tile={sourceId:privateSource.sourceId,snapshotId:privateSource.snapshotId,z:0,x:0,y:0};
+      await expect(overlayTile(c,tile)).rejects.toMatchObject({code:'overlay_object_unavailable'});
+      expect((await overlayTile(c,tile,true)).length).toBeGreaterThan(0);
+      await expect(resolveOverlayObject(c,privateSource.ref)).rejects.toMatchObject({code:'overlay_object_unavailable'});
+      expect((await previewScanningDataset(c,{objects:[privateSource.ref]})).cellCount).toBe(9);
+      const point=(await c.query('SELECT ST_X(g) x,ST_Y(g) y FROM(SELECT ST_Transform(ST_SetSRID(ST_MakePoint(100,100),3763),4326) g) p')).rows[0];
+      const query={coordinate:[point.x,point.y],layers:[{sourceId:privateSource.sourceId,snapshotId:privateSource.snapshotId}]};
+      expect((await identifyOverlayObjects(c,query)).items).toHaveLength(0);
+      expect((await identifyOverlayObjects(c,query,undefined,true)).items.map(item=>item.ref)).toEqual([privateSource.ref]);
+      const id=randomUUID();await commandScanningSelection(pool,privateSource.actor,{action:'CREATE',requestId:randomUUID(),selectionId:id,name:'Private upload'});
+      const result=await commandScanningSelection(pool,privateSource.actor,{action:'ADD_OBJECTS',requestId:randomUUID(),selectionId:id,expectedRevision:1,objects:[privateSource.ref]});
+      expect(result.selection).toMatchObject({state:'DRAFT',cellCount:9});
+      await privateSource.refresh([{...privateSource.features[0]!,name:'Changed name'}]);
+      expect((await searchOverlayFeatures(c,{sourceId:privateSource.sourceId,snapshotId:privateSource.snapshotId,q:'arrabida'},true)).items[0]!.ref).toEqual(privateSource.ref);
+      expect((await resolveOverlayObject(c,privateSource.ref,undefined,true)).detail.name).toBe('Parque Natural da Arrábida');
+      await c.query('UPDATE rockdev.overlay_sources SET publication_allowed=false WHERE source_id=$1',[publicSource.sourceId]);
+      expect((await searchOverlayFeatures(c,{sourceId:publicSource.sourceId},true)).items).toHaveLength(0);
+      await expect(previewScanningDataset(c,{objects:[publicSource.ref]})).rejects.toMatchObject({code:'overlay_object_unavailable'});
+      await expect(overlayTile(c,{...tile,sourceId:publicSource.sourceId,snapshotId:publicSource.snapshotId},true)).rejects.toMatchObject({code:'overlay_object_unavailable'});
+    });
+  });
+  it('backfills legacy uploaded display geometry once without rewriting source features',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const f=await fixture(c,pool,true);
+      const before=(await c.query('SELECT feature_key,ST_AsEWKB(geometry) geometry FROM rockdev.scanning_source_features WHERE snapshot_id=$1 ORDER BY feature_key',[f.snapshotId])).rows;
+      // Reproduce a pre-overlay snapshot only inside the rollback-only fixture.
+      await c.query('ALTER TABLE rockdev.overlay_feature_parts DISABLE TRIGGER overlay_parts_immutable');
+      await c.query('DELETE FROM rockdev.overlay_feature_parts WHERE snapshot_id=$1',[f.snapshotId]);
+      await c.query('ALTER TABLE rockdev.overlay_feature_parts ENABLE TRIGGER overlay_parts_immutable');
+      const sql=await readFile(new URL('../../../db/migrations/280_retained_dataset_display_parts.sql',import.meta.url),'utf8');
+      await c.query(sql);
+      const count=(await c.query('SELECT count(*)::int n FROM rockdev.overlay_feature_parts WHERE snapshot_id=$1',[f.snapshotId])).rows[0].n;
+      expect(count).toBeGreaterThan(0);await c.query(sql);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.overlay_feature_parts WHERE snapshot_id=$1',[f.snapshotId])).rows[0].n).toBe(count);
+      expect((await c.query('SELECT feature_key,ST_AsEWKB(geometry) geometry FROM rockdev.scanning_source_features WHERE snapshot_id=$1 ORDER BY feature_key',[f.snapshotId])).rows).toEqual(before);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect((await overlayTile(c,{sourceId:f.sourceId,snapshotId:f.snapshotId,z:0,x:0,y:0},true)).length).toBeGreaterThan(0);
+    });
+  });
+  it('previews and adds a whole uploaded dataset without truncating the saved scan',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const f=await fixture(c,pool,true);
+      const boundary=randomUUID();
+      await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
+        VALUES($1,$1,ST_Multi(ST_Transform(ST_MakeEnvelope(0,0,16384,16384,3763),4326)),$2,$2,$3,clock_timestamp())`,[boundary,discoveryDigest(boundary),f.actor]);
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,16384,16384,3763),4326))::jsonb g')).rows[0].g;
+      const snapshotId=await f.refresh([{...f.features[0]!,geometry}]);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const wholeDataset={sourceId:f.sourceId,snapshotId};
+      const preview=await previewScanningDataset(c,{wholeDataset});expect(preview.objects).toEqual([]);expect(preview.cellCount).toBeGreaterThan(200);expect(preview.cells).toHaveLength(200);expect(preview.truncated).toBe(true);
+      const id=randomUUID();await commandScanningSelection(pool,f.actor,{action:'CREATE',requestId:randomUUID(),selectionId:id,name:'Whole upload'});
+      const result=await commandScanningSelection(pool,f.actor,{action:'ADD_SOURCE',requestId:randomUUID(),selectionId:id,expectedRevision:1,snapshotId});
+      expect(result.selection).toMatchObject({cellCount:preview.cellCount,state:'DRAFT'});
+      expect((await previewScanningDataset(c,{wholeDataset,selectionId:id,expectedRevision:result.selection.revision})).newCellCount).toBe(0);
+      await expect(previewScanningDataset(c,{wholeDataset:{sourceId:f.sourceId,snapshotId:f.snapshotId}})).rejects.toMatchObject({code:'scanning_source_not_polygon'});
     });
   });
   it('searches accents, identifies overlaps, previews holes and disconnected pieces, deduplicates cells and pins provenance',async()=>{

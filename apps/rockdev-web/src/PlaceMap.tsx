@@ -1,3 +1,4 @@
+import {useMapPickInput} from './use-map-pick-input.js';
 import {updateThematicLayers} from './map-thematic-layers.js';
 import {applyNavigationMap,followNavigationMap} from './navigation-map.js';
 import {outdoorSources,outdoorMapLayers,applyOutdoorMap,installOutdoorImages} from './outdoor-map-style.js';
@@ -665,6 +666,7 @@ export function PlaceMap({
   const lastMapReveal = useRef(0);
   const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
+  const pickInput=useMapPickInput(container);
   const map = useRef<MapLibreMap | null>(null);
   useEffect(()=>{
     registerCameraReader?.(()=>{const instance=map.current;if(!instance)return viewState.current;
@@ -832,7 +834,10 @@ export function PlaceMap({
       if(event.originalEvent.target instanceof Element&&event.originalEvent.target.closest('[data-approach-vertex]'))return;
       if(touchContext.suppressNative())return;
       contextMenuRef.current?.(undefined);
-      if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
+      if(inspectionRef.current.inspectCoordinate){
+        inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat],{...pickInput.current,
+          ctrlKey:event.originalEvent.ctrlKey,metaKey:event.originalEvent.metaKey});return;
+      }
       if(selectingScanCellsRef.current)return;
 
       if (markerPlacementRef.current) {

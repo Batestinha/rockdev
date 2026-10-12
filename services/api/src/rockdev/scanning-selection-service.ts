@@ -364,8 +364,11 @@ async function insertGeometry(db:DiscoveryDatabase,row:SelectionRow,geometry:unk
   return result.rowCount;
 }
 async function insertSource(db:DiscoveryDatabase,row:SelectionRow,snapshotId:string,featureIds:string[]|undefined){
-  const snapshot=(await db.query<{state:string}>(`SELECT state FROM rockdev.scanning_source_snapshots WHERE id=$1`,[snapshotId])).rows[0];
+  const snapshot=(await db.query<{state:string;allowed:boolean}>(`SELECT s.state,p.enabled AND coalesce(o.publication_allowed,true) allowed
+    FROM rockdev.scanning_source_snapshots s JOIN rockdev.scanning_source_packages p ON p.id=s.source_id
+    LEFT JOIN rockdev.overlay_sources o ON o.source_id=p.id WHERE s.id=$1`,[snapshotId])).rows[0];
   if(snapshot?.state!=='COMPLETE')discoveryFail('scanning_source_snapshot_incomplete','Choose a complete source snapshot');
+  if(!snapshot.allowed)discoveryFail('overlay_object_unavailable','The retained dataset is unavailable or its publication is restricted');
   if((await db.query(`SELECT 1 FROM rockdev.scanning_source_features WHERE snapshot_id=$1
     AND ($2::text[] IS NULL OR feature_key=ANY($2)) AND ST_Dimension(geometry)<>2 LIMIT 1`,[snapshotId,featureIds??null])).rowCount)
     discoveryFail('scanning_source_not_polygon','Only polygon objects can select scan cells');
@@ -445,7 +448,7 @@ export async function commandScanningSelection(pool:DatabasePool,actor:string,ra
       case 'ADD_SOURCE': detail={...request,added:await insertSource(db,row,request.snapshotId,request.featureIds)};rebuild=row.state!=='DRAFT';break;
       case 'ADD_OBJECTS': {
         if(row.state!=='DRAFT')discoveryFail('overlay_selection_not_draft','Add objects to a draft before queueing');
-        const objects=await resolveOverlayObjects(db,request.objects);
+        const objects=await resolveOverlayObjects(db,request.objects,true);
         for(const object of objects){
           const ref=object.detail.ref;
           await db.query(`INSERT INTO rockdev.scanning_selection_objects(selection_id,reference_sha256,reference,name,geometry_sha256)

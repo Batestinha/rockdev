@@ -1,3 +1,4 @@
+import type {MapPickInput} from './workspace-map-types.js';
 import {NavigationPanel} from './NavigationPanel.js';
 import {useNavigation} from './use-navigation.js';
 import {useMapPreferences} from './use-map-preferences.js';
@@ -29,6 +30,7 @@ import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {useThematicLayers} from './use-thematic-layers.js';
+import {ScanningDatasetsAdminPanel} from './ScanningDatasetsAdminPanel.js';
 import {OverlayLayersPanel} from './OverlayLayersPanel.js';
 import {overlayPreviewFeatures} from './thematic-features.js';
 import type {OverlayObjectPreview} from '@topomare/rockdev-contracts';
@@ -311,6 +313,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detailsOpen, setDetailsOpen] = useState(!!initialLocation().place);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV5>();
   const [bootstrapError, setBootstrapError] = useState<string>();
   const [bootstrapContractMismatch, setBootstrapContractMismatch] = useState(false);
   const [catalogContractMismatch, setCatalogContractMismatch] = useState(false);
@@ -504,8 +507,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   const geologyRevision=raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision;
-  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport);
-  const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number}>();
+  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true);
+  const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
   const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview)],[thematic.features,objectPreview]);
   useEffect(()=>{if(workspace!=='discovery'||canvasTool!=='BROWSE')setPickingObjects(false);},[workspace,canvasTool]);
@@ -607,7 +610,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const locateScanArea=(coordinate:[number,number])=>{setMainView('map');setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));};
   useEffect(()=>{if(createOpen||geometryOpen||positionOpen||scanDetailsOpen)openPanelFull();},
     [createOpen,geometryOpen,positionOpen,scanDetailsOpen,openPanelFull]);
-  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV5>();
   const [providerPreference,setProviderPreference]=useState<{actorId:string|undefined;value:Map3DProviderPreference}>(()=>({
     actorId:offline.actorId,value:readMapProviderPreference(mapControlSessionStorage(),offline.actorId)}));
   const effectiveProviderPreference=bootstrap?.capabilities.canAdmin===true?
@@ -1164,7 +1166,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
   const mapAttributions=workspaceMapAttributions(displayMapCatalog,mapAppearance.twoD.basemap,effectiveViewMode==='DGT_2D',
     !!(osm.layers.trails&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
-  mapAttributions.push(...thematic.layers.filter(l=>thematic.states.some(s=>s.id===l.id&&s.visible)).map(l=>({text:l.attribution,url:l.sourceUrl})));
+  mapAttributions.push(...thematic.layers.filter(l=>thematic.states.some(s=>s.id===l.id&&s.visible)).flatMap(l=>l.sourceUrl?[{text:l.attribution,url:l.sourceUrl}]:[]));
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: t(statePresentation[value].label) })),
     [t],
@@ -1521,7 +1523,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={inspectRasterLayer}/>
-    <OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>
   </>;
   const mapInteractionNotices=<>
     {draftMarker&&!editorMap&&!createOpen?<div className="draft-marker-sheet">
@@ -1725,8 +1726,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   thematicFeatures={thematicFeatures}
                   onRasterError={setRasterTileError}
-                  inspectCoordinate={pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>{
-                    if(pickingObjects)setObjectCoordinate({point:coordinate,revision:Date.now()});else void raster.inspect(coordinate);}}
+                  inspectCoordinate={pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
+                    if(pickingObjects)setObjectCoordinate(previous=>({point:coordinate,revision:(previous?.revision??0)+1,...(input?{input}:{})}));else void raster.inspect(coordinate);}}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
                   selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
                   onScanCoverageSelect={cellId=>navigateMapSelection({kind:'SCAN_CELL',cellId,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})})}
@@ -1792,7 +1793,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
-                    rasters:mapLegendRasters}}/>
+                    rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>
                 {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection}/>:null}
                 </div>
                 <div className="workspace-map-notices">
@@ -1877,6 +1878,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {bootstrap?.capabilities.canAdmin?<div hidden={workspace!=='administration'}><Collapse activeKey={adminSections}
             onChange={keys=>setAdminSections(Array.isArray(keys)?keys:[keys])} items={[
             {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
+            {key:'datasets',label:t('Datasets'),children:<ScanningDatasetsAdminPanel online={offline.online} active={workspace==='administration'&&panelOpen&&adminSections.includes('datasets')} onChanged={thematic.refresh}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
             {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
             {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
@@ -1889,11 +1891,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             objects={{layers:thematic.layers,states:thematic.states,picking:pickingObjects,
+              geologyVisible:activeRasterStates.some(s=>s.id==='lneg-rock-types'&&s.visible&&s.opacity>0),
+              onEnableLayer:id=>{
+                if(id==='lneg-rock-types')setActiveRasterStates(current=>[
+                  {id,visible:true,opacity:current.find(s=>s.id===id)?.opacity||1},...current.filter(s=>s.id!==id)]);
+                else thematic.change({id,visible:true,opacity:thematic.states.find(s=>s.id===id)?.opacity||.18});
+              },
               ...(viewport?{zoom:viewport.zoom}:{}),
               ...(objectCoordinate?{coordinate:objectCoordinate}:{}),...(geologyRevision?{geologyRevision}:{}),
               onPicking:value=>{setPickingObjects(value);setCanvasTool('BROWSE');setTerrainTool('NONE');if(value)setMainView('map');},
               onPreview:setObjectPreview,onLocate:coordinate=>setDiscoveryLocate({coordinate,revision:Date.now()})}}
-            selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}
+            selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value){setPickingObjects(false);setScanDetailsOpen(false);}}}
             onChanged={discoveryProgress.refresh}/>:null}
           {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.progressStale} coverageStale={discoveryProgress.coverageStale}

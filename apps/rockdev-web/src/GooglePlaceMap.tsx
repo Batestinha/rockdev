@@ -1,3 +1,4 @@
+import {useMapPickInput} from './use-map-pick-input.js';
 import {googleThematicFeatures} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
@@ -60,6 +61,7 @@ type GoogleMarkerItem = {
 export function GooglePlaceMap(props: Props) {
   const {t}=useLanguage();
   const container = useRef<HTMLDivElement>(null);
+  const pickInput=useMapPickInput(container);
   useEffect(()=>{
     props.registerCameraReader?.(()=>{
       const instance=map.current;if(!instance)return camera.current;
@@ -137,7 +139,7 @@ export function GooglePlaceMap(props: Props) {
     const point=(event as Event&{position?:{lng:number;lat:number}}).position;
     if(!point||![point.lng,point.lat].every(Number.isFinite))return;
     const coordinate:[number,number]=[point.lng,point.lat];
-    if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate);return;}
+    if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate,{...pickInput.current});return;}
     if(p.markerPlacementEnabled){p.onDraftMarkerChange?.(coordinate);return;}
     if(p.coordinatePicking){p.onCoordinatePick(...coordinate);return;}
     if(p.terrainTool==='NONE'){dispatchGoogleHits(event);return;}
@@ -379,7 +381,7 @@ export function GooglePlaceMap(props: Props) {
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active)return;
     let elements:HTMLElement[]=[];
     try{elements=googleThematicFeatures(sdk,props.thematicFeatures??[],point=>{
-      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point);});instance.append(...elements);}
+      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});});instance.append(...elements);}
     catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
     return()=>{for(const element of elements)element.remove();};
   },[props.active,props.thematicFeatures,revision]);

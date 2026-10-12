@@ -2525,6 +2525,42 @@
         "x": "[0-9]{1,10}",
         "y": "[0-9]{1,10}"
       }
+    },
+    {
+      "id": "rockdev.get.v2.scanning.datasets",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/datasets",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.datasets.features",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/datasets/features",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.datasets.identify",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/datasets/identify",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.scanning.datasets.preview",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/scanning/datasets/preview",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.scanning.datasets.by-sourceId.by-snapshotId.tiles.by-z.by-x.by-y.mvt",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/scanning/datasets/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt",
+      "parameterPatterns": {
+        "sourceId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "z": "[0-9]{1,2}",
+        "x": "[0-9]{1,10}",
+        "y": "[0-9]{1,10}"
+      }
     }
   ]
 }

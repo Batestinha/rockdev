@@ -25,7 +25,7 @@ import { discoveryFail,discoveryTransaction } from "./discovery-support.js";
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
 import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
 import {budgetMapRead} from './map-read-budget.js';
-import {overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,previewOverlayObjects,resolveOverlayObject,overlayTile} from './overlay-service.js';
+import {previewScanningDataset,overlayCatalog,searchOverlayFeatures,identifyOverlayObjects,previewOverlayObjects,resolveOverlayObject,overlayTile} from './overlay-service.js';
 import {installIcnfOverlays} from './overlay-registry.js';
 import {scratchRetentionWork,authorizeScratchRetention,recordScratchRemoval,temporaryArtifactWork,authorizeTemporaryArtifact,recordTemporaryArtifactRemoval} from './discovery-storage-service.js';
 import {discoveryFeedbackSettings,updateDiscoveryFeedbackSettings} from './discovery-use-feedback.js';
@@ -98,6 +98,19 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v1/rockdev/overlays/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
     budgetMapRead(pool,async()=>reply.header('cache-control','private, max-age=300').type('application/vnd.mapbox-vector-tile')
       .send(await selectionRead(db=>overlayTile(db,request.params))),signal)));
+  // Dataset selection includes private uploaded sources, and remains admin-only.
+  route('get','/v2/rockdev/scanning/datasets','rockdev.admin',async(_request,reply)=>{
+    reply.header('cache-control','private, no-store');return selectionRead(db=>overlayCatalog(db,true));
+  });
+  route('get','/v2/rockdev/scanning/datasets/features','rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>selectionRead(db=>searchOverlayFeatures(db,request.query,true)),signal)));
+  route('post','/v2/rockdev/scanning/datasets/identify','rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>selectionRead(db=>identifyOverlayObjects(db,request.body,undefined,true)),signal)),32*1024);
+  route('post','/v2/rockdev/scanning/datasets/preview','rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>selectionRead(db=>previewScanningDataset(db,request.body)),signal)),64*1024);
+  route('get','/v2/rockdev/scanning/datasets/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt','rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,async()=>reply.header('cache-control','private, max-age=300').type('application/vnd.mapbox-vector-tile')
+      .send(await selectionRead(db=>overlayTile(db,request.params,true))),signal)));
   route('post','/v2/rockdev/scanning/sources','rockdev.admin',async(request,_reply,actor)=>
     configureScanningSource(pool,actor.topomareUserId,request.body));
   route('post','/v2/rockdev/scanning/sources/refresh','rockdev.admin',async(request,_reply,actor)=>

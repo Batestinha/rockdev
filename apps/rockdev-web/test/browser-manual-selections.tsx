@@ -5,30 +5,39 @@ import {createRoot} from 'react-dom/client';
 import {ConfigProvider,theme} from 'antd';
 import maplibregl from 'maplibre-gl';
 import {PlaceMap} from '../src/PlaceMap.js';
+import {ScanningDatasetsAdminPanel} from '../src/ScanningDatasetsAdminPanel.js';
+import type {OverlayLayer,OverlayLayerState} from '@topomare/rockdev-contracts';
 import {ManualScanningSelectionsPanel} from '../src/ManualScanningSelectionsPanel.js';
+import type {OverlayPickerContext} from '../src/OverlayObjectPicker.js';
 import {usePrioritySelection} from '../src/use-priority-selection.js';
 import {LanguageProvider} from '../src/language.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 import '../src/styles.css';
 
-const fixture={map:undefined as maplibregl.Map|undefined,count:0,selecting:false,changed:0,errors:[] as string[]};
+const fixture={map:undefined as maplibregl.Map|undefined,count:0,selecting:false,changed:0,picked:[] as string[],errors:[] as string[]};
 Object.assign(window,{selectionFixture:fixture});
 const addControl=maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl=function(...args){
   if(fixture.map!==this){fixture.map=this;this.on('error',event=>fixture.errors.push(String(event.error)));}
   return addControl.apply(this,args);
 };
+const layers=[{id:'c1650c29-c844-4d3a-8e72-1f6809f95ed0',title:'Custom administrative package',snapshotId:'1da6aaef-13bc-4127-a782-59d94fcbcd71',selectable:true}] as OverlayLayer[];
 function Fixture(){
+  const [states,setStates]=useState<OverlayLayerState[]>([]),[picking,setPicking]=useState(false);
+  const [coordinate,setCoordinate]=useState<OverlayPickerContext['coordinate']>();
   const [selecting,setSelecting]=useState(false),selection=usePrioritySelection(true,undefined,false);
   fixture.count=selection.cells.length;fixture.selecting=selecting;
   return <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><main className="selection-browser-fixture">
     <div className="fixture-map"><PlaceMap hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} online={false} onSelect={()=>undefined}
       cameraRequest={{center:[-9.09,38.44],zoom:12,bearing:0,revision:1}}
+      inspectCoordinate={picking} onInspectCoordinate={(point,input)=>setCoordinate(current=>({point,revision:(current?.revision??0)+1,...(input?{input}:{})}))}
       selectingScanCells={selecting} selectedScanCellIds={selection.cells.map(cell=>cell.id)} prioritySelection={selection.displayCells}
       selectionMode={selection.mode} onSelectionGesture={gesture=>void selection.gesture(gesture)}/></div>
     <aside><ManualScanningSelectionsPanel online canAdmin selecting={selecting} selection={selection}
-      onSelecting={setSelecting} onChanged={()=>fixture.changed++}/></aside>
+      onSelecting={setSelecting} onChanged={()=>fixture.changed++} objects={{layers,states,picking,onPicking:setPicking,...(coordinate?{coordinate}:{}),
+        onPreview:preview=>{fixture.picked=preview?.objects.map(item=>item.ref.kind==='SOURCE'?item.ref.featureId:'geology')??[];},onLocate:()=>{},onEnableLayer:id=>setStates([{id,visible:true,opacity:.18}])}}/>
+      <details><summary>Administration datasets</summary><ScanningDatasetsAdminPanel online active onChanged={()=>{}}/></details></aside>
   </main></ConfigProvider>;
 }
 const style=document.createElement('style');style.textContent=`

@@ -27,7 +27,7 @@ export interface MapLegendControls {
   trailsEnabled:boolean;trailsAvailable:boolean;onTrailsEnabled:(visible:boolean)=>void;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
-  zoom:number;rasters:ReactNode;
+  zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
 const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
@@ -62,7 +62,6 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
   const scanKey=scanCoverage?<><div className="legend-scan-stages">{(['READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=>
     <span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}</div>
     <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null;
-  const overlaySummary=controls?[controls.roadsEnabled&&t('OSM roads'),controls.trailsEnabled&&t('OSM trails'),controls.poisEnabled&&t('POIs'),controls.approachesEnabled&&t('Approach paths'),scanCoverage&&t('Scan coverage')].filter(Boolean).join(', '):'';
   return <details ref={details} open={controls?.open} className="rockdev-map-legend" aria-label={t('Map legend and controls')}
     onToggle={event=>{if(controls&&event.currentTarget.open!==controls.open)controls.onOpenChange(event.currentTarget.open);}}>
     <summary>{t('Map & layers')}</summary><div className="map-legend-content">
@@ -70,9 +69,10 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
         {section('objects','Objects',objectFilters)}
         {section('stages','Stages',<>{stageFilters}{controls.archiveFilter}</>)}
         {section('characteristics','Characteristics',controls.characteristicFilters,controls.characteristicFilterCount?String(controls.characteristicFilterCount):undefined)}
-        <section className="legend-control-section" aria-label={t('Basemap')}><Typography.Text strong>{t('Basemap')}</Typography.Text>{controls.view}</section>
-        {section('underlays','Underlays',controls.rasters,rasters.map(layer=>t(layer.title)).join(', ')||t('None'))}
-        {section('overlays','Overlays',<>
+        <section className="legend-control-section" aria-label={t('Map view')}><Typography.Text strong>{t('Map view')}</Typography.Text>{controls.view}</section>
+        {section('rasters','Raster layers',controls.rasters,rasters.map(layer=>t(layer.title)).join(', ')||t('None'))}
+        {section('datasets','Dataset overlays',controls.datasets)}
+        {section('osm','OSM details',<>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM roads')}</Typography.Text><Switch aria-label={t("Show OSM roads")} checked={!!controls.roadsEnabled} disabled={!controls.roadsAvailable} onChange={visible=>controls.onRoadsEnabled?.(visible)}/></div>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM trails')}</Typography.Text><Switch aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM points of interest')}</Typography.Text><Switch aria-label={t('Show OSM points of interest')} checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>
@@ -80,12 +80,14 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
             <Checkbox aria-label={t(category.label)} checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)}/><span>{t(category.label)}</span></label>)}</div>:null}
           {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}
           {outdoor?<OutdoorMapKey/>:null}
+        </>,[controls.roadsEnabled&&t('OSM roads'),controls.trailsEnabled&&t('OSM trails'),controls.poisEnabled&&t('POIs')].filter(Boolean).join(', ')||t('None'))}
+        {section('rockdev','Rockdev data',<>
           {controls.onApproachesEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Approach paths')}</Typography.Text><Switch aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled}/></div>:null}
           <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
           {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={value=>controls.onCoverageOpacity(value/100)}/>{scanKey}</>:null}
           <Typography.Text type="secondary">{t('Places and discovery candidates use the object, stage and characteristic filters.')}</Typography.Text>
           {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
-        </>,overlaySummary||t('None'))}
+        </>,[controls.approachesEnabled&&t('Approach paths'),scanCoverage&&t('Scan coverage')].filter(Boolean).join(', ')||t('None'))}
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>
           <p>{t('Shape and main colour identify the object. The small badge shows its review or lifecycle stage.')}</p>

@@ -12,7 +12,7 @@ export const OverlayLayerSchema=z.object({
   id:UuidSchema,key:z.string(),title:z.string(),group:z.enum(['CONSERVATION','FORESTRY','PLANNING','CUSTOM']),
   color:z.string().regex(/^#[0-9a-f]{6}$/i),snapshotId:UuidSchema.nullable(),
   status:z.enum(['READY','STALE','PENDING','UNAVAILABLE','RIGHTS_REVIEW']),failure:z.string().nullable(),
-  selectable:z.boolean(),sourceUrl:z.string().url(),metadataUrl:z.string().url(),
+  selectable:z.boolean(),sourceUrl:z.string().url().nullable(),metadataUrl:z.string().url().nullable(),
   attribution:z.string(),license:z.string(),acquiredAt:IsoDateTimeSchema.nullable(),sourceDate:z.string().nullable(),
   featureCount:z.number().int().nonnegative(),tiles:z.string().nullable(),
 }).strict();
@@ -21,7 +21,7 @@ export const OverlayCatalogSchema=z.object({schemaVersion:z.literal(1),layers:z.
 export const OverlayFeatureSchema=z.object({
   ref:OverlayObjectRefSchema,name:z.string(),layerTitle:z.string(),designation:z.string().nullable(),
   selectable:z.boolean(),bounds:z.tuple([z.number(),z.number(),z.number(),z.number()]),
-  acquiredAt:IsoDateTimeSchema,sourceUrl:z.string().url(),properties:z.record(z.unknown()),
+  acquiredAt:IsoDateTimeSchema,sourceUrl:z.string().url().nullable(),properties:z.record(z.unknown()),
 }).strict();
 export type OverlayFeature=z.infer<typeof OverlayFeatureSchema>;
 export const OverlayFeatureListSchema=z.object({schemaVersion:z.literal(1),items:z.array(OverlayFeatureSchema),
@@ -95,3 +95,12 @@ export const UNESCO_GEOPARK_REVIEW={
   checkedAt:'2026-10-12',url:'https://www.unesco.org/en/iggp/list',
   names:['Naturtejo da Meseta Meridional','Arouca','Terras de Cavaleiros','Estrela','Geoparque Oeste','Algarvensis'],
 } as const;
+
+// Scanner reads also include private uploaded sources; public overlays keep their publication policy.
+export const ScanningDatasetPreviewRequestSchema=z.object({
+  objects:z.array(OverlayObjectRefSchema).min(1).max(32).optional(),
+  wholeDataset:z.object({sourceId:UuidSchema,snapshotId:UuidSchema}).strict().optional(),
+  selectionId:UuidSchema.optional(),expectedRevision:z.number().int().positive().optional(),
+  kind:z.enum(['FRESH','MAINTENANCE']).default('FRESH'),
+}).strict().refine(v=>Boolean(v.objects)!==Boolean(v.wholeDataset),'Choose items or a whole dataset')
+  .refine(v=>Boolean(v.selectionId)===Boolean(v.expectedRevision),'Bind a target selection to its revision');

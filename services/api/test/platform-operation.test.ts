@@ -3,6 +3,12 @@ import { platformOperationId } from "../src/platform-operation.js";
 
 describe("Platform operation projection", () => {
   it.each([
+    ["GET", "/v2/rockdev/scanning/datasets", "rockdev.get.v2.scanning.datasets"],
+    ["GET", "/v2/rockdev/scanning/datasets/features?q=Arrabida", "rockdev.get.v2.scanning.datasets.features"],
+    ["POST", "/v2/rockdev/scanning/datasets/identify", "rockdev.post.v2.scanning.datasets.identify"],
+    ["POST", "/v2/rockdev/scanning/datasets/preview", "rockdev.post.v2.scanning.datasets.preview"],
+    ["GET", "/v2/rockdev/scanning/datasets/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/tiles/12/1900/1560.mvt", "rockdev.get.v2.scanning.datasets.by-sourceId.by-snapshotId.tiles.by-z.by-x.by-y.mvt"],
+
     ["GET", "/v5/rockdev/map-catalog", "rockdev.get.v5.map-catalog"],
     ["GET", "/v1/rockdev/overlays", "rockdev.get.v1.overlays"],
     ["GET", "/v1/rockdev/overlays/features?q=Arrabida", "rockdev.get.v1.overlays.features"],

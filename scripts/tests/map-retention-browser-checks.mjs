@@ -126,7 +126,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
   for(const provider of ['Cesium ion','Google Maps 3D','MapLibre']){
     await resize(1440,1000);await select(provider);
     if(provider==='Cesium ion'){
-      await openMapControlSection(page,'underlays');
+      await openMapControlSection(page,'rasters');
       const raster=page.getByRole('switch',{name:'Show Orthophotos',exact:true});if(!await raster.isChecked())await raster.click();
       await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().scene?.raster?.rendered>0);
     }
@@ -153,7 +153,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       }
     }
     if(provider==='Cesium ion'){
-      await resize(390,844);await openMapControlSection(page,'underlays');
+      await resize(390,844);await openMapControlSection(page,'rasters');
       const section=page.locator('.map-data-credits');
       if(await section.evaluate(el=>el.open))await section.locator('summary').click();
       const collapsed=assertCreditGeometry(await workspaceCreditGeometry(page));
@@ -171,13 +171,13 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   const summary=page.locator('.rockdev-map-legend > summary');
   const roadToggle=page.getByRole('switch',{name:'Show OSM roads',exact:true});
   const trailToggle=page.getByRole('switch',{name:'Show OSM trails',exact:true});
-  const overlays=page.locator('[data-map-control-section="overlays"]');
+  const overlays=page.locator('[data-map-control-section="osm"]');
   if(!await overlays.evaluate(element=>element.open))await overlays.locator(':scope > summary').click();
   await roadToggle.waitFor();
   await page.waitForFunction(()=>{const toggle=document.querySelector('[role="switch"][aria-label="Show OSM roads"]');return toggle&&!toggle.disabled;});
   assert(await roadToggle.isEnabled());assert(await roadToggle.isChecked());
   const initialTrails=await trailToggle.isChecked();
-  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="overlays"]').querySelectorAll('[role="switch"]')).indexOf(element));
+  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="osm"]').querySelectorAll('[role="switch"]')).indexOf(element));
   assert.equal(roadIndex,0,'OSM roads must be above trails and POIs');
   const roadsVisible=async(mode,enabled)=>{
     await page.waitForFunction(({mode,enabled})=>{
