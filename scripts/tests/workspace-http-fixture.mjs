@@ -289,7 +289,7 @@ async function intercept({ requestId, request }) {
       (manualPlace&&path===`/api/v6/rockdev/detector/places/${manualPlace.placeId}/source`))
       return await fulfill(requestId,null);
     if (path === "/api/v4/rockdev/map-catalog" || path === "/api/v5/rockdev/map-catalog") return await fulfill(requestId,
-      mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : {...catalog,sources:catalog.sources.map(s=>s.kind==='XYZ_RASTER'?{...s,urlTemplate:base+'/tiles/{z}/{x}/{y}.png'}:s)});
+      mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : {...catalog,sources:catalog.sources.filter(s=>s.kind!=='XYZ_RASTER')});
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});

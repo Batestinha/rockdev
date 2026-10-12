@@ -101,7 +101,7 @@ try{
     stage='save-recovery';await clickText('Review scan');await clickText('Queue scan');
     await eventually(async()=>(await visibleText()).includes('Fixture save interrupted'));
     assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');
-    await clickText('Queue scan');await eventually(async()=>(await visibleText()).includes('Scan queued.'));
+    stage='retry-save';await clickText('Queue scan');await eventually(async()=>(await visibleText()).includes('Scan queued.'));
     const created=fixture.requests.filter(r=>r.body?.action==='CREATE');assert.equal(created.length,1,'Retry created duplicate scans');
     assert(fixture.requests.filter(r=>r.body?.filters).every(r=>r.body.filters.geology&&r.body.filters.settlements));record(stage,{creates:created.length});
     stage='mandatory-rule-controls';assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.manual-scanning-selections input[type=checkbox]')].length),0);record(stage);
@@ -123,12 +123,15 @@ try{
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
 }catch(error){
   errors.push({stage,message:stage==='machine-login'?'Fresh machine login or role verification failed':String(error).slice(0,500)});
+  if(authenticated&&page.url().startsWith('http://127.0.0.1:'))await writeFile(join(args.output,'failure-dom.json'),JSON.stringify({text:await visibleText(),requests:fixture?.requests,fixtureErrors:fixture?.errors},null,2)+'\n');
   if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
   process.exitCode=1;
 }finally{
   await writeFile(join(args.output,'report.json'),JSON.stringify({sourceCommit,...resources,authenticated,checks,errors,fixtureErrors:fixture?.errors??[],passed:!process.exitCode},null,2)+'\n');
-  await context?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});
+  const bounded=async fn=>{let timer;try{await Promise.race([fn(),new Promise(resolve=>{timer=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timer);}};
+  if(context)await bounded(()=>context.close());if(webdriver)await bounded(()=>webdriver.close());if(device)await bounded(()=>device.close());
+  if(args.browser==='waydroid-chromium')spawnSync('adb',['-s',serial,'shell','am','force-stop','org.chromium.chrome']);
   if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
-  if(server)await new Promise(resolve=>server.close(resolve));
+  if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   await rm(runtime,{recursive:true,force:true});
 }
