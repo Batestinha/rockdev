@@ -11,7 +11,7 @@ export async function pointCommunityChecks(db){
  try{
   const job=randomUUID(),actor=randomUUID(),sha='9'.repeat(64),groups={TRAIN:[],VALIDATION:[],TEST:[]};
   await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state)
-   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"}},"configuration":{"engine":"POINT_CLOUD_V1"}}',$2,'MAINLAND','COMPLETED')`,[job,sha]);
+   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}',$2,'MAINLAND','COMPLETED')`,[job,sha]);
   for(let i=0;Object.values(groups).some(a=>a.length<3);i++){
    const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;
    const part=pointFeedbackPartition(x,y).partition;if(groups[part]?.length<3)groups[part].push([x,y]);
@@ -47,6 +47,7 @@ export async function pointCommunityChecks(db){
   check('unreviewed-predictions-are-not-labels',!rows.some(r=>r.object_id===ignored.object));
   check('point-learning-never-uses-raster-source',!rows.some(r=>r.object_id===raster.object));
   check('partition-buffer-is-retained-without-training',rows.find(r=>r.object_id===buffered.object)?.partition==='BUFFER');
+  check('unreviewed-point-result-is-visible',(await db.query('SELECT id FROM rockdev.discovery_effective_candidate_read($1)',[[ignored.object]])).rows[0]?.id===ignored.candidate);
   const status=await pointLearningStatus(db),evidence=await pointLearningEvidence(db);
   check('held-out-feedback-does-not-count-as-training',status.positives===60&&status.negatives===60&&status.trainingAreas===3&&status.ready);
   check('community-status-is-explicitly-point-based',status.learningMode==='POINT_COMMUNITY'&&evidence[0].partitions.TEST.positiveObjects===12);
@@ -58,6 +59,9 @@ export async function pointCommunityChecks(db){
   check('model-retains-immutable-source-and-observation-bindings',model.snapshot.length===samples.length+1&&model.snapshot.every(e=>e.source_sha256===sha&&e.observation_id));
   const ranked=[];for(const sample of samples.slice(0,2))ranked.push((await db.query("SELECT rockdev.discovery_point_rank($1,'BOULDER',.5) score",[JSON.stringify(sample.payload)])).rows[0].score);
   check('learned-ranking-separates-corrected-negatives',ranked[0]>.5&&ranked[1]<.5&&ranked.every(n=>n>=.3&&n<=.7));
+  const visible=(await db.query('SELECT score,excluded FROM rockdev.discovery_effective_candidate_read($1)',[[ignored.object]])).rows[0];
+  check('published-rank-uses-point-model',visible.score===ranked[0]&&!visible.excluded);
+  check('ranking-never-removes-an-exclusion',(await db.query('SELECT excluded FROM rockdev.discovery_effective_candidate_read($1)',[[samples[1].object]])).rows[0].excluded);
   const history=await new DiscoveryLearningService({query:(...args)=>db.query(...args)}).history();
   check('point-ranking-history-is-readable',history.pointEvaluations.length===1&&history.pointEvaluations[0].active);
   const before=discoveryDigest((await db.query('SELECT id,payload,score,excluded FROM rockdev.discovery_candidates ORDER BY id')).rows);

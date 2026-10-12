@@ -138,7 +138,7 @@ geometry thresholds are provisional: implementation and synthetic mechanics
 checks do not establish field precision or recall.
 
 Deploy compatible API, acquisition-agent, worker and web readers with append-only
-migrations 283–288 before activation. Keep the Discovery UI cutover together with
+migrations 283–289 before activation. Keep the Discovery UI cutover together with
 policy activation; its scan review describes the mandatory policy. Migration 283
 initializes the policy as `LEGACY`, so applying migrations alone never switches
 the live detector. Pause new admissions and allow running worker leases to finish
