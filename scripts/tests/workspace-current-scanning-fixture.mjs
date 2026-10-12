@@ -4,7 +4,7 @@ import {ScanningSelectionSchema,ScanningSelectionListSchema,ScanningSelectionCom
   ScanningSelectionQueueControlRequestSchema,ScanningSelectionCellPageSchema} from '@topomare/rockdev-contracts';
 const id=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 export function createCurrentScanningFixture(){
-let generation=1,paused=false,firstReplace=true;
+let generation=1,paused=false,firstReplace=true,firstQueue=true;
 const selections=[1,2,3].map((n)=>ScanningSelectionSchema.parse({id:id(70+n),name:`Fixture selection ${n}`,
   kind:'FRESH',state:n===3?'COMPLETED':'QUEUED',filters:{geology:true,settlements:true},pauseAfterCompletion:false,revision:1,
   queuePosition:n===3?null:n-1,cellCount:1,resolvedCount:n===3?1:0,preparedCount:1,preparing:false,sourceCount:0,featureCount:0,
@@ -44,6 +44,7 @@ function currentScanningMutation(path,raw){
       cells.set(selection.id,body.cells);selection.name=body.name??selection.name;selection.cellCount=body.cells.length;
       selection.filters=body.filters??selection.filters;selection.pauseAfterCompletion=body.pauseAfterCompletion??selection.pauseAfterCompletion;
     }else if(body.action==='QUEUE'){
+      if(firstQueue){firstQueue=false;return {error:'fixture_queue_transient',message:'Fixture queue interrupted. The saved draft remains available.'};}
       selection.state='QUEUED';selection.queuePosition=selections.filter(item=>item.state==='QUEUED').length-1;
     }else if(body.action==='PAUSE')selection.state='PAUSED';
     else if(body.action==='RESUME')selection.state='QUEUED';

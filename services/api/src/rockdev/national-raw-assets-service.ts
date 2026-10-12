@@ -131,6 +131,10 @@ export class NationalRawAssetsService {
         ORDER BY (raw.eviction_id IS NULL),raw.last_used_at,raw.sha256 FOR UPDATE OF raw SKIP LOCKED LIMIT 16`,[recoverOnly]);
       const output=[];
       for(const row of rows.rows) {
+        // The row lock may have waited for hold/job admission. Re-read pins in
+        // a fresh READ COMMITTED snapshot before authorizing physical deletion.
+        if((await c.query(`${acquisitionInputs} SELECT 1 FROM rockdev.national_raw_cache raw
+          WHERE raw.sha256=$1 AND (${pinned})`,[row.sha256])).rowCount)continue;
         const id=row.eviction_id??randomUUID(),item=NationalRawEvictionSchema.parse({operationId:id,sha256:row.sha256,byteSize:Number(row.byte_size),objectKey:`sha256/${row.sha256.slice(0,2)}/${row.sha256}`});
         await c.query('UPDATE rockdev.national_raw_cache SET eviction_id=$2 WHERE sha256=$1',[row.sha256,id]);
         await this.event(c,row.sha256,id,'EVICTION_AUTHORIZED',item);output.push(item);

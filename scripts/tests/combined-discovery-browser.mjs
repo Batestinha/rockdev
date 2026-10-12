@@ -106,9 +106,18 @@ try{
     stage='save-recovery';await clickText('Review scan');await clickText('Queue scan');
     await eventually(async()=>(await visibleText()).includes('Fixture save interrupted'));
     assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');
-    stage='retry-save';await clickText('Queue scan');await eventually(async()=>(await visibleText()).includes('Scan queued.'));
+    stage='retry-save';await clickText('Queue scan');await eventually(async()=>(await visibleText()).includes('Draft saved; not queued'));
+    record('queue-failure-retains-draft');
+    await clickText('Retry queue');await eventually(async()=>(await visibleText()).includes('Scan queued.'));
     const created=fixture.requests.filter(r=>r.body?.action==='CREATE');assert.equal(created.length,1,'Retry created duplicate scans');
     assert(fixture.requests.filter(r=>r.body?.filters).every(r=>r.body.filters.geology&&r.body.filters.settlements));record(stage,{creates:created.length});
+    const queueAttempts=fixture.requests.filter(r=>r.body?.action==='QUEUE');assert.equal(queueAttempts.length,2);
+    assert.equal(queueAttempts[0].body.requestId,queueAttempts[1].body.requestId,'Queue retry must preserve its command identity');record('queue-retry-idempotency');
+    stage='queue-reordering';await page.locator('[aria-label="Actions for Fixture selection 1"]').click();await clickText('Down','li');
+    await eventually(()=>page.evaluate(()=>document.querySelector('.manual-scanning-selections > .discovery-work-row strong')?.textContent==='Fixture selection 2'));
+    const order=fixture.requests.findLast(r=>r.path?.endsWith('/order')||new URL(r.url??'http://fixture.invalid').pathname.endsWith('/order'));
+    const names=await page.evaluate(()=>[...document.querySelectorAll('.manual-scanning-selections > .discovery-work-row strong')].map(e=>e.textContent));
+    assert.equal(names[0],'Fixture selection 2');record(stage,{names,request:order?.body});
     stage='mandatory-rule-controls';assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.manual-scanning-selections input[type=checkbox]')].length),0);record(stage);
   }else{await clickText('Scans');assert((await visibleText()).includes('An administrator can create and manage scans.'));record('viewer-scan-permissions');}
   stage='activity-detail-back';await clickText('Activity');
@@ -129,7 +138,9 @@ try{
     stage='native-laz-mechanics';
     await page.evaluate(()=>{window.nativePointValidation={pending:true};fetch('/__validation/native-points',{method:'POST'}).then(r=>r.json()).then(result=>{window.nativePointValidation=result;}).catch(()=>{window.nativePointValidation={passed:false,error:'Native check failed'};});});
     const until=Date.now()+190000;while(Date.now()<until&&await page.evaluate(()=>window.nativePointValidation.pending===true))await page.waitForTimeout(500);
-    const validation=await page.evaluate(()=>window.nativePointValidation);assert(validation.passed,JSON.stringify(validation));record(stage,validation);
+    const validation=await page.evaluate(()=>window.nativePointValidation);
+    await writeFile(join(args.output,'native-validation.json'),JSON.stringify(validation,null,2)+'\n');
+    assert(validation.passed,JSON.stringify(validation));record(stage,validation);
   }
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
