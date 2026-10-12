@@ -1,5 +1,5 @@
 /** Run inside the reviewed operator image after compatible readers, water import
- * and real-source evaluation. A failed gate changes neither jobs nor policy. */
+ * and either provisional bootstrap or real-source qualification. */
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {isAbsolute,join} from 'node:path';
@@ -30,22 +30,33 @@ async function bounded(path:string,limit:number,privateFile=false){
     return await file.readFile('utf8');}finally{await file.close();}
 }
 const raw=process.argv.slice(2),options:Record<string,string>={};
-if(raw.length!==6)throw Error('Usage: activate-point-cloud-policy.ts --quality /retained/quality.json --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID');
-for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--worker-image','--water-snapshot'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
-const text=await bounded(options['--quality']!,16*1024**2),receipt=Receipt.parse(JSON.parse(text));
-if(receipt.workerImageDigest!==options['--worker-image'])throw Error('Evaluation must bind the worker image being activated');
-// A digest without retained bytes is insufficient evidence for activation.
-for(const [sha,suffix] of [[receipt.manifestSha256,'manifest'],...receipt.evidence.flatMap(e=>[
-  [e.workSha256,'work'],[e.annotationSha256,'annotations'],[e.reviewReceiptSha256,'review'],[e.runSha256,'run']])] as [string,string][]){
-  const bytes=await bounded(join(options['--quality']!+'.evidence',sha+'.'+suffix+'.json'),32*1024**2);
-  if(createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('Retained quality evidence differs from its receipt');
+if(raw.length!==6)throw Error('Usage: activate-point-cloud-policy.ts (--quality /retained/quality.json | --bootstrap IMPLEMENTATION_SHA256) --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID');
+for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--bootstrap','--worker-image','--water-snapshot'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
+if(Boolean(options['--quality'])===Boolean(options['--bootstrap']))throw Error('Choose provisional bootstrap or field qualification');
+const workerImageDigest=z.string().regex(/^sha256:[a-f0-9]{64}$/u).parse(options['--worker-image']);
+z.string().min(1).max(200).parse(options['--water-snapshot']);
+let text:string;let table:'discovery_point_quality_receipts'|'discovery_point_bootstrap_receipts';
+if(options['--bootstrap']){
+  text=JSON.stringify({contract:'topomare.rockdev.point-cloud-bootstrap.v1',engine:'POINT_CLOUD_V1',
+    accuracy:'NOT_ESTABLISHED',implementationSha256:Sha.parse(options['--bootstrap']),workerImageDigest});
+  table='discovery_point_bootstrap_receipts';
+}else{
+  text=await bounded(options['--quality']!,16*1024**2);const receipt=Receipt.parse(JSON.parse(text));
+  if(receipt.workerImageDigest!==workerImageDigest)throw Error('Evaluation must bind the worker image being activated');
+  // A digest without retained bytes is insufficient field-quality evidence.
+  for(const [sha,suffix] of [[receipt.manifestSha256,'manifest'],...receipt.evidence.flatMap(e=>[
+    [e.workSha256,'work'],[e.annotationSha256,'annotations'],[e.reviewReceiptSha256,'review'],[e.runSha256,'run']])] as [string,string][]){
+    const bytes=await bounded(join(options['--quality']!+'.evidence',sha+'.'+suffix+'.json'),32*1024**2);
+    if(createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('Retained quality evidence differs from its receipt');
+  }
+  table='discovery_point_quality_receipts';
 }
 const hash=createHash('sha256').update(text.trimEnd()).digest('hex');
 const databaseFile=process.env.ROCKDEV_DATABASE_URL_FILE;if(!databaseFile)throw Error('ROCKDEV_DATABASE_URL_FILE is required');
 const client=new pg.Client({connectionString:(await bounded(databaseFile,4096,true)).trim()});
 try{
   await client.connect();await client.query('BEGIN');await client.query("SET LOCAL lock_timeout='10s'");await client.query("SET LOCAL statement_timeout='60s'");
-  await client.query('INSERT INTO rockdev.discovery_point_quality_receipts(sha256,receipt) VALUES($1,$2) ON CONFLICT DO NOTHING',[hash,JSON.stringify(receipt)]);
-  await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,receipt.workerImageDigest,options['--water-snapshot']]);
-  await client.query('COMMIT');console.log(JSON.stringify({activated:true,engine:'POINT_CLOUD_V1',qualitySha256:hash,workerImageDigest:receipt.workerImageDigest,waterSnapshotId:options['--water-snapshot']}));
+  await client.query(`INSERT INTO rockdev.${table}(sha256,receipt) VALUES($1,$2) ON CONFLICT DO NOTHING`,[hash,text]);
+  await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,workerImageDigest,options['--water-snapshot']]);
+  await client.query('COMMIT');console.log(JSON.stringify({activated:true,engine:'POINT_CLOUD_V1',qualification:options['--bootstrap']?'PROVISIONAL_COMMUNITY_LEARNING':'FIELD_QUALIFIED',receiptSha256:hash,workerImageDigest:workerImageDigest,waterSnapshotId:options['--water-snapshot']}));
 }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{await client.end();}

@@ -14,6 +14,7 @@ import { evaluateDiscoveryReceipt, learningEvidenceCounts, learningSceneCounts }
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
 import { freezeDiscoveryObjectContexts } from "./discovery-training-contexts.js";
 import {discoveryFeedbackPolicy} from "./discovery-use-feedback.js";
+import {pointLearningStatus,pointLearningPending,trainPointCommunity,pointLearningEvidence} from './discovery-point-learning.js';
 import { discoverySceneMetricBounds } from "./discovery-scene-geometry.js";
 
 type Modality="LIDAR"|"VISUAL";
@@ -231,11 +232,17 @@ export class DiscoveryLearningService {
       ORDER BY e.created_at DESC,e.id DESC LIMIT 50`);
     const activations=await this.pool.query(`SELECT id,modality,model_sha256 "modelSha256",created_at "createdAt",reason
       FROM rockdev.discovery_model_activations ORDER BY created_at DESC,id DESC LIMIT 50`);
-    return DiscoveryLearningHistorySchema.parse({evaluations:evaluations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),
+    const point=await this.pool.query(`SELECT m.sha256,m.kind,m.created_at "createdAt",
+      (m.model->>'accepted')::boolean accepted,coalesce(a.model_sha256=m.sha256 AND NOT a.invalidated,false) active,
+      coalesce(a.model_sha256=m.sha256 AND a.invalidated,false) invalidated,m.model->'metrics' metrics,m.model->'reasonCodes' "reasonCodes"
+      FROM rockdev.discovery_point_rank_models m LEFT JOIN rockdev.discovery_point_rank_active a ON a.kind=m.kind
+      ORDER BY m.created_at DESC,m.sha256 LIMIT 50`);
+    return DiscoveryLearningHistorySchema.parse({pointEvaluations:point.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),evaluations:evaluations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),
       activations:activations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()}))});
   }
   async status() {
     const pointCloud=Boolean((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount);
+    if(pointCloud)return [await pointLearningStatus(this.pool)];
     const result=[];
     for(const modality of ["LIDAR"] as const) {
       const scenes=await this.eligibleScenes(this.pool,modality),counts=learningSceneCounts(scenes);
@@ -249,9 +256,9 @@ export class DiscoveryLearningService {
       const classes=classReadiness(scenes),ready=classes.some(item=>item.ready);
       const previous=(await this.pool.query<{snapshot:unknown}>("SELECT snapshot FROM rockdev.discovery_training_snapshots WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0];
       const changes=changedExamples(scenes,previous?DiscoveryTrainingSnapshotSchema.parse(previous.snapshot).scenes:[]);
-      result.push({modality,paused:pointCloud||row.paused,...counts,changedExamples:changes,ready:!pointCloud&&ready,classes,activeModel:pointCloud?null:row.active_model,
+      result.push({modality,paused:row.paused,...counts,changedExamples:changes,ready:ready,classes,activeModel:row.active_model,
         lastTrainingAt:row.last_training_at?.toISOString()??null,pendingJobs:row.pending_jobs,
-        message:pointCloud?"Point-cloud scanning uses the separately validated geometric policy. Historical raster models are retained as evidence.":row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
+        message:row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
           row.pending_jobs?"Training or independent evaluation is queued.":"Ready; new usable feedback schedules training after the configured cooldown. Promotion requires independent held-out quality checks."});
     }
     return result;
@@ -265,17 +272,18 @@ export class DiscoveryLearningService {
       GROUP BY feedback.state`,[["APPLIED","WAITING_SOURCE","NEAR_CANDIDATE","HELD_OUT","UNUSABLE"]]);
     const delivered={APPLIED:0,WAITING_SOURCE:0,NEAR_CANDIDATE:0,HELD_OUT:0,UNUSABLE:0};
     for(const row of delivery.rows)delivered[row.state]=row.count;
+    const pointCloud=Boolean((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount);
     return DiscoveryLearningEvidenceV1Schema.parse({
       schemaVersion:1,contract:ROCKDEV_DISCOVERY_LEARNING_EVIDENCE_V1_CONTRACT,
       generatedAt:new Date().toISOString(),modality:"LIDAR",
       requirements:{positiveObjects:50,negativeObjects:50,trainingAreas:3},
-      classes:(["BOULDER","LOW_CLIFF"] as const).map(kind=>({kind,partitions:counts[kind],
+      classes:pointCloud?await pointLearningEvidence(this.pool):(["BOULDER","LOW_CLIFF"] as const).map(kind=>({kind,partitions:counts[kind],
         ready:counts[kind].TRAIN.positiveObjects>=50&&counts[kind].TRAIN.negativeObjects>=50&&counts[kind].TRAIN.geographicAreas>=3})),
       delivery:delivered,
     });
   }
   async pending() {
-    if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount)return false;
+    if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount)return pointLearningPending(this.pool);
     // Admission is read-only; exact per-class readiness is checked again before freezing a snapshot.
     const result=await this.pool.query<{pending:boolean}>(`WITH latest AS (
       SELECT s.modality,s.spatial_group,s.id,a.annotations,a.created_at FROM rockdev.discovery_scenes s
@@ -301,6 +309,9 @@ export class DiscoveryLearningService {
   }
   async schedule() {
     if(Date.now()<this.nextScheduleAt)return;this.nextScheduleAt=Date.now()+60_000;
+    if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount){
+      await discoveryTransaction(this.pool,trainPointCommunity);return;
+    }
     const status=await this.status(),policy=await discoveryFeedbackPolicy(this.pool);
     await this.pool.query("UPDATE rockdev.discovery_learning_control SET scheduler_retry_after=clock_timestamp()+interval '1 minute' WHERE modality='LIDAR'");
     for(const row of status)if(!row.paused&&row.ready&&!row.pendingJobs&&(!row.lastTrainingAt||
@@ -308,7 +319,7 @@ export class DiscoveryLearningService {
   }
   async freeze(modality:Modality,actor:string|null) {
     if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount)
-      discoveryFail('point_cloud_policy','Point-cloud policy evaluation replaces raster-model training; historical evidence remains available');
+      discoveryFail('point_cloud_policy','Point-cloud community ranking trains automatically from ordinary place feedback; raster-model training is retired');
     if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     return discoveryTransaction(this.pool,async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-freeze:${modality}`]);
@@ -387,6 +398,13 @@ export class DiscoveryLearningService {
   async rollback(actor:string,modality:Modality) {
     if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     return discoveryTransaction(this.pool,async c=>{
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:point-community-learning',0))");
+      if((await c.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount){
+        await c.query('UPDATE rockdev.discovery_point_rank_active SET invalidated=true');
+        await c.query("UPDATE rockdev.discovery_learning_control SET paused=true,updated_by=$1,updated_at=clock_timestamp() WHERE modality='LIDAR'",[actor]);
+        await c.query("INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail) VALUES($1,'rockdev.discovery.point-ranking.rollback','rockdev.discovery',$2,'{}')",[actor,randomUUID()]);
+        return {modality,activeModel:null,paused:true};
+      }
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-activation:${modality}`]);
       const current=(await c.query<{model_sha256:string|null}>("SELECT model_sha256 FROM rockdev.discovery_model_activations WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0];
       const prior=(await c.query<{model_sha256:string;evaluation_id:string;snapshot:unknown}>(`SELECT a.model_sha256,a.evaluation_id,s.snapshot

@@ -1,0 +1,156 @@
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import type {PoolClient} from 'pg';
+import type {DiscoveryDatabase} from './discovery-support.js';
+import {discoveryDigest} from './discovery-support.js';
+
+const kinds=['BOULDER','LOW_CLIFF'] as const;
+const Example=z.object({id:z.string().uuid(),object_id:z.string().uuid(),observation_id:z.string().uuid(),
+  candidate_id:z.string().uuid(),source_sha256:z.string().regex(/^[a-f0-9]{64}$/u),kind:z.enum(kinds),presence:z.boolean(),
+  spatial_group:z.string(),partition:z.enum(['TRAIN','VALIDATION','TEST','BUFFER']),
+  features:z.array(z.number().finite().min(0).max(1)).length(10),baseline_score:z.number().min(0).max(1)}).strict();
+type Example=z.infer<typeof Example>;
+const Model=z.object({contract:z.literal('topomare.rockdev.point-community-ranker.v1'),
+  featureSchema:z.literal('point-measurements-v1'),weights:z.array(z.number().finite()).length(11),
+  evaluationScope:z.literal('EXPLICIT_COMMUNITY_DECISIONS_ONLY'),accuracy:z.literal('AREA_PRECISION_RECALL_NOT_ESTABLISHED'),
+  accepted:z.boolean(),metrics:z.record(z.object({positives:z.number(),negatives:z.number(),areas:z.number(),
+    auc:z.number().nullable(),baselineAuc:z.number().nullable()}).strict()),reasonCodes:z.array(z.string())}).strict();
+
+export function pointFeedbackPartition(x:number,y:number) {
+  const gx=Math.floor(x/10_000),gy=Math.floor(y/10_000),group=`EPSG:3763:${gx}:${gy}`;
+  // A 500 m border on either side guarantees a kilometre between partitions.
+  const border=Math.min(x-gx*10_000,(gx+1)*10_000-x,y-gy*10_000,(gy+1)*10_000-y)<500;
+  const bucket=parseInt(discoveryDigest(group).slice(0,8),16)%100;
+  return {group,partition:border?'BUFFER' as const:bucket<70?'TRAIN' as const:bucket<85?'VALIDATION' as const:'TEST' as const};
+}
+
+/** Uses the existing ordinary-place observation queue for every contributor.
+ * Predictions, passive views and incomplete windows cannot create labels. */
+export async function capturePointFeedback(c:PoolClient,objectId:string,observationId:string) {
+  const found=(await c.query<{candidate_id:string;source_sha256:string;kind:'BOULDER'|'LOW_CLIFF';presence:boolean;
+    features:number[];baseline_score:number;x:number;y:number}>(`SELECT candidate.id candidate_id,candidate.source_sha256,
+      candidate.kind,o.presence='PRESENT' presence,rockdev.discovery_point_features(candidate.payload) features,
+      candidate.score baseline_score,ST_X(p.location) x,ST_Y(p.location) y
+    FROM rockdev.discovery_effective_observations o
+    JOIN LATERAL (SELECT * FROM rockdev.discovery_candidates a WHERE a.object_id=o.object_id
+      AND a.engine='POINT_CLOUD_V1' AND a.kind=o.observation->>'kind'
+      AND (ST_Covers(a.footprint,ST_GeomFromGeoJSON(o.observation->'location'))
+        OR ST_DWithin(a.location::geography,ST_GeomFromGeoJSON(o.observation->'location')::geography,5))
+      ORDER BY a.created_at DESC,a.id LIMIT 1) candidate ON true
+    CROSS JOIN LATERAL(SELECT ST_Transform(candidate.location,3763) location) p
+    WHERE o.id=$2 AND o.object_id=$1 AND o.presence IN ('PRESENT','ABSENT')
+      AND candidate.kind IN ('BOULDER','LOW_CLIFF')
+      AND NOT rockdev.discovery_object_is_product_quarantined(o.object_id)`,[objectId,observationId])).rows[0];
+  if(!found||!found.features)return {state:'WAITING_SOURCE',detail:'Waiting for point-cloud measurements at this object; no raster labels created'};
+  const {group,partition}=pointFeedbackPartition(found.x,found.y);
+  const previous=(await c.query<{spatial_group:string}>('SELECT spatial_group FROM rockdev.discovery_point_examples WHERE object_id=$1 ORDER BY created_at,id LIMIT 1',[objectId])).rows[0];
+  if(previous&&previous.spatial_group!==group)return {state:'UNUSABLE',detail:'Relocated object crosses a fixed geographic learning group'};
+  const example=Example.parse({id:randomUUID(),object_id:objectId,observation_id:observationId,candidate_id:found.candidate_id,
+    source_sha256:found.source_sha256,kind:found.kind,presence:found.presence,spatial_group:group,partition,
+    features:found.features,baseline_score:found.baseline_score});
+  await c.query(`INSERT INTO rockdev.discovery_point_examples
+    (id,object_id,observation_id,candidate_id,source_sha256,kind,presence,spatial_group,partition,features,baseline_score)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(observation_id,candidate_id) DO NOTHING`,Object.values(example));
+  return {state:partition==='TRAIN'?'APPLIED':'HELD_OUT',detail:partition==='BUFFER'?
+    'Retained point feedback in the geographic separation buffer':`Partial point-cloud feedback retained for ${partition}`};
+}
+
+async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
+  // Stable object sampling bounds CPU and snapshot size. Corrections replace a
+  // sample's observation; repeated visits never increase that object's weight.
+  const rows=await db.query(`SELECT id,object_id,observation_id,candidate_id,source_sha256,kind,presence,
+    spatial_group,partition,features,baseline_score FROM (
+      SELECT DISTINCT ON(e.object_id) e.* FROM rockdev.discovery_point_examples e
+      JOIN rockdev.discovery_effective_observations o ON o.id=e.observation_id
+      WHERE e.kind=$1 AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
+      ORDER BY e.object_id,e.created_at DESC,e.id DESC) current ORDER BY object_id LIMIT 4096`,[kind]);
+  return rows.rows.map(row=>Example.parse(row));
+}
+function counts(rows:Example[]) {return {positives:rows.filter(e=>e.presence).length,negatives:rows.filter(e=>!e.presence).length,
+  areas:new Set(rows.map(e=>e.spatial_group)).size};}
+function enough(rows:Example[]) {const n=counts(rows);return n.positives>=50&&n.negatives>=50&&n.areas>=3;}
+function score(weights:number[],features:number[]) {
+  let n=weights[0]!;for(let i=0;i<10;i++)n+=weights[i+1]!*features[i]!;
+  return 1/(1+Math.exp(-Math.max(-30,Math.min(30,n))));
+}
+function adjusted(weights:number[],e:Example) {return Math.max(0,Math.min(1,e.baseline_score+.4*(score(weights,e.features)-.5)));}
+function auc(rows:Example[],predict:(e:Example)=>number) {
+  const n=counts(rows);if(!n.positives||!n.negatives)return null;
+  const sorted=rows.map(e=>({positive:e.presence,score:predict(e)})).sort((a,b)=>a.score-b.score);
+  let lowerNegatives=0,wins=0;
+  for(let i=0;i<sorted.length;) {let end=i,pos=0,neg=0;while(end<sorted.length&&sorted[end]!.score===sorted[i]!.score){if(sorted[end]!.positive)pos++;else neg++;end++;}
+    wins+=pos*(lowerNegatives+neg/2);lowerNegatives+=neg;i=end;}
+  return wins/(n.positives*n.negatives);
+}
+function train(rows:Example[]) {
+  const n=counts(rows),weights=Array<number>(11).fill(0);
+  // Class-balanced, regularized logistic ranking from measured points only.
+  for(let step=0;step<300;step++) {
+    const gradient=Array<number>(11).fill(0);
+    for(const e of rows) {const error=(score(weights,e.features)-Number(e.presence))/(2*(e.presence?n.positives:n.negatives));
+      gradient[0]!+=error;for(let j=0;j<10;j++)gradient[j+1]!+=error*e.features[j]!;}
+    for(let j=0;j<11;j++)weights[j]!-=.3*(gradient[j]!+(j?weights[j]!*.005:0));
+  }
+  return weights;
+}
+export async function pointLearningStatus(db:DiscoveryDatabase) {
+  const control=(await db.query<{paused:boolean}>('SELECT paused FROM rockdev.discovery_learning_control WHERE modality=\'LIDAR\'')).rows[0]!;
+  const classes=[],all:Example[]=[];let changed=0,last:string|null=null;
+  for(const kind of kinds) {
+    const rows=await examples(db,kind),subset=rows.filter(e=>e.partition==='TRAIN'),n=counts(subset);all.push(...subset);
+    classes.push({kind,positives:n.positives,negatives:n.negatives,trainingAreas:n.areas,ready:enough(subset)});
+    const model=(await db.query<{snapshot_sha256:string;created_at:Date}>('SELECT snapshot_sha256,created_at FROM rockdev.discovery_point_rank_models WHERE kind=$1 ORDER BY created_at DESC,sha256 LIMIT 1',[kind])).rows[0];
+    if(enough(subset)&&(!model||model.snapshot_sha256!==discoveryDigest(rows)))changed+=rows.length;
+    if(model&&(!last||model.created_at.toISOString()>last))last=model.created_at.toISOString();
+  }
+  const active=(await db.query<{model_sha256:string}>('SELECT model_sha256 FROM rockdev.discovery_point_rank_active WHERE NOT invalidated ORDER BY kind')).rows;
+  return {modality:'LIDAR' as const,learningMode:'POINT_COMMUNITY' as const,paused:control.paused,positives:all.filter(e=>e.presence).length,negatives:all.filter(e=>!e.presence).length,
+    trainingAreas:new Set(all.map(e=>e.spatial_group)).size,changedExamples:changed,ready:classes.some(c=>c.ready),classes,
+    activeModel:active.length?discoveryDigest(active.map(a=>a.model_sha256)):null,lastTrainingAt:last,pendingJobs:0,
+    message:control.paused?'Community point-cloud learning is paused.':
+      'Ordinary place confirmations and corrections contribute point-cloud examples automatically. Views and unreviewed areas are not labels. Ranking updates need separate geographic feedback; area precision and recall are not established.'};
+}
+export async function pointLearningEvidence(db:DiscoveryDatabase) {
+  const result=[];
+  for(const kind of kinds) {
+    const rows=await examples(db,kind);
+    const partitions=Object.fromEntries((['TRAIN','VALIDATION','TEST'] as const).map(part=>{
+      const n=counts(rows.filter(e=>e.partition===part));return [part,{positiveObjects:n.positives,negativeObjects:n.negatives,geographicAreas:n.areas}];}));
+    result.push({kind,partitions,ready:enough(rows.filter(e=>e.partition==='TRAIN'))});
+  }
+  return result;
+}
+export async function pointLearningPending(db:DiscoveryDatabase) {
+  const status=await pointLearningStatus(db);
+  if(status.paused||!status.ready||!status.changedExamples)return false;
+  const row=(await db.query<{minutes:number}>("SELECT (policy->>'trainingCooldownMinutes')::int minutes FROM rockdev.discovery_feedback_policy WHERE singleton")).rows[0]!;
+  return !status.lastTrainingAt||Date.now()-Date.parse(status.lastTrainingAt)>=row.minutes*60_000;
+}
+export async function trainPointCommunity(c:PoolClient) {
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:point-community-learning',0))");
+  if(!await pointLearningPending(c))return;
+  for(const kind of kinds) {
+    const rows=await examples(c,kind),training=rows.filter(e=>e.partition==='TRAIN');if(!enough(training))continue;
+    const snapshotSha=discoveryDigest(rows);
+    if((await c.query('SELECT 1 FROM rockdev.discovery_point_rank_models WHERE kind=$1 AND snapshot_sha256=$2',[kind,snapshotSha])).rowCount)continue;
+    const weights=train(training),metrics:Record<string,{positives:number;negatives:number;areas:number;auc:number|null;baselineAuc:number|null}>={},reasons=[];
+    const prior=(await c.query<{model:unknown}>(`SELECT m.model FROM rockdev.discovery_point_rank_active a
+      JOIN rockdev.discovery_point_rank_models m ON m.sha256=a.model_sha256 WHERE a.kind=$1 AND NOT a.invalidated`,[kind])).rows[0];
+    const old=prior?Model.parse(prior.model):null;
+    for(const partition of ['VALIDATION','TEST']) {
+      const held=rows.filter(e=>e.partition===partition),n=counts(held);
+      const current=auc(held,e=>adjusted(weights,e)),baseline=auc(held,e=>old?adjusted(old.weights,e):e.baseline_score);
+      metrics[partition]={...n,auc:current,baselineAuc:baseline};
+      if(n.positives<10||n.negatives<10||n.areas<2)reasons.push(`${partition}_FEEDBACK_INSUFFICIENT`);
+      if(current===null||baseline===null||current<.75||current<baseline+.01)reasons.push(`${partition}_RANKING_NOT_IMPROVED`);
+    }
+    const model=Model.parse({contract:'topomare.rockdev.point-community-ranker.v1',featureSchema:'point-measurements-v1',weights,
+      evaluationScope:'EXPLICIT_COMMUNITY_DECISIONS_ONLY',accuracy:'AREA_PRECISION_RECALL_NOT_ESTABLISHED',accepted:reasons.length===0,metrics,reasonCodes:reasons});
+    const sha=discoveryDigest({kind,snapshotSha,model});
+    await c.query('INSERT INTO rockdev.discovery_point_rank_models(sha256,kind,snapshot_sha256,snapshot,model) VALUES($1,$2,$3,$4,$5)',[sha,kind,snapshotSha,JSON.stringify(rows),JSON.stringify(model)]);
+    await c.query(`INSERT INTO rockdev.discovery_point_rank_dependencies(model_sha256,object_id,observation_id)
+      SELECT $1,x.object_id,x.observation_id FROM jsonb_to_recordset($2) x(object_id uuid,observation_id uuid)`,[sha,JSON.stringify(rows)]);
+    if(model.accepted)await c.query(`INSERT INTO rockdev.discovery_point_rank_active(kind,model_sha256) VALUES($1,$2)
+      ON CONFLICT(kind) DO UPDATE SET model_sha256=excluded.model_sha256,invalidated=false,activated_at=clock_timestamp()`,[kind,sha]);
+  }
+}

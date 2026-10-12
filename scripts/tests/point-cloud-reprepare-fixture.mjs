@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {captureScanningInputs,policyMaskForCell} from '../../services/api/src/rockdev/scanning-plan-service.ts';
 import {prepareScanningSelectionBatch,commandScanningSelection} from '../../services/api/src/rockdev/scanning-selection-service.ts';
+import {pointCommunityChecks} from './point-community-fixture.mjs';
 import {discoveryDigest} from '../../services/api/src/rockdev/discovery-support.ts';
 const db=new pg.Client({host:'127.0.0.1',port:5432,user:'rockdev_owner',database:'rockdev',connectionTimeoutMillis:5000});
 const checks=[];const check=(name,passed)=>{checks.push({name,passed});assert(passed,name);};
@@ -39,6 +40,12 @@ try{
   await db.query(`INSERT INTO rockdev.dgt_collection_policies(id,mutation_id,collection_key,provider_collection_id,provider_catalog_sha256,
     allowed_asset_keys,allowed_origins,allowed_path_prefixes,gdal_profile,license_sha256,attribution,agent_image_digest,policy_document,policy_sha256,request_sha256,approved_by)
     VALUES($1,$1,'LIDAR_LAZ','synthetic-laz',$2,'["data"]','["https://fixture.invalid"]','["/"]','DGT_LAZ_14_V1',$2,'Synthetic fixture',$3,'{}',$2,$2,$4)`,[randomUUID(),sha,'sha256:'+sha,actor]);
+  const bootstrapSha='8'.repeat(64),bootstrap={contract:'topomare.rockdev.point-cloud-bootstrap.v1',engine:'POINT_CLOUD_V1',
+    workerImageDigest:'sha256:'+sha,implementationSha256:sha,accuracy:'NOT_ESTABLISHED'};
+  await db.query('INSERT INTO rockdev.discovery_point_bootstrap_receipts(sha256,receipt) VALUES($1,$2)',[bootstrapSha,JSON.stringify(bootstrap)]);
+  await db.query("SELECT rockdev.activate_point_cloud_policy($1,$2,'browser-reprepare-water')",[bootstrapSha,'sha256:'+sha]);
+  check('bootstrap-needs-no-invented-ground-truth',(await db.query('SELECT activation_receipt FROM rockdev.discovery_processing_policy')).rows[0].activation_receipt.qualification==='PROVISIONAL_COMMUNITY_LEARNING'
+    &&(await db.query('SELECT count(*)::int n FROM rockdev.discovery_point_quality_receipts')).rows[0].n===0);
   const receipt={contract:'topomare.rockdev.point-cloud-quality.v1',engine:'POINT_CLOUD_V1',workerImageDigest:'sha256:'+sha,
     accepted:true,geographicallyDisjoint:true,syntheticFixture:true,classes:Object.fromEntries(['BOULDER','LOW_CLIFF','CLIFF_TO_APRON'].map(kind=>[kind,
       {positives:100,negatives:50,positiveGroups:5,partitions:Object.fromEntries(['VALIDATION','TEST'].map(part=>[part,{positives:20,negatives:10,precision:.95,recall:.9}]))}]))};
@@ -62,5 +69,6 @@ try{
   const inputs=(await db.query('SELECT b.inputs FROM rockdev.scanning_manual_batches b JOIN rockdev.scanning_selection_batches l ON l.batch_id=b.id WHERE l.selection_id=$1',[draft])).rows[0].inputs;
   check('old-draft-cannot-disable-new-policy',inputs.engine==='POINT_CLOUD_V1'&&inputs.waterSnapshotId==='browser-reprepare-water');
   check('historical-flags-remain-accurate',first.selection.filters.geology===false&&first.selection.filters.settlements===false);
+  checks.push(...await pointCommunityChecks(db));
   console.log(JSON.stringify({passed:true,synthetic:true,checks}));
 }finally{await db.query('ROLLBACK');await db.end();}

@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { discoveryUuid,type DiscoveryDatabase } from "./discovery-support.js";
 const eligible=`FROM rockdev.boulders b JOIN rockdev.discovery_sources s ON ST_Covers(s.geography,b.location)
   JOIN rockdev.national_processing_control control ON control.territory=s.territory
-  WHERE s.modality='LIDAR' AND b.place_epoch=2 AND b.location IS NOT NULL AND b.tombstoned_at IS NULL AND NOT control.paused
+  WHERE s.modality='LIDAR' AND ((SELECT engine FROM rockdev.discovery_processing_policy WHERE singleton)<>'POINT_CLOUD_V1' OR s.manifest->>'format'='LAS_LAZ') AND b.place_epoch=2 AND b.location IS NOT NULL AND b.tombstoned_at IS NULL AND NOT control.paused
     AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_human_find_sources processed
       WHERE processed.boulder_id=b.id AND processed.geometry_revision=b.geometry_revision AND processed.source_sha256=s.manifest_sha256)`;
 export async function pendingHumanFindSources(db:DiscoveryDatabase) {

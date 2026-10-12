@@ -44,8 +44,8 @@ DO $$ DECLARE mask jsonb;old_mask jsonb;g geometry;failed boolean;BEGIN
  INSERT INTO browser_policy_checks VALUES('water-receipt-immutable',failed);
  failed:=false;BEGIN
   PERFORM rockdev.activate_point_cloud_policy(repeat('e',64),'sha256:'||repeat('f',64),'browser-water-fixture');
- EXCEPTION WHEN OTHERS THEN failed:=SQLERRM LIKE 'POINT_QUALITY_REQUIRED:%';END;
- INSERT INTO browser_policy_checks VALUES('unverified-accuracy-blocks-activation',failed);
+ EXCEPTION WHEN OTHERS THEN failed:=SQLERRM LIKE 'POINT_BOOTSTRAP_REQUIRED:%';END;
+ INSERT INTO browser_policy_checks VALUES('missing-release-receipt-blocks-activation',failed);
 END $$;
 SELECT jsonb_agg(jsonb_build_object('name',name,'passed',passed) ORDER BY name) FROM browser_policy_checks;
 ROLLBACK;

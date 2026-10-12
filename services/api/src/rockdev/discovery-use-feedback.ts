@@ -4,6 +4,7 @@ import {DiscoveryFeedbackPolicySchema,DiscoveryFeedbackSettingsSchema,DiscoveryF
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
+import {capturePointFeedback} from './discovery-point-learning.js';
 import type {DiscoveryLearningService} from './discovery-learning-service.js';
 
 export async function discoveryFeedbackPolicy(db:DiscoveryDatabase) {
@@ -75,6 +76,7 @@ export async function admitRockfallArea(db:DiscoveryDatabase,location:unknown,jo
  * recorded delivery outcomes, never errors in the user's place transaction. */
 export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningService,limit=32) {
   const policy=await discoveryFeedbackPolicy(c);
+  const pointCloud=Boolean((await c.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount);
   const rows=await c.query<{object_id:string;observation_id:string}>(`SELECT object_id,observation_id FROM rockdev.discovery_use_feedback
     WHERE state='QUEUED' ORDER BY updated_at,object_id FOR UPDATE SKIP LOCKED LIMIT $1`,[limit]);
   for(const row of rows.rows) {
@@ -90,6 +92,7 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
       (await nearbyDirectCandidates(c,truth.observation.location,policy.manualMatchDistanceMetres,truth.observation.kind,row.object_id)).length) {
       await finish('NEAR_CANDIDATE','Nearby direct evidence needs an explicit object association; no duplicate missed-positive label');continue;
     }
+    if(pointCloud){const outcome=await capturePointFeedback(c,row.object_id,row.observation_id);await finish(outcome.state,outcome.detail);continue;}
     const scenes=await c.query<{id:string}>(`SELECT id FROM rockdev.discovery_scenes WHERE ST_Covers(bounds,ST_GeomFromGeoJSON($1))
       ORDER BY (partition='TRAIN') DESC,created_at DESC,id LIMIT 16`,[JSON.stringify(truth.observation.location)]);
     let applied=0,heldOut=false;

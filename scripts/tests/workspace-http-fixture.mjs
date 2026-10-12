@@ -23,12 +23,12 @@ import {RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceR
   RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockdev-contracts';
 
 import {createCurrentScanningFixture} from './workspace-current-scanning-fixture.mjs';
-export async function workspaceHttpFixture({base,session,fixtureRole='admin'}){
+export async function workspaceHttpFixture({base,session,fixtureRole='admin',pointCommunity=false}){
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const repository=resolve(import.meta.dirname,'../..'),mode='regressions';
  const navigationFixtures=undefined,regressionFixtures={...await import('./workspace-ui-regression-fixtures.mjs'),...createCurrentScanningFixture()};
  const drawpileBoundary=workspaceDrawpileBoundary(base),requests=[],errors=[];
- let online=true,summary='503',mismatch;
+ let online=true,summary=pointCommunity?'zero':'503',mismatch;
 const capabilities=fixtureRole==="viewer"?baseBootstrap.capabilities:{...baseBootstrap.capabilities,
   canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true,
   ...(fixtureRole==="admin"?{canAdmin:true,canCurate:true,canEditAccess:true}:{}),
@@ -253,7 +253,7 @@ async function intercept({ requestId, request }) {
     }
     if(path==='/api/v5/rockdev/detector/progress')return await fulfill(requestId,discoveryProgress());
     if(path==='/api/v5/rockdev/detector/acquisition')return await fulfill(requestId,{plans:[]});
-    if(path==='/api/v5/rockdev/detector/learning/history')return await fulfill(requestId,{evaluations:[],activations:[]});
+    if(path==='/api/v5/rockdev/detector/learning/history')return await fulfill(requestId,{evaluations:[],activations:[],pointEvaluations:pointCommunity?[{sha256:'9'.repeat(64),kind:'BOULDER',createdAt:'2026-10-12T20:00:00.000Z',accepted:true,active:true,invalidated:false,reasonCodes:[],metrics:{VALIDATION:{positives:12,negatives:12,areas:2,auc:.9,baselineAuc:.8},TEST:{positives:12,negatives:12,areas:2,auc:.91,baselineAuc:.8}}}]:[]});
     if(path==='/api/v5/rockdev/detector/feedback')return await fulfill(requestId,{revision:1,
       policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:50,
         rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},
@@ -261,7 +261,7 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v7/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
     if(path==='/api/v5/rockdev/detector/status'&&url.searchParams.get('detail')==='learning-evidence')return await fulfill(requestId,learningEvidence);
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
-      summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
+      summary === "503" ? { error: "Fixture summary unavailable" } : pointCommunity?{...zeroStatus,learning:zeroStatus.learning.filter(s=>s.modality==='LIDAR').map(s=>({...s,learningMode:'POINT_COMMUNITY',message:'Ordinary place confirmations and corrections contribute point-cloud examples automatically. Views and unreviewed areas are not labels. Ranking updates need separate geographic feedback; area precision and recall are not established.'}))}:zeroStatus, summary === "503" ? 503 : 200);
     if(path==="/api/v1/rockdev/detector/learning-evidence")return await fulfill(requestId,learningEvidence);
     if (path === "/api/v6/rockdev/detector/candidates/map") {
       assert(Number(url.searchParams.get("east")) - Number(url.searchParams.get("west")) < 5);

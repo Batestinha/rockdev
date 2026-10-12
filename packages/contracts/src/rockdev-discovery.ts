@@ -226,7 +226,7 @@ export const DiscoverySceneAnnotationRequestSchema = z.object({
   annotations: DiscoveryLearningSceneSchema.innerType().shape.annotations,
 }).strict();
 export const DiscoveryLearningStatusSchema = z.object({
-  modality: DiscoveryModalitySchema, paused: z.boolean(),
+  modality: DiscoveryModalitySchema, paused: z.boolean(), learningMode:z.enum(["POINT_COMMUNITY","RASTER_HISTORICAL"]).optional(),
   positives: z.number().int().nonnegative(), negatives: z.number().int().nonnegative(), trainingAreas: z.number().int().nonnegative(),
   changedExamples: z.number().int().nonnegative(), ready: z.boolean(),
   classes:z.array(z.object({kind:z.enum(["BOULDER","LOW_CLIFF"]),positives:z.number().int().nonnegative(),
@@ -258,6 +258,10 @@ export const DiscoveryEvaluationMetricsSchema=z.object({
     falseNegatives:z.number().int().nonnegative(),recall:z.number().min(0).max(1)}).strict()),
 }).strict();
 export const DiscoveryLearningHistorySchema=z.object({
+  pointEvaluations:z.array(z.object({sha256:Sha256Schema,kind:z.enum(["BOULDER","LOW_CLIFF"]),createdAt:IsoDateTimeSchema,
+    accepted:z.boolean(),active:z.boolean(),invalidated:z.boolean(),reasonCodes:z.array(z.string()),
+    metrics:z.record(z.object({positives:z.number().int().nonnegative(),negatives:z.number().int().nonnegative(),areas:z.number().int().nonnegative(),
+      auc:z.number().min(0).max(1).nullable(),baselineAuc:z.number().min(0).max(1).nullable()}).strict())}).strict()).max(50).default([]),
   evaluations:z.array(z.object({id:UuidSchema,modelSha256:Sha256Schema,modality:DiscoveryModalitySchema,createdAt:IsoDateTimeSchema,
     gatePassed:z.boolean(),reasonCodes:z.array(z.string().max(160)).max(32),sceneCount:z.number().int().nonnegative(),
     current:DiscoveryEvaluationMetricsSchema,baseline:DiscoveryEvaluationMetricsSchema}).strict()).max(50),

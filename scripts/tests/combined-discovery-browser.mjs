@@ -91,7 +91,7 @@ try{
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));port=server.address().port;
   resources.fixturePort=port;await writeFile(join(args.output,'resources.json'),JSON.stringify(resources,null,2)+'\n');
-  const base='http://127.0.0.1:'+port;fixture=await workspaceHttpFixture({base,session:live.session,fixtureRole:role});
+  const base='http://127.0.0.1:'+port;fixture=await workspaceHttpFixture({base,session:live.session,fixtureRole:role,pointCommunity:true});
   if(args.browser.startsWith('waydroid')){const r=spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]);assert.equal(r.status,0);}
   const url=base+'/test/browser-workspace-discovery.html?workspace=discovery&map=-9.09066,38.44043,17,0';
   await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
@@ -144,6 +144,20 @@ try{
     const label=await page.evaluate(()=>document.querySelector('[data-discovery-view="overview"]').textContent);
     assert.equal(label,language==='pt'?'Visão geral':'Overview');
     await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
+    if(role==='admin'){
+      const adminUrl=new URL(url);adminUrl.searchParams.set('panel','administration');await page.goto(adminUrl.href);
+      const title=language==='pt'?'Processamento e aprendizagem da descoberta':'Discovery processing & learning';
+      await eventually(()=>page.evaluate(title=>[...document.querySelectorAll('.ant-collapse-header')].some(e=>e.textContent.includes(title)),title));
+      await page.evaluate(title=>{[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes(title)).setAttribute('data-community-panel','true');},title);
+      await page.locator('[data-community-panel]').click();
+      const copy=language==='pt'?'As confirmações e correções habituais':'Ordinary place confirmations and corrections';
+      await eventually(()=>page.evaluate(copy=>document.body.textContent.includes(copy),copy));
+      const active=language==='pt'?'Ordenação ativa':'Active ranking';
+      await eventually(()=>page.evaluate(active=>document.body.textContent.includes(active),active));
+      assert(!await page.evaluate(()=>document.body.textContent.includes('85% recall, 60% precision')));
+      await page.screenshot({path:join(args.output,'community-'+theme+'-'+language+'.png')});record('community-learning-copy',{theme,language});
+      await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
+    }
   }
   if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});
     await writeFile(join(args.output,'policy-validation.json'),JSON.stringify(validation,null,2)+'\n');assert(validation.passed,JSON.stringify(validation));record(stage,validation);}

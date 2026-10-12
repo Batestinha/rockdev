@@ -138,7 +138,7 @@ geometry thresholds are provisional: implementation and synthetic mechanics
 checks do not establish field precision or recall.
 
 Deploy compatible API, acquisition-agent, worker and web readers with append-only
-migrations 283–286 before activation. Keep the Discovery UI cutover together with
+migrations 283–288 before activation. Keep the Discovery UI cutover together with
 policy activation; its scan review describes the mandatory policy. Migration 283
 initializes the policy as `LEGACY`, so applying migrations alone never switches
 the live detector. Pause new admissions and allow running worker leases to finish
@@ -153,31 +153,54 @@ before activating. Do not reactivate retired automatic scan plans.
    Wetlands and waterway centerlines alone do not. An invalid or missing water
    snapshot blocks new-policy work. Geology, settlements and mainland/sea clipping
    remain mandatory; no request flag can disable geology or settlement rules.
-3. Prepare `topomare.rockdev.point-cloud-ground-truth.v1` with completely reviewed
-   cells. Each case supplies `workFile`, canonical `workSha256`, `spatialGroup`,
-   `partition` (`TRAIN`, `VALIDATION`, `TEST`), `fullyReviewed: true`, `annotations`,
-   `annotationsSha256`, `reviewReceiptFile` and `reviewReceiptSha256`. An annotation
-   has a unique `objectId`, one of the three candidate kinds, explicit boolean
-   `presence`, and a valid geographic polygon `footprint`. The human review receipt
-   uses `topomare.rockdev.point-cloud-review.v1` and binds `workSha256`,
-   `annotationsSha256`, `fullyReviewed`, `reviewerSubjectId` and `reviewedAt`.
-   Never infer a negative or complete cell review from missing annotations.
-4. Run `evaluate-point-cloud.py --manifest /retained/truth.json --output
-   /retained/quality.json --source-root /sources --acquisition-root /acquired
-   --worker-image-digest sha256:DIGEST` inside the pinned worker runtime. Retain
-   `quality.json.evidence/` beside the receipt, including on a failed gate.
-   The evaluator verifies actual LAZ bytes, keeps partitions at least 1 km apart,
-   counts unmatched predictions as false positives, and reports masked positives
-   separately. Each class needs 100 positives, 50 explicit negatives and five
-   positive geographic groups; validation and test each need at least 90% precision
-   and 80% recall. Human-reviewed source data is required to establish these gates.
-5. In the qualified operator image, run `activate-point-cloud-policy.ts --quality
-   /retained/quality.json --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID`.
-   The operator requires every retained evidence file, the exact worker digest,
-   verified active water data and an idle discovery-worker boundary. Activation
-   creates an immutable LAZ acquisition plan; old raster downloads do not count as
-   acquired LAZ. Outstanding requests receive new masks and preparation provenance;
-   completed scan evidence is never rewritten.
+3. There is no pre-existing ground-truth dataset. Start from the conservative
+   point geometry policy using `activate-point-cloud-policy.ts --bootstrap
+   IMPLEMENTATION_SHA256 --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID`
+   in the qualified operator image. The retained bootstrap receipt explicitly says
+   `NOT_ESTABLISHED` for accuracy. This requires compatible readers, the verified
+   water snapshot, a reviewed LAZ collection and an idle worker boundary; it does
+   not manufacture a passing evaluation. Activation creates an immutable LAZ
+   acquisition plan. Outstanding requests receive new masks and provenance;
+   completed evidence stays unchanged.
+4. Normal Rockdev use supplies learning examples automatically. Existing place
+   confirmations and busted/corrected decisions from every contributor enter the
+   same observation queue. Only an explicit presence decision attached to that
+   object's immutable point measurements creates a partial label. Browsing,
+   clicking, an ignored suggestion and missing annotations never imply presence
+   or absence. A manual find without matching point evidence waits for native
+   source processing. No raster scene is generated for point learning.
+5. The community ranker trains automatically after the existing cooldown, with
+   at least 50 positive and 50 negative objects across three training areas per
+   direct candidate class. Each object has one current vote, regardless of repeat
+   visits; immutable observation revisions and source measurements remain bound
+   to snapshots. Deterministic sampling is bounded to 4,096 objects per class.
+   Fixed 10 km geographic groups and 500 m border buffers keep training and
+   evaluation observations at least 1 km apart. Validation and test each require
+   10 positive and 10 negative decisions across at least two areas, ranking AUC
+   at least 0.75 and improvement of 0.01 over the current ranking. These metrics
+   apply only to observed objects and cannot measure area precision or recall.
+   Accepted models adjust ranking by at most 0.2; they cannot loosen geometric
+   admission, height/base rules or mandatory exclusions. Corrected observations
+   and place geometry invalidate dependent models immediately. Pause and rollback
+   apply to community ranking; historical raster models remain readable.
+
+Cliff-to-apron areas retain their existing bounded feedback from subsequent
+nearby boulder finds. They are search areas, not presence labels for a boulder;
+no negative is inferred when nobody finds or records one. Their geometric
+policy stays provisional. Direct boulder and low-cliff feedback trains separate
+rankers as enough ordinary contributions arrive.
+
+If fully reviewed geographic cells become available later, the optional
+`evaluate-point-cloud.py` workflow can qualify field accuracy. Its
+`topomare.rockdev.point-cloud-ground-truth.v1` manifest requires immutable human
+review receipts, explicit positive/negative footprints and completed cell review;
+it counts unmatched predictions as false positives. Run it inside the pinned
+worker runtime and retain `quality.json.evidence/` alongside the result. The
+existing per-class 100-positive/50-negative/five-area, 90% precision and 80% recall
+checks apply only to this full-cell qualification. `activate-point-cloud-policy.ts
+--quality /retained/quality.json --worker-image sha256:DIGEST --water-snapshot
+SNAPSHOT_ID` can promote a provisional release after those checks. Ordinary
+community labels never pretend to establish full-cell coverage.
 
 Raw originals are temporary inputs. Exact admitted job dependencies and explicit
 `national_raw_holds` protect them; completed evidence alone does not pin raw files.
@@ -203,7 +226,10 @@ database: it activates a synthetic policy inside a rollback, reprepares an old
 queued request, preserves completed masks and historical flags, and queues an old
 draft twice with one command identity. It joins only the verified task container's
 network namespace; the database is never published on a host port. Synthetic
-quality inputs from this test are never production qualification receipts.
+quality inputs from this test are never production qualification receipts. The
+route also exercises provisional startup without ground truth, actual point
+feedback capture and fitting, geographic holdouts, deduplication, corrections,
+immutable evidence, readable ranking history and immediate stale-model fallback.
 
 The optional native route runs the real PDAL codec and both OSM extractors in an
 owned container through strongsidecar's guarded-build tool. A pressure deferral
