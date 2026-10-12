@@ -555,5 +555,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.input.stat().st_size > 8*1024**2:
         raise ValueError("point-cloud work exceeds its input bound")
-    result = run(json.loads(args.input.read_bytes()), args.source_root, args.acquisition_root, args.output.parent / "point-cloud", args.pdal, args.time_budget)
-    write_json(args.output, result)
+    try:
+        result = run(json.loads(args.input.read_bytes()), args.source_root, args.acquisition_root, args.output.parent / "point-cloud", args.pdal, args.time_budget)
+        write_json(args.output, result)
+    except ValueError as error:
+        code = str(error).split(":", 1)[0]
+        if code in {"POINT_CLOUD_SOURCE_REQUIRED", "WATER_SNAPSHOT_REQUIRED", "POINT_DENSITY_BOUND", "POINT_DECODE_TIME_BOUND"}:
+            # Only known policy codes cross the worker boundary. File paths and
+            # raw native diagnostics stay in the operator log.
+            write_json(args.output, {"status": "FAILED", "code": code})
+        raise

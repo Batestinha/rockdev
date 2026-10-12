@@ -103,6 +103,10 @@ with tempfile.TemporaryDirectory(prefix='point-native-fixture-', dir=root) as te
     except ValueError:
         rejected=True
     check('raster-input-rejected',rejected)
+    request=directory/'invalid-work.json';output=directory/'invalid-result.json';request.write_text(json.dumps(work))
+    invalid=subprocess.run([sys.executable,str(scripts/'discover-point-cloud.py'),'--input',str(request),'--output',str(output),
+        '--source-root',str(directory),'--acquisition-root',str(directory)],timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    check('native-policy-failure-is-actionable',invalid.returncode!=0 and json.loads(output.read_text())=={'status':'FAILED','code':'POINT_CLOUD_SOURCE_REQUIRED'})
 label_output=root/'label-fixture'
 if not label_output.exists():
     subprocess.run([sys.executable,str(root/'label-native-fixture.py'),str(label_output)],check=True,timeout=120,stdout=subprocess.DEVNULL)

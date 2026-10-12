@@ -13,6 +13,10 @@ import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,Discove
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
 import {cleanScratch} from './storage-retention.js';
+import {z} from 'zod';
+
+const PointFailure=z.object({status:z.literal('FAILED'),code:z.enum(['POINT_CLOUD_SOURCE_REQUIRED','WATER_SNAPSHOT_REQUIRED','POINT_DENSITY_BOUND','POINT_DECODE_TIME_BOUND'])}).strict();
+class PointPolicyFailure extends Error {constructor(readonly code:z.infer<typeof PointFailure>['code']){super(code);}}
 
 const MiB=1024**2;
 const digest=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
@@ -279,7 +283,13 @@ export class DiscoveryWorker {
     if(work.checkpoint&&!(await maybeJson(checkpointPath)))await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);
     await atomicJson(input,{...work.payload,workerImageDigest:this.config.imageDigest,workSha256:work.workSha256});
     await this.stage('GEOMETRY',1,3);
-    await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,'--time-budget',String(Math.max(60,Math.floor(1050-(performance.now()-started)/1000)))],signal);
+    try{
+      await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,'--time-budget',String(Math.max(60,Math.floor(1050-(performance.now()-started)/1000)))],signal);
+    }catch(error){
+      const failure=PointFailure.safeParse(await maybeJson(output));
+      if(failure.success)throw new PointPolicyFailure(failure.data.code);
+      throw error;
+    }
     const result=await maybeJson(output) as {status:'COMPLETED'|'CHECKPOINT';run:unknown;measurement:unknown;excerpts:{stableKey:string;path:string;originalPoints:number;retainedPoints:number;thinned:boolean}[];omitted:unknown[];resources:{peakRssMiB:number}};
     this.peakNativeRssMiB=Math.max(this.peakNativeRssMiB,result.resources.peakRssMiB);
     if(result.status==='CHECKPOINT'){
@@ -377,7 +387,7 @@ export class DiscoveryWorker {
       }
       if(work.kind!=='SCAN'&&work.kind!=='REFRESH_PRIORITIES')await this.stage('SAVING_RESULTS',1,2);
       await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});published=true;return true;
-    } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
+    } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":error instanceof PointPolicyFailure?error.code:"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
     finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;
       if(published)await this.cleanupScratch(work.jobId).then(()=>this.cleanupTemporaryArtifacts()).catch(()=>{process.stderr.write('Completed scratch cleanup will be retried\n');});}
   }

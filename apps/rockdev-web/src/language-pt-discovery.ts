@@ -1,4 +1,10 @@
 export const portugueseDiscovery:Record<string,string>={
+  'Inland-water coverage must be imported and verified before scanning. Ask an administrator to update the source data.':'A cobertura das águas interiores tem de ser importada e verificada antes da análise. Peça a um administrador para atualizar os dados da fonte.',
+  'Original LAZ points are required. Ask an administrator to acquire or register the point-cloud source.':'São necessários os pontos LAZ originais. Peça a um administrador para obter ou registar a fonte da nuvem de pontos.',
+  'Point data exceeds the scan limit. An administrator must review the source before retrying.':'Os dados de pontos excedem o limite da análise. Um administrador tem de rever a fonte antes de tentar novamente.',
+  'Import and verify inland-water coverage before preparing this scan':'Importe e verifique a cobertura das águas interiores antes de preparar esta análise',
+  'Import and verify inland-water coverage before queueing scans':'Importe e verifique a cobertura das águas interiores antes de colocar análises em fila',
+  'Import and verify inland-water coverage before processing':'Importe e verifique a cobertura das águas interiores antes do processamento',
   'View point excerpt':'Ver excerto de pontos','Loading point excerpt…':'A carregar o excerto de pontos…','Rotate point excerpt':'Rodar o excerto de pontos',
   'Observed points around this candidate. Rotate with the control below.':'Pontos observados em redor deste candidato. Rode com o controlo abaixo.',
   'Brown: ground · blue: unclassified · green: vegetation · purple: other source classes':'Castanho: solo · azul: não classificados · verde: vegetação · roxo: outras classes da fonte',

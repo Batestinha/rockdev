@@ -38,6 +38,9 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
 }
 export function scanFailure(code:string|null):string {
   if(!code)return '';
+  if(code.toUpperCase()==='WATER_SNAPSHOT_REQUIRED')return 'Inland-water coverage must be imported and verified before scanning. Ask an administrator to update the source data.';
+  if(code==='POINT_CLOUD_SOURCE_REQUIRED')return 'Original LAZ points are required. Ask an administrator to acquire or register the point-cloud source.';
+  if(code==='POINT_DENSITY_BOUND'||code==='POINT_DECODE_TIME_BOUND')return 'Point data exceeds the scan limit. An administrator must review the source before retrying.';
   if(code==='SCAN_RASTER_UNAVAILABLE')return 'The scan has no retained raster to publish. This cell needs attention.';
   if(code==='PARTIAL_USABLE_DATA')return 'Available results are ready; another input was skipped or had no usable pixels.';
   if(code==='OUTSIDE_MAINLAND')return 'Skipped: the cell lies outside mainland land coverage.';
