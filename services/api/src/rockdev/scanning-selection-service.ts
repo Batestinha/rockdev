@@ -324,7 +324,7 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
     // only for outstanding cells, and the old batch remains in the audit trail.
     await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask,state,reason,detail)
       SELECT $1,cell_x,cell_y,mask,state,reason,detail||jsonb_build_object('preservedFromBatch',$2::text)
-      FROM rockdev.scanning_manual_cells WHERE request_id=$2 AND state IN ('SCANNED','SKIPPED','UNAVAILABLE')`,[replacement,obsolete.batch_id]);
+      FROM rockdev.scanning_manual_cells WHERE request_id=$2::uuid AND state IN ('SCANNED','SKIPPED','UNAVAILABLE')`,[replacement,obsolete.batch_id]);
   }
   const next=(await db.query<{selection_id:string;batch_id:string;inputs:unknown}>(`SELECT link.selection_id,link.batch_id,b.inputs
     FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
