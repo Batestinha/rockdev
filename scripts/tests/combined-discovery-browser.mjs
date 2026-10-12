@@ -36,6 +36,10 @@ async function clickText(text,tag='button'){
   await eventually(()=>page.evaluate(({text,tag})=>[...document.querySelectorAll(tag)].some(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'),{text,tag}));
   await page.evaluate(({text,tag})=>{document.querySelector('[data-combined-action]')?.removeAttribute('data-combined-action');
     [...document.querySelectorAll(tag)].find(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled&&e.getAttribute('aria-disabled')!=='true').setAttribute('data-combined-action','true');},{text,tag});
+  if(tag==='li'){
+    await eventually(()=>page.evaluate(()=>document.querySelector('[data-combined-action]').getBoundingClientRect().height>=43.9));
+    record('scan-menu-touch-target',{height:await page.evaluate(()=>document.querySelector('[data-combined-action]').getBoundingClientRect().height)});
+  }
   await page.locator('[data-combined-action]').click();
 }
 async function fillLabel(label,value){
