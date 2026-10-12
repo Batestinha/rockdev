@@ -1,6 +1,6 @@
 -- Reader migration: activation is a separate, quality-gated worker boundary.
 ALTER TABLE rockdev.discovery_scan_metrics ADD COLUMN measurement_kind text NOT NULL DEFAULT 'PIXELS' CHECK(measurement_kind IN ('PIXELS','POINTS'));
-ALTER TABLE rockdev.discovery_scan_metrics DROP CONSTRAINT discovery_scan_metrics_total_core_pixels_check;
+ALTER TABLE rockdev.discovery_scan_metrics DROP CONSTRAINT discovery_scan_metrics_check;
 ALTER TABLE rockdev.discovery_scan_metrics ADD CONSTRAINT discovery_scan_metrics_total_core_pixels_check
  CHECK(valid_core_pixels<=total_core_pixels AND (total_core_pixels>0 OR measurement_kind='POINTS' AND total_core_pixels=0));
 ALTER TABLE rockdev.dgt_collection_policies DROP CONSTRAINT dgt_collection_policies_collection_key_check;
