@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Alert, Button, Image, Space, Tag, Typography } from "antd";
-import { Camera, ImagePlus, Trash2 } from "lucide-react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button, Image, Tag, Typography } from "antd";
+import { Trash2 } from "lucide-react";
+import {PhotoSourcePicker} from './PhotoSourcePicker.js';
 import { PhotoUploadQueue, pendingPhotos } from "./photo-upload-queue.js";
 import {useLanguage} from './language.js';
 
@@ -39,17 +40,11 @@ const stateLabels = {
 export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false, canAdd = true, online = true, uploadOnSelect = false, showIntroduction = true }: {
   draftKey: string; disabled?: boolean; selectDisabled?: boolean; canAdd?: boolean; online?: boolean; uploadOnSelect?: boolean; showIntroduction?: boolean;
 }) {
-  const {t,tm}=useLanguage();
+  const {t}=useLanguage();
   const { queue, draft } = usePhotoUploads(draftKey);
-  const input = useRef<HTMLInputElement>(null), camera = useRef<HTMLInputElement>(null);
-  const id = useId();
-  const [error, setError] = useState<string>();
-  const add = (files: FileList | null) => {
-    if (!files) return;
-    try {
-      queue.add(draftKey, Array.from(files)); setError(undefined);
-      if (uploadOnSelect && online) void queue.upload(draftKey);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not select photos."); }
+  const add = (files: File[]) => {
+    queue.add(draftKey, files);
+    if (uploadOnSelect && online) void queue.upload(draftKey);
   };
   const blocked = disabled || selectDisabled || !canAdd || Boolean(draft.queuedBatchId);
   return <section className="photo-picker" aria-label={t("Photos and topos")}>
@@ -57,17 +52,9 @@ export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false
       <Typography.Title level={5}>{t('Photos & Topos')}</Typography.Title>
       <Typography.Paragraph type="secondary">{t("Add photos now or later. Use a saved photo to draw climbing routes.")}</Typography.Paragraph>
     </> : null}
-    {canAdd ? <Space wrap>
-      <Button icon={<ImagePlus size={16} />} disabled={blocked} onClick={() => input.current?.click()}>{t("Add photos")}</Button>
-      <Button icon={<Camera size={16} />} disabled={blocked} onClick={() => camera.current?.click()}>{t("Take photo")}</Button>
-      <input ref={input} id={`${id}-files`} className="photo-file-input" type="file" multiple
-        accept="image/jpeg,image/png,image/webp" aria-label={t("Choose boulder photos")} disabled={blocked}
-        onChange={event => { add(event.target.files); event.target.value = ""; }} />
-      <input ref={camera} id={`${id}-camera`} className="photo-file-input" type="file" capture="environment"
-        accept="image/jpeg,image/png,image/webp" aria-label={t("Take boulder photo")} disabled={blocked}
-        onChange={event => { add(event.target.files); event.target.value = ""; }} />
-    </Space> : <Typography.Text type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</Typography.Text>}
-    {error ? <Alert type="error" message={tm(error)} /> : null}
+    {canAdd ? <PhotoSourcePicker multiple disabled={blocked} label="Attach photos" inputLabel="Choose boulder photos"
+      cameraLabel="Take boulder photo" onFiles={add}/>
+      : <Typography.Text type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</Typography.Text>}
     <div className="photo-upload-list" aria-live="polite">
       {draft.photos.filter(photo => photo.state !== "UPLOADED").map(photo => <div key={photo.id} className="photo-upload-item">
         {photo.previewUrl ? <Image src={photo.previewUrl} width={72} height={72} style={{ objectFit: "cover" }} alt={photo.name} /> : null}

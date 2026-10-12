@@ -27,7 +27,7 @@ describe("compact map chrome", () => {
     expect(legend).not.toContain('controls.tools');
     expect(workspace).not.toContain('mapLegendTools');
     expect(workspace).not.toContain('t("Place marker")');
-    expect(workspace).toContain('t("Propose")');
+    expect(workspace).toContain('<ProposalMenu');
     expect(workspace).toContain('onCoordinatePick={(longitude, latitude) => {');
     expect(declarationBlock('.workspace-map-notices .draft-marker-sheet')).toContain('background: var(--workspace-ffffff);');
   });

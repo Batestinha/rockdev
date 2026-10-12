@@ -215,8 +215,8 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
         onChange={id=>change({...draft,manual:{...draft.manual,afterStageId:id||null}})}/></label>
       <Checkbox checked={draft.manual.pauseAfterCompletion} onChange={e=>change({...draft,manual:{...draft.manual,pauseAfterCompletion:e.target.checked}})}>{t('Pause after each batch by default')}</Checkbox>
       <Space wrap><label>{t("Band width (m) ")}<InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
-        <label>{t("Center longitude ")}<InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
         <label>{t("Center latitude ")}<InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>
+        <label>{t("Center longitude ")}<InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
         <Button onClick={onPickOrigin}>{t("Pick center on map")}</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>{t("Use picked center")}</Button>
         <Button onClick={()=>onLocate(draft.origin)}>{t("Locate center")}</Button>
       </Space>

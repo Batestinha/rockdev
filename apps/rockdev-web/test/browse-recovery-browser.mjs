@@ -210,10 +210,10 @@ try {
       deviceScaleFactor:mobile?2:1,mobile});
     await cdp('Page.navigate', { url: base });
   }
-  await eventually(() => has('Browse unavailable'));
+  await eventually(() => has('List unavailable'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-skeleton').length`), 0, 'Failure must end the loading placeholder');
   await click('Retry'); await eventually(() => has('Root 001'));
-  await click('Load more results'); await eventually(() => has('Browse unavailable'));
+  await click('Load more results'); await eventually(() => has('List unavailable'));
   await click('Retry'); await eventually(() => has('Root 2'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
   await click('Tree'); await eventually(() => has('Ungrouped'));

@@ -109,7 +109,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
-  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await named('List','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await browsePlace('Fixture boulder');
   await settledSheet('intermediate');
@@ -192,13 +192,14 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // using the app-level view switch, just as a user would.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
   await settledSheet('intermediate');
-  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await named('List','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await record('phone-browse-closes-context-sheet',true);
   await named('Map','.workspace-mobile-view-switch .ant-segmented-item');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
-    await named('Propose');await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
+    await named('Propose');if(offlineFieldEnabled)await named('From coordinates','[role=menuitem]');
+    await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
     assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Proposal did not open in the near-full sheet');
     await fit('phone-place-proposal-form');
     await resize(390,450);await fit('phone-place-form-reduced-viewport');
@@ -228,7 +229,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
     await tap('[aria-label="Hide side panel"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
-  await named('Browse','.workspace-mobile-view-switch .ant-segmented-item');
+  await named('List','.workspace-mobile-view-switch .ant-segmented-item');
   await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));

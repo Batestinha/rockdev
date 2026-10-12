@@ -588,9 +588,9 @@ try {
     }))()`);
     assert.equal(visible.admin,fixtureRole==="admin");
     assert.equal(visible.add,fixtureRole!=="viewer");
-    assert(visible.tabs.includes('Browse')&&visible.tabs.includes('Map'));
+    assert(visible.tabs.includes('List')&&visible.tabs.includes('Map'));
     checks.push({name:`${fixtureRole}-visible-capabilities`,passed:true});
-    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='List').click()");
     await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
     checks.push({name:`${fixtureRole}-browse-read`,passed:true});
     if(fixtureRole==="admin"){
@@ -623,7 +623,7 @@ try {
     succeeded=true;
   }else if(mode==='smoke'){
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Map');
-    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='List').click()");
     await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
     await evaluate("[...document.querySelectorAll('.place-inventory .ant-segmented-item')].find(e=>e.textContent==='Flat').click()");
     await eventually(()=>evaluate("!![...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Fixture boulder'))"));
@@ -636,11 +636,11 @@ try {
     await writeFile(join(runtime,'browse.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
     for(const section of ['Discovery','Administration']){
       await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
-      assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+      assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'List');
     }
     await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelector('button').click()");
     await eventually(()=>evaluate("!!document.querySelector('.workspace-detail-panel:not([hidden])')"));
-    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'List');
     await eventually(()=>evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].some(b=>b.textContent==='Locate on map'&&!b.disabled)"));
     await evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].find(b=>b.textContent==='Locate on map').click()");
     await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent==='Map'"));
@@ -713,7 +713,7 @@ try {
     await evaluate("window.workspaceDiscoveryFixture.map.jumpTo({zoom:16});undefined");await delay(1300);
     assert.equal(coverageReads(),disabled);await record('coverage-off-stops-paint-and-viewport-requests',true);
     await click('[aria-label="Show scan coverage"]');await eventually(painted);await delay(1000);
-    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");await delay(1300);
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='List').click()");await delay(1300);
     const browsing=coverageReads();assert.equal(await evaluate("!!document.querySelector('.site-map canvas')"),false);await delay(1300);
     assert.equal(coverageReads(),browsing);
     await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Map').click()");
@@ -755,7 +755,7 @@ try {
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
   async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};
-    const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===(label==='Places'?'Browse':'Map'));
+    const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===(label==='Places'?'List':'Map'));
     if(!tab)throw Error('Workspace absent');tab.click();
     if(label!=='Places'&&label!=='Map'){
       const launcher=[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===label);

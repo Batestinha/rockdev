@@ -698,6 +698,29 @@ body {
 
 .photo-picker { margin-block: 12px; min-width: 0; }
 .photo-file-input { display: none; }
+.photo-source-picker {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  padding: 14px; border: 1px dashed var(--workspace-aabbb1, #aabbb1); border-radius: 10px;
+  background: var(--workspace-ffffff); transition: border-color 120ms, background-color 120ms;
+}
+.photo-source-picker[data-dragging="true"] { border-color: #1677ff; background: rgb(22 119 255 / 10%); }
+.photo-source-picker[aria-disabled="true"] { opacity: .65; }
+.photo-source-actions .ant-btn { white-space: normal; height: auto; min-height: 32px; }
+.photo-source-mobile, .photo-source-actions .photo-source-camera { display: none; }
+.proposal-method-menu { max-width: calc(100vw - 24px); }
+.proposal-method-menu .ant-dropdown-menu { padding: 8px; border-radius: 12px; }
+.proposal-method-menu .ant-dropdown-menu-item { min-height: 48px; padding: 10px 14px; gap: 8px; }
+.proposal-method-menu .ant-dropdown-menu-title-content { white-space: normal; }
+.workspace-view-label { display: inline-flex; align-items: center; gap: 6px; }
+.workspace-view-label svg { flex-shrink: 0; }
+.workspace-list-icon { transform: rotate(180deg); }
+@media (max-width: 760px), (pointer: coarse) {
+  .photo-source-picker { padding: 10px; border-style: solid; }
+  .photo-source-desktop, .photo-source-drop-hint { display: none; }
+  .photo-source-mobile { display: inline; }
+  .photo-source-actions .photo-source-camera { display: inline-flex; }
+  .photo-source-actions .ant-btn { min-height: 48px; }
+}
 .photo-upload-list { display: grid; gap: 10px; margin-top: 10px; }
 .photo-upload-item { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .photo-upload-detail { flex: 1; min-width: 0; overflow-wrap: anywhere; }

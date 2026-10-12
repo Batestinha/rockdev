@@ -423,7 +423,7 @@ try {
   await click(switchSelector);
   await eventually(()=>requests.slice(reviewStart).some(r=>r.path.endsWith('/candidates/map')&&new URLSearchParams(r.query).get('includeExcluded')==='true'));
   await record("review-exclusions-toggle-requests-review-leads",true);
-  await evaluate("[...document.querySelectorAll('nav[aria-label=\"Views\"] [role=\"tab\"]')].find(tab=>tab.textContent.trim()==='Browse')?.click()");
+  await evaluate("[...document.querySelectorAll('nav[aria-label=\"Views\"] [role=\"tab\"]')].find(tab=>tab.textContent.trim()==='List')?.click()");
   await eventually(()=>evaluate("!!document.querySelector('.place-inventory-mode')"));
   await evaluate(`(() => {const input=document.querySelector('input[aria-label="Search Rockdev places, towns, beaches and points of interest"]');
     if(!input)throw Error('Global place search is missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fixture');

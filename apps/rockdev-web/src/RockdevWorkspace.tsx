@@ -5,6 +5,8 @@ import {offlinePlaceDrafts} from "./offline-field-journal.js";
 import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './offline-geology.js';
 import { loadOfflineWorkspace } from "./offline-api.js";
 import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
+import {PhotoSourcePicker} from './PhotoSourcePicker.js';
+import {ProposalMenu} from './ProposalMenu.js';
 import {SavedPhotoDrafts} from "./SavedPhotoDrafts.js";
 import {manualPhotoKey,pendingPhotos} from './photo-upload-queue.js';
 import {extractPhotoGps} from './photo-gps-client.js';
@@ -85,7 +87,7 @@ import {
   ExternalLink,
   Crosshair,
   Info,
-  ListTree,
+  GitFork,
   Map as MapIcon,
   MapPinPlus,
   MoreVertical,
@@ -325,8 +327,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{refreshPlaces();},[language,refreshPlaces]);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
-  const photoProposalInput=useRef<HTMLInputElement>(null),photoImportGeneration=useRef(0);
-  const replaceProposalPhoto=useRef(false),proposalPhotoAttachment=useRef<{key:string;id:string}|undefined>(undefined);
+  const [proposalMethod,setProposalMethod]=useState<'coordinates'|'map'|'photo'>('coordinates');
+  const photoImportGeneration=useRef(0),proposalPhotoAttachment=useRef<{key:string;id:string}|undefined>(undefined);
   const [photoGps,setPhotoGps]=useState<[number,number]>(),[pendingPhotoGps,setPendingPhotoGps]=useState<[number,number]>();
   const [photoImportNotice,setPhotoImportNotice]=useState<string>(),[photoImportBusy,setPhotoImportBusy]=useState(false);
   const manualPhotosKey=manualPhotoKey(createMutationId??'new');
@@ -1339,16 +1341,27 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
-  const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number]) => {
+  const cancelPhotoRead=()=>{
+    photoImportGeneration.current++;setPhotoImportBusy(false);
+  };
+  const manualPositionChanged=()=>{
+    cancelPhotoRead();setPendingPhotoGps(undefined);setPhotoGps(undefined);setPhotoImportNotice(undefined);
+  };
+  const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number], method?:'coordinates'|'map'|'photo') => {
     setOfflinePanelOpen(false);
     setMainView('map');
     setGeometryOpen(false);setPositionOpen(false);if(compactLayout)setLegendOpen(false);openPanelFull();
     if(pickedCoordinate)setDraftMarker(pickedCoordinate);
     if(createdInline||queuedInline){setCreatedInline(undefined);setQueuedInline(undefined);setCreateMutationId(undefined);}
-    if(createMutationId&&!createdInline&&!queuedInline){if(pickedCoordinate){setPhotoGps(undefined);createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}setCreateOpen(true);return createMutationId;}
+    if(createMutationId&&!createdInline&&!queuedInline){
+      if(method||pickedCoordinate){cancelPhotoRead();setProposalMethod(method??'map');}
+      if(pickedCoordinate){manualPositionChanged();createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}
+      setCreateOpen(true);return createMutationId;
+    }
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     const mutationId=crypto.randomUUID();setCreateMutationId(mutationId);
+    setProposalMethod(method??(pickedCoordinate||draftMarker?'map':'coordinates'));
     photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);setPhotoImportBusy(false);
 
     setCreateParentContextId(offline.online?parent?.placeId:undefined);
@@ -1357,7 +1370,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const parentCoordinate = parent
       ? parent.kind === "BOULDER" ? parent.location?.coordinates : parent.labelPoint.coordinates
       : undefined;
-    const coordinate = pickedCoordinate ?? draftMarker ?? parentCoordinate;
+    const coordinate = method==='photo'?undefined:pickedCoordinate ?? draftMarker ?? parentCoordinate;
     createForm.resetFields();
     createForm.setFieldsValue({
       kind: allowedKind,
@@ -1371,6 +1384,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setView("MAP");
     setCreateOpen(true);
     return mutationId;
+  };
+
+  const chooseProposalMethod=(method:'coordinates'|'photo')=>{
+    if(method==='photo'){
+      if(!creatableKinds.includes('BOULDER')||!(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add')))return;
+      if(createMutationId&&!createdInline&&!queuedInline&&createForm.getFieldValue('kind')!=='BOULDER'){
+        setError('Finish or discard your current place draft before proposing a Boulder from a photo.');setCreateOpen(true);openPanelFull();return;
+      }
+    }
+    openCreate('BOULDER',undefined,undefined,method);
   };
 
   const applyPhotoGps=(coordinate:[number,number])=>{
@@ -1388,7 +1411,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setError('Finish or discard your current place draft before proposing a Boulder from a photo.');setCreateOpen(true);return;
     }
     const hadCoordinates=!!createMutationId&&!createdInline&&!queuedInline&&
-      Number.isFinite(createForm.getFieldValue('longitude'))&&Number.isFinite(createForm.getFieldValue('latitude'));
+      (Number.isFinite(createForm.getFieldValue('longitude'))||Number.isFinite(createForm.getFieldValue('latitude')));
     const mutationId=openCreate('BOULDER');if(!mutationId)return;
     try{
       const key=manualPhotoKey(mutationId),prior=proposalPhotoAttachment.current;
@@ -1405,7 +1428,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(coordinate){if(hadCoordinates){setPendingPhotoGps(coordinate);setPhotoImportNotice('This photo has GPS coordinates. Keep the draft position or explicitly replace it below.');}
         else applyPhotoGps(coordinate);}
       else setPhotoImportNotice('This photo has no embedded GPS. Enter coordinates or pick a point on the map; the photo remains attached to this draft.');
-    }catch(error){if(generation===photoImportGeneration.current)setPhotoImportNotice(`${error instanceof Error?error.message:'Photo GPS could not be read'}. Enter coordinates or pick a point on the map; the photo remains attached.`);}
+    }catch{if(generation===photoImportGeneration.current)setPhotoImportNotice('Photo GPS could not be read. Enter coordinates or pick a point on the map; the photo remains attached.');}
     finally{if(generation===photoImportGeneration.current)setPhotoImportBusy(false);}
   };
 
@@ -1536,15 +1559,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {offlineFieldEnabled?<Button type={offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
       aria-pressed={offlinePanelOpen&&panelOpen} onClick={()=>{closeMobileAccountMenu();setOfflinePanelOpen(true);openPanelFull();}}>{t("Offline & Sync")}</Button>:null}
   </>;
-  const mobilePropose=canCreate?<Button className="workspace-mobile-propose-fab" data-panel-open={panelOpen} type="primary" shape="round" icon={<MapPinPlus size={20}/>}
-    onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>:null;
+  const canProposePhoto=!photoImportBusy&&creatableKinds.includes('BOULDER')&&
+    (offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture('rockdev.photo.add'));
+  const mobilePropose=canCreate?<ProposalMenu mobile panelOpen={panelOpen} photoEnabled={offlineFieldEnabled}
+    canPhoto={canProposePhoto} onChoose={chooseProposalMethod}/>:null;
+  const mainViewOptions=[
+    {value:'map',label:<span className="workspace-view-label"><MapIcon size={18} aria-hidden="true"/>{t('Map')}</span>},
+    {value:'browse',label:<span className="workspace-view-label"><GitFork size={18} className="workspace-list-icon" aria-hidden="true"/>{t('List')}</span>},
+  ];
 
   return (
     <>
       {mobileNavigationTarget?createPortal(<div className="workspace-mobile-navigation">
         <Segmented className="workspace-mobile-view-switch" aria-label={t("Views")} value={mainView}
           onChange={value=>changeMainView(value as MainView)}
-          options={[{value:'map',label:t('Map')},{value:'browse',label:t('Browse')}]}/>
+          options={mainViewOptions}/>
         <Button type="text" className="workspace-mobile-search" icon={mobileSearchVisible?<X size={20}/>:<Search size={20}/>}
           aria-label={t(mobileSearchVisible?"Close search":"Open search")} aria-expanded={mobileSearchVisible}
           onClick={()=>{if(mobileSearchVisible)closeMobileSearch();else setMobileSearchOpen(true);}}/>
@@ -1556,7 +1585,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </div>,mobileAccountActionsTarget):null}
       <nav className="workspace-view-tabs" aria-label={t("Views")}><Tabs activeKey={mainView} onChange={key=>changeMainView(key as MainView)}
         tabBarExtraContent={<nav className="workspace-panel-launcher" aria-label={t("Side panel sections")}>{workspaceSectionButtons}</nav>}
-        items={[{key:'map',label:t('Map')},{key:'browse',label:t('Browse')}]}/></nav>
+        items={mainViewOptions.map(({value,label})=>({key:value,label}))}/></nav>
       <Card size="small" className="rockdev-command-bar" data-mobile-open={mobileSearchVisible}>
         <Input
           allowClear
@@ -1593,22 +1622,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </div>
         <Space wrap size="small" className="rockdev-command-actions">
           {canCreate ? (
-            offlineFieldEnabled?<Dropdown trigger={['click']} menu={{items:[{key:'coordinates',label:t('From coordinates')},
-              {key:'photo',label:t('From geotagged photo'),disabled:photoImportBusy||!creatableKinds.includes('BOULDER')||
-                !(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}],
-              onClick:({key})=>{if(key==='coordinates'){setMainView('map');openCreate();}else{replaceProposalPhoto.current=false;photoProposalInput.current?.click();}}}}>
-            <Button
-              size="small"
-              type="primary"
-              icon={<MapPinPlus size={17} />}
-            >
-              {t("Propose")} <span className="proposal-chevron" aria-hidden="true"/>
-            </Button>
-            </Dropdown>:<Button size="small" type="primary" icon={<MapPinPlus size={17}/>} onClick={()=>{setMainView('map');openCreate();}}>{t("Propose")}</Button>
+            <ProposalMenu photoEnabled={offlineFieldEnabled} canPhoto={canProposePhoto} onChoose={chooseProposalMethod}/>
           ) : null}
         </Space>
-        <input ref={photoProposalInput} className="photo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
-          aria-label={t("Choose geotagged proposal photo")} onChange={event=>{const file=event.target.files?.[0],replace=replaceProposalPhoto.current;replaceProposalPhoto.current=false;event.target.value='';if(file)void importPhotoProposal(file,replace);}}/>
       </Card>
       {mainView==='browse'?mobilePropose:null}
 
@@ -1733,7 +1749,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(editorMap?.geometryFrame?{geometryFrame:editorMap.geometryFrame}:{})}
                   onCoordinatePick={(longitude, latitude) => {
                     if(editorMap){editorMap.onCoordinatePick(longitude,latitude);return;}
-                    setPhotoGps(undefined);
+                    manualPositionChanged();
                     createForm.setFieldsValue({
                       longitude: Number(longitude.toFixed(6)),
                       latitude: Number(latitude.toFixed(6)),
@@ -1942,25 +1958,33 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <SavedPhotoDrafts batchId={queuedInline.batchId}/>
               <Button onClick={()=>setCreateOpen(false)}>{t("Close")}</Button>
             </>:<>
-            <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title">
+            <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title" data-proposal-method={proposalMethod}>
               <Typography.Title id="create-location-title" level={5}>
                 {t("Add {kind}",{kind:t(createKind?.toLocaleLowerCase() ?? "place")})}
               </Typography.Title>
               <Typography.Paragraph type="secondary">
                 {t(isUnlocatedCreation?"This Boulder will remain unlocated until you record its position. It can receive protected photos in the meantime."
-                  :"Click the map or enter coordinates. Containers receive a provisional 5 m footprint; Boulder coordinates update their ancestor footprints automatically.")}
+                  :proposalMethod==='photo'?"Choose a photo to use its GPS position, then check the location before creating the place."
+                  :proposalMethod==='map'?"Use the selected map position. Click another point or edit the coordinates to adjust it."
+                  :"Enter the latitude and longitude of the place. You can also adjust its position on the map.")}
               </Typography.Paragraph>
               {photoImportBusy?<Typography.Paragraph role="status">{t("Reading photo GPS…")}</Typography.Paragraph>:null}
-              {createKind==='BOULDER'?<Button size="small" disabled={submitting||photoImportBusy||
-                !(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}
-                onClick={()=>{replaceProposalPhoto.current=true;photoProposalInput.current?.click();}}>
-                {t(manualPhotos.photos.some(photo=>photo.id===proposalPhotoAttachment.current?.id)?'Replace geotagged photo':'Choose geotagged photo')}
-              </Button>:null}
-              {photoImportNotice?<Alert type="info" message={photoImportNotice}/>:null}
-              {pendingPhotoGps?<Space wrap><Button size="small" onClick={()=>{setPendingPhotoGps(undefined);setPhotoImportNotice(t('Draft coordinates kept. The photo is attached.'));}}>{t("Keep current coordinates")}</Button>
+              {proposalMethod==='photo'&&createKind==='BOULDER'?<>
+                <PhotoSourcePicker label="Proposal location photo" inputLabel="Choose geotagged proposal photo" cameraLabel="Take proposal photo"
+                  chooseLabel={manualPhotos.photos.some(photo=>photo.id===proposalPhotoAttachment.current?.id)?'Replace geotagged photo':'Choose geotagged photo'}
+                  disabled={submitting||photoImportBusy||!(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}
+                  onFiles={async files=>{if(files[0])await importPhotoProposal(files[0],true);}}/>
+                {manualPhotos.photos.filter(photo=>photo.id===proposalPhotoAttachment.current?.id).map(photo=>
+                  <Typography.Text key={photo.id}>{t('Location photo: {name}',{name:photo.name})}</Typography.Text>)}
+              </>:null}
+              {proposalMethod==='photo'&&photoImportNotice?<Alert type="info" message={t(photoImportNotice)}/>:null}
+              {proposalMethod==='photo'&&pendingPhotoGps?<Space wrap><Button size="small" onClick={()=>{setPendingPhotoGps(undefined);setPhotoImportNotice('Draft coordinates kept. The photo is attached.');}}>{t("Keep current coordinates")}</Button>
                 <Button size="small" onClick={()=>applyPhotoGps(pendingPhotoGps)}>{t("Use photo coordinates")}</Button></Space>:null}
               <Form<CreateFields> form={createForm} layout="vertical" disabled={submitting||photoImportBusy} onFinish={() => void submitCreate()}
-                onValuesChange={changed=>{if('longitude' in changed||'latitude' in changed)setPhotoGps(undefined);}}>
+                onValuesChange={changed=>{
+                  if('longitude' in changed||'latitude' in changed)manualPositionChanged();
+                  if('kind' in changed&&changed.kind!=='BOULDER'){cancelPhotoRead();if(proposalMethod==='photo')setProposalMethod('coordinates');}
+                }}>
                 {createKind==="BOULDER"&&offline.online&&createParentContextId?<Form.Item name="unlocated" valuePropName="checked">
                   <Checkbox>{t("Leave this Boulder unlocated")}</Checkbox></Form.Item>:null}
                 <div className="create-location-grid">
@@ -1976,10 +2000,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Form.Item name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
                     <Input autoFocus placeholder={t("Automatic from type and coordinates")} />
                   </Form.Item>
-                  <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
+                  <Form.Item name="latitude" label={t("Latitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -90, max: 90 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
-                  <Form.Item name="latitude" label={t("Latitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -90, max: 90 }]}>
+                  <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
                 </div>
@@ -2033,6 +2057,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     photoUploads.discard(manualPhotosKey);
                     setCreateOpen(false);
                     setCreateMutationId(undefined);
+                    setProposalMethod('coordinates');
                     setDraftMarker(undefined);
                     setCreateParentContextId(undefined);
                     setParentCandidates(undefined);

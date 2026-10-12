@@ -5,6 +5,7 @@ import {Alert,Button,Popconfirm,Space,Typography} from "antd";
 import {ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {photoDeclaration} from "./media-api.js";
+import {PhotoSourcePicker} from './PhotoSourcePicker.js';
 
 type Replacement=Extract<RockdevOfflineOperationV9,{kind:"PHOTO_REPLACEMENT"}>;
 
@@ -43,8 +44,9 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
   return <Space direction="vertical" className="site-detail-stack">
     {!selecting?<Button onClick={()=>setSelecting(true)}>{t("Replace saved photo on device")}</Button>:<>
       <Typography.Text>{t("The original photo and problem details remain available. Redraw each carried problem before confirming the replacement.")}</Typography.Text>
-      <label>{t("Replacement photo ")}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
-        onChange={event=>setFile(event.currentTarget.files?.[0])}/></label>
+      <PhotoSourcePicker label="Replacement photo selection" inputLabel="Replacement photo" disabled={saving}
+        onFiles={files=>{setFile(files[0]);setError(undefined);}}/>
+      {file?<Typography.Text>{file.name}</Typography.Text>:null}
       <Space><Button loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
         <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>{t("Cancel")}</Button></Space>
     </>}

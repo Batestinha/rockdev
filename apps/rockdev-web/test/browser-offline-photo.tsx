@@ -7,6 +7,9 @@ import {RockdevOfflineProvider,useRockdevOffline} from "../src/RockdevOfflineCon
 import {PhotoUploadsProvider} from "../src/PhotoUploads.js";
 import {RockdevMediaPanel} from "../src/RockdevMediaPanel.js";
 import {LanguageProvider} from "../src/language.js";
+import {initializePreferences} from "../src/workspace-preferences.js";
+
+initializePreferences({language:'en',theme:'light'});
 
 declare const __OFFLINE_PHOTO_FIXTURE__:{deviceId:string;boulderId:string;photoId:string;snapshot:RockdevOfflineSnapshot};
 const {deviceId,boulderId,photoId,snapshot}=__OFFLINE_PHOTO_FIXTURE__;

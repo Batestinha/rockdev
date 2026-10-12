@@ -120,18 +120,18 @@ export function PlaceInventory(props:Props){
     if(node.candidateId)props.onOpenCandidate(node.candidateId);
     else if(node.mapPlaceId)props.onOpenPlace(node.mapPlaceId);
   };
-  return <main className="place-inventory" aria-label={t("Browse places, photos, problems and candidates")}>
-    <div className="place-inventory-heading"><div><Typography.Title level={3}>{t("Browse")}</Typography.Title>
+  return <main className="place-inventory" aria-label={t("List places, photos, problems and candidates")}>
+    <div className="place-inventory-heading"><div><Typography.Title level={3}>{t("List")}</Typography.Title>
       <Typography.Paragraph>{t("Explore saved places, photos, problems and candidates.")}</Typography.Paragraph></div>
-      <Space wrap><Segmented aria-label={t("Browse mode")} value={mode} options={[{value:"tree",label:t("Tree")},{value:"flat",label:t("Flat")}]}
+      <Space wrap><Segmented aria-label={t("List mode")} value={mode} options={[{value:"tree",label:t("Tree")},{value:"flat",label:t("Flat")}]}
         onChange={value=>props.onMode(value as BrowseMode)}/>
-        <Select aria-label={t("Browse sort")} value={sort} style={{width:150}} onChange={props.onSort} options={[
+        <Select aria-label={t("List sort")} value={sort} style={{width:150}} onChange={props.onSort} options={[
           {value:"path",label:t("Path")},{value:"last-edit",label:t("Last edit")},{value:"grade",label:t("Grade")}]}/>
-        <Select aria-label={t("Browse archive")} value={archive} style={{width:180}} onChange={props.onArchive} options={[
+        <Select aria-label={t("List archive")} value={archive} style={{width:180}} onChange={props.onArchive} options={[
           {value:"ACTIVE",label:t("Active")},{value:"ARCHIVED",label:t("Archived")},{value:"ALL",label:t("Active and archived")}]}/></Space></div>
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={t("Browse unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    {error?<Alert type="error" message={t("List unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}

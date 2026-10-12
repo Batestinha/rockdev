@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {TopoPreview} from "./TopoPreview.js";
 import {useDrawpileWorkflow} from './DrawpileWorkflowContext.js';
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
+import {PhotoSourcePicker} from './PhotoSourcePicker.js';
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {SavedProblemDetails} from "./SavedProblemDetails.js";
@@ -487,11 +488,8 @@ export function RockdevMediaPanel({
           {t("Start replacement")}</Button> : <>
           <Typography.Text>{t("Active problems to redraw: {count}",{count:replacementTarget.draft.activeProblemCount})}</Typography.Text>
           {replacementTarget.draft.state === "AWAITING_UPLOAD" ? <>
-            <label htmlFor="replacement-photo-file">{t("Choose replacement photo")}</label>
-            <input id="replacement-photo-file" type="file" accept="image/jpeg,image/png,image/webp"
-              disabled={replacementUploading || busy} onChange={(event) => {
-                void uploadReplacement(event.target.files?.[0]); event.target.value = "";
-              }} />
+            <PhotoSourcePicker label="Replacement photo selection" inputLabel="Choose replacement photo"
+              disabled={replacementUploading||busy} onFiles={files=>uploadReplacement(files[0])}/>
             {replacementUploading ? <Typography.Text>{t("Uploading and verifying photo…")}</Typography.Text> : null}
           </> : null}
           {replacementTarget.draft.state === "REDRAWING" ? <>
