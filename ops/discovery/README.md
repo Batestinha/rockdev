@@ -198,6 +198,12 @@ journey with `desktop-chromium`, `desktop-firefox`, `waydroid-chromium` and
 surface; a desktop mobile viewport is insufficient. The suite authenticates using
 the real machine path, then uses isolated UI data and a disposable PostGIS database.
 Its reports distinguish those checks from production API/provider acceptance.
+The database route also runs the real scan service against the disposable
+database: it activates a synthetic policy inside a rollback, reprepares an old
+queued request, preserves completed masks and historical flags, and queues an old
+draft twice with one command identity. It joins only the verified task container's
+network namespace; the database is never published on a host port. Synthetic
+quality inputs from this test are never production qualification receipts.
 
 The optional native route runs the real PDAL codec and both OSM extractors in an
 owned container through strongsidecar's guarded-build tool. A pressure deferral
@@ -205,6 +211,14 @@ or failed check is retained as a failure, never reported as a pass. The syntheti
 LAZ cases are mechanics checks, not an accuracy evaluation. All temporary profiles,
 ADB forwards, fixture builds, containers and staging directories must be recorded
 and removed by exact identifier; restore task-changed Waydroid display settings.
+
+With `--label-archive /absolute/fixture.pmtiles`, the suite decodes actual tiles,
+checks every label family and zoom-18 addresses stored at zoom 16, renders them
+through MapLibre and the actual Cesium overlay reconciler, and verifies controls
+and deterministic limits. Google image-marker construction is checked in the
+browser DOM; that check does not qualify the live Google SDK. Named buildings
+and their address share one multiline 3D marker at zoom 18, so collision handling
+cannot permanently hide the address behind the building name.
 
 Before production cutover, additionally qualify the expanded immutable PMTiles
 archive in MapLibre, Cesium and Google 3D, cold offline packs, provider-session
