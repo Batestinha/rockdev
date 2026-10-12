@@ -263,7 +263,7 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if(path==="/api/v1/rockdev/detector/learning-evidence")return await fulfill(requestId,learningEvidence);
-    if (path === "/api/v7/rockdev/detector/candidates/map") {
+    if (path === "/api/v6/rockdev/detector/candidates/map") {
       assert(Number(url.searchParams.get("east")) - Number(url.searchParams.get("west")) < 5);
       return await fulfill(requestId, {...candidatePage,candidates:candidatePage.candidates.filter(c=>!linkedPlace||c.objectId!==reviewCandidate.objectId)});
     }

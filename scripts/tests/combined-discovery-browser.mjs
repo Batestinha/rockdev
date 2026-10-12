@@ -18,6 +18,9 @@ for(const key of ['credentials','output','fixture','runtime'])assert.equal(resol
 const role=args.role??'admin';assert(['admin','viewer'].includes(role));
 const repository=resolve(import.meta.dirname,'../..'),sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:repository,encoding:'utf8'}).trim();
 assert.equal(execFileSync('git',['status','--porcelain'],{cwd:repository,encoding:'utf8'}).trim(),'','Freeze the runner source before browser acceptance');
+const buildReceipt=JSON.parse(await readFile(join(args.fixture,'build.json'),'utf8'));
+for(const source of buildReceipt.sources.filter(s=>s.path.startsWith('apps/')||s.path.startsWith('packages/')))
+  assert.equal(createHash('sha256').update(await readFile(join(repository,source.path))).digest('hex'),source.sha256,'Fixture build differs from '+source.path);
 await mkdir(args.output,{mode:0o700});
 const runtime=join(args.runtime,args.browser+'-'+role);await mkdir(runtime,{mode:0o700});
 const checks=[],errors=[],serial='192.168.240.112:5555';let browser,context,page,device,webdriver,server,fixture,port,stage='launch',authenticated=false;
