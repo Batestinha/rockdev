@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a tiny actual OSM PBF and run both production extraction paths."""
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import subprocess
@@ -19,6 +20,7 @@ except ModuleNotFoundError:
     if hashlib.sha256(wheel.read_bytes()).hexdigest()!='ad0caea456c56b058305967f3bb3037517e0e1357aea5106cefa5b2be660d759':
         raise ValueError('OSM fixture dependency differs from its PyPI receipt')
     subprocess.run([sys.executable,'-m','pip','install','--no-index','--no-deps','--no-cache-dir','--target',str(root/'pyosmium'),str(wheel)],check=True,timeout=60,stdout=subprocess.DEVNULL)
+    importlib.invalidate_caches()
     import osmium
 import os
 os.environ['PYTHONPATH']=str(root/'pyosmium')
@@ -73,4 +75,7 @@ checks=[{'name':'unnamed-water-multipolygon-and-island','passed':not shape(lake[
         (f['properties'].get('name') or f['properties'].get('name:pt'))=='Escola Açucena' and not f['properties'].get('@label_suppressed'))==1}]
 (output/'checks.json').write_text(json.dumps({'passed':all(c['passed'] for c in checks),'checks':checks,'sourceSha256':sha,
     'implementations':{s:hashlib.sha256((scripts/s).read_bytes()).hexdigest() for s in ['extract-geographic-search.py','extract-outdoor-features.py']}}))
+display=output/'display';display.mkdir(mode=0o700)
+subprocess.run(['/opt/geospatial/bin/node',str(root/'scripts/build-outdoor-display.mjs'),str(output/'outdoor.geojsonseq'),
+    str(output/'outdoor-receipt.json'),str(display),'/opt/geospatial/bin/tippecanoe'],check=True,timeout=120,stdout=subprocess.DEVNULL)
 print((output/'checks.json').read_text())
