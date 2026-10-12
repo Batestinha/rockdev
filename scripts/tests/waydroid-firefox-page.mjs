@@ -62,6 +62,8 @@ export async function waydroidFirefox({binary,runtime,serial}){
       return api;
     };
     const page={evaluate,locator,url:()=>url,goto:async target=>{await command('/url',{url:target});await refreshUrl();},
+      keyboard:{press:async key=>{const value={Tab:'\uE004',Escape:'\uE00C',Enter:'\uE007'}[key];assert(value);
+        await command('/actions',{actions:[{type:'key',id:'fixture-keyboard',actions:[{type:'keyDown',value},{type:'keyUp',value}]}]});}},
       waitForTimeout:async ms=>{await pause(ms);await refreshUrl();},
       waitForURL:async predicate=>{const end=Date.now()+45000;while(Date.now()<end){if(predicate(new URL(await refreshUrl())))return;await pause(100);}throw Error('Browser navigation timed out');},
       screenshot:async({path})=>{await writeFile(path,Buffer.from(await command('/screenshot'),'base64'));},

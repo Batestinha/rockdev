@@ -93,6 +93,9 @@ try{
   stage='overview';
   const overview=await page.evaluate(()=>{const rail=document.querySelector('#workspace-context'),buttons=[...rail.querySelectorAll('.discovery-overview button')];return {scrollTop:rail.scrollTop,labels:buttons.map(e=>e.textContent),visible:buttons.every(e=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0),width:innerWidth,height:innerHeight};});
   assert(overview.visible,'Overview task entry points must be visible');record(stage,overview);
+  stage='keyboard-navigation';
+  await page.evaluate(()=>document.querySelector('[data-discovery-view="overview"]').focus());await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-discovery-view')),'candidates');record(stage);
   await page.screenshot({path:join(args.output,'overview.png')});
   if(role==='admin'){
     stage='draft-retention';await clickText('Scans');await clickText('New scan');await fillLabel('Selection name','Browser acceptance scan');
@@ -102,7 +105,8 @@ try{
     await clickText('Activity');await clickText('Scans');
     assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');record(stage);
     stage='review-browser-back';await clickText('Review scan');await eventually(async()=>(await visibleText()).includes('Selected extent:'));
-    await page.goBack();await eventually(async()=>(await visibleText()).includes('Choose area'));record(stage);
+    await page.goBack();await eventually(async()=>(await visibleText()).includes('Choose area'));
+    await eventually(()=>page.evaluate(()=>document.activeElement?.matches('.manual-selection-editor h4')));record(stage);
     stage='save-recovery';await clickText('Review scan');await clickText('Queue scan');
     await eventually(async()=>(await visibleText()).includes('Fixture save interrupted'));
     assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');
