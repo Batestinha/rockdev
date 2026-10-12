@@ -76,9 +76,10 @@ node --import tsx scripts/tests/proposals-rocks-browser.mjs
 
 For the photo UI alone, set `ROCKDEV_BROWSER_PHOTOS_ONLY=1` on that command.
 `node apps/rockdev-web/test/photo-sources-browser.mjs` checks desktop/mobile
-selection, drop cardinality, disabled states, cancellation, original bytes, and
-Portuguese labels. The offline photo and replacement browser journeys also
-exercise the shared picker through encrypted capture, redraw, confirmation and
+selection, drop cardinality, disabled states, cancellation, original bytes,
+proposal-menu touch targets and dismissal, and Portuguese labels. The offline
+photo and replacement browser journeys also exercise the shared picker through
+encrypted capture, redraw, confirmation and
 upload recovery. Browser tests verify the rear-camera input binding; opening a
 device's native camera and its GPS settings still requires a physical-device check.
 

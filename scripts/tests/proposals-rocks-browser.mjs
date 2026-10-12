@@ -78,8 +78,22 @@ try{
     const browser=engine===firefox?await engine.launch({headless:true}):await engine.launch({headless:true,
       executablePath:process.env.CHROMIUM_BINARY??'/usr/lib64/chromium-browser/chromium-browser',args:['--no-sandbox','--enable-unsafe-swiftshader']});
     try{
-      const context=await browser.newContext({viewport:name.startsWith('mobile')?{width:390,height:844}:{width:1440,height:900}});
+      const context=await browser.newContext({viewport:name.startsWith('mobile')?{width:390,height:844}:{width:1440,height:900},
+        hasTouch:name.startsWith('mobile')});
       await context.addInitScript(()=>Object.defineProperty(navigator.storage,'persisted',{value:async()=>true}));
+      await context.addInitScript(identity=>{
+        // Connectivity is synthetic in this UI journey. Answer its probes in
+        // the page so a busy software renderer cannot turn fixture latency into
+        // a real offline transition. Explicit disconnection still uses fetch.
+        const nativeFetch=window.fetch;
+        window.fetch=(input,options)=>{
+          const path=new URL(input instanceof Request?input.url:String(input),location.href).pathname;
+          if(navigator.onLine&&(path==='/api/health/live'||path==='/platform-api/v1/auth/session')){
+            return Promise.resolve(Response.json(path==='/api/health/live'?{ok:true}:{authenticated:true,user:identity}));
+          }
+          return nativeFetch(input,options);
+        };
+      },fixture.snapshot.identity);
       await context.addInitScript(()=>{
         const NativeWorker=window.Worker;
         window.Worker=class extends NativeWorker{
@@ -161,20 +175,32 @@ try{
           throw Error('Unrecognized fixture '+request.method()+' '+p);
         }catch(error){unexpected.push(String(error));process.stderr.write('fixture error: '+String(error)+'\n');await fulfill(route,{message:String(error)},503);}
       });
-      await page.goto(base);await page.waitForFunction(()=>window.proposalAssetsCached&&window.proposalFixture?.map?.isStyleLoaded(),undefined,{timeout:90000});
+      await page.goto(base);await page.waitForFunction(photosOnly=>window.proposalAssetsCached&&
+        (photosOnly?window.proposalFixture?.map?.getLayer('rockdev-places'):window.proposalFixture?.map?.isStyleLoaded()),photosOnly,{timeout:90000});
       process.stdout.write(name+': workspace ready\n');
       const viewOptions=page.locator('.workspace-view-label:visible');
       assert.deepEqual(await viewOptions.allTextContents(),['Map','List']);
       assert.equal(await viewOptions.locator('svg[aria-hidden="true"]').count(),2);
+      const activate=locator=>name.startsWith('mobile')?locator.tap():locator.click();
       async function chooseMethod(method){
         const propose=page.getByRole('button',{name:'Propose',exact:true});
-        if(!await propose.isVisible())await page.getByRole('button',{name:'Hide side panel',exact:true}).click();
-        await propose.click();await page.getByRole('menuitem',{name:method,exact:true}).click();
+        if(!await propose.isVisible()){
+          // Back retains the draft; Hide panel then reveals the floating button.
+          if(await page.locator('.create-location-card:visible').count()){
+            await activate(page.getByRole('button',{name:'Close selection',exact:true}));
+            await page.locator('.create-location-card:visible').waitFor({state:'hidden'});
+          }
+          await activate(page.getByRole('button',{name:'Hide side panel',exact:true}));
+          await propose.waitFor({state:'visible'});
+        }
+        await activate(propose);await activate(page.getByRole('menuitem',{name:method,exact:true}));
+        await page.locator('[data-proposal-method="'+(method==='From coordinates'?'coordinates':'photo')+'"]').waitFor();
+        process.stdout.write(name+': opened '+method+'\n');
       }
       async function fromPhoto(buffer=tagged,filename='field-gps.jpg'){
         await chooseMethod('From geotagged photo');
         const chooser=page.waitForEvent('filechooser');
-        await page.getByRole('button',{name:/^(Choose|Replace) geotagged photo$/}).click();
+        await activate(page.getByRole('button',{name:/^(Choose|Replace) geotagged photo$/}));
         await (await chooser).setFiles({name:filename,mimeType:'image/jpeg',buffer});
         await page.waitForFunction(()=>!document.body.textContent.includes('Reading photo GPS…'));
       }
@@ -182,7 +208,7 @@ try{
         return {center:m.getCenter().toArray(),zoom:m.getZoom(),pitch:m.getPitch(),bearing:m.getBearing(),frame:[r.x,r.y,r.width,r.height],maps:document.querySelectorAll('.maplibregl-map').length};});
       if(!process.env.ROCKDEV_BROWSER_ROCKS_ONLY){
       const propose=page.getByRole('button',{name:'Propose',exact:true});
-      await propose.click();await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor();
+      await activate(propose);await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor();
       assert.equal(await page.locator('.create-location-card').count(),0,'Opening the menu does not create a draft');
       const menu=await page.locator('.proposal-method-menu:visible').boundingBox();
       const viewport=page.viewportSize();
@@ -194,8 +220,8 @@ try{
       if(evidence)await page.screenshot({path:path.join(evidence,name.replaceAll(' ','-')+'-proposal-menu.png')});
       await page.keyboard.press('Escape');await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor({state:'hidden'});
       assert.equal(await propose.evaluate(element=>element===document.activeElement),true);
-      await propose.click();await propose.click();await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor({state:'hidden'});
-      await propose.click();await page.locator('.maplibregl-canvas').click({position:{x:80,y:160}});
+      await activate(propose);await activate(propose);await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor({state:'hidden'});
+      await activate(propose);await page.locator('.maplibregl-canvas').click({position:{x:80,y:160}});
       await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor({state:'hidden'});
       await chooseMethod('From coordinates');
       assert.equal(await page.getByLabel('Choose geotagged proposal photo',{exact:true}).count(),0);
@@ -215,15 +241,17 @@ try{
       await page.evaluate(()=>window.finishPhotoRead());await page.waitForTimeout(500);
       assert.equal(Number(await page.getByLabel('Latitude',{exact:true}).inputValue()),38.46,'A stale GPS read must not overwrite newer input');
       await page.getByText('slow-gps.jpg',{exact:true}).waitFor();
-      await page.getByRole('button',{name:'Discard draft',exact:true}).click();
+      await activate(page.getByRole('button',{name:'Discard draft',exact:true}));
+      await page.locator('.create-location-card:visible').waitFor({state:'hidden'});
       const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
-      if(await hidePanel.isVisible())await hidePanel.click();
+      if(await hidePanel.isVisible())await activate(hidePanel);
       await page.locator('.maplibregl-canvas').click({button:'right',position:{x:110,y:210}});
       await page.getByRole('menuitem',{name:'Propose a place here',exact:true}).click();
       await page.locator('[data-proposal-method="map"]').waitFor();
       assert.equal(await page.getByLabel('Choose geotagged proposal photo',{exact:true}).count(),0);
       assert.ok(Number.isFinite(Number(await page.getByLabel('Latitude',{exact:true}).inputValue())));
-      await page.getByRole('button',{name:'Discard draft',exact:true}).click();
+      await activate(page.getByRole('button',{name:'Discard draft',exact:true}));
+      await page.locator('.create-location-card:visible').waitFor({state:'hidden'});
       process.stdout.write(name+': proposal methods, draft retention, coordinate order and stale GPS checked\n');
       await fromPhoto();await page.getByText('Photo GPS records the camera location.',{exact:false}).waitFor();
       process.stdout.write(name+': photo GPS imported\n');
@@ -234,7 +262,7 @@ try{
       await page.getByLabel('Longitude',{exact:true}).fill('-9.111');
       const replace=async(filename)=>{
         const chooser=page.waitForEvent('filechooser');
-        await page.getByRole('button',{name:'Replace geotagged photo',exact:true}).click();
+        await activate(page.getByRole('button',{name:'Replace geotagged photo',exact:true}));
         await (await chooser).setFiles({name:filename,mimeType:'image/jpeg',buffer:tagged});
         await page.getByRole('button',{name:'Keep current coordinates',exact:true}).waitFor();
       };
@@ -246,16 +274,16 @@ try{
       assert.equal(await page.getByLabel('Location name (optional)',{exact:true}).inputValue(),'Synthetic GPS photo proposal');
       assert.equal(await page.getByLabel('Working notes',{exact:true}).inputValue(),'Retain these field notes');
       assert.equal(Number(await page.getByLabel('Longitude',{exact:true}).inputValue()),-9.111);
-      await page.getByRole('button',{name:'Keep current coordinates',exact:true}).click();
+      await activate(page.getByRole('button',{name:'Keep current coordinates',exact:true}));
       await page.getByText('replacement-gps.jpg',{exact:true}).waitFor();
       assert.equal(await page.getByText('field-gps.jpg',{exact:true}).count(),0);
       await replace('correct-field-gps.jpg');
-      await page.getByRole('button',{name:'Use photo coordinates',exact:true}).click();
+      await activate(page.getByRole('button',{name:'Use photo coordinates',exact:true}));
       assert.equal(await page.getByText('replacement-gps.jpg',{exact:true}).count(),0);
       await page.getByText('correct-field-gps.jpg',{exact:true}).waitFor();
-      await page.getByRole('button',{name:'Create',exact:true}).click();await page.getByText('Boulder saved',{exact:true}).waitFor();
+      await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Boulder saved',{exact:true}).waitFor();
       process.stdout.write(name+': first place created\n');
-      await page.getByRole('button',{name:'Retry',exact:true}).click();
+      await activate(page.getByRole('button',{name:'Retry',exact:true}));
       await page.waitForFunction(()=>!document.body.textContent.includes('Upload needs attention'));
       process.stdout.write(name+': protected upload recovered\n');
       assert.equal(mutations.length,1);assert.equal(mutations[0].positionSource,'GPS');
@@ -268,12 +296,12 @@ try{
       await chooseMethod('From coordinates');
       await page.getByLabel('Location name (optional)',{exact:true}).fill('Draft retained');
       await page.getByLabel('Longitude',{exact:true}).fill('-9.111');await page.getByLabel('Latitude',{exact:true}).fill('38.445');
-      await fromPhoto();await page.getByRole('button',{name:'Keep current coordinates',exact:true}).click();
+      await fromPhoto();await activate(page.getByRole('button',{name:'Keep current coordinates',exact:true}));
       assert.equal(await page.getByLabel('Location name (optional)',{exact:true}).inputValue(),'Draft retained');
       assert.equal(Number(await page.getByLabel('Longitude',{exact:true}).inputValue()),-9.111);
-      await fromPhoto(tagged,'second-gps.jpg');await page.getByRole('button',{name:'Use photo coordinates',exact:true}).click();
+      await fromPhoto(tagged,'second-gps.jpg');await activate(page.getByRole('button',{name:'Use photo coordinates',exact:true}));
       await page.getByLabel('Longitude',{exact:true}).fill('-9.1001');
-      await page.getByRole('button',{name:'Create',exact:true}).click();await page.getByText('Boulder saved',{exact:true}).waitFor();
+      await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Boulder saved',{exact:true}).waitFor();
       assert.equal(mutations[1].positionSource,'MANUAL');
       process.stdout.write(name+': draft coordinates preserved and edited\n');
       // Untagged photo stays attached and can be proposed as a Short cliff.
@@ -282,7 +310,7 @@ try{
       const physical=page.getByLabel('Physical feature',{exact:true});await physical.focus();
       await physical.press('ArrowDown');await physical.press('ArrowDown');await physical.press('Enter');
       await page.getByLabel('Longitude',{exact:true}).fill('-9.102');await page.getByLabel('Latitude',{exact:true}).fill('38.441');
-      await page.getByRole('button',{name:'Create',exact:true}).click();await page.getByText('Boulder saved',{exact:true}).waitFor();
+      await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Boulder saved',{exact:true}).waitFor();
       assert.equal(mutations[2].featureKind,'LOW_CLIFF');assert.equal(mutations[2].positionSource,'MANUAL');
       process.stdout.write(name+': untagged Short cliff created\n');
       }
@@ -389,7 +417,7 @@ try{
       await fromPhoto(tagged,'offline-field-gps.jpg');
       await page.getByLabel('Location name (optional)',{exact:true}).fill('Offline GPS outside saved area');
       await page.getByLabel('Longitude',{exact:true}).fill('-9.3');
-      await page.getByRole('button',{name:'Create',exact:true}).click();await page.getByText('Geotagged Boulder queued for sync',{exact:true}).waitFor();
+      await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Geotagged Boulder queued for sync',{exact:true}).waitFor();
       const recovered=await page.evaluate(()=>window.proposalFixture.restart());
       assert.equal(recovered.entries.length,1);const batch=recovered.entries[0].batch;
       assert.equal(batch.schemaVersion,9);assert.deepEqual(batch.operations.map(op=>op.kind),['BOULDER_CREATE','PHOTO_ADD']);

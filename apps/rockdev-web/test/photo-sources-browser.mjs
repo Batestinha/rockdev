@@ -29,6 +29,31 @@ try{
     const page=await context.newPage(),errors=[];
     page.on('pageerror',error=>errors.push(String(error)));
     await page.goto('http://127.0.0.1:'+server.address().port);
+    const activate=locator=>mobile?locator.tap():locator.click();
+    const propose=page.getByRole('button',{name:'Propose',exact:true});
+    const coordinates=page.getByRole('menuitem',{name:'From coordinates',exact:true});
+    const photo=page.getByRole('menuitem',{name:'From geotagged photo',exact:true});
+    const methods=()=>page.evaluate(()=>window.photoSources.methods);
+    await activate(propose);await coordinates.waitFor();
+    assert.deepEqual(await methods(),[],'Opening the menu must not choose a proposal method');
+    const menu=await page.locator('.proposal-method-menu:visible').boundingBox(),viewport=page.viewportSize();
+    assert.ok(menu.x>=0&&menu.y>=0&&menu.x+menu.width<=viewport.width&&menu.y+menu.height<=viewport.height);
+    if(mobile){
+      assert.ok(menu.y+menu.height<=(await propose.boundingBox()).y+1,'Mobile menu opens above its floating button');
+      for(const item of [coordinates,photo])assert.ok((await item.boundingBox()).height>=48);
+    }
+    await page.keyboard.press('Escape');await coordinates.waitFor({state:'hidden'});
+    assert.equal(await propose.evaluate(element=>element===document.activeElement),true);
+    await activate(propose);await activate(propose);await coordinates.waitFor({state:'hidden'});
+    await activate(propose);await activate(page.getByLabel('Hold selection'));await coordinates.waitFor({state:'hidden'});
+    await page.getByLabel('Hold selection').uncheck();
+    assert.deepEqual(await methods(),[],'Dismissing the menu must not choose a proposal method');
+    await activate(propose);await activate(coordinates);await coordinates.waitFor({state:'hidden'});
+    await activate(propose);await activate(photo);await photo.waitFor({state:'hidden'});
+    assert.deepEqual(await methods(),['coordinates','photo']);
+    await page.getByLabel('Disable selection').check();await activate(propose);
+    assert.equal(await photo.getAttribute('aria-disabled'),'true');
+    await page.keyboard.press('Escape');await page.getByLabel('Disable selection').uncheck();
     const multiple=page.getByRole('region',{name:'Attach photos',exact:true});
     const single=page.getByRole('region',{name:'Replacement photo selection',exact:true});
     await multiple.waitFor();
@@ -49,13 +74,13 @@ try{
     assert.equal(await camera.getAttribute('capture'),'environment');
     assert.equal(await camera.getAttribute('multiple'),null);
     for(let i=0;i<2;i++){
-      const chooser=page.waitForEvent('filechooser');await choose.click();await(await chooser).setFiles(file);
+      const chooser=page.waitForEvent('filechooser');await activate(choose);await(await chooser).setFiles(file);
       await page.waitForFunction(n=>window.photoSources.received.length===n,i+1);
       assert.equal(await library.inputValue(),'','Reset allows selecting the same file again');
     }
     await library.setInputFiles([]);assert.equal((await records()).length,2,'Cancel does not mutate the draft');
     if(mobile){
-      const chooser=page.waitForEvent('filechooser');await multiple.getByRole('button',{name:'Take photo',exact:true}).click();
+      const chooser=page.waitForEvent('filechooser');await activate(multiple.getByRole('button',{name:'Take photo',exact:true}));
       assert.equal(await(await chooser).element().getAttribute('capture'),'environment');
       await(await chooser).setFiles(file);await page.waitForFunction(()=>window.photoSources.received.length===3);
       const bounds=await choose.boundingBox();assert.ok(bounds.height>=48);
@@ -77,8 +102,12 @@ try{
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await page.evaluate(()=>window.photoSources.language('pt'));
     await page.getByRole('button',{name:mobile?'Escolher fotografias':'Procurar fotografias',exact:true}).first().waitFor();
+    if(mobile)await page.getByRole('button',{name:'Tirar fotografia',exact:true}).first().waitFor();
+    await activate(page.getByRole('button',{name:'Propor',exact:true}));
+    await page.getByRole('menuitem',{name:'A partir de coordenadas',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({mobile,libraryAndCaptureInputs:true,multipleAndSingleDrops:true,disabledAndBusy:true,originalBytes:true,portuguese:true}));
+    console.log(JSON.stringify({mobile,proposalMenuSelectionAndDismissal:true,libraryAndCaptureInputs:true,multipleAndSingleDrops:true,disabledAndBusy:true,originalBytes:true,portuguese:true}));
     await context.close();
   }
 }finally{await browser?.close();if(server)await new Promise(resolve=>server.close(resolve));await rm(directory,{recursive:true,force:true});}
