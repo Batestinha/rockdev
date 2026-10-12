@@ -27,6 +27,8 @@ export const portugueseInterface: Record<string,string> = {
   "Approach paths": "Caminhos de aproximação",
   "Show approach paths": "Mostrar caminhos de aproximação",
   "Scan coverage": "Cobertura da análise",
+  "Discovery candidates": "Candidatos de descoberta",
+  "Buildings": "Edifícios",
   "Basemap": "Mapa base",
   "Topographic": "Topográfico",
   "Plain": "Simples",

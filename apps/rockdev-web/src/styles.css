@@ -888,6 +888,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend .raster-layer-panel--compact .ant-collapse-content-box { padding: 4px 0 !important; }
 .legend-outline { width: 16px; height: 16px; border: 2px solid; flex-shrink: 0; }
 .map-hit-chooser { width: 100%; }
+.map-hit-chooser .ant-collapse-header { min-height: 44px; align-items: center !important; }
 .map-hit-choice.ant-btn { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 54px; height: auto; padding: 8px 10px; white-space: normal; text-align: left; }
 .map-hit-choice > span,.map-hit-choice > small { font-size: 12px; color: var(--workspace-52645b); }
 @media(max-width:800px){.map-legend-content .map-tool-toggle,.legend-filter-row{min-height:44px}.rockdev-map-legend .raster-layer-panel--compact .ant-btn,.legend-filter-heading .ant-btn{min-height:40px}}

@@ -7,6 +7,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   const title=()=>evaluate(`document.querySelector('${detail} .workspace-panel-title')?.textContent`);
   const markerIds=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).map(feature=>feature.properties.id)`);
   const footprints=()=>evaluate(`(async()=>{const source=${map}.getSource('rockdev-selected-footprint');return source?(await source.getData()).features.map(feature=>feature.properties):[];})()`);
+  const categoryHeader=kind=>`.map-hit-chooser .ant-collapse-item:has([data-map-hit-category="${kind}"]) > .ant-collapse-header`;
+  const categories=()=>evaluate("[...document.querySelectorAll('[data-map-hit-category]')].map(label=>({kind:label.dataset.mapHitCategory,expanded:label.closest('.ant-collapse-header').getAttribute('aria-expanded')==='true'}))");
+  const visibleChoices=()=>evaluate("[...document.querySelectorAll('.map-hit-choice')].filter(button=>button.getClientRects().length).map(button=>button.querySelector('strong').textContent)");
   const settled=async()=>{
     await eventually(()=>evaluate(`!${map}.isMoving()`));
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
@@ -94,14 +97,26 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(await evaluate(`${map}.getLayer('rockdev-selected-footprint-casing')?.type==='line'`));
   await record('level-coloured-boundaries-and-object-swatches',true);
   await record('explicit-open-path-retains-sibling-footprints-at-all-levels',true);
-  // Candidate + promoted place are distinct hits: do not silently prefer a type.
+  // Keep all hits, with Rockdev places first and expanded. Other categories
+  // remain available behind their own headers without moving the camera.
   const beforeOverlap=await camera();await tap(navigationBoulder.location.coordinates);
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeOverlap);
-  assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice strong').length"),2);
+  assert.deepEqual(await categories(),[{kind:'PLACE',expanded:true},{kind:'CANDIDATE',expanded:false}]);
+  assert.deepEqual(await visibleChoices(),[navigationBoulder.name]);
+  await click(categoryHeader('CANDIDATE'));
+  await eventually(async()=> (await visibleChoices()).length===2);
+  assert.equal(await camera(),beforeOverlap);
+  await click(categoryHeader('PLACE'));
+  await eventually(async()=> (await visibleChoices()).length===1);
+  await click(categoryHeader('PLACE'));
+  await click(categoryHeader('CANDIDATE'));
+  await eventually(async()=> (await visibleChoices()).length===1);
+  await record('overlap-categories-put-rockdev-first-and-expand-only-places-by-default',true);
   await evaluate("document.querySelector('.map-hit-choice').focus()");await delay(100);assert.equal(await camera(),beforeOverlap);
   for(let refresh=0;refresh<3;refresh++){
   await click('[aria-label="Show Potential · Machine"]');
-  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===1"));
+  await eventually(async()=> (await categories()).length===1);
+  assert.deepEqual(await visibleChoices(),[navigationBoulder.name]);
   assert.equal(await title(),'Choose an object','Reconciliation must not silently select the remaining result');
   assert.equal(await camera(),beforeOverlap);
   await click('[aria-label="Show Potential · Machine"]');
@@ -110,7 +125,8 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(()=>evaluate(`${map}.queryRenderedFeatures(${map}.project(${JSON.stringify(navigationBoulder.location.coordinates)}),
     {layers:['rockdev-detector-candidates']}).length>0`));
   await settled();await tap(navigationBoulder.location.coordinates);
-  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice strong').length===2"));
+  await eventually(async()=> (await categories()).length===2);
+  assert.deepEqual(await categories(),[{kind:'PLACE',expanded:true},{kind:'CANDIDATE',expanded:false}]);
   assert.equal(await camera(),beforeOverlap,'Repeated filter refreshes must keep the chooser camera stationary');
   }
   await choose(navigationBoulder.name,true);await eventually(async()=>await title()===navigationBoulder.name);
@@ -143,6 +159,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeCluster);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('objects at this location')"));
   assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-frame .map-hit-chooser').length"),0);
+  assert.deepEqual(await categories(),[{kind:'CANDIDATE',expanded:false}]);
+  await click(categoryHeader('CANDIDATE'));
+  await eventually(async()=> (await visibleChoices()).length>0);
   await click('.map-hit-choice');await eventually(()=>evaluate("!!new URL(location.href).searchParams.get('candidate')"));
   await click(`${detail} .workspace-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
   await record('clusters-use-shared-panel-chooser-and-back-restores-it',true);
@@ -204,7 +223,15 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await touch(target);await eventually(async()=>await title()==='Choose an object');
   assert.equal(await camera(),mobileCamera);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
-  assert(await evaluate("[...document.querySelectorAll('.map-hit-choice')].every(button=>button.getBoundingClientRect().height>=44)"));
+  assert.deepEqual(await categories(),[{kind:'PLACE',expanded:true},{kind:'CANDIDATE',expanded:false}]);
+  assert(await evaluate("[...document.querySelectorAll('.map-hit-chooser .ant-collapse-header')].every(header=>header.getBoundingClientRect().height>=44)"));
+  await touchControl(categoryHeader('CANDIDATE'));
+  await eventually(async()=> (await visibleChoices()).length===2);
+  assert.equal(await camera(),mobileCamera);
+  await touchControl(categoryHeader('CANDIDATE'));
+  await eventually(async()=> (await visibleChoices()).length===1);
+  assert(await evaluate("[...document.querySelectorAll('.map-hit-choice')].filter(button=>button.getClientRects().length).every(button=>button.getBoundingClientRect().height>=44)"));
+  await record('mobile-touch-expands-and-collapses-result-categories',true);
   await evaluate(`(()=>{const button=[...document.querySelectorAll('.map-hit-choice')].find(button=>button.querySelector('strong').textContent===${JSON.stringify(navigationBoulder.name)});button.dataset.mobileChoice='true';})()`);
   await touchControl('[data-mobile-choice]');await eventually(async()=>await title()===navigationBoulder.name);
   assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId&&item.interactive));
