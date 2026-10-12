@@ -15,7 +15,7 @@ export async function waydroidFirefox({binary,runtime,serial}){
   const base='http://127.0.0.1:'+port;let session,url='about:blank';
   async function request(path,body){
     const r=await fetch(base+path,{method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});
-    const value=(await r.json()).value;if(!r.ok)throw Error('WebDriver command failed: '+(value?.error??r.status));return value;
+    const value=(await r.json()).value;if(!r.ok)throw Error('WebDriver command failed: '+(value?.error??r.status)+(path==='/session'?': '+String(value?.message??'').slice(0,1000):''));return value;
   }
   async function close(){try{if(session)await fetch(base+'/session/'+session,{method:'DELETE',signal:AbortSignal.timeout(15000)});}finally{child.kill('SIGTERM');}}
   try{

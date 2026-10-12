@@ -10,9 +10,10 @@ import {chromium,firefox,_android} from 'playwright-core';
 import {machineCredential,loginMachine} from './live-map-development-session.mjs';
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {workspaceHttpFixture} from './workspace-http-fixture.mjs';
+import {pointPolicyChecks} from './point-cloud-policy-http-fixture.mjs';
 import {isolatedBrowserHeaders} from './workspace-drawpile-boundary.mjs';
 process.umask(0o077);
-const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
 for(const key of ['credentials','output','fixture','runtime'])assert.equal(resolve(args[key]),args[key]);
 const role=args.role??'admin';assert(['admin','viewer'].includes(role));
@@ -40,7 +41,7 @@ async function fillLabel(label,value){
     if(!field)throw Error('Labeled input is missing');field.setAttribute('data-combined-field','true');},label);
   await page.locator('[data-combined-field]').fill(value);
 }
-const visibleText=()=>page.evaluate(()=>document.querySelector('#workspace-context')?.innerText??'');
+const visibleText=()=>page.evaluate(()=>{const rail=document.querySelector('#workspace-context');return rail?.getClientRects().length?rail.innerText:'';});
 try{
   if(args.browser==='waydroid-firefox'){
     webdriver=await waydroidFirefox({binary:join(args.runtime,'geckodriver'),runtime,serial});page=webdriver.page;resources.browserVersion=webdriver.version;
@@ -65,6 +66,7 @@ try{
   server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://127.0.0.1:'+port);
+      if(url.pathname==='/__validation/point-cloud-policy'&&args['database-container']){const result=await pointPolicyChecks(args['database-container']);res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
       if(url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
       if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/')||url.pathname.startsWith('/tiles/')){
         let data='';for await(const chunk of req){data+=chunk;if(data.length>1024**2)throw Error('Fixture request too large');}
@@ -119,6 +121,7 @@ try{
     assert.equal(label,language==='pt'?'Visão geral':'Overview');
     await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
   }
+  if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});assert(validation.passed,JSON.stringify(validation));record(stage,validation);}
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
 }catch(error){
@@ -135,3 +138,7 @@ try{
   if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   await rm(runtime,{recursive:true,force:true});
 }
+
+// Android's experimental transport can keep an idle ADB socket after close.
+// All owned profiles, forwards and server connections are closed above.
+process.exit(process.exitCode??0);

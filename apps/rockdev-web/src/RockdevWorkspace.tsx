@@ -559,7 +559,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);
     if(isCompactWorkspace()){
       setLegendOpen(false);
-      const nextDetent=next.place||next.candidate?'intermediate':'closed';setSheetDetent(nextDetent);setPanelOpen(nextDetent!=='closed');
+      const nextDetent=next.place||next.candidate?'intermediate':next.panel?'near-full':'closed';setSheetDetent(nextDetent);setPanelOpen(nextDetent!=='closed');
     }};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
   useEffect(()=>{const url=new URL(window.location.href),before=url.search;
