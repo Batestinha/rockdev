@@ -31,6 +31,9 @@ describe.skipIf(!file)('immutable ICNF union and original memberships',()=>{
         expect((await icnfTile(db,{releaseId:id,z,x,y})).length).toBeGreaterThan(0);
       }
       await refreshIcnfComposite(pool);expect((await icnfCatalog(db)).layer.snapshotId).toBe(id);
+      await db.query("UPDATE rockdev.scanning_source_packages SET next_refresh_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[sources[0].id]);
+      expect((await icnfCatalog(db)).layer.status).toBe('STALE');
+      expect((await identifyIcnf(db,{coordinate:[-7,41]})).status).toBe('STALE');
       await db.query('UPDATE rockdev.overlay_sources SET publication_allowed=false WHERE source_id=$1',[sources[0].id]);
       expect((await icnfCatalog(db)).layer.tiles).toBe(null);
       await expect(icnfTile(db,{releaseId:id,z:0,x:0,y:0})).rejects.toMatchObject({code:'overlay_object_unavailable'});

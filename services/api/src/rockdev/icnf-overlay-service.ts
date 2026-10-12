@@ -16,6 +16,13 @@ async function sources(db:DiscoveryDatabase){
   return rows.map(r=>IcnfReleaseSourceSchema.parse({...r,acquiredAt:r.acquiredAt.toISOString()}));
 }
 type Release={id:string;sources:unknown;created_at:Date;failure:string|null};
+async function sourceRefreshStale(db:DiscoveryDatabase,snapshotIds:string[]){
+  return (await db.query<{stale:boolean}>(`SELECT EXISTS(
+    SELECT 1 FROM rockdev.scanning_source_snapshots s JOIN rockdev.scanning_source_packages p ON p.id=s.source_id
+    WHERE s.id=ANY($1::uuid[]) AND (p.next_refresh_at<=clock_timestamp() OR p.revision<>s.source_revision OR EXISTS(
+      SELECT 1 FROM rockdev.scanning_source_snapshots newer WHERE newer.source_id=p.id AND newer.created_at>s.created_at AND newer.state='FAILED'))
+  ) stale`,[snapshotIds])).rows[0]!.stale;
+}
 async function release(db:DiscoveryDatabase,id?:string){
   const row=(await db.query<Release>(`SELECT r.*,a.failure FROM rockdev.icnf_overlay_activation a
     JOIN rockdev.icnf_overlay_releases r ON r.id=coalesce($1::uuid,a.release_id) WHERE a.singleton`,[id??null])).rows[0];
@@ -28,7 +35,7 @@ async function release(db:DiscoveryDatabase,id?:string){
   return {...row,sources:manifest};
 }
 export async function icnfCatalog(db:DiscoveryDatabase){
-  const current=await release(db),available=await sources(db),stale=!!current&&(!!current.failure||discoveryDigest(current.sources)!==discoveryDigest(available));
+  const current=await release(db),available=await sources(db),stale=!!current&&(!!current.failure||discoveryDigest(current.sources)!==discoveryDigest(available)||await sourceRefreshStale(db,current.sources.map(s=>s.snapshotId)));
   return IcnfOverlayCatalogSchema.parse({schemaVersion:1,processingVersion:1,sources:current?.sources??[],expectedSources:18,
     layer:{id:ICNF_COMPOSITE_ID,key:'icnf.composite',title:'ICNF',group:'CONSERVATION',color:'#16856f',snapshotId:current?.id??null,
       status:current?(stale?'STALE':'READY'):available.length?'PENDING':'UNAVAILABLE',failure:current?.failure??null,
@@ -87,7 +94,7 @@ export async function identifyIcnf(db:DiscoveryDatabase,raw:unknown){
     AND ($4::text IS NULL OR s.source_id::text||':'||f.feature_key>$4) ORDER BY cursor LIMIT 51`,
     [current.sources.map(s=>s.snapshotId),...q.coordinate,q.cursor??null])).rows;
   return IcnfIdentifyResponseSchema.parse({schemaVersion:1,releaseId:current.id,
-    status:current.failure||discoveryDigest(current.sources)!==discoveryDigest(available)?'STALE':'READY',sources:current.sources,expectedSources:18,
+    status:current.failure||discoveryDigest(current.sources)!==discoveryDigest(available)||await sourceRefreshStale(db,current.sources.map(s=>s.snapshotId))?'STALE':'READY',sources:current.sources,expectedSources:18,
     items:rows.slice(0,50).map(overlayFeature),nextCursor:rows.length>50?rows[49]!.cursor:null});
 }
 export async function icnfTile(db:DiscoveryDatabase,raw:unknown){
