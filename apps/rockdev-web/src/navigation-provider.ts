@@ -34,13 +34,16 @@ export function createNavigationProvider(online:()=>boolean):NavigationProvider 
       let onlineFailure:Error|undefined;
       if(online()){
         let response:Response|undefined;
-        try{response=await apiRequest('/v4/rockdev/navigation/route',{method:'POST',body:JSON.stringify(request),
+        try{response=await apiRequest('/v4/rockdev/navigation/route',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request),
           signal:AbortSignal.any([signal,AbortSignal.timeout(20_000)])});}
         catch{signal.throwIfAborted();onlineFailure=Error('Online routing is unavailable and this area is not downloaded');}
         if(response?.ok)return await boundedRouteBytes(response);
         if(response){
           await response.body?.cancel().catch(()=>undefined);
-          if(![408,429,502,503,504].includes(response.status))throw Error('No route is available. Check the selected points and travel mode.');
+          if(response.status===401)throw Error('Sign in again to calculate a route.');
+          if(response.status===403)throw Error('You do not have permission to calculate routes.');
+          if(response.status===422)throw Error('No route is available. Check the selected points and travel mode.');
+          if(![408,429,502,503,504].includes(response.status))throw Error('Route calculation failed. Please try again.');
           onlineFailure=Error('Online routing is unavailable and this area is not downloaded');
         }
       }

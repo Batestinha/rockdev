@@ -61,7 +61,7 @@ const server=createServer(async(req,res)=>{
 const requests={},unknown=[],errors=[],checks=[],visualChecks=[],functional=[],startCounts={'cesium-ion':0,'google-maps':0};
 let sharedAppearance={schemaVersion:1,revision:1,containerColors:{...DEFAULT_CONTAINER_BOUNDARY_COLORS},updatedAt:'2026-10-10T12:00:00.000Z',updatedBy:null};
 const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()},accountId='00000000-0000-4000-8000-000000000001';
-let browser,page,starts=0,rootHttpRequests=0,finishProfile,failed=false,failure,graphics,budgetZero=false;
+let browser,page,starts=0,rootHttpRequests=0,finishProfile,failed=false,failure,graphics,budgetZero=false,navigationFailure;
 const counts={total:0,queued:0,running:0,completed:0,retrying:0,skipped:0,unavailable:0};
 const progress=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date().toISOString(),
   paused:false,automaticScanning:true,manualCells:[],priority:0,scans:counts,lidar:counts,imagery:counts,
@@ -77,7 +77,7 @@ try{
   browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed,software:retention,firefoxPort:port}));
   graphics=await inspectBrowserRendering(browser,browserName,{headed,software:retention,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
   console.log(JSON.stringify({graphics,diagnosticOnly:true}));
-  const context=await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});page=await context.newPage();
+  const context=await browser.newContext({viewport:navigationTesting?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block'});page=await context.newPage();
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
   await page.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));});
   if(retention&&!providerTesting)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);
@@ -121,7 +121,10 @@ try{
       ?json({...catalog,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',trailRoutingGraph:undefined,navigationEnabled:true,navigationDatasets:[],sources:catalog.sources.filter(s=>s.sourceId==='ortofotos')})
       :route.fulfill({status:404,headers}); // Explicit legacy-catalog compatibility fixture.
     if(navigationTesting&&path==='/api/v4/rockdev/navigation/route'){
+      assert.equal(req.method(),'POST');
+      assert.equal(req.headers()['content-type']?.split(';')[0],'application/json','Navigation must send JSON to the real API parser');
       assert(['walking','cycling','car'].includes(req.postDataJSON().mode));
+      if(navigationFailure)return route.fulfill({status:navigationFailure,json:{error:'navigation_fixture_failure'},headers});
       return bytes(await readFile('apps/rockdev-web/test/fixtures/navigation/valhalla-osrm.json'),'application/json');
     }
     if(navigationTesting&&path==='/api/v5/rockdev/geology/context')return route.fulfill({status:503,json:{error:'fixture_geology_unavailable'},headers});
@@ -189,7 +192,7 @@ try{
     }else if(navigationTesting){
       await context.grantPermissions(['geolocation'],{origin:base});
       await context.setGeolocation({longitude:-93.2,latitude:44.9,accuracy:5});
-      await runWorkspaceNavigationChecks(page,{functional,output});
+      await runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure:status=>{navigationFailure=status;}});
     }else if(providerTesting){
       await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
         ...(refiningTerrain?{refineTerrain:async()=>{
@@ -308,7 +311,12 @@ try{
   assert.equal(checks.length,14);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
   }
 }catch(error){failed=true;failure=(error.stack??error.message).slice(0,2500);console.log(JSON.stringify({failure,unknown,errors}));
-  if(page){await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});
+  if(page){
+    if(navigationTesting){
+      const panel=await page.locator('.rockdev-navigation-panel').evaluate(element=>element.outerHTML).catch(()=>undefined);
+      if(panel)await writeFile(join(output,'failure-navigation-panel.html'),panel);
+    }
+    await page.screenshot({path:join(output,'failure.png')}).catch(()=>{});
     const navigation=await page.evaluate(()=>window.__navigationProfile?.snapshot()).catch(()=>undefined);
     if(navigation)await writeFile(join(output,'failure-profile.json'),JSON.stringify({navigation},null,2)+'\n');}
 }
