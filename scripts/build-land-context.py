@@ -110,7 +110,9 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
       CREATE VIRTUAL TABLE part_bounds USING rtree(id,west,east,south,north);''')
     count = 0; part_count = 0
     try:
-        for row in source.execute('SELECT '+','.join(map(quote,columns))+' FROM '+quote(table)+' ORDER BY '+quote(identity)):
+        # Stream storage order. Sorting a nationwide table by a non-indexed
+        # provider ID would spool its entire geometry inventory to temporary disk.
+        for row in source.execute('SELECT '+','.join(map(quote,columns))+' FROM '+quote(table)):
             values = dict(zip(columns,row)); blob = values.pop(geom)
             feature_id = values[identity]
             if feature_id is None or not str(feature_id).strip(): raise ValueError('Empty feature identity')
