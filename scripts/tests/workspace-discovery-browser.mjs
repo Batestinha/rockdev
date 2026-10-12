@@ -63,7 +63,7 @@ if (mode === "build") {
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
     "apps/rockdev-web/src/LnegSheetLegendDrawer.tsx", "apps/rockdev-web/src/lneg-sheet-legend-api.ts", "apps/rockdev-web/src/geology-context-api.ts", "apps/rockdev-web/src/actor-labels-api.ts", "apps/rockdev-web/src/PlaceInventory.tsx", "apps/rockdev-web/src/inventory-row-model.ts", "apps/rockdev-web/src/workspace-location.ts",
     "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/connected-draft-store.ts", "apps/rockdev-web/src/server-contract.ts",
-    "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
+    "apps/rockdev-web/test/browser-workspace-discovery.tsx", "apps/rockdev-web/test/label-browser-proof.ts", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
     "apps/rockdev-web/src/discovery-coverage-layer.ts", "apps/rockdev-web/src/useDiscoveryProgress.ts",
     "apps/rockdev-web/src/priority-selection.ts", "apps/rockdev-web/src/use-priority-selection.ts", "apps/rockdev-web/src/DiscoveryScanControls.tsx", "apps/rockdev-web/src/PriorityRulesPanel.tsx",

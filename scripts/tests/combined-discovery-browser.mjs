@@ -14,7 +14,7 @@ import {pointPolicyChecks} from './point-cloud-policy-http-fixture.mjs';
 import {nativePointChecks} from './point-cloud-native-http-fixture.mjs';
 import {isolatedBrowserHeaders} from './workspace-drawpile-boundary.mjs';
 process.umask(0o077);
-const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container','native-host'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container','native-host','label-archive'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
 if(args['native-host'])assert.equal(args['native-host'],'strongsidecar');
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
 for(const key of ['credentials','output','fixture','runtime'])assert.equal(resolve(args[key]),args[key]);
@@ -68,6 +68,12 @@ try{
   server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://127.0.0.1:'+port);
+      if(url.pathname==='/__validation/labels.pmtiles'&&args['label-archive']){
+        const bytes=await readFile(args['label-archive']);assert(bytes.length<2*1024**2);
+        const range=/^bytes=(\d+)-(\d+)$/u.exec(req.headers.range??'');assert(range,'Archive requests must use byte ranges');
+        const start=Number(range[1]),end=Math.min(Number(range[2]),bytes.length-1);assert(start>=0&&start<=end);
+        res.writeHead(206,{'content-type':'application/octet-stream','content-length':end-start+1,'content-range':`bytes ${start}-${end}/${bytes.length}`,etag:'"'+createHash('sha256').update(bytes).digest('hex')+'"'});res.end(bytes.subarray(start,end+1));return;
+      }
       if(url.pathname==='/__validation/point-cloud-policy'&&args['database-container']){const result=await pointPolicyChecks(args['database-container']);res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
       if(url.pathname==='/__validation/native-points'&&args['native-host']){const result=await nativePointChecks();res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
       if(url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
@@ -145,6 +151,15 @@ try{
     const validation=await page.evaluate(()=>window.nativePointValidation);
     await writeFile(join(args.output,'native-validation.json'),JSON.stringify(validation,null,2)+'\n');
     assert(validation.passed,JSON.stringify(validation));record(stage,validation);
+  }
+  if(args['label-archive']){
+    stage='encoded-label-browser';
+    await page.evaluate(()=>{window.labelValidation={pending:true};window.labelBrowserProof().then(result=>{window.labelValidation=result;}).catch(error=>{window.labelValidation={passed:false,error:String(error)};});});
+    const until=Date.now()+90000;while(Date.now()<until&&await page.evaluate(()=>window.labelValidation.pending===true))await page.waitForTimeout(250);
+    const validation=await page.evaluate(()=>{const {cleanup,...result}=window.labelValidation;return result;});
+    await writeFile(join(args.output,'label-validation.json'),JSON.stringify(validation,null,2)+'\n');
+    assert(validation.passed,JSON.stringify(validation));await page.screenshot({path:join(args.output,'encoded-labels.png')});record(stage,validation);
+    await page.evaluate(()=>window.labelValidation.cleanup());
   }
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);

@@ -1,4 +1,6 @@
 import './osm-fixture.js';
+import {labelBrowserProof} from './label-browser-proof.js';
+(window as unknown as {labelBrowserProof:typeof labelBrowserProof}).labelBrowserProof=labelBrowserProof;
 // Explicit local browser regression: a synthetic actor, real Workspace/provider,
 // and network fixtures supplied by the runner. No authentication or field writes.
 import {AppShell} from '../../../packages/web-ui/src/shell.js';
