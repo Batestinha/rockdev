@@ -81,8 +81,9 @@ try{
         let data='';for await(const chunk of req){data+=chunk;if(data.length>1024**2)throw Error('Fixture request too large');}
         return await fixture.handle({requestId:res,request:{url:url.href,method:req.method,postData:data}});
       }
-      const root=url.pathname.startsWith('/map-assets/')?join(repository,'apps/rockdev-web/public'):join(args.fixture,'static');
-      const path=resolve(root,'.'+decodeURIComponent(url.pathname));assert(path.startsWith(root+'/'));
+      const cesiumAsset=url.pathname.startsWith('/cesium/');
+      const root=cesiumAsset?join(repository,'node_modules/cesium/Build/Cesium'):url.pathname.startsWith('/map-assets/')?join(repository,'apps/rockdev-web/public'):join(args.fixture,'static');
+      const path=resolve(root,'.'+decodeURIComponent(cesiumAsset?url.pathname.slice(7):url.pathname));assert(path.startsWith(root+'/'));
       let bytes=await readFile(path);
       if(extname(path)==='.html')bytes=Buffer.from(bytes.toString().replace('<head>','<head><script>window.machineSession='+JSON.stringify(live.session).replaceAll('<','\\u003c')+';</script>'));
       res.writeHead(200,{'content-type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.ttf':'font/ttf','.pbf':'application/octet-stream'})[extname(path)]??'application/octet-stream',...isolatedBrowserHeaders});res.end(bytes);
@@ -155,7 +156,7 @@ try{
   }
   if(args['label-archive']){
     stage='encoded-label-browser';
-    await page.evaluate(()=>{window.labelValidation={pending:true};window.labelBrowserProof().then(result=>{window.labelValidation=result;}).catch(error=>{window.labelValidation={passed:false,error:String(error)};});});
+    await page.evaluate(()=>{window.CESIUM_BASE_URL='/cesium/';window.labelValidation={pending:true};window.labelBrowserProof().then(result=>{window.labelValidation=result;}).catch(error=>{window.labelValidation={passed:false,error:String(error)};});});
     const until=Date.now()+90000;while(Date.now()<until&&await page.evaluate(()=>window.labelValidation.pending===true))await page.waitForTimeout(250);
     const validation=await page.evaluate(()=>{const {cleanup,...result}=window.labelValidation;return result;});
     await writeFile(join(args.output,'label-validation.json'),JSON.stringify(validation,null,2)+'\n');
