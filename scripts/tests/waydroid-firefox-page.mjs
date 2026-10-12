@@ -11,7 +11,9 @@ export async function waydroidFirefox({binary,runtime,serial}){
   await mkdir(runtime,{recursive:true,mode:0o700});
   const reserve=createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));
   const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
-  const child=spawn(binary,['--host','127.0.0.1','--port',String(port),'--log','fatal'],{stdio:'ignore',env:{...process.env,TMPDIR:runtime}});
+  // Android's scoped external storage rejects profile pushes. The dedicated
+  // internal test_root is readable by GeckoView and removed by geckodriver.
+  const child=spawn(binary,['--host','127.0.0.1','--port',String(port),'--android-storage','internal','--log','fatal'],{stdio:'ignore',env:{...process.env,TMPDIR:runtime}});
   const base='http://127.0.0.1:'+port;let session,url='about:blank';
   async function request(path,body){
     const r=await fetch(base+path,{method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});

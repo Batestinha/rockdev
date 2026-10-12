@@ -27,7 +27,7 @@ from scipy.sparse.csgraph import connected_components
 from shapely.geometry import Point, MultiPoint, shape, mapping, box
 from shapely.ops import transform
 from shapely import intersects_xy
-from pyproj import Transformer
+from discovery_crs import PointTransformer as Transformer
 
 ENGINE = "POINT_CLOUD_V1"
 WINDOW = 64

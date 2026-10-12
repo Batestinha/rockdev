@@ -62,10 +62,8 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
             result=subprocess.run(["pdal","info","--metadata",str(path)],check=True,timeout=120,capture_output=True)
             if len(result.stdout)>2*1024**2:raise ValueError("LAZ metadata exceeds its bound")
             metadata=json.loads(result.stdout)["metadata"]
-            from pyproj import CRS
-            crs=CRS.from_wkt(metadata["srs"]["wkt"])
-            horizontal=crs.sub_crs_list[0] if crs.is_compound else crs
-            if horizontal.to_epsg()!=3763 or metadata["major_version"]!=1 or metadata["minor_version"]!=4 or metadata["dataformat_id"]!=8 or metadata["compressed"] is not True:
+            crs=rasterio.crs.CRS.from_wkt(metadata["srs"]["wkt"])
+            if not matches_horizontal_crs(crs,"EPSG:3763") or metadata["major_version"]!=1 or metadata["minor_version"]!=4 or metadata["dataformat_id"]!=8 or metadata["compressed"] is not True:
                 raise ValueError("raw LiDAR differs from its reviewed native profile")
             count=metadata["count"]
             bounds=[metadata[k] for k in ("minx","miny","maxx","maxy")]

@@ -15,7 +15,7 @@ import re
 import tempfile
 from shapely.geometry import shape, box
 from shapely.ops import transform
-from pyproj import Transformer
+from discovery_crs import PointTransformer as Transformer
 
 KINDS = ('BOULDER', 'LOW_CLIFF', 'CLIFF_TO_APRON')
 PARTITIONS = ('TRAIN', 'VALIDATION', 'TEST')
