@@ -2,7 +2,7 @@
  * and real-source evaluation. A failed gate changes neither jobs nor policy. */
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
-import {isAbsolute} from 'node:path';
+import {isAbsolute,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import pg from 'pg';
 import {z} from 'zod';
@@ -13,7 +13,8 @@ const Counts=z.object({positives:z.number().int().nonnegative(),negatives:z.numb
   .refine(v=>v.truePositives+v.falseNegatives===v.positives&&v.precision===(v.truePositives/(v.truePositives+v.falsePositives)||0)&&v.recall===(v.truePositives/v.positives||0));
 const Class=z.object({positives:z.number().int().min(100),negatives:z.number().int().min(50),positiveGroups:z.number().int().min(5),maskedPositives:z.number().int().nonnegative(),
   accepted:z.literal(true),partitions:z.object({TRAIN:Counts,VALIDATION:Counts,TEST:Counts}).strict()}).strict()
-  .refine(v=>[v.partitions.VALIDATION,v.partitions.TEST].every(p=>p.positives>0&&p.negatives>0&&p.precision>=.9&&p.recall>=.8));
+  .refine(v=>[v.partitions.VALIDATION,v.partitions.TEST].every(p=>p.positives>0&&p.negatives>0&&p.precision>=.9&&p.recall>=.8)
+    &&['positives','negatives','maskedPositives'].every(k=>Object.values(v.partitions).reduce((sum,p)=>sum+p[k as 'positives'|'negatives'|'maskedPositives'],0)===v[k as 'positives'|'negatives'|'maskedPositives']));
 const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Receipt=z.object({contract:z.literal('topomare.rockdev.point-cloud-quality.v1'),engine:z.literal('POINT_CLOUD_V1'),
   workerImageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),implementationSha256:Sha,manifestSha256:Sha,
@@ -33,6 +34,12 @@ if(raw.length!==6)throw Error('Usage: activate-point-cloud-policy.ts --quality /
 for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--worker-image','--water-snapshot'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
 const text=await bounded(options['--quality']!,16*1024**2),receipt=Receipt.parse(JSON.parse(text));
 if(receipt.workerImageDigest!==options['--worker-image'])throw Error('Evaluation must bind the worker image being activated');
+// A digest without retained bytes is insufficient evidence for activation.
+for(const [sha,suffix] of [[receipt.manifestSha256,'manifest'],...receipt.evidence.flatMap(e=>[
+  [e.workSha256,'work'],[e.annotationSha256,'annotations'],[e.reviewReceiptSha256,'review'],[e.runSha256,'run']])] as [string,string][]){
+  const bytes=await bounded(join(options['--quality']!+'.evidence',sha+'.'+suffix+'.json'),32*1024**2);
+  if(createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('Retained quality evidence differs from its receipt');
+}
 const hash=createHash('sha256').update(text.trimEnd()).digest('hex');
 const databaseFile=process.env.ROCKDEV_DATABASE_URL_FILE;if(!databaseFile)throw Error('ROCKDEV_DATABASE_URL_FILE is required');
 const client=new pg.Client({connectionString:(await bounded(databaseFile,4096,true)).trim()});

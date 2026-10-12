@@ -11,9 +11,11 @@ import {machineCredential,loginMachine} from './live-map-development-session.mjs
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {workspaceHttpFixture} from './workspace-http-fixture.mjs';
 import {pointPolicyChecks} from './point-cloud-policy-http-fixture.mjs';
+import {nativePointChecks} from './point-cloud-native-http-fixture.mjs';
 import {isolatedBrowserHeaders} from './workspace-drawpile-boundary.mjs';
 process.umask(0o077);
-const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container','native-host'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+if(args['native-host'])assert.equal(args['native-host'],'strongsidecar');
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
 for(const key of ['credentials','output','fixture','runtime'])assert.equal(resolve(args[key]),args[key]);
 const role=args.role??'admin';assert(['admin','viewer'].includes(role));
@@ -67,6 +69,7 @@ try{
     try{
       const url=new URL(req.url,'http://127.0.0.1:'+port);
       if(url.pathname==='/__validation/point-cloud-policy'&&args['database-container']){const result=await pointPolicyChecks(args['database-container']);res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
+      if(url.pathname==='/__validation/native-points'&&args['native-host']){const result=await nativePointChecks();res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(result));return;}
       if(url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
       if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/')||url.pathname.startsWith('/tiles/')){
         let data='';for await(const chunk of req){data+=chunk;if(data.length>1024**2)throw Error('Fixture request too large');}
@@ -122,6 +125,12 @@ try{
     await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
   }
   if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});assert(validation.passed,JSON.stringify(validation));record(stage,validation);}
+  if(args['native-host']){
+    stage='native-laz-mechanics';
+    await page.evaluate(()=>{window.nativePointValidation={pending:true};fetch('/__validation/native-points',{method:'POST'}).then(r=>r.json()).then(result=>{window.nativePointValidation=result;}).catch(()=>{window.nativePointValidation={passed:false,error:'Native check failed'};});});
+    const until=Date.now()+190000;while(Date.now()<until&&await page.evaluate(()=>window.nativePointValidation.pending===true))await page.waitForTimeout(500);
+    const validation=await page.evaluate(()=>window.nativePointValidation);assert(validation.passed,JSON.stringify(validation));record(stage,validation);
+  }
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
 }catch(error){
@@ -132,7 +141,7 @@ try{
 }finally{
   await writeFile(join(args.output,'report.json'),JSON.stringify({sourceCommit,...resources,authenticated,checks,errors,fixtureErrors:fixture?.errors??[],passed:!process.exitCode},null,2)+'\n');
   const bounded=async fn=>{let timer;try{await Promise.race([fn(),new Promise(resolve=>{timer=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timer);}};
-  if(context)await bounded(()=>context.close());if(webdriver)await bounded(()=>webdriver.close());if(device)await bounded(()=>device.close());
+  if(context)await bounded(()=>context.close());if(webdriver)await webdriver.close().catch(()=>{});if(device)await bounded(()=>device.close());
   if(args.browser==='waydroid-chromium')spawnSync('adb',['-s',serial,'shell','am','force-stop','org.chromium.chrome']);
   if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
   if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

@@ -30,7 +30,15 @@ export async function waydroidFirefox({binary,runtime,serial}){
     async function evaluate(fn,arg){return command('/execute/async',{script:`const done=arguments[arguments.length-1];Promise.resolve((${fn.toString()})(arguments[0])).then(v=>done({ok:true,value:v}),()=>done({ok:false}));`,args:[arg??null]}).then(r=>{assert(r.ok,'Browser evaluation failed');return r.value;});}
     const refreshUrl=async()=>{url=await command('/url');return url;};
     const locator=selector=>{
-      async function element(){const r=await command('/element',{using:'css selector',value:selector});return r['element-6066-11e4-a52e-4f735466cecf'];}
+      async function element(){
+        const until=Date.now()+30000;
+        while(Date.now()<until){
+          const r=await command('/execute/sync',{script:'return [...document.querySelectorAll(arguments[0])].find(e => e.getClientRects().length > 0) || null;',args:[selector]});
+          if(r)return r['element-6066-11e4-a52e-4f735466cecf'];
+          await pause(100);
+        }
+        throw Error('Visible browser element did not appear');
+      }
       const api={first:()=>api,isVisible:async()=>{await refreshUrl();return evaluate(s=>[...document.querySelectorAll(s)].some(e=>e.getClientRects().length>0),selector);},
         click:async()=>{const id=await element();await command('/element/'+id+'/click',{});await refreshUrl();},
         fill:async text=>{const id=await element();await command('/element/'+id+'/clear',{});await command('/element/'+id+'/value',{text});},

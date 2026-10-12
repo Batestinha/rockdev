@@ -32,7 +32,18 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
-def evaluate(manifest, root, source_root, acquisition_root, worker_image):
+def retained(directory, name, value):
+    data = canonical(value)
+    path = directory / name
+    if path.exists():
+        if path.is_symlink() or path.read_bytes() != data:
+            raise ValueError('Retained evaluation evidence changed')
+        return
+    with path.open('xb') as output:
+        output.write(data)
+
+
+def evaluate(manifest, root, source_root, acquisition_root, worker_image, evidence_directory):
     if manifest.get('contract') != 'topomare.rockdev.point-cloud-ground-truth.v1':
         raise ValueError('A versioned, reviewed ground-truth manifest is required')
     cases = manifest.get('cases', [])
@@ -41,6 +52,8 @@ def evaluate(manifest, root, source_root, acquisition_root, worker_image):
     spec = importlib.util.spec_from_file_location('point_detector', Path(__file__).with_name('discover-point-cloud.py'))
     native = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(native)
+    evidence_directory.mkdir(mode=0o700)
+    retained(evidence_directory, hashlib.sha256(canonical(manifest)).hexdigest()+'.manifest.json', manifest)
     groups, objects, regions, issued = {}, set(), [], []
     project = Transformer.from_crs('EPSG:4326', 'EPSG:3763', always_xy=True)
     for case in cases:
@@ -74,6 +87,18 @@ def evaluate(manifest, root, source_root, acquisition_root, worker_image):
         annotations_sha = hashlib.sha256(canonical(annotations)).hexdigest()
         if annotations_sha != case.get('annotationsSha256'):
             raise ValueError('Annotations differ from the reviewed manifest')
+        review_path = Path(case['reviewReceiptFile'])
+        if review_path.is_absolute() or '..' in review_path.parts or not (root/review_path).resolve().is_relative_to(root.resolve()):
+            raise ValueError('Human review receipt must stay inside the manifest directory')
+        review = read_json(root/review_path)
+        if (hashlib.sha256(canonical(review)).hexdigest() != case['reviewReceiptSha256']
+                or review.get('contract') != 'topomare.rockdev.point-cloud-review.v1'
+                or review.get('workSha256') != work_sha or review.get('annotationsSha256') != annotations_sha
+                or review.get('fullyReviewed') is not True or not review.get('reviewerSubjectId') or not review.get('reviewedAt')):
+            raise ValueError('Human review receipt does not bind this complete review and source')
+        retained(evidence_directory, work_sha+'.work.json', work)
+        retained(evidence_directory, annotations_sha+'.annotations.json', annotations)
+        retained(evidence_directory, case['reviewReceiptSha256']+'.review.json', review)
         for annotation in annotations:
             identity = annotation['objectId']
             if identity in objects or annotation['kind'] not in KINDS or not isinstance(annotation['presence'], bool):
@@ -134,9 +159,11 @@ def evaluate(manifest, root, source_root, acquisition_root, worker_image):
                         # prediction, including duplicates and explicit negatives.
                         counts['falsePositives'] += 1
                 counts['falseNegatives'] += len(positives)-len(matched)
+            run_sha = hashlib.sha256(canonical(result['run'])).hexdigest()
+            retained(evidence_directory, run_sha+'.run.json', result['run'])
             evidence.append({'workSha256': work_sha, 'annotationSha256': case['annotationsSha256'],
                 'reviewReceiptSha256': case['reviewReceiptSha256'], 'partition': case['partition'], 'spatialGroup': case['spatialGroup'],
-                'runSha256': hashlib.sha256(canonical(result['run'])).hexdigest(), 'measurement': result['measurement']})
+                'runSha256': run_sha, 'measurement': result['measurement']})
     accepted = True
     for kind in KINDS:
         item = classes[kind]
@@ -166,7 +193,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', args.worker_image_digest):
         raise ValueError('Pin the evaluated worker image by digest')
-    receipt = evaluate(read_json(args.manifest), args.manifest.parent, args.source_root, args.acquisition_root, args.worker_image_digest)
+    if args.output.exists():
+        raise ValueError('Refusing to replace an immutable evaluation receipt')
+    receipt = evaluate(read_json(args.manifest), args.manifest.parent, args.source_root, args.acquisition_root,
+        args.worker_image_digest, args.output.with_name(args.output.name+'.evidence'))
     with args.output.open('xb') as output:
         output.write(canonical(receipt)+b'\n')
     print(json.dumps({'accepted': receipt['accepted'], 'receipt': str(args.output), 'sha256': hashlib.sha256(canonical(receipt)).hexdigest()}))
