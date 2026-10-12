@@ -1,4 +1,10 @@
 export const portugueseScanning:Record<string,string>={
+  'Source':'Fonte','Search':'Pesquisar','Loading…':'A carregar…',
+  'Map layer setup failed':'Não foi possível configurar as camadas do mapa',
+  'Map object request failed':'O pedido de objetos do mapa falhou',
+  'Could not add map objects':'Não foi possível adicionar os objetos do mapa',
+  'Could not refresh selections':'Não foi possível atualizar as seleções',
+  'Map layer tiles unavailable':'Os mosaicos das camadas do mapa estão indisponíveis',
   'Protected areas and forest layers':'Áreas protegidas e camadas florestais',
   'ICNF layers have not been configured.':'As camadas do ICNF ainda não foram configuradas.',
   'Set up ICNF layers':'Configurar camadas do ICNF',
