@@ -1,5 +1,40 @@
 # RockDev geospatial pipeline
 
+## Shared labels and display-only updates
+
+The shared label contract is `topomare.rockdev.osm-labels.v1` in
+`packages/contracts/src/osm-label-policy.ts`. Its coverage table pins the public
+Tracestrack reference revision; it does not claim parity with an unversioned live
+style. Named POIs use text, and supported unnamed amenities use unboxed Maki
+pictograms. Geographic names use the persistent OSM-labels switch; POI categories
+and road/trail visibility remain additional controls. Editing markers remain
+separate from basemap labeling.
+
+The outdoor extractor retains relevant addresses, aviation identifiers and route
+and boundary memberships. It deduplicates contained node/area labels before
+tiling. `build-outdoor-display.ts` adds `label_points` and `label_lines`, whole-area
+interior anchors outside holes, stable identities and display priorities. Address
+features stay in storage zoom 16 while becoming visible at display zoom 18.
+Readers inspect capability once per archive version and retain a compatibility
+path for immutable older packs. Self-hosted Noto Sans, glyphs and symbols are
+included in offline assets. Cesium and Google retain their connectivity requirements
+and share a deterministic 250-symbol ceiling.
+
+After qualifying new label readers, derive display data from the same retained
+OSM source bytes used by the current navigation release. Use
+`prepare-outdoor-deployment.ts --display-only /previous/manifest.json
+/new/outdoor-root /new/manifest.json` to publish a new immutable display archive,
+receipt and catalog revision. It checks the source identity and preserves navigation
+artifacts and previous release receipts. Existing offline packs continue working
+until replaced. This path does not permit overwriting a published archive.
+
+Run derivations and image builds through the host's guarded-build tool with
+calculated storage growth. Retain source and release receipts; remove only the
+recorded task-owned scratch resources. Acceptance must cover actual tile encoding,
+polygon holes, duplicate names, relation-only names, tile boundaries and zoom-18
+addresses in zoom-16 tiles, followed by real desktop and Waydroid browser checks
+through Platform's documented machine-account path.
+
 This directory defines the offline, reproducible build boundary for terrestrial Parque Natural da
 Arrábida. Raw Ortofotos, LiDAR, LNEG source media, national terrain, and OSM snapshots are protected
 working data, never canonical Catalog state and never production API mounts. Run the base v2 source build only in the

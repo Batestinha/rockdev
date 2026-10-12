@@ -86,11 +86,12 @@ identify the release operator rather than borrowing a person's user ID.
    Retain the final image digests, catalog digest, checks and browser captures before
    reopening the updated application.
 
-The normal service remains useful with the bootstrap detectors while human examples
-accumulate. LiDAR and visual learning each require50 positives/50 negatives across3 TRAIN
+The historical release used bootstrap detectors while human examples accumulated.
+Its LiDAR and visual learning required 50 positives/50 negatives across 3 TRAIN
 areas per class. Promotion additionally requires100 source-visible held-out objects across
 5 areas per class, recall≥85%, precision≥60%, improved F2 and no class/overall regression.
-Counts from a beach execution proof do not establish those quality targets.
+Counts from a beach execution proof do not establish those quality targets. These
+historical learning gates do not qualify the point-cloud-only policy below.
 
 DGT mainland border tiles can declare TM06 with an unnamed metric vertical CRS.
 Registration checks their horizontal EPSG:3763 projection, and cell preparation keeps
@@ -127,3 +128,87 @@ current objects without requiring another native scan.
 Repair forward under the current contracts if a cutover check fails. Preserve the previous
 signed release and all native/map/media evidence. Do not restore retired execution paths
 as an application fallback or delete historical files outside their retention ledger.
+
+## Point-cloud-only policy and coordinated rollout
+
+`POINT_CLOUD_V1` uses raw LAS 1.4 / LAZ point format 8 in the reviewed mainland
+CRS. Raster proposal generation and raster model inference are forbidden for
+this engine. Historical raster receipts remain readable. The point detector's
+geometry thresholds are provisional: implementation and synthetic mechanics
+checks do not establish field precision or recall.
+
+Deploy compatible API, acquisition-agent, worker and web readers with append-only
+migrations 283–286 before activation. Keep the Discovery UI cutover together with
+policy activation; its scan review describes the mandatory policy. Migration 283
+initializes the policy as `LEGACY`, so applying migrations alone never switches
+the live detector. Pause new admissions and allow running worker leases to finish
+before activating. Do not reactivate retired automatic scan plans.
+
+1. Retain the reviewed `LIDAR_LAZ` provider policy for the deployed acquisition
+   agent image. Verify actual collection identifiers, download permissions, LAS
+   dimensions, native CRS, checksums and inventory coverage.
+2. Run `extract-geographic-search.py` from the retained OSM snapshot, then import
+   its v6 receipt with `import-geographic-search.ts`. Unnamed water polygons,
+   multipolygon holes, reservoirs and riverbank areas contribute water footprints.
+   Wetlands and waterway centerlines alone do not. An invalid or missing water
+   snapshot blocks new-policy work. Geology, settlements and mainland/sea clipping
+   remain mandatory; no request flag can disable geology or settlement rules.
+3. Prepare `topomare.rockdev.point-cloud-ground-truth.v1` with completely reviewed
+   cells. Each case supplies `workFile`, canonical `workSha256`, `spatialGroup`,
+   `partition` (`TRAIN`, `VALIDATION`, `TEST`), `fullyReviewed: true`, `annotations`,
+   `annotationsSha256`, `reviewReceiptFile` and `reviewReceiptSha256`. An annotation
+   has a unique `objectId`, one of the three candidate kinds, explicit boolean
+   `presence`, and a valid geographic polygon `footprint`. The human review receipt
+   uses `topomare.rockdev.point-cloud-review.v1` and binds `workSha256`,
+   `annotationsSha256`, `fullyReviewed`, `reviewerSubjectId` and `reviewedAt`.
+   Never infer a negative or complete cell review from missing annotations.
+4. Run `evaluate-point-cloud.py --manifest /retained/truth.json --output
+   /retained/quality.json --source-root /sources --acquisition-root /acquired
+   --worker-image-digest sha256:DIGEST` inside the pinned worker runtime. Retain
+   `quality.json.evidence/` beside the receipt, including on a failed gate.
+   The evaluator verifies actual LAZ bytes, keeps partitions at least 1 km apart,
+   counts unmatched predictions as false positives, and reports masked positives
+   separately. Each class needs 100 positives, 50 explicit negatives and five
+   positive geographic groups; validation and test each need at least 90% precision
+   and 80% recall. Human-reviewed source data is required to establish these gates.
+5. In the qualified operator image, run `activate-point-cloud-policy.ts --quality
+   /retained/quality.json --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID`.
+   The operator requires every retained evidence file, the exact worker digest,
+   verified active water data and an idle discovery-worker boundary. Activation
+   creates an immutable LAZ acquisition plan; old raster downloads do not count as
+   acquired LAZ. Outstanding requests receive new masks and preparation provenance;
+   completed scan evidence is never rewritten.
+
+Raw originals are temporary inputs. Exact admitted job dependencies and explicit
+`national_raw_holds` protect them; completed evidence alone does not pin raw files.
+Hold admission locks the physical cache row and rejects missing bytes or an
+authorized deletion. Eviction rechecks dependencies after taking that same lock.
+Release and reacquisition continue through the existing retention ledger. Candidate
+measurements survive release; compressed excerpts are bounded to 256 KiB per
+candidate and 8 MiB per cell, with thinning and omissions shown explicitly.
+
+## Combined acceptance
+
+Use the installed machine-account launcher described by Platform's
+`ops/platform-runtime/ROCKDEV-MACHINE-E2E.md`, including its pinned operator image,
+cohort lease, fresh browser login and final release. Never substitute a human
+account. `scripts/tests/combined-discovery-browser.mjs` runs the same isolated UI
+journey with `desktop-chromium`, `desktop-firefox`, `waydroid-chromium` and
+`waydroid-firefox`. Waydroid must be a real Android session with an actual browser
+surface; a desktop mobile viewport is insufficient. The suite authenticates using
+the real machine path, then uses isolated UI data and a disposable PostGIS database.
+Its reports distinguish those checks from production API/provider acceptance.
+
+The optional native route runs the real PDAL codec and both OSM extractors in an
+owned container through strongsidecar's guarded-build tool. A pressure deferral
+or failed check is retained as a failure, never reported as a pass. The synthetic
+LAZ cases are mechanics checks, not an accuracy evaluation. All temporary profiles,
+ADB forwards, fixture builds, containers and staging directories must be recorded
+and removed by exact identifier; restore task-changed Waydroid display settings.
+
+Before production cutover, additionally qualify the expanded immutable PMTiles
+archive in MapLibre, Cesium and Google 3D, cold offline packs, provider-session
+retention, enlarged text, screen-reader operation, both languages/themes, and the
+full migration/rescan path. Complete the planned usability study with people doing
+candidate discovery, scan creation and stalled-work diagnosis without assistance.
+Do not describe these pending release checks as completed from isolated UI tests.

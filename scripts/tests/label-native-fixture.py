@@ -5,11 +5,23 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-import osmium
 from shapely.geometry import shape, Point
 
 root=Path(__file__).resolve().parent
 scripts=root if (root/'extract-outdoor-features.py').exists() else root.parent
+sys.path.insert(0,str(root/'pyosmium'))
+try:
+    import osmium
+except ModuleNotFoundError:
+    # The retained detector runtime intentionally lacks OSM tooling. Install a
+    # verified wheel only in this task's disposable development directory.
+    wheel=root/'osmium-4.3.1-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl'
+    if hashlib.sha256(wheel.read_bytes()).hexdigest()!='ad0caea456c56b058305967f3bb3037517e0e1357aea5106cefa5b2be660d759':
+        raise ValueError('OSM fixture dependency differs from its PyPI receipt')
+    subprocess.run([sys.executable,'-m','pip','install','--no-index','--no-deps','--no-cache-dir','--target',str(root/'pyosmium'),str(wheel)],check=True,timeout=60,stdout=subprocess.DEVNULL)
+    import osmium
+import os
+os.environ['PYTHONPATH']=str(root/'pyosmium')
 output=Path(sys.argv[1]);output.mkdir(mode=0o700)
 source=output/'labels.osm.pbf'
 header=osmium.io.Header();header.set('osmosis_replication_timestamp','2026-10-08T20:21:06Z')

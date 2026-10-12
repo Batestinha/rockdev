@@ -73,7 +73,9 @@ with tempfile.TemporaryDirectory(prefix='point-native-fixture-', dir=root) as te
     repeated=native.run(work,directory,directory,directory/'repeat','pdal',120)
     check('deterministic-candidates',result['run']==repeated['run'])
     geo=PointTransformer.from_crs('EPSG:3763','EPSG:4326')
-    mask=box(0,0,64,64).difference(box(28,28,36,36))
+    # The island contains the rock centre but is too small for its full face
+    # and support patch. A clipped fragment must not become a candidate.
+    mask=box(0,0,64,64).difference(box(29,29,35,35))
     work['terrain']['scanPolicyMask']['geometry']=mapping(transform(geo.transform,mask))
     masked=native.run(work,directory,directory,directory/'masked','pdal',120)
     check('water-mask-keeps-island-points',0<masked['measurement']['excludedCorePoints']<masked['measurement']['totalCorePoints'])
