@@ -50,7 +50,7 @@ maplibregl.Map.prototype.addControl = function (...args) {
   return addControl.apply(this, args);
 };
 
-const session = { authenticated: true as const,
+const session = (window as unknown as {machineSession?:{authenticated:true;user:{id:string;displayName:string}}}).machineSession ?? { authenticated: true as const,
   user: { id: "10000000-0000-4000-8000-000000000099", displayName: "Local browser regression actor" } };
 const phoneFixture=new URLSearchParams(location.search).has('phone');
 initializePreferences({language:phoneFixture?'pt':'en'});

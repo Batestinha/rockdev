@@ -1,67 +1,96 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Input,Select,Space,Typography} from 'antd';
-import type {ScanningSelection} from '@topomare/rockdev-contracts';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {Alert,Button,Checkbox,Dropdown,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
+import type {ScanningSelection,ScanningSelectionCommand} from '@topomare/rockdev-contracts';
 import type {usePrioritySelection} from './use-priority-selection.js';
 import {useLanguage} from './language.js';
+import {useScanEditorNavigation} from './DiscoveryNavigation.js';
 import {OverlayObjectPicker,type OverlayPickerContext} from './OverlayObjectPicker.js';
 import {commandScanningSelection,controlScanningSelectionQueue,loadScanningSelections,orderScanningSelections} from './scanning-selections-api.js';
 
-type SelectionHook=ReturnType<typeof usePrioritySelection>;
-type Props={online:boolean;canAdmin:boolean;selecting:boolean;selection:SelectionHook;onSelecting:(value:boolean)=>void;onChanged:()=>void;objects?:OverlayPickerContext};
+type Props={online:boolean;canAdmin:boolean;active?:boolean;selecting:boolean;selection:ReturnType<typeof usePrioritySelection>;onSelecting:(value:boolean)=>void;onChanged:()=>void;objects?:OverlayPickerContext;onEditorClose?:()=>void};
 const stateLabel:Record<ScanningSelection['state'],string>={DRAFT:'Draft',QUEUED:'Queued',PAUSED:'Paused',CANCELLED:'Cancelled',COMPLETED:'Completed'};
+const queueOrder=(a:ScanningSelection,b:ScanningSelection)=>Number(a.kind==='MAINTENANCE')-Number(b.kind==='MAINTENANCE')||(a.queuePosition??0)-(b.queuePosition??0)||a.id.localeCompare(b.id);
 
-export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selection,onSelecting,onChanged,objects}:Props){
+export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selecting,selection,onSelecting,onChanged,objects,onEditorClose}:Props){
   const {t,tm,dateLocale}=useLanguage();
   const [status,setStatus]=useState<Awaited<ReturnType<typeof loadScanningSelections>>>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[busy,setBusy]=useState(false);
-  const [name,setName]=useState(''),[kind,setKind]=useState<'FRESH'|'MAINTENANCE'>('FRESH');
-  const [geology,setGeology]=useState(true),[settlements,setSettlements]=useState(true),[pauseAfter,setPauseAfter]=useState(false);
+  const [name,setName]=useState(''),[kind,setKind]=useState<'FRESH'|'MAINTENANCE'>('FRESH'),[pauseAfter,setPauseAfter]=useState(false);
   const [editing,setEditing]=useState<ScanningSelection>();
-  const [historyOpen,setHistoryOpen]=useState(false);
-  const pendingCreate=useRef<{binding:string;command:Parameters<typeof commandScanningSelection>[0]}|undefined>(undefined);
+  const [step,setStep]=useScanEditorNavigation(active);
+  const [bounds,setBounds]=useState<[number|null,number|null,number|null,number|null]>([null,null,null,null]);
+  const [cancelTarget,setCancelTarget]=useState<ScanningSelection>();
+  const [notQueued,setNotQueued]=useState(false);
+  const wasSelecting=useRef(false);
+  useEffect(()=>{if(wasSelecting.current&&!selecting&&active&&selection.cells.length)setStep('REVIEW');wasSelecting.current=selecting;},[selecting,active,selection.cells.length]);
+  const extent=useMemo(()=>{let w=Infinity,s=Infinity,e=-Infinity,n=-Infinity;for(const cell of selection.cells)for(const polygon of cell.geometry.type==='Polygon'?[cell.geometry.coordinates]:cell.geometry.coordinates)for(const ring of polygon)for(const [x,y] of ring){w=Math.min(w,x);e=Math.max(e,x);s=Math.min(s,y);n=Math.max(n,y);}return Number.isFinite(w)?[w,s,e,n].map(v=>v.toFixed(4)).join(', '):'';},[selection.cells]);
+  const commands=useRef(new Map<string,ScanningSelectionCommand>()),editor=useRef(editing);editor.current=editing;
   const mounted=useRef(true),running=useRef(false),refreshSequence=useRef(0);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;refreshSequence.current++;};},[]);
   const refresh=useCallback(async(signal?:AbortSignal)=>{
-    const sequence=++refreshSequence.current;
-    const next=await loadScanningSelections(signal);
-    if(!mounted.current||signal?.aborted||sequence!==refreshSequence.current)return;
-    setStatus(next);
+    const sequence=++refreshSequence.current,next=await loadScanningSelections(signal);
+    if(mounted.current&&!signal?.aborted&&sequence===refreshSequence.current)setStatus(next);
   },[]);
   useEffect(()=>{
-    if(!online||!canAdmin)return;const controller=new AbortController();let loading=false;
+    if(!active||!online||!canAdmin)return;const controller=new AbortController();let loading=false;
     const load=async()=>{if(loading||running.current||document.visibilityState==='hidden')return;loading=true;
       try{await refresh(controller.signal);}catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Could not load manual selections');}finally{loading=false;}};
-    void load();const timer=setInterval(()=>void load(),15_000),returned=()=>void load();
-    document.addEventListener('visibilitychange',returned);
+    void load();const timer=setInterval(()=>void load(),15_000),returned=()=>void load();document.addEventListener('visibilitychange',returned);
     return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',returned);};
-  },[online,canAdmin,refresh]);
-  const active=status?.items.filter(item=>!['CANCELLED','COMPLETED'].includes(item.state))??[];
-  const history=status?.items.filter(item=>['CANCELLED','COMPLETED'].includes(item.state))
-    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))??[];
-  const queued=active.filter(item=>['QUEUED','PAUSED'].includes(item.state)).sort((a,b)=>
-    Number(a.kind==='MAINTENANCE')-Number(b.kind==='MAINTENANCE')||(a.queuePosition??0)-(b.queuePosition??0));
+  },[active,online,canAdmin,refresh]);
+  const queued=(status?.items??[]).filter(item=>['QUEUED','PAUSED'].includes(item.state)).sort(queueOrder);
+  const drafts=(status?.items??[]).filter(item=>item.state==='DRAFT');
+  const history=(status?.items??[]).filter(item=>['CANCELLED','COMPLETED'].includes(item.state)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
   const run=async(work:()=>Promise<unknown>)=>{
     if(!online||!canAdmin||running.current)return;running.current=true;setBusy(true);setError(undefined);setNotice(undefined);
     try{await work();if(mounted.current){await refresh();onChanged();}}
     catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not update manual scanning');}
     finally{running.current=false;if(mounted.current)setBusy(false);}
   };
-  const mutate=(item:ScanningSelection,action:'QUEUE'|'PAUSE'|'RESUME'|'CANCEL')=>commandScanningSelection({
-    action,requestId:crypto.randomUUID(),selectionId:item.id,expectedRevision:item.revision});
-  const resetEditor=()=>{setEditing(undefined);selection.clear();onSelecting(false);setName('');setKind('FRESH');setGeology(true);setSettlements(true);setPauseAfter(false);};
-  const saveCells=()=>void run(async()=>{
-    let item=editing;
-    if(!item){const created=await commandScanningSelection({action:'CREATE',requestId:crypto.randomUUID(),selectionId:crypto.randomUUID(),name,kind,
-      filters:{geology,settlements},pauseAfterCompletion:pauseAfter});item=created.selection;setEditing(item);}
-    // Retain the created draft and revision if the second request fails.
-    const saved=await commandScanningSelection({action:'REPLACE_CELLS',requestId:crypto.randomUUID(),selectionId:item.id,
-      expectedRevision:item.revision,cells:selection.cells.map(({x,y})=>({x,y})),name,
-      filters:{geology,settlements},pauseAfterCompletion:pauseAfter});
-    setNotice(t('{value1} saved with {value2} cells.',{value1:saved.selection.name,value2:saved.selection.cellCount.toLocaleString(dateLocale)}));resetEditor();
+  // Preserve each exact command through a lost response, including CREATE and QUEUE.
+  const command=async(value:ScanningSelectionCommand)=>{
+    const binding=JSON.stringify({...value,requestId:undefined});
+    const saved=commands.current.get(binding)??value;commands.current.set(binding,saved);
+    return commandScanningSelection(saved);
+  };
+  const keep=(item:ScanningSelection)=>{editor.current=item;setEditing(item);return item;};
+  const resetEditor=()=>{editor.current=undefined;setEditing(undefined);selection.clear();onSelecting(false);objects?.onPicking(false);
+    setName('');setKind('FRESH');setPauseAfter(false);setStep('CLOSED');setNotQueued(false);commands.current.clear();onEditorClose?.();};
+  const saveDraft=async(fallbackName?:string)=>{
+    let item=editor.current;
+    if(!item){
+      const key='create-identity',pending=commands.current.get(key);
+      const identity=pending?.selectionId??crypto.randomUUID();
+      const create:ScanningSelectionCommand={action:'CREATE',requestId:pending?.requestId??crypto.randomUUID(),selectionId:identity,
+        name:name.trim()||fallbackName||t('New scan'),kind,filters:{geology:true,settlements:true},pauseAfterCompletion:pauseAfter};
+      // If a previous create might have reached the server, resolve it first.
+      if(!pending)commands.current.set(key,create);
+      item=keep((await commandScanningSelection(pending??create)).selection);
+    }
+    const saved=await command({action:'REPLACE_CELLS',requestId:crypto.randomUUID(),selectionId:item.id,expectedRevision:item.revision,
+      cells:selection.cells.map(({x,y})=>({x,y})),name:name.trim()||fallbackName||item.name,
+      filters:{geology:true,settlements:true},pauseAfterCompletion:pauseAfter});
+    return keep(saved.selection);
+  };
+  const save=(queue:boolean)=>void run(async()=>{
+    const item=await saveDraft();
+    if(queue&&item.state==='DRAFT'){setNotQueued(true);await command({action:'QUEUE',requestId:crypto.randomUUID(),selectionId:item.id,expectedRevision:item.revision});}
+    setNotice(t(item.state!=='DRAFT'?'Scan updated.':queue?'Scan queued.':'Draft saved.'));resetEditor();
   });
-  const editCells=(item:ScanningSelection)=>void run(async()=>{
-    if(!await selection.loadSelection(item.id,item.revision))return;setEditing(item);setName(item.name);setKind(item.kind);
-    setGeology(item.filters.geology);setSettlements(item.filters.settlements);setPauseAfter(item.pauseAfterCompletion);onSelecting(true);
+  const discard=()=>void run(async()=>{
+    const pending=commands.current.get('create-identity');
+    if(!editor.current&&pending){keep((await commandScanningSelection(pending)).selection);setNotice(t('Saved draft retained in Scans.'));}
+    resetEditor();
+  });
+  const retryQueue=()=>void run(async()=>{
+    const item=editor.current;if(!item)return;
+    await command({action:'QUEUE',requestId:crypto.randomUUID(),selectionId:item.id,expectedRevision:item.revision});
+    setNotice(t('Scan queued.'));resetEditor();
+  });
+  const mutate=(item:ScanningSelection,action:'QUEUE'|'PAUSE'|'RESUME'|'CANCEL')=>command({action,requestId:crypto.randomUUID(),selectionId:item.id,expectedRevision:item.revision});
+  const editCells=(item:ScanningSelection,reviewOnly=false)=>void run(async()=>{
+    if(!await selection.loadSelection(item.id,item.revision))return;keep(item);setName(item.name);setKind(item.kind);
+    setPauseAfter(item.pauseAfterCompletion);setStep(reviewOnly?'REVIEW':'AREA');setNotQueued(false);
   });
   const move=(item:ScanningSelection,delta:number)=>void run(async()=>{
     if(!status)return;const ids=queued.map(row=>row.id),from=ids.indexOf(item.id),to=from+delta;
@@ -69,54 +98,67 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
     [ids[from],ids[to]]=[ids[to]!,ids[from]!];await orderScanningSelections(status.queueGeneration,ids);
   });
   const disabled=!online||busy;
-  const renderSelection=(item:ScanningSelection)=><article key={item.id} className="discovery-work-row">
-    <strong>{item.name}</strong> <span>{t(stateLabel[item.state])} · {t(item.kind==='FRESH'?'Fresh':'Maintenance')} · {t('{count} cells',{count:item.cellCount.toLocaleString(dateLocale)})}</span>
-    {item.preparing?<small>{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
-    <small>{t('Geology {geology} · settlements {settlements} · {count} source packages',{geology:t(item.filters.geology?'on':'off'),settlements:t(item.filters.settlements?'on':'off'),count:item.sourceCount})}</small>
-    <Space wrap>
-      {item.state==='DRAFT'?<Button size="small" disabled={!item.cellCount||disabled} onClick={()=>void run(()=>mutate(item,'QUEUE'))}>{t('Queue')}</Button>:null}
-      {item.state==='QUEUED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'PAUSE'))}>{t('Pause')}</Button>:null}
-      {item.state==='PAUSED'?<Button size="small" disabled={disabled} onClick={()=>void run(()=>mutate(item,'RESUME'))}>{t('Resume')}</Button>:null}
-      {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" disabled={disabled||!!editing} onClick={()=>editCells(item)}>{t('Edit cells')}</Button>:null}
-      {!['CANCELLED','COMPLETED'].includes(item.state)?<Button size="small" danger disabled={disabled||editing?.id===item.id} onClick={()=>void run(()=>mutate(item,'CANCEL'))}>{t('Cancel')}</Button>:null}
-      {['QUEUED','PAUSED'].includes(item.state)?<><Button size="small" disabled={disabled||queued[queued.indexOf(item)-1]?.kind!==item.kind} onClick={()=>move(item,-1)}>{t('Up')}</Button>
-        <Button size="small" disabled={disabled||queued[queued.indexOf(item)+1]?.kind!==item.kind} onClick={()=>move(item,1)}>{t('Down')}</Button></>:null}
-    </Space>
+  const review=()=>{onSelecting(false);objects?.onPicking(false);setStep('REVIEW');};
+  const row=(item:ScanningSelection)=><article key={item.id} className="discovery-work-row">
+    <strong>{item.name}</strong><span>{t(stateLabel[item.state])} · {t(item.kind==='FRESH'?'Fresh':'Maintenance')} · {t('{count} cells',{count:item.cellCount.toLocaleString(dateLocale)})}</span>
+    {item.preparing?<small role="status">{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
+    {!['CANCELLED','COMPLETED'].includes(item.state)?<Space wrap>
+      <Button disabled={disabled||step!=='CLOSED'||item.state==='DRAFT'&&!item.cellCount} onClick={()=>item.state==='DRAFT'?editCells(item,true):void run(()=>mutate(item,item.state==='PAUSED'?'RESUME':'PAUSE'))}>{t(item.state==='DRAFT'?'Review':item.state==='PAUSED'?'Resume':'Pause')}</Button>
+      <Dropdown trigger={['click']} menu={{items:[
+        {key:'edit',label:t('Edit cells'),disabled:step!=='CLOSED'},
+        {key:'up',label:t('Up'),disabled:!queued.includes(item)||queued[queued.indexOf(item)-1]?.kind!==item.kind},
+        {key:'down',label:t('Down'),disabled:!queued.includes(item)||queued[queued.indexOf(item)+1]?.kind!==item.kind},
+        {key:'cancel',label:t('Cancel scan'),danger:true}],onClick:({key})=>{if(key==='edit')editCells(item);else if(key==='cancel')setCancelTarget(item);else move(item,key==='up'?-1:1);}}}>
+        <Button disabled={disabled} aria-label={t('Actions for {name}',{name:item.name})}>{t('Actions')}</Button>
+      </Dropdown>
+    </Space>:null}
   </article>;
-  if(!canAdmin)return null;
-  return <section className="discovery-progress-card manual-scanning-selections" aria-label={t('Manual scanning selections')}>
-    <Typography.Title level={4}>{t('Manual scanning selections')}</Typography.Title>
-    <Typography.Paragraph type="secondary">{t('Select mainland cells or dataset items. Fresh selections run before maintenance. Source refreshes never change saved selections.')}</Typography.Paragraph>
-    <Space wrap><Button disabled={disabled} type={selecting?'primary':'default'} onClick={()=>onSelecting(!selecting)}>{t(selecting?'Finish selecting':'Select cells on map')}</Button>
+  if(!canAdmin)return <p>{t('An administrator can create and manage scans.')}</p>;
+  return <section className="discovery-progress-card manual-scanning-selections" aria-label={t('Scans')}>
+    <Space wrap><Button type="primary" disabled={disabled||step!=='CLOSED'} onClick={()=>setStep('AREA')}>{t('New scan')}</Button>
       <Button disabled={disabled||!status} onClick={()=>status&&void run(()=>controlScanningSelectionQueue(status.queueGeneration,!status.queuePaused))}>{t(status?.queuePaused?'Resume queue':'Pause queue')}</Button></Space>
-    {selecting?<><p>{t('Click selects one cell; Ctrl/Cmd-click toggles. Drag selects freely; Shift adds, Alt removes, and Space-drag pans.')}</p>
-      <Select aria-label={t('Selection operation')} value={selection.mode} onChange={value=>selection.setMode(value)} options={['REPLACE','ADD','REMOVE'].map(value=>({value,label:t(value[0]+value.slice(1).toLowerCase())}))}/>
-      <span role="status"> {t('{count} cells selected',{count:selection.cells.length.toLocaleString(dateLocale)})}{selection.busy?' · '+t('Loading cells…'):''}</span>
-      <Space wrap><Button disabled={!selection.canUndo||busy||selection.busy} onClick={selection.undo}>{t('Undo')}</Button><Button disabled={busy||selection.busy} onClick={selection.clear}>{t('Clear')}</Button></Space></>:null}
+    {step!=='CLOSED'?<div className="manual-selection-editor" role="region" aria-label={t('Scan editor')}>
+      <Typography.Title level={4} tabIndex={-1}>{t(step==='AREA'?'Choose area':'Review scan')}</Typography.Title>
+      <label>{t('Selection name')}<Input value={name} maxLength={200} onChange={event=>setName(event.target.value)} disabled={busy}/></label>
+      <label>{t('Selection kind')}<Select value={kind} disabled={!!editing||commands.current.has('create-identity')||disabled} onChange={setKind} options={[{value:'FRESH',label:t('Fresh scan')},{value:'MAINTENANCE',label:t('Maintenance rescan')}]}/></label>
+      <Checkbox checked={pauseAfter} disabled={busy} onChange={event=>setPauseAfter(event.target.checked)}>{t('Pause queue after completion')}</Checkbox>
+      <p role="status">{t('{count} cells selected',{count:selection.cells.length.toLocaleString(dateLocale)})}{selection.busy?' · '+t('Loading cells…'):''}</p>
+      {step==='AREA'?<>
+        <Space wrap><Button disabled={disabled} onClick={()=>onSelecting(!selecting)}>{t(selecting?'Done':'Select cells on map')}</Button>
+          <Button disabled={!selection.canUndo||busy||selection.busy} onClick={selection.undo}>{t('Undo')}</Button>
+          <Button disabled={busy||selection.busy} onClick={selection.clear}>{t('Clear')}</Button></Space>
+        {selecting?<p>{t('Click selects one cell; Ctrl/Cmd-click toggles. Drag selects freely; Shift adds, Alt removes, and Space-drag pans.')}</p>:null}
+        <details><summary>{t('Enter area bounds')}</summary><div className="discovery-bounds">
+          {(['West longitude','South latitude','East longitude','North latitude'] as const).map((label,i)=><label key={label}>{t(label)}<InputNumber value={bounds[i]??null} min={i%2?-90:-180} max={i%2?90:180} onChange={v=>setBounds(old=>old.map((n,j)=>j===i?v:n) as typeof bounds)}/></label>)}
+          <Button disabled={disabled||bounds.some(v=>v===null)||Number(bounds[0])>=Number(bounds[2])||Number(bounds[1])>=Number(bounds[3])} onClick={()=>{
+            const [w,s,e,n]=bounds as [number,number,number,number];void selection.gesture({geometry:{geometry:{type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]}},operation:selection.mode,preview:false});
+          }}>{t('Select bounds')}</Button></div></details>
+        {objects?<OverlayObjectPicker {...objects} online={online&&active} disabled={disabled} drafts={editing?[editing]:[]} kind={kind} embedded
+          createDraft={saveDraft} onDraftReady={async item=>{keep(item);setName(item.name);if(!await selection.loadSelection(item.id,item.revision))throw Error('Could not load the saved draft. Retry from Scans.');review();}}
+          onChanged={async()=>{await refresh();onChanged();}}/>:null}
+        <Button type="primary" disabled={disabled||selection.busy||!selection.cells.length} onClick={review}>{t('Review scan')}</Button>
+      </>:<>
+        <p>{t('Selected extent: {extent}',{extent})}</p>
+        <p>{t('Geology, settlements, sea and inland water are excluded during processing. Eligible land in partial cells is scanned.')}</p>
+        <p>{t(pauseAfter?'Pause queue after completion':'The queue continues after this scan.')}</p>
+        {selection.preview?<p>{t('Ready: {count}',{count:selection.preview.cells.filter(cell=>cell.needs==='READY').length})}</p>:null}
+        <Space wrap><Button type="primary" disabled={disabled||selection.busy||!selection.cells.length||notQueued} onClick={()=>save(true)}>{t(editing&&editing.state!=='DRAFT'?'Save changes':'Queue scan')}</Button>
+          {!editing||editing.state==='DRAFT'?<Button disabled={disabled||selection.busy||notQueued} onClick={()=>save(false)}>{t('Save draft')}</Button>:null}
+          <Button disabled={busy||notQueued} onClick={()=>setStep('AREA')}>{t('Back')}</Button></Space>
+      </>}
+      <Button danger disabled={busy||!online&&commands.current.has('create-identity')} onClick={()=>{if(commands.current.has('create-identity')&&!editor.current)discard();else resetEditor();}}>{t(editing?'Discard changes':'Discard draft')}</Button>
+    </div>:null}
+    {notQueued?<Alert type="warning" message={t('Draft saved; not queued')} action={<Button disabled={disabled} onClick={retryQueue}>{t('Retry queue')}</Button>}/>:null}
     {selection.error?<Alert type="error" message={tm(selection.error)}/>:null}
-    <div className="manual-selection-editor">
-      <Input aria-label={t('Selection name')} placeholder={t('Selection name')} value={name} maxLength={200} onChange={event=>setName(event.target.value)}/>
-      <Select aria-label={t('Selection kind')} value={kind} disabled={!!editing||disabled} onChange={setKind} options={[{value:'FRESH',label:t('Fresh scan')},{value:'MAINTENANCE',label:t('Maintenance rescan')}]}/>
-      <Checkbox checked={geology} onChange={event=>setGeology(event.target.checked)}>{t('Apply geology filter')}</Checkbox>
-      <Checkbox checked={settlements} onChange={event=>setSettlements(event.target.checked)}>{t('Apply settlement filter')}</Checkbox>
-      <Checkbox checked={pauseAfter} onChange={event=>setPauseAfter(event.target.checked)}>{t('Pause queue after completion')}</Checkbox>
-      <Space wrap><Button type="primary" disabled={disabled||selection.busy||!name.trim()||!editing&&!selection.cells.length} onClick={saveCells}>{t(editing?'Save cell changes':'Save as new draft')}</Button>
-        {editing?<Button disabled={busy} onClick={resetEditor}>{t('Cancel edit')}</Button>:null}</Space>
-    </div>
-    {objects?<OverlayObjectPicker {...objects} online={online} disabled={disabled||!!editing} drafts={active.filter(s=>s.state==='DRAFT')} kind={kind}
-      createDraft={async fallbackName=>{
-        const values={name:name.trim()||fallbackName,kind,filters:{geology,settlements},pauseAfterCompletion:pauseAfter},binding=JSON.stringify(values);
-        if(pendingCreate.current?.binding!==binding)pendingCreate.current={binding,command:{action:'CREATE',requestId:crypto.randomUUID(),selectionId:crypto.randomUUID(),...values}};
-        const result=await commandScanningSelection(pendingCreate.current.command);pendingCreate.current=undefined;return result.selection;
-      }} onChanged={async()=>{await refresh();onChanged();}}/>:null}
     {status?.queuePaused?<Alert type="info" message={t('The selection queue is paused. Running work may finish; no next selection is admitted.')}/>:null}
-    <div className="manual-selection-list">{active.map(renderSelection)}</div>
-    {status&&!active.length?<Typography.Paragraph type="secondary">{t('No active selections.')}</Typography.Paragraph>:null}
-    {history.length?<details className="manual-selection-history" open={historyOpen} onToggle={event=>setHistoryOpen(event.currentTarget.open)}>
-      <summary>{t('History ({count})',{count:history.length.toLocaleString(dateLocale)})}</summary>
-      {historyOpen?<div className="manual-selection-list">{history.map(renderSelection)}</div>:null}
-    </details>:null}
-    {notice?<Alert type="success" closable onClose={()=>setNotice(undefined)} message={notice}/>:null}
-    {error?<Alert type="error" closable onClose={()=>setError(undefined)} message={tm(error)}/>:null}
+    <Typography.Title level={5}>{t('Queue')}</Typography.Title>
+    {queued.length?queued.map(row):<p>{t('No queued scans.')}</p>}
+    {drafts.length?<details><summary>{t('Drafts')} ({drafts.length})</summary>{drafts.map(row)}</details>:null}
+    {history.length?<details><summary>{t('History ({count})',{count:history.length.toLocaleString(dateLocale)})}</summary>{history.map(row)}</details>:null}
+    {notice?<Alert type="success" message={notice}/>:null}{error?<Alert type="error" message={tm(error)}/>:null}
+    <Modal open={!!cancelTarget} title={t('Cancel {name}?',{name:cancelTarget?.name??''})} onCancel={()=>setCancelTarget(undefined)} confirmLoading={busy}
+      okText={t('Cancel scan')} cancelText={t('Keep scan')} onOk={()=>cancelTarget&&void run(async()=>{await mutate(cancelTarget,'CANCEL');setCancelTarget(undefined);})}>
+      <p>{t('Retained results and evidence remain available.')}</p>
+    </Modal>
   </section>;
 }

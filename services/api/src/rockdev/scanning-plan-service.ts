@@ -10,6 +10,7 @@ import {discoveryScanConfiguration} from './discovery-scan-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 
 const InputSchema=z.object({
+  engine:z.enum(['LEGACY','POINT_CLOUD_V1']).optional(),waterSnapshotId:z.string().nullable().optional(),
   geologySnapshotIds:z.array(z.string()).max(32),settlementSnapshotId:z.string().nullable(),mainlandBoundaryId:z.string().uuid(),
   geologyRankingSnapshotIds:z.array(z.string()).max(32).optional(),
   boundarySnapshotIds:z.array(z.string().uuid()).max(10000).optional(),
@@ -23,6 +24,7 @@ export type ScanningInputs=z.infer<typeof InputSchema>;
 export function readScanningInputs(raw:unknown):ScanningInputs {
   const inputs=InputSchema.parse(raw);
   const configuration={...inputs.configuration};
+  if(inputs.engine==='POINT_CLOUD_V1'&&!inputs.waterSnapshotId)discoveryFail('water_snapshot_required','Import and verify inland-water coverage before preparing this scan');
   for(const key of ["visualWindowPixels","visualWindowOverlapPixels","visualScoreThreshold","bootstrapPolicy","objectExtentPolicy"])delete configuration[key];
   return {...inputs,configuration,requiredModalities:["LIDAR"]};
 }
@@ -55,31 +57,45 @@ export async function scanningInputs(db:DiscoveryDatabase):Promise<ScanningInput
 export async function captureScanningInputs(db:DiscoveryDatabase,modalities:ScanningInputs['requiredModalities']):Promise<ScanningInputs>{
   if(modalities.length!==1||modalities[0]!=="LIDAR")discoveryFail('scanner_retired','Only LiDAR scanning is available');
   const row=(await db.query<{inputs:unknown}>(`SELECT jsonb_build_object(
+    'engine',(SELECT engine FROM rockdev.discovery_processing_policy WHERE singleton),
+    'waterSnapshotId',(SELECT w.snapshot_id FROM rockdev.discovery_water_snapshots w JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
+      WHERE s.active AND s.coverage->>'state'='READY' AND 'MAINLAND'=ANY(w.territories) AND w.source_sha256=s.source_sha256 LIMIT 1),
     'geologySnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'exclusionAllowed' IS DISTINCT FROM 'false'),'[]'),
     'geologyRankingSnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'rankingAllowed' IS DISTINCT FROM 'false'),'[]'),
     'boundarySnapshotIds',coalesce((SELECT jsonb_agg(id ORDER BY id) FROM rockdev.discovery_boundary_snapshots),'[]'),
     'settlementSnapshotId',(SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1),
     'mainlandBoundaryId',(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1),
-    'sourceManifestSha256s',coalesce((SELECT jsonb_agg(manifest_sha256 ORDER BY manifest_sha256) FROM rockdev.discovery_sources WHERE territory='MAINLAND' AND modality='LIDAR'),'[]'),
+    'sourceManifestSha256s',coalesce((SELECT jsonb_agg(manifest_sha256 ORDER BY manifest_sha256) FROM rockdev.discovery_sources WHERE territory='MAINLAND' AND modality='LIDAR'
+      AND ((SELECT engine FROM rockdev.discovery_processing_policy WHERE singleton)<>'POINT_CLOUD_V1' OR manifest->>'format'='LAS_LAZ')),'[]'),
     'acquisitionPlanId',(SELECT id FROM rockdev.national_acquisition_plans ORDER BY created_at DESC,id LIMIT 1),
     'models',jsonb_build_object('LIDAR',coalesce((SELECT jsonb_build_object('lidar',m.artifact) FROM (SELECT * FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY created_at DESC,id DESC LIMIT 1) a
       JOIN rockdev.discovery_models m ON m.model_sha256=a.model_sha256),'{}'),
       'VISUAL','{}'::jsonb),
     'modelRevisions',jsonb_build_object('LIDAR',coalesce((SELECT id::text FROM rockdev.discovery_model_activations WHERE modality='LIDAR' ORDER BY created_at DESC,id DESC LIMIT 1),'bootstrap'),'VISUAL','retired'),
     'frozenAt',clock_timestamp()) inputs`)).rows[0]!;
-  return InputSchema.parse({...row.inputs as object,configuration:discoveryScanConfiguration,requiredModalities:modalities});
+  const inputs=InputSchema.parse({...row.inputs as object,configuration:discoveryScanConfiguration,requiredModalities:modalities});
+  if(inputs.engine==='POINT_CLOUD_V1'){
+    if(!inputs.waterSnapshotId)discoveryFail('water_snapshot_required','Import and verify inland-water coverage before queueing scans');
+    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',engine:'POINT_CLOUD_V1'}};
+  }
+  return inputs;
 }
-export type ScanPolicyInputs={geologySnapshotIds:string[];settlementSnapshotId:string|null;mainlandBoundaryId:string|null};
+export type ScanPolicyInputs={geologySnapshotIds:string[];settlementSnapshotId:string|null;mainlandBoundaryId:string|null;engine?:'LEGACY'|'POINT_CLOUD_V1'|undefined;waterSnapshotId?:string|null|undefined};
 export async function captureScanPolicyInputs(db:DiscoveryDatabase):Promise<ScanPolicyInputs>{
   const row=(await db.query<{inputs:unknown}>(`SELECT jsonb_build_object(
+    'engine',(SELECT engine FROM rockdev.discovery_processing_policy WHERE singleton),
+    'waterSnapshotId',(SELECT w.snapshot_id FROM rockdev.discovery_water_snapshots w JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
+      WHERE s.active AND s.coverage->>'state'='READY' AND 'MAINLAND'=ANY(w.territories) AND w.source_sha256=s.source_sha256 LIMIT 1),
     'geologySnapshotIds',coalesce((SELECT jsonb_agg(snapshot_id ORDER BY snapshot_id) FROM rockdev.geology_snapshots WHERE active AND metadata->>'exclusionAllowed' IS DISTINCT FROM 'false'),'[]'),
     'settlementSnapshotId',(SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1),
     'mainlandBoundaryId',(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)) inputs`)).rows[0]!;
-  return z.object({geologySnapshotIds:z.array(z.string()).max(32),settlementSnapshotId:z.string().nullable(),mainlandBoundaryId:z.string().uuid().nullable()}).strict().parse(row.inputs);
+  return z.object({geologySnapshotIds:z.array(z.string()).max(32),settlementSnapshotId:z.string().nullable(),mainlandBoundaryId:z.string().uuid().nullable(),engine:z.enum(['LEGACY','POINT_CLOUD_V1']),waterSnapshotId:z.string().nullable()}).strict().parse(row.inputs);
 }
 export async function policyMaskForCell(db:DiscoveryDatabase,bounds:readonly number[],crs:string,halo:number,inputs:ScanPolicyInputs):Promise<ScanPolicyMask>{
-  const value=(await db.query<{mask:unknown}>('SELECT rockdev.discovery_policy_mask($1,$2,$3,$4,$5,$6) mask',
-    [JSON.stringify(bounds),Number(crs.slice(5)),halo,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId])).rows[0]!.mask;
+  const mandatory=inputs.engine==='POINT_CLOUD_V1';
+  if(mandatory&&!inputs.waterSnapshotId)discoveryFail('water_snapshot_required','Import and verify inland-water coverage before processing');
+  const value=(await db.query<{mask:unknown}>(`SELECT rockdev.discovery_policy_mask($1,$2,$3,$4,$5,$6${mandatory?',$7':''}) mask`,
+    [JSON.stringify(bounds),Number(crs.slice(5)),halo,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId,...(mandatory?[inputs.waterSnapshotId]:[])])).rows[0]!.mask;
   if(JSON.stringify(value).length>2_000_000)discoveryFail('mask_size','Exclusion mask exceeds the bounded preparation size; simplify the source in a new release');
   return ScanPolicyMaskSchema.parse({...value as object,sha256:discoveryDigest(value)});
 }

@@ -1,4 +1,4 @@
-import { DiscoveryPriorityBatchSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
+import { DiscoveryPriorityBatchSchema,DiscoveryPointMeasurementSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -186,6 +186,7 @@ export class DiscoveryWorker {
     return {artifact:await this.retain(path,"image/tiff"),metadata};
   }
   private async scan(work:Extract<DiscoveryWork,{kind:"SCAN"}>,directory:string,signal:AbortSignal,started:number) {
+    if(work.payload.configuration.engine==='POINT_CLOUD_V1')return this.scanPointCloud(work,directory,signal,started);
     const statePath=join(directory,"scan-state.json");
     if(!(await maybeJson(statePath))&&work.checkpoint)await copyFile(await this.artifactPath(work.checkpoint),statePath,constants.COPYFILE_EXCL);
     const state:ScanState=(await maybeJson(statePath) as ScanState|undefined)??{workSha256:work.workSha256,imageDigest:this.config.imageDigest,prepared:{},runs:{},artifacts:[],nativeCheckpoints:{}};
@@ -266,6 +267,40 @@ export class DiscoveryWorker {
     await stage('SAVING_RESULTS');
     const noData=Object.values(state.prepared).flatMap(p=>p?.noData?[{evidence:p.noData,artifact:p.artifact}]:[]);
     return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?(runs.length?"COMPLETED":"NO_DATA"):"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(noData.length?{noData}:{}),...(state.scenes?{scenes:state.scenes}:{}),...(state.measurements?{measurements:state.measurements}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+  }
+  private async scanPointCloud(work:Extract<DiscoveryWork,{kind:'SCAN'}>,directory:string,signal:AbortSignal,started:number){
+    const preparation=work.payload.terrain;
+    if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||work.payload.models?.lidar)
+      throw Error('Point-cloud work requires raw LAZ and verified mandatory exclusions');
+    await this.stage('PREPARING_LIDAR',0,3);
+    const sourceRoot=await this.ensureInputs(preparation,signal),input=join(directory,'point-work.json'),output=join(directory,'point-result.json');
+    const nativeDirectory=join(directory,'point-cloud'),checkpointPath=join(nativeDirectory,'checkpoint.json');
+    await mkdir(nativeDirectory,{recursive:true,mode:0o700});
+    if(work.checkpoint&&!(await maybeJson(checkpointPath)))await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);
+    await atomicJson(input,{...work.payload,workerImageDigest:this.config.imageDigest,workSha256:work.workSha256});
+    await this.stage('GEOMETRY',1,3);
+    await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,'--time-budget',String(Math.max(60,Math.floor(1050-(performance.now()-started)/1000)))],signal);
+    const result=await maybeJson(output) as {status:'COMPLETED'|'CHECKPOINT';run:unknown;measurement:unknown;excerpts:{stableKey:string;path:string;originalPoints:number;retainedPoints:number;thinned:boolean}[];omitted:unknown[];resources:{peakRssMiB:number}};
+    this.peakNativeRssMiB=Math.max(this.peakNativeRssMiB,result.resources.peakRssMiB);
+    if(result.status==='CHECKPOINT'){
+      const checkpoint=await this.retain(checkpointPath);
+      return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-scan-receipt.v1',status:'CHECKPOINT',
+        checkpoint,runs:[],artifacts:[checkpoint],imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+    }
+    const run=DiscoveryNativeRunSchema.parse(result.run),evidence=DiscoveryPointMeasurementSchema.parse(result.measurement);
+    const artifacts:DiscoveryArtifact[]=[await this.retain(join(directory,'point-cloud','point-run.json'))];
+    const artifact=await this.retain(join(directory,'point-cloud','point-measurement.json'));artifacts.push(artifact);
+    const pointExcerpts=[];
+    for(const excerpt of result.excerpts){
+      const path=resolve(excerpt.path);
+      if(dirname(path)!==join(directory,'point-cloud'))throw Error('Point excerpt escaped its job directory');
+      const retained=await this.retain(path,'application/vnd.topomare.point-cloud+json+gzip');artifacts.push(retained);
+      const {path:_path,...metadata}=excerpt;pointExcerpts.push({...metadata,artifact:retained});
+    }
+    await this.stage('SAVING_RESULTS',2,3);
+    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-scan-receipt.v1',status:'COMPLETED',
+      runs:[run],artifacts,pointMeasurement:{evidence,artifact},pointExcerpts,omittedPointExcerpts:result.omitted,
+      imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;

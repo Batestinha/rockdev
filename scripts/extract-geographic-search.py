@@ -34,6 +34,7 @@ def relevant(tags: dict[str, str]) -> bool:
             or tags.get("highway") in {"motorway", "trunk", "primary", "secondary", "tertiary", "residential", "living_street", "service", "unclassified", "pedestrian"}
             or tags.get("man_made") in {"pier", "breakwater", "embankment"}
             or tags.get("barrier") in {"wall", "retaining_wall"}
+            or tags.get('natural') == 'water' or tags.get('landuse') == 'reservoir' or tags.get('waterway') == 'riverbank'
             or tags.get("natural") in {"beach", "bare_rock", "rock", "peak", "cave_entrance", "spring", "waterfall"})
 
 def main() -> None:
@@ -81,7 +82,7 @@ def main() -> None:
     if not snapshot_at:
         raise ValueError("OSM source has no replication timestamp")
     factory = osmium.geom.GeoJSONFactory(); digest = hashlib.sha256()
-    counts = {"points": 0, "lines": 0, "areas": 0, "invalidGeometry": 0, "oversizedGeometry": 0}
+    counts = {"points": 0, "lines": 0, "areas": 0, "invalidGeometry": 0, "oversizedGeometry": 0, "waterAreas": 0, "invalidWaterGeometry": 0}
     total = 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:
@@ -91,13 +92,16 @@ def main() -> None:
                 tags = {tag.k: tag.v for tag in obj.tags}
                 if not relevant(tags):
                     return
+                water = kind == "areas" and (tags.get("natural") == "water" or tags.get("landuse") == "reservoir" or tags.get("waterway") == "riverbank")
                 try:
                     geometry = geometry_fn(obj)
                 except (RuntimeError, ValueError):
                     counts["invalidGeometry"] += 1
+                    if water: counts["invalidWaterGeometry"] += 1
                     return
                 if len(geometry) > MAX_FEATURE_BYTES:
                     counts["oversizedGeometry"] += 1
+                    if water: counts["invalidWaterGeometry"] += 1
                     return
                 object_type = "node" if kind == "points" else "way" if kind == "lines" or obj.from_way() else "relation"
                 object_id = obj.orig_id() if kind == "areas" else obj.id
@@ -107,11 +111,13 @@ def main() -> None:
                 payload = (json.dumps(feature, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
                 if len(payload) > MAX_FEATURE_BYTES:
                     counts["oversizedGeometry"] += 1
+                    if water: counts["invalidWaterGeometry"] += 1
                     return
                 total += len(payload)
                 if total > MAX_OUTPUT_BYTES:
                     raise ValueError("Geographic features exceed 12 GiB output bound")
                 output.write(payload); digest.update(payload); counts[kind] += 1
+                if water: counts["waterAreas"] += 1
                 if sum(counts.values()) % 100000 == 0:
                     print(json.dumps({"features": sum(counts.values()), "bytes": total}), file=sys.stderr, flush=True)
             def node(self, node):
@@ -132,9 +138,9 @@ def main() -> None:
         # Thus ordinary untagged shape nodes never cross the Python boundary while
         # every referenced coordinate still reaches the way/area assembler.
         key_filter = osmium.filter.KeyFilter("name", "name:pt", "alt_name", "place", "landuse", "building", "building:part",
-                                            "amenity", "tourism", "historic", "highway", "man_made", "barrier", "natural", "leisure")
+                                            "amenity", "tourism", "historic", "highway", "man_made", "barrier", "natural", "leisure", "water", "waterway")
         Handler().apply_file(str(args.source), locations=True, idx=f"sparse_file_array,{args.node_index}", filters=[key_filter])
-    receipt = {"schemaVersion": 5, "contract": "topomare.rockdev.osm-geographic-extraction.v5",
+    receipt = {"schemaVersion": 6, "contract": "topomare.rockdev.osm-geographic-extraction.v6",
                "sourceUrl": args.source_url, "sourceSha256": source_hash, "sourceByteSize": source_size,
                "snapshotAt": snapshot_at, "license": "ODbL-1.0", "attribution": "© OpenStreetMap contributors",
                "featureSha256": digest.hexdigest(), "featureByteSize": total, "counts": counts,

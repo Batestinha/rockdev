@@ -1,3 +1,5 @@
+import {OSM_AMENITY_SYMBOLS} from '@topomare/rockdev-contracts';
+import {hasOsmLabels} from './osm-label-capability.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from '@topomare/rockdev-contracts';
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
@@ -32,7 +34,7 @@ export const DEFAULT_MAP_ANNOTATIONS: MapAnnotationPreferences = {
 const visibility = (enabled: boolean) => ({ visibility: enabled ? "visible" as const : "none" as const });
 const labelPaint = { "text-color": "#172b36", "text-halo-color": "rgba(255,255,255,0.96)", "text-halo-width": 1.4, "text-halo-blur": 0.3 };
 const labelLayout = {
-  "text-field": ["coalesce", ["get", "name"], ["get", "name:pt"]] as ExpressionSpecification,
+  "text-field": ["case",["!=",["coalesce",["get","name"],""],""],["get","name"],["coalesce",["get","name:pt"],""]] as ExpressionSpecification,
   "text-font": [MAP_FONT], "text-pitch-alignment": "viewport" as const,
   "text-rotation-alignment": "viewport" as const, "text-allow-overlap": false,
   "symbol-sort-key": ["coalesce", ["get", "sort_rank"], ["get", "min_zoom"], 99] as ExpressionSpecification,
@@ -65,27 +67,26 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
           ["case", [">", ["var", "height"], ["var", "base"]], ["var", "height"], ["+", ["var", "base"], 6]]],
         "fill-extrusion-base": ["max", 0, ["to-number", ["get", "min_height"], 0]] } });
     layers.push({ id: `${prefix}street-names`, type: "symbol", source: name, "source-layer": "roads", minzoom: 13,
-      filter: ["all",["has", "name"],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
+      filter: ["all",["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
         "text-rotation-alignment": "map", "text-size": 11, "text-max-angle": 35, "symbol-spacing": 300 }, paint: labelPaint });
     layers.push({ id: `${prefix}place-names`, type: "symbol", source: name, "source-layer": "places",
-      filter: ["all", ["has", "name"], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],
+      filter: ["all", ["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],
       layout: { ...labelLayout, ...visibility(preferences.namesEnabled),
         "text-size": ["interpolate", ["linear"], ["zoom"], 4, 11, 10, 14, 16, 16], "text-max-width": 12,
         "text-padding": 4 }, paint: labelPaint });
     layers.push({ id: `${prefix}poi-labels`, type: "symbol", source: name, "source-layer": "pois", minzoom: 10,
-      filter: ["all", ["has", "name"], ["<=", ["coalesce", ["get", "min_zoom"], 15], ["zoom"]], poiCategoryFilter(preferences.poiCategories)],
-      layout: { ...labelLayout, ...visibility(preferences.poisEnabled), "text-size": 11, "text-max-width": 13,
+      filter: ["all", ["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]], ["<=", ["coalesce", ["get", "min_zoom"], 15], ["zoom"]], poiCategoryFilter(preferences.poiCategories)],
+      layout: { ...labelLayout, ...visibility(preferences.poisEnabled&&preferences.namesEnabled), "text-size": 11, "text-max-width": 13,
         "text-variable-anchor": ["top", "bottom", "left", "right"], "text-radial-offset": 0.75, "text-padding": 3,
-        "icon-image": ["concat", "rockdev-poi-", outdoorPoiCategoryExpression()] as unknown as ExpressionSpecification,
-        "icon-size": 0.6, "icon-pitch-alignment": "viewport", "icon-rotation-alignment": "viewport" }, paint: labelPaint });
+        "text-anchor":"center" }, paint: labelPaint });
     // Useful unnamed facilities still have a discoverable icon at close zoom.
     layers.push({ id: `${prefix}poi-icons`, type: "symbol", source: name, "source-layer": "pois", minzoom: 16,
-      filter: ["all", ["!", ["has", "name"]], poiCategoryFilter(preferences.poiCategories)],
+      filter: ["all", ["all",["==",["coalesce",["get","name"],""],""],["==",["coalesce",["get","name:pt"],""],""]], ["in",["coalesce",["get","kind_detail"],["get","kind"],""],["literal",Object.keys(OSM_AMENITY_SYMBOLS)]], poiCategoryFilter(preferences.poiCategories)],
       layout: { ...visibility(preferences.poisEnabled), "symbol-sort-key": ["coalesce", ["get", "min_zoom"], 99],
-        "icon-image": ["concat", "rockdev-poi-", outdoorPoiCategoryExpression()] as unknown as ExpressionSpecification,
+        "icon-image": ["concat","rockdev-maki-",["match",["coalesce",["get","kind_detail"],["get","kind"],""],...Object.entries(OSM_AMENITY_SYMBOLS).flat(),""]] as unknown as ExpressionSpecification,
         "icon-size": 0.6, "icon-padding": 4, "icon-pitch-alignment": "viewport", "icon-rotation-alignment": "viewport" } });
   }
-  return layers.map(layer=>layer.id.endsWith(':place-names')?layer:{...layer,filter:outsideOutdoorFilter(catalog,'filter' in layer?layer.filter:undefined)!});
+  return layers.map(layer=>layer.id.endsWith(':place-names')?{...layer,filter:outsideOutdoorFilter({...catalog,sources:catalog.sources.filter(s=>!('outdoorContract' in s)||hasOsmLabels(s))} as RockdevMapCatalog,'filter' in layer?layer.filter:undefined)!}:{...layer,filter:outsideOutdoorFilter(catalog,'filter' in layer?layer.filter:undefined)!});
 }
 
 export function applyMapAnnotations(map: MapLibreMap, catalog: RockdevMapCatalog | undefined, preferences: MapAnnotationPreferences): void {

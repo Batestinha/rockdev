@@ -264,8 +264,13 @@ export async function listScanningSelections(db:DiscoveryDatabase,raw:unknown){
   const query=z.object({cursor:z.string().uuid().optional(),limit:z.coerce.number().int().min(1).max(200).default(50),
     state:z.enum(['DRAFT','QUEUED','PAUSED','CANCELLED','COMPLETED']).optional()}).strict().parse(raw);
   const control=(await db.query<{queue_generation:string;paused:boolean}>('SELECT queue_generation,paused FROM rockdev.scanning_selection_control')).rows[0]!;
-  const ids=(await db.query<{id:string}>(`SELECT id FROM rockdev.scanning_selections WHERE ($1::uuid IS NULL OR id>$1)
-    AND ($2::text IS NULL OR state=$2) ORDER BY id LIMIT $3`,[query.cursor??null,query.state??null,query.limit+1])).rows;
+  const ids=(await db.query<{id:string}>(`WITH ordered AS (
+    SELECT id,state,CASE WHEN state IN ('QUEUED','PAUSED') THEN 0 WHEN state='DRAFT' THEN 1 ELSE 2 END section,
+      CASE kind WHEN 'FRESH' THEN 0 ELSE 1 END precedence,coalesce(queue_position,2147483647) position
+    FROM rockdev.scanning_selections)
+    SELECT id FROM ordered WHERE ($1::uuid IS NULL OR (section,precedence,position,id)>
+      (SELECT section,precedence,position,id FROM ordered WHERE id=$1))
+    AND ($2::text IS NULL OR state=$2) ORDER BY section,precedence,position,id LIMIT $3`,[query.cursor??null,query.state??null,query.limit+1])).rows;
   const more=ids.length>query.limit,shown=ids.slice(0,query.limit),items=[];
   for(const row of shown)items.push(await selectionView(db,row.id));
   return ScanningSelectionListSchema.parse({schemaVersion:2,queueGeneration:Number(control.queue_generation),queuePaused:control.paused,
@@ -283,16 +288,11 @@ async function retireBatch(db:DiscoveryDatabase,selectionId:string){
     WHERE selection_id=$1 AND active RETURNING batch_id`,[selectionId])).rows[0];
   if(prior)await db.query('UPDATE rockdev.scanning_manual_progress SET completed_at=coalesce(completed_at,clock_timestamp()) WHERE request_id=$1',[prior.batch_id]);
 }
-function filteredInputs(inputs:ScanningInputs,row:SelectionRow):ScanningInputs{
-  return {...inputs,geologySnapshotIds:row.geology_filter?inputs.geologySnapshotIds:[],
-    geologyRankingSnapshotIds:row.geology_filter?inputs.geologyRankingSnapshotIds:[],
-    settlementSnapshotId:row.settlement_filter?inputs.settlementSnapshotId:null};
-}
 async function materializeBatch(db:DiscoveryDatabase,row:SelectionRow,actor:string){
   const total=Number((await db.query<{count:string}>('SELECT count(*) FROM rockdev.scanning_selection_cells WHERE selection_id=$1',[row.id])).rows[0]!.count);
   if(!total)discoveryFail('scanning_selection_empty','Add at least one mainland cell before queueing');
   await retireBatch(db,row.id);
-  const batchId=randomUUID(),inputs=filteredInputs(await captureScanningInputs(db,['LIDAR']),row);
+  const batchId=randomUUID(),inputs=await captureScanningInputs(db,['LIDAR']);
   const batchSha=discoveryDigest({selectionId:row.id,revision:Number(row.revision),inputs});
   await db.query(`INSERT INTO rockdev.scanning_manual_batches(id,actor_user_id,request_sha256,pause_after_completion,inputs)
     VALUES($1,$2,$3,$4,$5)`,[batchId,actor,batchSha,row.pause_after_completion,JSON.stringify(inputs)]);
@@ -304,12 +304,28 @@ async function materializeBatch(db:DiscoveryDatabase,row:SelectionRow,actor:stri
   if(row.kind==='FRESH')await db.query(`INSERT INTO rockdev.scanning_selected_cell_lineage(cell_x,cell_y,first_selection_id,origin)
     SELECT cell_x,cell_y,$1,'MANUAL' FROM rockdev.scanning_selection_cells WHERE selection_id=$1
     ON CONFLICT(cell_x,cell_y) DO NOTHING`,[row.id]);
+  return batchId;
 }
 
 /** Unbounded selection size does not mean an unbounded request transaction.
  * Prepare immutable masks in bounded pages before the queue may admit a batch. */
 export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=64){
   await scanningLock(db);
+  const obsolete=(await db.query<{selection_id:string;batch_id:string}>(`SELECT link.selection_id,link.batch_id
+    FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id
+    JOIN rockdev.scanning_selections s ON s.id=link.selection_id
+    WHERE link.active AND s.state IN ('QUEUED','PAUSED') AND b.inputs->>'engine' IS DISTINCT FROM 'POINT_CLOUD_V1'
+      AND EXISTS(SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1')
+    ORDER BY s.queue_position,s.id LIMIT 1 FOR UPDATE OF link`)).rows[0];
+  if(obsolete){
+    const current=await selection(db,obsolete.selection_id,true);
+    const replacement=await materializeBatch(db,current,current.actor_user_id);
+    // Completed evidence remains byte-for-byte unchanged. New masks are issued
+    // only for outstanding cells, and the old batch remains in the audit trail.
+    await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask,state,reason,detail)
+      SELECT $1,cell_x,cell_y,mask,state,reason,detail||jsonb_build_object('preservedFromBatch',$2::text)
+      FROM rockdev.scanning_manual_cells WHERE request_id=$2 AND state IN ('SCANNED','SKIPPED','UNAVAILABLE')`,[replacement,obsolete.batch_id]);
+  }
   const next=(await db.query<{selection_id:string;batch_id:string;inputs:unknown}>(`SELECT link.selection_id,link.batch_id,b.inputs
     FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
     JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id WHERE link.active AND NOT link.prepared
@@ -322,9 +338,9 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
     ORDER BY cell.cell_x,cell.cell_y LIMIT $6)
     SELECT cell.cell_x,cell.cell_y,rockdev.discovery_policy_mask(
       jsonb_build_array(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512),3763,256,
-      $2::text[],$3::text,$4::uuid) raw
+      $2::text[],$3::text,$4::uuid${inputs.engine==='POINT_CLOUD_V1'?',$7::text':''}) raw
     FROM page cell`,
-    [next.selection_id,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId,next.batch_id,Math.min(256,Math.max(1,limit))]);
+    [next.selection_id,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId,next.batch_id,Math.min(256,Math.max(1,limit)),...(inputs.engine==='POINT_CLOUD_V1'?[inputs.waterSnapshotId]:[])]);
   const masks=page.rows.map(({cell_x,cell_y,raw})=>{
     if(JSON.stringify(raw).length>2_000_000)discoveryFail('mask_size','Exclusion mask exceeds the bounded preparation size; simplify the source in a new release');
     return {cell_x,cell_y,mask:ScanPolicyMaskSchema.parse({...raw as object,sha256:discoveryDigest(raw)})};

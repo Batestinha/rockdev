@@ -21,6 +21,7 @@ import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,GeologyContextDetails,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
 import {LnegMapLegendDrawer} from './LnegMapLegendDrawer.js';
+import {DiscoveryNavigation,useDiscoveryNavigation} from './DiscoveryNavigation.js';
 import {ManualScanningSelectionsPanel} from './ManualScanningSelectionsPanel.js';
 import type {GeologyContextResponse,LnegContextResponse,LnegMapSummary,MapLayerInspection} from '@topomare/rockdev-contracts';
 import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
@@ -70,9 +71,10 @@ import type {
 } from "@topomare/rockdev-contracts";
 import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
-import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
+
 import {
   Alert,
+  Pagination,
   Avatar,
   Checkbox,
   Button,
@@ -280,6 +282,8 @@ export function RockdevWorkspace(props: RockdevWorkspaceProps) {
 function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
   const {t,dateLocale,tm,language}=useLanguage();
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
+  const discoveryNavigation=useDiscoveryNavigation();
+  const [discoveryCandidatePage,setDiscoveryCandidatePage]=useState(1);
   const [offlinePanelOpen,setOfflinePanelOpen]=useState(()=>offlineFieldEnabled&&initialLocation().panel==='offline');
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
@@ -427,7 +431,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY'||'outdoorContract' in s).map(s=>s.sourceId)??[],[mapCatalog]);
   const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
-  const [cesiumLabelsEnabled, setCesiumLabelsEnabled] = useState(true);
+
   const [cesiumLoading, setCesiumLoading] = useState(false);
   const [cesiumError, setCesiumError] = useState<string>();
   const [cesiumAttempt, setCesiumAttempt] = useState(0);
@@ -510,7 +514,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[scanCoveragePreference]);
   const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('LIDAR');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
-  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery',viewport,scanCoverageVisible,active&&mainView==='map');
+  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view),viewport,scanCoverageVisible,active&&mainView==='map');
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
@@ -548,7 +552,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');if(compactLayout)setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen,compactLayout]);
   useEffect(()=>{const pop=()=>{const next=initialLocation();setOfflinePanelOpen(offlineFieldEnabled&&next.panel==='offline');setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
     selectionHistory.current=[];setPendingContainerExploreId(undefined);setExploreNode(undefined);
-    setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
+    setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setScanDetailsOpen(false);setCanvasTool('BROWSE');
     setBrowseMode(next.browseMode??'tree');setBrowseSort(next.browseSort??'path');setBrowseArchive(next.browseArchive??'ACTIVE');
     setBrowseBoulder(next.boulder);setIncludeArchived(['ARCHIVED','ALL'].includes(next.browseArchive??''));
     setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
@@ -564,10 +568,22 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       ...(browseBoulder?{boulder:browseBoulder}:{})});
     if(next.search!==before)window.history.pushState(null,'',next);
   },[mainView,workspace,offlinePanelOpen,placeTab,selectedPlaceId,selectedDetectorCandidateId,browseMode,browseSort,browseArchive,browseBoulder]);
-  const prioritySelection=usePrioritySelection(offline.online,undefined,false);
+  const prioritySelection=usePrioritySelection(offline.online,undefined,workspace==='discovery'&&discoveryNavigation.view==='scans');
   const selectedScanCells=prioritySelection.cells;
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
+  const scanMapSession=useRef<{cells:typeof prioritySelection.cells;sheet:SheetDetent}|undefined>(undefined);
+  const scanMapActive=selectingScanCells||pickingObjects;
+  const scanMapWasActive=useRef(false);
+  useEffect(()=>{
+    if(scanMapActive&&!scanMapWasActive.current){
+      scanMapSession.current={cells:[...prioritySelection.cells],sheet:scanMapSession.current?.sheet??sheetDetent};
+      if(compactLayout){setPanelOpen(true);setSheetDetent('peek');document.getElementById('workspace-context')?.scrollTo({top:0});}
+    }else if(!scanMapActive&&scanMapWasActive.current&&scanMapSession.current&&compactLayout){setPanelOpen(true);setSheetDetent('near-full');}
+    scanMapWasActive.current=scanMapActive;
+  },[scanMapActive,compactLayout,prioritySelection.cells,sheetDetent]);
+  useEffect(()=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);},[discoveryNavigation.view,workspace]);
+
   const hasSheetSelection=Boolean(selectedPlaceId||selectedDetectorCandidateId||mapHits||mapHitDetail||scanDetailsOpen);
   const openPanelFull=useCallback(()=>{setPanelOpen(true);setSheetDetent('near-full');},[]);
   const openSelectionCard=useCallback(()=>{setPanelOpen(true);setSheetDetent(compactLayout?'intermediate':'near-full');},[compactLayout]);
@@ -575,7 +591,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
     selectionHistory.current=[];setPendingContainerExploreId(undefined);setExploreNode(undefined);
     setPanelOpen(false);setSheetDetent('closed');
-    setSelectedPlaceId(undefined);setDetailsOpen(false);
+    setSelectedPlaceId(undefined);setDetailsOpen(false);setScanDetailsOpen(false);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);setDetectorDetailsOpen(false);
   },[]);
   const closeMapSelection=useCallback(()=>{
@@ -1527,7 +1543,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {...(map3DBudgets?{budgets:map3DBudgets}:{})}
     {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
     {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
-    threeDLoading={cesiumLoading} cesiumLabelsEnabled={cesiumLabelsEnabled} onCesiumLabelsChange={setCesiumLabelsEnabled}/></>;
+    threeDLoading={cesiumLoading} cesiumLabelsEnabled={osm.layers.names} onCesiumLabelsChange={names=>osm.setLayers(current=>({...current,names}))}/></>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={activeRasterStates} onChange={setActiveRasterStates}
@@ -1726,7 +1742,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(googleConfiguration?.selectionRevision ? {googleSelectionRevision:googleConfiguration.selectionRevision} : {})}
                   {...(cesiumConfiguration?{cesiumCredentialStates:cesiumConfiguration.accounts}:{})}
                   {...(googleConfiguration?{googleCredentialStates:googleConfiguration.accounts}:{})}
-                  labelsEnabled={cesiumLabelsEnabled} onLoading={setCesiumLoading} onFailure={map3DFailure}
+                  labelsEnabled={osm.layers.names} onLoading={setCesiumLoading} onFailure={map3DFailure}
                   onRequireMapLibre={reason=>{setCesiumError(reason);setViewMode('DGT_2D');}}
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
@@ -1762,7 +1778,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   roadsEnabled={osm.layers.roads}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
                   terrainEnabled={false}
-                  namesEnabled={false} poisEnabled={osm.layers.pois}
+                  namesEnabled={osm.layers.names} poisEnabled={osm.layers.pois}
                   buildingsEnabled={false} hillshadeEnabled={false}
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
@@ -1841,9 +1857,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         </section>
 
-        <aside id="workspace-context" className={`rockdev-tool-rail${detailsCoordinate?' coordinate-details-open':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
+        <aside id="workspace-context" className={`rockdev-tool-rail${detailsCoordinate?' coordinate-details-open':''}${compactLayout&&scanMapActive?' rockdev-scan-picking':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
-          <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection} onDetentChange={changeMobileSheet}/>
+          <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection||scanMapActive} onDetentChange={changeMobileSheet}/>
+          {compactLayout&&scanMapActive?<div className="discovery-selection-summary">
+            <span role="status">{t(selectingScanCells?'{count} cells selected':'Select dataset items on the map',{count:prioritySelection.cells.length.toLocaleString(dateLocale)})}</span>
+            <Button type="primary" onClick={()=>{setSelectingScanCells(false);setPickingObjects(false);}}>{t('Done')}</Button>
+            <Button onClick={()=>{if(scanMapSession.current)prioritySelection.replace(scanMapSession.current.cells);setSelectingScanCells(false);setPickingObjects(false);setObjectPreview(undefined);}}>{t('Cancel')}</Button>
+          </div>:null}
           <div className="workspace-panel-chrome">
             <Button type="text" size="small" icon={<PanelBottomClose size={17}/>} aria-label={t("Hide side panel")}
               onClick={()=>compactLayout?changeMobileSheet('closed'):setPanelOpen(false)}>{t("Hide panel")}</Button>
@@ -1897,7 +1918,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
             {key:'datasets',label:t('Datasets'),children:<ScanningDatasetsAdminPanel online={offline.online} active={workspace==='administration'&&panelOpen&&adminSections.includes('datasets')} onChanged={thematic.refresh}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
-            {key:'discovery',label:t('Discovery processing & learning'),children:<NationalDetectorAdminPanel/>},
+            {key:'discovery',label:t('Discovery processing & learning'),children:<><NationalDetectorAdminPanel/><DetectorReviewPanel embedded online={offline.online} {...(detectorStatus?{status:detectorStatus}:{})}/></>},
             {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
               <MapProviderPanel preference={effectiveProviderPreference} onPreference={changeProviderPreference} viewMode={effectiveViewMode}
                 onOpen={()=>{setMainView('map');changeMapViewMode('CESIUM_3D');}}
@@ -1906,7 +1927,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 onReload={containerAppearance.refresh} onSave={containerAppearance.save}/>
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
           ]}/></div>:null}
-          {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
+          {workspace==='discovery'?<>
+            <DiscoveryNavigation view={discoveryNavigation.view} onView={view=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);discoveryNavigation.navigate(view);}}/>
+            {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('Discovery overview')}>
+              <Typography.Title level={4}>{t('This map view')}</Typography.Title>
+              <p role="status">{t('{count} candidates in this view',{count:visibleDetectorCandidates.length.toLocaleString(dateLocale)})}</p>
+              <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No survey coverage here':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
+              {discoveryProgress.progress?<p>{t('{running} running · {queued} queued',{running:discoveryProgress.progress.scans.running,queued:discoveryProgress.progress.scans.queued})}</p>:null}
+              {discoveryProgress.error?<Alert type="warning" message={t(discoveryProgress.error)}/>:null}
+              {discoveryProgress.progress?.problems.length?<Alert type="warning" message={t('Some scans need attention. Open Activity for recovery actions.')}/>:null}
+              <Space wrap><Button type="primary" onClick={()=>discoveryNavigation.navigate('candidates')}>{t('Find candidates')}</Button>
+                <Button onClick={()=>discoveryNavigation.navigate('scans')}>{t('Create a scan')}</Button>
+                <Button onClick={()=>discoveryNavigation.navigate('activity')}>{t('View activity')}</Button></Space>
+            </section>:null}
+          </>:null}
+          <div hidden={workspace!=='discovery'||discoveryNavigation.view!=='scans'}><ManualScanningSelectionsPanel active={active&&workspace==='discovery'&&discoveryNavigation.view==='scans'} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             objects={{layers:thematic.scanningLayers,states:thematic.scanningStates,picking:pickingObjects,
               geologyVisible:activeRasterStates.some(s=>s.id==='lneg-rock-types'&&s.visible&&s.opacity>0),
               onEnableLayer:id=>{
@@ -1916,22 +1951,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               },
               ...(viewport?{zoom:viewport.zoom}:{}),
               ...(objectCoordinate?{coordinate:objectCoordinate}:{}),...(geologyRevision?{geologyRevision}:{}),
-              onPicking:value=>{setPickingObjects(value);setCanvasTool('BROWSE');setTerrainTool('NONE');if(value)setMainView('map');},
+              onPicking:value=>{setPickingObjects(value);if(value)setSelectingScanCells(false);setCanvasTool('BROWSE');setTerrainTool('NONE');if(value)setMainView('map');},
               onPreview:setObjectPreview,onLocate:coordinate=>setDiscoveryLocate({coordinate,revision:Date.now()})}}
+            onEditorClose={()=>{if(compactLayout&&scanMapSession.current)setSheetDetent(scanMapSession.current.sheet);scanMapSession.current=undefined;}}
             selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value){setPickingObjects(false);setScanDetailsOpen(false);}}}
-            onChanged={discoveryProgress.refresh}/>:null}
-          {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
+            onChanged={discoveryProgress.refresh}/></div>
+          <div hidden={workspace!=='discovery'||discoveryNavigation.view!=='activity'}><DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.progressStale} coverageStale={discoveryProgress.coverageStale}
             coverageMode={coverageMode}
             coverageUpdating={discoveryProgress.coverageUpdating} coverageVisible={scanCoverageVisible}
             selected={discoveryProgress.coverage?.features.find(f=>f.id===selectedScanArea?.id)?.properties??selectedScanArea}
             onSelect={setSelectedScanArea} detailsOpen={!offlinePanelOpen&&scanDetailsOpen&&!geometryOpen&&!positionOpen&&!createOpen} onDetailsOpen={open=>{if(open)setOfflinePanelOpen(false);setScanDetailsOpen(open);}}
-            onBack={backMapSelection}
+            onBack={()=>setScanDetailsOpen(false)}
             onLocate={locateScanArea} onRefresh={discoveryProgress.refresh} visibleCandidates={visibleDetectorCandidates.length}
-            filtered={visibleVectorKinds.length!==mapVectorKinds.length||visibleVectorStages.length!==mapVectorStages.length||detectorMinimumScore>0||detectorExcluded}/>:null}
-          {workspace === "discovery" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery}
-            imageryVisible={visibleRasters.some(l=>l.id==='ortofotos')}
-            {...(detectorStatus?{discoveryStatus:detectorStatus}:{})} {...(viewport?{viewport}:{})}/> : null}
+            filtered={visibleVectorKinds.length!==mapVectorKinds.length||visibleVectorStages.length!==mapVectorStages.length||detectorMinimumScore>0||detectorExcluded}/></div>
           {geographicSelection ? <section className="rockdev-tool-section" aria-label={t("Selected geographic place")}>
             <Space direction="vertical" size="small" className="site-detail-stack">
               <Typography.Text strong>{geographicSelection.name}</Typography.Text>
@@ -2113,12 +2146,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </>}
           </WorkspacePanel>:null}
 
-          {workspace==='discovery'&&offline.online?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
-                      <DetectorReviewPanel
-                        embedded
-                        online={offline.online}
-                        {...(detectorStatus ? { status: detectorStatus } : {})}
-                      />
+          {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
                       <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show candidates needing review / exclusions")}</Checkbox>
                       <label className="detector-field-label">
@@ -2136,6 +2164,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       <Typography.Text type="secondary">
                         {t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""})}
                       </Typography.Text>
+                      <Typography.Text>{t('{shown} of {loaded} loaded candidates match · minimum rank {score}',{shown:visibleDetectorCandidates.length,loaded:detectorCandidates.length,score:detectorMinimumScore.toFixed(2)})}</Typography.Text>
+                      <Typography.Text>{t('Ranking scores order candidates; they are not probabilities.')}</Typography.Text>
+                      {!offline.online?<Alert type="info" message={t('Connect to refresh candidates.')}/>:null}
+                      {!visibleDetectorCandidates.length?<p>{t(detectorCandidates.length?'No candidates match these filters.':'No candidates in this view.')}</p>:null}
+                      <div className="discovery-candidate-list">{visibleDetectorCandidates.slice((Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))-1)*50,Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))*50).map(candidate=><Button key={candidate.candidateId} block
+                        aria-pressed={selectedDetectorCandidateId===candidate.candidateId} onClick={()=>selectDetectorCandidate(candidate.candidateId)}>
+                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}
+                      </Button>)}</div>
+                      {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
                       {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
                     </Space></>:null}

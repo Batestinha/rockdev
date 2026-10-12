@@ -80,6 +80,7 @@ export async function prepareSharedMapAssets({
   maximumZoom,
   attribution,
   font = "Noto Sans Regular",
+  italicGlyphDirectory=path.join(path.dirname(glyphDirectory),"Noto Sans Italic"),
 }) {
   for (const [label, value] of [["archive", archivePath], ["glyph directory", glyphDirectory],
     ["output", outputDirectory]]) {
@@ -113,6 +114,9 @@ export async function prepareSharedMapAssets({
   invariant(glyphEntries.every((entry) => entry.isFile() && !entry.isSymbolicLink()),
     "glyph source contains a non-file entry");
 
+  const italicEntries=await readdir(italicGlyphDirectory,{withFileTypes:true});
+  invariant(JSON.stringify(italicEntries.map(({name})=>name).sort())===JSON.stringify(expectedGlyphs)&&
+    italicEntries.every(entry=>entry.isFile()&&!entry.isSymbolicLink()),"italic glyphs must contain the complete BMP range set");
   await mustNotExist(outputDirectory);
   const parent = path.dirname(outputDirectory);
   const temporary = path.join(parent, `.${path.basename(outputDirectory)}.partial-${randomUUID()}`);
@@ -132,6 +136,11 @@ export async function prepareSharedMapAssets({
       await copyStableFile(path.join(glyphDirectory, name),
         path.join(outputGlyphDirectory, name), 1024 * 1024);
     }
+    const italicOutput=path.join(releaseDirectory,"fonts","Noto Sans Italic");
+    await mkdir(italicOutput,{mode:0o755});
+    for(const name of expectedGlyphs)await copyStableFile(path.join(italicGlyphDirectory,name),path.join(italicOutput,name),1024*1024);
+    for(const name of ["NotoSans-Regular.ttf","NotoSans-Italic.ttf","NotoSans-OFL.txt","web-font-source-receipt.json","italic-source-receipt.json"])
+      await copyStableFile(path.join(path.dirname(glyphDirectory),name),path.join(releaseDirectory,"fonts",name),8*1024*1024);
     const manifest = {
       schemaVersion: 1,
       contract: "topomare.map-assets.v1",

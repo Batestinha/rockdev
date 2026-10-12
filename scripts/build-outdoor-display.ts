@@ -6,7 +6,7 @@ import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
 import {z} from 'zod';
-import {canonicalJson,classifyOutdoorFeature,IsoDateTimeSchema,Sha256Schema} from '@topomare/rockdev-contracts';
+import {canonicalJson,classifyOutdoorFeature,classifyOsmLabels,OSM_LABEL_SCHEMA,OSM_LABEL_REFERENCE,IsoDateTimeSchema,Sha256Schema} from '@topomare/rockdev-contracts';
 import {outdoorLabelPoint} from './lib/outdoor-label-point.js';
 
 const Receipt=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.outdoor-extraction.v1'),
@@ -32,7 +32,7 @@ export async function classifyOutdoorSequence(input:string,output:string,maximum
   const flush=async()=>{if(buffered){await writer.write(Buffer.concat(buffer,buffered));buffer=[];buffered=0;}};
   const emit=async(line:string)=>{if(!line.trim())return;
     const feature=Feature.parse(JSON.parse(line));
-    const classified=classifyOutdoorFeature(feature.properties,feature.geometry.type).map(item=>({item,geometry:feature.geometry}));
+    const classified=(feature.properties['@label_only']?[]:classifyOutdoorFeature(feature.properties,feature.geometry.type)).map(item=>({item,geometry:feature.geometry}));
     if(feature.geometry.type==='Polygon'||feature.geometry.type==='MultiPolygon'){
       const polygons=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;
       if(feature.properties.boundary)for(const item of classifyOutdoorFeature(feature.properties,'MultiLineString').filter(item=>item.layer==='boundaries'))
@@ -44,6 +44,21 @@ export async function classifyOutdoorSequence(input:string,output:string,maximum
         if(point)for(const item of classifyOutdoorFeature({...p,...(p.leisure==='nature_reserve'?{natural:'nature_reserve'}:{})},'Point').filter(item=>item.layer==='pois'))
           classified.push({item,geometry:{type:'Point',coordinates:point}});
       }
+    }
+    const p=feature.properties,polygon=feature.geometry.type==='Polygon'||feature.geometry.type==='MultiPolygon';
+    const polygons=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.type==='MultiPolygon'?feature.geometry.coordinates:undefined;
+    const anchor=polygons?outdoorLabelPoint(polygons):undefined;
+    for(const label of classifyOsmLabels(p,feature.id.replace(/:(area|line|point)$/u,''))){
+      const geometry=polygon?label.label_class==='boundary'&&polygons?{type:'MultiLineString' as const,coordinates:polygons.flat()}:anchor?{type:'Point' as const,coordinates:anchor}:undefined:feature.geometry;
+      if(!geometry)continue;
+      // Geographic anchors are calculated from whole geometry, before the tile
+      // encoder clips lines. 3D renderers never use a moving tile midpoint.
+      const lines=geometry.type==='LineString'?[geometry.coordinates]:geometry.type==='MultiLineString'?geometry.coordinates:undefined;
+      const longest=lines?.reduce((best,line)=>line.length>best.length?line:best,lines[0]??[]);
+      const centre=anchor??(geometry.type==='Point'?geometry.coordinates:longest?.[Math.floor(longest.length/2)]);
+      if(centre){label.anchor_lng=centre[0];label.anchor_lat=centre[1];}
+      const layer=geometry.type==='Point'?'label_points':'label_lines';
+      classified.push({item:{layer,minimumZoom:Math.min(16,label.display_min_zoom),properties:label} as typeof classified[number]['item'],geometry});
     }
     for(const {item,geometry} of classified){
       const bytes=Buffer.from(JSON.stringify({...feature,geometry,properties:item.properties,
@@ -69,7 +84,7 @@ async function main(){
   const sequence=join(outputRoot,'outdoor-display.geojsonseq'),archive=join(outputRoot,'outdoor.pmtiles');
   const classification=await classifyOutdoorSequence(input,sequence);
   await new Promise<void>((accept,reject)=>{const child=spawn(tippecanoe,['--output',archive,'--minimum-zoom=6','--maximum-zoom=16',
-    '--no-feature-limit','--no-tile-size-limit','--no-tiny-polygon-reduction','--buffer=8','--attribution=© OpenStreetMap contributors',sequence],{stdio:'inherit'});
+    '--name='+OSM_LABEL_SCHEMA,'--description='+JSON.stringify({labelSchema:OSM_LABEL_SCHEMA,labelReference:OSM_LABEL_REFERENCE}),'--no-feature-limit','--no-tile-size-limit','--no-tiny-polygon-reduction','--buffer=8','--attribution=© OpenStreetMap contributors',sequence],{stdio:'inherit'});
     child.on('error',reject);child.on('exit',code=>code===0?accept():reject(Error('Outdoor tiling failed: '+code)));});
   const archiveBinding=await digest(archive,4*1024**3),fileName='outdoor-'+archiveBinding.sha256+'.pmtiles';
   await rename(archive,join(outputRoot,fileName));
@@ -77,6 +92,7 @@ async function main(){
     classification,archive:{fileName,...archiveBinding},minimumZoom:6,maximumZoom:16,featureDropping:false,
     implementationSha256:(await digest(fileURLToPath(import.meta.url),1024**2)).sha256,
     classifierSha256:(await digest(fileURLToPath(new URL('../packages/contracts/src/outdoor-features.ts',import.meta.url)),1024**2)).sha256,
+    labelSchema:OSM_LABEL_SCHEMA,labelReference:OSM_LABEL_REFERENCE,labelPolicySha256:(await digest(fileURLToPath(new URL('../packages/contracts/src/osm-label-policy.ts',import.meta.url)),1024**2)).sha256,
     labelPointSha256:(await digest(fileURLToPath(new URL('./lib/outdoor-label-point.ts',import.meta.url)),1024**2)).sha256,
     tippecanoe:{version:'2.79.0',sourceCommit:'68ab8dcc229f95b8b25877697d5e8d66783af503',binarySha256:(await digest(tippecanoe,256*1024**2)).sha256}};
   const writer=await open(join(outputRoot,'outdoor-receipt.json'),'wx',0o600);

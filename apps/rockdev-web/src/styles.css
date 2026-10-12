@@ -1,3 +1,5 @@
+@font-face{font-family:"Noto Sans";src:url("/map-assets/fonts/NotoSans-Regular.ttf") format("truetype");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:"Noto Sans";src:url("/map-assets/fonts/NotoSans-Italic.ttf") format("truetype");font-style:italic;font-weight:100 900;font-display:swap}
 :root {
   --workspace-17382d: #17382d;
   --workspace-f5f5f0: #f5f5f0;
@@ -1343,3 +1345,23 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .overlay-object-picker .ant-select{width:100%}
 .overlay-object-picker dl{max-height:240px;overflow:auto;font-size:12px}
 .overlay-object-picker dt{font-weight:600}.overlay-object-picker dd{margin:0 0 5px;overflow-wrap:anywhere}
+
+/* Discovery tasks retain their editor state while inactive. */
+.discovery-navigation{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;position:sticky;top:0;z-index:2;background:var(--surface,#fff);padding:8px 0}
+.discovery-navigation .ant-btn{padding-inline:4px;font-size:14px}
+.discovery-overview{display:grid;gap:8px;padding:12px 0}
+.discovery-overview p{margin:0}
+.manual-scanning-selections .ant-btn,.discovery-navigation .ant-btn,.discovery-candidate-list .ant-btn{min-height:44px;height:auto;white-space:normal}
+.manual-selection-editor{display:grid;gap:12px;margin:16px 0}
+.manual-selection-editor label{display:grid;gap:6px}
+.manual-selection-editor .ant-select{width:100%}
+.discovery-bounds{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 0}
+.discovery-bounds .ant-input-number{width:100%}
+.discovery-candidate-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
+[data-theme="dark"] .discovery-navigation{background:#141414}
+
+.discovery-selection-summary{display:flex;align-items:center;gap:8px;min-height:52px;font-size:14px}
+.discovery-selection-summary .ant-btn{min-height:44px}
+.rockdev-scan-picking>*:not(.discovery-selection-summary):not(.mobile-panel-resize-handle){display:none!important}
+.manual-selection-editor .ant-input,.manual-selection-editor .ant-select-selector,.discovery-bounds .ant-input-number{min-height:44px}
+.discovery-navigation .ant-btn:focus-visible,.discovery-work-row .ant-btn:focus-visible{outline:3px solid #1677ff;outline-offset:2px}

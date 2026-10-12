@@ -16,7 +16,7 @@ import {
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join,dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import type {
@@ -61,7 +61,7 @@ export class DgtStorageError extends Error {
       | "validator_missing"
       | "validator_drift"
       | "file_limit"
-      | "gdal_rejected",
+      | "gdal_rejected" | "pdal_rejected",
     message: string,
   ) { super(message); }
 }
@@ -558,7 +558,8 @@ export async function validateGeoTiff(
   path: string,
   profile: RockdevDgtCollectionPolicy["gdalProfile"],
 ): Promise<string> {
-  const child = spawn(gdalinfo, ["-json", "-noct", path], {
+  const pointCloud=profile==='DGT_LAZ_14_V1';
+  const child = spawn(pointCloud?join(dirname(gdalinfo),'pdal'):gdalinfo, pointCloud?["info","--metadata",path]:["-json", "-noct", path], {
     stdio: ["ignore", "pipe", "ignore"],
     env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
   });
@@ -575,12 +576,28 @@ export async function validateGeoTiff(
     child.on("close", resolve);
   }).finally(() => clearTimeout(timer));
   if (exitCode !== 0 || bytes < 2 || bytes > 2 * 1_048_576) {
-    throw new DgtStorageError("gdal_rejected", "GDAL rejected the downloaded object");
+    throw new DgtStorageError(pointCloud?"pdal_rejected":"gdal_rejected", pointCloud?"PDAL rejected the downloaded LAZ object":"GDAL rejected the downloaded object");
   }
   let raw: unknown;
   try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
-  catch { throw new DgtStorageError("gdal_rejected", "GDAL produced invalid JSON"); }
-  return validateGeoTiffDocument(raw, profile);
+  catch { throw new DgtStorageError(pointCloud?"pdal_rejected":"gdal_rejected", pointCloud?"PDAL produced invalid LAZ metadata":"GDAL produced invalid JSON"); }
+  return pointCloud?validateLazDocument(raw):validateGeoTiffDocument(raw, profile);
+}
+
+export function validateLazDocument(raw:unknown):string{
+  const document=z.object({metadata:z.object({
+    major_version:z.literal(1),minor_version:z.literal(4),dataformat_id:z.literal(8),compressed:z.literal(true),
+    count:z.number().int().positive().max(50_000_000),
+    minx:z.number().finite(),miny:z.number().finite(),minz:z.number().finite(),maxx:z.number().finite(),maxy:z.number().finite(),maxz:z.number().finite(),
+    scale_x:z.number().positive().max(.01),scale_y:z.number().positive().max(.01),scale_z:z.number().positive().max(.01),
+    srs:z.object({wkt:z.string().min(1).max(2*1024**2)}).passthrough(),
+  }).passthrough()}).passthrough().safeParse(raw);
+  if(!document.success)throw new DgtStorageError('pdal_rejected','Raw LiDAR must match the reviewed compressed LAS 1.4 point-format-8 profile');
+  const m=document.data.metadata;
+  if(!/(?:ID|AUTHORITY)\["EPSG",\s*"?3763"?\]/u.test(m.srs.wkt)||m.maxx<=m.minx||m.maxy<=m.miny||m.maxz<m.minz||
+    (m.maxx-m.minx)*(m.maxy-m.miny)>4_000_000||m.maxz-m.minz>3000)
+    throw new DgtStorageError('pdal_rejected','Raw LiDAR has an unreviewed CRS or unbounded spatial extent');
+  return evidenceSha256({profile:'DGT_LAZ_14_V1',metadata:m});
 }
 
 /** Shared by the actual gdalinfo subprocess boundary and exact metadata tests.

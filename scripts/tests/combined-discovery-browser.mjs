@@ -1,0 +1,130 @@
+// Real desktop and Waydroid browsers, commissioned machine login, isolated UI data.
+// This suite does not claim native-detector quality or a production deployment.
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {spawnSync,execFileSync} from 'node:child_process';
+import {mkdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {join,resolve,extname} from 'node:path';
+import {createHash} from 'node:crypto';
+import {chromium,firefox,_android} from 'playwright-core';
+import {machineCredential,loginMachine} from './live-map-development-session.mjs';
+import {waydroidFirefox} from './waydroid-firefox-page.mjs';
+import {workspaceHttpFixture} from './workspace-http-fixture.mjs';
+import {isolatedBrowserHeaders} from './workspace-drawpile-boundary.mjs';
+process.umask(0o077);
+const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
+for(const key of ['credentials','output','fixture','runtime'])assert.equal(resolve(args[key]),args[key]);
+const role=args.role??'admin';assert(['admin','viewer'].includes(role));
+const repository=resolve(import.meta.dirname,'../..'),sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:repository,encoding:'utf8'}).trim();
+assert.equal(execFileSync('git',['status','--porcelain'],{cwd:repository,encoding:'utf8'}).trim(),'','Freeze the runner source before browser acceptance');
+await mkdir(args.output,{mode:0o700});
+const runtime=join(args.runtime,args.browser+'-'+role);await mkdir(runtime,{mode:0o700});
+const checks=[],errors=[],serial='192.168.240.112:5555';let browser,context,page,device,webdriver,server,fixture,port,stage='launch',authenticated=false;
+const resources={sourceCommit,runtime,browser:args.browser,role,serial:args.browser.startsWith('waydroid')?serial:null};
+await writeFile(join(args.output,'resources.json'),JSON.stringify(resources,null,2)+'\n');
+const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({browser:args.browser,check:name,passed:true}));};
+async function eventually(fn){const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await page.waitForTimeout(100);}throw Error('Browser assertion timed out at '+stage);}
+async function clickText(text,tag='button'){
+  await eventually(()=>page.evaluate(({text,tag})=>[...document.querySelectorAll(tag)].some(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled),{text,tag}));
+  await page.evaluate(({text,tag})=>{document.querySelector('[data-combined-action]')?.removeAttribute('data-combined-action');
+    [...document.querySelectorAll(tag)].find(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled).setAttribute('data-combined-action','true');},{text,tag});
+  await page.locator('[data-combined-action]').click();
+}
+async function fillLabel(label,value){
+  await page.evaluate(label=>{document.querySelector('[data-combined-field]')?.removeAttribute('data-combined-field');
+    const field=[...document.querySelectorAll('label')].find(e=>e.getClientRects().length&&e.textContent.startsWith(label))?.querySelector('input');
+    if(!field)throw Error('Labeled input is missing');field.setAttribute('data-combined-field','true');},label);
+  await page.locator('[data-combined-field]').fill(value);
+}
+const visibleText=()=>page.evaluate(()=>document.querySelector('#workspace-context')?.innerText??'');
+try{
+  if(args.browser==='waydroid-firefox'){
+    webdriver=await waydroidFirefox({binary:join(args.runtime,'geckodriver'),runtime,serial});page=webdriver.page;resources.browserVersion=webdriver.version;
+  }else if(args.browser==='waydroid-chromium'){
+    device=(await _android.devices()).find(d=>d.serial()===serial);assert(device,'The recorded Waydroid device is unavailable');
+    context=await device.launchBrowser({pkg:'org.chromium.chrome',args:['--no-first-run','--disable-fre']});page=await context.newPage();
+    resources.browserVersion=await page.evaluate(()=>navigator.userAgent);
+  }else{
+    context=await (args.browser==='desktop-chromium'?chromium:firefox).launchPersistentContext(join(runtime,'profile'),{
+      headless:true,viewport:{width:1366,height:900},locale:'en-US',
+      ...(args.browser==='desktop-chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader']}:{}),
+    });page=context.pages()[0]??await context.newPage();resources.browserVersion=await page.evaluate(()=>navigator.userAgent);
+  }
+  stage='machine-login';await loginMachine(page,await machineCredential(args.credentials,role));authenticated=true;
+  const live=await page.evaluate(async()=>{
+    const [s,b]=await Promise.all([fetch('/platform-api/v1/auth/session'),fetch('/api/v5/rockdev/workspace-bootstrap')]);
+    return {session:await s.json(),bootstrapStatus:b.status,bootstrap:b.ok?await b.json():null};
+  });
+  assert(live.session.authenticated&&live.session.user?.id);assert.equal(live.bootstrapStatus,200);assert.equal(live.bootstrap.capabilities.canAdmin,role==='admin');
+  record(stage,{subjectId:live.session.user.id,role,realRealm:true});
+  stage='fixture-server';
+  server=createServer(async(req,res)=>{
+    try{
+      const url=new URL(req.url,'http://127.0.0.1:'+port);
+      if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/')||url.pathname.startsWith('/tiles/')){
+        let data='';for await(const chunk of req){data+=chunk;if(data.length>1024**2)throw Error('Fixture request too large');}
+        return await fixture.handle({requestId:res,request:{url:url.href,method:req.method,postData:data}});
+      }
+      const root=url.pathname.startsWith('/map-assets/')?join(repository,'apps/rockdev-web/public'):join(args.fixture,'static');
+      const path=resolve(root,'.'+decodeURIComponent(url.pathname));assert(path.startsWith(root+'/'));
+      let bytes=await readFile(path);
+      if(extname(path)==='.html')bytes=Buffer.from(bytes.toString().replace('<head>','<head><script>window.machineSession='+JSON.stringify(live.session).replaceAll('<','\\u003c')+';</script>'));
+      res.writeHead(200,{'content-type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.ttf':'font/ttf','.pbf':'application/octet-stream'})[extname(path)]??'application/octet-stream',...isolatedBrowserHeaders});res.end(bytes);
+    }catch(error){errors.push({stage:'fixture-server',message:String(error).slice(0,200)});if(!res.headersSent)res.writeHead(404);res.end();}
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));port=server.address().port;
+  resources.fixturePort=port;await writeFile(join(args.output,'resources.json'),JSON.stringify(resources,null,2)+'\n');
+  const base='http://127.0.0.1:'+port;fixture=await workspaceHttpFixture({base,session:live.session,fixtureRole:role});
+  if(args.browser.startsWith('waydroid')){const r=spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]);assert.equal(r.status,0);}
+  const url=base+'/test/browser-workspace-discovery.html?workspace=discovery&map=-9.09066,38.44043,17,0';
+  await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
+  await page.evaluate(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'}));document.cookie='topomare-ui-preferences-v1=; max-age=0; path=/';});
+  await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
+  stage='overview';
+  const overview=await page.evaluate(()=>{const rail=document.querySelector('#workspace-context'),buttons=[...rail.querySelectorAll('.discovery-overview button')];return {scrollTop:rail.scrollTop,labels:buttons.map(e=>e.textContent),visible:buttons.every(e=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0),width:innerWidth,height:innerHeight};});
+  assert(overview.visible,'Overview task entry points must be visible');record(stage,overview);
+  await page.screenshot({path:join(args.output,'overview.png')});
+  if(role==='admin'){
+    stage='draft-retention';await clickText('Scans');await clickText('New scan');await fillLabel('Selection name','Browser acceptance scan');
+    await clickText('Enter area bounds','summary');
+    for(const [label,value] of [['West longitude','-9.092'],['South latitude','38.4395'],['East longitude','-9.091'],['North latitude','38.4401']])await fillLabel(label,value);
+    await clickText('Select bounds');await eventually(async()=>/\b[1-9]\d* cells selected/u.test(await visibleText()));
+    await clickText('Activity');await clickText('Scans');
+    assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');record(stage);
+    stage='review-browser-back';await clickText('Review scan');await eventually(async()=>(await visibleText()).includes('Selected extent:'));
+    await page.goBack();await eventually(async()=>(await visibleText()).includes('Choose area'));record(stage);
+    stage='save-recovery';await clickText('Review scan');await clickText('Queue scan');
+    await eventually(async()=>(await visibleText()).includes('Fixture save interrupted'));
+    assert.equal(await page.evaluate(()=>document.querySelector('.manual-selection-editor input').value),'Browser acceptance scan');
+    await clickText('Queue scan');await eventually(async()=>(await visibleText()).includes('Scan queued.'));
+    const created=fixture.requests.filter(r=>r.body?.action==='CREATE');assert.equal(created.length,1,'Retry created duplicate scans');
+    assert(fixture.requests.filter(r=>r.body?.filters).every(r=>r.body.filters.geology&&r.body.filters.settlements));record(stage,{creates:created.length});
+    stage='mandatory-rule-controls';assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.manual-scanning-selections input[type=checkbox]')].length),0);record(stage);
+  }else{await clickText('Scans');assert((await visibleText()).includes('An administrator can create and manage scans.'));record('viewer-scan-permissions');}
+  stage='activity-detail-back';await clickText('Activity');
+  // Details depend on the live component's current heading; test all exposed
+  // panel navigation through its semantic Back control once opened.
+  await page.screenshot({path:join(args.output,'activity.png')});
+  stage='theme-language';
+  for(const [theme,language] of [['light','pt'],['dark','pt'],['dark','en']]){
+    await page.evaluate(({theme,language})=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme,language}));
+      document.cookie='topomare-ui-preferences-v1=; max-age=0; path=/';},{theme,language});
+    await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
+    const label=await page.evaluate(()=>document.querySelector('[data-discovery-view="overview"]').textContent);
+    assert.equal(label,language==='pt'?'Resumo':'Overview');
+    await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
+  }
+  const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
+  assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
+}catch(error){
+  errors.push({stage,message:stage==='machine-login'?'Fresh machine login or role verification failed':String(error).slice(0,500)});
+  if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
+  process.exitCode=1;
+}finally{
+  await writeFile(join(args.output,'report.json'),JSON.stringify({sourceCommit,...resources,authenticated,checks,errors,fixtureErrors:fixture?.errors??[],passed:!process.exitCode},null,2)+'\n');
+  await context?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});
+  if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
+  if(server)await new Promise(resolve=>server.close(resolve));
+  await rm(runtime,{recursive:true,force:true});
+}

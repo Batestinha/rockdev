@@ -39,7 +39,7 @@ export type RockdevDgtAcquisitionPolygon = z.infer<
   typeof RockdevDgtAcquisitionPolygonSchema
 >;
 
-export const RockdevDgtCollectionKeySchema = z.enum(["MDT_50CM", "ORTOS_2025"]);
+export const RockdevDgtCollectionKeySchema = z.enum(["MDT_50CM", "ORTOS_2025", "LIDAR_LAZ"]);
 export type RockdevDgtCollectionKey = z.infer<typeof RockdevDgtCollectionKeySchema>;
 
 export const RockdevDgtCollectionReviewStatusSchema = z.enum([
@@ -162,7 +162,7 @@ export const RockdevDgtCollectionPolicySchema = z.object({
     }
   })).min(1).max(16),
   allowedPathPrefixes: z.array(z.string().startsWith("/").max(512)).min(1).max(32),
-  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1"]),
+  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1", "DGT_LAZ_14_V1"]),
   licenseSha256: Sha256Schema,
   attribution: z.string().trim().min(1).max(1_000),
   agentImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
@@ -192,7 +192,7 @@ export const RockdevDgtCollectionPolicyDocumentSchema = z.object({
     (value) => !value.includes("\\") && !value.split("/").includes("..") && !value.includes("?") && !value.includes("#"),
     "allowed path prefixes must be normalized URL paths",
   )).min(1).max(32),
-  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1"]),
+  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1", "DGT_LAZ_14_V1"]),
   licenseSha256: Sha256Schema,
   attribution: z.string().trim().min(1).max(1_000),
   agentImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
@@ -206,7 +206,7 @@ export const RockdevDgtCollectionPolicyDocumentSchema = z.object({
       context.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `${key} must be unique` });
     }
   }
-  const expected = policy.collectionKey === "MDT_50CM"
+  const expected = policy.collectionKey === "LIDAR_LAZ" ? "DGT_LAZ_14_V1" : policy.collectionKey === "MDT_50CM"
     ? "DGT_MDT_50CM_GEOTIFF_V1"
     : "DGT_ORTOS_2025_GEOTIFF_V1";
   if (policy.gdalProfile !== expected) {
@@ -475,7 +475,7 @@ const DgtReceiptObjectSchema = z.object({
   byteSize: z.number().int().positive().max(68_719_476_736),
   sha256: Sha256Schema,
   objectKey: z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u),
-  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1"]),
+  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1", "DGT_LAZ_14_V1"]),
   validatedAt: IsoDateTimeSchema,
 }).strict();
 
@@ -619,7 +619,7 @@ export const RockdevDgtItemValidationEvidenceSchema = z.object({
   refreshedMetadataSha256: Sha256Schema,
   validatorKind: z.enum(["ETAG", "LAST_MODIFIED"]),
   validatorSha256: Sha256Schema,
-  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1"]),
+  gdalProfile: z.enum(["DGT_MDT_50CM_GEOTIFF_V1", "DGT_ORTOS_2025_GEOTIFF_V1", "DGT_LAZ_14_V1"]),
   gdalEvidenceSha256: Sha256Schema,
   byteSize: z.number().int().positive().max(68_719_476_736),
   contentSha256: Sha256Schema,

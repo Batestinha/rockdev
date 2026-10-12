@@ -18,12 +18,12 @@ const Geometry = z.discriminatedUnion("type", [
 const Feature = z.object({ type: z.literal("Feature"), id: z.string().max(255),
   geometry: Geometry, properties: z.record(z.string().max(20_000)).refine(value => Object.keys(value).length <= 4096) }).strict();
 type Geometry = z.infer<typeof Geometry>;
-const Receipt = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.osm-geographic-extraction.v5"),
+const Receipt = z.object({ schemaVersion: z.union([z.literal(5),z.literal(6)]), contract: z.enum(["topomare.rockdev.osm-geographic-extraction.v5","topomare.rockdev.osm-geographic-extraction.v6"]),
   sourceUrl: z.string().url(), sourceSha256: z.string().regex(/^[a-f0-9]{64}$/u), sourceByteSize: z.number().int().positive().max(1024 ** 3),
   snapshotAt: z.string().datetime(), license: z.literal("ODbL-1.0"), attribution: z.string().max(500),
   featureSha256: z.string().regex(/^[a-f0-9]{64}$/u), featureByteSize: z.number().int().positive().max(MAX_FEATURE_FILE),
   counts: z.object({ points: z.number().int().nonnegative(), lines: z.number().int().nonnegative(), areas: z.number().int().nonnegative(),
-    invalidGeometry: z.number().int().nonnegative(), oversizedGeometry: z.number().int().nonnegative() }).strict(),
+    invalidGeometry: z.number().int().nonnegative(), oversizedGeometry: z.number().int().nonnegative(), waterAreas:z.number().int().nonnegative().optional(), invalidWaterGeometry:z.number().int().nonnegative().optional() }).strict(),
   implementationSha256: z.string().regex(/^[a-f0-9]{64}$/u),
 }).strict();
 export type GeographicImportReceipt = z.infer<typeof Receipt>;
@@ -52,7 +52,7 @@ const roads = new Set(["motorway", "trunk", "primary", "secondary", "tertiary", 
 export interface GeographicPreparedFeature {
   entry?: GeographicSearchEntry;
   geometry: Geometry;
-  exclusion?: { kind: "BUILDING" | "PAVED_AREA" | "ROAD_SURFACE" | "ARTIFICIAL_STRUCTURE" | "SETTLEMENT";
+  exclusion?: { kind: "BUILDING" | "PAVED_AREA" | "ROAD_SURFACE" | "ARTIFICIAL_STRUCTURE" | "SETTLEMENT" | "WATER";
     bufferMetres: number | null; properties: Record<string, unknown> };
   properties: Record<string, unknown>;
   geometryPriority: number;
@@ -62,14 +62,15 @@ export function prepareGeographicFeature(raw: unknown, snapshotId: string): Geog
   const feature = Feature.parse(raw), tags = feature.properties, points = coordinates(feature.geometry);
   let west = 180, south = 90, east = -180, north = -90;
   for (const [lng, lat] of points) { west = Math.min(west, lng); east = Math.max(east, lng); south = Math.min(south, lat); north = Math.max(north, lat); }
+  const water=(feature.geometry.type==='Polygon'||feature.geometry.type==='MultiPolygon')&&(tags.natural==='water'||tags.landuse==='reservoir'||tags.waterway==='riverbank');
   // Extracts retain complete large relations (including ocean and international
   // boundaries). Those are not bounded Portuguese place records.
-  if (west < -32.5 || east > -5.2 || south < 28.5 || north > 43) return undefined;
+  if (!water&&(west < -32.5 || east > -5.2 || south < 28.5 || north > 43)) return undefined;
   const portugalBoundary = tags.boundary === "administrative" && tags.admin_level === "2" &&
     (tags["ISO3166-1"] === "PT" || tags["ISO3166-1:alpha2"] === "PT");
   const center: [number, number] = [(west + east) / 2, (south + north) / 2];
   const territory = portugalBoundary ? "MAINLAND" : geographicTerritory(center);
-  if (!territory) return undefined;
+  if (!territory&&!water) return undefined;
   const originalId = tags["@id"], originalType = tags["@type"];
   if (!originalId || !/^[0-9]+$/u.test(originalId) || !["node", "way", "relation"].includes(originalType ?? ""))
     throw new Error("Geographic feature lacks a stable original OSM identity");
@@ -82,12 +83,14 @@ export function prepareGeographicFeature(raw: unknown, snapshotId: string): Geog
   const properties: Record<string, unknown> = { osmType: originalType, osmId: originalId, tags,
     localityRelation: locality ? "WITHIN" : "UNKNOWN", generatedName: !tags.name && !tags["name:pt"] };
   const result: GeographicPreparedFeature = { geometry: feature.geometry, geometryPriority: feature.geometry.type === "Point" ? 0 : feature.geometry.type === "LineString" ? 1 : 2, properties };
-  if (name && normalizeSearchText(name)) result.entry = GeographicSearchEntrySchema.parse({ origin: "GEOGRAPHIC", featureId, name, aliases,
+  if (territory && name && normalizeSearchText(name)) result.entry = GeographicSearchEntrySchema.parse({ origin: "GEOGRAPHIC", featureId, name, aliases,
     category: category.slice(0, 80), locality, localityRelation: properties.localityRelation, territory,
     location: { type: "Point", coordinates: center }, bounds: west < east && south < north ? { west, south, east, north } : null,
     sourceSnapshotId: snapshotId, importance: importance[category] ?? .25 });
   const polygon = feature.geometry.type === "Polygon" || feature.geometry.type === "MultiPolygon";
-  if (polygon && ((tags.building && tags.building !== "no") || (tags["building:part"] && tags["building:part"] !== "no"))) {
+  if(water) {
+    result.exclusion={kind:'WATER',bufferMetres:null,properties:{...properties,verifiedFootprint:true,sourceEvidence:'OSM_OPEN_WATER_AREA'}};
+  } else if (polygon && ((tags.building && tags.building !== "no") || (tags["building:part"] && tags["building:part"] !== "no"))) {
     const present = !["construction", "proposed", "planned", "razed", "demolished"].includes(tags.building ?? tags["building:part"] ?? "");
     result.exclusion = { kind: "BUILDING", bufferMetres: null, properties: { ...properties, verifiedFootprint: present, sourceEvidence: "OSM_BUILDING_POLYGON" } };
   } else if (polygon && ["residential","commercial","industrial","retail"].includes(tags.landuse ?? "")) {
@@ -135,6 +138,10 @@ async function* featureLines(path: string, receipt: GeographicImportReceipt): As
 
 export async function importGeographicSearch(pool: pg.Pool, featuresPath: string, rawReceipt: unknown) {
   const receipt = Receipt.parse(rawReceipt);
+  if(receipt.contract!==`topomare.rockdev.osm-geographic-extraction.v${receipt.schemaVersion}`)
+    throw Error('Geographic extraction version and contract disagree');
+  if(receipt.schemaVersion===6&&(receipt.counts.waterAreas===undefined||receipt.counts.invalidWaterGeometry!==0))
+    throw Error('Water extraction is incomplete; fix invalid or oversized water polygons before importing');
   const classifierSha256 = createHash("sha256").update(await readFile(fileURLToPath(import.meta.url))).digest("hex");
   const snapshotId = `osm-portugal-${receipt.snapshotAt.slice(0, 10)}-${receipt.sourceSha256.slice(0, 12)}-${receipt.featureSha256.slice(0, 12)}-${classifierSha256.slice(0, 12)}`;
   const snapshot = GeographicSearchSnapshotSchema.parse({ snapshotId, sourceUrl: receipt.sourceUrl, sourceSha256: receipt.sourceSha256,
@@ -242,6 +249,12 @@ export async function importGeographicSearch(pool: pg.Pool, featuresPath: string
     const byTerritory = Object.fromEntries(counts.rows.map(row => [row.territory, Number(row.count)]));
     for (const territory of snapshot.territories) if ((byTerritory[territory] ?? 0) < 100) throw new Error(`Geographic import lacks verified ${territory} coverage`);
     const count = Object.values(byTerritory).reduce((sum, value) => sum + value, 0);
+    if(receipt.schemaVersion===6){
+      const water=await client.query<{count:string;invalid:string}>(`SELECT count(*)::text count,count(*) FILTER(WHERE NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry))::text invalid
+        FROM rockdev.geographic_import_exclusions WHERE snapshot_id=$1 AND kind='WATER'`,[snapshotId]);
+      if(Number(water.rows[0]!.count)!==receipt.counts.waterAreas||Number(water.rows[0]!.invalid)!==0)
+        throw Error('Water import differs from the complete extraction receipt; no policy snapshot was activated');
+    }
     await client.query("BEGIN");
     try {
       await client.query("SET LOCAL statement_timeout='30min'");
@@ -253,6 +266,8 @@ export async function importGeographicSearch(pool: pg.Pool, featuresPath: string
       await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
       await client.query(`UPDATE rockdev.geographic_search_snapshots SET active=true,entry_count=$2,coverage=$3::jsonb WHERE snapshot_id=$1`,
         [snapshotId, count, JSON.stringify({ territories: snapshot.territories, counts: byTerritory, receipt, classifierSha256, state: "READY" })]);
+      if(receipt.schemaVersion===6)await client.query(`INSERT INTO rockdev.discovery_water_snapshots(snapshot_id,source_sha256,receipt,territories)
+        VALUES($1,$2,$3,$4)`,[snapshotId,receipt.sourceSha256,JSON.stringify(receipt),snapshot.territories]);
       await client.query("DELETE FROM rockdev.geographic_import_entries WHERE snapshot_id=$1", [snapshotId]);
       await client.query("DELETE FROM rockdev.geographic_import_exclusions WHERE snapshot_id=$1", [snapshotId]);
       await client.query("COMMIT");

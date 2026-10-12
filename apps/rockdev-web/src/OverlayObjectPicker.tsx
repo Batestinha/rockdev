@@ -11,7 +11,7 @@ export type OverlayPickerContext={layers:readonly OverlayLayer[];states:readonly
   onEnableLayer:(id:string)=>void;geologyVisible?:boolean;geologyRevision?:string;zoom?:number;
   onPreview:(preview:OverlayObjectPreview|undefined)=>void;onLocate:(point:[number,number])=>void};
 type Props=OverlayPickerContext&{online:boolean;disabled:boolean;drafts:readonly ScanningSelection[];
-  kind:'FRESH'|'MAINTENANCE';createDraft:(fallbackName:string)=>Promise<ScanningSelection>;onChanged:()=>Promise<void>};
+  embedded?:boolean;onDraftReady?:(item:ScanningSelection)=>Promise<void>;kind:'FRESH'|'MAINTENANCE';createDraft:(fallbackName:string)=>Promise<ScanningSelection>;onChanged:()=>Promise<void>};
 const identity=(feature:OverlayFeature)=>JSON.stringify(feature.ref);
 const GEOLOGY='GEOLOGY';
 type WholeDataset={sourceId:string;snapshotId:string;name:string};
@@ -120,10 +120,11 @@ export function OverlayObjectPicker(props:Props){
         requestId:crypto.randomUUID(),selectionId:selected.id,expectedRevision:selected.revision,
         ...(whole?{action:'ADD_SOURCE',snapshotId:whole.snapshotId}:
           {action:'ADD_OBJECTS',objects:chosen.map(c=>c.ref)})}};
-      await commandScanningSelection(pendingCommand.current.command);
+      const saved=await commandScanningSelection(pendingCommand.current.command);
+      await props.onDraftReady?.(saved.selection);
       recoveredDraft.current=undefined;pendingCommand.current=undefined;
       if(mounted.current){setChosen([]);setWhole(undefined);setPreview(undefined);props.onPreview(undefined);
-        props.onPicking(false);setNotice(t('Items saved to draft. Review the cells, then queue the selection.'));}
+        props.onPicking(false);if(!props.embedded)setNotice(t('Items saved to draft. Review the cells, then queue the selection.'));}
     }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not add map objects');}
     finally{try{await props.onChanged();}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'Could not refresh selections');}
       mutation.current=false;if(mounted.current)setBusy(false);}
@@ -176,8 +177,8 @@ export function OverlayObjectPicker(props:Props){
           {validPreview.outsideMainland?<Alert type="info" message={t('These objects do not intersect mainland Portugal.')}/>:null}
           {validPreview.truncated?<small>{t('The map shows the first 200 preview cells; the count includes all cells.')}</small>:null}
         </>:null}
-        <Space wrap><Button type="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(existing?'Add to draft':'Save as new draft')}</Button>
-          <Button disabled={disabled||!existing&&!props.drafts.length||!!recoveredDraft.current} type="link" onClick={()=>setExisting(!existing)}>{t(existing?'Use a new draft':'Add to existing draft')}</Button></Space>
+        <Space wrap><Button type="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(props.embedded?'Review scan':existing?'Add to draft':'Save as new draft')}</Button>
+          {!props.embedded?<Button disabled={disabled||!existing&&!props.drafts.length||!!recoveredDraft.current} type="link" onClick={()=>setExisting(!existing)}>{t(existing?'Use a new draft':'Add to existing draft')}</Button>:null}</Space>
       </>:null}
       {previewing||identifying||busy?<span role="status">{t('Loading…')}</span>:null}
       {error||searchError||previewError?<Alert type="error" message={tm(error??searchError??previewError!)}/>:null}

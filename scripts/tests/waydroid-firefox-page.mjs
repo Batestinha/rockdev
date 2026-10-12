@@ -1,0 +1,46 @@
+// A small WebDriver adapter for the same browser journeys on real Android Firefox.
+// No mobile viewport emulation and no access to existing Firefox profiles.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:net';
+import {mkdir,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+export async function waydroidFirefox({binary,runtime,serial}){
+  assert.equal(serial,'192.168.240.112:5555','Select the recorded Waydroid device explicitly');
+  await mkdir(runtime,{recursive:true,mode:0o700});
+  const reserve=createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));
+  const port=reserve.address().port;await new Promise(resolve=>reserve.close(resolve));
+  const child=spawn(binary,['--host','127.0.0.1','--port',String(port),'--log','fatal'],{stdio:'ignore',env:{...process.env,TMPDIR:runtime}});
+  const base='http://127.0.0.1:'+port;let session,url='about:blank';
+  async function request(path,body){
+    const r=await fetch(base+path,{method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(body)}),signal:AbortSignal.timeout(60000)});
+    const value=(await r.json()).value;if(!r.ok)throw Error('WebDriver command failed: '+(value?.error??r.status));return value;
+  }
+  async function close(){try{if(session)await fetch(base+'/session/'+session,{method:'DELETE',signal:AbortSignal.timeout(15000)});}finally{child.kill('SIGTERM');}}
+  try{
+    for(let i=0;i<100;i++){if(await request('/status').catch(()=>false))break;await pause(100);}
+    const result=await request('/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{
+      androidPackage:'org.mozilla.firefox',androidDeviceSerial:serial,prefs:{'browser.shell.checkDefaultBrowser':false}}}}});
+    session=result.sessionId;
+    await writeFile(join(runtime,'session-resource.json'),JSON.stringify({sessionId:session,serial,profile:result.capabilities['moz:profile'],browserVersion:result.capabilities.browserVersion})+'\n');
+    const command=(path,body)=>request('/session/'+session+path,body);
+    async function evaluate(fn,arg){return command('/execute/async',{script:`const done=arguments[arguments.length-1];Promise.resolve((${fn.toString()})(arguments[0])).then(v=>done({ok:true,value:v}),()=>done({ok:false}));`,args:[arg??null]}).then(r=>{assert(r.ok,'Browser evaluation failed');return r.value;});}
+    const refreshUrl=async()=>{url=await command('/url');return url;};
+    const locator=selector=>{
+      async function element(){const r=await command('/element',{using:'css selector',value:selector});return r['element-6066-11e4-a52e-4f735466cecf'];}
+      const api={first:()=>api,isVisible:async()=>{await refreshUrl();return evaluate(s=>[...document.querySelectorAll(s)].some(e=>e.getClientRects().length>0),selector);},
+        click:async()=>{const id=await element();await command('/element/'+id+'/click',{});await refreshUrl();},
+        fill:async text=>{const id=await element();await command('/element/'+id+'/clear',{});await command('/element/'+id+'/value',{text});},
+        check:async()=>{const id=await element();if(!await command('/element/'+id+'/selected'))await command('/element/'+id+'/click',{});},
+        waitFor:async({timeout=45000}={})=>{const until=Date.now()+timeout;while(Date.now()<until){if(await api.isVisible().catch(()=>false))return;await pause(100);}throw Error('Browser element did not become visible');}};
+      return api;
+    };
+    const page={evaluate,locator,url:()=>url,goto:async target=>{await command('/url',{url:target});await refreshUrl();},
+      waitForTimeout:async ms=>{await pause(ms);await refreshUrl();},
+      waitForURL:async predicate=>{const end=Date.now()+45000;while(Date.now()<end){if(predicate(new URL(await refreshUrl())))return;await pause(100);}throw Error('Browser navigation timed out');},
+      screenshot:async({path})=>{await writeFile(path,Buffer.from(await command('/screenshot'),'base64'));},
+      goBack:async()=>{await command('/back',{});await refreshUrl();}};
+    return {page,close,version:result.capabilities.browserVersion,profile:result.capabilities['moz:profile']};
+  }catch(error){await close();throw error;}
+}

@@ -23,7 +23,7 @@ export const MapLayerControl=memo(function MapLayerControl({viewMode,onViewModeC
       options={[{value:'cesium-ion',label:'Cesium ion'},{value:'google-maps',label:'Google Maps 3D'}]}
       onChange={onDevelopmentProvider}/>:null}
     {threeDLoading&&viewMode!=='DGT_2D'?<div role="status">{t("Loading 3D…")}</div>:null}
-    {viewMode!=='DGT_2D'?<div className="map-tool-toggle"><Typography.Text>{t("OSM labels")}</Typography.Text>
-      <Switch size="small" aria-label={t("Show OSM labels")} checked={cesiumLabelsEnabled} onChange={enabled=>onCesiumLabelsChange?.(enabled)}/></div>:null}
+    {<div className="map-tool-toggle"><Typography.Text>{t("OSM labels")}</Typography.Text>
+      <Switch size="small" aria-label={t("Show OSM labels")} checked={cesiumLabelsEnabled} onChange={enabled=>onCesiumLabelsChange?.(enabled)}/></div>}
   </div>;
 });

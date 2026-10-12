@@ -1,7 +1,7 @@
 import {useMapPickInput} from './use-map-pick-input.js';
 import {updateThematicLayers} from './map-thematic-layers.js';
 import {applyNavigationMap,followNavigationMap} from './navigation-map.js';
-import {outdoorSources,outdoorMapLayers,applyOutdoorMap,installOutdoorImages} from './outdoor-map-style.js';
+import {outdoorSources,outdoorMapLayers,applyOutdoorMap,inspectOutdoorLabels,installOutdoorImages} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {useLanguage} from './language.js';
 import type {WorkspaceApproachDraft,WorkspaceAccessOverlay} from './workspace-approach-map.js';
@@ -825,6 +825,7 @@ export function PlaceMap({
         hillshadeRef.current,
       );
       applyMapAnnotations(instance, mapCatalog, annotationsRef.current);
+      if(mapCatalog)void inspectOutdoorLabels(instance,mapCatalog,()=>{if(map.current===instance)setMapRevision(value=>value+1);}).catch(()=>undefined);
       reportViewport();
       setMapRevision((current) => current + 1);
     };

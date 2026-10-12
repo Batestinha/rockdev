@@ -103,6 +103,9 @@ export function discoveryCoverageStage(area:DiscoveryScanCoverageProperties,mode
   const pending=counts.some(v=>v.queued>0||v.retrying>0);
   const finished=counts.every(v=>v.total===v.completed+v.skipped+v.unavailable);
   if(!pending&&!area.awaitingData&&finished&&counts.some(v=>v.completed>0)&&sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'READY' as const;
+  // Native point counts do not imply a valid raster area. A complete scan
+  // with retained point measurements reports scanned coverage explicitly.
+  if(!pending&&!area.awaitingData&&finished&&counts.some(v=>v.completed>0)&&sources.some(v=>v.measuredAreaSquareMetres>0&&v.validAreaSquareMetres===null))return 'SCANNED' as const;
   if(complete&&!pending&&!area.awaitingData)return 'READY' as const;
   if(!pending&&sources.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&v.validAreaSquareMetres===0))return 'NO_COVERAGE' as const;
   if(counts.some(v=>v.completed>0)||sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'PARTIAL' as const;

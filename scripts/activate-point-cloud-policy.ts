@@ -1,0 +1,44 @@
+/** Run inside the reviewed operator image after compatible readers, water import
+ * and real-source evaluation. A failed gate changes neither jobs nor policy. */
+import {constants} from 'node:fs';
+import {open} from 'node:fs/promises';
+import {isAbsolute} from 'node:path';
+import {createHash} from 'node:crypto';
+import pg from 'pg';
+import {z} from 'zod';
+
+const Counts=z.object({positives:z.number().int().nonnegative(),negatives:z.number().int().nonnegative(),
+  truePositives:z.number().int().nonnegative(),falsePositives:z.number().int().nonnegative(),falseNegatives:z.number().int().nonnegative(),
+  maskedPositives:z.number().int().nonnegative(),precision:z.number().min(0).max(1),recall:z.number().min(0).max(1)}).strict()
+  .refine(v=>v.truePositives+v.falseNegatives===v.positives&&v.precision===(v.truePositives/(v.truePositives+v.falsePositives)||0)&&v.recall===(v.truePositives/v.positives||0));
+const Class=z.object({positives:z.number().int().min(100),negatives:z.number().int().min(50),positiveGroups:z.number().int().min(5),maskedPositives:z.number().int().nonnegative(),
+  accepted:z.literal(true),partitions:z.object({TRAIN:Counts,VALIDATION:Counts,TEST:Counts}).strict()}).strict()
+  .refine(v=>[v.partitions.VALIDATION,v.partitions.TEST].every(p=>p.positives>0&&p.negatives>0&&p.precision>=.9&&p.recall>=.8));
+const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
+const Receipt=z.object({contract:z.literal('topomare.rockdev.point-cloud-quality.v1'),engine:z.literal('POINT_CLOUD_V1'),
+  workerImageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),implementationSha256:Sha,manifestSha256:Sha,
+  geographicallyDisjoint:z.literal(true),minimumPartitionSeparationMetres:z.number().min(1000),matchingIoU:z.literal(.25),
+  classes:z.object({BOULDER:Class,LOW_CLIFF:Class,CLIFF_TO_APRON:Class}).strict(),
+  evidence:z.array(z.object({workSha256:Sha,annotationSha256:Sha,reviewReceiptSha256:Sha,partition:z.enum(['TRAIN','VALIDATION','TEST']),
+    spatialGroup:z.string().min(1).max(200),runSha256:Sha,measurement:z.unknown()}).strict()).min(1).max(1000),accepted:z.literal(true),
+}).strict();
+async function bounded(path:string,limit:number,privateFile=false){
+  if(!isAbsolute(path))throw Error('Use absolute operator input paths');
+  const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{const s=await file.stat();if(!s.isFile()||s.size<1||s.size>limit||privateFile&&(s.mode&0o077)!==0)throw Error('Operator input has unsafe size or permissions');
+    return await file.readFile('utf8');}finally{await file.close();}
+}
+const raw=process.argv.slice(2),options:Record<string,string>={};
+if(raw.length!==6)throw Error('Usage: activate-point-cloud-policy.ts --quality /retained/quality.json --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID');
+for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--worker-image','--water-snapshot'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
+const text=await bounded(options['--quality']!,16*1024**2),receipt=Receipt.parse(JSON.parse(text));
+if(receipt.workerImageDigest!==options['--worker-image'])throw Error('Evaluation must bind the worker image being activated');
+const hash=createHash('sha256').update(text.trimEnd()).digest('hex');
+const databaseFile=process.env.ROCKDEV_DATABASE_URL_FILE;if(!databaseFile)throw Error('ROCKDEV_DATABASE_URL_FILE is required');
+const client=new pg.Client({connectionString:(await bounded(databaseFile,4096,true)).trim()});
+try{
+  await client.connect();await client.query('BEGIN');await client.query("SET LOCAL lock_timeout='10s'");await client.query("SET LOCAL statement_timeout='60s'");
+  await client.query('INSERT INTO rockdev.discovery_point_quality_receipts(sha256,receipt) VALUES($1,$2) ON CONFLICT DO NOTHING',[hash,JSON.stringify(receipt)]);
+  await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,receipt.workerImageDigest,options['--water-snapshot']]);
+  await client.query('COMMIT');console.log(JSON.stringify({activated:true,engine:'POINT_CLOUD_V1',qualitySha256:hash,workerImageDigest:receipt.workerImageDigest,waterSnapshotId:options['--water-snapshot']}));
+}catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{await client.end();}

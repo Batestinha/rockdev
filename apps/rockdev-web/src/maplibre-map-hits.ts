@@ -39,7 +39,8 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
     }else if(layer.startsWith('rockdev-outdoor:')){
       if(/:(roads|trails)(-surface|-labels)?$/u.test(layer))hits.push(osmMapHit(layer.includes(':roads')?'ROAD':'TRAIL',id,feature.geometry,p));
       else if(layer.endsWith(':buildings'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
-      else if(/:(pois|gates|barriers|natural-lines|waterways|infrastructure|boundaries)$/u.test(layer))hits.push(osmMapHit('POI',id,feature.geometry,p));
+      else if(/:label_(points|lines)-(text|symbols)$/u.test(layer))hits.push(osmMapHit(p.label_group==='roads'?'ROAD':p.label_group==='trails'?'TRAIL':'POI',id,feature.geometry,p));
+      else if(/:(pois|poi-symbols|gates|barriers|natural-lines|waterways|infrastructure|boundaries)$/u.test(layer))hits.push(osmMapHit('POI',id,feature.geometry,p));
     }else if(layer.endsWith('roads-fill')||layer.endsWith('roads-casing'))hits.push(osmMapHit('ROAD',id,feature.geometry,p));
     else if(layer.endsWith('trails'))hits.push(osmMapHit('TRAIL',id,feature.geometry,p));
     else if(layer.endsWith('poi-icons')||layer.endsWith('poi-labels'))hits.push(osmMapHit('POI',id,feature.geometry,p));

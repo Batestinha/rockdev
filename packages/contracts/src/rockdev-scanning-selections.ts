@@ -95,6 +95,12 @@ export const ScanningSourceRefreshFailRequestSchema=z.object({
 }).strict();
 
 export const ScanningSelectionFiltersSchema=z.object({geology:z.boolean().default(true),settlements:z.boolean().default(true)}).strict();
+// Historical records retain their original flags. New commands cannot opt out
+// of the server's mandatory exclusion policy.
+export const MandatoryScanningFiltersSchema=z.object({
+  geology:z.boolean().refine(value=>value,'Geology exclusion is mandatory; disabling legacy flags is no longer supported').default(true),
+  settlements:z.boolean().refine(value=>value,'Settlement exclusion is mandatory; disabling legacy flags is no longer supported').default(true),
+}).strict();
 export const ScanningSelectionStateSchema=z.enum(['DRAFT','QUEUED','PAUSED','CANCELLED','COMPLETED']);
 export const ScanningSelectionSchema=z.object({
   id:UuidSchema,name:z.string().trim().min(1).max(200),kind:z.enum(['FRESH','MAINTENANCE']),
@@ -114,14 +120,14 @@ export const ScanningSelectionListSchema=z.object({
 const SelectionMutationBase={requestId:UuidSchema,selectionId:UuidSchema,expectedRevision:z.number().int().positive()};
 export const ScanningSelectionCommandSchema=z.discriminatedUnion('action',[
   z.object({action:z.literal('CREATE'),requestId:UuidSchema,selectionId:UuidSchema,name:z.string().trim().min(1).max(200),
-    kind:z.enum(['FRESH','MAINTENANCE']).default('FRESH'),filters:ScanningSelectionFiltersSchema.default({geology:true,settlements:true}),
+    kind:z.enum(['FRESH','MAINTENANCE']).default('FRESH'),filters:MandatoryScanningFiltersSchema.default({geology:true,settlements:true}),
     pauseAfterCompletion:z.boolean().default(false)}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('UPDATE'),name:z.string().trim().min(1).max(200).optional(),
-    filters:ScanningSelectionFiltersSchema.optional(),pauseAfterCompletion:z.boolean().optional()}).strict(),
+    filters:MandatoryScanningFiltersSchema.optional(),pauseAfterCompletion:z.boolean().optional()}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('ADD_CELLS'),cells:z.array(PriorityCellSchema).min(1)}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('REMOVE_CELLS'),cells:z.array(PriorityCellSchema).min(1)}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('REPLACE_CELLS'),cells:z.array(PriorityCellSchema),
-    name:z.string().trim().min(1).max(200).optional(),filters:ScanningSelectionFiltersSchema.optional(),
+    name:z.string().trim().min(1).max(200).optional(),filters:MandatoryScanningFiltersSchema.optional(),
     pauseAfterCompletion:z.boolean().optional()}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('ADD_GEOMETRY'),geometry:RockdevGeoJsonAreaSchema}).strict(),
   z.object({...SelectionMutationBase,action:z.literal('ADD_OBJECTS'),objects:z.array(OverlayObjectRefSchema).min(1).max(32)}).strict(),

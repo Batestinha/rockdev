@@ -1,6 +1,8 @@
-import {outdoorWayFacts,outdoorPoiSvg,outdoorDashMask} from '@topomare/rockdev-contracts';
+import {osmMakiSvg} from './osm-label-rendering.js';
+import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
+import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask} from '@topomare/rockdev-contracts';
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
-  LabelStyle,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
+  LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   type Cartographic,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
@@ -20,7 +22,6 @@ import {OSM_CREDIT_HTML} from './map-credit.js';
 import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
 import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
-import {deferCesiumClustering} from './cesium-idle-clustering.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
 import {collectMapHits,placeMapHit,candidateMapHit,osmMapHit,scanMapHit,accessMapHits,type MapHit} from './map-hits.js';
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,CONTAINER_BOUNDARY_CASING} from './container-footprint-style.js';
@@ -54,28 +55,12 @@ export class CesiumSceneOverlays {
   constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
     this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
     this.idle=new CesiumIdleWork(viewer);
-    // Native screen-space decluttering retains representative POI icons and
-    // the original source entities/category filtering.
-    const clustering=this.osm.clustering;
-    clustering.enabled=true;clustering.pixelRange=12;clustering.minimumClusterSize=2;
-    clustering.clusterBillboards=true;clustering.clusterPoints=false;clustering.clusterLabels=true;
-    clustering.clusterEvent.addEventListener((entities:Entity[],cluster)=>{
-      const icon=entities.find(entity=>entity.billboard)?.billboard?.image?.getValue(viewer.clock.currentTime);
-      cluster.billboard.show=!!icon;cluster.point.show=false;
-      if(icon){cluster.billboard.image=icon;cluster.billboard.width=20;cluster.billboard.height=20;
-        cluster.billboard.disableDepthTestDistance=Number.POSITIVE_INFINITY;}
-      cluster.label.text=entities.find(entity=>entity.label)?.label?.text?.getValue(viewer.clock.currentTime)??'';
-      cluster.label.show=!!cluster.label.text;cluster.label.font='13px sans-serif';
-      cluster.label.style=LabelStyle.FILL_AND_OUTLINE;cluster.label.fillColor=color('#172b36');
-      cluster.label.outlineColor=Color.WHITE;cluster.label.outlineWidth=3;
-      cluster.label.pixelOffset=new Cartesian2(0,icon?14:0);cluster.label.verticalOrigin=VerticalOrigin.TOP;
-      cluster.label.disableDepthTestDistance=Number.POSITIVE_INFINITY;
-    });
+    this.osm.clustering.enabled=false;
     void viewer.dataSources.add(this.data);
     void viewer.dataSources.add(this.highlightData);
     void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed){
       this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);
-      this.removeIdleClustering=deferCesiumClustering(viewer,this.osm.clustering);
+      this.removeIdleClustering=retainOsmLabelCollisions(viewer,this.osm);
     }});
   }
   action(picks:unknown[]){
@@ -277,6 +262,7 @@ export class CesiumSceneOverlays {
     this.osmUpdate?.abort();const update=this.osmUpdate=new AbortController();this.osmProps=props;
     const signal=requestSignal?AbortSignal.any([requestSignal,update.signal]):update.signal;
     const source=this.osm,retained=new Set(features.map(feature=>'osm:'+feature.key));
+    await Promise.all([document.fonts.load('13px "Noto Sans"'),document.fonts.load('italic 13px "Noto Sans"')]);
     await this.idle.yield(signal);
     // Register the complete ownership set before any batch can yield. Another
     // workspace update must not evict an unchanged OSM position in between.
@@ -299,7 +285,7 @@ export class CesiumSceneOverlays {
     }
     for(const feature of features){
         signal.throwIfAborted();
-        const id='osm:'+feature.key,p=feature.properties,g=feature.geometry,name=String(p.name??p['name:pt']??p.kind??'');
+        const id='osm:'+feature.key,p=feature.properties,g=feature.geometry,name=osmLabelText(p);
         const signature=JSON.stringify([feature.kind,p,g,props.namesEnabled!==false]),previous=this.osmRecords.get(id);
         if(previous?.signature===signature){if(performance.now()-sliceStarted>=4)await yieldBatch();continue;}
         for(const entityId of previous?.ids??[]){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
@@ -324,14 +310,21 @@ export class CesiumSceneOverlays {
         }else{
           const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
           if(!point)continue;
-          if(feature.kind==='POI'){
-            this.marker(source,id,point,name,'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''),p)),20,Boolean(p.name)&&props.namesEnabled!==false);
-            this.osmActions.set(id,{priority:-10,hits:()=>[osmMapHit('POI',feature.key,g,p)],run:()=>undefined});
-          }else source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
-            fillColor:color('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
-            heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+          if(name&&props.namesEnabled!==false){
+            const style=osmLabelStyle(p);
+            source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:`${style.italic?'italic ':''}13px "Noto Sans"`,style:LabelStyle.FILL_AND_OUTLINE,
+              fillColor:color(style.color),outlineColor:color('#fffdf4'),outlineWidth:3,
+              horizontalOrigin:HorizontalOrigin.CENTER,verticalOrigin:VerticalOrigin.CENTER,
+              heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+          }else if(!name&&feature.kind==='POI'){
+            const svg=osmMakiSvg(p);if(!svg)continue;
+            this.marker(source,id,point,'','data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg),20,false);
+          }else continue;
+          const hitKind=feature.kind==='POI'?'POI':p.label_group==='roads'?'ROAD':p.label_group==='trails'?'TRAIL':'POI';
+          this.osmActions.set(id,{priority:-10,hits:()=>[osmMapHit(hitKind,feature.key,g,p)],run:()=>undefined});
         }
         const added=source.entities.values.slice(start);
+        if(feature.kind==='LABEL'||feature.kind==='POI')for(const entity of added)entity.properties=new PropertyBag({osmPriority:Number(p.priority??osmLabelStyle(p).priority),osmIdentity:feature.key});
         if(feature.kind==='ROAD')for(const entity of added)entity.show=this.roadsVisible;
         this.osmRecords.set(id,{signature,ids:added.map(entity=>entity.id),kind:feature.kind});
         await yieldBatch();

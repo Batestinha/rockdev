@@ -4,11 +4,12 @@ import { publishMapProducts } from "./discovery-map-publication.js";
 import {pendingImageryOverviews,queueImageryOverviews,publishImageryOverview} from './imagery-overview-publication.js';
 import {ImageryOverviewPayloadSchema} from '@topomare/rockdev-contracts';
 import { MapPublicationPayloadSchema } from "@topomare/rockdev-contracts";
+import {gunzipSync} from "node:zlib";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryMapQuerySchema, DiscoveryPublishSchema,
+  DiscoveryPointExcerptSchema,DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryMapQuerySchema, DiscoveryPublishSchema,
   DiscoveryScanReceiptSchema, DiscoverySourceRegistrationSchema, DiscoveryWorkSchema,
   DiscoverySourceWorkPayloadSchema,DiscoverySourceReceiptSchema,DiscoveryPriorityReceiptSchema,
   DiscoveryWorkerProgressSchema,type DiscoveryWorkerProgress,
@@ -64,6 +65,9 @@ export class DiscoveryService {
       const frozenInputs=registration.territory==='MAINLAND';
       const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,"LIDAR"),cells=new Set<string>();
       const policyInputs=await captureScanPolicyInputs(c),settlementSnapshotId=policyInputs.settlementSnapshotId??undefined;
+      // Registration preserves historical source manifests. Admission selects
+      // exactly the activated engine, never a raster fallback for missing LAZ.
+      if((policyInputs.engine==='POINT_CLOUD_V1')!==(source.format==='LAS_LAZ'))return {sourceManifestSha256:sha,queued:0};
       for(const a of source.assets) {
         const [w,s,e,n]=a.metricBounds;
         if((e-w)*(n-s)>100_000_000)discoveryFail("source_asset_extent","individual assets must be bounded to100km²");
@@ -87,11 +91,18 @@ export class DiscoveryService {
         const scanPolicyMask=planned?.mask??await policyMaskForCell(c,bounds,source.nativeCrs,HALO,policyInputs);
         const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha,
           scanPolicyMask};
-        const payload={terrain:preparation,
+        const pointCloud=source.format==='LAS_LAZ';
+        const preferred=pointCloud?(await c.query<{stable_key:string}>(`SELECT DISTINCT candidate.stable_key FROM rockdev.discovery_candidates candidate
+          WHERE candidate.engine='POINT_CLOUD_V1' AND candidate.location && ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,$5),4326)
+            AND (NOT candidate.excluded OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews r WHERE r.object_id=candidate.object_id)
+              OR EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links r WHERE r.object_id=candidate.object_id))
+          ORDER BY candidate.stable_key LIMIT 1000`,[...bounds,Number(source.nativeCrs.slice(5))])).rows.map(r=>r.stable_key):undefined;
+        const payload={terrain:preparation,...(preferred?{preferredEvidenceKeys:preferred}:{}),
           configuration:{...(planned?.inputs.configuration??scanConfiguration),preserveScenes:registration.priority>=50,
             modelRevision:planned?(planned.inputs.modelRevisions?.[registration.modality]??discoveryDigest(planned.inputs.models[registration.modality])):modelRevision,
+            ...(pointCloud?{engine:'POINT_CLOUD_V1',policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
-          models:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
+          models:pointCloud?{}:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
         const workSha=discoveryDigest({kind:"SCAN",payload}),id=discoveryUuid(workSha);
         const inserted=await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
           SELECT $1,$2,'SCAN',$3,$2,$4,$5 WHERE ST_Intersects(ST_Transform(ST_MakeEnvelope($6,$7,$8,$9,$10),4326),ST_GeomFromGeoJSON($11))
@@ -269,6 +280,36 @@ export class DiscoveryService {
           const retained=JSON.parse(await readFile(await this.learning.artifacts.path(empty.artifact),"utf8"));
           if(discoveryDigest(retained)!==discoveryDigest(empty.evidence))discoveryFail("scan_empty_evidence_binding","empty-cell evidence differs from its native artifact");
         }
+        if((job.payload as DiscoveryScanPayload).configuration.engine==='POINT_CLOUD_V1'){
+          if(receipt.checkpoint){
+            const checkpoint=JSON.parse(await readFile(await this.learning.artifacts.path(receipt.checkpoint),'utf8')) as Record<string,unknown>;
+            if(checkpoint.contract!=='topomare.rockdev.point-cloud-checkpoint.v1'||checkpoint.workSha256!==job.work_sha256||checkpoint.workerImageDigest!==receipt.imageDigest)
+              discoveryFail('point_checkpoint_binding','Checkpoint differs from the issued work or worker image');
+          }
+          for(const excerpt of receipt.pointExcerpts??[]){
+            const bytes=await readFile(await this.learning.artifacts.path(excerpt.artifact));
+            const data=JSON.parse(gunzipSync(bytes,{maxOutputLength:8*1024**2}).toString('utf8')) as Record<string,unknown>;
+            if(data.contract!=='topomare.rockdev.point-cloud-excerpt.v1'||data.sourceSha256!==(job.payload as DiscoveryScanPayload).terrain!.sourceManifestSha256||
+              data.stableKey!==excerpt.stableKey||data.retainedPoints!==excerpt.retainedPoints||data.originalPoints!==excerpt.originalPoints||data.thinned!==excerpt.thinned||
+              !Array.isArray(data.points)||data.points.length!==excerpt.retainedPoints||data.points.length>16000)
+              discoveryFail('point_excerpt_content','Point excerpt bytes differ from their candidate and source receipt');
+          }
+        }
+        if(receipt.pointMeasurement){
+          const {evidence,artifact}=receipt.pointMeasurement;
+          const retained=JSON.parse(await readFile(await this.learning.artifacts.path(artifact),'utf8'));
+          if(discoveryDigest(retained)!==discoveryDigest(evidence))discoveryFail('point_measurement_artifact','Point coverage differs from its retained artifact');
+          if(completed){
+            const [w,s,e,n]=evidence.coreBounds,crs=Number(evidence.crs.slice(5));
+            // Historical column names remain compatible; measurement_kind
+            // makes the count unit explicit to all new readers.
+            await c.query(`INSERT INTO rockdev.discovery_scan_metrics(scan_job_id,source_sha256,native_crs,cell_x,cell_y,
+              native_resolution,valid_core_pixels,total_core_pixels,geography,evidence,evidence_sha256,measurement_kind)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,ST_Multi(ST_Transform(ST_MakeEnvelope($9,$10,$11,$12,$3),4326)),$13,$14,'POINTS')
+              ON CONFLICT DO NOTHING`,[job.id,evidence.sourceSha256,crs,Math.floor(w/512),Math.floor(s/512),evidence.meanPointSpacingMetres,
+              evidence.eligibleCorePoints,evidence.totalCorePoints,w,s,e,n,JSON.stringify(evidence),discoveryDigest(evidence)]);
+          }
+        }
         for(const {evidence,artifact} of receipt.measurements??[]){
           const retained=JSON.parse(await readFile(await this.learning.artifacts.path(artifact),'utf8'));
           if(discoveryDigest(retained)!==discoveryDigest(evidence))discoveryFail('scan_measurement_artifact','Native measurement differs from its retained artifact');
@@ -311,18 +352,18 @@ export class DiscoveryService {
         const cell=(await c.query<{valid:boolean}>(`SELECT acquisition_job_id=$2 AND state IN ('REGISTER','COMPLETED')
           AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=$1) valid FROM rockdev.national_acquisition_cells WHERE id=$1 FOR UPDATE`,[payload.cellId,payload.receipt.jobId])).rows[0];
         if(!cell?.valid)discoveryFail("registration_cell","acquisition cell no longer has this pending receipt");
-        const expectedAssets=payload.receipt.objects.filter(a=>a.gdalProfile==="DGT_MDT_50CM_GEOTIFF_V1").map(a=>`${a.sha256}:${a.byteSize}`).sort();
+        const expectedAssets=payload.receipt.objects.filter(a=>["DGT_MDT_50CM_GEOTIFF_V1","DGT_LAZ_14_V1"].includes(a.gdalProfile)).map(a=>`${a.sha256}:${a.byteSize}`).sort();
         const actualAssets=receipt.sources.flatMap(s=>s.source.assets.map(a=>`${a.sha256}:${a.byteSize}`)).sort();
         if(discoveryDigest([...new Set(expectedAssets)])!==discoveryDigest([...new Set(actualAssets)]))
           discoveryFail("registration_assets","registered LiDAR sources must account for every verified terrain acquisition object");
         const hashes=[];
         for(const source of receipt.sources) {
           if(source.modality!=="LIDAR"||source.territory!=="MAINLAND"||source.source.nativeCrs!=="EPSG:3763"||source.source.license!=="CC BY 4.0"||
-            source.source.resolutionMetres!==(source.modality==="LIDAR"?.5:.25)||
+            (source.source.format==='LAS_LAZ'?!source.source.pointCloud:source.source.resolutionMetres!==.5)||
             discoveryDigest(source.geography)!==discoveryDigest(payload.geography)||
             source.source.assets.some(a=>a.acquisitionObjectKey!==`sha256/${a.sha256.slice(0,2)}/${a.sha256}`||a.downloadUrl))
             discoveryFail("registration_metadata","native source metadata differs from the reviewed DGT acquisition policy");
-          const allowed=new Set(payload.receipt.objects.filter(a=>a.gdalProfile==="DGT_MDT_50CM_GEOTIFF_V1").map(a=>a.sha256));
+          const allowed=new Set(payload.receipt.objects.filter(a=>["DGT_MDT_50CM_GEOTIFF_V1","DGT_LAZ_14_V1"].includes(a.gdalProfile)).map(a=>a.sha256));
           if(source.source.assets.some(a=>!allowed.has(a.sha256)))discoveryFail("registration_modality","source objects have the wrong verified GDAL profile");
           const registered=await this.register(source,null,c);hashes.push(registered.sourceManifestSha256);
           await c.query(`INSERT INTO rockdev.discovery_source_acquisitions(manifest_sha256,acquisition_job_id,cell_id,receipt_sha256)
@@ -446,7 +487,7 @@ export class DiscoveryService {
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
     }),signal);
   }
-  async candidate(id:string):Promise<DiscoveryCandidate|undefined> {
+  async candidate(id:string,pointCloud=false):Promise<DiscoveryCandidate|undefined> {
     const row=(await this.pool.query<CandidateRow>(`SELECT c.*,coalesce(review.place_id,link.boulder_id,object.boulder_id) reviewed_place_id,coalesce(container.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
       FROM rockdev.discovery_candidates requested CROSS JOIN LATERAL rockdev.discovery_effective_candidate_read(ARRAY[requested.object_id]) c
       LEFT JOIN rockdev.discovery_place_reviews review ON review.object_id=c.object_id
@@ -459,14 +500,32 @@ export class DiscoveryService {
     if(!row)return;
     const evidence=(await this.pool.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
     const rockfallFeedback=row.kind==='CLIFF_TO_APRON'?(await this.pool.query('SELECT rockdev.discovery_rockfall_feedback($1) feedback',[row.object_id])).rows[0]?.feedback:undefined;
-    return DiscoveryCandidateSchema.parse({candidateId:id,objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
+    const point=pointCloud&&row.engine==='POINT_CLOUD_V1'?(await this.pool.query<{excerpt:unknown;omission:'CELL_BYTE_LIMIT'|'INSUFFICIENT_POINTS'|null}>(`SELECT
+      (SELECT e FROM jsonb_array_elements(r.receipt->'pointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) excerpt,
+      (SELECT e->>'reason' FROM jsonb_array_elements(r.receipt->'omittedPointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) omission
+      FROM rockdev.discovery_candidates c JOIN rockdev.discovery_receipts r ON r.job_id=c.job_id
+      WHERE c.id=$1 AND r.receipt->>'status'='COMPLETED' LIMIT 1`,[row.id])).rows[0]:undefined;
+    return DiscoveryCandidateSchema.parse({candidateId:id,...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
+      ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
       status:row.place_lifecycle??"UNREVIEWED",reviewedPlaceId:row.reviewed_place_id??null,
       score:row.score,modalities:row.modalities,
       geologicalDecision:(row.geological_gate as {decision:string}).decision,
       footprint:row.footprint,base:row.payload.base,sourceFace:row.payload.sourceFace,metrics:row.payload.metrics,
       reasonCodes:row.payload.reasonCodes,reviewFlags:row.payload.reviewFlags,geology:row.geology,geologicalGate:row.geological_gate,
-      excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&row.engine!=="GEOMETRY"?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
+      excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&!["GEOMETRY","POINT_CLOUD_V1"].includes(row.engine)?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
       evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
+  }
+  async pointExcerpt(id:string,sha:string){
+    const candidate=await this.candidate(id,true),excerpt=candidate?.pointExcerpt;
+    if(!candidate||!excerpt||excerpt.artifact.sha256!==sha)discoveryFail('point_excerpt_missing','This candidate has no matching retained point excerpt');
+    const artifact=DiscoveryPointExcerptSchema.parse(excerpt).artifact;
+    const path=await this.learning.artifacts.verify(artifact);
+    const value=JSON.parse(gunzipSync(await readFile(path),{maxOutputLength:8*1024**2}).toString('utf8')) as unknown;
+    return z.object({contract:z.literal('topomare.rockdev.point-cloud-excerpt.v1'),sourceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+      stableKey:z.literal(excerpt!.stableKey),crs:z.string().max(30),origin:z.tuple([z.number().finite(),z.number().finite(),z.number().finite()]),
+      scaleMetres:z.literal(.001),originalPoints:z.literal(excerpt!.originalPoints),retainedPoints:z.literal(excerpt!.retainedPoints),thinned:z.literal(excerpt!.thinned),
+      points:z.array(z.tuple([z.number().int(),z.number().int(),z.number().int(),z.number().int(),z.number().int(),z.number().int()])).max(16000),
+    }).strict().refine(v=>v.points.length===v.retainedPoints).parse(value);
   }
   async status() {
     return this.statusRead??=this.readStatus().finally(()=>{this.statusRead=undefined;});

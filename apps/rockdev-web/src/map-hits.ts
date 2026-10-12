@@ -24,11 +24,11 @@ export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void)
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
   if(kind==='POI'&&properties.category)properties={...properties,category:outdoorPoiCategory(String(properties.kind??''),properties),icon:outdoorPoiIcon(String(properties.kind??''),properties)};
-  const raw=properties['@id']?String(properties['@type']??'way')+'/'+String(properties['@id']):properties.osmWayId??properties.osm_id??properties.id??id;
+  const raw=properties['@relation_id']?'relation/'+String(properties['@relation_id']):properties['@id']?String(properties['@type']??'way')+'/'+String(properties['@id']):properties.osmWayId??properties.osm_id??properties.id??id;
   // Anonymous vector features must not collapse into one empty-ID entry. Tile
   // clipping can duplicate a feature, so prefer its published OSM ID whenever present.
   const identity=String(raw||geometryIdentity(geometry)),key=(kind==='ROAD'||kind==='TRAIL'?'osm:way:':`osm:${kind.toLowerCase()}:`)+identity;
-  return {key,kind,id:identity,name:String(properties.name??properties['name:pt']??properties.ref??properties.kind??kind),objectType:kind,
+  return {key,kind,id:identity,name:String(properties.label_text||properties.name||properties['name:pt']||properties.ref||properties.kind||kind),objectType:kind,
     context:'OpenStreetMap',geometry,properties,...(activate?{activate}:{})};
 }
 function geometryIdentity(geometry:GeoJSON.Geometry):string {

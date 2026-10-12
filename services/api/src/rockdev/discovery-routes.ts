@@ -196,6 +196,14 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     if(query.includeFeedback==='true')return candidate;
     const {rockfallFeedback:_,...legacy}=candidate;return legacy;
   });
+  route('get','/v7/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
+    const candidate=await service.candidate(Id.parse(request.params).id,true);
+    return candidate??reply.code(404).send({error:'candidate_missing'});
+  });
+  route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
+    const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+    reply.header('cache-control','private, no-store');return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
+  });
   route("post","/v7/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
     input.places.reviewDiscoveryCandidate(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route("get","/v6/rockdev/detector/places/:id/source","rockdev.view",async request=>

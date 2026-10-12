@@ -8,6 +8,8 @@ from pathlib import Path
 import resource
 import stat
 import time
+import subprocess
+import math
 
 os.environ["GDAL_NUM_THREADS"]="1"
 os.environ["OPENBLAS_NUM_THREADS"]="1"
@@ -38,6 +40,10 @@ def verify(root:Path,item:dict):
 def inspect(work:dict,acquisition_root:Path,image_digest:str):
     started=time.monotonic()
     groups={"LIDAR":[]}
+    point_count=0
+    cloud_mode=any(item["gdalProfile"]=="DGT_LAZ_14_V1" for item in work["receipt"]["objects"])
+    if cloud_mode and any(item["gdalProfile"]=="DGT_MDT_50CM_GEOTIFF_V1" for item in work["receipt"]["objects"]):
+        raise ValueError("one source cannot mix point clouds and raster terrain")
     seen=set()
     objects=work["receipt"]["objects"]
     if not 1<=len(objects)<=200:raise ValueError("acquisition inventory exceeds its bound")
@@ -45,13 +51,30 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
         if item["sha256"] in seen:continue
         seen.add(item["sha256"])
         profile=item["gdalProfile"]
-        if profile not in ("DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1"):
+        if profile not in ("DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1","DGT_LAZ_14_V1"):
             raise ValueError("acquisition contains an unsupported native profile")
         if profile=="DGT_ORTOS_2025_GEOTIFF_V1":
             # Old mixed acquisitions retain these objects in their original receipt.
             continue
         modality="LIDAR"
         path=verify(acquisition_root,item)
+        if profile=="DGT_LAZ_14_V1":
+            result=subprocess.run(["pdal","info","--metadata",str(path)],check=True,timeout=120,capture_output=True)
+            if len(result.stdout)>2*1024**2:raise ValueError("LAZ metadata exceeds its bound")
+            metadata=json.loads(result.stdout)["metadata"]
+            from pyproj import CRS
+            crs=CRS.from_wkt(metadata["srs"]["wkt"])
+            horizontal=crs.sub_crs_list[0] if crs.is_compound else crs
+            if horizontal.to_epsg()!=3763 or metadata["major_version"]!=1 or metadata["minor_version"]!=4 or metadata["dataformat_id"]!=8 or metadata["compressed"] is not True:
+                raise ValueError("raw LiDAR differs from its reviewed native profile")
+            count=metadata["count"]
+            bounds=[metadata[k] for k in ("minx","miny","maxx","maxy")]
+            if not 0<count<=50_000_000 or not all(math.isfinite(v) for v in bounds) or not 0<(bounds[2]-bounds[0])*(bounds[3]-bounds[1])<=4_000_000:
+                raise ValueError("raw LiDAR exceeds its point or spatial bounds")
+            point_count+=count
+            groups[modality].append({"fileName":item["sha256"]+".laz","sha256":item["sha256"],"byteSize":item["byteSize"],
+                "metricBounds":bounds,"acquisitionObjectKey":item["objectKey"]})
+            continue
         with rasterio.Env(GDAL_CACHEMAX=32*1024**2),rasterio.open(path) as source:
             resolution=.5
             if not matches_horizontal_crs(source.crs,"EPSG:3763") or source.res!=(resolution,resolution) or source.transform.b!=0 or source.transform.d!=0:
@@ -70,6 +93,10 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
             "license":"CC BY 4.0","attribution":"© Direção-Geral do Território","analysisAllowed":True,
             "assets":sorted(assets,key=lambda asset:asset["fileName"])}
         if modality=="LIDAR":source["verticalDatum"]="Cascais height datum"
+        if cloud_mode:
+            area=sum((a["metricBounds"][2]-a["metricBounds"][0])*(a["metricBounds"][3]-a["metricBounds"][1]) for a in assets)
+            source.update({"format":"LAS_LAZ","resolutionMetres":math.sqrt(area/point_count),
+                "pointCloud":{"pointCount":point_count,"pointFormat":8,"lasVersion":"1.4","compressed":True}})
         sources.append({"source":source,"modality":modality,"territory":"MAINLAND","geography":work["geography"],"priority":0})
     if not sources:raise ValueError("acquisition contains no independently usable discovery source")
     return {"schemaVersion":1,"contract":"topomare.rockdev.discovery-source-receipt.v1","status":"COMPLETED","cellId":work["cellId"],

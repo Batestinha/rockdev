@@ -1,3 +1,4 @@
+import {PointCloudEvidence} from './PointCloudEvidence.js';
 import {useLanguage} from './language.js';
 import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
 import type {RockdevPlaceV4} from "@topomare/rockdev-contracts";
@@ -60,6 +61,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED") ? t("Unverified imagery lead") : t("Prediction requires review or is excluded")}
         description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}
+      {candidate.pointEvidence?<Collapse items={[{key:"points",label:t("Raw point-cloud evidence"),children:<PointCloudEvidence candidate={candidate}/>}]} />:null}
       <Collapse items={[{key:"geology",label:t("Geology · {value1}", {value1: candidate.geologicalDecision==="REJECT"?"unsuitable context veto":"no veto"}),children:<Space direction="vertical">
         <Typography.Text>{t("Rock types: {value1}", {value1: candidate.geology.lithologies.map(l=>human(l.id)).join(", ")||"Unknown"})}</Typography.Text>
         <Typography.Text>{t("Deposits / contexts: {value1}", {value1: candidate.geology.contexts.map(c=>`${human(c.kind)} (${human(c.target)})`).join(", ")||"Unknown"})}</Typography.Text>

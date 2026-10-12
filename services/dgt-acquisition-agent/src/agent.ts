@@ -517,7 +517,7 @@ export class DgtAcquisitionAgent {
       // A non-zero one-shot exit uses the existing scheduler's 1/5/15/60 minute
       // backoff; it must not turn an outage into an irrecoverable FAILED job.
       if(isTransientDgtError(error))throw error;
-      const terminal = error instanceof DgtStorageError && error.code === "gdal_rejected" ||
+      const terminal = error instanceof DgtStorageError && ["gdal_rejected","pdal_rejected"].includes(error.code) ||
         error instanceof DgtProviderError && ["metadata_drift", "unsafe_metadata"].includes(error.code)
         ? "QUARANTINED" : "FAILED";
       await this.#terminal(work.job.jobId, terminal, sanitizedFailureCode(error));

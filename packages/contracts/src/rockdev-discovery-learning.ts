@@ -34,6 +34,10 @@ export const DiscoverySourceAssetSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["acquisitionObjectKey"], message: "acquired object key must bind its checksum" });
 });
 export const DiscoveryRasterSourceSchema = z.object({
+  // Omitted on historical raster manifests. For LAZ, resolutionMetres records
+  // nominal point spacing for legacy coverage readers, never a raster grid.
+  format:z.literal('LAS_LAZ').optional(),
+  pointCloud:z.object({pointCount:z.number().int().positive().safe(),pointFormat:z.literal(8),lasVersion:z.literal('1.4'),compressed:z.literal(true)}).strict().optional(),
   sourceId: z.string().min(1).max(200), sourceVersion: z.string().min(1).max(200),
   nativeCrs: NativeCrsSchema, resolutionMetres: z.number().positive().max(30),
   verticalDatum: z.string().min(1).max(200).optional(),
@@ -58,10 +62,19 @@ export const DiscoveryModelArtifactSchema = DiscoveryArtifactSchema.extend({
 }).strict();
 export type DiscoveryModelArtifact = z.infer<typeof DiscoveryModelArtifactSchema>;
 export const DiscoveryScanPayloadSchema = z.object({
+  preferredEvidenceKeys:z.array(z.string().min(1).max(255)).max(1000).optional(),
   terrain: DiscoveryRasterPreparationSchema.optional(), imagery: DiscoveryRasterPreparationSchema.optional(),
   configuration: z.record(z.union([z.number().finite(),z.boolean(),z.string().max(200)])).default({}),
   models: z.object({lidar:DiscoveryModelArtifactSchema.optional(),visual:DiscoveryModelArtifactSchema.optional()}).strict().optional(),
-}).strict().refine(value=>Boolean(value.terrain||value.imagery),"scan needs an independently usable terrain or imagery source");
+}).strict().superRefine((value,ctx)=>{
+  if(!value.terrain&&!value.imagery)ctx.addIssue({code:'custom',message:'scan needs an independently usable source'});
+  const preparation=value.terrain;
+  if(value.configuration.engine==='POINT_CLOUD_V1'||preparation?.source.format==='LAS_LAZ'){
+    if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||
+      value.configuration.engine!=='POINT_CLOUD_V1'||value.models?.lidar||value.models?.visual||value.imagery)
+      ctx.addIssue({code:'custom',message:'Point-cloud scans require raw LAZ, a verified mandatory mask and the point-cloud engine; raster models and fallback are forbidden'});
+  }
+});
 export type DiscoveryScanPayload = z.infer<typeof DiscoveryScanPayloadSchema>;
 
 export const DiscoveryLearningAnnotationSchema = z.object({

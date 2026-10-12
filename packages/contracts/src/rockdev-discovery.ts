@@ -27,6 +27,7 @@ export const DiscoveryNativeCandidateSchema = z.object({
   stableKey: z.string().min(1).max(255), kind: DiscoveryKindSchema, location: GeoJsonPointSchema,
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
   metrics: DiscoveryMetricsSchema, score: z.number().min(0).max(1),
+  pointEvidence:z.record(z.number().finite()).optional(),
   reasonCodes: z.array(z.string().min(1).max(120)).max(64), reviewFlags: z.array(z.string().min(1).max(120)).max(64),
 }).strict();
 /** Competing image explanations, not field observations or geological truth. */
@@ -41,8 +42,9 @@ export type DiscoveryVisualSurfaceHypothesis = z.infer<typeof DiscoveryVisualSur
 export const DiscoveryNativeRunSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-native-run.v1"),
   modality: DiscoveryModalitySchema.default("LIDAR"),
-  engine: z.enum(["GEOMETRY", "TERRAIN_FCN", "OWL_VIT", "VISUAL_DETECTOR"]).default("GEOMETRY"),
+  engine: z.enum(["POINT_CLOUD_V1", "GEOMETRY", "TERRAIN_FCN", "OWL_VIT", "VISUAL_DETECTOR"]).default("GEOMETRY"),
   sourceEvidence: z.object({ sourceId: z.string().min(1).max(200), sourceSha256: Sha256Schema,
+    format:z.literal('LAS_LAZ').optional(),
     crs: z.enum(["EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016"]), resolutionMetres: z.number().positive(),
     metricBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
     coreBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
@@ -73,6 +75,17 @@ export const DiscoveryScanMeasurementSchema=z.object({
     v.policyCoverage&&v.policyCoverage.eligibleValidCorePixels!==v.validCorePixels)
     c.addIssue({code:'custom',message:'Scan measurements must bind valid native core pixels'});
 });
+export const DiscoveryPointMeasurementSchema=z.object({
+  contract:z.literal('topomare.rockdev.point-cloud-measurement.v1'),sourceId:z.string().min(1).max(200),sourceSha256:Sha256Schema,
+  crs:z.enum(['EPSG:3763','EPSG:5014','EPSG:5015','EPSG:5016']),coreBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
+  maskSha256:Sha256Schema,totalCorePoints:z.number().int().nonnegative().safe(),eligibleCorePoints:z.number().int().nonnegative().safe(),
+  excludedCorePoints:z.number().int().nonnegative().safe(),sourceSha256s:z.array(Sha256Schema).min(1).max(200),
+  meanPointSpacingMetres:z.number().positive(),windowsCompleted:z.number().int().nonnegative(),windowsTotal:z.number().int().positive(),
+}).strict().refine(v=>v.eligibleCorePoints<=v.totalCorePoints&&v.excludedCorePoints<=v.totalCorePoints&&v.windowsCompleted===v.windowsTotal,'Point measurements must describe a complete bounded cell');
+export const DiscoveryPointExcerptSchema=z.object({
+  stableKey:z.string().min(1).max(255),artifact:DiscoveryArtifactSchema.refine(a=>a.byteSize<=256*1024&&a.mediaType==='application/vnd.topomare.point-cloud+json+gzip','Point excerpt exceeds its byte bound'),
+  originalPoints:z.number().int().positive(),retainedPoints:z.number().int().positive(),thinned:z.boolean(),
+}).strict().refine(v=>v.retainedPoints<=v.originalPoints&&v.thinned===(v.retainedPoints<v.originalPoints));
 export const DiscoveryScanReceiptSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-scan-receipt.v1"),
   status: z.enum(["CHECKPOINT", "COMPLETED", "NO_DATA"]), checkpoint: DiscoveryArtifactSchema.optional(),
@@ -80,8 +93,12 @@ export const DiscoveryScanReceiptSchema = z.object({
   runs: z.array(DiscoveryNativeRunSchema).max(8), artifacts: z.array(DiscoveryArtifactSchema).max(1000),
   scenes: z.array(z.lazy(()=>DiscoverySceneRegistrationSchema)).max(128).optional(),
   measurements:z.array(z.object({evidence:DiscoveryScanMeasurementSchema,artifact:DiscoveryArtifactSchema}).strict()).max(1).optional(),
+  pointMeasurement:z.object({evidence:DiscoveryPointMeasurementSchema,artifact:DiscoveryArtifactSchema}).strict().optional(),
+  pointExcerpts:z.array(DiscoveryPointExcerptSchema).max(1000).optional(),
+  omittedPointExcerpts:z.array(z.object({stableKey:z.string().min(1).max(255),reason:z.enum(['CELL_BYTE_LIMIT','INSUFFICIENT_POINTS'])}).strict()).max(20_000).optional(),
   imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,
 }).strict().superRefine((v,ctx)=>{
+  if((v.pointExcerpts??[]).reduce((n,e)=>n+e.artifact.byteSize,0)>8*1024**2)ctx.addIssue({code:'custom',message:'Point excerpts exceed the 8 MiB cell budget'});
   if(v.status==="CHECKPOINT"&&!v.checkpoint)ctx.addIssue({code:"custom",path:["checkpoint"],message:"checkpoint receipt needs its resumable artifact"});
   if(v.status==="COMPLETED"&&!v.runs.length)ctx.addIssue({code:"custom",path:["runs"],message:"completed scan needs source-bound runs, including empty detections"});
   if(v.status==="NO_DATA"&&(!v.noData?.length||v.runs.length||v.scenes?.length))ctx.addIssue({code:"custom",message:"no-data outcome needs empty-source evidence and cannot contain detections or scenes"});
@@ -94,7 +111,7 @@ const workBase = {
 export const DiscoverySourceWorkPayloadSchema=z.object({cellId:UuidSchema,geography:RockdevGeoJsonPolygonSchema,
   receipt:z.object({jobId:UuidSchema,receiptSha256:Sha256Schema,completedAt:IsoDateTimeSchema,
     objects:z.array(z.object({objectKey:z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u),sha256:Sha256Schema,
-      byteSize:z.number().int().positive().max(2*1024**3),gdalProfile:z.enum(["DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1"])}).strict()).min(1).max(200),
+      byteSize:z.number().int().positive().max(2*1024**3),gdalProfile:z.enum(["DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1","DGT_LAZ_14_V1"])}).strict()).min(1).max(200),
   }).strict(),
 }).strict();
 export const DiscoverySourceReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal("topomare.rockdev.discovery-source-receipt.v1"),
@@ -136,6 +153,9 @@ export const DiscoveryMapMarkerSchema = z.object({
 }).strict();
 export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
 export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
+  pointEvidence:z.record(z.number().finite()).optional(),
+  pointExcerpt:DiscoveryPointExcerptSchema.optional(),
+  pointExcerptOmission:z.enum(['CELL_BYTE_LIMIT','INSUFFICIENT_POINTS']).optional(),
   rockfallFeedback:DiscoveryRockfallFeedbackSchema.optional(),
   reviewedPlaceId: UuidSchema.nullable(),
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),

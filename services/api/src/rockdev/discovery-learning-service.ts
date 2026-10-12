@@ -235,6 +235,7 @@ export class DiscoveryLearningService {
       activations:activations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()}))});
   }
   async status() {
+    const pointCloud=Boolean((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount);
     const result=[];
     for(const modality of ["LIDAR"] as const) {
       const scenes=await this.eligibleScenes(this.pool,modality),counts=learningSceneCounts(scenes);
@@ -248,9 +249,9 @@ export class DiscoveryLearningService {
       const classes=classReadiness(scenes),ready=classes.some(item=>item.ready);
       const previous=(await this.pool.query<{snapshot:unknown}>("SELECT snapshot FROM rockdev.discovery_training_snapshots WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0];
       const changes=changedExamples(scenes,previous?DiscoveryTrainingSnapshotSchema.parse(previous.snapshot).scenes:[]);
-      result.push({modality,paused:row.paused,...counts,changedExamples:changes,ready,classes,activeModel:row.active_model,
+      result.push({modality,paused:pointCloud||row.paused,...counts,changedExamples:changes,ready:!pointCloud&&ready,classes,activeModel:pointCloud?null:row.active_model,
         lastTrainingAt:row.last_training_at?.toISOString()??null,pendingJobs:row.pending_jobs,
-        message:row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
+        message:pointCloud?"Point-cloud scanning uses the separately validated geometric policy. Historical raster models are retained as evidence.":row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
           row.pending_jobs?"Training or independent evaluation is queued.":"Ready; new usable feedback schedules training after the configured cooldown. Promotion requires independent held-out quality checks."});
     }
     return result;
@@ -274,6 +275,7 @@ export class DiscoveryLearningService {
     });
   }
   async pending() {
+    if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount)return false;
     // Admission is read-only; exact per-class readiness is checked again before freezing a snapshot.
     const result=await this.pool.query<{pending:boolean}>(`WITH latest AS (
       SELECT s.modality,s.spatial_group,s.id,a.annotations,a.created_at FROM rockdev.discovery_scenes s
@@ -305,6 +307,8 @@ export class DiscoveryLearningService {
       (Date.now()-Date.parse(row.lastTrainingAt)>=policy.trainingCooldownMinutes*60_000&&row.changedExamples>=1)))await this.freeze(row.modality,null);
   }
   async freeze(modality:Modality,actor:string|null) {
+    if((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount)
+      discoveryFail('point_cloud_policy','Point-cloud policy evaluation replaces raster-model training; historical evidence remains available');
     if(modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     return discoveryTransaction(this.pool,async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-freeze:${modality}`]);

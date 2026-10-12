@@ -9,7 +9,7 @@ import {navigationRuntimePlugin} from './navigation-runtime-plugin.js';
 export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
 export const ROCKDEV_SERVICE_WORKER_IMPORTS = [] as const;
 export const ROCKDEV_OFFLINE_ASSET_GLOBS = [
-  "**/*.{js,css,html,svg,woff2,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt", "navigation-runtime/NOTICE.txt",
+  "**/*.{js,css,html,svg,woff2,ttf,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt", "map-assets/fonts/NotoSans-OFL.txt", "navigation-runtime/NOTICE.txt",
 ] as const;
 export const ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES = 33_554_432;
 

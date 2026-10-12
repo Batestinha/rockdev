@@ -67,7 +67,7 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
   }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?includeFeedback=true`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {

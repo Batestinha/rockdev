@@ -167,7 +167,7 @@ export class RockdevDgtAcquisitionService {
     return RockdevDgtConfigurationResponseSchema.parse({
       enabled: true,
       refreshIntervalSeconds: 900,
-      supportedCollections: ["MDT_50CM", "ORTOS_2025"],
+      supportedCollections: ["MDT_50CM", "ORTOS_2025", "LIDAR_LAZ"],
       policies: policies.rows.map((policy) => this.policyRecord(policy)),
       mainlandBoundaries: boundaries.rows.map((boundary) => ({
         boundaryId: boundary.id,

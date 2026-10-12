@@ -19,29 +19,27 @@ const acquisitionInputs=`WITH acquisition_inputs AS MATERIALIZED (
   JOIN rockdev.dgt_acquisition_item_validation_evidence validation ON validation.job_id=job.id
   WHERE NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts receipt WHERE receipt.job_id=job.id))`;
 const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-  WHERE (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED')) AND
+  WHERE (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED' AND rockdev.discovery_scanner_job_active(j))) AND
     (j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'imagery'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))
  OR EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacement_requests r JOIN rockdev.discovery_jobs j ON j.id=r.job_id
    WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacements p WHERE p.job_id=r.job_id)
      AND j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))
- OR EXISTS(SELECT 1 FROM acquisition_inputs acquisition WHERE acquisition.sha256=raw.sha256)`;
+ OR EXISTS(SELECT 1 FROM acquisition_inputs acquisition WHERE acquisition.sha256=raw.sha256)
+ OR EXISTS(SELECT 1 FROM rockdev.national_raw_holds h WHERE h.sha256=raw.sha256 AND h.released_at IS NULL AND (h.expires_at IS NULL OR h.expires_at>clock_timestamp()))`;
 // Verified raw terrain and imagery are temporary inputs. Release a terrain
 // object only after analysis acknowledged completion, and after all issued work
 // for every source sharing its physical checksum has finished.
-const finishedInputs=`${acquisitionInputs}, pending_sources AS MATERIALIZED(
-    SELECT DISTINCT f.source_manifest_sha256 FROM rockdev.discovery_scan_footprints f
-      JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE j.state IN ('QUEUED','RUNNING')),
-  finished_inputs AS MATERIALIZED(
-    SELECT a->>'sha256' sha256 FROM rockdev.discovery_sources s CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a
-      WHERE s.modality='VISUAL' OR (s.modality='LIDAR' AND EXISTS(
-        SELECT 1 FROM rockdev.discovery_scan_footprints f JOIN rockdev.discovery_jobs j ON j.id=f.job_id
-        WHERE f.source_manifest_sha256=s.manifest_sha256 AND j.state IN ('COMPLETED','NO_DATA')
-          AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status' IN ('COMPLETED','NO_DATA'))))
-    EXCEPT
-    SELECT a->>'sha256' FROM pending_sources p JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_manifest_sha256
-      CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a)`;
+// Registration durably records every reacquirable source identity. From then
+// on, exact admitted job dependencies and explicit holds own the physical file.
+// Unselected files have no dependency; completed scans release theirs only
+// after the result receipt and terminal state commit in one transaction.
+const finishedInputs=`${acquisitionInputs}, finished_inputs AS MATERIALIZED(
+  SELECT DISTINCT a->>'sha256' sha256 FROM rockdev.discovery_sources s
+    CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a
+    WHERE EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions acquisition
+      WHERE acquisition.manifest_sha256=s.manifest_sha256))`;
 const disposableInput=`raw.sha256 IN (SELECT sha256 FROM finished_inputs)`;
 export class NationalRawAssetsService {
   constructor(private readonly pool:DatabasePool,private readonly agentImageDigest?:string) {}
@@ -87,7 +85,7 @@ export class NationalRawAssetsService {
       SELECT id,work_sha256 FROM rockdev.discovery_jobs WHERE id=$1 AND kind='REGISTER_SOURCE'
       ON CONFLICT DO NOTHING RETURNING job_id`,[jobId]);
     if(!prepared.rowCount)return;
-    for(const asset of work.receipt.objects.filter(a=>a.gdalProfile==='DGT_MDT_50CM_GEOTIFF_V1')){
+    for(const asset of work.receipt.objects.filter(a=>['DGT_MDT_50CM_GEOTIFF_V1','DGT_LAZ_14_V1'].includes(a.gdalProfile))){
       const inserted=await c.query(`INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id,present)
         VALUES($1,$2,$3,false) ON CONFLICT DO NOTHING`,[asset.sha256,asset.byteSize,work.receipt.jobId]);
       if(inserted.rowCount)await this.event(c,asset.sha256,randomUUID(),'REGISTERED',{

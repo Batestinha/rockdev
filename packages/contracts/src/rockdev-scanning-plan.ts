@@ -100,16 +100,19 @@ export const ScanningNotificationsSchema=z.object({
   highWater:z.number().int().nonnegative(),nextBefore:z.number().int().positive().nullable(),
 }).strict();
 export const ScanPolicyMaskSchema=z.object({
-  version:z.literal('partial-exclusion-v1'),sha256:Sha256Schema,
+  version:z.enum(['partial-exclusion-v1','mandatory-exclusion-v2']),waterSnapshotId:z.string().max(200).optional(),sha256:Sha256Schema,
   geologySnapshotIds:z.array(z.string().min(1).max(200)).max(32),settlementSnapshotId:z.string().max(200).nullable(),
   components:z.array(z.object({
-    kind:z.enum(['URBAN','GEOLOGY']),geometry:RockdevGeoJsonAreaSchema.optional(),
+    kind:z.enum(['URBAN','GEOLOGY','WATER']),geometry:RockdevGeoJsonAreaSchema.optional(),
     coreSquareMetres:z.number().nonnegative(),sourceIds:z.array(z.string().max(200)).max(32),
-  }).strict()).length(2),
+  }).strict()).min(2).max(3),
   geometry:RockdevGeoJsonAreaSchema.optional(),
   coreSquareMetres:z.number().nonnegative(),excludedCoreSquareMetres:z.number().nonnegative(),
   fullyExcluded:z.boolean(),diagnostics:z.array(z.string().max(200)).max(16),
-}).strict().refine(m=>m.excludedCoreSquareMetres<=m.coreSquareMetres+.01,'Excluded area exceeds eligible land');
+}).strict().refine(m=>m.excludedCoreSquareMetres<=m.coreSquareMetres+.01,'Excluded area exceeds eligible land')
+  .refine(m=>m.components.length===(m.version==='mandatory-exclusion-v2'?3:2)&&
+    new Set(m.components.map(c=>c.kind)).size===m.components.length&&m.components.some(c=>c.kind==='URBAN')&&m.components.some(c=>c.kind==='GEOLOGY')&&
+    (m.version!=='mandatory-exclusion-v2'||Boolean(m.waterSnapshotId)&&m.components.some(c=>c.kind==='WATER')),'Mask components do not match policy version');
 export type ScanPolicyMask=z.infer<typeof ScanPolicyMaskSchema>;
 export const ScanPolicyCoverageSchema=z.object({
   maskSha256:Sha256Schema,sourceValidCorePixels:z.number().int().nonnegative(),

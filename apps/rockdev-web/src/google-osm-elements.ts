@@ -1,4 +1,5 @@
-import {outdoorWayFacts,outdoorPoiSvg} from '@topomare/rockdev-contracts';
+import {osmLabelCanvas,osmMakiSvg} from './osm-label-rendering.js';
+import {outdoorWayFacts,osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import {buildingMapFacts,type BuildingMapFacts} from './map-annotations.js';
@@ -11,7 +12,7 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
   names:boolean;onTrail:(properties:Record<string,unknown>)=>void;onBuilding:(facts:BuildingMapFacts)=>void;
   onHit?:(event:Event)=>void;
 }):HTMLElement|undefined {
-  const p=feature.properties,g=feature.geometry,name=String(p.name??p['name:pt']??p.kind??'');
+  const p=feature.properties,g=feature.geometry,name=osmLabelText(p);
   if(feature.kind==='ROAD'&&g.type==='LineString'){
     const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
     const element=new (options.onHit?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement))({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
@@ -37,11 +38,18 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
   }
   const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
   if(!point)return;
-  const poi=feature.kind==='POI';
+  const poi=feature.kind==='POI',text=options.names?name:'';
+  if(name&&!options.names)return;
+  const canvas=text?osmLabelCanvas(p):undefined,svg=!text&&poi?osmMakiSvg(p):undefined;
+  if(!canvas&&!svg)return;
   const element=new sdk.Marker3DInteractiveElement({position:{lng:point[0],lat:point[1]},
-    altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:options.names?name:'',
-    collisionBehavior:'OPTIONAL_AND_HIDES_LOWER_PRIORITY',sizePreserved:true,drawsWhenOccluded:true,zIndex:0});
-  element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',...(poi?{glyphSrc:new URL('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(outdoorPoiSvg(String(p.kind??''),p)))}:{glyphText:'·'}),scale:poi?.5:.3}));
-  if(poi&&options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
-  element.setAttribute('aria-label',`OSM ${poi?'point of interest':'label'}: ${name}`);return element;
+    altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
+    collisionBehavior:'OPTIONAL_AND_HIDES_LOWER_PRIORITY',sizePreserved:true,drawsWhenOccluded:true,
+    zIndex:1000-Number(p.priority??osmLabelStyle(p).priority)});
+  const template=document.createElement('template'),image=document.createElement('img');
+  image.src=canvas?canvas.toDataURL('image/png'):'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg!);
+  image.width=canvas?canvas.width/2:20;image.height=canvas?canvas.height/2:20;image.alt=text;
+  template.content.append(image);element.append(template);
+  if(options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
+  element.setAttribute('aria-label',`OSM ${poi?'point of interest':'label'}: ${name||String(p.kind??'')}`);return element;
 }

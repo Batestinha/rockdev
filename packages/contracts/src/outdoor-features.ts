@@ -4,8 +4,8 @@ export const OUTDOOR_TAGS=['name','name:pt','ref','ele','highway','surface','tra
   'sac_scale','trail_visibility','access','foot','bicycle','horse','motor_vehicle','bridge','tunnel','layer','ford',
   'natural','landuse','water','waterway','intermittent','seasonal','wetland','tidal','building','building:levels',
   'height','min_height','railway','power','man_made','barrier','boundary','admin_level','protect_class','leisure',
-  'amenity','tourism','shop','historic','opening_hours','wheelchair','description','@type','@id'] as const;
-export type OutdoorFeatureLayer='roads'|'trails'|'landcover'|'water'|'natural'|'buildings'|'boundaries'|'infrastructure'|'barriers'|'pois';
+  'addr:housenumber','addr:street','addr:place','addr:city','aeroway','iata','icao','route','network','operator','place','@relation_members','@label_suppressed','amenity','tourism','shop','historic','opening_hours','wheelchair','description','@type','@id'] as const;
+export type OutdoorFeatureLayer='roads'|'trails'|'landcover'|'water'|'natural'|'buildings'|'boundaries'|'infrastructure'|'barriers'|'pois'|'label_points'|'label_lines';
 export interface OutdoorFeatureClass {layer:OutdoorFeatureLayer;minimumZoom:number;properties:Record<string,string|number|boolean>}
 
 /** Display classification only. No routing permission or analytical eligibility is inferred. */

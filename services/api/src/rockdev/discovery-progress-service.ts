@@ -193,7 +193,7 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     publications:Object.fromEntries((['lidar','imagery'] as const).map(key=>[key,{pending:features.reduce((n,f)=>n+(f.publications?.[key].pending??0),0),running:features.reduce((n,f)=>n+(f.publications?.[key].running??0),0)}])) as DiscoveryCoverageProperties['publications'],
     sourceCoverage:Object.fromEntries((['lidar','imagery'] as const).map(key=>{
       const sources=features.map(f=>f.sourceCoverage[key]),revisions=[...new Set(sources.flatMap(s=>s.sourceRevisions))];
-      const sumNullable=(field:'validAreaSquareMetres'|'processedAreaSquareMetres')=>sources.every(s=>s[field]===null)?null:sources.reduce((n,s)=>n+(s[field]??0),0);
+      const sumNullable=(field:'validAreaSquareMetres'|'processedAreaSquareMetres')=>sources.some(s=>s.measuredAreaSquareMetres>0&&s[field]===null)||sources.every(s=>s[field]===null)?null:sources.reduce((n,s)=>n+(s[field]??0),0);
       return [key,{measuredAreaSquareMetres:sources.reduce((n,s)=>n+s.measuredAreaSquareMetres,0),
         validAreaSquareMetres:sumNullable('validAreaSquareMetres'),processedAreaSquareMetres:sumNullable('processedAreaSquareMetres'),
         sourceRevisions:revisions.slice(0,32),sourcesTruncated:revisions.length>32||sources.some(s=>s.sourcesTruncated)}];
@@ -223,9 +223,9 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
     const emptySource=()=>({measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[] as string[],sourcesTruncated:false});
     const publications=(await c.query(`WITH measured AS (
       SELECT scan_job_id,source_sha256,native_crs,cell_x,cell_y,native_resolution,valid_core_pixels,total_core_pixels,geography,
-        'LIDAR'::text modality,recorded_at observed_at FROM rockdev.discovery_scan_metrics
+        'LIDAR'::text modality,recorded_at observed_at,measurement_kind FROM rockdev.discovery_scan_metrics
       UNION ALL SELECT scan_job_id,source_sha256,native_crs,cell_x,cell_y,native_resolution,valid_core_pixels,total_core_pixels,geography,
-        modality,created_at observed_at FROM rockdev.discovery_map_publications
+        modality,created_at observed_at,'PIXELS'::text measurement_kind FROM rockdev.discovery_map_publications
     ),selected AS (
       SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,j.state scan_state
       FROM measured p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
@@ -234,15 +234,15 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
       ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
         (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.observed_at DESC)
       SELECT floor(cell_x*512.0/$5)::int i,floor(cell_y*512.0/$5)::int j,modality,
-        count(*)*262144.0 measured,sum(valid_core_pixels*native_resolution*native_resolution) valid,
-        sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) processed,
+        count(*)*262144.0 measured,CASE WHEN bool_or(measurement_kind='POINTS') THEN NULL ELSE sum(valid_core_pixels*native_resolution*native_resolution) END valid,
+        CASE WHEN bool_or(measurement_kind='POINTS') THEN NULL ELSE sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) END processed,
         (array_agg(DISTINCT source_sha256))[1:32] revisions,count(DISTINCT source_sha256)>32 truncated
       FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
     const publicationCounts=new Map<string,{pending:number;running:number}>();
     const byCell=new Map(publications.map(p=>[`${p.i}:${p.j}:${p.modality}`,p]));
     const features=rows.map(r=>{
       const source=(modality:string)=>{const p=byCell.get(`${r.i}:${r.j}:${modality}`);return p?{
-        measuredAreaSquareMetres:Number(p.measured),validAreaSquareMetres:Number(p.valid),processedAreaSquareMetres:Number(p.processed),
+        measuredAreaSquareMetres:Number(p.measured),validAreaSquareMetres:p.valid===null?null:Number(p.valid),processedAreaSquareMetres:p.processed===null?null:Number(p.processed),
         sourceRevisions:p.revisions as string[],sourcesTruncated:p.truncated as boolean}:emptySource();};
       const properties={...r.properties,id:`${size}:${r.i}:${r.j}`,center:r.center,cellAreaSquareMetres:size*size,
         sourceCoverage:{lidar:source('LIDAR'),imagery:source('VISUAL')},

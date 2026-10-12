@@ -3,21 +3,22 @@ import {ScanningSelectionSchema,ScanningSelectionListSchema,ScanningSelectionCom
   ScanningSelectionMutationResponseSchema,ScanningSelectionOrderRequestSchema,
   ScanningSelectionQueueControlRequestSchema,ScanningSelectionCellPageSchema} from '@topomare/rockdev-contracts';
 const id=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+export function createCurrentScanningFixture(){
 let generation=1,paused=false,firstReplace=true;
 const selections=[1,2,3].map((n)=>ScanningSelectionSchema.parse({id:id(70+n),name:`Fixture selection ${n}`,
   kind:'FRESH',state:n===3?'COMPLETED':'QUEUED',filters:{geology:true,settlements:true},pauseAfterCompletion:false,revision:1,
   queuePosition:n===3?null:n-1,cellCount:1,resolvedCount:n===3?1:0,preparedCount:1,preparing:false,sourceCount:0,featureCount:0,
   createdAt:'2026-10-09T10:00:00.000Z',updatedAt:'2026-10-09T10:00:00.000Z',completedAt:n===3?'2026-10-09T10:01:00.000Z':null,activeBatchId:null}));
 const cells=new Map(selections.map(selection=>[selection.id,[{x:-164,y:-266}]]));
-export const currentScanningStatus=()=>ScanningSelectionListSchema.parse({schemaVersion:2,queueGeneration:generation,queuePaused:paused,
+const currentScanningStatus=()=>ScanningSelectionListSchema.parse({schemaVersion:2,queueGeneration:generation,queuePaused:paused,
   items:[...selections].sort((a,b)=>(a.queuePosition??1000)-(b.queuePosition??1000)),nextCursor:null});
-export function currentSelectionCells(query,nativeCells){
+function currentSelectionCells(query,nativeCells){
   const selection=selections.find(item=>item.id===query.get('selectionId'));assert(selection);
   return ScanningSelectionCellPageSchema.parse({schemaVersion:2,selectionId:selection.id,revision:selection.revision,
     total:cells.get(selection.id)?.length??0,nextCursor:null,
     items:(cells.get(selection.id)??[]).map(cell=>({...cell,state:'DRAFT',geometry:nativeCells.find(value=>value.i===cell.x&&value.j===cell.y).geometry}))});
 }
-export function currentScanningMutation(path,raw){
+function currentScanningMutation(path,raw){
   if(path.endsWith('/order')){
     const body=ScanningSelectionOrderRequestSchema.parse(raw);assert.equal(body.expectedGeneration,generation);
     assert.deepEqual([...body.selectionIds].sort(),selections.filter(item=>['QUEUED','PAUSED'].includes(item.state)).map(item=>item.id).sort());
@@ -52,3 +53,7 @@ export function currentScanningMutation(path,raw){
   }
   return ScanningSelectionMutationResponseSchema.parse({selection,queueGeneration:++generation});
 }
+
+return {currentScanningStatus,currentSelectionCells,currentScanningMutation};
+}
+export const {currentScanningStatus,currentSelectionCells,currentScanningMutation}=createCurrentScanningFixture();

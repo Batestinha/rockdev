@@ -5,10 +5,13 @@ import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
 import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
+import {hasOsmLabels,inspectOsmLabels} from './osm-label-capability.js';
+import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from '@topomare/rockdev-contracts';
 export {outdoorSources} from './outdoor-sources.js';
 export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean):LayerSpecification[]{
   const layers:Record<string,unknown>[]=[];
   for(const source of outdoorSources(catalog)){
+    const expanded=hasOsmLabels(source);
     const name=`rockdev-map-${source.sourceId}`,prefix=`rockdev-outdoor:${source.sourceId}:`;
     const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom=10)=>{
       layers.push({id:prefix+id,type,source:name,'source-layer':sourceLayer,minzoom,paint,layout,...(filter?{filter}:{})});};
@@ -35,7 +38,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     layer('infrastructure','line','infrastructure',{'line-color':'#77746c','line-width':1.2,'line-dasharray':[5,2]},{},line,12);
     layer('natural-lines','line','natural',{'line-color':'#8d8273','line-width':1.5,'line-dasharray':[4,1]},{},line,12);
     layer('barriers','line','barriers',{'line-color':'#817b73','line-width':1,'line-dasharray':[2,2]},{},line,15);
-    layer('gates','symbol','barriers',{}, {'icon-image':'rockdev-outdoor-OTHER-gate','icon-size':.7},point,15);
+    layer('gates','symbol','barriers',{}, {'icon-image':'rockdev-maki-entrance','icon-size':.7},point,15);
     for(const kind of ['roads','trails']){
       const enabled=kind==='roads'?Boolean(preferences.roadsEnabled):trails;
       const way=['all',line,['>=',['zoom'],outdoorWayZoomExpression()]];
@@ -45,23 +48,56 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
         'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,kind==='roads'?6:10);
       layer(kind,'line',kind,{'line-color':['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),kind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
         'line-width':width,'line-dasharray':kind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,kind==='roads'?6:10);
-      layer(kind+'-labels','symbol',kind,labelPaint,{...labels,...visible(enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,['has','name']],14);
+      layer(kind+'-labels','symbol',kind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,['has','name']],14);
     }
-    layer('pois','symbol','pois',labelPaint,{...labels,...visible(preferences.poisEnabled),'text-field':preferences.namesEnabled?labels['text-field']:'','text-offset':[0,1.3],
-      'icon-image':['concat','rockdev-outdoor-',outdoorPoiCategoryExpression(),'-',['case',['==',outdoorPoiCategoryExpression(),'FOOD'],'food',['coalesce',['get','icon'],'landmark']]],'icon-size':.75,'symbol-sort-key':['coalesce',['get','rank'],50]},['all',poiCategoryFilter(preferences.poiCategories),['<=',['coalesce',['get','min_zoom'],12],['zoom']]],10);
+    const sourceName=['case',['!=',['coalesce',['get','name'],''],''],['get','name'],['coalesce',['get','name:pt'],'']];
+    const sourceKind=['coalesce',['get','kind_detail'],['get','kind'],['get','amenity'],['get','tourism'],['get','natural'],''];
+    layer('pois','symbol','pois',labelPaint,{...labels,...visible(!expanded&&preferences.poisEnabled&&preferences.namesEnabled),'text-field':sourceName,
+      'symbol-sort-key':['coalesce',['get','rank'],50]},['all',poiCategoryFilter(preferences.poiCategories),['!=',sourceName,''],['<=',['coalesce',['get','min_zoom'],12],['zoom']]],10);
+    layer('poi-symbols','symbol','pois',{}, {...visible(!expanded&&preferences.poisEnabled),
+      'icon-image':['concat','rockdev-maki-',['match',sourceKind,...Object.entries(OSM_AMENITY_SYMBOLS).flat(),'']],
+      'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'},
+      ['all',poiCategoryFilter(preferences.poiCategories),['==',sourceName,''],['in',sourceKind,['literal',Object.keys(OSM_AMENITY_SYMBOLS)]],['<=',['coalesce',['get','min_zoom'],15],['zoom']]],10);
+    const group=['get','label_group'],text=['get','label_text'];
+    const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['get','display_max_zoom']],
+      ['any',['!=',group,'roads'],Boolean(preferences.roadsEnabled)],['any',['!=',group,'trails'],trails],
+      ['any',['!=',group,'pois'],['all',preferences.poisEnabled,poiCategoryFilter(preferences.poiCategories)]]];
+    for(const sourceLayer of ['label_points','label_lines']){
+      const placement=sourceLayer==='label_lines'?'line':'point';
+      layer(sourceLayer+'-text','symbol',sourceLayer,{'text-color':['get','color'],'text-halo-color':'#fffdf4','text-halo-width':1.5},
+        {...visible(expanded&&preferences.namesEnabled),'text-field':text,'text-font':['case',['==',['get','italic'],true],['literal',[OSM_LABEL_ITALIC_FONT]],['literal',[OSM_LABEL_FONT]]],
+          'text-size':12,'text-max-width':14,'text-padding':4,'text-keep-upright':true,'text-pitch-alignment':'viewport',
+          'symbol-placement':placement,'symbol-sort-key':['get','priority'],'text-max-angle':35,'symbol-spacing':300},
+        ['all',controls,['!=',text,'']],6);
+      layer(sourceLayer+'-symbols','symbol',sourceLayer,{},
+        {...visible(expanded&&preferences.poisEnabled),'icon-image':['concat','rockdev-maki-',['get','symbol']],
+          'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport','symbol-sort-key':['get','priority']},
+        ['all',controls,['==',group,'pois'],['==',text,''],['has','symbol']],6);
+    }
   }
   return layers as unknown as LayerSpecification[];
 }
 export function applyOutdoorMap(map:MapLibreMap,catalog:RockdevMapCatalog|undefined,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean){
   if(!catalog)return;
   for(const layer of outdoorMapLayers(catalog,preferences,trails,topographic)){
-    if(!map.getLayer(layer.id))continue;
+    if(!map.getLayer(layer.id)){if('source' in layer&&map.getSource(String(layer.source)))map.addLayer(layer);else continue;}
     map.setLayoutProperty(layer.id,'visibility',layer.layout?.visibility??'visible');
     if(layer.type==='symbol'&&layer.layout?.['text-field']!==undefined)map.setLayoutProperty(layer.id,'text-field',layer.layout['text-field']);
     if('filter' in layer)map.setFilter(layer.id,layer.filter);
   }
 }
+/** Resolve capability once per immutable archive; update layers in place. */
+export async function inspectOutdoorLabels(map:MapLibreMap,catalog:RockdevMapCatalog,refresh:()=>void){
+  await Promise.all(outdoorSources(catalog).map(inspectOsmLabels));
+  if(map.getStyle())refresh();
+}
 export function installOutdoorImages(map:Pick<MapLibreMap,'hasImage'|'addImage'>){
+  for(const [symbol,paths] of Object.entries(MAKI_PATHS)){
+    const id='rockdev-maki-'+symbol;if(map.hasImage(id))continue;
+    const canvas=document.createElement('canvas');canvas.width=30;canvas.height=30;const context=canvas.getContext('2d');if(!context)continue;
+    context.scale(2,2);context.fillStyle='#4b5860';for(const path of paths)context.fill(new Path2D(path));
+    map.addImage(id,context.getImageData(0,0,30,30),{pixelRatio:1});
+  }
   for(const category of ROCKDEV_POI_CATEGORIES)for(const [icon,path] of Object.entries(OUTDOOR_PICTOGRAMS)){
     const id='rockdev-outdoor-'+category+'-'+icon;if(map.hasImage(id))continue;
     const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;const context=canvas.getContext('2d');if(!context)continue;

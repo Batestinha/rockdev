@@ -355,6 +355,7 @@ export function GooglePlaceMap(props: Props) {
       ...(props.poiCategories?{poiCategories:props.poiCategories}:{}),
     },c.signal).then(async result=>{
       if(c.signal.aborted)return;
+      await Promise.all([document.fonts.load('13px "Noto Sans"'),document.fonts.load('italic 13px "Noto Sans"')]);c.signal.throwIfAborted();
       let markerCount=0,operations=0,sliceStarted=performance.now();const keep=new Set<string>();
       for(const feature of result.features){
         c.signal.throwIfAborted();
@@ -363,7 +364,7 @@ export function GooglePlaceMap(props: Props) {
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
         const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled]);keep.add(key);
         if(osmElements.current.get(key)?.signature===signature)continue;
-        const hit=feature.kind!=='LABEL'?osmMapHit(feature.kind,feature.key,feature.geometry,feature.properties):undefined;
+        const hit=osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
         const element=createGoogleOsmElement(sdk,feature,{names:props.labelsEnabled,
           ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
           onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)});

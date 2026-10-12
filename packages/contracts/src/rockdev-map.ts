@@ -998,6 +998,7 @@ export type RockdevMapCatalogV4 = z.infer<typeof RockdevMapCatalogV4Schema>;
 export const OutdoorVectorSourceV1Schema=VectorPmtilesSourceV3Schema.extend({
   vectorSchema:z.literal('ROCKDEV_OUTDOOR_V1'),role:z.literal('VECTOR_BASEMAP'),
   outdoorContract:z.literal('topomare.rockdev.outdoor-vector.v1'),
+  labelSchema:z.literal('topomare.rockdev.osm-labels.v1').optional(),
   osmTimestamp:IsoDateTimeSchema,sourceLayer:z.undefined().optional(),
 }).strict();
 export type OutdoorVectorSourceV1=z.infer<typeof OutdoorVectorSourceV1Schema>;
@@ -1122,7 +1123,7 @@ export const RockdevGeospatialDeploymentV6Schema=RockdevGeospatialDeploymentV5Sc
   }
   const retained=new Map([...deployment.artifacts,...deployment.retiredArtifacts].map(a=>[a.artifactId,a]));
   if(retained.size!==deployment.artifacts.length+deployment.retiredArtifacts.length||deployment.retiredArtifacts.some(a=>
-    !a.fileName.endsWith('.pbf')||a.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${a.fileName}`))issue('Retirement evidence must remain distinct');
+    !/[.](pbf|pmtiles|nav)$/u.test(a.fileName)||a.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${a.fileName}`))issue('Retirement evidence must remain distinct');
   for(const [list,available] of [[deployment.changedArtifactIds,new Set(retained.keys())],
     [deployment.changedCatalogIds,new Set([...bindings.keys(),...deployment.catalog.sources.map(s=>s.sourceId)])]] as const)
     if(new Set(list).size!==list.length||list.some(id=>!available.has(id)))issue('Changed IDs must be unique bound artifacts or sources');
