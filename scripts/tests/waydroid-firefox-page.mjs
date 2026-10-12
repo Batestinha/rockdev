@@ -23,10 +23,23 @@ export async function waydroidFirefox({binary,runtime,serial}){
   try{
     for(let i=0;i<100;i++){if(await request('/status').catch(()=>false))break;await pause(100);}
     const result=await request('/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{
-      androidPackage:'org.mozilla.firefox',androidDeviceSerial:serial,prefs:{'browser.shell.checkDefaultBrowser':false}}}}});
+      androidPackage:'org.mozilla.firefox',androidDeviceSerial:serial,
+      androidIntentArguments:['-a','android.intent.action.VIEW','-d','https://rockdev.topomare.de'],
+      prefs:{'browser.shell.checkDefaultBrowser':false}}}}});
     session=result.sessionId;
     await writeFile(join(runtime,'session-resource.json'),JSON.stringify({sessionId:session,serial,profile:result.capabilities['moz:profile'],browserVersion:result.capabilities.browserVersion})+'\n');
     const command=(path,body)=>request('/session/'+session+path,body);
+    // Fenix can retain a background GeckoView tab. Select the visible browser
+    // window, then verify its actual Android surface instead of emulating one.
+    let visibleWindow=false;
+    for(let attempt=0;attempt<50&&!visibleWindow;attempt++){
+      for(const handle of await command('/window/handles')){
+        await command('/window',{handle});
+        if(await command('/execute/sync',{script:'return innerWidth > 0 && innerHeight > 0;',args:[]})){visibleWindow=true;break;}
+      }
+      if(!visibleWindow)await pause(200);
+    }
+    assert(visibleWindow,'Firefox must expose a real visible Android viewport');
     async function evaluate(fn,arg){return command('/execute/async',{script:`const done=arguments[arguments.length-1];Promise.resolve((${fn.toString()})(arguments[0])).then(v=>done({ok:true,value:v}),()=>done({ok:false}));`,args:[arg??null]}).then(r=>{assert(r.ok,'Browser evaluation failed');return r.value;});}
     const refreshUrl=async()=>{url=await command('/url');return url;};
     const locator=selector=>{
