@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "5e6591c054c8306bff642cf346461861a64791beceb6e0b979d66b2d6ece4cbd",
+  "catalogueSha256": "a045825c690ecd93145f00cf60cc80c1f4809ccda95ee52a3d8d3057038befb5",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
