@@ -23,6 +23,7 @@ export interface MapLegendControls {
   archiveFilter?:ReactNode;characteristicFilters?:ReactNode;characteristicFilterCount?:number;
   onCoverageVisible:(visible:boolean)=>void;coverageMode:DiscoveryCoverageMode;onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
   coverageOpacity:number;onCoverageOpacity:(opacity:number)=>void;
+  namesEnabled:boolean;onNamesEnabled:(visible:boolean)=>void;
   roadsEnabled?:boolean;roadsAvailable?:boolean;onRoadsEnabled?:(visible:boolean)=>void;
   trailsEnabled:boolean;trailsAvailable:boolean;onTrailsEnabled:(visible:boolean)=>void;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
@@ -73,6 +74,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
         {section('rasters','Raster layers',controls.rasters,rasters.map(layer=>t(layer.title)).join(', ')||t('None'))}
         {section('datasets','Dataset overlays',controls.datasets)}
         {section('osm','OSM details',<>
+          <div className="map-tool-toggle"><Typography.Text>{t('OSM labels')}</Typography.Text><Switch aria-label={t('Show OSM labels')} checked={controls.namesEnabled} onChange={controls.onNamesEnabled}/></div>
           {controls.roadsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM roads')}</Typography.Text><Switch aria-label={t("Show OSM roads")} checked={!!controls.roadsEnabled} disabled={!controls.roadsAvailable} onChange={visible=>controls.onRoadsEnabled?.(visible)}/></div>:null}
           {controls.trailsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM trails')}</Typography.Text><Switch aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>:null}
           {controls.poisAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM points of interest')}</Typography.Text><Switch aria-label={t('Show OSM points of interest')} checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>:null}
@@ -80,7 +82,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
             <Checkbox aria-label={t(category.label)} checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)}/><span>{t(category.label)}</span></label>)}</div>:null}
           {controls.preferenceError?<p role="status">{controls.preferenceError}</p>:null}
           {outdoor?<OutdoorMapKey/>:null}
-        </>,[controls.roadsEnabled&&t('OSM roads'),controls.trailsEnabled&&t('OSM trails'),controls.poisEnabled&&t('POIs')].filter(Boolean).join(', ')||t('None'))}
+        </>,[controls.namesEnabled&&t('OSM labels'),controls.roadsEnabled&&t('OSM roads'),controls.trailsEnabled&&t('OSM trails'),controls.poisEnabled&&t('POIs')].filter(Boolean).join(', ')||t('None'))}
         {section('rockdev','Rockdev data',<>
           {controls.onApproachesEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Approach paths')}</Typography.Text><Switch aria-label={t('Show approach paths')} checked={!!controls.approachesEnabled} onChange={controls.onApproachesEnabled}/></div>:null}
           <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>

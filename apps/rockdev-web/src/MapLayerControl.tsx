@@ -5,9 +5,9 @@ import {useLanguage} from './language.js';
 import {memo} from 'react';
 export type TerrainTool = 'NONE' | 'ELEVATION' | 'PROFILE';
 export const MapLayerControl=memo(function MapLayerControl({viewMode,onViewModeChange,threeDUnavailableReason,threeDLoading=false,
-  budgets,onDevelopmentProvider,cesiumLabelsEnabled=true,onCesiumLabelsChange}:{viewMode:MapViewMode;onViewModeChange:(mode:MapViewMode)=>void;
+  budgets,onDevelopmentProvider}:{viewMode:MapViewMode;onViewModeChange:(mode:MapViewMode)=>void;
   budgets?:readonly Map3DBudgetStatus[];onDevelopmentProvider?:(provider:Map3DProvider)=>void;
-  threeDUnavailableReason?:string;threeDLoading?:boolean;cesiumLabelsEnabled?:boolean;onCesiumLabelsChange?:(v:boolean)=>void}) {
+  threeDUnavailableReason?:string;threeDLoading?:boolean}) {
   const {t}=useLanguage();
   return <div className="map-layer-control">
     <div className="map-tool-toggle"><Typography.Text>{t("3D view")}</Typography.Text>
@@ -23,7 +23,5 @@ export const MapLayerControl=memo(function MapLayerControl({viewMode,onViewModeC
       options={[{value:'cesium-ion',label:'Cesium ion'},{value:'google-maps',label:'Google Maps 3D'}]}
       onChange={onDevelopmentProvider}/>:null}
     {threeDLoading&&viewMode!=='DGT_2D'?<div role="status">{t("Loading 3D…")}</div>:null}
-    {<div className="map-tool-toggle"><Typography.Text>{t("OSM labels")}</Typography.Text>
-      <Switch size="small" aria-label={t("Show OSM labels")} checked={cesiumLabelsEnabled} onChange={enabled=>onCesiumLabelsChange?.(enabled)}/></div>}
   </div>;
 });

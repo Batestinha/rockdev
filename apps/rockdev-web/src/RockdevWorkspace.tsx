@@ -1544,7 +1544,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {...(map3DBudgets?{budgets:map3DBudgets}:{})}
     {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
     {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
-    threeDLoading={cesiumLoading} cesiumLabelsEnabled={osm.layers.names} onCesiumLabelsChange={names=>osm.setLayers(current=>({...current,names}))}/></>;
+    threeDLoading={cesiumLoading}/></>;
   const mapLegendRasters=<>
     {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={activeRasterStates} onChange={setActiveRasterStates}
@@ -1822,6 +1822,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     archiveFilter:<Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);setBrowseArchive(event.target.checked?'ALL':'ACTIVE');}}>{t("Archived")}</Checkbox>,
                     characteristicFilters:<CharacteristicFilterControl inline value={characteristicFilters} onChange={setCharacteristicFilters}/>,characteristicFilterCount:new Set(characteristicFilters.map(filter=>filter.key)).size,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
+                    namesEnabled:osm.layers.names,onNamesEnabled:names=>osm.setLayers(current=>({...current,names})),
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
                     roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
