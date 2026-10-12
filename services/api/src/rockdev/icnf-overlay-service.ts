@@ -150,12 +150,13 @@ export async function identifyIcnf(db:DiscoveryDatabase,raw:unknown){
 export async function icnfTile(db:DiscoveryDatabase,raw:unknown){
   const p=z.object({releaseId:z.string().uuid(),z:z.coerce.number().int().min(0).max(16),x:z.coerce.number().int().min(0),y:z.coerce.number().int().min(0)}).strict().parse(raw);
   if(p.x>=2**p.z||p.y>=2**p.z||!await release(db,p.releaseId))discoveryFail('overlay_object_unavailable','ICNF release unavailable');
-  const row=(await db.query<{tile:Buffer;count:number;vertices:number}>(`WITH box AS (SELECT ST_TileEnvelope($2,$3,$4) g,40075016.686/power(2,$2)/4096 tolerance),
+  const row=(await db.query<{tile:Buffer;count:number;vertices:number}>(`WITH box AS (SELECT ST_TileEnvelope($2,$3,$4) g,40075016.686/power(2,$2)/(CASE WHEN $2<12 THEN 1024 ELSE 4096 END) tolerance),
     candidates AS MATERIALIZED (SELECT kind,geometry FROM rockdev.icnf_overlay_parts,box
       WHERE release_id=$1 AND zoom_band=CASE WHEN $2<=5 THEN 5 WHEN $2<=8 THEN 8 WHEN $2<=11 THEN 11 ELSE 16 END
         AND geometry&&box.g LIMIT 30001),
     pieces AS MATERIALIZED (SELECT kind,CASE WHEN kind='fill'
       THEN ST_ReducePrecision(ST_Intersection(geometry,box.g),box.tolerance)
+      WHEN kind='boundary' THEN ST_SimplifyPreserveTopology(ST_LineMerge(ST_UnaryUnion(ST_SnapToGrid(ST_Intersection(geometry,box.g),box.tolerance))),box.tolerance)
       ELSE ST_SnapToGrid(ST_Intersection(geometry,box.g),box.tolerance) END geometry FROM candidates,box
       WHERE (SELECT count(*) FROM candidates)<=30000),
     budget AS (SELECT coalesce(sum(ST_NPoints(geometry)),0)::int vertices FROM pieces),
