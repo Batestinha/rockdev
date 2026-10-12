@@ -1,0 +1,32 @@
+# Reuse the qualified geospatial worker runtime; source and dependencies are image-only.
+ARG ROCKDEV_MAP_PACK_WORKER_IMAGE
+ARG ROCKDEV_OPERATOR_IMAGE
+FROM ${ROCKDEV_OPERATOR_IMAGE} AS retained-operator
+FROM ${ROCKDEV_MAP_PACK_WORKER_IMAGE} AS land-runtime
+USER 0
+COPY ops/images/geology-ingestion.requirements.txt /tmp/land-geospatial.requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/land-geospatial.requirements.txt && rm /tmp/land-geospatial.requirements.txt
+COPY --chown=62004:62004 services/land-data-worker/dist /app/services/land-data-worker/dist
+COPY --chown=62004:62004 services/land-data-worker/package.json /app/services/land-data-worker/package.json
+COPY --chown=62004:62004 packages/contracts/dist /app/packages/contracts/dist
+COPY --chmod=0555 scripts/build-land-context.py /workspace/scripts/build-land-context.py
+RUN /opt/geospatial/bin/python -c 'import pyproj,shapely; assert hasattr(shapely,"from_wkb")'
+ENTRYPOINT ["node","/app/services/land-data-worker/dist/main.js"]
+USER 62004:62004
+
+# The signed operator image is also the dedicated land worker's runtime, so a
+# service-scoped release can qualify and retain its image through the existing
+# operator image slot. Ordinary migration commands retain their original entry.
+FROM land-runtime AS operator
+USER 0:0
+COPY --from=retained-operator /src /src
+COPY services/land-data-worker/dist /src/services/land-data-worker/dist
+COPY services/land-data-worker/package.json /src/services/land-data-worker/package.json
+COPY packages/contracts/dist /src/packages/contracts/dist
+COPY scripts/build-land-context.py /src/scripts/build-land-context.py
+COPY db/migrations/281_coordinate_context.sql /src/db/migrations/281_coordinate_context.sql
+COPY scripts/initialize-coordinate-context.ts /src/scripts/initialize-coordinate-context.ts
+COPY services/api/src /src/services/api/src
+WORKDIR /src
+ENTRYPOINT ["node","--import","tsx"]
+CMD ["scripts/verify-migrations.ts"]

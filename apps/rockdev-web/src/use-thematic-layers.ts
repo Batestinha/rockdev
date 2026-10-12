@@ -1,3 +1,4 @@
+import {loadIcnfCatalog} from './coordinate-context-api.js';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {OverlayLayerStateSchema,type OverlayLayer,type OverlayLayerState} from '@topomare/rockdev-contracts';
 import {loadOverlayCatalog,loadScanningDatasetCatalog} from './overlay-api.js';
@@ -10,18 +11,22 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const [features,setFeatures]=useState<ThematicFeature[]>([]),[error,setError]=useState<string>(),[limited,setLimited]=useState(false);
   const [catalogError,setCatalogError]=useState<string>();
   const [catalogRevision,refresh]=useState(0);
+  const [mode,setMode]=useState<'COMPOSITE'|'INDIVIDUAL'>(()=>{try{return localStorage.getItem('rockdev.icnf-mode.v1')==='INDIVIDUAL'?'INDIVIDUAL':'COMPOSITE';}catch{return 'COMPOSITE';}});
   useEffect(()=>{if(!online)return;const controller=new AbortController();
-    const load=()=>void (admin?loadScanningDatasetCatalog:loadOverlayCatalog)(controller.signal).then(value=>{
+    const load=()=>void Promise.all([(admin?loadScanningDatasetCatalog:loadOverlayCatalog)(controller.signal),loadIcnfCatalog(controller.signal)]).then(([value,composite])=>{
+      value={...value,layers:[{...composite.layer,title:`ICNF (${composite.sources.length}/${composite.expectedSources})`},...value.layers]};
       if(controller.signal.aborted)return;setCatalogError(undefined);setLayers(current=>JSON.stringify(current)===JSON.stringify(value.layers)?current:value.layers);
     }).catch(e=>{if(!controller.signal.aborted)setCatalogError(e instanceof Error?e.message:'Map layers unavailable');});
     load();const timer=setInterval(load,60000);return()=>{controller.abort();clearInterval(timer);};
   },[online,catalogRevision,admin]);
-  const effective=useMemo(()=>layers.map(layer=>states.find(s=>s.id===layer.id)??{id:layer.id,visible:false,opacity:.18}),[layers,states]);
+  const preferences=useMemo(()=>layers.map(layer=>states.find(s=>s.id===layer.id)??{id:layer.id,visible:false,opacity:.18}),[layers,states]);
+  const effective=useMemo(()=>preferences.map(state=>({...state,visible:state.visible&&(layers.find(l=>l.id===state.id)?.key==='icnf.composite'?mode==='COMPOSITE':mode==='INDIVIDUAL')})),[preferences,layers,mode]);
   const tileKey=viewport?osmTiles(viewport,16).map(tile=>`${tile.z}/${tile.x}/${tile.y}`).join(','):'';
-  const change=useCallback((state:OverlayLayerState)=>setStates(current=>{
+  const change=useCallback((state:OverlayLayerState)=>{if(state.visible){const nextMode=layers.find(l=>l.id===state.id)?.key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
+    setStates(current=>{
     const next=[...current.filter(s=>s.id!==state.id),state].slice(-200);
     try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* in-memory preferences remain usable */}return next;
-  }),[]);
+  });},[layers]);
   useEffect(()=>{
     setFeatures([]);setLimited(false);if(!online||!active||!viewport)return;
     const controller=new AbortController(),timer=setTimeout(()=>{
@@ -31,5 +36,5 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
     },250);return()=>{clearTimeout(timer);controller.abort();};
   // Camera jitter inside the same tile coverage does not rebuild native scenes.
   },[online,active,tileKey,layers,effective]);
-  return {layers,states:effective,features,error:catalogError??error,limited,change,refresh:()=>refresh(v=>v+1)};
+  return {layers,states:effective,preferences,mode,features,error:catalogError??error,limited,change,refresh:()=>refresh(v=>v+1)};
 }

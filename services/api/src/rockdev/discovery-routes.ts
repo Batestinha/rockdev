@@ -1,3 +1,6 @@
+import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
+import {LandContextService,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
+import {CadastralContextService} from './cadastral-context-service.js';
 import {scanningPlanStatus,scanningPreviewCells} from './scanning-plan-service.js';
 import {skipScanningCells,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
 import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
@@ -81,6 +84,21 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
   route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',retiredScanningPlan);
   route('get','/v2/rockdev/scanning/sources','rockdev.admin',async()=>listScanningSources(pool));
+  const landContext=new LandContextService(pool),cadastre=new CadastralContextService();
+  route('get','/v1/rockdev/icnf-overlay','rockdev.view',async(_request,reply)=>{
+    reply.header('cache-control','private, no-store');return selectionRead(icnfCatalog);
+  });
+  route('post','/v1/rockdev/icnf-overlay/identify','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>selectionRead(db=>identifyIcnf(db,request.body)),signal)),8192);
+  route('get','/v1/rockdev/icnf-overlay/:releaseId/tiles/:z/:x/:y.mvt','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,async()=>reply.header('cache-control','private, no-store').type('application/vnd.mapbox-vector-tile')
+      .send(await selectionRead(db=>icnfTile(db,request.params))),signal)));
+  route('post','/v1/rockdev/land-context','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>landContext.context(request.body),signal)),8192);
+  route('post','/v1/rockdev/cadastral-context','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
+    budgetMapRead(pool,()=>cadastre.context(request.body,signal),signal)),8192);
+  route('get','/v1/rockdev/land-datasets','rockdev.admin',async()=>landDatasetStatus(pool));
+  route('post','/v1/rockdev/land-datasets/refresh','rockdev.admin',async(request,_reply,actor)=>requestLandRefresh(pool,request.body,actor.topomareUserId),8192);
   route('get','/v1/rockdev/overlays','rockdev.view',async(_request,reply)=>{
     reply.header('cache-control','private, no-store');return selectionRead(overlayCatalog);
   });

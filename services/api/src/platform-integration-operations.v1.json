@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "a045825c690ecd93145f00cf60cc80c1f4809ccda95ee52a3d8d3057038befb5",
+  "catalogueSha256": "9195bbc7d7ea3863391026af83ae2d6d0469935cd01ce54dae0f74c25c350118",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2561,6 +2561,53 @@
         "x": "[0-9]{1,10}",
         "y": "[0-9]{1,10}"
       }
+    },
+    {
+      "id": "rockdev.get.v1.icnf-overlay",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/icnf-overlay",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.icnf-overlay.identify",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/icnf-overlay/identify",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.icnf-overlay.by-releaseId.tiles.by-z.by-x.by-y.mvt",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/icnf-overlay/:releaseId/tiles/:z/:x/:y.mvt",
+      "parameterPatterns": {
+        "z": "[0-9]{1,2}",
+        "x": "[0-9]{1,10}",
+        "y": "[0-9]{1,10}",
+        "releaseId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.land-context",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/land-context",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.cadastral-context",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/cadastral-context",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.land-datasets",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/land-datasets",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.land-datasets.refresh",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/land-datasets/refresh",
+      "parameterPatterns": {}
     }
   ]
 }

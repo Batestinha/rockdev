@@ -3,7 +3,8 @@ import Pbf from 'pbf';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import type {OverlayLayer,OverlayLayerState,OverlayObjectPreview} from '@topomare/rockdev-contracts';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
-export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point;
+export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point|GeoJSON.LineString|GeoJSON.MultiLineString;
+  label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
 export const THEMATIC_FEATURE_LIMIT=2000;
 /** MVT polygons close along tile edges. Those edges belong to the display
@@ -49,9 +50,9 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
       for(let index=0;index<decoded.length;index++){
         if(index%16===0){await new Promise(resolve=>setTimeout(resolve,0));signal.throwIfAborted();}
         const item=decoded.feature(index),geometry=item.toGeoJSON(tile.x,tile.y,tile.z).geometry;
-        if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point')continue;
-        const outline=geometry.type==='Point'?undefined:thematicTileOutline(item.loadGeometry(),item.extent,tile);
-        const count=(geometry.type==='Point'?1:geometry.type==='Polygon'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
+        if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point'&&geometry.type!=='LineString'&&geometry.type!=='MultiLineString')continue;
+        const outline=item.properties.kind==='fill'?[]:geometry.type==='Polygon'||geometry.type==='MultiPolygon'?thematicTileOutline(item.loadGeometry(),item.extent,tile):undefined;
+        const count=(geometry.type==='Point'?1:geometry.type==='LineString'?geometry.coordinates.length:geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
           geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
         if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;break;}
         coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,

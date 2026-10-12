@@ -198,3 +198,47 @@ A separate read-only upstream check acquired and verified all 57 ICNF biosphere
 zoning features (32,538,084 normalized bytes) under the same heap limit and baseline,
 peaking at about 427 MiB RSS. Its downloaded scratch files were removed and no
 production snapshot was published by the check.
+
+## ICNF composite and coordinate context
+
+The normal map control presents **ICNF** with one opacity slider. Individual
+sources remain under **Advanced**; their saved choices survive switching modes.
+An immutable composite pins the current manifest's complete source snapshots and
+processing version. A background PostGIS union creates one fill, deduplicated
+original boundaries, and grouped points. It never replaces source records or
+scan references. Failed derivation retains the previous release; disabled or
+restricted sources invalidate every retained tile URL until a safe composite is
+available. The displayed source count includes only acquired, permitted feeds.
+Manifest version 2 repairs REFLOA-AICNF through its FeatureServer endpoint.
+
+Right-click or long-press offers coordinates (copy), Propose a place here, Route
+from here, Route to here, Open details, and Measure distance, in that order.
+Details load only when opened and keep geology, ICNF memberships, COS land cover,
+REFLOA/IFAP ownership evidence and cadastral references separate. No-match is
+coverage-specific; absent ownership evidence is Unknown. Parcel boundaries do
+not establish ownership. COS rule version 1 treats Matos as likely inculto,
+natural pasture, rocky ground and sparse vegetation as uncertain, and recognized
+other classes as not indicated. Conflicting boundary classes remain uncertain.
+
+Distance measurement is a shared workspace tool for all three renderers. It
+starts at the context coordinate, adds numbered vertices, reports each horizontal
+great-circle segment and the total, and supports Undo, Finish, Escape and Clear.
+It works without terrain or a network connection.
+
+Land context acquisition uses the dedicated `services/land-data-worker` container
+and `scripts/build-land-context.py`. The administrator queues the pinned COS2025v1
+or IFAP 2025 edition in Datasets. Enabled sources refresh every 30 days. The
+worker streams and retains the original download, verifies identities and valid
+geometry, builds an indexed immutable SQLite snapshot and activates it atomically.
+Failures retain the last complete edition. It uses the existing restricted
+Rockdev operator database role, a 768 MiB container limit, one CPU and an 8 GiB
+free-space admission check. It never enlarges the browser upload or API heap
+limits. `ops/images/Dockerfile.land-context` provides the geospatial operator
+runtime; `ops/production/compose.land-context.yaml` runs the dedicated worker
+using the signed operator image. Hosts with a reviewed fixed service allowlist
+can install `ops/production/systemd/topomare-rockdev-land-context.{service,timer}`
+instead: each invocation runs one bounded acquisition in an ephemeral operator
+container, using the current release's operator digest. The timer checks the
+queue every minute; database scheduling controls the 30-day acquisition cadence.
+It skips releases without this worker. Preserve retained artifacts on rollback
+and stop the timer before reverting an application release without migration 281.

@@ -1,0 +1,24 @@
+[Unit]
+Description=Rockdev bounded land context acquisition
+After=docker.service topomare-rockdev.service
+Requires=docker.service
+ConditionPathExists=/opt/topomare/rockdev/current/services/land-data-worker/package.json
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+EnvironmentFile=/etc/topomare/rockdev/release.env
+ExecStart=/usr/bin/docker run --rm --name rockdev-land-context-job --label de.topomare.owner=rockdev-land-context --label de.topomare.removal=job-exit --pull=never --restart=no --user 0:0 --read-only --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --security-opt=no-new-privileges:true --security-opt=apparmor=topomare-rockdev --cgroup-parent=topomare-rockdev.slice --oom-score-adj=500 --memory=768m --memory-swap=1g --cpus=1 --pids-limit=64 --network=rockdev_backend --network=rockdev_ingress --tmpfs=/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 --mount=type=volume,source=topomare-rockdev-detector-data-v1,target=/var/lib/rockdev-detector --mount=type=bind,source=/etc/topomare/rockdev/secrets/operator/rockdev-operator-database-password,target=/run/secrets/database-password,readonly --env=ROCKDEV_LAND_DATABASE_PASSWORD_FILE=/run/secrets/database-password --env=ROCKDEV_DISCOVERY_DATA_ROOT=/var/lib/rockdev-detector --env=ROCKDEV_LAND_RUN_ONCE=true --env=NODE_OPTIONS=--max-old-space-size=128 --entrypoint=node ${ROCKDEV_OPERATOR_IMAGE} /src/services/land-data-worker/dist/main.js
+ExecStop=-/usr/bin/docker stop --time 30 rockdev-land-context-job
+TimeoutStartSec=40min
+TimeoutStopSec=45s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+

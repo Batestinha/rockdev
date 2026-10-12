@@ -11,19 +11,19 @@ const sha=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 // Only admin scanner routes may include unregistered private source packages.
 // Registered sources always retain their publication restrictions.
 const allowedSource=(scanning:boolean)=>scanning?'(o.source_id IS NULL OR o.publication_allowed)':'o.publication_allowed';
-type Row={source_id:string;snapshot_id:string;feature_key:string;name:string;properties:Record<string,unknown>;
+export type OverlayFeatureRow={source_id:string;snapshot_id:string;feature_key:string;name:string;properties:Record<string,unknown>;
   definition:IcnfOverlayDefinition|null;source_label:string;source_url:string|null;
   acquired_at:Date;bounds:[number,number,number,number];selectable:boolean};
-const featureColumns=`s.source_id,f.snapshot_id,f.feature_key,f.name,f.properties,o.definition,s.acquired_at,
+export const overlayFeatureColumns=`s.source_id,f.snapshot_id,f.feature_key,f.name,f.properties,o.definition,s.acquired_at,
   p.label source_label,p.adapter_config->>'url' source_url,
   ARRAY[ST_XMin(f.geometry),ST_YMin(f.geometry),ST_XMax(f.geometry),ST_YMax(f.geometry)] bounds,
   ST_Dimension(f.geometry)=2 AND coalesce((o.definition->>'selectable')::boolean,true) selectable`;
-const featureTables=`rockdev.scanning_source_features f JOIN rockdev.scanning_source_snapshots s ON s.id=f.snapshot_id
+export const overlayFeatureTables=`rockdev.scanning_source_features f JOIN rockdev.scanning_source_snapshots s ON s.id=f.snapshot_id
   JOIN rockdev.scanning_source_packages p ON p.id=s.source_id LEFT JOIN rockdev.overlay_sources o ON o.source_id=s.source_id`;
 function sourceUrl(value:unknown):string|null {
   if(typeof value!=='string')return null;try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)?url.href:null;}catch{return null;}
 }
-function feature(row:Row):OverlayFeature {
+export function overlayFeature(row:OverlayFeatureRow):OverlayFeature {
   const properties={...row.properties};
   if(row.definition?.key==='icnf.geoparks')properties.unescoReview={...UNESCO_GEOPARK_REVIEW,
     status:UNESCO_GEOPARK_REVIEW.names.some(name=>name===row.name)?'VERIFIED_AT_REVIEW_DATE':'UNVERIFIED'};
@@ -55,8 +55,8 @@ export async function searchOverlayFeatures(db:DiscoveryDatabase,raw:unknown,sca
   const q=z.object({sourceId:z.string().uuid().optional(),snapshotId:z.string().uuid().optional(),q:z.string().trim().max(200).default(''),
     cursor:z.string().max(1000).optional(),limit:z.coerce.number().int().min(1).max(100).default(30)}).strict().parse(raw);
   if(q.snapshotId&&!q.sourceId)discoveryFail('overlay_source_required','A snapshot must be bound to its source');
-  const rows=(await db.query<Row&{cursor:string}>(`SELECT ${featureColumns},s.source_id::text||':'||f.feature_key cursor
-    FROM ${featureTables}
+  const rows=(await db.query<OverlayFeatureRow&{cursor:string}>(`SELECT ${overlayFeatureColumns},s.source_id::text||':'||f.feature_key cursor
+    FROM ${overlayFeatureTables}
     WHERE ${allowedSource(scanning)} AND p.enabled AND s.state='COMPLETE' AND f.snapshot_id=coalesce($2::uuid,p.active_snapshot_id)
       AND ($1::uuid IS NULL OR s.source_id=$1) AND NOT EXISTS(
         SELECT 1 FROM regexp_split_to_table(rockdev.overlay_search_text($3),'[[:space:]]+') word
@@ -65,7 +65,7 @@ export async function searchOverlayFeatures(db:DiscoveryDatabase,raw:unknown,sca
       AND ($4::text IS NULL OR s.source_id::text||':'||f.feature_key>$4)
     ORDER BY s.source_id::text||':'||f.feature_key LIMIT $5`,[q.sourceId??null,q.snapshotId??null,q.q,q.cursor??null,q.limit+1])).rows;
   const more=rows.length>q.limit,items=rows.slice(0,q.limit);
-  return OverlayFeatureListSchema.parse({schemaVersion:1,items:items.map(feature),nextCursor:more?items.at(-1)!.cursor:null,truncated:more});
+  return OverlayFeatureListSchema.parse({schemaVersion:1,items:items.map(overlayFeature),nextCursor:more?items.at(-1)!.cursor:null,truncated:more});
 }
 /** Normalization joins touching polygon pieces within ONE mapped feature.
  * Holes survive. A hash of the exact retained component is the selection ID. */
@@ -87,11 +87,11 @@ async function detail(db:DiscoveryDatabase,value:OverlayFeature,geometry:Buffer)
 export async function resolveOverlayObject(db:DiscoveryDatabase,raw:unknown,geology?:PublishedGeologyService,scanning=false):Promise<ResolvedOverlayObject>{
   const ref=OverlayObjectRefSchema.parse(raw);
   if(ref.kind==='SOURCE'){
-    const row=(await db.query<Row&{geometry:Buffer}>(`SELECT ${featureColumns},ST_AsEWKB(f.geometry) geometry FROM ${featureTables}
+    const row=(await db.query<OverlayFeatureRow&{geometry:Buffer}>(`SELECT ${overlayFeatureColumns},ST_AsEWKB(f.geometry) geometry FROM ${overlayFeatureTables}
       WHERE s.source_id=$1 AND s.id=$2 AND f.feature_key=$3 AND s.state='COMPLETE' AND ${allowedSource(scanning)} AND p.enabled`,
       [ref.sourceId,ref.snapshotId,ref.featureId])).rows[0];
     if(!row)discoveryFail('overlay_object_unavailable','The retained object is unavailable or its publication is restricted');
-    return detail(db,feature(row),row.geometry);
+    return detail(db,overlayFeature(row),row.geometry);
   }
   const revision=(await db.query<{revision:string}>('SELECT revision::text FROM rockdev.geology_data_releases WHERE id=$1',[ref.releaseId])).rows[0]?.revision;
   if(!revision)discoveryFail('overlay_geology_release_missing','The retained geology release is unavailable');
@@ -109,14 +109,14 @@ export async function resolveOverlayObject(db:DiscoveryDatabase,raw:unknown,geol
 }
 export async function identifyOverlayObjects(db:DiscoveryDatabase,raw:unknown,geology?:PublishedGeologyService,scanning=false){
   const q=OverlayIdentifyRequestSchema.parse(raw),items:OverlayFeature[]=[];
-  const rows=(await db.query<Row>(`SELECT ${featureColumns} FROM ${featureTables}
+  const rows=(await db.query<OverlayFeatureRow>(`SELECT ${overlayFeatureColumns} FROM ${overlayFeatureTables}
     JOIN jsonb_to_recordset($1::jsonb) selected("sourceId" uuid,"snapshotId" uuid) ON s.id=selected."snapshotId" AND s.source_id=selected."sourceId"
     WHERE ${allowedSource(scanning)} AND p.enabled AND s.state='COMPLETE'
       AND f.geometry && ST_Expand(ST_SetSRID(ST_MakePoint($2,$3),4326),$4/80000.0)
       AND CASE WHEN ST_Dimension(f.geometry)=0 THEN ST_DWithin(f.geometry::geography,ST_SetSRID(ST_MakePoint($2,$3),4326)::geography,$4)
         ELSE ST_Covers(f.geometry,ST_SetSRID(ST_MakePoint($2,$3),4326)) END
     ORDER BY s.source_id,f.feature_key LIMIT 101`,[JSON.stringify(q.layers),...q.coordinate,q.pointToleranceMetres??20])).rows;
-  items.push(...rows.slice(0,100).map(feature));
+  items.push(...rows.slice(0,100).map(overlayFeature));
   let truncated=rows.length>100;
   if(q.geologyRevision){
     const service=geology??new PublishedGeologyService(db);

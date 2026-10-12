@@ -1,3 +1,4 @@
+import {coordinateRequestFixture} from './workspace-coordinate-fixture.mjs';
 // Development only. Build and browser phases run sequentially in bounded scopes.
 // Example (from repository root):
 // node --import tsx scripts/tests/workspace-discovery-browser.mjs build /absolute/proof
@@ -34,7 +35,7 @@ const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scann
 const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
   preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run", "smoke", "role", "coverage", "layout", "phone", "regressions", "navigation", "presentation", "creation"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke", "role", "coverage", "layout", "phone", "regressions", "navigation", "presentation", "creation", "coordinates"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const navigationFixtures=mode==='navigation'?await import('./workspace-map-navigation-fixtures.mjs'):undefined;
 const regressionFixtures=['regressions','phone','presentation'].includes(mode)?await import('./workspace-ui-regression-fixtures.mjs'):undefined;
 const repository = resolve(import.meta.dirname, "../..");
@@ -219,6 +220,7 @@ photoFixture.places.set(fixtureBoulderId,fixtureBoulder);
 async function intercept({ requestId, request }) {
   try {
     const url = new URL(request.url), path = url.pathname;
+    if(await coordinateRequestFixture(requestId,request,fulfill))return;
     const editor=drawpileBoundary.respond(request.url);
     if(editor)return await fulfill(requestId,editor.body,200,editor.type);
     if(navigationFixtures&&await navigationFixtures.navigationRequestFixture(requestId,request,fulfill))return;
@@ -563,6 +565,10 @@ try {
     await assertSavedWorkspaceStable();
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);
     await record('mobile-manual-create-with-photos-remains-mounted',true);succeeded=true;
+  }else if(mode==='coordinates'){
+    const {runCoordinateChecks}=await import('./workspace-coordinate-checks.mjs');
+    await runCoordinateChecks({cdp,evaluate,click,record,eventually});
+    assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
   }else if(mode==='navigation'){
     const {runMapNavigationChecks}=await import('./workspace-map-navigation-checks.mjs');
     await runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});

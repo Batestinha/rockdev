@@ -19,6 +19,15 @@ export async function installIcnfOverlays(pool:DatabasePool,actor:string){
       await db.query(`INSERT INTO rockdev.overlay_sources(source_id,definition,manifest_version,publication_allowed)
         VALUES($1,$2,$3,$4) ON CONFLICT(source_id) DO NOTHING`,
         [id,JSON.stringify(definition),ICNF_OVERLAY_MANIFEST_VERSION,definition.publicationAllowed]);
+      // Version 2 repairs the provider's null-geometry MapServer response. Only
+      // the registered adapter changes; existing snapshots and operator settings survive.
+      if(definition.key==='icnf.refloa-aicnf'){
+        const changed=await db.query(`UPDATE rockdev.scanning_source_packages p SET adapter_config=$2,
+          revision=revision+1,next_refresh_at=clock_timestamp(),updated_at=clock_timestamp()
+          FROM rockdev.overlay_sources o WHERE p.id=$1 AND o.source_id=p.id AND o.manifest_version<2`,[id,JSON.stringify(config)]);
+        if(changed.rowCount)await db.query(`UPDATE rockdev.overlay_sources SET definition=$2,manifest_version=$3 WHERE source_id=$1`,
+          [id,JSON.stringify(definition),ICNF_OVERLAY_MANIFEST_VERSION]);
+      }
     }
     return {schemaVersion:1,registered:ICNF_OVERLAY_SOURCES.length};
   });

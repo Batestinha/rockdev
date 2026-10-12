@@ -1,3 +1,4 @@
+import {horizontalDistance} from './map-distance.js';
 import type {MapLayerDescriptor,MapLayerInspection} from '@topomare/rockdev-contracts';
 import {inspectMapLayer} from './useMapLayers.js';
 import {inspectFrozenLayer} from './offline-map-layers.js';
@@ -22,8 +23,7 @@ export class PublishedTerrainSampler {
   async profile(from:[number,number],to:[number,number]):Promise<TerrainProfileSample>{
     const coordinates=Array.from({length:64},(_,i):[number,number]=>[from[0]+(to[0]-from[0])*i/63,from[1]+(to[1]-from[1])*i/63]);
     const samples=await this.read(coordinates),complete=samples.filter(s=>s.status==='COMPLETE').length;
-    const radians=Math.PI/180,a=Math.sin((to[1]-from[1])*radians/2)**2+Math.cos(from[1]*radians)*Math.cos(to[1]*radians)*Math.sin((to[0]-from[0])*radians/2)**2;
-    const distance=2*6371008.8*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+    const distance=horizontalDistance(from,to);
     return {status:complete===samples.length?'COMPLETE':complete?'PARTIAL':'UNAVAILABLE',sourceTitle:'Retained discovery elevation',
       samples:samples.map((s,i)=>({distanceMetres:distance*i/63,...(s.value===null?{}:{elevationMetres:s.value}),
         ...(s.source?{sourceId:s.source.sourceId,sourceVersion:s.source.sourceVersion,sourceSha256:s.source.sourceSha256,

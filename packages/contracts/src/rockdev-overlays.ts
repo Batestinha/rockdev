@@ -67,7 +67,7 @@ const definition=(key:string,title:string,service:string,layer:number,group:Over
 });
 /** Versioned installation manifest. Registration is an explicit admin action;
  * importing this module never registers a source or starts acquisition. */
-export const ICNF_OVERLAY_MANIFEST_VERSION=1;
+export const ICNF_OVERLAY_MANIFEST_VERSION=2;
 export const ICNF_OVERLAY_SOURCES:readonly IcnfOverlayDefinition[]=[
   definition('rnap','RNAP — Protected areas','RNAP',0,'CONSERVATION','id','nome_ap','metadados/rnap.html'),
   // The working combined feed retains tipo=ZEC/SIC. The separate ZEC service
@@ -80,7 +80,7 @@ export const ICNF_OVERLAY_SOURCES:readonly IcnfOverlayDefinition[]=[
   definition('geoparks','Geoparks — ICNF boundaries','Geoparques',1,'CONSERVATION','id','nome','catalogo_tema1.html'),
   definition('biogenetic','Biogenetic reserves','BIOGENETICAS',0,'CONSERVATION','id','nome','metadados/biogeneticas.html'),
   definition('refloa-rf','REFLOA — Forest regime','refloa_p',0,'FORESTRY','GlobalID','NOME','metadados/refloa_rf.html'),
-  definition('refloa-aicnf','REFLOA — ICNF-managed areas','refloa_p',1,'FORESTRY','GlobalID','NOME','geovisualizador/refloa/'),
+  {...definition('refloa-aicnf','REFLOA — ICNF-managed areas','refloa_p',1,'FORESTRY','GlobalID','NOME','geovisualizador/refloa/'),url:base+'refloa_p/FeatureServer/1'},
   {...definition('peap-points','PEAP — Intervention points','peap',0,'PLANNING','id','aie_nome','catalogo_tema1.html',false),queryMode:'ALL_FEATURES'},
   definition('peap-support','PEAP — Supporting areas','peap',1,'PLANNING','id','nome','catalogo_tema1.html'),
   definition('peap-interventions','PEAP — Intervention areas','peap',2,'PLANNING','id','aie_nome','catalogo_tema1.html'),

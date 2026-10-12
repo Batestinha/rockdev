@@ -1,0 +1,11 @@
+.coordinate-details-open > :not(.coordinate-details-panel):not(.workspace-panel-chrome):not(.mobile-panel-resize-handle) { display:none; }
+.coordinate-detail-section { padding:12px 0; border-bottom:1px solid var(--workspace-d7e0e8,#ddd); }
+.coordinate-detail-section article { margin:10px 0; padding:8px; background:var(--workspace-f3f7f5,#f5f5f5); overflow-wrap:anywhere; }
+.coordinate-detail-section dl { font-size:12px; }
+.coordinate-detail-section dt { font-weight:600; }
+.coordinate-detail-section dd { margin:0 0 6px; }
+.map-context-menu button small { display:block; font-size:11px; }
+.map-context-menu input { max-width:100%; user-select:text; }
+.map-distance-panel { position:absolute; top:75px; left:12px; z-index:8; background:var(--workspace-ffffff,#fff); color:var(--workspace-17382d,#222); border-radius:8px; padding:12px; box-shadow:0 2px 12px #0003; max-width:min(300px,calc(100% - 24px)); }
+.map-distance-panel p { margin:6px 0; font-size:12px; }
+.map-distance-panel ol { max-height:100px; overflow:auto; }

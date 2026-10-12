@@ -211,8 +211,10 @@ export class CesiumSceneOverlays {
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
       for(const f of props.thematicFeatures??[]){
-        if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph('•',f.color),14);
-        else{
+        if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph(f.label??'•',f.color),f.label?24:14);
+        else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
+          (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>this.line(source,`thematic:${f.key}:${i}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
+        }else{
           this.area(source,'thematic:'+f.key,f.geometry,f.color,f.opacity,f.outline!==undefined?0:f.highlight?3:1.5,f.color,undefined,false,{zIndex:f.highlight?998:-30});
           f.outline?.forEach((line,index)=>this.line(source,`thematic:${f.key}:outline:${index}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
         }

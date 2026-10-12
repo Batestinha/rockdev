@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Rockdev land context refresh queue
+After=topomare-rockdev.service
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+Unit=topomare-rockdev-land-context.service
+
+[Install]
+WantedBy=timers.target

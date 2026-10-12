@@ -1,3 +1,7 @@
+import {CoordinateDetailsPanel} from './CoordinateDetailsPanel.js';
+import {DistanceMeasurePanel} from './DistanceMeasurePanel.js';
+import {distanceFeatures,type MapCoordinate} from './map-distance.js';
+import './coordinate-context.css';
 import type {MapPickInput} from './workspace-map-types.js';
 import {NavigationPanel} from './NavigationPanel.js';
 import {useNavigation} from './use-navigation.js';
@@ -14,7 +18,7 @@ import {extractPhotoGps} from './photo-gps-client.js';
 import {photoPositionSource} from './photo-gps.js';
 import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
-import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
+import {MapContextMenu,GeologyContextDetails,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
 import {LnegMapLegendDrawer} from './LnegMapLegendDrawer.js';
 import {ManualScanningSelectionsPanel} from './ManualScanningSelectionsPanel.js';
@@ -402,6 +406,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`);
   });
   const [mapContext,setMapContext]=useState<MapContextPoint>();
+  const [detailsCoordinate,setDetailsCoordinate]=useState<MapCoordinate>(),[detailsRetry,setDetailsRetry]=useState(0);
+  const [distancePoints,setDistancePoints]=useState<MapCoordinate[]>([]),[measuring,setMeasuring]=useState(false);
+  useEffect(()=>{if(!measuring)return;const finish=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setMeasuring(false);}};
+    window.addEventListener('keydown',finish,true);return()=>window.removeEventListener('keydown',finish,true);},[measuring]);
   const [legendSheetCode,setLegendSheetCode]=useState<string>();
   const [legendMap,setLegendMap]=useState<LnegMapSummary>();
   const [contextGeology,setContextGeology]=useState<MapLayerInspection>(),[contextGeologyError,setContextGeologyError]=useState<string>();
@@ -510,25 +518,29 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true);
   const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
-  const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview)],[thematic.features,objectPreview]);
+  const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview),...distanceFeatures(distancePoints),
+    ...(detailsCoordinate?[{key:'coordinate-details',name:'Selected coordinates',geometry:{type:'Point' as const,coordinates:detailsCoordinate},color:'#2563eb',opacity:1,highlight:false}]:[])],
+    [thematic.features,objectPreview,distancePoints,detailsCoordinate]);
   useEffect(()=>{if(workspace!=='discovery'||canvasTool!=='BROWSE')setPickingObjects(false);},[workspace,canvasTool]);
-  useEffect(()=>{if(!mapContext)return;
+  useEffect(()=>{if(!detailsCoordinate)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
     if(offline.online)return;
     const controller=new AbortController();setContextGeologyLoading(true);
-    void Promise.resolve().then(()=>inspectOfflineCartas([mapContext.coordinate]))
+    void Promise.resolve().then(()=>inspectOfflineCartas([detailsCoordinate]))
       .then(result=>{if(!controller.signal.aborted)setContextGeology(result);})
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online]);
-  useEffect(()=>{if(!mapContext)return;
-    setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
+  },[detailsCoordinate,offline.online]);
+  useEffect(()=>{if(!detailsCoordinate)return;
+    setPointGeology(current=>current?.coordinate.join(',')===detailsCoordinate.join(',')?current:undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
     const controller=new AbortController();setPointGeologyLoading(true);
-    void (async()=>offline.online?loadGeologyContext([mapContext.coordinate],controller.signal,undefined,geologyRevision):readOfflineGeology([mapContext.coordinate]))()
-      .then(result=>{if(!controller.signal.aborted)setPointGeology(result.samples[0]);})
+    void (async()=>offline.online?loadGeologyContext([detailsCoordinate],controller.signal,undefined,geologyRevision):readOfflineGeology([detailsCoordinate]))()
+      .then(result=>{if(!controller.signal.aborted)setPointGeology(current=>offline.online||result.samples[0]?.units.length||current?.coordinate.join(',')!==detailsCoordinate.join(',')?result.samples[0]:current);})
       .catch(error=>{if(!controller.signal.aborted)setPointGeologyError(error instanceof Error?error.message:'Mapped unit unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online,geologyRevision]);
+  },[detailsCoordinate,offline.online,geologyRevision,detailsRetry]);
+  useEffect(()=>{outlineRequest.current++;setGeologyOutline(undefined);},[detailsCoordinate]);
+  useEffect(()=>{if(canvasTool!=='BROWSE'||pickingObjects)setMeasuring(false);},[canvasTool,pickingObjects]);
   const selectingScanCells=canvasTool==='SCAN_CELLS';
   const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');};
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
@@ -1360,6 +1372,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     cancelPhotoRead();setPendingPhotoGps(undefined);setPhotoGps(undefined);setPhotoImportNotice(undefined);
   };
   const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number], method?:'coordinates'|'map'|'photo') => {
+    setDetailsCoordinate(undefined);setMeasuring(false);
     setOfflinePanelOpen(false);
     setMainView('map');
     setGeometryOpen(false);setPositionOpen(false);if(compactLayout)setLegendOpen(false);openPanelFull();
@@ -1663,22 +1676,22 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
       </div>
-      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
-        onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
-          void (async()=>offline.online?loadGeologyOutline(unit,raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision):offlineGeologyOutline(unit))().then(value=>{
-            if(request===outlineRequest.current){setGeologyOutline(value);closeMapContext();}
-          }).catch(error=>{if(request===outlineRequest.current)setPointGeologyError(error instanceof Error?error.message:'Unit outline unavailable');});}}
-        geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
-        {...(pointGeology?{context:pointGeology}:{})} contextLoading={pointGeologyLoading}
-        {...(pointGeologyError?{contextError:pointGeologyError}:{})} actions={[
-          ...(navigationAvailable?[{label:t('Route from here'),run:()=>{navigation.controller.stop();navigation.setOrigin(mapContext!.coordinate);}},{label:t('Route to here'),run:()=>{navigation.controller.stop();navigation.setDestination(mapContext!.coordinate);}}]:[]),
-          ...(geologyOutline?[{label:t('Clear geological unit outline'),run:()=>{outlineRequest.current++;setGeologyOutline(undefined);}}]:[]),
-        ...(canCreate?[{label:t(createMutationId?'Use coordinates in place draft':'Propose a place here'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
-        {label:t('Place a marker here'),run:()=>updateDraftMarker(mapContext.coordinate)},
-        {label:t('Copy coordinates'),run:()=>{void navigator.clipboard.writeText(`${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`)
-          .then(()=>setActionStatus(t('Coordinates copied.'))).catch(()=>setActionStatus(t('Coordinates: {latitude}, {longitude}',
-            {latitude:mapContext.coordinate[1].toFixed(6),longitude:mapContext.coordinate[0].toFixed(6)})));}},
+      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
+        {label:t('Propose a place here'),disabled:!canCreate,reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
+        {label:t('Route from here'),disabled:!navigationAvailable,reason:t('Navigation is unavailable'),run:()=>{navigation.controller.stop();navigation.setOrigin(mapContext.coordinate);}},
+        {label:t('Route to here'),disabled:!navigationAvailable,reason:t('Navigation is unavailable'),run:()=>{navigation.controller.stop();navigation.setDestination(mapContext.coordinate);}},
+        {label:t('Open details'),run:()=>{setDetailsCoordinate(mapContext.coordinate);setMainView('map');openPanelFull();}},
+        {label:t('Measure distance'),run:()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);setDistancePoints([mapContext.coordinate]);setMeasuring(true);}},
       ]}/>:null}
+      {detailsCoordinate?<CoordinateDetailsPanel key={detailsCoordinate.join(',')} coordinate={detailsCoordinate} online={offline.online} onClose={()=>{setDetailsCoordinate(undefined);outlineRequest.current++;setGeologyOutline(undefined);}}
+        onRetryGeology={()=>setDetailsRetry(v=>v+1)} geology={<><GeologyContextDetails onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap}
+          {...(contextGeology?{geology:contextGeology}:{})} geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
+          {...(pointGeology&&pointGeology.coordinate.join(',')===detailsCoordinate.join(',')?{context:pointGeology}:{})} contextLoading={pointGeologyLoading} {...(pointGeologyError?{contextError:pointGeologyError}:{})}
+          onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
+            void (async()=>offline.online?loadGeologyOutline(unit,geologyRevision):offlineGeologyOutline(unit))().then(value=>{
+              if(request===outlineRequest.current)setGeologyOutline(value);
+            }).catch(error=>{if(request===outlineRequest.current)setPointGeologyError(error instanceof Error?error.message:'Unit outline unavailable');});}}/>
+          {geologyOutline?<Button onClick={()=>{outlineRequest.current++;setGeologyOutline(undefined);}}>{t('Clear geological unit outline')}</Button>:null}</>}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
       <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
       <Modal open={accessPathChoices.length>1} title={t('Choose an approach path')} footer={null} onCancel={()=>setAccessPathChoices([])}>
@@ -1687,6 +1700,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
+        {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
+          onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
         {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
           archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
@@ -1726,7 +1741,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   thematicFeatures={thematicFeatures}
                   onRasterError={setRasterTileError}
-                  inspectCoordinate={pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
+                  inspectCoordinate={measuring||pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
+                    if(measuring){setDistancePoints(points=>points.length<200?[...points,coordinate]:points);return;}
                     if(pickingObjects)setObjectCoordinate(previous=>({point:coordinate,revision:(previous?.revision??0)+1,...(input?{input}:{})}));else void raster.inspect(coordinate);}}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
                   selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
@@ -1771,7 +1787,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   }}
                   onDraftMarkerChange={updateDraftMarker}
                   {...(geologyOutline?{geologyOutline:geologyOutline.geometry}:{})}
-                  onMapContextMenu={point=>{setContextGeology(undefined);setContextGeologyError(undefined);setMapContext(point);}}
+                  onMapContextMenu={setMapContext}
                   onTrailSegment={setTrailFacts}
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
@@ -1824,7 +1840,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         </section>
 
-        <aside id="workspace-context" className="rockdev-tool-rail" aria-label={t("Workspace context")} hidden={!panelOpen}
+        <aside id="workspace-context" className={`rockdev-tool-rail${detailsCoordinate?' coordinate-details-open':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
           <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection} onDetentChange={changeMobileSheet}/>
           <div className="workspace-panel-chrome">
@@ -1890,7 +1906,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
-            objects={{layers:thematic.layers,states:thematic.states,picking:pickingObjects,
+            objects={{layers:thematic.layers.filter(l=>l.key!=='icnf.composite'),states:thematic.states,picking:pickingObjects,
               geologyVisible:activeRasterStates.some(s=>s.id==='lneg-rock-types'&&s.visible&&s.opacity>0),
               onEnableLayer:id=>{
                 if(id==='lneg-rock-types')setActiveRasterStates(current=>[

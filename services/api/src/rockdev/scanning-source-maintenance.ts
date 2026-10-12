@@ -1,3 +1,4 @@
+import {refreshIcnfComposite} from './icnf-overlay-service.js';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import type {DatabasePool} from '../database.js';
@@ -42,7 +43,7 @@ export function startScanningSourceMaintenance(pool:DatabasePool,report:(error:u
   const controller=new AbortController();
   let timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
   const pass=async()=>{
-    try{await runScanningSourceMaintenancePass(pool,controller.signal);}
+    try{await runScanningSourceMaintenancePass(pool,controller.signal);if(!controller.signal.aborted)await refreshIcnfComposite(pool);}
     catch(error){if(!controller.signal.aborted)report(error);}
     finally{if(!controller.signal.aborted){timer=setTimeout(()=>{pending=pass();},60_000);timer.unref();}}
   };

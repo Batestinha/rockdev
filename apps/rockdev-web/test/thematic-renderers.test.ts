@@ -5,6 +5,7 @@ import {googleThematicFeatures} from '../src/google-thematic-features.js';
 import {updateThematicLayers} from '../src/map-thematic-layers.js';
 import {thematicTileOutline,type ThematicFeature} from '../src/thematic-features.js';
 const outer=[[-9,38],[-8,38],[-8,39],[-9,39],[-9,38]],hole=[[-8.9,38.1],[-8.9,38.2],[-8.8,38.2],[-8.8,38.1],[-8.9,38.1]];
+const distanceLine:ThematicFeature={key:'distance-line',name:'Distance',color:'#e11d48',opacity:0,highlight:true,geometry:{type:'LineString',coordinates:[[-9,38],[-8,38],[-8,39]]}};
 const feature:ThematicFeature={key:'area',name:'Area with hole',color:'#16a085',opacity:.2,highlight:false,geometry:{type:'Polygon',coordinates:[outer,hole]}};
 afterEach(()=>{vi.unstubAllGlobals();});
 describe('thematic geometry across native renderers',()=>{
@@ -32,6 +33,7 @@ describe('thematic geometry across native renderers',()=>{
     updateThematicLayers(map as never,[{...feature,outline:[outer.slice(0,2)]}]);
     expect(data!.features[0]!.properties!.separateOutline).toBe(true);
     expect(data!.features[1]!.geometry).toEqual({type:'MultiLineString',coordinates:[outer.slice(0,2)]});
+    updateThematicLayers(map as never,[distanceLine]);expect(data!.features[0]!.geometry).toEqual(distanceLine.geometry);
     updateThematicLayers(map as never,[]);expect(data!.features).toEqual([]);expect(layers.map(l=>l.id)).toEqual(order);
   });
   it('gives Google both inner rings and ground ordering without turning area fills into click blockers',()=>{
@@ -41,6 +43,8 @@ describe('thematic geometry across native renderers',()=>{
       [feature,{...feature,key:'preview',highlight:true},{...feature,key:'clipped',outline:[outer.slice(0,2)]}],()=>{});
     expect((elements[0] as unknown as Polygon).innerPaths).toHaveLength(1);
     expect((elements[0] as unknown as Polygon).path).toHaveLength(5);
+    googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DElement:Polygon} as never,[distanceLine],()=>{});
+    expect(options.pop()).toMatchObject({strokeWidth:3,path:[{lng:-9,lat:38},{lng:-8,lat:38},{lng:-8,lat:39}]});
     expect(options).toEqual([expect.objectContaining({zIndex:-30,fillColor:'#16a08533',altitudeMode:'ground'}),expect.objectContaining({zIndex:998}),
       expect.objectContaining({strokeWidth:0}),expect.objectContaining({zIndex:-30,strokeWidth:1.5,path:[{lng:-9,lat:38},{lng:-8,lat:38}]})]);
   });
@@ -50,8 +54,9 @@ describe('thematic geometry across native renderers',()=>{
       scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
       dataSources:{add:vi.fn(async()=>{}),remove:vi.fn()},camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
     const overlays=new CesiumSceneOverlays(viewer as never,()=>0);
-    overlays.sync({hierarchyPlaces:[],thematicFeatures:[feature,{...feature,key:'preview',highlight:true},
+    overlays.sync({hierarchyPlaces:[],thematicFeatures:[distanceLine,feature,{...feature,key:'preview',highlight:true},
       {...feature,key:'clipped',outline:[outer.slice(0,2)]}]} as never,{west:-10,east:-7,south:37,north:40,zoom:10});
+    expect(overlays.data.entities.getById('thematic:distance-line:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(3);
     const polygon=overlays.data.entities.getById('thematic:area:0')!.polygon!;
     expect(polygon.hierarchy!.getValue(JulianDate.now()).holes).toHaveLength(1);
     expect(polygon.material!.getValue(JulianDate.now()).color).toEqual(Color.fromCssColorString('#16a085').withAlpha(.2));
