@@ -28,7 +28,7 @@ export async function pointCommunityChecks(db){
    await db.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
     SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,'BOULDER','LIDAR',$4,'community-fixture',$5,location,footprint,.5,$6,false FROM rockdev.discovery_objects WHERE id=$2`,
     [candidate,object,job,engine,sha,JSON.stringify(payload)]);
-   const observationData={kind:'BOULDER',location};
+   const observationData={kind:'BOULDER',location,method:'PLACE_STAGE',placeId:randomUUID(),lifecycle:presence?'POTENTIAL_UNVISITED':'BUSTED'};
    if(observe)await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
     VALUES($1,$2,1,$3,$4,$5,$6,'PLACE_STAGE',clock_timestamp())`,[observation,object,actor,sha,JSON.stringify(observationData),presence?'PRESENT':'ABSENT']);
    return {object,candidate,observation,payload,observationData,presence};
@@ -70,7 +70,7 @@ export async function pointCommunityChecks(db){
   await db.query('RESET ROLE');
   const corrected=samples[0];
   await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
-   VALUES($1,$2,2,$3,$4,$5,'ABSENT','PLACE_STAGE',clock_timestamp())`,[randomUUID(),corrected.object,actor,sha,JSON.stringify(corrected.observationData)]);
+   VALUES($1,$2,2,$3,$4,$5,'ABSENT','PLACE_STAGE',clock_timestamp())`,[randomUUID(),corrected.object,actor,sha,JSON.stringify({...corrected.observationData,lifecycle:'BUSTED'})]);
   await db.query('SET LOCAL ROLE rockdev_api');
   check('correction-invalidates-dependent-ranking',(await db.query('SELECT invalidated FROM rockdev.discovery_point_rank_active')).rows[0].invalidated);
   check('stale-ranking-falls-back-to-geometry',(await db.query("SELECT rockdev.discovery_point_rank($1,'BOULDER',.5) score",[JSON.stringify(corrected.payload)])).rows[0].score===.5);
