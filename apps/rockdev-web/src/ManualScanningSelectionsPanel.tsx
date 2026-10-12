@@ -104,7 +104,7 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
     {item.preparing?<small role="status">{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
     {!['CANCELLED','COMPLETED'].includes(item.state)?<Space wrap>
       <Button disabled={disabled||step!=='CLOSED'||item.state==='DRAFT'&&!item.cellCount} onClick={()=>item.state==='DRAFT'?editCells(item,true):void run(()=>mutate(item,item.state==='PAUSED'?'RESUME':'PAUSE'))}>{t(item.state==='DRAFT'?'Review':item.state==='PAUSED'?'Resume':'Pause')}</Button>
-      <Dropdown trigger={['click']} menu={{items:[
+      <Dropdown overlayClassName="discovery-actions-menu" trigger={['click']} menu={{items:[
         {key:'edit',label:t('Edit cells'),disabled:step!=='CLOSED'},
         {key:'up',label:t('Up'),disabled:!queued.includes(item)||queued[queued.indexOf(item)-1]?.kind!==item.kind},
         {key:'down',label:t('Down'),disabled:!queued.includes(item)||queued[queued.indexOf(item)+1]?.kind!==item.kind},

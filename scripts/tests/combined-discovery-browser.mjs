@@ -33,9 +33,9 @@ await writeFile(join(args.output,'resources.json'),JSON.stringify(resources,null
 const record=(name,detail)=>{checks.push({name,passed:true,detail});console.log(JSON.stringify({browser:args.browser,check:name,passed:true}));};
 async function eventually(fn){const until=Date.now()+30000;while(Date.now()<until){if(await fn())return;await page.waitForTimeout(100);}throw Error('Browser assertion timed out at '+stage);}
 async function clickText(text,tag='button'){
-  await eventually(()=>page.evaluate(({text,tag})=>[...document.querySelectorAll(tag)].some(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled),{text,tag}));
+  await eventually(()=>page.evaluate(({text,tag})=>[...document.querySelectorAll(tag)].some(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'),{text,tag}));
   await page.evaluate(({text,tag})=>{document.querySelector('[data-combined-action]')?.removeAttribute('data-combined-action');
-    [...document.querySelectorAll(tag)].find(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled).setAttribute('data-combined-action','true');},{text,tag});
+    [...document.querySelectorAll(tag)].find(e=>e.getClientRects().length&&e.textContent.trim()===text&&!e.disabled&&e.getAttribute('aria-disabled')!=='true').setAttribute('data-combined-action','true');},{text,tag});
   await page.locator('[data-combined-action]').click();
 }
 async function fillLabel(label,value){
@@ -127,7 +127,7 @@ try{
     assert(fixture.requests.filter(r=>r.body?.filters).every(r=>r.body.filters.geology&&r.body.filters.settlements));record(stage,{creates:created.length});
     const queueAttempts=fixture.requests.filter(r=>r.body?.action==='QUEUE');assert.equal(queueAttempts.length,2);
     assert.equal(queueAttempts[0].body.requestId,queueAttempts[1].body.requestId,'Queue retry must preserve its command identity');record('queue-retry-idempotency');
-    stage='queue-reordering';await page.locator('[aria-label="Actions for Fixture selection 1"]').click();await clickText('Down','li');
+    stage='queue-action-menu';await page.evaluate(()=>{window.queueClickEvents=[];for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,e=>{window.queueClickEvents.push({type,text:e.target.textContent?.trim().slice(0,80),x:e.clientX,y:e.clientY});window.queueClickEvents=window.queueClickEvents.slice(-12);},{capture:true});});await page.locator('[aria-label="Actions for Fixture selection 1"]').click();stage='queue-action-down';await clickText('Down','li');stage='queue-reordering';
     await eventually(()=>page.evaluate(()=>document.querySelector('.manual-scanning-selections > .discovery-work-row strong')?.textContent==='Fixture selection 2'));
     const order=fixture.requests.findLast(r=>r.path?.endsWith('/order')||new URL(r.url??'http://fixture.invalid').pathname.endsWith('/order'));
     const names=await page.evaluate(()=>[...document.querySelectorAll('.manual-scanning-selections > .discovery-work-row strong')].map(e=>e.textContent));
@@ -185,7 +185,7 @@ try{
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
 }catch(error){
   errors.push({stage,message:stage==='machine-login'?'Fresh machine login or role verification failed':String(error).slice(0,500)});
-  if(authenticated&&page.url().startsWith('http://127.0.0.1:'))await writeFile(join(args.output,'failure-dom.json'),JSON.stringify({text:await visibleText(),requests:fixture?.requests,fixtureErrors:fixture?.errors},null,2)+'\n');
+  if(authenticated&&page.url().startsWith('http://127.0.0.1:'))await writeFile(join(args.output,'failure-dom.json'),JSON.stringify({text:await visibleText(),queueEvents:await page.evaluate(()=>window.queueClickEvents??[]),menuItems:await page.evaluate(()=>[...document.querySelectorAll('[role=menuitem]')].map(e=>({text:e.textContent,disabled:e.getAttribute('aria-disabled'),height:e.getBoundingClientRect().height,visible:e.getClientRects().length}))),requests:fixture?.requests,fixtureErrors:fixture?.errors},null,2)+'\n');
   if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
   process.exitCode=1;
 }finally{

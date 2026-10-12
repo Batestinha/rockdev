@@ -1369,3 +1369,5 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .discovery-navigation{top:44px}
   .rockdev-tool-rail:has(.discovery-navigation){scroll-padding-block:112px 16px}
 }
+
+.discovery-actions-menu .ant-dropdown-menu-item{min-height:44px;padding:10px 14px}
