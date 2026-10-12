@@ -14,10 +14,11 @@ import {pointPolicyChecks} from './point-cloud-policy-http-fixture.mjs';
 import {nativePointChecks} from './point-cloud-native-http-fixture.mjs';
 import {isolatedBrowserHeaders} from './workspace-drawpile-boundary.mjs';
 process.umask(0o077);
-const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','database-container','native-host','label-archive'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
+const args={};for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,'');assert(['browser','credentials','output','fixture','runtime','role','scenario','database-container','native-host','label-archive'].includes(key)&&!args[key]);args[key]=process.argv[i+1];}
 if(args['native-host'])assert.equal(args['native-host'],'strongsidecar');
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
 for(const key of ['credentials','output','fixture','runtime'])assert.equal(resolve(args[key]),args[key]);
+assert(args.scenario===undefined||args.scenario==='policy');
 const role=args.role??'admin';assert(['admin','viewer'].includes(role));
 const repository=resolve(import.meta.dirname,'../..'),sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:repository,encoding:'utf8'}).trim();
 assert.equal(execFileSync('git',['status','--porcelain'],{cwd:repository,encoding:'utf8'}).trim(),'','Freeze the runner source before browser acceptance');
@@ -97,6 +98,7 @@ try{
   await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
   await page.evaluate(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'}));document.cookie='topomare-ui-preferences-v1=; max-age=0; path=/';});
   await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
+  if(args.scenario!=='policy'){
   stage='overview';
   await eventually(()=>page.evaluate(()=>!document.querySelector('.discovery-overview')?.textContent.includes('Checking coverage…')));
   const overview=await page.evaluate(()=>{const rail=document.querySelector('#workspace-context'),buttons=[...rail.querySelectorAll('.discovery-overview button')];return {scrollTop:rail.scrollTop,labels:buttons.map(e=>e.textContent),visible:buttons.every(e=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0),width:innerWidth,height:innerHeight};});
@@ -158,6 +160,7 @@ try{
       await page.screenshot({path:join(args.output,'community-'+theme+'-'+language+'.png')});record('community-learning-copy',{theme,language});
       await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
     }
+  }
   }
   if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});
     await writeFile(join(args.output,'policy-validation.json'),JSON.stringify(validation,null,2)+'\n');assert(validation.passed,JSON.stringify(validation));record(stage,validation);}

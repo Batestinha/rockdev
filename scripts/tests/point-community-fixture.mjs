@@ -10,8 +10,8 @@ export async function pointCommunityChecks(db){
  await db.query('SAVEPOINT point_community');
  try{
   const job=randomUUID(),actor=randomUUID(),sha='9'.repeat(64),groups={TRAIN:[],VALIDATION:[],TEST:[]};
-  await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state)
-   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}',$2,'MAINLAND','COMPLETED')`,[job,sha]);
+  await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
+   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}',$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,sha]);
   for(let i=0;Object.values(groups).some(a=>a.length<3);i++){
    const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;
    const part=pointFeedbackPartition(x,y).partition;if(groups[part]?.length<3)groups[part].push([x,y]);
@@ -26,7 +26,7 @@ export async function pointCommunityChecks(db){
    await db.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
     VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_Buffer(ST_GeomFromGeoJSON($2)::geography,2)::geometry)`,[object,JSON.stringify(location)]);
    await db.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
-    SELECT $1,$2,$3,$1::text,'BOULDER','LIDAR',$4,'community-fixture',$5,location,footprint,.5,$6,false FROM rockdev.discovery_objects WHERE id=$2`,
+    SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,'BOULDER','LIDAR',$4,'community-fixture',$5,location,footprint,.5,$6,false FROM rockdev.discovery_objects WHERE id=$2`,
     [candidate,object,job,engine,sha,JSON.stringify(payload)]);
    const observationData={kind:'BOULDER',location};
    if(observe)await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
