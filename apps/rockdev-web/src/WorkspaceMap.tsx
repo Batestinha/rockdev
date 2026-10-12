@@ -14,11 +14,12 @@ function readCamera():MapCamera|undefined {
     return {center:[lng!,lat!],zoom:zoom!,bearing:bearing!};
 }
 export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSelectionRevision,retryRevision=0,
-  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,...rawProps}:WorkspaceMapProps&{
+  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,detailZoomRequest,...rawProps}:WorkspaceMapProps&{
     viewMode:MapViewMode;active:boolean;cesiumSelectionRevision?:number;googleSelectionRevision?:number;retryRevision?:number;labelsEnabled:boolean;
     cesiumCredentialStates?:readonly Map3DCredentialState[];googleCredentialStates?:readonly Map3DCredentialState[];
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
+    detailZoomRequest?:{zoom:number;revision:number};
   }){
   const props=presentWorkspaceMap(rawProps);
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
@@ -33,6 +34,12 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
     // before changing hidden/active or disposing the unbilled MapLibre context.
     setRequest(bridge.current!.transition(viewMode));setShown(viewMode);
   },[viewMode,shown]);
+  const lastDetailZoom=useRef<number|undefined>(undefined);
+  useEffect(()=>{
+    if(!active||!detailZoomRequest||lastDetailZoom.current===detailZoomRequest.revision)return;
+    lastDetailZoom.current=detailZoomRequest.revision;
+    setRequest(bridge.current!.zoomToMinimum(detailZoomRequest.zoom));
+  },[active,detailZoomRequest]);
   useEffect(()=>{
     const pop=()=>{const camera=readCamera();if(camera)setRequest(bridge.current!.locate(camera));};
     window.addEventListener('popstate',pop);

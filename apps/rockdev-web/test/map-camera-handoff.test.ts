@@ -3,6 +3,13 @@ import {MapCameraHandoff} from '../src/map-camera-handoff.js';
 import type {MapViewMode} from '../src/map-view-policy.js';
 const modes:MapViewMode[]=['DGT_2D','CESIUM_3D','GOOGLE_3D'];
 describe('exact renderer centre handoffs',()=>{
+  for(const mode of modes)it(`${mode} zooms for a layer around the native centre and never zooms out`,()=>{
+    const bridge=new MapCameraHandoff(mode,{center:[0,0],zoom:9,bearing:0});
+    bridge.register(mode,()=>({center:[-9.09,38.44],zoom:10,bearing:35}));
+    expect(bridge.zoomToMinimum(13)).toMatchObject({center:[-9.09,38.44],zoom:13,bearing:35});
+    bridge.register(mode,()=>({center:[-8,39],zoom:17,bearing:25}));
+    expect(bridge.zoomToMinimum(13)).toMatchObject({center:[-8,39],zoom:17,bearing:25});
+  });
   for(const from of modes)for(const to of modes.filter(mode=>mode!==from))it(`${from} → ${to} captures the native centre, not the URL or stale report`,()=>{
     const initial={center:[-9.1,38.4] as [number,number],zoom:17,bearing:0};
     const actual={center:[-9.09571234567891,38.4424987654321] as [number,number],zoom:17.345678,bearing:123.4567};

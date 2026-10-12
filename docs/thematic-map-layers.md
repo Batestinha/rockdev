@@ -271,6 +271,12 @@ and conflicting known categories marked explicitly. Missing evidence never
 implies private ownership. These land tiles share the existing authenticated
 `/v1/rockdev/overlays/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt` route and bounded
 rendering path across all map providers. Dense tiles request a closer view.
+Enabling a land layer from an overview zooms around the current native map
+centre to its available detail. The threshold follows the requested tile level,
+including the viewport tile budget, rather than the camera zoom alone. Zooming
+back out shows a Show on map action. Loading, empty coverage, denser tiles and
+retryable failures are distinct per-layer states; one failed layer does not
+discard successful geometry from another.
 
 ICNF processing version 2 excludes all three PROF planning feeds from fusion.
 Its 15 eligible feeds include no dedicated water-only dataset. Mixed wetland

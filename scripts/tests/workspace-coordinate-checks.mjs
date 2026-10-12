@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {coordinateReads} from './workspace-coordinate-fixture.mjs';
+import {coordinateReads,landTileReads,landTileModes} from './workspace-coordinate-fixture.mjs';
 export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}){
   const context=async(lon=-9.09,lat=38.44)=>{
     await evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('contextmenu',{lngLat:{lng:${lon},lat:${lat}},point:m.project([${lon},${lat}]),preventDefault(){},originalEvent:{preventDefault(){}}});})()`);
@@ -32,12 +32,33 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   assert.deepEqual(controls,['ICNF','Land classification','Land ownership']);
   assert(!await evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('READY')"));
   const toggle=label=>evaluate(`(()=>{const element=[...document.querySelectorAll('.thematic-layer-panel label')].find(e=>e.innerText===${JSON.stringify(label)});element.querySelector('input').click();})()`);
-  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({center:[-9.09,38.44],zoom:13})");
+  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({center:[-9.09,38.44],zoom:9})");
+  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getZoom()===9&&!window.workspaceDiscoveryFixture.map.isMoving()"));
+  await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
   await toggle('Land classification');
   await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#a6a052');})()"));
-  await toggle('Land classification');await toggle('Land ownership');
+  assert(await evaluate("window.workspaceDiscoveryFixture.map.getZoom()>=12"));
+  assert(await evaluate("Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lng+9.09)<1e-8&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lat-38.44)<1e-8"));
+  await toggle('Land classification');
+  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:9})");
+  await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
+  await toggle('Land ownership');
   await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787')&&!d.features.some(f=>f.properties.color==='#a6a052');})()"));
-  await record('available-map-controls-and-land-tile-rendering',true);
+  assert(await evaluate("window.workspaceDiscoveryFixture.map.getZoom()>=10"));
+  assert(landTileReads.some(r=>r.kind==='classification')&&landTileReads.some(r=>r.kind==='ownership'));
+  await record('land-toggles-zoom-from-overview-and-render-around-current-centre',true,{tileReads:landTileReads.slice()});
+  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:9})");
+  await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('Show on map')"));
+  await evaluate("[...document.querySelectorAll('.thematic-layer-panel button')].find(b=>b.innerText==='Show on map').click()");
+  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787');})()"));
+  await toggle('Land ownership');landTileModes.ownership='empty';await toggle('Land ownership');
+  await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('No ownership evidence in this area.')"));
+  await toggle('Land ownership');landTileModes.ownership='error';await toggle('Land ownership');
+  await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('Map layer could not load.')"));
+  landTileModes.ownership='ready';
+  await evaluate("[...document.querySelectorAll('.thematic-layer-panel button')].find(b=>b.innerText==='Retry').click()");
+  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787');})()"));
+  await record('land-layer-zoom-action-empty-coverage-and-retry',true);
   for(const theme of ['dark','light']){
     await evaluate(`(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:${JSON.stringify(theme)},language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()`);
     await evaluate("new Promise(resolve=>setTimeout(resolve,500))");

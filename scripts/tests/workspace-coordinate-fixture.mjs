@@ -20,11 +20,18 @@ function landTile(category){
   },null);return Buffer.from(p.finish());
 }
 export const coordinateReads=[];
+export const landTileReads=[],landTileModes={classification:'ready',ownership:'ready'};
 export async function coordinateRequestFixture(requestId,request,fulfill){
   const path=new URL(request.url).pathname,body=request.postData?JSON.parse(request.postData):undefined;
   if(path==='/api/v1/rockdev/icnf-overlay')return await fulfill(requestId,{schemaVersion:1,processingVersion:2,expectedSources:15,sources:[source],layer})??true;
   if(path.startsWith('/api/v1/rockdev/icnf-overlay/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
-  if(path.startsWith('/api/v1/rockdev/overlays/')&&path.endsWith('.mvt'))return await fulfill(requestId,landTile(path.includes(LAND_OVERLAYS.classification.id)?'6':'COMMUNAL'),200,'application/vnd.mapbox-vector-tile')??true;
+  if(path.startsWith('/api/v1/rockdev/overlays/')&&path.endsWith('.mvt')){
+    const kind=path.includes(LAND_OVERLAYS.classification.id)?'classification':'ownership',zoom=Number(path.split('/tiles/')[1].split('/')[0]);
+    landTileReads.push({kind,zoom});
+    if(zoom<LAND_OVERLAYS[kind].minimumZoom)throw Error('Land tile requested below available detail');
+    const mode=landTileModes[kind];
+    return await fulfill(requestId,mode==='ready'?landTile(kind==='classification'?'6':'COMMUNAL'):Buffer.alloc(0),mode==='error'?503:200,'application/vnd.mapbox-vector-tile')??true;
+  }
   if(path==='/api/v1/rockdev/overlays')return await fulfill(requestId,{schemaVersion:1,layers:[...landLayers,unavailable]})??true;
   if(path==='/api/v2/rockdev/scanning/datasets')return await fulfill(requestId,{schemaVersion:1,layers:[legacy,unavailable]})??true;
   if(path==='/api/v1/rockdev/land-datasets')return await fulfill(requestId,{schemaVersion:1,sources:[]})??true;

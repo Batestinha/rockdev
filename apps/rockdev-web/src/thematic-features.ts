@@ -8,6 +8,14 @@ export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|Geo
   label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
 export const THEMATIC_FEATURE_LIMIT=2000;
+export type ThematicLayerStatus='LOADING'|'READY'|'EMPTY'|'ZOOM_IN'|'ERROR';
+export type ThematicLoadResult={features:ThematicFeature[];limited:boolean;statuses:Record<string,ThematicLayerStatus>};
+export function thematicTileZoom(view:OsmViewport){return osmTiles(view,16)[0]?.z??0;}
+export function initialThematicStatuses(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport){
+  const zoom=thematicTileZoom(view);
+  return Object.fromEntries(layers.filter(layer=>states.some(s=>s.id===layer.id&&s.visible)&&layer.tiles).map(layer=>
+    [layer.id,zoom<(landOverlayDefinition(layer.key)?.minimumZoom??0)?'ZOOM_IN':'LOADING'])) as Record<string,ThematicLayerStatus>;
+}
 /** MVT polygons close along tile edges. Those edges belong to the display
  * clipping rectangle, not the source boundary, and must not be stroked. */
 export function thematicTileOutline(rings:readonly (readonly {x:number;y:number}[])[],extent:number,tile:{x:number;y:number;z:number}){
@@ -29,20 +37,26 @@ export function overlayPreviewFeatures(preview:OverlayObjectPreview|undefined):T
   return [...preview.objects.flatMap((o,i)=>o.geometry?[{key:'object:'+i,name:o.name,geometry:o.geometry,color:'#e11d48',opacity:0,highlight:true}]:[]),
     ...preview.cells.map(c=>({key:`preview:${c.x}:${c.y}`,name:`${c.x}, ${c.y}`,geometry:c.geometry,color:'#facc15',opacity:.05,highlight:true}))];
 }
-export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal){
+export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal,
+  onProgress?:(result:ThematicLoadResult)=>void):Promise<ThematicLoadResult>{
   const features:ThematicFeature[]=[];let coordinates=0,limited=false;
+  const statuses=initialThematicStatuses(layers,states,view),counts=new Map<string,number>(),pending=new Map<string,number>();
+  const limitedLayers=new Set<string>(),failedLayers=new Set<string>();
+  const result=():ThematicLoadResult=>({features:[...features],limited,statuses:{...statuses}});
   // One shared budget across all layers and all three map renderers.
   const work=layers.flatMap(layer=>{const state=states.find(s=>s.id===layer.id);
     const minimumZoom=landOverlayDefinition(layer.key)?.minimumZoom??0;
     return state?.visible&&layer.tiles?osmTiles(view,16).filter(tile=>tile.z>=minimumZoom).map(tile=>({layer,state,tile})):[];});
+  for(const {layer} of work)pending.set(layer.id,(pending.get(layer.id)??0)+1);
   let next=0;
   await Promise.all(Array.from({length:Math.min(4,work.length)},async()=>{
     while(next<work.length){
       signal.throwIfAborted();
-      if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=100000){limited=true;break;}
       const {layer,state,tile}=work[next++]!,url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
+      try{
+      if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=100000){limited=true;limitedLayers.add(layer.id);continue;}
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
-      if(response.headers.get('x-rockdev-map-detail')==='zoom-in'){limited=true;continue;}
+      if(response.headers.get('x-rockdev-map-detail')==='zoom-in'){limited=true;limitedLayers.add(layer.id);await response.body?.cancel();continue;}
       const reader=response.body?.getReader();if(!reader)continue;
       const chunks:Uint8Array[]=[];let size=0;
       try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
@@ -57,13 +71,20 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
         const outline=item.properties.kind==='fill'?[]:geometry.type==='Polygon'||geometry.type==='MultiPolygon'?thematicTileOutline(item.loadGeometry(),item.extent,tile):undefined;
         const count=(geometry.type==='Point'?1:geometry.type==='LineString'?geometry.coordinates.length:geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
           geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
-        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;break;}
+        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;limitedLayers.add(layer.id);break;}
         const land=landOverlayDefinition(layer.key),category=String(item.properties.category??'UNKNOWN');
         const color=land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
         coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,
           name:String(item.properties.name??layer.title),geometry,color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
+        counts.set(layer.id,(counts.get(layer.id)??0)+1);
+      }
+      }catch(error){signal.throwIfAborted();failedLayers.add(layer.id);}
+      finally{
+        const left=pending.get(layer.id)!-1;pending.set(layer.id,left);
+        if(!left){statuses[layer.id]=failedLayers.has(layer.id)?'ERROR':limitedLayers.has(layer.id)?'ZOOM_IN':counts.has(layer.id)?'READY':'EMPTY';
+          if(!signal.aborted)onProgress?.(result());}
       }
     }
   }));
-  return {features,limited};
+  return result();
 }

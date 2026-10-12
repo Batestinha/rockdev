@@ -18,5 +18,9 @@ export class MapCameraHandoff {
     this.mode=mode;this.revision++;return this.snapshot();
   }
   locate(camera:MapCamera):MapCameraRequest {if(valid(camera))this.camera=copy(camera);this.revision++;return this.snapshot();}
+  zoomToMinimum(zoom:number):MapCameraRequest {
+    const actual=this.readers[this.mode]?.();if(actual&&valid(actual))this.camera=copy(actual);
+    return this.locate({...this.camera,zoom:Math.max(this.camera.zoom,zoom)});
+  }
   snapshot():MapCameraRequest{return {...copy(this.camera),revision:this.revision};}
 }

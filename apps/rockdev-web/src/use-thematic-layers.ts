@@ -1,8 +1,8 @@
 import {loadIcnfCatalog} from './coordinate-context-api.js';
 import {useCallback,useEffect,useMemo,useState} from 'react';
-import {OverlayLayerStateSchema,type OverlayLayer,type OverlayLayerState} from '@topomare/rockdev-contracts';
+import {OverlayLayerStateSchema,landOverlayDefinition,type OverlayLayer,type OverlayLayerState} from '@topomare/rockdev-contracts';
 import {loadOverlayCatalog,loadScanningDatasetCatalog} from './overlay-api.js';
-import {loadThematicFeatures,type ThematicFeature} from './thematic-features.js';
+import {loadThematicFeatures,initialThematicStatuses,thematicTileZoom,type ThematicFeature,type ThematicLayerStatus} from './thematic-features.js';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {availableMapOverlays} from './map-overlay-policy.js';
 const storageKey='rockdev.thematic-layers.v1';
@@ -15,6 +15,8 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const [features,setFeatures]=useState<ThematicFeature[]>([]),[error,setError]=useState<string>(),[limited,setLimited]=useState(false);
   const [catalogError,setCatalogError]=useState<string>();
   const [catalogRevision,refresh]=useState(0);
+  const [tileRevision,retryTiles]=useState(0),[statuses,setStatuses]=useState<Record<string,ThematicLayerStatus>>({});
+  const [detailZoomRequest,setDetailZoomRequest]=useState<{zoom:number;revision:number}>();
   const [mode,setMode]=useState<'COMPOSITE'|'INDIVIDUAL'>(()=>{try{return localStorage.getItem('rockdev.icnf-mode.v1')==='INDIVIDUAL'?'INDIVIDUAL':'COMPOSITE';}catch{return 'COMPOSITE';}});
   useEffect(()=>{if(!online)return;const controller=new AbortController();
     const load=()=>void Promise.all([loadOverlayCatalog(controller.signal),loadIcnfCatalog(controller.signal)]).then(([value,composite])=>{
@@ -37,23 +39,35 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const renderLayers=useMemo(()=>[...layers,...scanPreview],[layers,scanPreview]);
   const scanningStates=useMemo(()=>[...effective,...scanPreview.map(l=>({id:l.id,visible:true,opacity:.18}))],[effective,scanPreview]);
   const tileKey=viewport?osmTiles(viewport,16).map(tile=>`${tile.z}/${tile.x}/${tile.y}`).join(','):'';
+  const zoomIn=useCallback((id:string)=>{
+    const definition=landOverlayDefinition(layers.find(l=>l.id===id)?.key??'');if(!definition||!viewport)return;
+    // The tile budget may select a coarser level than the camera on a wide screen.
+    const zoom=Math.min(18,viewport.zoom+Math.max(1,definition.minimumZoom-thematicTileZoom(viewport)+1));
+    setDetailZoomRequest(current=>({zoom,revision:(current?.revision??0)+1}));
+  },[layers,viewport]);
   const change=useCallback((state:OverlayLayerState)=>{const key=layers.find(l=>l.id===state.id)?.key??'';
+    const land=landOverlayDefinition(key);
+    if(state.visible&&!effective.find(s=>s.id===state.id)?.visible&&land&&viewport&&thematicTileZoom(viewport)<land.minimumZoom)zoomIn(state.id);
     if(state.visible&&key.startsWith('icnf.')){const nextMode=key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
     setStates(current=>{
     const next=[...current.filter(s=>s.id!==state.id),state].slice(-200);
     try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* in-memory preferences remain usable */}return next;
-  });},[layers]);
+  });},[layers,effective,viewport,zoomIn]);
   useEffect(()=>{
-    setFeatures([]);setLimited(false);if(!online||!active||!viewport)return;
+    setFeatures([]);setLimited(false);setError(undefined);setStatuses({});if(!online||!active||!viewport)return;
+    setStatuses(initialThematicStatuses(renderLayers,scanningStates,viewport));
     const controller=new AbortController(),timer=setTimeout(()=>{
-      setError(undefined);void loadThematicFeatures(renderLayers,scanningStates,viewport,controller.signal).then(result=>{
-        if(!controller.signal.aborted){setFeatures(result.features);setLimited(result.limited);}
-      }).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Map layer tiles unavailable');});
+      const update=(result:Awaited<ReturnType<typeof loadThematicFeatures>>)=>{
+        if(!controller.signal.aborted){setFeatures(result.features);setLimited(result.limited);setStatuses(result.statuses);}
+      };
+      void loadThematicFeatures(renderLayers,scanningStates,viewport,controller.signal,update).then(update)
+        .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Map layer tiles unavailable');});
     },250);return()=>{clearTimeout(timer);controller.abort();};
   // Camera jitter inside the same tile coverage does not rebuild native scenes.
-  },[online,active,tileKey,renderLayers,scanningStates]);
+  },[online,active,tileKey,renderLayers,scanningStates,tileRevision]);
   return {layers,scanningLayers,scanningStates,enableScanningLayer:(id:string)=>{
     if(layers.some(l=>l.id===id))change({id,visible:true,opacity:effective.find(s=>s.id===id)?.opacity??.18});
     else setScanPreviewIds(ids=>ids.includes(id)?ids:[...ids,id]);
-  },states:effective,preferences,mode,features,error:catalogError??error,limited,change,zoom:viewport?.zoom,refresh:()=>refresh(v=>v+1)};
+  },states:effective,preferences,mode,features,statuses,error:catalogError??error,limited,change,zoomIn,detailZoomRequest,
+    retry:()=>retryTiles(v=>v+1),zoom:viewport?.zoom,refresh:()=>{refresh(v=>v+1);retryTiles(v=>v+1);}};
 }

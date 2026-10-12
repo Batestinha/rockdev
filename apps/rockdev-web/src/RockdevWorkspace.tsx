@@ -1740,6 +1740,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   thematicFeatures={thematicFeatures}
+                  {...(thematic.detailZoomRequest?{detailZoomRequest:thematic.detailZoomRequest}:{})}
                   onRasterError={setRasterTileError}
                   inspectCoordinate={measuring||pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
                     if(measuring){setDistancePoints(points=>points.length<200?[...points,coordinate]:points);return;}
