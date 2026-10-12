@@ -22,6 +22,12 @@ describe.skipIf(!file)('immutable ICNF union and original memberships',()=>{
       expect(stats.find(s=>s.kind==='point')?.wkt).toContain('POINT(');
       const areaValue=(await db.query("SELECT ST_Area(ST_UnaryUnion(ST_Collect(ST_Transform(geometry,4326)))) area FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND kind='fill' AND zoom_band=16",[id])).rows[0].area;
       expect(areaValue).toBeCloseTo(16,5);
+      for(const band of [5,8,11,16]){
+        const covered=(await db.query(`SELECT bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-8.5,39.5),4326),3857))) hole,
+          bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-16.5,32.5),4326),3857))) island
+          FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND kind='fill' AND zoom_band=$2`,[id,band])).rows[0];
+        expect(covered.hole).toBe(false);expect(covered.island).toBe(true);
+      }
       expect((await identifyIcnf(db,{coordinate:[-7,41]})).items).toHaveLength(4);
       expect((await identifyIcnf(db,{coordinate:[-8.5,39.5]})).items).toHaveLength(0);
       expect((await identifyIcnf(db,{coordinate:[-16.5,32.5]})).items).toHaveLength(2);
@@ -40,7 +46,7 @@ describe.skipIf(!file)('immutable ICNF union and original memberships',()=>{
       await refreshIcnfComposite(pool);expect((await icnfCatalog(db)).sources).toHaveLength(2);
       expect((await db.query('SELECT count(*)::int n FROM rockdev.scanning_selections')).rows[0].n).toBe(0);
     });
-  });
+  },30000);
   it('upgrades the AICNF adapter once while preserving operator settings',async()=>{
     await discoveryDatabaseFixture(file!,async(db,pool)=>{
       const actor=randomUUID();await installIcnfOverlays(pool,actor);

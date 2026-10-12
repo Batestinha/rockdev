@@ -21,7 +21,7 @@ export const LAND_SOURCES=[
     url:'https://geo2.dgterritorio.gov.pt/cos/S2/COS2025/COS2025v1-S2-gpkg.zip',
     metadataUrl:'https://geo2.dgterritorio.gov.pt/cos/ET/COS-Serie2-EspecificacoesTecnicas.pdf',crs:'EPSG:3763'},
   {key:'ifap-baldios2025',title:'IFAP iSIP Baldios 2025',edition:'2025',
-    url:'https://www.ifap.pt/isip/ows/resources/2025/Baldios.gpkg',metadataUrl:'https://www.ifap.pt/isip/ows/',crs:'EPSG:3763'},
+    url:'https://www.ifap.pt/isip/ows/resources/2025/Baldios.gpkg',metadataUrl:'https://www.ifap.pt/isip/ows/',crs:'EPSG:4326'},
 ] as const;
 export const LandSourceKeySchema=z.enum(['cos2025','ifap-baldios2025']);
 export const LandReleaseSchema=z.object({schemaVersion:z.literal(1),id:UuidSchema,sourceKey:LandSourceKeySchema,

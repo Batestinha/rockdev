@@ -16,8 +16,8 @@ const pool=createDatabasePool(url),actor='00000000-0000-5000-8000-000000000281';
 try{
   const icnf=await installIcnfOverlays(pool,actor);
   for(const source of LAND_SOURCES){
-    const existing=(await pool.query('SELECT 1 FROM rockdev.land_data_sources WHERE key=$1',[source.key])).rowCount;
-    if(!existing)await requestLandRefresh(pool,{key:source.key},actor);
+    const existing=(await pool.query('SELECT state FROM rockdev.land_data_sources WHERE key=$1',[source.key])).rows[0];
+    if(!existing||existing.state==='FAILED')await requestLandRefresh(pool,{key:source.key},actor);
   }
   console.log(JSON.stringify({manifest:2,registered:icnf.registered,landEditions:LAND_SOURCES.map(s=>s.edition),scansQueued:0}));
 }finally{await pool.end();}

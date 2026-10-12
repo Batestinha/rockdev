@@ -20,6 +20,10 @@ SOURCES = {
     'cos2025': ('COS2025v1-S2', 'https://geo2.dgterritorio.gov.pt/cos/S2/COS2025/COS2025v1-S2-gpkg.zip'),
     'ifap-baldios2025': ('2025', 'https://www.ifap.pt/isip/ows/resources/2025/Baldios.gpkg'),
 }
+SOURCE_LAYERS = {
+    'cos2025': ('cos2025v1', 3763, {'cos2025v1', *(f'v_cos2025v1_n{n}' for n in range(1,5))}),
+    'ifap-baldios2025': ('Baldios', 4326, {'Baldios', 'osas_baldio', 'parcelas_baldio'}),
+}
 MAX_DOWNLOAD = 1024**3
 MAX_DATABASE = 2*1024**3
 
@@ -52,8 +56,8 @@ def download(url, target):
         if expected and total != expected: raise ValueError('Incomplete source download')
         out.flush(); os.fsync(out.fileno())
 
-def gpkg_geometry(blob):
-    from shapely import from_wkb
+def gpkg_geometry(blob, expected_srs):
+    from shapely import from_wkb, make_valid, is_valid_reason
     if len(blob) < 8 or len(blob) > 64*1024**2 or blob[:2] != b'GP' or blob[2] != 0:
         raise ValueError('Invalid or oversized GeoPackage geometry')
     flags = blob[3]
@@ -62,11 +66,20 @@ def gpkg_geometry(blob):
     sizes = {0:0, 1:32, 2:48, 3:48, 4:64}
     if envelope not in sizes: raise ValueError('Invalid GeoPackage envelope')
     srs = struct.unpack('<i' if flags & 1 else '>i', blob[4:8])[0]
-    if srs != 3763: raise ValueError('Unexpected source CRS')
-    geometry = from_wkb(blob[8+sizes[envelope]:])
-    if geometry.geom_type not in ('Polygon','MultiPolygon') or geometry.is_empty or not geometry.is_valid:
-        raise ValueError('Source geometry must be valid and polygonal')
-    return geometry
+    if srs != expected_srs: raise ValueError('Unexpected source CRS')
+    wkb = blob[8+sizes[envelope]:]
+    geometry = from_wkb(wkb)
+    if geometry.geom_type not in ('Polygon','MultiPolygon') or geometry.is_empty:
+        raise ValueError('Source geometry must be non-empty and polygonal')
+    repair = None
+    if not geometry.is_valid:
+        repair = dict(method='GEOS MakeValid linework',source_wkb_sha256=hashlib.sha256(wkb).hexdigest(),reason=is_valid_reason(geometry))
+        geometry = make_valid(geometry,method='linework')
+        # Never discard collapsed lines or points to make an invalid footprint
+        # appear complete. The original download remains immutable evidence.
+        if geometry.geom_type not in ('Polygon','MultiPolygon') or geometry.is_empty or not geometry.is_valid:
+            raise ValueError('Source geometry cannot be normalized without losing non-area components')
+    return geometry,repair
 
 def parts(geometry, depth=0):
     from shapely.geometry import box, mapping
@@ -88,13 +101,20 @@ def parts(geometry, depth=0):
 def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
     from pyproj import Transformer
     from shapely import transform
-    transformer = Transformer.from_crs(3763,4326,always_xy=True,allow_ballpark=False)
+    expected_table, source_srs, allowed_layers = SOURCE_LAYERS[key]
+    transformer = Transformer.from_crs(source_srs,4326,always_xy=True,allow_ballpark=False)
     source = sqlite3.connect('file:'+str(gpkg)+'?mode=ro', uri=True)
     source.execute('PRAGMA query_only=ON'); source.execute('PRAGMA trusted_schema=OFF')
     rows = source.execute("SELECT table_name,column_name,srs_id,geometry_type_name FROM gpkg_geometry_columns").fetchall()
-    if len(rows) != 1 or rows[0][2] != 3763 or rows[0][3].upper() not in ('POLYGON','MULTIPOLYGON'):
+    selected = [row for row in rows if row[0] == expected_table]
+    if len(selected) != 1 or len(rows) > len(allowed_layers) or any(
+            row[0] not in allowed_layers or row[2] != source_srs or row[3].upper() not in ('POLYGON','MULTIPOLYGON') for row in rows):
         raise ValueError('Source layer inventory or CRS changed')
-    table,geom,_,_ = rows[0]
+    table,geom,_,_ = selected[0]
+    if source.execute('SELECT type FROM sqlite_master WHERE name=?',(table,)).fetchone() != ('table',):
+        raise ValueError('Authoritative source layer is not a stored table')
+    if source.execute('SELECT organization,organization_coordsys_id FROM gpkg_spatial_ref_sys WHERE srs_id=?',(source_srs,)).fetchone() != ('EPSG',source_srs):
+        raise ValueError('Source CRS definition changed')
     columns = [row[1] for row in source.execute('PRAGMA table_info('+quote(table)+')')]
     identity = 'ID' if key == 'cos2025' else 'BAL_ID'
     if identity not in columns: raise ValueError('Stable source identity missing')
@@ -108,7 +128,7 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
       CREATE TABLE features(feature_id TEXT PRIMARY KEY,properties TEXT NOT NULL);
       CREATE TABLE parts(id INTEGER PRIMARY KEY,feature_id TEXT NOT NULL REFERENCES features(feature_id),geometry BLOB NOT NULL);
       CREATE VIRTUAL TABLE part_bounds USING rtree(id,west,east,south,north);''')
-    count = 0; part_count = 0
+    count = 0; part_count = 0; repaired_count = 0
     try:
         # Stream storage order. Sorting a nationwide table by a non-indexed
         # provider ID would spool its entire geometry inventory to temporary disk.
@@ -123,10 +143,14 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
                 # hierarchy, never a guess from the appearance of the land.
                 values['rockdev_cos_code_verified'] = bool(re.fullmatch(r'[1-9](\.[1-9]){3}',codes[3]) and
                     all(codes[3].startswith(code+'.') for code in codes[:3]) and all(isinstance(v,str) and v.strip() for v in labels))
+            source_geometry,repair = gpkg_geometry(blob,source_srs)
+            if repair:
+                if 'rockdev_geometry_repair' in values: raise ValueError('Reserved geometry provenance field already exists')
+                values['rockdev_geometry_repair'] = repair; repaired_count += 1
             properties = canonical(values)
             if len(properties) > 128*1024: raise ValueError('Feature attributes exceed bound')
             target.execute('INSERT INTO features VALUES(?,?)',(str(feature_id),properties.decode()))
-            geometry = transform(gpkg_geometry(blob),transformer.transform,interleaved=False)
+            geometry = transform(source_geometry,transformer.transform,interleaved=False)
             w,s,e,n = geometry.bounds
             if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90) or not geometry.is_valid:
                 raise ValueError('Coordinate transformation is invalid')
@@ -143,12 +167,13 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
                 print(json.dumps({'features':count,'expected':expected}),flush=True)
         if count != expected: raise ValueError('Incomplete source inventory')
         metadata = dict(source_complete=True,id=release_id,source_key=key,source_sha256=source_sha,
-                        acquired_at=acquired_at,compiler_sha256=compiler_sha,feature_count=count,part_count=part_count)
+                        acquired_at=acquired_at,compiler_sha256=compiler_sha,feature_count=count,part_count=part_count,repaired_feature_count=repaired_count)
         target.executemany('INSERT INTO metadata VALUES(?,?)',[(k,canonical(v).decode()) for k,v in metadata.items()])
         target.commit()
         if target.execute('PRAGMA integrity_check').fetchone()[0] != 'ok': raise ValueError('Corrupt indexed artifact')
         if target.execute('SELECT count(*) FROM part_bounds').fetchone()[0] != part_count: raise ValueError('Incomplete spatial index')
     finally: target.close(); source.close()
+    print(json.dumps({'source':key,'complete_features':count,'repaired_features':repaired_count}),flush=True)
     return count,part_count
 
 def retain(path, root, media_type):
@@ -189,7 +214,7 @@ def main():
                 if total != candidates[0].file_size: raise ValueError('Incomplete GeoPackage extraction')
     release_id = str(uuid.uuid4()); compiler_sha = digest(__file__); output = args.work/'land.sqlite'
     count,part_count = build(gpkg,output,args.source,release_id,source_sha,acquired_at,compiler_sha)
-    manifest = dict(schemaVersion=1,id=release_id,sourceKey=args.source,edition=edition,sourceUrl=url,sourceCrs='EPSG:3763',
+    manifest = dict(schemaVersion=1,id=release_id,sourceKey=args.source,edition=edition,sourceUrl=url,sourceCrs='EPSG:'+str(SOURCE_LAYERS[args.source][1]),
                     acquiredAt=acquired_at,compilerSha256=compiler_sha,featureCount=count,partCount=part_count,
                     artifact=retain(output,args.store,'application/vnd.sqlite3'),
                     sourceEvidence=retain(original,args.store,'application/zip' if args.source=='cos2025' else 'application/geopackage+sqlite3'))

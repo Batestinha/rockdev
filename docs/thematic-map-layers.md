@@ -205,7 +205,11 @@ The normal map control presents **ICNF** with one opacity slider. Individual
 sources remain under **Advanced**; their saved choices survive switching modes.
 An immutable composite pins the current manifest's complete source snapshots and
 processing version. A background PostGIS union creates one fill, deduplicated
-original boundaries, and grouped points. It never replaces source records or
+original boundaries, and grouped points. Fusion uses adaptive spatial cells with
+a 50,000-vertex input budget, 30-second statements and a 20-minute build deadline.
+Low-zoom coverage simplification preserves cell borders, holes and islands;
+full-resolution originals remain available for identification. Tile assembly is
+also bounded before collecting geometry. It never replaces source records or
 scan references. Failed derivation retains the previous release; disabled or
 restricted sources invalidate every retained tile URL until a safe composite is
 available. The displayed source count includes only acquired, permitted feeds.
@@ -230,6 +234,10 @@ and `scripts/build-land-context.py`. The administrator queues the pinned COS2025
 or IFAP 2025 edition in Datasets. Enabled sources refresh every 30 days. The
 worker streams and retains the original download, verifies identities and valid
 geometry, builds an indexed immutable SQLite snapshot and activates it atomically.
+It selects COS `cos2025v1` (EPSG:3763) and IFAP `Baldios` (EPSG:4326), excluding
+duplicate COS views and IFAP ancillary layers. Polygon self-intersections use
+GEOS MakeValid linework, retaining the original WKB digest and repair reason on
+the record; normalization that leaves non-area components fails acquisition.
 Failures retain the last complete edition. It uses the existing restricted
 Rockdev operator database role, a 768 MiB container limit, one CPU and an 8 GiB
 free-space admission check. It never enlarges the browser upload or API heap

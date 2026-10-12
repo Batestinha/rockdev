@@ -15,9 +15,10 @@ land=importlib.util.module_from_spec(spec);spec.loader.exec_module(land)
 
 def package(path, records):
     db=sqlite3.connect(path)
-    db.executescript('CREATE TABLE gpkg_geometry_columns(table_name TEXT,column_name TEXT,srs_id INTEGER,geometry_type_name TEXT); INSERT INTO gpkg_geometry_columns VALUES(\'Baldios\',\'geom\',3763,\'MULTIPOLYGON\'); CREATE TABLE Baldios(fid INTEGER PRIMARY KEY,geom BLOB,BAL_ID INTEGER,BAL_NUM TEXT);')
+    db.executescript('CREATE TABLE gpkg_geometry_columns(table_name TEXT,column_name TEXT,srs_id INTEGER,geometry_type_name TEXT); INSERT INTO gpkg_geometry_columns VALUES(\'Baldios\',\'geom\',4326,\'MULTIPOLYGON\'); CREATE TABLE Baldios(fid INTEGER PRIMARY KEY,geom BLOB,BAL_ID INTEGER,BAL_NUM TEXT);')
+    db.executescript("CREATE TABLE gpkg_spatial_ref_sys(srs_id INTEGER,organization TEXT,organization_coordsys_id INTEGER); INSERT INTO gpkg_spatial_ref_sys VALUES(4326,'EPSG',4326); CREATE VIEW parcelas_baldio AS SELECT geom FROM Baldios; INSERT INTO gpkg_geometry_columns VALUES('parcelas_baldio','geom',4326,'MULTIPOLYGON');")
     for i,(identity,shape) in enumerate(records):
-        blob=b'GP'+bytes([0,1])+struct.pack('<i',3763)+to_wkb(shape)
+        blob=b'GP'+bytes([0,1])+struct.pack('<i',4326)+to_wkb(shape)
         db.execute('INSERT INTO Baldios VALUES(?,?,?,?)',(i,blob,identity,'BAL-'+str(identity)))
     db.commit();db.close()
 
@@ -26,6 +27,8 @@ class LandBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='rockdev-land-fixture-') as root:
             root=Path(root);source=root/'source.gpkg';out=root/'context.sqlite'
             shape=MultiPolygon([Polygon([(0,0),(100,0),(100,100),(0,100)],holes=[[(20,20),(40,20),(40,40),(20,40)]]),Polygon([(200,0),(210,0),(210,10),(200,10)])])
+            from shapely.affinity import scale
+            shape=scale(shape,xfact=0.001,yfact=0.001,origin=(0,0))
             package(source,[(7,shape)])
             count,parts=land.build(source,out,'ifap-baldios2025','fixture','a'*64,'2026-10-12T00:00:00Z','b'*64)
             self.assertEqual((count,parts),(1,2))
@@ -35,13 +38,27 @@ class LandBuildTests(unittest.TestCase):
             self.assertEqual(sum(len(s.interiors) for s in shapes),1)
             self.assertEqual(json.loads(db.execute("SELECT value FROM metadata WHERE key='source_complete'").fetchone()[0]),True)
             db.close()
-    def test_duplicate_identity_or_invalid_polygon_never_seals(self):
-        for records in [[(7,Polygon([(0,0),(10,0),(10,10),(0,10)]))]*2,[(7,Polygon([(0,0),(10,10),(0,10),(10,0)]))]]:
+    def test_duplicate_identity_or_collapsed_polygon_never_seals(self):
+        for records in [[(7,Polygon([(0,0),(10,0),(10,10),(0,10)]))]*2,[(7,Polygon([(0,0),(10,0),(20,0),(0,0)]))]]:
             with tempfile.TemporaryDirectory(prefix='rockdev-land-fixture-') as root:
                 root=Path(root);source=root/'source.gpkg';out=root/'context.sqlite';package(source,records)
                 with self.assertRaises((ValueError,sqlite3.IntegrityError)):
                     land.build(source,out,'ifap-baldios2025','fixture','a'*64,'2026-10-12T00:00:00Z','b'*64)
                 db=sqlite3.connect(out);self.assertEqual(db.execute("SELECT count(*) FROM metadata WHERE key='source_complete'").fetchone()[0],0);db.close()
+    def test_self_intersection_repair_retains_source_identity_and_provenance(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-land-fixture-') as root:
+            root=Path(root);source=root/'source.gpkg';out=root/'context.sqlite'
+            shape=Polygon([(0,0),(10,10),(0,10),(10,0)])
+            package(source,[(7,shape)])
+            self.assertEqual(land.build(source,out,'ifap-baldios2025','fixture','a'*64,'2026-10-12T00:00:00Z','b'*64),(1,2))
+            db=sqlite3.connect(out);properties=json.loads(db.execute('SELECT properties FROM features').fetchone()[0])
+            self.assertEqual(properties['BAL_ID'],7)
+            import hashlib
+            self.assertEqual(properties['rockdev_geometry_repair']['source_wkb_sha256'],hashlib.sha256(to_wkb(shape)).hexdigest())
+            self.assertIn('Self-intersection',properties['rockdev_geometry_repair']['reason'])
+            self.assertEqual(json.loads(db.execute("SELECT value FROM metadata WHERE key='repaired_feature_count'").fetchone()[0]),1)
+            self.assertTrue(all(from_geojson(gzip.decompress(r[0])).is_valid for r in db.execute('SELECT geometry FROM parts')))
+            db.close()
     def test_lossless_subdivision_of_large_geometry(self):
         import math
         shape=Polygon([(math.cos(i/18000*math.tau),math.sin(i/18000*math.tau)) for i in range(18000)])

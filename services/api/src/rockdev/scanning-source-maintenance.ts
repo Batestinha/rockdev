@@ -43,7 +43,7 @@ export function startScanningSourceMaintenance(pool:DatabasePool,report:(error:u
   const controller=new AbortController();
   let timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
   const pass=async()=>{
-    try{await runScanningSourceMaintenancePass(pool,controller.signal);if(!controller.signal.aborted)await refreshIcnfComposite(pool);}
+    try{await runScanningSourceMaintenancePass(pool,controller.signal);if(!controller.signal.aborted)await refreshIcnfComposite(pool,controller.signal);}
     catch(error){if(!controller.signal.aborted)report(error);}
     finally{if(!controller.signal.aborted){timer=setTimeout(()=>{pending=pass();},60_000);timer.unref();}}
   };
