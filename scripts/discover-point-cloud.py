@@ -152,9 +152,18 @@ def partition_sources(preparation, source_root, acquisition_root, directory, pda
                 for row in rows:
                     if len(row) != 6:
                         raise ValueError("invalid PDAL point record")
-                    batch.append((float(row[0]), float(row[1]), float(row[2]), int(row[3]), int(row[4]), int(row[5])))
+                    # writers.text formats integral dimensions with the requested
+                    # decimal precision too (e.g. classification "2.000"). Check
+                    # integrality and LAS bounds before casting into uint8.
+                    dimensions = tuple(float(value) for value in row[3:])
+                    if any(not math.isfinite(value) or not value.is_integer() or not 0 <= value <= limit
+                           for value, limit in zip(dimensions, (255, 15, 15))):
+                        raise ValueError("invalid LAS classification or return dimension")
+                    batch.append((float(row[0]), float(row[1]), float(row[2]), *(int(value) for value in dimensions)))
                     if len(batch) == 100_000:
                         flush()
+                        if time.monotonic() >= deadline:
+                            raise ValueError("POINT_DECODE_TIME_BOUND: subdivide the source window before retrying")
                 if batch:
                     flush()
         finally:
