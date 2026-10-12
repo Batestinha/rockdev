@@ -78,7 +78,7 @@ def parts(geometry, depth=0):
     if geometry.geom_type != 'Polygon': return
     packet = canonical(mapping(geometry))
     if len(packet) <= 512*1024:
-        yield geometry.bounds, gzip.compress(packet, mtime=0)
+        yield geometry.bounds, gzip.compress(packet, compresslevel=6, mtime=0)
         return
     if depth > 30: raise ValueError('Geometry cannot be subdivided within its bound')
     w,s,e,n = geometry.bounds
@@ -87,7 +87,7 @@ def parts(geometry, depth=0):
 
 def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
     from pyproj import Transformer
-    from shapely.ops import transform
+    from shapely import transform
     transformer = Transformer.from_crs(3763,4326,always_xy=True,allow_ballpark=False)
     source = sqlite3.connect('file:'+str(gpkg)+'?mode=ro', uri=True)
     source.execute('PRAGMA query_only=ON'); source.execute('PRAGMA trusted_schema=OFF')
@@ -124,7 +124,7 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
             properties = canonical(values)
             if len(properties) > 128*1024: raise ValueError('Feature attributes exceed bound')
             target.execute('INSERT INTO features VALUES(?,?)',(str(feature_id),properties.decode()))
-            geometry = transform(transformer.transform,gpkg_geometry(blob))
+            geometry = transform(gpkg_geometry(blob),transformer.transform,interleaved=False)
             w,s,e,n = geometry.bounds
             if not (-180 <= w <= e <= 180 and -90 <= s <= n <= 90) or not geometry.is_valid:
                 raise ValueError('Coordinate transformation is invalid')
