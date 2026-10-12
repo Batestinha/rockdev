@@ -65,6 +65,7 @@ try{
   server=createServer(async(req,res)=>{
     try{
       const url=new URL(req.url,'http://127.0.0.1:'+port);
+      if(url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}
       if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/')||url.pathname.startsWith('/tiles/')){
         let data='';for await(const chunk of req){data+=chunk;if(data.length>1024**2)throw Error('Fixture request too large');}
         return await fixture.handle({requestId:res,request:{url:url.href,method:req.method,postData:data}});
@@ -115,7 +116,7 @@ try{
       document.cookie='topomare-ui-preferences-v1=; max-age=0; path=/';},{theme,language});
     await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
     const label=await page.evaluate(()=>document.querySelector('[data-discovery-view="overview"]').textContent);
-    assert.equal(label,language==='pt'?'Resumo':'Overview');
+    assert.equal(label,language==='pt'?'Visão geral':'Overview');
     await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
   }
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
