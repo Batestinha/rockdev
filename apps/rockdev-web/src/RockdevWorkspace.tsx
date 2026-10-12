@@ -515,8 +515,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   const geologyRevision=raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision;
-  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true);
   const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
+  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects);
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
   const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview),...distanceFeatures(distancePoints),
     ...(detailsCoordinate?[{key:'coordinate-details',name:'Selected coordinates',geometry:{type:'Point' as const,coordinates:detailsCoordinate},color:'#2563eb',opacity:1,highlight:false}]:[])],
@@ -1906,12 +1906,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
-            objects={{layers:thematic.layers.filter(l=>l.key!=='icnf.composite'),states:thematic.states,picking:pickingObjects,
+            objects={{layers:thematic.scanningLayers,states:thematic.scanningStates,picking:pickingObjects,
               geologyVisible:activeRasterStates.some(s=>s.id==='lneg-rock-types'&&s.visible&&s.opacity>0),
               onEnableLayer:id=>{
                 if(id==='lneg-rock-types')setActiveRasterStates(current=>[
                   {id,visible:true,opacity:current.find(s=>s.id===id)?.opacity||1},...current.filter(s=>s.id!==id)]);
-                else thematic.change({id,visible:true,opacity:thematic.states.find(s=>s.id===id)?.opacity||.18});
+                else thematic.enableScanningLayer(id);
               },
               ...(viewport?{zoom:viewport.zoom}:{}),
               ...(objectCoordinate?{coordinate:objectCoordinate}:{}),...(geologyRevision?{geologyRevision}:{}),

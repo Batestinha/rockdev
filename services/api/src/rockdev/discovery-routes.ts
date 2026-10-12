@@ -1,5 +1,6 @@
 import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
-import {LandContextService,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
+import {LandContextService,LandOverlayDetailError,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
+import {LandOverlayService,isLandOverlay,landOverlayCatalog} from './land-overlay-service.js';
 import {CadastralContextService} from './cadastral-context-service.js';
 import {scanningPlanStatus,scanningPreviewCells} from './scanning-plan-service.js';
 import {skipScanningCells,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
@@ -85,6 +86,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',retiredScanningPlan);
   route('get','/v2/rockdev/scanning/sources','rockdev.admin',async()=>listScanningSources(pool));
   const landContext=new LandContextService(pool),cadastre=new CadastralContextService();
+  const landOverlays=new LandOverlayService(landContext);
   route('get','/v1/rockdev/icnf-overlay','rockdev.view',async(_request,reply)=>{
     reply.header('cache-control','private, no-store');return selectionRead(icnfCatalog);
   });
@@ -100,7 +102,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v1/rockdev/land-datasets','rockdev.admin',async()=>landDatasetStatus(pool));
   route('post','/v1/rockdev/land-datasets/refresh','rockdev.admin',async(request,_reply,actor)=>requestLandRefresh(pool,request.body,actor.topomareUserId),8192);
   route('get','/v1/rockdev/overlays','rockdev.view',async(_request,reply)=>{
-    reply.header('cache-control','private, no-store');return selectionRead(overlayCatalog);
+    reply.header('cache-control','private, no-store');return selectionRead(async db=>{
+      const base=await overlayCatalog(db);return {...base,layers:[...await landOverlayCatalog(db),...base.layers]};
+    });
   });
   route('post','/v1/rockdev/overlays/install-icnf','rockdev.admin',async(request,_reply,actor)=>{
     z.object({}).strict().parse(request.body);return installIcnfOverlays(pool,actor.topomareUserId);
@@ -114,8 +118,13 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/overlays/preview','rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
     budgetMapRead(pool,()=>selectionRead(db=>previewOverlayObjects(db,request.body)),signal)),64*1024);
   route('get','/v1/rockdev/overlays/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
-    budgetMapRead(pool,async()=>reply.header('cache-control','private, max-age=300').type('application/vnd.mapbox-vector-tile')
-      .send(await selectionRead(db=>overlayTile(db,request.params))),signal)));
+    budgetMapRead(pool,async()=>{
+      const land=isLandOverlay((request.params as {sourceId:string}).sourceId);
+      try{return reply.header('cache-control',land?'private, no-store':'private, max-age=300').type('application/vnd.mapbox-vector-tile')
+        .send(await selectionRead(db=>land?landOverlays.tile(db,request.params,signal):overlayTile(db,request.params)));}
+      catch(error){if(!(error instanceof LandOverlayDetailError))throw error;
+        return reply.header('cache-control','private, no-store').header('x-rockdev-map-detail','zoom-in').type('application/vnd.mapbox-vector-tile').send(Buffer.alloc(0));}
+    },signal)));
   // Dataset selection includes private uploaded sources, and remains admin-only.
   route('get','/v2/rockdev/scanning/datasets','rockdev.admin',async(_request,reply)=>{
     reply.header('cache-control','private, no-store');return selectionRead(db=>overlayCatalog(db,true));

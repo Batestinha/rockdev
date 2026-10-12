@@ -88,7 +88,7 @@ once; completion reads and validates one retained feature at a time. These bound
 avoid the heap exhaustion seen during the first biosphere zoning import in the
 512 MiB API container, whose default V8 heap limit is 256 MiB.
 
-Enabled layers with no first snapshot display **Waiting for first download**,
+In Administration, enabled layers with no first snapshot display **Waiting for first download**,
 including sources the scheduler has not claimed yet. Failed imports and disabled
 sources remain unavailable; ZIF retains its rights-review state. After releasing
 the importer fix, the normal worker reclaims expired attempts and discards only
@@ -250,3 +250,43 @@ container, using the current release's operator digest. The timer checks the
 queue every minute; database scheduling controls the 30-day acquisition cadence.
 It skips releases without this worker. Preserve retained artifacts on rollback
 and stop the timer before reverting an application release without migration 281.
+
+
+## Available controls and terrestrial fusion (migration 282)
+
+Map & layers reads the published map catalogue for every viewer, including
+administrators. Only READY/STALE layers with retained, nonempty tiles appear.
+Acquisition failures and rights-review states remain in Administration. The
+legacy Arrábida scanning input has no special map toggle; its terrestrial
+protected-area coverage remains part of ICNF. Private and legacy datasets remain
+available to the scanning picker, with temporary display while choosing on the
+map, and exact selected-object previews afterwards.
+
+The primary dataset controls are ICNF, Land classification, and Land ownership.
+Individual available ICNF sources are under Advanced. COS uses nine level-1
+land-cover colours, available from zoom 12; the coordinate panel retains the
+full four-level source attributes. Ownership is available from zoom 10: REFLOA
+PROPRIEDA/FIRST_PROPRIEDA plus IFAP Baldios, with coincident evidence dissolved
+and conflicting known categories marked explicitly. Missing evidence never
+implies private ownership. These land tiles share the existing authenticated
+`/v1/rockdev/overlays/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt` route and bounded
+rendering path across all map providers. Dense tiles request a closer view.
+
+ICNF processing version 2 excludes all three PROF planning feeds from fusion.
+Its 15 eligible feeds include no dedicated water-only dataset. Mixed wetland
+and coastal feeds remain eligible, with geometry restricted to terrestrial
+Portugal mainland: the reviewed DGT mainland boundary minus COS level-1 class
+9 (surface water). Wetlands (class 8) and rocky ground (class 7) remain. The mask
+pins both immutable source editions and their hashes. Cross-border source
+records remain intact; display is limited to the reviewed mainland footprint.
+Fill, original boundary linework, points and coordinate membership all respect
+the mask. Simplified bands are clipped again, and original ICNF features,
+attributes, scanning selections and provenance are never rewritten.
+
+Operators can use `scripts/prepare-map-layer-release.ts --prepare` in the
+qualified image with the dedicated API credential and retained discovery volume.
+It creates the mask and derived composite without changing the activation pointer,
+then verifies terrestrial containment and real ICNF/COS/ownership tiles. Activate
+the qualified application and prepared composite together. `--verify` checks the
+selected result. Old processing-version-1 tile URLs are rejected by the new API.
+Migration 282 is append-only; source snapshots and earlier releases are retained.

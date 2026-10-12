@@ -1,3 +1,5 @@
+import {landSnapshotFixture,rectangle} from './land-snapshot-fixture.js';
+import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {randomUUID} from 'node:crypto';
 import {describe,expect,it} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
@@ -6,45 +8,61 @@ import {icnfCatalog,icnfTile,identifyIcnf,refreshIcnfComposite} from '../src/roc
 import {requestScanningSourceRefresh,completeScanningSourceRefresh} from '../src/rockdev/scanning-selection-service.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('immutable ICNF union and original memberships',()=>{
-  it('deduplicates fill, coincident boundaries and points without losing holes, islands, attributes or source memberships',async()=>{
+  it('excludes PROF, sea and inland water in every band while retaining terrestrial holes, islets and original records',async()=>{
     await discoveryDatabaseFixture(file!,async(db,pool)=>{
       const actor=randomUUID();await installIcnfOverlays(pool,actor);
-      const sources=(await db.query("SELECT id,key FROM rockdev.scanning_source_packages WHERE key=ANY($1) ORDER BY key",[['icnf.rnap','icnf.natura-habitats','icnf.peap-points']])).rows;
-      const area={type:'MultiPolygon',coordinates:[[[[-10,38],[-6,38],[-6,42],[-10,42],[-10,38]],[[-9,39],[-8,39],[-8,40],[-9,40],[-9,39]]],[[[-17,32],[-16,32],[-16,33],[-17,33],[-17,32]]]]};
+      const sources=(await db.query("SELECT id,key FROM rockdev.scanning_source_packages WHERE key=ANY($1) ORDER BY key",[['icnf.rnap','icnf.natura-habitats','icnf.peap-points','icnf.prof-regions']])).rows;
+      const land=await landSnapshotFixture(db);try{
+      const boundary=randomUUID();
+      await db.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
+        VALUES($1,$1,ST_Multi(ST_Collect(ST_MakeEnvelope(-9.09,38.4,-9.02,38.48,4326),ST_MakeEnvelope(-9.115,38.43,-9.105,38.44,4326))),$2,$2,$3,clock_timestamp())`,[boundary,discoveryDigest(boundary),actor]);
+      const area={type:'MultiPolygon',coordinates:[[
+        ...rectangle(-9.1,38.4,-9.02,38.48).coordinates,...rectangle(-9.07,38.43,-9.06,38.44).coordinates],rectangle(-9.115,38.43,-9.105,38.44).coordinates]};
       for(const source of sources){const snapshotId=randomUUID();await requestScanningSourceRefresh(pool,actor,{requestId:snapshotId,sourceId:source.id,expectedRevision:1,reason:'ON_DEMAND'});
         const points=source.key==='icnf.peap-points';
         await completeScanningSourceRefresh(pool,actor,{requestId:randomUUID(),snapshotId,sourceVersion:'fixture',acquiredAt:new Date().toISOString(),sha256:'a'.repeat(64),
-          acquisition:{kind:'FILE',name:'fixture',byteSize:10,sha256:'a'.repeat(64)},features:[{id:'one',name:source.key,properties:{designation:source.key},geometry:points?{type:'Point',coordinates:[-7,41]}:area},
-            ...(points?[{id:'two',name:'Coincident point',properties:{designation:'second'},geometry:{type:'Point',coordinates:[-7,41]}}]:[])]});}
+          acquisition:{kind:'FILE',name:'fixture',byteSize:10,sha256:'a'.repeat(64)},features:[{id:'one',name:source.key,properties:{designation:source.key},geometry:points?{type:'Point',coordinates:[-9.05,38.46]}:source.key==='icnf.prof-regions'?rectangle(-9.07,38.43,-9.06,38.44):area},
+            ...(points?[{id:'two',name:'Coincident point',properties:{designation:'second'},geometry:{type:'Point',coordinates:[-9.05,38.46]}},{id:'sea',name:'Sea point',properties:{},geometry:{type:'Point',coordinates:[-9.095,38.42]}},{id:'water',name:'Lake point',properties:{},geometry:{type:'Point',coordinates:[-9.035,38.41]}}]:[])]});}
       await db.query('SET LOCAL ROLE rockdev_api');await refreshIcnfComposite(pool);
-      const catalog=await icnfCatalog(db),id=catalog.layer.snapshotId!;expect(catalog.sources).toHaveLength(3);expect(catalog.expectedSources).toBe(18);
+      const catalog=await icnfCatalog(db),id=catalog.layer.snapshotId!;expect(catalog.sources).toHaveLength(3);expect(catalog.expectedSources).toBe(15);
       const stats=(await db.query(`SELECT kind,ST_AsText(ST_UnaryUnion(ST_Collect(ST_Transform(geometry,4326)))) wkt FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND zoom_band=16 GROUP BY kind`,[id])).rows;
       expect(stats.find(s=>s.kind==='point')?.wkt).toContain('POINT(');
       const areaValue=(await db.query("SELECT ST_Area(ST_UnaryUnion(ST_Collect(ST_Transform(geometry,4326)))) area FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND kind='fill' AND zoom_band=16",[id])).rows[0].area;
-      expect(areaValue).toBeCloseTo(16,5);
+      expect(areaValue).toBeCloseTo(.00545,8);
       for(const band of [5,8,11,16]){
-        const covered=(await db.query(`SELECT bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-8.5,39.5),4326),3857))) hole,
-          bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-16.5,32.5),4326),3857))) island
+        const covered=(await db.query(`SELECT bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-9.065,38.435),4326),3857))) hole,
+          bool_or(ST_Covers(geometry,ST_Transform(ST_SetSRID(ST_MakePoint(-9.11,38.435),4326),3857))) island
           FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND kind='fill' AND zoom_band=$2`,[id,band])).rows[0];
         expect(covered.hole).toBe(false);expect(covered.island).toBe(true);
       }
-      expect((await identifyIcnf(db,{coordinate:[-7,41]})).items).toHaveLength(4);
-      expect((await identifyIcnf(db,{coordinate:[-8.5,39.5]})).items).toHaveLength(0);
-      expect((await identifyIcnf(db,{coordinate:[-16.5,32.5]})).items).toHaveLength(2);
+      expect((await identifyIcnf(db,{coordinate:[-9.05,38.46]})).items).toHaveLength(4);
+      expect((await identifyIcnf(db,{coordinate:[-9.065,38.435]})).items).toHaveLength(0);
+      expect((await identifyIcnf(db,{coordinate:[-9.11,38.435]})).items).toHaveLength(2);
       expect((await icnfTile(db,{releaseId:id,z:0,x:0,y:0})).length).toBeGreaterThan(0);
       for(const z of [6,9,12]){
-        const x=Math.floor((-7+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(41*Math.PI/180))/Math.PI)/2*2**z);
+        const x=Math.floor((-9.05+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(38.46*Math.PI/180))/Math.PI)/2*2**z);
         expect((await icnfTile(db,{releaseId:id,z,x,y})).length).toBeGreaterThan(0);
       }
+      expect(catalog.processingVersion).toBe(2);expect(catalog.sources.some(s=>s.key.startsWith('icnf.prof-'))).toBe(false);
+      for(const coordinate of [[-9.095,38.42],[-9.035,38.41]])expect((await identifyIcnf(db,{coordinate})).items).toEqual([]);
+      for(const band of [5,8,11,16]){
+        const outside=(await db.query(`WITH mask AS(SELECT ST_Difference(ST_UnaryUnion(ST_Collect(geometry) FILTER(WHERE kind='land')),
+          ST_UnaryUnion(ST_Collect(geometry) FILTER(WHERE kind='water'))) g FROM rockdev.icnf_terrestrial_mask_parts),
+          parts AS(SELECT kind,ST_Difference(p.geometry,mask.g) g FROM rockdev.icnf_overlay_parts p,mask WHERE release_id=$1 AND zoom_band=$2)
+          SELECT bool_and(ST_IsEmpty(g) OR ST_Area(g)<.000001 AND ST_Length(g)<.000001) clean FROM parts`,[id,band])).rows[0];
+        expect(outside.clean).toBe(true);
+      }
+      expect((await db.query('SELECT count(*)::int n FROM rockdev.scanning_source_features WHERE snapshot_id IN(SELECT active_snapshot_id FROM rockdev.scanning_source_packages WHERE id=ANY($1))',[sources.map(s=>s.id)])).rows[0].n).toBe(7);
       await refreshIcnfComposite(pool);expect((await icnfCatalog(db)).layer.snapshotId).toBe(id);
       await db.query("UPDATE rockdev.scanning_source_packages SET next_refresh_at=clock_timestamp()-interval '1 minute' WHERE id=$1",[sources[0].id]);
       expect((await icnfCatalog(db)).layer.status).toBe('STALE');
-      expect((await identifyIcnf(db,{coordinate:[-7,41]})).status).toBe('STALE');
+      expect((await identifyIcnf(db,{coordinate:[-9.05,38.46]})).status).toBe('STALE');
       await db.query('UPDATE rockdev.overlay_sources SET publication_allowed=false WHERE source_id=$1',[sources[0].id]);
       expect((await icnfCatalog(db)).layer.tiles).toBe(null);
       await expect(icnfTile(db,{releaseId:id,z:0,x:0,y:0})).rejects.toMatchObject({code:'overlay_object_unavailable'});
       await refreshIcnfComposite(pool);expect((await icnfCatalog(db)).sources).toHaveLength(2);
       expect((await db.query('SELECT count(*)::int n FROM rockdev.scanning_selections')).rows[0].n).toBe(0);
+      }finally{await land.cleanup();}
     });
   },30000);
   it('upgrades the AICNF adapter once while preserving operator settings',async()=>{

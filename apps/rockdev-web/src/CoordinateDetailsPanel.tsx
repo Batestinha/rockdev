@@ -20,7 +20,7 @@ function useDetails<T>(coordinate:MapCoordinate,online:boolean,read:(signal:Abor
 }
 function Section({title,loading,error,online,retry,children}:{title:string;loading:boolean;error?:string|undefined;online:boolean;retry:()=>void;children:ReactNode}){
   const {t}=useLanguage();return <section className="coordinate-detail-section"><Space><Typography.Title level={5}>{t(title)}</Typography.Title>
-    <Button size="small" onClick={retry} disabled={!online||loading}>{t('Retry')}</Button></Space>
+    <Button size="small" onClick={retry} disabled={!online||loading}>{t(error?'Retry':'Refresh')}</Button></Space>
     {loading?<p role="status">{t('Loading…')}</p>:null}{error?<Alert type="warning" message={error}/>:null}
     {!online?<small>{t('Offline · showing already loaded details where available')}</small>:null}{children}</section>;
 }
@@ -31,6 +31,7 @@ function Properties({properties}:{properties:Record<string,unknown>}){
 function Evidence({record}:{record:LandRecord}){return <><small><a href={record.sourceUrl} target="_blank" rel="noreferrer">{record.source}</a> · {record.featureId} · {record.acquiredAt.slice(0,10)}</small>
   <Properties properties={record.properties}/></>;}
 const ownershipLabels={COMMUNAL:'Communal',STATE:'State',MUNICIPAL:'Municipal',OTHER_INSTITUTIONAL:'Other institutional',PRIVATE_VERIFIED:'Private verified',UNKNOWN:'Unknown',CONFLICTING:'Conflicting evidence'};
+const statusLabels:Record<string,string>={STALE:'Showing the last available edition',UNAVAILABLE:'Details unavailable',NO_MATCH:'No matching records in the available sources'};
 export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetryGeology}:{coordinate:MapCoordinate;online:boolean;onClose:()=>void;geology:ReactNode;onRetryGeology:()=>void}){
   const {t}=useLanguage(),icnf=useDetails(coordinate,online,signal=>loadIcnfContext({coordinate},signal)),
     classification=useDetails(coordinate,online,signal=>loadLandContext({coordinate,section:'classification'},signal)),
@@ -50,28 +51,29 @@ export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetr
     <Typography.Paragraph copyable>{coordinate[1].toFixed(6)}, {coordinate[0].toFixed(6)}</Typography.Paragraph>
     <Section title="Geology" loading={false} online={online} retry={onRetryGeology}>{geology}</Section>
     <Section title="ICNF" {...icnf} online={online}>
-      {data?<><p>{t(data.status)} · {data.sources.length}/{data.expectedSources} {t('sources')}</p>
+      {data?<>{statusLabels[data.status]?<p>{t(statusLabels[data.status]!)}</p>:null}
         {!data.items.length&&data.status!=='UNAVAILABLE'?<p>{t('No matching ICNF records in the available sources.')}</p>:null}
         {data.items.map(item=><article key={item.ref.kind==='SOURCE'?`${item.ref.sourceId}:${item.ref.featureId}`:item.name}>
           <strong>{item.name}</strong><p>{item.layerTitle}{item.designation?` · ${item.designation}`:''}</p>
           <small><a href={item.sourceUrl??undefined} target="_blank" rel="noreferrer">ICNF</a> · {item.acquiredAt.slice(0,10)}</small><Properties properties={item.properties}/>
-        </article>)}<details><summary>{t('Source release')}</summary><small>{data.releaseId}</small>{data.sources.map(s=><p key={s.sourceId}>
+        </article>)}<details><summary>{t('Source release')}</summary><p>{data.sources.length}/{data.expectedSources} {t('sources')}</p><small>{data.releaseId}</small>{data.sources.map(s=><p key={s.sourceId}>
           <a href={s.sourceUrl} target="_blank" rel="noreferrer">{s.title}</a> · {s.acquiredAt.slice(0,10)} · {t('Source date')}: {s.sourceDate??t('Not reported')}</p>)}</details>
         {data.nextCursor?<Button loading={moreBusy} disabled={!online} onClick={()=>setPage(v=>v+1)}>{t('More records')}</Button>:null}{moreError?<Alert type="warning" message={moreError}/>:null}
       </>:null}
     </Section>
     <Section title="Land classification" {...classification} online={online}>
-      {cos?<><p>{t(cos.status)} · {t(cos.estimate==='LIKELY'?'Inculto likely':cos.estimate==='NOT_INDICATED'?'Not indicated as inculto':'Inculto uncertain')}</p>
+      {cos?<>{statusLabels[cos.status]?<p>{t(statusLabels[cos.status]!)}</p>:null}<p>{t(cos.estimate==='LIKELY'?'Inculto likely':cos.estimate==='NOT_INDICATED'?'Not indicated as inculto':'Inculto uncertain')}</p>
         {cos.message?<small>{t(cos.message)}</small>:null}{cos.records.map(r=><article key={r.featureId}>
-          {[1,2,3,4].map(n=><p key={n}>{String(r.properties[`cos25v1_n${n}_c`]??'')} · {String(r.properties[`cos25v1_n${n}_l`]??'')}</p>)}<Evidence record={r}/></article>)}
+          <strong>{String(r.properties.cos25v1_n4_l??r.properties.cos25v1_n1_l??t('Not reported'))}</strong>
+          <p>{String(r.properties.cos25v1_n4_c??r.properties.cos25v1_n1_c??'')}</p><Evidence record={r}/></article>)}
         <small>{t('Estimate from COS land cover, rule version 1. This does not establish fiscal or legal inculto status.')}</small></>:null}
     </Section>
     <Section title="Ownership and parcels" {...ownership} online={online}>
-      {owner?<><p><strong>{t(ownershipLabels[owner.category])}</strong> · {t(owner.status)}</p>{owner.message?<small>{t(owner.message)}</small>:null}
+      {owner?<><p><strong>{t(ownershipLabels[owner.category])}</strong></p>{statusLabels[owner.status]?<p>{t(statusLabels[owner.status]!)}</p>:null}{owner.message?<small>{t(owner.message)}</small>:null}
         {owner.evidence.map(r=><article key={`${r.source}:${r.featureId}`}><p>{t(ownershipLabels[r.category])} · {r.rawValue??t('Not reported')}</p><Evidence record={r}/></article>)}</>:null}
       <small>{t('Coverage is incomplete. Ownership does not establish permission to access or climb.')}</small>
       <Section title="Cadastral parcels" {...parcels} online={online}>
-        {parcels.value?<><p>{t(parcels.value.status)}</p>{parcels.value.message?<small>{t(parcels.value.message)}</small>:null}
+        {parcels.value?<>{statusLabels[parcels.value.status]?<p>{t(statusLabels[parcels.value.status]!)}</p>:null}{parcels.value.message?<small>{t(parcels.value.message)}</small>:null}
           {parcels.value.parcels.map(p=><article key={p.reference}><Typography.Paragraph copyable>{p.reference}</Typography.Paragraph><Properties properties={p.properties}/></article>)}
           <a href={parcels.value.viewerUrl} target="_blank" rel="noreferrer">{t('Open SNIC')}</a><p><small>{t('Parcel references identify mapped parcels; they do not identify or prove the legal owner.')}</small></p></>:null}
       </Section>

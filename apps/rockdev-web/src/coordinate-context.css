@@ -1,6 +1,17 @@
 .coordinate-details-open > :not(.coordinate-details-panel):not(.workspace-panel-chrome):not(.mobile-panel-resize-handle) { display:none; }
-.coordinate-detail-section { padding:12px 0; border-bottom:1px solid var(--workspace-d7e0e8,#ddd); }
-.coordinate-detail-section article { margin:10px 0; padding:8px; background:var(--workspace-f3f7f5,#f5f5f5); overflow-wrap:anywhere; }
+.coordinate-detail-section { padding:12px 0; border-bottom:1px solid var(--workspace-c5d0c9); }
+.coordinate-detail-section article { margin:10px 0; padding:12px; color:var(--workspace-17382d); background:var(--workspace-eef4f0); border:1px solid var(--workspace-c5d0c9); border-radius:6px; overflow-wrap:anywhere; }
+.coordinate-detail-section article p { margin:4px 0 10px; }
+.coordinate-detail-section article small { display:block; color:var(--workspace-52645b); line-height:1.5; }
+.coordinate-detail-section article a { color:var(--workspace-102a43); text-decoration:underline; }
+.coordinate-detail-section details { margin-top:8px; }
+.coordinate-detail-section summary { cursor:pointer; }
+.coordinate-detail-section .ant-typography { margin-bottom:0; }
+.thematic-layer-row { padding:7px 0; }
+.thematic-layer-row > details { margin:6px 0 0 24px; font-size:12px; }
+.land-overlay-legend { display:grid; gap:5px; margin:8px 0; }
+.land-overlay-legend span { display:flex; align-items:center; gap:8px; }
+.land-overlay-legend i { width:14px; height:12px; border-radius:2px; flex-shrink:0; }
 .coordinate-detail-section dl { font-size:12px; }
 .coordinate-detail-section dt { font-weight:600; }
 .coordinate-detail-section dd { margin:0 0 6px; }

@@ -30,7 +30,7 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
       .catch(error=>{if(!controller.signal.aborted)startTransition(()=>setLnegError(error instanceof Error?error.message:'Geological maps unavailable'));});
     return()=>controller.abort();},[hasGeology,online,west,south,east,north,zoom,lnegPage]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
-  const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
+  const shownStates=states.filter(s=>layers.some(l=>l.id===s.id&&l.availability==='READY'&&!!l.tiles&&(online||l.offlineAllowed)));
   const groups=[{title:'Raster layers',states:shownStates}];
   const move=(group:MapLayerState[],index:number,offset:number)=>{const other=group[index+offset];if(!other)return;
     const next=[...states],from=next.findIndex(s=>s.id===group[index]!.id),to=next.findIndex(s=>s.id===other.id);

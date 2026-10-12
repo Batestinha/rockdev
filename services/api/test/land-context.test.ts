@@ -52,9 +52,15 @@ it('reads immutable SQLite parts with exact containment and keeps one record for
       compilerSha256:'b'.repeat(64),sourceEvidence:{sha256:'a'.repeat(64)},acquiredAt:'2026-10-12T12:00:00Z',sourceUrl:'https://example.org/cos'};
     db.exec('CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE features(feature_id TEXT PRIMARY KEY,properties TEXT);CREATE TABLE parts(id INTEGER PRIMARY KEY,feature_id TEXT,geometry BLOB);CREATE VIRTUAL TABLE part_bounds USING rtree(id,west,east,south,north);');
     for(const [key,value] of Object.entries({source_complete:true,id:release.id,source_key:release.sourceKey,source_sha256:'a'.repeat(64),feature_count:1,part_count:2,compiler_sha256:'b'.repeat(64)}))db.prepare('INSERT INTO metadata VALUES(?,?)').run(key,JSON.stringify(value));
-    db.prepare('INSERT INTO features VALUES(?,?)').run('1',JSON.stringify({cos25v1_n4_c:'6.1.1.1'}));
+    db.prepare('INSERT INTO features VALUES(?,?)').run('1',JSON.stringify({cos25v1_n4_c:'6.1.1.1',cos25v1_n1_c:'6'}));
     for(let id=1;id<=2;id++){db.prepare('INSERT INTO parts VALUES(?,?,?)').run(id,'1',gzipSync(JSON.stringify(geometry)));db.prepare('INSERT INTO part_bounds VALUES(?,?,?,?,?)').run(id,0,4,0,4);}db.close();
+    const {LandContextService}=await import('../src/rockdev/land-context-service.js');
+    const verify=vi.fn(async()=>{await new Promise(resolve=>setTimeout(resolve,5));return path;});
+    const service=new LandContextService({} as never,{verify,path:async()=>path} as never);
+    const edition={...release,artifact:{sha256:'c'.repeat(64)}} as never;
+    const concurrent=await Promise.all([service.snapshot(edition),service.snapshot(edition),service.snapshot(edition)]);
+    for(const reader of concurrent)reader.close();expect(verify).toHaveBeenCalledTimes(1);
     const snapshot=new LandSnapshot(path,release as never);
-    try{expect(snapshot.forPoint([.5,.5])).toHaveLength(1);expect(snapshot.forPoint([2,2])).toHaveLength(0);expect(snapshot.forPoint([1,2])).toHaveLength(1);}finally{snapshot.close();}
+    try{expect(snapshot.forBounds([0,0,4,4]).map(p=>p.category)).toEqual(['6','6']);expect(snapshot.forBounds([5,5,6,6])).toEqual([]);expect(snapshot.forPoint([.5,.5])).toHaveLength(1);expect(snapshot.forPoint([2,2])).toHaveLength(0);expect(snapshot.forPoint([1,2])).toHaveLength(1);}finally{snapshot.close();}
   }finally{await rm(root,{recursive:true,force:true});}
 });

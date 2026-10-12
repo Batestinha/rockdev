@@ -7,14 +7,14 @@ import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
 
 const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ');
+export const OWNERSHIP_SOURCE_VALUES:Record<string,OwnershipCategory>={
+  'terrenos baldios':'COMMUNAL','comunidade local':'COMMUNAL','dominio privado do estado':'STATE',
+  'dominio privado das autarquias locais':'MUNICIPAL',
+  'dominio privado das pessoas coletivas de utilidade publica administrativa':'OTHER_INSTITUTIONAL',
+};
 export function ownershipCategory(raw:unknown):OwnershipCategory {
   if(typeof raw!=='string')return 'UNKNOWN';
-  const value=normalize(raw);
-  if(['terrenos baldios','comunidade local'].includes(value))return 'COMMUNAL';
-  if(value==='dominio privado do estado')return 'STATE';
-  if(value==='dominio privado das autarquias locais')return 'MUNICIPAL';
-  if(value==='dominio privado das pessoas coletivas de utilidade publica administrativa')return 'OTHER_INSTITUTIONAL';
-  return 'UNKNOWN';
+  return OWNERSHIP_SOURCE_VALUES[normalize(raw)]??'UNKNOWN';
 }
 export function incultoEstimate(records:readonly LandRecord[]):'LIKELY'|'NOT_INDICATED'|'UNCERTAIN'{
   const codes=new Set(records.map(r=>r.properties.cos25v1_n4_c));
@@ -45,6 +45,23 @@ export class LandSnapshot {
     }catch(error){this.db.close();throw error;}
   }
   close(){this.db.close();}
+  forBounds(bounds:[number,number,number,number]){
+    const [west,south,east,north]=bounds;
+    const rows=this.db.prepare(`SELECT p.feature_id,p.geometry FROM part_bounds b JOIN parts p ON p.id=b.id
+      WHERE b.west<=? AND b.east>=? AND b.south<=? AND b.north>=? LIMIT 6001`).iterate(east,west,north,south);
+    const result:{geometry:unknown;category:string}[]=[],properties=new Map<string,string>();let bytes=0;
+    const metadata=this.db.prepare('SELECT properties FROM features WHERE feature_id=?');
+    for(const row of rows){
+      if(result.length>=6000)throw new LandOverlayDetailError();
+      const packet=gunzipSync(row.geometry as Uint8Array,{maxOutputLength:1024**2});bytes+=packet.length;
+      if(bytes>12*1024**2)throw new LandOverlayDetailError();
+      const id=String(row.feature_id);
+      if(!properties.has(id)){const value=JSON.parse(String(metadata.get(id)?.properties));
+        properties.set(id,this.release.sourceKey==='ifap-baldios2025'?'COMMUNAL':String(value.cos25v1_n1_c??'UNKNOWN'));}
+      result.push({geometry:JSON.parse(packet.toString('utf8')),category:properties.get(id)!});
+    }
+    return result;
+  }
   forPoint(coordinate:[number,number]):LandRecord[]{
     const [x,y]=coordinate;
     const rows=this.db.prepare(`SELECT p.id,p.feature_id,p.geometry FROM part_bounds b JOIN parts p ON p.id=b.id
@@ -64,16 +81,26 @@ export class LandSnapshot {
 }
 export class LandContextService {
   private verified=new Set<string>();
+  private verifying=new Map<string,Promise<void>>();
   constructor(private pool:DatabasePool,private store=new DiscoveryArtifactStore()){}
+  async snapshot(release:LandRelease){
+    const digest=release.artifact.sha256;
+    if(!this.verified.has(digest)){
+      let pending=this.verifying.get(digest);
+      if(!pending){pending=this.store.verify(release.artifact).then(()=>{this.verified.add(digest);
+        while(this.verified.size>2)this.verified.delete(this.verified.values().next().value!);
+      }).finally(()=>this.verifying.delete(digest));this.verifying.set(digest,pending);}
+      await pending;
+    }
+    return new LandSnapshot(await this.store.path(release.artifact),release);
+  }
   async local(key:string,coordinate:[number,number]){
     const row=(await this.pool.query(`SELECT r.manifest,s.state,s.next_refresh_at FROM rockdev.land_data_sources s
       JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.key=$1 AND s.enabled`,[key])).rows[0];
     if(!row)return {status:'UNAVAILABLE' as const,records:[],message:'Dataset has not been acquired.'};
     try{
       const release=LandReleaseSchema.parse(row.manifest);
-      if(!this.verified.has(release.artifact.sha256)){await this.store.verify(release.artifact);this.verified.add(release.artifact.sha256);
-        while(this.verified.size>2)this.verified.delete(this.verified.values().next().value!);}
-      const snapshot=new LandSnapshot(await this.store.path(release.artifact),release);
+      const snapshot=await this.snapshot(release);
       try{const records=snapshot.forPoint(coordinate),stale=row.state!=='READY'||row.next_refresh_at<=new Date();
         return {status:stale?'STALE' as const:records.length?'READY' as const:'NO_MATCH' as const,records,
           message:stale?'Previous complete source release; refresh pending or failed.':null};
@@ -101,6 +128,9 @@ export class LandContextService {
       ownership:{status:evidence.length?(incomplete||ifap.status!=='READY'&&ifap.status!=='NO_MATCH'?'STALE':'READY'):incomplete?'UNAVAILABLE':ifap.status,
         category:combinedOwnership(evidence.map(r=>r.category)),evidence,message:[ifap.message,incomplete?'Some REFLOA ownership coverage is unavailable or stale.':null].filter(Boolean).join(' ')||null}});
   }
+}
+export class LandOverlayDetailError extends Error {
+  constructor(){super('Zoom in to see all land polygons.');}
 }
 export async function landDatasetStatus(pool:DatabasePool){
   const rows=(await pool.query('SELECT s.*,r.manifest FROM rockdev.land_data_sources s LEFT JOIN rockdev.land_data_releases r ON r.id=s.active_release_id')).rows;

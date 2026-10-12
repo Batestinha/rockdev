@@ -3,6 +3,7 @@ import Pbf from 'pbf';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import type {OverlayLayer,OverlayLayerState,OverlayObjectPreview} from '@topomare/rockdev-contracts';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
+import {landOverlayDefinition} from '@topomare/rockdev-contracts';
 export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point|GeoJSON.LineString|GeoJSON.MultiLineString;
   label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
@@ -32,7 +33,8 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
   const features:ThematicFeature[]=[];let coordinates=0,limited=false;
   // One shared budget across all layers and all three map renderers.
   const work=layers.flatMap(layer=>{const state=states.find(s=>s.id===layer.id);
-    return state?.visible&&layer.tiles?osmTiles(view,16).map(tile=>({layer,state,tile})):[];});
+    const minimumZoom=landOverlayDefinition(layer.key)?.minimumZoom??0;
+    return state?.visible&&layer.tiles?osmTiles(view,16).filter(tile=>tile.z>=minimumZoom).map(tile=>({layer,state,tile})):[];});
   let next=0;
   await Promise.all(Array.from({length:Math.min(4,work.length)},async()=>{
     while(next<work.length){
@@ -40,6 +42,7 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
       if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=100000){limited=true;break;}
       const {layer,state,tile}=work[next++]!,url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
+      if(response.headers.get('x-rockdev-map-detail')==='zoom-in'){limited=true;continue;}
       const reader=response.body?.getReader();if(!reader)continue;
       const chunks:Uint8Array[]=[];let size=0;
       try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
@@ -55,8 +58,10 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
         const count=(geometry.type==='Point'?1:geometry.type==='LineString'?geometry.coordinates.length:geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
           geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
         if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;break;}
+        const land=landOverlayDefinition(layer.key),category=String(item.properties.category??'UNKNOWN');
+        const color=land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
         coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,
-          name:String(item.properties.name??layer.title),geometry,color:layer.color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
+          name:String(item.properties.name??layer.title),geometry,color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
       }
     }
   }));

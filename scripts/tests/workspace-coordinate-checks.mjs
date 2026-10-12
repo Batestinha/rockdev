@@ -25,6 +25,34 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   assert.equal(await evaluate("document.querySelector('#workspace-context').hidden"),false);
   assert(await evaluate("(async()=>{const data=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return data.features.some(f=>f.id==='coordinate-details');})()"));
   await record('ordered-lazy-menu-and-four-coordinate-sections',true);
+  await evaluate(`(()=>{document.querySelector('.rockdev-map-legend').open=true;document.querySelector('[data-map-control-section="datasets"]').open=true;})()`);
+  await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel')?.innerText.includes('Land ownership')"));
+  await evaluate(`document.querySelectorAll('[data-map-control-section]').forEach(e=>{e.open=e.dataset.mapControlSection==='datasets';})`);
+  const controls=await evaluate("[...document.querySelectorAll('.thematic-layer-panel label')].map(e=>e.innerText)");
+  assert.deepEqual(controls,['ICNF','Land classification','Land ownership']);
+  assert(!await evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('READY')"));
+  const toggle=label=>evaluate(`(()=>{const element=[...document.querySelectorAll('.thematic-layer-panel label')].find(e=>e.innerText===${JSON.stringify(label)});element.querySelector('input').click();})()`);
+  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({center:[-9.09,38.44],zoom:13})");
+  await toggle('Land classification');
+  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#a6a052');})()"));
+  await toggle('Land classification');await toggle('Land ownership');
+  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787')&&!d.features.some(f=>f.properties.color==='#a6a052');})()"));
+  await record('available-map-controls-and-land-tile-rendering',true);
+  for(const theme of ['dark','light']){
+    await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+    await evaluate("new Promise(resolve=>setTimeout(resolve,500))");
+    const contrast=await evaluate(`(()=>{
+      const luminance=rgb=>rgb.match(/[0-9.]+/g).slice(0,3).map(Number).map(c=>{const v=c/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
+      return [...document.querySelectorAll('.coordinate-detail-section article')].flatMap(article=>{
+        const bg=luminance(getComputedStyle(article).backgroundColor);
+        return [article,...article.querySelectorAll('strong,p,small,a,summary')].map(e=>{const fg=luminance(getComputedStyle(e).color);return {text:e.textContent.slice(0,50),ratio:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)};});});
+    })()`);
+    assert(contrast.length>8);for(const item of contrast)assert(item.ratio>=4.5,theme+' contrast '+JSON.stringify(item));
+    await record('readable-coordinate-cards-'+theme,true,{contrast});
+  }
+  await evaluate("document.documentElement.dataset.theme='dark'");
+  await toggle('Land ownership');
+
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await eventually(()=>evaluate("document.documentElement.scrollWidth<=innerWidth"));
   assert(await evaluate("(()=>{const r=document.querySelector('#workspace-context').getBoundingClientRect();return r.bottom<=innerHeight+1&&r.height>200;})()"));

@@ -90,6 +90,15 @@ export const ICNF_OVERLAY_SOURCES:readonly IcnfOverlayDefinition[]=[
   definition('prof-corridors','PROF — Ecological corridors','PROF',2,'FORESTRY','id','srh','metadados/prof.html'),
   definition('zif','ZIF — Forest intervention zones','ZIF',0,'FORESTRY','id_zif','nome_zif','metadados/zif.html'),
 ];
+/** Reviewed membership of the fused map overlay. PROF planning layers remain
+ * independent sources. No water-only layer (such as anchorage areas) is included.
+ * Wetland and mixed coastal protected-area datasets retain their land coverage. */
+export const ICNF_FUSION_SOURCE_KEYS=[
+  'icnf.rnap','icnf.natura-habitats','icnf.natura-birds','icnf.ramsar',
+  'icnf.biosphere','icnf.biosphere-zones','icnf.geoparks','icnf.biogenetic',
+  'icnf.refloa-rf','icnf.refloa-aicnf','icnf.peap-points','icnf.peap-support',
+  'icnf.peap-interventions','icnf.peap-protection','icnf.zif',
+] as const;
 /** Receipt applies only to these names, never to future unreviewed features. */
 export const UNESCO_GEOPARK_REVIEW={
   checkedAt:'2026-10-12',url:'https://www.unesco.org/en/iggp/list',

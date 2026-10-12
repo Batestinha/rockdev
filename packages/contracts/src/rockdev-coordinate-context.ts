@@ -9,10 +9,10 @@ export const CoordinateContextRequestSchema=z.object({
 export const IcnfReleaseSourceSchema=z.object({sourceId:UuidSchema,snapshotId:UuidSchema,key:z.string(),title:z.string(),
   acquiredAt:IsoDateTimeSchema,sourceUrl:z.string().url(),sourceDate:z.string().nullable(),featureCount:z.number().int().nonnegative()}).strict();
 export const IcnfOverlayCatalogSchema=z.object({schemaVersion:z.literal(1),layer:OverlayLayerSchema,
-  processingVersion:z.literal(1),sources:z.array(IcnfReleaseSourceSchema).max(18),expectedSources:z.literal(18)}).strict();
+  processingVersion:z.union([z.literal(1),z.literal(2)]),sources:z.array(IcnfReleaseSourceSchema).max(18),expectedSources:z.number().int().min(0).max(18)}).strict();
 export const IcnfIdentifyRequestSchema=CoordinateContextRequestSchema.extend({releaseId:UuidSchema.optional(),cursor:z.string().max(1000).optional()}).strict();
 export const IcnfIdentifyResponseSchema=z.object({schemaVersion:z.literal(1),releaseId:UuidSchema.nullable(),
-  status:z.enum(['READY','STALE','UNAVAILABLE']),sources:z.array(IcnfReleaseSourceSchema).max(18),expectedSources:z.literal(18),
+  status:z.enum(['READY','STALE','UNAVAILABLE']),sources:z.array(IcnfReleaseSourceSchema).max(18),expectedSources:z.number().int().min(0).max(18),
   items:z.array(OverlayFeatureSchema).max(50),nextCursor:z.string().nullable()}).strict();
 export type IcnfIdentifyResponse=z.infer<typeof IcnfIdentifyResponseSchema>;
 
