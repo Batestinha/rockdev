@@ -1,3 +1,4 @@
+import {updateThematicLayers} from './map-thematic-layers.js';
 import {applyNavigationMap} from './navigation-map.js';
 import {outdoorSources,outdoorMapLayers,applyOutdoorMap,installOutdoorImages} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
@@ -627,7 +628,7 @@ export function applyTerrainSource(
 }
 
 export function PlaceMap({
-  hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
+  hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,thematicFeatures=[],
   navigation,onNavigationPan,mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
@@ -1022,6 +1023,11 @@ export function PlaceMap({
     if (!instance || !loaded.current) return;
     applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
+
+  useEffect(()=>{
+    const m=map.current;if(!m||!loaded.current)return;
+    updateThematicLayers(m,thematicFeatures);
+  },[thematicFeatures,mapRevision]);
 
   useEffect(()=>{
     if(!map.current||!loaded.current||!selectingScanCells||!active)return;

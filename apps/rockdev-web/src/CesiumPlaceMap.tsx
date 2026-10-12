@@ -275,7 +275,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
     props.scanningOrigin,props.draftMarker,props.selectedFootprint,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,
     props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,props.prioritySelection,props.priorityRulePreview,
-    props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled]);
+    props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled,props.thematicFeatures]);
   useEffect(()=>{if(props.active)overlays.current?.highlight(props.highlightedHit);},[props.active,props.highlightedHit,props.containerColors,revision]);
   const rasterSignature=JSON.stringify([compositeRasterStack(props.rasterLayers??[],props.rasterStates??[]),props.imageryRefresh]);
   const creditSignature=JSON.stringify(props.mapAttributions??[]);

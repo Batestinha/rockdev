@@ -4,15 +4,16 @@ import type {ScanningSelection,ScanningSourcePackage} from '@topomare/rockdev-co
 import type {usePrioritySelection} from './use-priority-selection.js';
 import {useLanguage} from './language.js';
 import {readScanningSourceFile} from './scanning-source-file.js';
+import {OverlayObjectPicker,type OverlayPickerContext} from './OverlayObjectPicker.js';
 import {commandScanningSelection,completeScanningSourceRefresh,configureScanningSource,controlScanningSelectionQueue,
   failScanningSourceRefresh,loadScanningSelections,loadScanningSourceFeatures,loadScanningSources,orderScanningSelections,
   requestScanningSourceRefresh} from './scanning-selections-api.js';
 
 type SelectionHook=ReturnType<typeof usePrioritySelection>;
-type Props={online:boolean;canAdmin:boolean;selecting:boolean;selection:SelectionHook;onSelecting:(value:boolean)=>void;onChanged:()=>void};
+type Props={online:boolean;canAdmin:boolean;selecting:boolean;selection:SelectionHook;onSelecting:(value:boolean)=>void;onChanged:()=>void;objects?:OverlayPickerContext};
 const stateLabel:Record<ScanningSelection['state'],string>={DRAFT:'Draft',QUEUED:'Queued',PAUSED:'Paused',CANCELLED:'Cancelled',COMPLETED:'Completed'};
 
-export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selection,onSelecting,onChanged}:Props){
+export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selection,onSelecting,onChanged,objects}:Props){
   const {t,tm,dateLocale}=useLanguage();
   const [status,setStatus]=useState<Awaited<ReturnType<typeof loadScanningSelections>>>(),[sources,setSources]=useState<Awaited<ReturnType<typeof loadScanningSources>>>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[busy,setBusy]=useState(false);
@@ -156,6 +157,11 @@ export function ManualScanningSelectionsPanel({online,canAdmin,selecting,selecti
       <Space wrap><Button type="primary" disabled={disabled||selection.busy||!name.trim()} onClick={saveCells}>{t(editing?'Save cell changes':'Save as new draft')}</Button>
         {editing?<Button disabled={busy} onClick={resetEditor}>{t('Cancel edit')}</Button>:null}</Space>
     </div>
+    {objects?<OverlayObjectPicker {...objects} online={online} disabled={disabled||!!editing} drafts={active.filter(s=>s.state==='DRAFT')} kind={kind}
+      createDraft={async fallbackName=>{
+        const result=await commandScanningSelection({action:'CREATE',requestId:crypto.randomUUID(),selectionId:crypto.randomUUID(),name:name.trim()||fallbackName,
+          kind,filters:{geology,settlements},pauseAfterCompletion:pauseAfter});setTargetId(result.selection.id);return result.selection;
+      }} onChanged={async()=>{await refresh();onChanged();}}/>:null}
     {status?.queuePaused?<Alert type="info" message={t('The selection queue is paused. Running work may finish; no next selection is admitted.')}/>:null}
     <div className="manual-selection-list">{active.map(renderSelection)}</div>
     {status&&!active.length?<Typography.Paragraph type="secondary">{t('No active selections.')}</Typography.Paragraph>:null}

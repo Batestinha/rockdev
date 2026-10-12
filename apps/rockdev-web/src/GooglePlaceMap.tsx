@@ -1,3 +1,4 @@
+import {googleThematicFeatures} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {createGoogleOsmElement} from './google-osm-elements.js';
@@ -373,6 +374,15 @@ export function GooglePlaceMap(props: Props) {
     }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load in this 3D view. Use 2D for the complete layer.');});
     return ()=>c.abort();
   },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
+
+  useEffect(()=>{
+    const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active)return;
+    let elements:HTMLElement[]=[];
+    try{elements=googleThematicFeatures(sdk,props.thematicFeatures??[],point=>{
+      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point);});instance.append(...elements);}
+    catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
+    return()=>{for(const element of elements)element.remove();};
+  },[props.active,props.thematicFeatures,revision]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;

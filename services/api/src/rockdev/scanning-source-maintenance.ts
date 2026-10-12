@@ -5,6 +5,7 @@ import {discoveryTransaction} from './discovery-support.js';
 import {claimScanningSourceRefresh,completeScanningSourceRefresh,failScanningSourceRefresh,
   releaseScanningSourceClaim,scheduleDueScanningSourceRefreshes} from './scanning-selection-service.js';
 import {acquireScanningSource,scanningSourceAdapters} from './scanning-source-adapters.js';
+import {scanningSourceSink} from './scanning-source-staging.js';
 
 const workerActor='00000000-0000-5000-8000-000000000268';
 
@@ -23,7 +24,7 @@ export async function runScanningSourceMaintenancePass(pool:DatabasePool,signal:
   if(!claim)return false;
   try{
     if(claim.attempt>3)throw Error('Source refresh repeatedly lost its worker; previous complete snapshot retained.');
-    const acquired=await acquire(claim.adapter,AbortSignal.any([signal,AbortSignal.timeout(4*60_000)]));
+    const acquired=await acquire(claim.adapter,AbortSignal.any([signal,AbortSignal.timeout(4*60_000)]),undefined,scanningSourceSink(pool,claim));
     signal.throwIfAborted();
     await completeScanningSourceRefresh(pool,workerActor,{requestId:randomUUID(),snapshotId:claim.snapshotId,
       claimToken:claim.claimToken,...acquired});

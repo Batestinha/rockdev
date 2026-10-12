@@ -1,0 +1,138 @@
+# Thematic map layers and object scanning
+
+This change adds versioned ICNF layers and geological object selection to the
+existing manual scanning queue. Migration 279 creates storage only. It does not
+register sources, acquire national datasets, change saved selections or start scans.
+
+## Operator activation after deployment
+
+An administrator can use **Map & layers → Protected areas and forest layers →
+Set up ICNF layers**. This explicit action registers the versioned manifest at
+`POST /v1/rockdev/overlays/install-icnf`. It is safe to retry and preserves existing
+operator settings. Enabled sources refresh on the existing maintenance worker,
+every 30 days. The existing source-package controls support manual refresh and
+disablement. Installation leaves ZIF disabled and publication blocked.
+Registered ICNF endpoints and identity fields are fixed to the reviewed manifest;
+changing refresh frequency or disabling a source cannot misattribute a different
+provider's data to ICNF.
+
+The implementation has not been deployed or activated as part of this task.
+
+## Acquisition manifest
+
+Service root: `https://sigservices.icnf.pt/server/rest/services/BDG/`.
+Every row uses `MapServer/<layer>` and requests GeoJSON in EPSG:4326.
+
+| Dataset | Service and layer | Feature identity | Scope |
+| --- | --- | --- | --- |
+| RNAP | RNAP/0 | id | Protected areas, retaining classification and jurisdiction |
+| Natura habitats | SIC/0 | site_code | Combined feed; `tipo` retains ZEC versus SIC |
+| Natura birds | ZPE/0 | site_code | ZPE boundaries |
+| Ramsar | RAMSAR/0 | codigo | Wetland designations |
+| Biosphere | BIOSFERA/0 and /1 | id | Reserve boundaries and internal zoning, separately |
+| Geoparks | Geoparques/1 | id | ICNF boundaries plus dated UNESCO status review |
+| Biogenetic | BIOGENETICAS/0 | id | Reserve boundaries |
+| REFLOA | refloa_p/0 and /1 | GlobalID | Forest regime and ICNF-managed areas, separately |
+| PEAP | peap/0, /1, /2, /3 | id | Points, supporting areas, interventions, protection regimes |
+| PROF | PROF/0, /1, /2 | id | Regions, subregions, ecological corridors; `id_srh` repeats and remains an attribute |
+| ZIF | ZIF/0 | id_zif | Held for a dataset-specific rights review |
+
+The combined SIC feed was chosen because the separate ZEC query endpoint failed
+verification. It must not turn existing SIC designations into ZEC. PDM/EEM and
+municipal-plan extraction are excluded from this implementation.
+
+The [ICNF catalogue](https://geocatalogo.icnf.pt/catalogo.html) is the source
+directory. Layer metadata, raw HTTP page SHA-256 hashes, byte counts, download
+time, stable feature IDs and original properties are retained with each snapshot.
+The [ZIF metadata](https://geocatalogo.icnf.pt/metadados/zif.html) contains historical
+reuse restrictions: public geometry endpoints reject it until an operator has
+obtained and recorded an applicable rights decision. This release intentionally
+provides no one-click bypass for that decision.
+
+Geopark status is a dated review, not a permanent inference from an ICNF name.
+The manifest records the six mainland names checked against the
+[UNESCO list](https://www.unesco.org/en/iggp/list) on 2026-10-12. New or renamed
+features display an unverified status until a subsequent reviewed manifest.
+Source publication dates are shown as unknown when the manifest has no verified
+date; a recent download does not imply recent source surveying or legal changes.
+
+## Import and publication
+
+The ArcGIS adapter freezes and rechecks the counted object-ID inventory, fetches
+bounded batches and recursively splits transfer-limited or oversized batches.
+Configured business identifiers (notably REFLOA GlobalID) remain independent of
+the ArcGIS OID used to check completeness. ArcGIS error JSON is never a successful
+empty result. PEAP points explicitly use a complete `where=1=1` query because the
+service fails OID-filtered queries; both inventories and exact returned OIDs are
+still checked, with a separate 500-feature cap on that mode. HTTP uses public-address DNS pinning, HTTPS, no redirects, 30-second
+page timeouts, a 32 MiB page ceiling and a four-minute attempt deadline.
+
+Worker imports stream to claim-scoped staging, with a 256 MiB acquisition ceiling
+and 100,000-feature ceiling. Completion verifies the ordered normalized digest and
+count before inserting immutable features, indexed display parts and activating
+the snapshot in one transaction. Superseded/failed attempts do not replace the
+previous complete snapshot. Staging is deleted after completion/failure/release
+and fenced on claim recovery. Uploaded inline snapshots retain their 64 MiB limit.
+
+## Map and selection behavior
+
+Thematic layers are translucent map layers above imagery/geology and below
+operational roads, trails, labels and markers. Visibility and polygon fill opacity are shared
+across MapLibre, Google and Cesium and retained in browser preferences. All three
+use the same authenticated snapshot-addressed MVT endpoints and bounded display
+features. A busy viewport asks the user to zoom in or reduce visible layers;
+display geometry never authorizes a scan. Artificial polygon edges introduced by
+tile clipping are excluded from the displayed outlines in all three renderers.
+
+**Manual scanning selections → Select map objects** supports accent-insensitive
+name search, paginated results, source details and picking overlapping visible
+objects. Points are inspectable but cannot select cells. A geology click resolves
+the finest retained mapped unit and only its connected polygon component; it does
+not select every national occurrence of that lithology. Holes are retained and
+adjacent patches can be added explicitly.
+
+Preview resolves exact server-side geometry from a source snapshot or geology
+release/component hash. It reports the complete count and displays up to 200
+cells. Selection takes whole intersecting 512 m mainland cells with positive-area
+overlap; maintenance additionally respects the established selected-cell lineage.
+It does not clip detector work to the object edge. Overlapping objects and manual
+cells deduplicate by grid identity. Existing geology/settlement filters remain in
+force when the draft is queued.
+
+Adding objects is draft-only and revision guarded. Immutable object receipts retain
+the source/release, feature/component identity, exact geometry hash and name. The
+existing queue action remains explicit. Source refresh, layer toggles and object
+preview never queue work or rewrite an existing selection. Manual cell edits remain
+authoritative and provenance stays as history after such edits.
+
+## Boundaries and future work
+
+No offline thematic packs, national EEM synthesis or automatic restrictions on
+walking/climbing access are included. Google/Cesium require their existing provider
+configuration. Thematic vectors remain independent of Google's inability to drape
+the existing raster geology products. Browser-visible features are display pieces;
+selecting an object always goes through the retained server geometry endpoint.
+
+Validation covers the source adapter, immutable snapshot staging, source rights
+gates, whole-cell previews, holes, disconnected components, deduplication, pinned
+history and the existing selection worker lifecycle in disposable PostGIS fixtures.
+
+The focused checks include 56 adapter cases, two contract cases, five object/staging
+integration cases and 28 thematic/existing renderer cases. A local Chromium fixture
+also exercises name search, point inspection, preview and draft-only addition,
+asserting that preview/add never submits a queue command. The renderer checks use
+native SDK test doubles; no live Google/Cesium account is required.
+Web typechecking on this host uses `NODE_OPTIONS=--max-old-space-size=3072`;
+Node's default heap was insufficient for the workspace.
+
+For a focused database rerun, set `ROCKDEV_INTEGRATION_FIXTURE_FILTER` to
+`overlay-objects.integration.test.ts,scanning-selection-geometry.integration.test.ts,scanning-selections.integration.test.ts,scanning-source-maintenance.integration.test.ts`
+and use the existing `npm run test:integration:isolated` runner with a unique project
+name and free port. Run the UI acceptance with
+`node apps/rockdev-web/test/overlay-picker-browser.mjs`; use
+`ROCKDEV_CHROMIUM_EXECUTABLE` when Chromium is installed elsewhere.
+
+Read-only upstream checks verified the configured metadata fields and stable
+identifiers. Real adapter runs streamed all 54 PEAP points and 184 PROF subregions
+in memory, including the PEAP query fallback and PROF identity correction. The
+complete national catalog has not been acquired or published during implementation.
