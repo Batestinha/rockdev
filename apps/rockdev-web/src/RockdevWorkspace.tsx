@@ -514,7 +514,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[scanCoveragePreference]);
   const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('LIDAR');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
-  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view),viewport,scanCoverageVisible,active&&mainView==='map');
+  const discoveryStatusActive=active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view);
+  const discoveryProgress=useDiscoveryProgress(offline.online,discoveryStatusActive,viewport,scanCoverageVisible||discoveryStatusActive,active&&(mainView==='map'||discoveryStatusActive));
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);

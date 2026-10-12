@@ -37,7 +37,8 @@ export async function labelBrowserProof(){
   const preferences={roads:true,pois:true,names:true,buildings:false,poiCategories:ROCKDEV_POI_CATEGORIES};
   const scene=await loadOsmSceneFeatures(catalog,view,[source.sourceId],preferences,new AbortController().signal);
   const symbols=scene.features.filter(f=>f.kind==='LABEL'||f.kind==='POI');
-  check('shared-3d-preparation-preserves-labels',symbols.length===labels.size&&symbols.every(f=>f.geometry.type==='Point'),{prepared:symbols.length,encoded:labels.size});
+  check('shared-3d-preparation-preserves-labels',symbols.length+symbols.filter(f=>f.properties.address_label_id).length===labels.size&&symbols.every(f=>f.geometry.type==='Point'),{prepared:symbols.length,encoded:labels.size});
+  check('shared-3d-name-and-address-visible-together',symbols.some(f=>f.properties.label_text==='Edifício Azul\n18'));
   const unnamed=symbols.find(f=>f.properties.symbol==='drinking-water');
   check('unnamed-amenity-pictogram',!!unnamed&&!!osmMakiSvg(unnamed.properties)&&!osmLabelCanvas(unnamed.properties));
   const below=await loadOsmSceneFeatures(catalog,{...view,zoom:17},[source.sourceId],preferences,new AbortController().signal);

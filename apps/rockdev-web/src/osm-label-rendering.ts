@@ -29,8 +29,26 @@ export function compareOsmSymbols(a:OsmSceneFeature,b:OsmSceneFeature){
 export function selectOsmSymbols(features:OsmSceneFeature[]){
   const geometry=features.filter(f=>f.kind!=='POI'&&f.kind!=='LABEL');
   const symbols=features.filter(f=>f.kind==='POI'||f.kind==='LABEL').sort(compareOsmSymbols);
+  // Native 3D collision handling would always hide an address at the exact
+  // anchor of its named building/POI. Keep both texts in one upright marker.
+  // Only visible address features reach this selector, so the line appears at
+  // zoom 18 without changing the parent name's earlier display threshold.
+  const anchors=new Map<string,OsmSceneFeature>(),merged=new Map<string,OsmSceneFeature>(),joined=new Set<string>();
+  const anchorKey=(f:OsmSceneFeature)=>f.properties.source_id&&f.geometry.type==='Point'
+    ?String(f.properties.source_id)+':'+JSON.stringify(f.geometry.coordinates):undefined;
+  for(const f of symbols)if(f.properties.label_class!=='address'&&osmLabelText(f.properties)){
+    const key=anchorKey(f);if(key&&!anchors.has(key))anchors.set(key,f);
+  }
+  for(const address of symbols)if(address.properties.label_class==='address'){
+    const key=anchorKey(address),parent=key?anchors.get(key):undefined;if(!parent)continue;
+    const current=merged.get(parent.key)??parent,text=osmLabelText(address.properties);
+    merged.set(parent.key,{...current,properties:{...current.properties,label_text:[osmLabelText(current.properties),text].filter(Boolean).join('\n'),
+      address_label_id:address.properties.label_id}});joined.add(address.key);
+  }
   const seen=new Set<string>(),deduped:OsmSceneFeature[]=[];
-  for(const feature of symbols){
+  for(const original of symbols){
+    if(joined.has(original.key))continue;
+    const feature=merged.get(original.key)??original;
     const g=feature.geometry,p=feature.properties,anchor=g.type==='Point'?g.coordinates:undefined;
     const identity=String(p.label_id??feature.key);
     const role=String(p.label_class??feature.kind);

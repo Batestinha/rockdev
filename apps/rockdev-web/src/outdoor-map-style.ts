@@ -67,6 +67,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
       layer(sourceLayer+'-text','symbol',sourceLayer,{'text-color':['get','color'],'text-halo-color':'#fffdf4','text-halo-width':1.5},
         {...visible(expanded&&preferences.namesEnabled),'text-field':text,'text-font':['case',['==',['get','italic'],true],['literal',[OSM_LABEL_ITALIC_FONT]],['literal',[OSM_LABEL_FONT]]],
           'text-size':12,'text-max-width':14,'text-padding':4,'text-keep-upright':true,'text-pitch-alignment':'viewport',
+          'text-offset':['case',['==',['get','label_class'],'address'],['literal',[0,2.3]],['literal',[0,0]]],
           'symbol-placement':placement,'symbol-sort-key':['get','priority'],'text-max-angle':35,'symbol-spacing':300},
         ['all',controls,['!=',text,'']],6);
       layer(sourceLayer+'-symbols','symbol',sourceLayer,{},

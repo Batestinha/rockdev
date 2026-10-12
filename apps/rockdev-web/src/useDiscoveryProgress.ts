@@ -47,7 +47,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
   },[online,coverageActive,visible,query,revision,coverageEnabled]);
   // Keep the previous cells during a request. Progress polling is independent
   // of the camera, so continuous panning cannot abort worker status updates.
-  return {progress,coverage,coverageUpdating:coverageQuery!==query,
+  return {progress,coverage,coverageUpdating:online&&coverageEnabled&&coverageActive&&!coverageError&&coverageQuery!==query,
     error:progressError||coverageError?'Some discovery information could not be refreshed. Last received information is retained.':undefined,
     progressStale:!online||progressError||!progress||now-Date.parse(progress.generatedAt)>60000,
     coverageStale:!online||coverageError||!coverage||now-Date.parse(coverage.generatedAt)>60000,

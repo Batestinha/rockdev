@@ -97,6 +97,7 @@ try{
   await page.evaluate(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'}));document.cookie='topomare-ui-preferences-v1=; max-age=0; path=/';});
   await page.goto(url);await page.locator('[data-discovery-view="overview"]').waitFor();
   stage='overview';
+  await eventually(()=>page.evaluate(()=>!document.querySelector('.discovery-overview')?.textContent.includes('Checking coverage…')));
   const overview=await page.evaluate(()=>{const rail=document.querySelector('#workspace-context'),buttons=[...rail.querySelectorAll('.discovery-overview button')];return {scrollTop:rail.scrollTop,labels:buttons.map(e=>e.textContent),visible:buttons.every(e=>e.getBoundingClientRect().top<innerHeight&&e.getBoundingClientRect().bottom>0),width:innerWidth,height:innerHeight};});
   assert(overview.visible,'Overview task entry points must be visible');record(stage,overview);
   stage='keyboard-navigation';
