@@ -42,6 +42,7 @@ describe.skipIf(!file)('versioned map objects and whole-cell selections',()=>{
       const actor=randomUUID();await installIcnfOverlays(pool,actor);await installIcnfOverlays(pool,actor);
       const catalog=await overlayCatalog(c);expect(catalog.layers).toHaveLength(18);
       expect(catalog.layers.find(l=>l.key==='icnf.zif')).toMatchObject({status:'RIGHTS_REVIEW',snapshotId:null,tiles:null});
+      expect(catalog.layers.filter(l=>l.key!=='icnf.zif').every(l=>l.status==='PENDING'&&l.snapshotId===null&&l.tiles===null)).toBe(true);
       expect((await c.query('SELECT count(*)::int n FROM rockdev.scanning_selections')).rows[0].n).toBe(0);
       expect((await c.query('SELECT count(*)::int n FROM rockdev.scanning_source_snapshots')).rows[0].n).toBe(previousSnapshots);
       expect(catalog.layers.some(l=>/pdm|eem/i.test(l.key))).toBe(false);

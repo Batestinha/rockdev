@@ -33,7 +33,7 @@ export async function overlayCatalog(db:DiscoveryDatabase){
   return OverlayCatalogSchema.parse({schemaVersion:1,layers:rows.map(row=>{
     const d=row.definition as IcnfOverlayDefinition,available=row.publication_allowed&&row.enabled&&row.active_snapshot_id;
     return {id:row.id,key:row.key,title:d.title,group:d.group,color:d.color,snapshotId:available?row.active_snapshot_id:null,
-      status:!row.publication_allowed?'RIGHTS_REVIEW':!row.enabled?'UNAVAILABLE':!available?(row.latest_state==='PENDING'?'PENDING':'UNAVAILABLE'):
+      status:!row.publication_allowed?'RIGHTS_REVIEW':!row.enabled?'UNAVAILABLE':!available?(!row.latest_state||row.latest_state==='PENDING'?'PENDING':'UNAVAILABLE'):
         row.latest_state==='FAILED'||row.next_refresh_at&&row.next_refresh_at<=new Date()?'STALE':'READY',
       failure:row.failure??null,selectable:d.selectable,sourceUrl:d.url,metadataUrl:d.metadataUrl,
       attribution:`ICNF · ${d.title} · ${row.acquired_at?.toISOString().slice(0,10)??'pending'}`,

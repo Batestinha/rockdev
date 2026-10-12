@@ -3,8 +3,9 @@ import {lookup} from 'node:dns/promises';
 import {request as httpsRequest} from 'node:https';
 import {isIPv4} from 'node:net';
 import {z} from 'zod';
-import {ScanningSourceRefreshCompleteRequestSchema,ScanningSourceImportFeatureSchema,canonicalJson,type ScanningSourcePackage} from '@topomare/rockdev-contracts';
+import {ScanningSourceRefreshCompleteRequestSchema,type ScanningSourcePackage} from '@topomare/rockdev-contracts';
 import {discoveryDigest} from './discovery-support.js';
+import {hashScanningSourceFeature,parseScanningSourceFeature} from './scanning-source-feature-codec.js';
 
 type Feature=z.infer<typeof ScanningSourceRefreshCompleteRequestSchema>['features'][number];
 type Adapter=ScanningSourcePackage['adapter'];
@@ -184,10 +185,10 @@ export async function acquireScanningSource(adapter:Adapter,signal:AbortSignal,r
   let metadata:Record<string,unknown>|undefined;
   if(config.readMetadata){const url=publicSourceUrl(config.url);url.search='f=json';metadata=z.record(z.unknown()).parse(await readDocument(url));}
   await loader({config,read:readDocument,emit:async batch=>{
-    const checked=batch.map(feature=>ScanningSourceImportFeatureSchema.parse(feature));
+    const checked=batch.map(parseScanningSourceFeature);
     for(const feature of checked){
       if(seen.has(feature.id))throw Error('Feature IDs must be unique within a snapshot');
-      seen.add(feature.id);normalizedHash.update(canonicalJson(feature)+'\n');featureCount++;
+      seen.add(feature.id);hashScanningSourceFeature(normalizedHash,feature);featureCount++;
     }
     if(featureCount>100_000)throw Error('Source feature count exceeds its acquisition budget');
     if(sink)await sink(checked);else values.push(...checked);

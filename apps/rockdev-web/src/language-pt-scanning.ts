@@ -8,6 +8,8 @@ export const portugueseScanning:Record<string,string>={
   'Protected areas and forest layers':'Áreas protegidas e camadas florestais',
   'ICNF layers have not been configured.':'As camadas do ICNF ainda não foram configuradas.',
   'Set up ICNF layers':'Configurar camadas do ICNF',
+  'Waiting for first download':'Aguarda primeiro descarregamento',
+  'Layers become available after their first successful source download.':'As camadas ficam disponíveis após o primeiro descarregamento bem-sucedido da fonte.',
   'Fill opacity':'Opacidade do preenchimento','Metadata':'Metadados','Downloaded':'Descarregado',
   'Source date':'Data da fonte','Not reported':'Não indicada','RIGHTS_REVIEW':'Direitos em revisão',
   'STALE':'Aguarda atualização','UNAVAILABLE':'Indisponível','READY':'Disponível',

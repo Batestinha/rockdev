@@ -76,6 +76,19 @@ the snapshot in one transaction. Superseded/failed attempts do not replace the
 previous complete snapshot. Staging is deleted after completion/failure/release
 and fenced on claim recovery. Uploaded inline snapshots retain their 64 MiB limit.
 
+Source validation checks coordinates in place instead of deep-copying large
+geometry arrays. Canonical feature hashes stream coordinate arrays through a small buffer and stay
+byte-compatible with existing snapshot receipts. Staging serializes each batch
+once; completion reads and validates one retained feature at a time. These bounds
+avoid the heap exhaustion seen during the first biosphere zoning import in the
+512 MiB API container, whose default V8 heap limit is 256 MiB.
+
+Enabled layers with no first snapshot display **Waiting for first download**,
+including sources the scheduler has not claimed yet. Failed imports and disabled
+sources remain unavailable; ZIF retains its rights-review state. After releasing
+the importer fix, the normal worker reclaims expired attempts and discards only
+their incomplete staging. No manual snapshot or selection reset is needed.
+
 ## Map and selection behavior
 
 Thematic layers are translucent map layers above imagery/geology and below
@@ -138,3 +151,15 @@ Read-only upstream checks verified the configured metadata fields and stable
 identifiers. Real adapter runs streamed all 54 PEAP points and 184 PROF subregions
 in memory, including the PEAP query fallback and PROF identity correction. The
 complete national catalog has not been acquired or published during implementation.
+
+The heap regression runs with `node services/api/test/scanning-source-memory.mjs`:
+29 synthetic features, 580,029 positions and an 80 MB application-memory baseline
+complete under a 256 MiB heap, peaking at about 371 MiB RSS. The previous importer
+fails the same case with heap exhaustion. Twenty codec cases check coordinate
+validation and digest parity. The object/staging and source-maintenance PostGIS
+fixtures also pass with the corrected importer.
+
+A separate read-only upstream check acquired and verified all 57 ICNF biosphere
+zoning features (32,538,084 normalized bytes) under the same heap limit and baseline,
+peaking at about 427 MiB RSS. Its downloaded scratch files were removed and no
+production snapshot was published by the check.
