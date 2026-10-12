@@ -4,6 +4,13 @@ import { platformOperationId } from "../src/platform-operation.js";
 describe("Platform operation projection", () => {
   it.each([
     ["GET", "/v5/rockdev/map-catalog", "rockdev.get.v5.map-catalog"],
+    ["GET", "/v1/rockdev/overlays", "rockdev.get.v1.overlays"],
+    ["GET", "/v1/rockdev/overlays/features?q=Arrabida", "rockdev.get.v1.overlays.features"],
+    ["POST", "/v1/rockdev/overlays/identify", "rockdev.post.v1.overlays.identify"],
+    ["POST", "/v1/rockdev/overlays/object", "rockdev.post.v1.overlays.object"],
+    ["POST", "/v1/rockdev/overlays/preview", "rockdev.post.v1.overlays.preview"],
+    ["POST", "/v1/rockdev/overlays/install-icnf", "rockdev.post.v1.overlays.install-icnf"],
+    ["GET", "/v1/rockdev/overlays/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/tiles/12/1900/1560.mvt", "rockdev.get.v1.overlays.by-sourceId.by-snapshotId.tiles.by-z.by-x.by-y.mvt"],
     ["GET", "/v4/rockdev/map-preferences", "rockdev.get.v4.map-preferences"],
     ["PATCH", "/v4/rockdev/map-preferences", "rockdev.patch.v4.map-preferences"],
     ["POST", "/v4/rockdev/navigation/route", "rockdev.post.v4.navigation.route"],

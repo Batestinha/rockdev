@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "5e228b7d04d2d2ac317bade821e50b909b3186ec7e54dfeaf2def618fca1a63a",
+  "catalogueSha256": "5e6591c054c8306bff642cf346461861a64791beceb6e0b979d66b2d6ece4cbd",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2476,6 +2476,54 @@
       "routeTemplate": "/v12/rockdev/map-packs/:packId/file",
       "parameterPatterns": {
         "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.overlays",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/overlays",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.overlays.install-icnf",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/overlays/install-icnf",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.overlays.features",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/overlays/features",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.overlays.identify",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/overlays/identify",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.overlays.object",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/overlays/object",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.overlays.preview",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/overlays/preview",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.overlays.by-sourceId.by-snapshotId.tiles.by-z.by-x.by-y.mvt",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/overlays/:sourceId/:snapshotId/tiles/:z/:x/:y.mvt",
+      "parameterPatterns": {
+        "sourceId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "z": "[0-9]{1,2}",
+        "x": "[0-9]{1,10}",
+        "y": "[0-9]{1,10}"
       }
     }
   ]

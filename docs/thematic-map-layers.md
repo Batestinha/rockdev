@@ -16,7 +16,9 @@ Registered ICNF endpoints and identity fields are fixed to the reviewed manifest
 changing refresh frequency or disabling a source cannot misattribute a different
 provider's data to ICNF.
 
-The implementation has not been deployed or activated as part of this task.
+Deployment requires the seven overlay routes in Platform's authorization catalog
+and the matching Rockdev operation projection. Deploy the API, browser and
+migration 279 together. Source installation remains a separate administrator action.
 
 ## Acquisition manifest
 
