@@ -188,12 +188,13 @@ try{
   const diagnostics=await page.evaluate(()=>({react:window.workspaceDiscoveryFixture?.reactErrors,map:window.workspaceDiscoveryFixture?.mapErrors}));
   assert.equal(diagnostics.react?.length??0,0,'React failed');assert.equal(fixture.errors.length,0,'Fixture API mismatches');record('browser-diagnostics',diagnostics);
 }catch(error){
+  process.exitCode=1;
   errors.push({stage,message:stage==='machine-login'?'Fresh machine login or role verification failed':String(error).slice(0,500)});
-  if(authenticated&&page.url().startsWith('http://127.0.0.1:'))await writeFile(join(args.output,'failure-dom.json'),JSON.stringify({text:await visibleText(),queueEvents:await page.evaluate(()=>window.queueClickEvents??[]),menuItems:await page.evaluate(()=>[...document.querySelectorAll('[role=menuitem]')].map(e=>({text:e.textContent,disabled:e.getAttribute('aria-disabled'),height:e.getBoundingClientRect().height,visible:e.getClientRects().length}))),requests:fixture?.requests,fixtureErrors:fixture?.errors},null,2)+'\n');
+  if(authenticated&&page.url().startsWith('http://127.0.0.1:'))await writeFile(join(args.output,'failure-dom.json'),JSON.stringify({text:await visibleText().catch(()=>'<browser unavailable>'),queueEvents:await page.evaluate(()=>window.queueClickEvents??[]).catch(()=>[]),menuItems:await page.evaluate(()=>[...document.querySelectorAll('[role=menuitem]')].map(e=>({text:e.textContent,disabled:e.getAttribute('aria-disabled'),height:e.getBoundingClientRect().height,visible:e.getClientRects().length}))).catch(()=>[]),requests:fixture?.requests,fixtureErrors:fixture?.errors},null,2)+'\n');
   if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
   process.exitCode=1;
 }finally{
-  await writeFile(join(args.output,'report.json'),JSON.stringify({sourceCommit,...resources,authenticated,checks,errors,fixtureErrors:fixture?.errors??[],passed:!process.exitCode},null,2)+'\n');
+  await writeFile(join(args.output,'report.json'),JSON.stringify({sourceCommit,...resources,authenticated,checks,errors,fixtureErrors:fixture?.errors??[],passed:errors.length===0&&!process.exitCode},null,2)+'\n');
   const bounded=async fn=>{let timer;try{await Promise.race([fn(),new Promise(resolve=>{timer=setTimeout(resolve,5000);})]);}catch{}finally{clearTimeout(timer);}};
   if(context)await bounded(()=>context.close());if(webdriver)await webdriver.close().catch(()=>{});if(device)await bounded(()=>device.close());
   if(args.browser==='waydroid-chromium')spawnSync('adb',['-s',serial,'shell','am','force-stop','org.chromium.chrome']);
