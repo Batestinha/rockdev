@@ -237,8 +237,14 @@ export class DiscoveryLearningService {
       coalesce(a.model_sha256=m.sha256 AND a.invalidated,false) invalidated,m.model->'metrics' metrics,m.model->'reasonCodes' "reasonCodes"
       FROM rockdev.discovery_point_rank_models m LEFT JOIN rockdev.discovery_point_rank_active a ON a.kind=m.kind
       ORDER BY m.created_at DESC,m.sha256 LIMIT 50`);
-    return DiscoveryLearningHistorySchema.parse({pointEvaluations:point.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),evaluations:evaluations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),
+    const result=DiscoveryLearningHistorySchema.parse({pointEvaluations:point.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),evaluations:evaluations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()})),
       activations:activations.rows.map(row=>({...row,createdAt:row.createdAt.toISOString()}))});
+    // Compatible readers deploy before the web/policy cutover. Old clients use
+    // strict schemas and must not receive new fields during that interval.
+    if(!(await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount){
+      const {pointEvaluations:_point,...legacy}=result;return legacy;
+    }
+    return result;
   }
   async status() {
     const pointCloud=Boolean((await this.pool.query("SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1'")).rowCount);

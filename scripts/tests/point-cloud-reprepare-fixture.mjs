@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {captureScanningInputs,policyMaskForCell} from '../../services/api/src/rockdev/scanning-plan-service.ts';
 import {prepareScanningSelectionBatch,commandScanningSelection} from '../../services/api/src/rockdev/scanning-selection-service.ts';
+import {DiscoveryLearningService} from '../../services/api/src/rockdev/discovery-learning-service.ts';
 import {pointCommunityChecks} from './point-community-fixture.mjs';
 import {discoveryDigest} from '../../services/api/src/rockdev/discovery-support.ts';
 const db=new pg.Client({host:'127.0.0.1',port:5432,user:'rockdev_owner',database:'rockdev',connectionTimeoutMillis:5000});
@@ -14,6 +15,7 @@ try{
   await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='10s'");
   assert.equal((await db.query('SELECT current_database() name')).rows[0].name,'rockdev');
   assert.equal((await db.query('SELECT engine FROM rockdev.discovery_processing_policy')).rows[0].engine,'LEGACY');
+  check('legacy-history-keeps-strict-response-shape',!('pointEvaluations' in await new DiscoveryLearningService({query:(...args)=>db.query(...args)}).history()));
   const actor=randomUUID(),boundary=randomUUID(),plan=randomUUID(),oldBatch=randomUUID(),queued=randomUUID(),draft=randomUUID(),sha='7'.repeat(64);
   await db.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
     VALUES($1,$1,ST_Multi(ST_Transform(ST_MakeEnvelope(-1024,-1024,4096,4096,3763),4326)),$2,$2,$3,clock_timestamp())`,[boundary,sha,actor]);
