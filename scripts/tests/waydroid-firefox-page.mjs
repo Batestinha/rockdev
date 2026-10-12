@@ -24,7 +24,9 @@ export async function waydroidFirefox({binary,runtime,serial}){
     for(let i=0;i<100;i++){if(await request('/status').catch(()=>false))break;await pause(100);}
     const result=await request('/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{
       androidPackage:'org.mozilla.firefox',androidDeviceSerial:serial,
-      androidIntentArguments:['-a','android.intent.action.VIEW','-d','https://rockdev.topomare.de'],
+      // Mozilla bug 2064671: continuous onboarding otherwise leaves WebDriver
+      // attached to an invisible GeckoView. This flag is for automation only.
+      androidIntentArguments:['-a','android.intent.action.VIEW','-d','https://rockdev.topomare.de','--ez','automationtest','true'],
       prefs:{'browser.shell.checkDefaultBrowser':false}}}}});
     session=result.sessionId;
     await writeFile(join(runtime,'session-resource.json'),JSON.stringify({sessionId:session,serial,profile:result.capabilities['moz:profile'],browserVersion:result.capabilities.browserVersion})+'\n');
