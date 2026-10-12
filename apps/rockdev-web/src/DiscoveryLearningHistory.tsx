@@ -22,7 +22,7 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
   return <Space direction="vertical" style={{width:"100%"}}>
     {error?<Alert type="warning" message={tm(error)}/>:null}
     {history&&!history.evaluations.length&&!history.pointEvaluations.length?<Typography.Paragraph type="secondary">{t("No held-out evaluations yet. Models activate only after enough reviewed examples pass the quality checks.")}</Typography.Paragraph>:null}
-    <Collapse items={(history?.pointEvaluations??[]).map(e=>({key:e.sha256,label:<Space wrap>{humanKind(e.kind)} · {new Date(e.createdAt).toLocaleString()}<Tag>{e.active?t("Active ranking"):e.invalidated?t("Invalidated by correction"):e.accepted?t("Quality gate passed"):t("Not promoted")}</Tag></Space>,children:<Space direction="vertical">
+    <Collapse items={(history?.pointEvaluations??[]).map(e=>({key:e.sha256,label:<Space wrap>{humanKind(e.kind)} · {new Date(e.createdAt).toLocaleString()}<Tag>{e.active?t("Active ranking"):e.invalidated?t("Inactive ranking"):e.accepted?t("Quality gate passed"):t("Not promoted")}</Tag></Space>,children:<Space direction="vertical">
       <Typography.Text>{t("Point-cloud community ranking. AUC compares ordering at explicitly recorded locations; unreviewed areas remain unknown.")}</Typography.Text>
       {Object.entries(e.metrics).map(([partition,m])=><Typography.Text key={partition}>{partition}: AUC {m.auc?.toFixed(3)??'—'} · {t("Previous")} {m.baselineAuc?.toFixed(3)??'—'} · {m.positives} / {m.negatives} · {m.areas} {t("Geographic areas")}</Typography.Text>)}
       <Typography.Text code copyable>{e.sha256}</Typography.Text>

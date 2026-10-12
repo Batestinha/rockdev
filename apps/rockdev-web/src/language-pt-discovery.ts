@@ -3,7 +3,7 @@ export const portugueseDiscovery:Record<string,string>={
   'Community point-cloud learning is paused.':'A aprendizagem comunitária de nuvens de pontos está em pausa.',
   'Point-cloud ranking learns from normal use. Promotion needs 10 positive and 10 negative decisions across at least two separate evaluation areas per partition, with ranking AUC at least 0.75 and improved by 0.01. These partial labels do not establish area precision or recall.':'A ordenação por nuvens de pontos aprende com a utilização habitual. A promoção exige 10 decisões positivas e 10 negativas distribuídas por pelo menos duas áreas de avaliação separadas em cada partição, com AUC de ordenação de pelo menos 0,75 e melhoria de 0,01. Estes rótulos parciais não estabelecem a precisão nem a sensibilidade por área.',
   'Point-cloud community ranking. AUC compares ordering at explicitly recorded locations; unreviewed areas remain unknown.':'Ordenação comunitária por nuvens de pontos. A AUC compara a ordenação nos locais explicitamente registados; as áreas não revistas permanecem desconhecidas.',
-  'Active ranking':'Ordenação ativa','Invalidated by correction':'Invalidado por correção',
+  'Active ranking':'Ordenação ativa','Inactive ranking':'Ordenação inativa',
 
   'Inland-water coverage must be imported and verified before scanning. Ask an administrator to update the source data.':'A cobertura das águas interiores tem de ser importada e verificada antes da análise. Peça a um administrador para atualizar os dados da fonte.',
   'Original LAZ points are required. Ask an administrator to acquire or register the point-cloud source.':'São necessários os pontos LAZ originais. Peça a um administrador para obter ou registar a fonte da nuvem de pontos.',
