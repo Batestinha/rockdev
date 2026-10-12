@@ -117,3 +117,4 @@ export * from './rockdev-map-preferences.js';
 export * from './rockdev-navigation.js';
 export * from './outdoor-presentation.js';
 export * from './outdoor-features.js';
+export * from './rockdev-overlays.js';

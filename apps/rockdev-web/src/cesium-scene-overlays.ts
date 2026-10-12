@@ -137,7 +137,7 @@ export class CesiumSceneOverlays {
         restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke)}});
   }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
-    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing:string}){
+    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string}){
     const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
     polygons.forEach((rings,index)=>{
       if(!rings[0]?.length)return;const key=id+':'+index;
@@ -210,6 +210,13 @@ export class CesiumSceneOverlays {
         props.geographicSelection.name,this.glyph('⌖'),40,true);
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
+      for(const f of props.thematicFeatures??[]){
+        if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph('•',f.color),14);
+        else{
+          this.area(source,'thematic:'+f.key,f.geometry,f.color,f.opacity,f.outline!==undefined?0:f.highlight?3:1.5,f.color,undefined,false,{zIndex:f.highlight?998:-30});
+          f.outline?.forEach((line,index)=>this.line(source,`thematic:${f.key}:outline:${index}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
+        }
+      }
       for(const item of orderedContainerFootprints(props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]))){
         const place=item.place,style=containerFootprintStyle(place.kind,item.active,props.containerColors);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,

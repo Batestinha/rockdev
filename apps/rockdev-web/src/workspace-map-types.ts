@@ -61,6 +61,7 @@ export type WorkspaceMapProps = {
   creditContainer?:HTMLElement|null;
   mapAttributions?:readonly {text:string;url:string}[];
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
+  thematicFeatures?:readonly import('./thematic-features.js').ThematicFeature[];
   onRasterError?:(message:string|undefined)=>void;
   inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
   coverageMode?:DiscoveryCoverageMode;coverageOpacity?:number;

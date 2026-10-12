@@ -6,13 +6,15 @@ import {
   ScanningSelectionMutationResponseSchema,ScanningSelectionOrderRequestSchema,ScanningSelectionQueueControlRequestSchema,
   ScanningSelectionSchema,ScanningSourceConfigureRequestSchema,ScanningSourceFeatureListSchema,ScanningSourceListSchema,
   ScanningSourceRefreshCompleteRequestSchema,ScanningSourceRefreshFailRequestSchema,ScanningSourceRefreshRequestSchema,
-  type ScanningSelection,type ScanningSelectionCommand,
+  type ScanningSelection,type ScanningSelectionCommand,type IcnfOverlayDefinition,
 } from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {captureScanningInputs,readScanningInputs,scanningLock,type ScanningInputs} from './scanning-plan-service.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 import {scanningSourceCapabilities,validateScanningSourceAdapter} from './scanning-source-adapters.js';
+import {verifyStagedSource} from './scanning-source-staging.js';
+import {resolveOverlayObjects,overlayRequestedCells} from './overlay-service.js';
 
 type SelectionRow={id:string;actor_user_id:string;name:string;kind:'FRESH'|'MAINTENANCE';
   state:'DRAFT'|'QUEUED'|'PAUSED'|'CANCELLED'|'COMPLETED';geology_filter:boolean;settlement_filter:boolean;
@@ -65,6 +67,13 @@ export async function configureScanningSource(pool:DatabasePool,actor:string,raw
     await queueLock(db);const prior=await retained(db,request.requestId,sha);if(prior)return prior;
     const current=(await db.query<{revision:string}>('SELECT revision FROM rockdev.scanning_source_packages WHERE id=$1 FOR UPDATE',[request.id])).rows[0];
     if(Number(current?.revision??0)!==request.expectedRevision)discoveryFail('scanning_source_revision_conflict','The source package changed; refresh before saving');
+    const overlay=(await db.query<{definition:IcnfOverlayDefinition}>('SELECT definition FROM rockdev.overlay_sources WHERE source_id=$1',[request.id])).rows[0]?.definition;
+    if(overlay?.key.startsWith('icnf.')){
+      const adapter={key:'arcgis-feature-service',kind:'LIVE_SERVICE',config:{url:overlay.url,idProperty:overlay.idProperty,
+        nameProperty:overlay.nameProperty,readMetadata:true,...(overlay.queryMode?{queryMode:overlay.queryMode}:{})}};
+      if(request.key!==overlay.key||discoveryDigest(request.adapter)!==discoveryDigest(adapter))
+        discoveryFail('overlay_source_configuration','The registered ICNF service and feature identity are fixed. Create a separate source package for another service.');
+    }
     if(current)await db.query(`UPDATE rockdev.scanning_source_packages SET key=$2,label=$3,adapter_key=$4,adapter_kind=$5,
       adapter_config=$6,refresh_days=$7,enabled=$8,revision=revision+1,
       next_refresh_at=CASE WHEN (adapter_key,adapter_kind,adapter_config) IS DISTINCT FROM ($4,$5,$6::jsonb) THEN clock_timestamp()
@@ -131,10 +140,12 @@ export async function claimScanningSourceRefresh(pool:DatabasePool,adapterKeys:r
       UPDATE rockdev.scanning_source_snapshots s SET claim_token=$2,claim_until=clock_timestamp()+interval '10 minutes',
         claim_attempts=claim_attempts+1 FROM candidate WHERE s.id=candidate.id RETURNING s.id,s.adapter,s.claim_attempts`,
       [adapterKeys,claimToken])).rows[0];
+    if(row)await db.query('DELETE FROM rockdev.scanning_source_staged_features WHERE snapshot_id=$1',[row.id]);
     return row?{snapshotId:row.id,claimToken,adapter:row.adapter,attempt:row.claim_attempts}:undefined;
   });
 }
 export async function releaseScanningSourceClaim(db:DiscoveryDatabase,claim:ScanningSourceClaim){
+  await db.query('DELETE FROM rockdev.scanning_source_staged_features WHERE snapshot_id=$1 AND claim_token=$2',[claim.snapshotId,claim.claimToken]);
   await db.query(`UPDATE rockdev.scanning_source_snapshots SET claim_token=NULL,claim_until=NULL,claim_attempts=greatest(0,claim_attempts-1)
     WHERE id=$1 AND state='PENDING' AND claim_token=$2`,[claim.snapshotId,claim.claimToken]);
 }
@@ -148,29 +159,43 @@ export async function completeScanningSourceRefresh(pool:DatabasePool,actor:stri
   const request=ScanningSourceRefreshCompleteRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
   if(JSON.stringify(request.features).length>64*1024**2)discoveryFail('scanning_source_snapshot_bound','Source snapshot exceeds 64 MiB');
   return discoveryTransaction(pool,async db=>{
+    await db.query('SET LOCAL statement_timeout=120000');
     await queueLock(db);const prior=await retained(db,request.requestId,sha);if(prior)return prior;
     const snapshot=(await db.query<SnapshotRow>(
       'SELECT source_id,state,claim_token,claim_until>clock_timestamp() claim_current FROM rockdev.scanning_source_snapshots WHERE id=$1 FOR UPDATE',[request.snapshotId])).rows[0];
     if(!snapshot)discoveryFail('scanning_source_snapshot_missing','Choose a pending source refresh');
     if(snapshot.state!=='PENDING')discoveryFail('scanning_source_snapshot_terminal','This source refresh is already complete');
     checkSourceClaim(snapshot,request.claimToken);
-    const inserted=await db.query(`INSERT INTO rockdev.scanning_source_features(snapshot_id,feature_key,name,properties,geometry)
+    const count=request.staged?.featureCount??request.features.length;
+    if(request.staged)await verifyStagedSource(db,{snapshotId:request.snapshotId,claimToken:request.claimToken!},request.staged);
+    const inserted=await db.query(`WITH input AS (
+      SELECT item FROM jsonb_array_elements($2::jsonb) item WHERE NOT $4
+      UNION ALL SELECT packet FROM rockdev.scanning_source_staged_features WHERE snapshot_id=$1 AND claim_token=$3 AND $4
+    ), normalized AS (
+      SELECT item,ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(item->'geometry'),4326)) geometry FROM input
+    ) INSERT INTO rockdev.scanning_source_features(snapshot_id,feature_key,name,properties,geometry)
       SELECT $1,item->>'id',item->>'name',coalesce(item->'properties','{}'),
-        ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(item->'geometry'),4326)),3))
-      FROM jsonb_array_elements($2::jsonb) item
-      WHERE NOT ST_IsEmpty(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(item->'geometry'),4326)),3))`,
-      [request.snapshotId,JSON.stringify(request.features)]);
-    if(inserted.rowCount!==request.features.length)discoveryFail('scanning_source_geometry','Every source feature must contain a non-empty polygon');
+        CASE WHEN GeometryType(geometry)='POINT' THEN geometry ELSE ST_Multi(ST_CollectionExtract(geometry,3)) END
+      FROM normalized WHERE NOT ST_IsEmpty(geometry) AND (GeometryType(geometry)='POINT' OR NOT ST_IsEmpty(ST_CollectionExtract(geometry,3)))`,
+      [request.snapshotId,JSON.stringify(request.features),request.claimToken??null,Boolean(request.staged)]);
+    if(inserted.rowCount!==count)discoveryFail('scanning_source_geometry','Every source feature must contain a non-empty polygon or point');
+    // Build small indexed display pieces, while retaining complete exact geometry.
+    await db.query(`INSERT INTO rockdev.overlay_feature_parts(snapshot_id,feature_key,part,geometry)
+      SELECT f.snapshot_id,f.feature_key,row_number() OVER(PARTITION BY f.feature_key)::int,p.geometry
+      FROM rockdev.scanning_source_features f CROSS JOIN LATERAL
+        ST_Subdivide(ST_Transform(ST_Intersection(f.geometry,ST_MakeEnvelope(-180,-85,180,85,4326)),3857),256) p(geometry)
+      WHERE f.snapshot_id=$1 AND NOT ST_IsEmpty(p.geometry)`,[request.snapshotId]);
     await db.query(`UPDATE rockdev.scanning_source_snapshots SET state='COMPLETE',acquired_at=$2,completed_at=clock_timestamp(),
       sha256=$3,source_version=$4,feature_count=$5,acquisition=$6,normalized_sha256=$7 WHERE id=$1`,
-      [request.snapshotId,request.acquiredAt,request.sha256,request.sourceVersion,request.features.length,JSON.stringify(request.acquisition),discoveryDigest(request.features)]);
+      [request.snapshotId,request.acquiredAt,request.sha256,request.sourceVersion,count,JSON.stringify(request.acquisition),request.staged?.normalizedSha256??discoveryDigest(request.features)]);
     await db.query(`UPDATE rockdev.scanning_source_packages p SET active_snapshot_id=$2,last_complete_at=clock_timestamp(),
       next_refresh_at=clock_timestamp()+make_interval(days=>p.refresh_days),updated_at=clock_timestamp()
       WHERE p.id=$1 AND p.revision=(SELECT source_revision FROM rockdev.scanning_source_snapshots WHERE id=$2)
         AND (p.active_snapshot_id IS NULL OR
         (SELECT created_at FROM rockdev.scanning_source_snapshots WHERE id=p.active_snapshot_id)
           <=(SELECT created_at FROM rockdev.scanning_source_snapshots WHERE id=$2))`,[snapshot.source_id,request.snapshotId]);
-    const response={snapshotId:request.snapshotId,sourceId:snapshot.source_id,state:'COMPLETE',featureCount:request.features.length};
+    await db.query('DELETE FROM rockdev.scanning_source_staged_features WHERE snapshot_id=$1',[request.snapshotId]);
+    const response={snapshotId:request.snapshotId,sourceId:snapshot.source_id,state:'COMPLETE',featureCount:count};
     await record(db,request.requestId,null,actor,'SOURCE_REFRESH_COMPLETE',sha,response);return response;
   });
 }
@@ -186,6 +211,7 @@ export async function failScanningSourceRefresh(pool:DatabasePool,actor:string,r
     checkSourceClaim(snapshot,request.claimToken);
     await db.query(`UPDATE rockdev.scanning_source_snapshots SET state='FAILED',completed_at=clock_timestamp(),failure=$2 WHERE id=$1`,
       [request.snapshotId,request.failure]);
+    await db.query('DELETE FROM rockdev.scanning_source_staged_features WHERE snapshot_id=$1',[request.snapshotId]);
     // The active complete snapshot is deliberately untouched.
     await db.query(`UPDATE rockdev.scanning_source_packages SET next_refresh_at=clock_timestamp()+interval '1 day',updated_at=clock_timestamp()
       WHERE id=$1 AND revision=(SELECT source_revision FROM rockdev.scanning_source_snapshots WHERE id=$2)`,[snapshot.source_id,request.snapshotId]);
@@ -340,6 +366,9 @@ async function insertGeometry(db:DiscoveryDatabase,row:SelectionRow,geometry:unk
 async function insertSource(db:DiscoveryDatabase,row:SelectionRow,snapshotId:string,featureIds:string[]|undefined){
   const snapshot=(await db.query<{state:string}>(`SELECT state FROM rockdev.scanning_source_snapshots WHERE id=$1`,[snapshotId])).rows[0];
   if(snapshot?.state!=='COMPLETE')discoveryFail('scanning_source_snapshot_incomplete','Choose a complete source snapshot');
+  if((await db.query(`SELECT 1 FROM rockdev.scanning_source_features WHERE snapshot_id=$1
+    AND ($2::text[] IS NULL OR feature_key=ANY($2)) AND ST_Dimension(geometry)<>2 LIMIT 1`,[snapshotId,featureIds??null])).rowCount)
+    discoveryFail('scanning_source_not_polygon','Only polygon objects can select scan cells');
   if(featureIds&&new Set(featureIds).size!==featureIds.length)discoveryFail('scanning_source_features_duplicate','Choose each source feature once');
   await db.query(`INSERT INTO rockdev.scanning_selection_sources(selection_id,snapshot_id,whole_dataset) VALUES($1,$2,$3)
     ON CONFLICT(selection_id,snapshot_id) DO UPDATE SET whole_dataset=rockdev.scanning_selection_sources.whole_dataset OR excluded.whole_dataset`,
@@ -414,6 +443,27 @@ export async function commandScanningSelection(pool:DatabasePool,actor:string,ra
       }
       case 'ADD_GEOMETRY': detail={...request,added:await insertGeometry(db,row,request.geometry)};rebuild=row.state!=='DRAFT';break;
       case 'ADD_SOURCE': detail={...request,added:await insertSource(db,row,request.snapshotId,request.featureIds)};rebuild=row.state!=='DRAFT';break;
+      case 'ADD_OBJECTS': {
+        if(row.state!=='DRAFT')discoveryFail('overlay_selection_not_draft','Add objects to a draft before queueing');
+        const objects=await resolveOverlayObjects(db,request.objects);
+        for(const object of objects){
+          const ref=object.detail.ref;
+          await db.query(`INSERT INTO rockdev.scanning_selection_objects(selection_id,reference_sha256,reference,name,geometry_sha256)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[row.id,discoveryDigest(ref),JSON.stringify(ref),object.detail.name,object.detail.geometrySha256]);
+          if(ref.kind==='SOURCE'){
+            await db.query(`INSERT INTO rockdev.scanning_selection_sources(selection_id,snapshot_id,whole_dataset)
+              VALUES($1,$2,false) ON CONFLICT DO NOTHING`,[row.id,ref.snapshotId]);
+            await db.query(`INSERT INTO rockdev.scanning_selection_source_features(selection_id,snapshot_id,feature_key)
+              VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[row.id,ref.snapshotId,ref.featureId]);
+          }
+        }
+        const added=await db.query(`WITH ${overlayRequestedCells}
+          INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
+          SELECT $2,cell_x,cell_y,'SOURCE' FROM cells WHERE $3='FRESH' OR EXISTS(
+            SELECT 1 FROM rockdev.scanning_selected_cell_lineage l WHERE l.cell_x=cells.cell_x AND l.cell_y=cells.cell_y)
+          ON CONFLICT DO NOTHING`,[JSON.stringify(objects.map(o=>o.geometry.toString('hex'))),row.id,row.kind]);
+        detail={...request,added:added.rowCount,objects:objects.map(o=>({ref:o.detail.ref,name:o.detail.name,geometrySha256:o.detail.geometrySha256}))};break;
+      }
       case 'REMOVE_SOURCE':
         await db.query('DELETE FROM rockdev.scanning_selection_source_features WHERE selection_id=$1 AND snapshot_id=$2',[row.id,request.snapshotId]);
         await db.query('DELETE FROM rockdev.scanning_selection_sources WHERE selection_id=$1 AND snapshot_id=$2',[row.id,request.snapshotId]);

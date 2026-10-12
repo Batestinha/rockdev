@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {describe,expect,it,vi} from 'vitest';
 import {lookup} from 'node:dns/promises';
 import {acquireScanningSource,publicIpv4,publicSourceUrl,readPublicSource,type SourceRead} from '../src/rockdev/scanning-source-adapters.js';
+import {canonicalJson} from '@topomare/rockdev-contracts';
 
 vi.mock('node:dns/promises',()=>({lookup:vi.fn()}));
 const polygon={type:'Polygon',coordinates:[[[-9,38],[-8,38],[-8,39],[-9,38]]]};
@@ -102,5 +103,42 @@ describe('dataset-independent source acquisition',()=>{
   });
   it('never fetches an unknown adapter',async()=>{
     const read=vi.fn<SourceRead>();await expect(acquire('future-adapter',read)).rejects.toThrow(/not installed/);expect(read).not.toHaveBeenCalled();
+  });
+  it('preserves business IDs, designation and metadata while validating the independent ArcGIS OID inventory',async()=>{
+    const value=collection([4981]);value.features[0]!.properties={...value.features[0]!.properties,GlobalID:'stable-monsanto',tipo:'ZEC'} as typeof value.features[number]['properties'];
+    const read=vi.fn<SourceRead>().mockResolvedValueOnce(document({name:'REFLOA',copyrightText:'ICNF'}))
+      .mockResolvedValueOnce(document({count:1})).mockResolvedValueOnce(document({objectIdFieldName:'OBJECTID',objectIds:[4981]}))
+      .mockResolvedValueOnce(document(value)).mockResolvedValueOnce(document({objectIds:[4981]})).mockResolvedValueOnce(document({count:1}));
+    const result=await acquireScanningSource({key:'arcgis-feature-service',kind:'LIVE_SERVICE',config:{url:'https://source.example/layer',idProperty:'GlobalID',readMetadata:true}},new AbortController().signal,read);
+    expect(result.features[0]).toMatchObject({id:'stable-monsanto',properties:{OBJECTID:4981,tipo:'ZEC'}});
+    expect(result.acquisition.metadata).toEqual({name:'REFLOA',copyrightText:'ICNF'});
+  });
+  it('splits transfer-limited pages and streams verified batches with a normalized digest',async()=>{
+    const read=vi.fn<SourceRead>().mockResolvedValueOnce(document({count:2}))
+      .mockResolvedValueOnce(document({objectIdFieldName:'OBJECTID',objectIds:[1,2]}))
+      .mockResolvedValueOnce(document(collection([1],{exceededTransferLimit:true})))
+      .mockResolvedValueOnce(document(collection([1]))).mockResolvedValueOnce(document(collection([2])))
+      .mockResolvedValueOnce(document({objectIds:[1,2]})).mockResolvedValueOnce(document({count:2}));
+    const batches:unknown[][]=[];
+    const result=await acquireScanningSource({key:'arcgis-feature-service',kind:'LIVE_SERVICE',config:{url:'https://source.example/layer'}},
+      new AbortController().signal,read,async batch=>{batches.push(batch);});
+    expect(batches.map(b=>b.length)).toEqual([1,1]);expect(result.features).toEqual([]);
+    expect(result.staged).toEqual({featureCount:2,normalizedSha256:createHash('sha256').update(batches.flat().map(f=>canonicalJson(f)+'\n').join('')).digest('hex')});
+  });
+  it('does not accept ArcGIS error documents as empty or complete data',async()=>{
+    await expect(acquire('arcgis-feature-service',async()=>document({error:{code:400,message:'Query failed'}}))).rejects.toThrow(/error response/);
+  });
+  it('supports an explicitly bounded complete-query layer without sacrificing its ID proof',async()=>{
+    const read=vi.fn<SourceRead>().mockResolvedValueOnce(document({count:2}))
+      .mockResolvedValueOnce(document({objectIdFieldName:'OBJECTID',objectIds:[1,2]}))
+      .mockResolvedValueOnce(document(collection([1,2]))).mockResolvedValueOnce(document({objectIds:[1,2]})).mockResolvedValueOnce(document({count:2}));
+    const adapter={key:'arcgis-feature-service',kind:'LIVE_SERVICE' as const,config:{url:'https://source.example/points',queryMode:'ALL_FEATURES'}};
+    expect((await acquireScanningSource(adapter,new AbortController().signal,read)).features).toHaveLength(2);
+    expect(read.mock.calls[2]![0].searchParams.get('where')).toBe('1=1');
+    expect(read.mock.calls[2]![0].searchParams.has('objectIds')).toBe(false);
+    const oversized=vi.fn<SourceRead>().mockResolvedValueOnce(document({count:501}))
+      .mockResolvedValueOnce(document({objectIdFieldName:'OBJECTID',objectIds:Array.from({length:501},(_,i)=>i)}));
+    await expect(acquireScanningSource(adapter,new AbortController().signal,oversized)).rejects.toThrow(/500-feature/);
+    expect(oversized).toHaveBeenCalledTimes(2);
   });
 });

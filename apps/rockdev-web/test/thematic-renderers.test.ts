@@ -1,0 +1,75 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {Event as CesiumEvent,JulianDate,Color} from 'cesium';
+import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
+import {googleThematicFeatures} from '../src/google-thematic-features.js';
+import {updateThematicLayers} from '../src/map-thematic-layers.js';
+import {thematicTileOutline,type ThematicFeature} from '../src/thematic-features.js';
+const outer=[[-9,38],[-8,38],[-8,39],[-9,39],[-9,38]],hole=[[-8.9,38.1],[-8.9,38.2],[-8.8,38.2],[-8.8,38.1],[-8.9,38.1]];
+const feature:ThematicFeature={key:'area',name:'Area with hole',color:'#16a085',opacity:.2,highlight:false,geometry:{type:'Polygon',coordinates:[outer,hole]}};
+afterEach(()=>{vi.unstubAllGlobals();});
+describe('thematic geometry across native renderers',()=>{
+  it('removes tile clipping edges while keeping actual boundaries and holes',()=>{
+    const points=(ring:number[][])=>ring.map(([x,y])=>({x:x!,y:y!}));
+    const tile=points([[0,0],[4096,0],[4096,4096],[0,4096],[0,0]]);
+    const hole=points([[1000,1000],[1000,2000],[2000,2000],[2000,1000],[1000,1000]]);
+    const cut=points([[0,1000],[2000,1000],[2000,2000],[0,2000],[0,1000]]);
+    const lines=thematicTileOutline([tile,hole,cut],4096,{z:4,x:7,y:6});
+    expect(lines).toHaveLength(2);expect(lines[0]).toHaveLength(5);expect(lines[0]![0]).toEqual(lines[0]!.at(-1));
+    expect(lines[1]).toHaveLength(4);expect(lines[1]![0]![0]).toBe(lines[1]!.at(-1)![0]);
+    expect(lines[1]![0]).not.toEqual(lines[1]!.at(-1));
+  });
+  it('keeps holes in MapLibre and places thematic data between rasters and operational vectors',()=>{
+    const layers=[{id:'base',type:'background'},{id:'rockdev-raster-ortofotos',type:'raster'},
+      {id:'rockdev-overlay:roads',type:'line'},{id:'labels',type:'symbol'}];let data:GeoJSON.FeatureCollection|undefined;
+    const source={setData:(value:GeoJSON.FeatureCollection)=>{data=value;}},sources=new Map<string,typeof source>();
+    const map={getStyle:()=>({layers}),getSource:(id:string)=>sources.get(id),getLayer:(id:string)=>layers.find(l=>l.id===id),
+      addSource:(id:string,value:{data:GeoJSON.FeatureCollection})=>{data=value.data;sources.set(id,source);},
+      addLayer:(layer:typeof layers[number],before?:string)=>{layers.splice(before?layers.findIndex(l=>l.id===before):layers.length,0,layer);}};
+    updateThematicLayers(map as never,[feature]);expect(data!.features[0]!.geometry).toEqual(feature.geometry);
+    const order=layers.map(l=>l.id);expect(order.indexOf('rockdev-thematic-fill')).toBeGreaterThan(order.indexOf('rockdev-raster-ortofotos'));
+    expect(order.indexOf('rockdev-thematic-line')).toBeLessThan(order.indexOf('rockdev-overlay:roads'));
+    expect(order.at(-1)).toBe('rockdev-thematic-highlight');
+    updateThematicLayers(map as never,[{...feature,outline:[outer.slice(0,2)]}]);
+    expect(data!.features[0]!.properties!.separateOutline).toBe(true);
+    expect(data!.features[1]!.geometry).toEqual({type:'MultiLineString',coordinates:[outer.slice(0,2)]});
+    updateThematicLayers(map as never,[]);expect(data!.features).toEqual([]);expect(layers.map(l=>l.id)).toEqual(order);
+  });
+  it('gives Google both inner rings and ground ordering without turning area fills into click blockers',()=>{
+    const options:Record<string,unknown>[]=[];
+    class Polygon{path:unknown;innerPaths:unknown;constructor(value:Record<string,unknown>){options.push(value);}remove(){}}
+    const elements=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polygon3DElement:Polygon,Polyline3DElement:Polygon} as never,
+      [feature,{...feature,key:'preview',highlight:true},{...feature,key:'clipped',outline:[outer.slice(0,2)]}],()=>{});
+    expect((elements[0] as unknown as Polygon).innerPaths).toHaveLength(1);
+    expect((elements[0] as unknown as Polygon).path).toHaveLength(5);
+    expect(options).toEqual([expect.objectContaining({zIndex:-30,fillColor:'#16a08533',altitudeMode:'ground'}),expect.objectContaining({zIndex:998}),
+      expect.objectContaining({strokeWidth:0}),expect.objectContaining({zIndex:-30,strokeWidth:1.5,path:[{lng:-9,lat:38},{lng:-8,lat:38}]})]);
+  });
+  it('keeps Cesium holes, layer opacity and an outline above operational objects for previews',()=>{
+    vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
+    const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
+      scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
+      dataSources:{add:vi.fn(async()=>{}),remove:vi.fn()},camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
+    const overlays=new CesiumSceneOverlays(viewer as never,()=>0);
+    overlays.sync({hierarchyPlaces:[],thematicFeatures:[feature,{...feature,key:'preview',highlight:true},
+      {...feature,key:'clipped',outline:[outer.slice(0,2)]}]} as never,{west:-10,east:-7,south:37,north:40,zoom:10});
+    const polygon=overlays.data.entities.getById('thematic:area:0')!.polygon!;
+    expect(polygon.hierarchy!.getValue(JulianDate.now()).holes).toHaveLength(1);
+    expect(polygon.material!.getValue(JulianDate.now()).color).toEqual(Color.fromCssColorString('#16a085').withAlpha(.2));
+    expect(polygon.zIndex!.getValue()).toBe(-30);
+    expect(overlays.data.entities.getById('thematic:preview:0')!.polygon!.zIndex!.getValue()).toBe(998);
+    expect(overlays.data.entities.getById('thematic:clipped:0:edge:0')).toBeUndefined();
+    expect(overlays.data.entities.getById('thematic:clipped:outline:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(2);
+    overlays.sync({hierarchyPlaces:[],thematicFeatures:[]} as never,{west:-10,east:-7,south:37,north:40,zoom:10});
+    expect(overlays.data.entities.getById('thematic:area:0')).toBeUndefined();overlays.destroy();
+  });
+  it('picks a Google point at its retained coordinate and uses the source color',()=>{
+    class Marker extends EventTarget{children:unknown[]=[];append(value:unknown){this.children.push(value);}remove(){}}
+    class Pin{constructor(readonly options:Record<string,unknown>){}}
+    const inspect=vi.fn(),point:GeoJSON.Point={type:'Point',coordinates:[-9,38]};
+    const [marker]=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Marker3DInteractiveElement:Marker,PinElement:Pin} as never,
+      [{...feature,geometry:point}],inspect);
+    marker!.dispatchEvent(new Event('gmp-click'));
+    expect(inspect).toHaveBeenCalledWith([-9,38]);
+    expect((marker as unknown as Marker).children[0]).toMatchObject({options:{background:'#16a085'}});
+  });
+});

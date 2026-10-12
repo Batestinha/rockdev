@@ -7,7 +7,7 @@ export function updateRasterLayers(map:MapLibreMap,layers:readonly MapLayerDescr
   for(const layer of map.getStyle().layers.filter(l=>l.id.startsWith('rockdev-raster-')))
     if(!desired.has(layer.id)){map.removeLayer(layer.id);map.removeSource(layer.id);}
   const before=map.getStyle().layers.find(l=>!l.id.startsWith('rockdev-raster-')&&
-    (l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||
+    (l.id.startsWith('rockdev-thematic')||l.id.startsWith('rockdev-overlay:')||l.id.startsWith('rockdev-place')||l.id.startsWith('rockdev-detector')||
       l.id.startsWith('rockdev-scan')||l.id.startsWith('rockdev-geometry')||l.id.includes('annotation')||l.type==='symbol'))?.id;
   for(const state of [...states].reverse()) {
     const layer=layers.find(l=>l.id===state.id);if(!layer)continue;

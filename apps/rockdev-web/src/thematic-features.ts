@@ -1,0 +1,63 @@
+import {VectorTile} from '@mapbox/vector-tile';
+import Pbf from 'pbf';
+import {apiRequest} from '@topomare/rockdev-web-ui';
+import type {OverlayLayer,OverlayLayerState,OverlayObjectPreview} from '@topomare/rockdev-contracts';
+import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
+export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point;
+  color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
+export const THEMATIC_FEATURE_LIMIT=2000;
+/** MVT polygons close along tile edges. Those edges belong to the display
+ * clipping rectangle, not the source boundary, and must not be stroked. */
+export function thematicTileOutline(rings:readonly (readonly {x:number;y:number}[])[],extent:number,tile:{x:number;y:number;z:number}){
+  const lines:GeoJSON.Position[][]=[],scale=2**tile.z;
+  const position=(p:{x:number;y:number}):GeoJSON.Position=>[(tile.x+p.x/extent)/scale*360-180,
+    Math.atan(Math.sinh(Math.PI*(1-2*(tile.y+p.y/extent)/scale)))*180/Math.PI];
+  for(const ring of rings){let line:GeoJSON.Position[]=[];
+    for(let index=1;index<ring.length;index++){
+      const a=ring[index-1]!,b=ring[index]!,edge=a.x===b.x&&(a.x===0||a.x===extent)||a.y===b.y&&(a.y===0||a.y===extent);
+      if(edge){if(line.length>1)lines.push(line);line=[];continue;}
+      if(!line.length)line.push(position(a));line.push(position(b));
+    }
+    if(line.length>1)lines.push(line);
+  }
+  return lines;
+}
+export function overlayPreviewFeatures(preview:OverlayObjectPreview|undefined):ThematicFeature[]{
+  if(!preview)return [];
+  return [...preview.objects.flatMap((o,i)=>o.geometry?[{key:'object:'+i,name:o.name,geometry:o.geometry,color:'#e11d48',opacity:0,highlight:true}]:[]),
+    ...preview.cells.map(c=>({key:`preview:${c.x}:${c.y}`,name:`${c.x}, ${c.y}`,geometry:c.geometry,color:'#facc15',opacity:.05,highlight:true}))];
+}
+export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal){
+  const features:ThematicFeature[]=[];let coordinates=0,limited=false;
+  // One shared budget across all layers and all three map renderers.
+  const work=layers.flatMap(layer=>{const state=states.find(s=>s.id===layer.id);
+    return state?.visible&&layer.tiles?osmTiles(view,16).map(tile=>({layer,state,tile})):[];});
+  let next=0;
+  await Promise.all(Array.from({length:Math.min(4,work.length)},async()=>{
+    while(next<work.length){
+      signal.throwIfAborted();
+      if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=100000){limited=true;break;}
+      const {layer,state,tile}=work[next++]!,url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
+      const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
+      const reader=response.body?.getReader();if(!reader)continue;
+      const chunks:Uint8Array[]=[];let size=0;
+      try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
+        if(size>2*1024**2)throw Error('Map layer tile exceeds its display budget');chunks.push(part.value);}}
+      finally{await reader.cancel();reader.releaseLock();}
+      const bytes=new Uint8Array(size);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length;}
+      const decoded=new VectorTile(new Pbf(bytes)).layers.objects;if(!decoded)continue;
+      for(let index=0;index<decoded.length;index++){
+        if(index%16===0){await new Promise(resolve=>setTimeout(resolve,0));signal.throwIfAborted();}
+        const item=decoded.feature(index),geometry=item.toGeoJSON(tile.x,tile.y,tile.z).geometry;
+        if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point')continue;
+        const outline=geometry.type==='Point'?undefined:thematicTileOutline(item.loadGeometry(),item.extent,tile);
+        const count=(geometry.type==='Point'?1:geometry.type==='Polygon'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
+          geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
+        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;break;}
+        coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,
+          name:String(item.properties.name??layer.title),geometry,color:layer.color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
+      }
+    }
+  }));
+  return {features,limited};
+}

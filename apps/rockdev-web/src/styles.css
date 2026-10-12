@@ -1312,3 +1312,10 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-navigation-panel:not([open]){width:auto}
 .rockdev-navigation-panel>summary{position:sticky;top:0;z-index:2;box-sizing:border-box;min-height:36px;padding:8px 10px;font-weight:600;line-height:20px;cursor:pointer;background:var(--workspace-ffffff)}
 .navigation-panel-content{padding:0 10px 10px}
+.thematic-layer-panel>div{padding:6px 0;border-bottom:1px solid var(--workspace-d9d9d9)}
+.thematic-layer-panel summary,.overlay-object-picker>summary{cursor:pointer;padding:8px 0;font-weight:600}
+.thematic-layer-panel small,.overlay-object-picker small{display:block;font-size:12px}
+.overlay-object-picker{margin:10px 0;padding:8px;border:1px solid var(--workspace-d9d9d9);border-radius:6px}
+.overlay-object-picker .ant-select{width:100%}
+.overlay-object-picker dl{max-height:240px;overflow:auto;font-size:12px}
+.overlay-object-picker dt{font-weight:600}.overlay-object-picker dd{margin:0 0 5px;overflow-wrap:anywhere}

@@ -26,6 +26,10 @@ import {WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
+import {useThematicLayers} from './use-thematic-layers.js';
+import {OverlayLayersPanel} from './OverlayLayersPanel.js';
+import {overlayPreviewFeatures} from './thematic-features.js';
+import type {OverlayObjectPreview} from '@topomare/rockdev-contracts';
 import {useMapHierarchy} from './useMapHierarchy.js';
 import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
 import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
@@ -498,6 +502,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   const geologyRevision=raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision;
+  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport);
+  const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number}>();
+  const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
+  const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview)],[thematic.features,objectPreview]);
+  useEffect(()=>{if(workspace!=='discovery'||canvasTool!=='BROWSE')setPickingObjects(false);},[workspace,canvasTool]);
   useEffect(()=>{if(!mapContext)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
     if(offline.online)return;
@@ -1153,6 +1162,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
   const mapAttributions=workspaceMapAttributions(displayMapCatalog,mapAppearance.twoD.basemap,effectiveViewMode==='DGT_2D',
     !!(osm.layers.trails&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
+  mapAttributions.push(...thematic.layers.filter(l=>thematic.states.some(s=>s.id===l.id&&s.visible)).map(l=>({text:l.attribution,url:l.sourceUrl})));
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: t(statePresentation[value].label) })),
     [t],
@@ -1488,6 +1498,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       threeD={effectiveViewMode==='CESIUM_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={inspectRasterLayer}/>
+    <OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>
   </>;
   const mapInteractionNotices=<>
     {draftMarker&&!editorMap&&!createOpen?<div className="draft-marker-sheet">
@@ -1696,8 +1707,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   scanCoverageStale={discoveryProgress.coverageStale}
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
+                  thematicFeatures={thematicFeatures}
                   onRasterError={setRasterTileError}
-                  inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
+                  inspectCoordinate={pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>{
+                    if(pickingObjects)setObjectCoordinate({point:coordinate,revision:Date.now()});else void raster.inspect(coordinate);}}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
                   selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
                   onScanCoverageSelect={cellId=>navigateMapSelection({kind:'SCAN_CELL',cellId,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})})}
@@ -1859,6 +1872,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<ManualScanningSelectionsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
+            objects={{layers:thematic.layers,states:thematic.states,picking:pickingObjects,
+              ...(viewport?{zoom:viewport.zoom}:{}),
+              ...(objectCoordinate?{coordinate:objectCoordinate}:{}),...(geologyRevision?{geologyRevision}:{}),
+              onPicking:value=>{setPickingObjects(value);setCanvasTool('BROWSE');setTerrainTool('NONE');if(value)setMainView('map');},
+              onPreview:setObjectPreview,onLocate:coordinate=>setDiscoveryLocate({coordinate,revision:Date.now()})}}
             selecting={selectingScanCells} selection={prioritySelection} onSelecting={value=>{setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}
             onChanged={discoveryProgress.refresh}/>:null}
           {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
