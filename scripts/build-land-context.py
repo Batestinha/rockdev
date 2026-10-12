@@ -156,11 +156,16 @@ def retain(path, root, media_type):
     if not 0 < size <= MAX_DATABASE: raise ValueError('Artifact exceeds bound')
     sha = digest(path); key = 'discovery/artifacts/sha256/'+sha[:2]+'/'+sha
     destination = root/key; destination.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    created = True
     try: os.link(path,destination)
     except FileExistsError:
+        created = False
         if destination.stat().st_size != size or digest(destination) != sha: raise ValueError('Immutable artifact changed')
     os.chmod(destination,0o600)
-    return dict(key=key,sha256=sha,byteSize=size,mediaType=media_type)
+    artifact = dict(key=key,sha256=sha,byteSize=size,mediaType=media_type)
+    print(json.dumps({'event':'land-artifact-retained','artifact':artifact,'path':str(destination),'created':created,
+                      'owner':'Rockdev land data','retention':'Retained source/release evidence; remove only when unreferenced and recovery holds clear'}),flush=True)
+    return artifact
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('source',choices=SOURCES); parser.add_argument('work',type=Path); parser.add_argument('store',type=Path)
