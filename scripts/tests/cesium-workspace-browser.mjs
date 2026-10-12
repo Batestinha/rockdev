@@ -24,6 +24,7 @@ import {osmRoadArchiveFixture} from './osm-road-archive-fixture.mjs';
 import {longOrthophotoCredit,longProviderCredits} from './long-map-credit-fixture.mjs';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema} from '@topomare/rockdev-contracts';
 import {runWorkspaceNavigationChecks} from './workspace-navigation-browser-checks.mjs';
+import {navigationPortugalFixture} from './navigation-portugal-fixture.mjs';
 import {runOutdoorLegendChecks} from './outdoor-legend-browser-checks.mjs';
 
 process.umask(0o077);
@@ -36,6 +37,7 @@ const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.e
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
 const headed=process.env.ROCKDEV_TEST_HEADED==='1'||!retention;
 const navigationTesting=retention&&process.env.ROCKDEV_TEST_NAVIGATION==='1';
+const navigationRoute=navigationTesting?await navigationPortugalFixture():undefined;
 const legendTesting=retention&&process.env.ROCKDEV_TEST_OUTDOOR_LEGEND==='1';
 const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
 const refiningTerrain=providerTesting&&process.env.ROCKDEV_TEST_REFINING_TERRAIN==='1';
@@ -77,7 +79,8 @@ try{
   browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed,software:retention,firefoxPort:port}));
   graphics=await inspectBrowserRendering(browser,browserName,{headed,software:retention,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
   console.log(JSON.stringify({graphics,diagnosticOnly:true}));
-  const context=await browser.newContext({viewport:navigationTesting?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block'});page=await context.newPage();
+  const context=await browser.newContext({viewport:navigationTesting?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',
+    ...(navigationTesting?{permissions:['geolocation'],geolocation:{longitude:navigationRoute.waypoints[0].location[0],latitude:navigationRoute.waypoints[0].location[1],accuracy:1200}}:{})});page=await context.newPage();
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
   await page.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));});
   if(retention&&!providerTesting)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);
@@ -125,7 +128,7 @@ try{
       assert.equal(req.headers()['content-type']?.split(';')[0],'application/json','Navigation must send JSON to the real API parser');
       assert(['walking','cycling','car'].includes(req.postDataJSON().mode));
       if(navigationFailure)return route.fulfill({status:navigationFailure,json:{error:'navigation_fixture_failure'},headers});
-      return bytes(await readFile('apps/rockdev-web/test/fixtures/navigation/valhalla-osrm.json'),'application/json');
+      return json(navigationRoute);
     }
     if(navigationTesting&&path==='/api/v5/rockdev/geology/context')return route.fulfill({status:503,json:{error:'fixture_geology_unavailable'},headers});
     if(path==='/api/v4/rockdev/map-catalog')return json({...catalog,sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos')
@@ -135,6 +138,7 @@ try{
         {...catalog.sources.find(source=>source.kind==='VECTOR_TRAILS_PMTILES'),sourceId:'owned-trails',title:'Owned OSM trail fixture',
           archiveUrl:'https://browser-fixture.invalid/roads.pmtiles',archiveByteSize:roads.length}]:[])]});
     if(path==='/api/v4/rockdev/map-preferences')return json({schemaVersion:1,actorId:'10000000-0000-4000-8000-000000000099',categories:['OUTDOORS']});
+    if(path==='/api/v1/rockdev/overlays')return json({schemaVersion:1,layers:[]});
     if(path==='/api/v4/rockdev/map-layers')return json({...rasterMapLayers,generatedAt:new Date().toISOString()});
     if(path.startsWith('/api/v4/rockdev/map-layer-tiles/'))return bytes(raster);
     if(path==='/api/v2/rockdev/maps/3d/configuration')return json({schemaVersion:2,
@@ -190,9 +194,8 @@ try{
     if(legendTesting){
       await runOutdoorLegendChecks(page,{functional,visualChecks,output});
     }else if(navigationTesting){
-      await context.grantPermissions(['geolocation'],{origin:base});
-      await context.setGeolocation({longitude:-93.2,latitude:44.9,accuracy:5});
-      await runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure:status=>{navigationFailure=status;}});
+      await runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure:status=>{navigationFailure=status;},
+        setGeolocation:position=>context.setGeolocation(position)});
     }else if(providerTesting){
       await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
         ...(refiningTerrain?{refineTerrain:async()=>{

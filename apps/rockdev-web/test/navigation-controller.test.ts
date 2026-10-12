@@ -25,7 +25,38 @@ describe('Ferrostar foreground navigation',()=>{
     expect(controller.state.instruction).toBeTruthy();
     controller.stop();expect(clear).toHaveBeenCalledWith(7);expect(controller.state.phase).toBe('IDLE');expect(provider.stop).toHaveBeenCalled();
   });
-  it('does not resurrect a route after stop or let poor/stale fixes advance it',async()=>{
+  it('keeps approximate fixes visible, pauses guidance, and resumes progress with a fresh accurate fix',async()=>{
+    vi.stubGlobal('document',{visibilityState:'visible'});
+    let callback!:PositionCallback;
+    const geo={watchPosition:(fn:PositionCallback)=>{callback=fn;return 11;},clearWatch:vi.fn()} as unknown as Geolocation;
+    const provider={route:vi.fn(async()=>bytes),stop:vi.fn()};
+    const controller=new RockdevNavigationController(provider,()=>{},geo,async()=>core);
+    await controller.preview({origin:[24.7,59.4],destination:[24.73,59.45],mode:'walking',language:'en-US'});
+    const geometry=controller.state.route!.geometry,first=geometry[0]!,next=geometry[10]!,last=geometry.at(-1)!;
+    const fix=(point:typeof first,accuracy:number,timestamp=Date.now())=>callback({coords:{longitude:point.lng,latitude:point.lat,accuracy},timestamp} as GeolocationPosition);
+    controller.start();
+    fix(first,1200);
+    expect(controller.state.position).toEqual([first.lng,first.lat]);
+    expect(controller.state.horizontalAccuracy).toBe(1200);
+    expect(controller.state.locationStatus).toBe('APPROXIMATE');
+    expect(controller.state.progress).toBeUndefined();expect(controller.state.error).toMatch(/accuracy is low/);
+    fix(first,5);const initialProgress=controller.state.progress!;
+    expect(initialProgress.distanceRemaining).toBeGreaterThan(0);expect(controller.state.locationStatus).toBe('TRACKING');
+    expect(controller.state.error).toBeUndefined();
+    fix(last,1200);
+    expect(controller.state.position).toEqual([last.lng,last.lat]);
+    expect(controller.state.progress).toEqual(initialProgress);expect(controller.state.phase).toBe('NAVIGATING');
+    expect(geo.clearWatch).not.toHaveBeenCalled();expect(provider.route).toHaveBeenCalledOnce();
+    fix(first,5,Date.now()-31_000);
+    expect(controller.state.position).toEqual([last.lng,last.lat]);expect(controller.state.locationStatus).toBe('WAITING');
+    controller.follow(false);fix(next,5);
+    expect(controller.state.position).toEqual([next.lng,next.lat]);expect(controller.state.follow).toBe(false);
+    expect(controller.state.progress!.distanceRemaining).toBeLessThan(initialProgress.distanceRemaining);
+    expect(controller.state.locationStatus).toBe('TRACKING');expect(controller.state.error).toBeUndefined();
+    controller.follow(true);expect(controller.state.follow).toBe(true);controller.stop();
+    expect(geo.clearWatch).toHaveBeenCalledWith(11);
+  });
+  it('does not resurrect a route after stop',async()=>{
     vi.stubGlobal('document',{visibilityState:'visible'});
     let resolve!:(value:Uint8Array)=>void;const provider={route:()=>new Promise<Uint8Array>(r=>{resolve=r;}),stop:vi.fn()};
     const controller=new RockdevNavigationController(provider,()=>{},{} as Geolocation,async()=>core);

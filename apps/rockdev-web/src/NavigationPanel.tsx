@@ -6,7 +6,7 @@ import {useLanguage} from './language.js';
 export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnType<typeof useNavigation>;searchSelection?:GeographicSearchEntry|undefined}){
   const {t,language}=useLanguage(),[voice,setVoice]=useState(false),[error,setError]=useState<string>();
   const {state,controller,origin,destination,mode,setMode}=navigation;
-  const guiding=state.phase==='NAVIGATING',[open,setOpen]=useState(false);
+  const guiding=state.phase==='NAVIGATING',tracking=state.locationStatus==='TRACKING',[open,setOpen]=useState(false);
   useEffect(()=>{if(origin||destination)setOpen(true);},[origin,destination]);
   return <details className="rockdev-navigation-panel" aria-label={t('Navigation')} open={open}
     onToggle={event=>setOpen(event.currentTarget.open)}>
@@ -25,9 +25,12 @@ export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnT
       {state.phase==='PREVIEW'?<><Checkbox checked={voice} onChange={event=>setVoice(event.target.checked)}>{t('Spoken instructions')}</Checkbox>
         <Button type="primary" onClick={()=>controller.start(voice)}>{t('Start navigation')}</Button></>:null}
     </>:<>
-      <p role="status">{state.phase==='ARRIVED'?t('You have arrived'):state.instruction}</p>
-      {state.progress?<p>{Math.round(state.progress.distanceToNextManeuver)} m · {(state.progress.distanceRemaining/1000).toFixed(1)} km · {Math.ceil(state.progress.durationRemaining/60)} min</p>:null}
-      {guiding?<Button onClick={()=>controller.follow(true)}>{t('Recenter')}</Button>:null}
+      <p role="status">{state.phase==='ARRIVED'?t('You have arrived'):tracking?state.instruction:
+        state.locationStatus==='APPROXIMATE'?t('Showing your approximate location'):t('Waiting for a fresh location')}</p>
+      {guiding&&state.horizontalAccuracy!==undefined?<p>{t('Location accuracy: about {metres} m',{metres:Math.ceil(state.horizontalAccuracy)})}</p>:null}
+      {guiding&&state.locationStatus==='APPROXIMATE'?<p>{t('Enable precise location for this browser and move to open sky for turn-by-turn guidance.')}</p>:null}
+      {state.progress&&(!guiding||tracking)?<p>{Math.round(state.progress.distanceToNextManeuver)} m · {(state.progress.distanceRemaining/1000).toFixed(1)} km · {Math.ceil(state.progress.durationRemaining/60)} min</p>:null}
+      {guiding?<Button disabled={!state.position} onClick={()=>controller.follow(true)}>{t('Recenter')}</Button>:null}
     </>}
     {state.route&&state.phase==='PREVIEW'?<p>{(state.route.distance/1000).toFixed(1)} km · {Math.ceil(state.route.steps.reduce((n,step)=>n+step.duration,0)/60)} min</p>:null}
     {state.phase!=='IDLE'||state.pending?<Button onClick={()=>controller.stop()}>{t('Stop navigation')}</Button>:null}

@@ -1,5 +1,5 @@
 import {updateThematicLayers} from './map-thematic-layers.js';
-import {applyNavigationMap} from './navigation-map.js';
+import {applyNavigationMap,followNavigationMap} from './navigation-map.js';
 import {outdoorSources,outdoorMapLayers,applyOutdoorMap,installOutdoorImages} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {useLanguage} from './language.js';
@@ -1249,7 +1249,7 @@ export function PlaceMap({
       const bounds=navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});
     }
     lastNavigationRoute.current=navigation.route;
-    if(navigation.follow&&navigation.position)instance.easeTo({center:navigation.position,zoom:Math.max(instance.getZoom(),16),duration:300});
+    followNavigationMap(instance,navigation);
   },[navigation,mapRevision]);
   useEffect(()=>{const instance=map.current;if(!instance||!onNavigationPan)return;
     instance.on('dragstart',onNavigationPan);return()=>{instance.off('dragstart',onNavigationPan);};

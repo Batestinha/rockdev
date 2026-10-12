@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
-export async function runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure}){
+import {runActiveNavigationChecks} from './workspace-active-navigation-checks.mjs';
+export async function runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure,setGeolocation}){
   const calculateRoute=async button=>{
     const [response]=await Promise.all([
       page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/rockdev/navigation/route',{timeout:60000}),
@@ -62,10 +63,9 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
     await page.screenshot({path:join(output,`navigation-preview-${viewport.width}x${viewport.height}.png`),timeout:60000});
   }
   await page.setViewportSize({width:390,height:844});
-  await start.click();await panel.getByRole('button',{name:'Recenter',exact:true}).waitFor();
+  await runActiveNavigationChecks(page,{panel,start,output,setGeolocation});
   assert.equal(await page.locator('[data-map-renderer="maplibre"]:not([hidden])').count(),1);
-  await page.screenshot({path:join(output,'navigation-active-mobile.png'),timeout:60000});
-  await panel.getByRole('button',{name:'Stop navigation',exact:true}).click();
+  functional.push('approximate GPS remains visible with uncertainty; accurate moving fixes advance real Ferrostar guidance and follow the map; panning suspends follow and Recenter resumes it; Portuguese location quality and recovery');
   await calculate('en').waitFor();
   assert.equal(await panel.getByRole('button',{name:'Recenter',exact:true}).count(),0);
   for(const [mode,label] of [['walking','Walking'],['cycling','Cycling'],['car','Car']]){
