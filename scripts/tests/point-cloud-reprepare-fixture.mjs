@@ -19,8 +19,8 @@ try{
   await db.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
     VALUES($1,$2,$3,$4,'{"engine":"LEGACY"}')`,[plan,boundary,actor,sha]);
   await db.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,0,0)`,[randomUUID(),plan]);
-  await db.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count)
-    VALUES('browser-reprepare-water','https://fixture.invalid/water',$1,clock_timestamp(),'ODbL-1.0','Synthetic rollback fixture','{"state":"READY"}',1)`,[sha]);
+  await db.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+    VALUES('browser-reprepare-water','https://fixture.invalid/water',$1,clock_timestamp(),'ODbL-1.0','Synthetic rollback fixture','{"state":"READY"}',1,true)`,[sha]);
   await db.query(`INSERT INTO rockdev.discovery_water_snapshots(snapshot_id,source_sha256,receipt,territories)
     VALUES('browser-reprepare-water',$1,'{"contract":"topomare.rockdev.osm-geographic-extraction.v6","counts":{"invalidWaterGeometry":0,"waterAreas":0}}',ARRAY['MAINLAND'])`,[sha]);
   const original=await captureScanningInputs(db,['LIDAR']),mask=await policyMaskForCell(db,[0,0,512,512],'EPSG:3763',256,original);
