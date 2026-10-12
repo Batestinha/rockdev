@@ -9,6 +9,9 @@ import {loadOsmSceneFeatures,osmTiles} from '../src/osm-overlay-features.js';
 import {outdoorMapLayers,installOutdoorImages} from '../src/outdoor-map-style.js';
 import {osmLabelCanvas,osmMakiSvg,selectOsmSymbols} from '../src/osm-label-rendering.js';
 import {osmSources} from './osm-fixture.js';
+import {createGoogleOsmElement} from '../src/google-osm-elements.js';
+import type {GoogleMaps3DLibrary} from '../src/google-maps-loader.js';
+import type {WorkspaceMapProps} from '../src/workspace-map-types.js';
 
 export async function labelBrowserProof(){
   const checks:{name:string;passed:boolean;detail?:unknown}[]=[],errors:string[]=[];
@@ -83,5 +86,43 @@ export async function labelBrowserProof(){
   check('map-labels-hide-in-place',rendered().length===0);
   for(const layer of layers)map.setLayoutProperty(layer.id,'visibility',layer.layout?.visibility??'visible');await idle();
   check('no-rendering-errors',errors.length===0,errors);
-  return {passed:true,checks,errors,cleanup:()=>{map.remove();maplibregl.removeProtocol('label-proof');container.remove();text.remove();}};
+  map.remove();maplibregl.removeProtocol('label-proof');text.remove();
+  // The actual Cesium SDK and production overlay reconciler, with an isolated
+  // flat height fixture. No terrain/provider session or source measurement.
+  const [{Viewer,Cartesian3,Color},{CesiumSceneOverlays}]=await Promise.all([import('cesium'),import('../src/cesium-scene-overlays.js')]);
+  const viewer=new Viewer(container,{globe:false,baseLayer:false,baseLayerPicker:false,skyBox:false,skyAtmosphere:false,
+    animation:false,timeline:false,geocoder:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,
+    fullscreenButton:false,selectionIndicator:false,infoBox:false,requestRenderMode:true,
+    contextOptions:{webgl:{preserveDrawingBuffer:true}}});
+  viewer.scene.backgroundColor=Color.fromCssColorString('#fffdf4');
+  viewer.scene.renderError.addEventListener((_scene,error)=>errors.push(String(error)));
+  viewer.camera.setView({destination:Cartesian3.fromDegrees(-9.4205,38.7002,650),orientation:{heading:0,pitch:-Math.PI/2,roll:0}});
+  const overlays=new CesiumSceneOverlays(viewer,()=>0);
+  const frame=()=>new Promise<void>(accept=>{const remove=viewer.scene.postRender.addEventListener(()=>{remove();accept();});viewer.scene.requestRender();});
+  await overlays.syncOsm(symbols,{namesEnabled:true} as WorkspaceMapProps);
+  const until=Date.now()+15000;
+  while(Date.now()<until&&overlays.osm.entities.values.some(e=>!e.position?.getValue(viewer.clock.currentTime)))await new Promise(resolve=>setTimeout(resolve,100));
+  await frame();await new Promise(resolve=>setTimeout(resolve,400));await frame();
+  check('cesium-native-labels-and-address',overlays.osm.entities.values.some(e=>e.label?.text?.getValue(viewer.clock.currentTime)==='Edifício Azul\n18')&&overlays.osm.entities.values.some(e=>e.billboard));
+  const pixels3d=()=>{const canvas=viewer.canvas,gl=(canvas.getContext('webgl2')??canvas.getContext('webgl'))!;
+    const data=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,data);return data;};
+  const before=pixels3d();overlays.osm.show=false;await frame();const after=pixels3d();
+  check('cesium-native-glyphs-render-pixels',before.some((value,i)=>i%4!==3&&Math.abs(value-after[i]!)>15));
+  overlays.osm.show=true;
+  await overlays.syncOsm(hidden.features.filter(f=>f.kind==='LABEL'||f.kind==='POI'),{namesEnabled:false} as WorkspaceMapProps);await frame();
+  check('cesium-label-toggle-preserves-symbol',overlays.osm.entities.values.length===1&&!!overlays.osm.entities.values[0]?.billboard);
+  await overlays.syncOsm(symbols,{namesEnabled:true} as WorkspaceMapProps);await frame();
+  check('cesium-restores-labels-without-new-viewer',!viewer.isDestroyed()&&overlays.osm.entities.values.filter(e=>e.label).length===symbols.length-1);
+  // Google marker construction is checked in the real DOM. This contract
+  // fixture makes no claim about Google's live imagery or SDK rendering.
+  class Marker extends HTMLElement {constructor(options:Record<string,unknown>){super();Object.assign(this,options);}}
+  if(!customElements.get('label-proof-google-marker'))customElements.define('label-proof-google-marker',Marker);
+  const sdk={Marker3DInteractiveElement:Marker,AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND'}} as unknown as GoogleMaps3DLibrary;
+  const callbacks={names:true,onTrail:()=>{},onBuilding:()=>{}};
+  const googleName=createGoogleOsmElement(sdk,named,callbacks),googleSymbol=createGoogleOsmElement(sdk,unnamed!,callbacks);
+  const nameImage=googleName?.querySelector('template')?.content.querySelector('img'),symbolImage=googleSymbol?.querySelector('template')?.content.querySelector('img');
+  check('google-custom-image-construction',!!nameImage?.src.startsWith('data:image/png')&&!!symbolImage?.src.startsWith('data:image/svg+xml')&&nameImage.alt==='Escola Açucena');
+  check('google-names-switch-construction',createGoogleOsmElement(sdk,named,{...callbacks,names:false})===undefined);
+  check('no-cesium-rendering-errors',errors.length===0,errors);
+  return {passed:true,checks,errors,cleanup:()=>{overlays.destroy();viewer.destroy();container.remove();}};
 }

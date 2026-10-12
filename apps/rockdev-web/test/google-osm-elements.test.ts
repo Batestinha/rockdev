@@ -24,15 +24,9 @@ describe('Google uses Rockdev’s same OSM feature source, preferences and actio
     expect(element.attributes['aria-label']).toBe('OSM trail: Private path');
     element.dispatchEvent(new Event('gmp-click'));expect(callbacks.onTrail).toHaveBeenCalledWith(feature.properties);
   });
-  it('keeps OSM place and road labels distinct from trail geometry',()=>{
-    const element=createGoogleOsmElement(sdk,{key:'road',kind:'LABEL',geometry:{type:'LineString',coordinates:[[-9,38],[-9.01,38.01]]},properties:{'name:pt':'Rua local'}},options()) as unknown as Element;
-    expect(element.options).toMatchObject({label:'Rua local',position:{lng:-9.01,lat:38.01}});
-    expect(element.options).not.toHaveProperty('path');
-  });
-  it('hides POI text while retaining its category symbol when labels are disabled',()=>{
-    const element=createGoogleOsmElement(sdk,{key:'poi',kind:'POI',geometry:{type:'Point',coordinates:[-9,38]},properties:{name:'Café local',kind:'cafe'}},{...options(),names:false}) as unknown as Element;
-    expect(element.options.label).toBe('');expect(String((element.children[0] as Element).options.glyphSrc)).toMatch(/^data:image\/svg\+xml/);
-  });
+  // Text-only image markers and unnamed symbols require real font/canvas/DOM
+  // support. Their acceptance checks live in label-browser-proof.ts and run
+  // through combined-discovery-browser.mjs in desktop and Waydroid browsers.
   it('keeps OSM building holes and routes picking to Rockdev building facts',()=>{
     const ring=[[-9,38],[-9.01,38],[-9.01,38.01],[-9,38]],callbacks=options();
     const element=createGoogleOsmElement(sdk,{key:'building',kind:'BUILDING',geometry:{type:'Polygon',coordinates:[ring]},properties:{height:12,min_height:3}},callbacks) as unknown as Element;
