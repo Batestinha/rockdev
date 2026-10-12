@@ -66,11 +66,23 @@ const AssetSchema = z.object({
   type: z.string().trim().min(1).max(255),
   "file:size": z.number().int().positive().max(MAXIMUM_FILE_BYTES).optional(),
 }).passthrough();
+// LAZ STAC footprints include elevation. Keep it in the metadata fingerprint,
+// while the acquisition boundary uses the same horizontal footprint as before.
+const ProviderPositionSchema = z.union([
+  z.tuple([z.number().finite().min(-180).max(180), z.number().finite().min(-90).max(90)]),
+  z.tuple([z.number().finite().min(-180).max(180), z.number().finite().min(-90).max(90), z.number().finite()]),
+]);
+const ProviderPolygonSchema = z.object({
+  type: z.literal("Polygon"),
+  coordinates: z.tuple([z.array(ProviderPositionSchema).min(4).max(500)
+    .refine(ring => ring.every(point => point.length === ring[0]!.length) &&
+      ring[0]!.every((value, index) => value === ring.at(-1)![index]), "Provider polygon must be consistently dimensioned and closed")]),
+}).strict();
 const StacFeatureSchema = z.object({
   type: z.literal("Feature"),
   id: z.string().regex(ITEM_ID),
   collection: z.string().regex(ITEM_ID),
-  geometry: RockdevDgtAcquisitionPolygonSchema,
+  geometry: ProviderPolygonSchema,
   properties: z.record(z.string(), z.unknown()),
   assets: z.record(z.string().regex(ITEM_ID), z.unknown()),
 }).passthrough();
@@ -211,9 +223,10 @@ function sha256(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }
 
-function selectedProperties(properties: Record<string, unknown>): Record<string, unknown> {
+function selectedProperties(properties: Record<string, unknown>, pointCloud = false): Record<string, unknown> {
   const retained: Record<string, unknown> = {};
-  for (const key of ["version", "file:size", "datetime", "proj:epsg", "proj:shape", "size", "bands"]) {
+  for (const key of ["version", "file:size", "datetime", "proj:epsg", "proj:shape", "size", "bands",
+    ...(pointCloud ? ["pc:encoding", "pc:count", "pc:schemas", "proj:wkt2", "proj:projjson", "proj:bbox"] : [])]) {
     if (properties[key] !== undefined) retained[key] = properties[key];
   }
   return retained;
@@ -238,7 +251,7 @@ function measurementKey(item: Pick<InventoryMeasurement, "collectionId" | "itemI
   return `${item.collectionId}\0${item.itemId}\0${item.assetKey}`;
 }
 
-function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPolicy): RefreshedItem {
+export function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPolicy): RefreshedItem {
   const feature = StacFeatureSchema.parse(featureInput);
   if (feature.collection !== policy.collectionId) {
     throw new DgtProviderError("unsafe_metadata", "provider item belongs to another collection");
@@ -249,17 +262,21 @@ function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPol
   }
   const [assetKey, rawAsset] = usable[0]!;
   const asset = AssetSchema.parse(rawAsset);
-  if (!asset.type.toLowerCase().startsWith("image/tiff")) {
-    throw new DgtProviderError("unsafe_metadata", "provider item asset is not a GeoTIFF");
+  const pointCloud = policy.collectionKey === "LIDAR_LAZ";
+  const mediaType = asset.type.split(";", 1)[0]!.trim().toLowerCase();
+  if (pointCloud ? mediaType !== "application/vnd.laszip" : !asset.type.toLowerCase().startsWith("image/tiff")) {
+    throw new DgtProviderError("unsafe_metadata", pointCloud ? "provider item asset is not reviewed LAZ" : "provider item asset is not a GeoTIFF");
   }
   validateUrl(asset.href, reviewedDownloadPolicy(policy));
+  const footprint = RockdevDgtAcquisitionPolygonSchema.parse({type: "Polygon",
+    coordinates: [feature.geometry.coordinates[0].map(point => [point[0], point[1]])]});
   const stable = {
     collectionId: feature.collection,
     itemId: feature.id,
     footprint: feature.geometry,
     assetKey,
     mediaType: asset.type,
-    properties: selectedProperties(feature.properties),
+    properties: selectedProperties(feature.properties, pointCloud),
   };
   const declared = asset["file:size"] ?? feature.properties["file:size"];
   const estimatedBytes = declared === undefined ? MAXIMUM_FILE_BYTES
@@ -269,7 +286,7 @@ function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPol
       ordinal: 0,
       collectionId: feature.collection,
       itemId: feature.id,
-      footprint: feature.geometry,
+      footprint,
       assetKey,
       stableMetadataSha256: sha256(stable),
       estimatedBytes,

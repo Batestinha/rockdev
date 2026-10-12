@@ -448,7 +448,8 @@ export async function downloadItem(input: {
           method: "GET",
           headers: offset > 0 && resume
             ? { range: `bytes=${offset}-`, "if-range": resume.validator }
-            : { accept: "image/tiff,application/octet-stream" },
+            : { accept: input.policy.collectionKey === "LIDAR_LAZ"
+              ? "application/vnd.laszip,application/octet-stream" : "image/tiff,application/octet-stream" },
           policy: downloadPolicy,
           redirectPolicy: downloadPolicy,
           cookieJar: input.session.cookieJar(),
