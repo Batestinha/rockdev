@@ -1365,3 +1365,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-scan-picking>*:not(.discovery-selection-summary):not(.mobile-panel-resize-handle){display:none!important}
 .manual-selection-editor .ant-input,.manual-selection-editor .ant-select-selector,.discovery-bounds .ant-input-number{min-height:44px}
 .discovery-navigation .ant-btn:focus-visible,.discovery-work-row .ant-btn:focus-visible{outline:3px solid #1677ff;outline-offset:2px}
+@media (max-width:800px), (max-width:1000px) and (max-height:500px){
+  .discovery-navigation{top:44px}
+  .rockdev-tool-rail:has(.discovery-navigation){scroll-padding-block:112px 16px}
+}

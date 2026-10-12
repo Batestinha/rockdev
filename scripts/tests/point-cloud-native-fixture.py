@@ -101,5 +101,13 @@ with tempfile.TemporaryDirectory(prefix='point-native-fixture-', dir=root) as te
     except ValueError:
         rejected=True
     check('raster-input-rejected',rejected)
+label_output=root/'label-fixture'
+if not label_output.exists():
+    subprocess.run([sys.executable,str(root/'label-native-fixture.py'),str(label_output)],check=True,timeout=120,stdout=subprocess.DEVNULL)
+label_result=json.loads((label_output/'checks.json').read_text())
+for script,binding in label_result['implementations'].items():
+    if hashlib.sha256((scripts/script).read_bytes()).hexdigest()!=binding:
+        raise ValueError('Label fixture changed; prepare a new isolated output')
+checks.extend(label_result['checks'])
 print(json.dumps({'passed':all(c['passed'] for c in checks),'checks':checks,'synthetic':True,
     'sourceSha256':digest,'implementationSha256':hashlib.sha256((scripts/'discover-point-cloud.py').read_bytes()).hexdigest()}))
