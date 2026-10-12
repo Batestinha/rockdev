@@ -3,6 +3,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {DiscoveryNativeRunSchema,DiscoveryPointMeasurementSchema} from '@topomare/rockdev-contracts';
 const execute=promisify(execFile);
 export async function nativePointChecks(){
   // This exact development container uses the retained worker runtime. Its
@@ -20,5 +21,7 @@ export async function nativePointChecks(){
   assert(stdout);
   const result=JSON.parse(stdout.trim().split('\n').at(-1));
   assert.equal(result.implementationSha256,createHash('sha256').update(await readFile(new URL('../discover-point-cloud.py',import.meta.url))).digest('hex'));
+  const compatible=DiscoveryNativeRunSchema.safeParse(result.nativeRun).success&&DiscoveryPointMeasurementSchema.safeParse(result.pointMeasurement).success;
+  result.checks.push({name:'native-results-match-production-contracts',passed:compatible});result.passed&&=compatible;
   return {...result,admissions};
 }

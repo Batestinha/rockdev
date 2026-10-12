@@ -116,4 +116,5 @@ for script,binding in label_result['implementations'].items():
         raise ValueError('Label fixture changed; prepare a new isolated output')
 checks.extend(label_result['checks'])
 print(json.dumps({'passed':all(c['passed'] for c in checks),'checks':checks,'synthetic':True,
+    'nativeRun':result['run'],'pointMeasurement':result['measurement'],
     'sourceSha256':digest,'implementationSha256':hashlib.sha256((scripts/'discover-point-cloud.py').read_bytes()).hexdigest()}))
