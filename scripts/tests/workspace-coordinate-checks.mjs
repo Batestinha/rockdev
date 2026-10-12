@@ -39,7 +39,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787')&&!d.features.some(f=>f.properties.color==='#a6a052');})()"));
   await record('available-map-controls-and-land-tile-rendering',true);
   for(const theme of ['dark','light']){
-    await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+    await evaluate(`(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:${JSON.stringify(theme)},language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()`);
     await evaluate("new Promise(resolve=>setTimeout(resolve,500))");
     const contrast=await evaluate(`(()=>{
       const luminance=rgb=>rgb.match(/[0-9.]+/g).slice(0,3).map(Number).map(c=>{const v=c/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
@@ -50,7 +50,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
     assert(contrast.length>8);for(const item of contrast)assert(item.ratio>=4.5,theme+' contrast '+JSON.stringify(item));
     await record('readable-coordinate-cards-'+theme,true,{contrast});
   }
-  await evaluate("document.documentElement.dataset.theme='dark'");
+  await evaluate("(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:'dark',language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()");
   await toggle('Land ownership');
 
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
