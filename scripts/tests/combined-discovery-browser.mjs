@@ -145,7 +145,8 @@ try{
     assert.equal(label,language==='pt'?'Visão geral':'Overview');
     await page.screenshot({path:join(args.output,theme+'-'+language+'.png')});record(stage,{theme,language});
   }
-  if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});assert(validation.passed,JSON.stringify(validation));record(stage,validation);}
+  if(args['database-container']){stage='real-postgis-policy';const validation=await page.evaluate(async()=>{const r=await fetch('/__validation/point-cloud-policy',{method:'POST'});return r.json();});
+    await writeFile(join(args.output,'policy-validation.json'),JSON.stringify(validation,null,2)+'\n');assert(validation.passed,JSON.stringify(validation));record(stage,validation);}
   if(args['native-host']){
     stage='native-laz-mechanics';
     await page.evaluate(()=>{window.nativePointValidation={pending:true};fetch('/__validation/native-points',{method:'POST'}).then(r=>r.json()).then(result=>{window.nativePointValidation=result;}).catch(()=>{window.nativePointValidation={passed:false,error:'Native check failed'};});});
