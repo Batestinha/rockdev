@@ -21,7 +21,8 @@ export function OverlayLayersPanel({model,online,canAdmin}:{model:ReturnType<typ
     {canAdmin&&!model.layers.length?<small>{t('Configure sources in Administration → Datasets.')}</small>:null}
     {model.layers.some(layer=>layer.status==='PENDING')?<p>{t('Layers become available after their first successful source download.')}</p>:null}
     {render(model.layers.filter(l=>l.key==='icnf.composite'))}
-    <details><summary>{t('Advanced · individual datasets')}</summary>{render(model.layers.filter(l=>l.key!=='icnf.composite'))}</details>
+    {render(model.layers.filter(l=>!l.key.startsWith('icnf.')))}
+    <details><summary>{t('Advanced · individual datasets')}</summary>{render(model.layers.filter(l=>l.key.startsWith('icnf.')&&l.key!=='icnf.composite'))}</details>
     {model.limited?<Alert type="info" message={t('Zoom in or show fewer layers to see all objects.')}/>:null}
     {model.error?<Alert type="error" message={tm(model.error)}/>:null}
   </div>;

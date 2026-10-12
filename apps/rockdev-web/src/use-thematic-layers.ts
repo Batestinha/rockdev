@@ -20,9 +20,12 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
     load();const timer=setInterval(load,60000);return()=>{controller.abort();clearInterval(timer);};
   },[online,catalogRevision,admin]);
   const preferences=useMemo(()=>layers.map(layer=>states.find(s=>s.id===layer.id)??{id:layer.id,visible:false,opacity:.18}),[layers,states]);
-  const effective=useMemo(()=>preferences.map(state=>({...state,visible:state.visible&&(layers.find(l=>l.id===state.id)?.key==='icnf.composite'?mode==='COMPOSITE':mode==='INDIVIDUAL')})),[preferences,layers,mode]);
+  const effective=useMemo(()=>preferences.map(state=>{const key=layers.find(l=>l.id===state.id)?.key??'';
+    return {...state,visible:state.visible&&(key==='icnf.composite'?mode==='COMPOSITE':key.startsWith('icnf.')?mode==='INDIVIDUAL':true)};
+  }),[preferences,layers,mode]);
   const tileKey=viewport?osmTiles(viewport,16).map(tile=>`${tile.z}/${tile.x}/${tile.y}`).join(','):'';
-  const change=useCallback((state:OverlayLayerState)=>{if(state.visible){const nextMode=layers.find(l=>l.id===state.id)?.key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
+  const change=useCallback((state:OverlayLayerState)=>{const key=layers.find(l=>l.id===state.id)?.key??'';
+    if(state.visible&&key.startsWith('icnf.')){const nextMode=key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
     setStates(current=>{
     const next=[...current.filter(s=>s.id!==state.id),state].slice(-200);
     try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* in-memory preferences remain usable */}return next;
