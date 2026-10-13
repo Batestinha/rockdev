@@ -24,6 +24,16 @@ function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
     </div>)}
   </div>;
 }
+function ScanOutcomes({items,onLocate,showRevision=false}:{items:DiscoveryProgress['recent'];onLocate:(center:[number,number])=>void;showRevision?:boolean}) {
+  const {t,dateLocale}=useLanguage();
+  return <>{items.length===0?<Typography.Text>{t("No scan outcomes yet.")}</Typography.Text>:items.filter(p=>p.modality!=='VISUAL').map(p=><div className="discovery-work-row" key={p.id}>
+    <div>{t("LiDAR")} · {p.center?`${p.center[1].toFixed(3)}, ${p.center[0].toFixed(3)}`:t('Mainland')} · {t(scanStages[p.stage].label)}</div>
+    {showRevision&&'scannerRevision' in p?<div>{t('Scanner revision')}: {p.scannerRevision?<span title={p.scannerRevision}>{p.scannerRevision.replace(/^historical-/u,'').slice(0,12)}</span>:t('Unknown')}</div>:null}
+    {p.failureCode?<div>{t(scanFailure(p.failureCode))}</div>:null}
+    <Typography.Text type="secondary">{date(p.completedAt,dateLocale,t('No completed progress yet'))}</Typography.Text>
+    {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>{t("Locate")}</Button>:null}
+  </div>)}</>;
+}
 function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
   const {t,tm}=useLanguage();
   return <div className="scan-area-facts">{(['lidar'] as const).map(key=>{
@@ -59,11 +69,19 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused||progress?.automaticProgressionPaused?'Ⅱ':'○'}</span> {title}</div>
     <LiveDetectionActivity progress={progress} online={online} stale={stale} onLocate={onLocate}/>
     <DownloadLifecycle downloads={progress?.downloads} online={online} stale={stale} onLocate={onLocate}/>
-    {progress?<><Typography.Text strong>{t("Mainland · scan jobs")}</Typography.Text><ScanOverview value={progress.scans}/>
+    {progress?<><Typography.Text strong>{t(progress.schemaVersion===7?'Mainland · current scanner revision':"Mainland · scan jobs")}</Typography.Text><ScanOverview value={progress.scans}/>
       {progress.scans.running===0?<Typography.Text>{t("No prediction scan is running now.")}</Typography.Text>:null}
       <Typography.Text type="secondary">{t("{value1} downloading · {value2} verifying · {value3} downloaded, awaiting scan setup", {value1: progress.acquisition.downloading, value2: progress.acquisition.validating, value3: progress.acquisition.preparing})}</Typography.Text>
       {progress.scans.skipped||progress.scans.unavailable||progress.scans.retrying?<Typography.Text type="secondary">{t("{value1} skipped · {value2} without usable data · {value3} waiting to retry", {value1: progress.scans.skipped, value2: progress.scans.unavailable, value3: progress.scans.retrying})}</Typography.Text>:null}
       <Typography.Text type="secondary">{t("Last progress: {value1}", {value1: formatDate(progress.lastProgressAt)})}</Typography.Text></>:null}
+    {progress?.schemaVersion===7&&progress.history.scans.total>0?<details className="discovery-scan-history">
+      <summary>{t('Earlier scanner revisions · {value1} completed', {value1:progress.history.scans.completed.toLocaleString(dateLocale)})}</summary>
+      <Typography.Paragraph type="secondary">{t('Historical jobs do not count toward current scan progress or coverage. Their results remain available in Candidates → Scanner history.')}</Typography.Paragraph>
+      <Counts title={t('Historical scan jobs')} value={progress.history.scans}/>
+      <Typography.Paragraph type="secondary">{t('Counts are scan jobs. Repeated scans of the same cell count separately.')}</Typography.Paragraph>
+      <Typography.Text strong>{t('Recent historical scan outcomes')}</Typography.Text>
+      <ScanOutcomes items={progress.history.recent} onLocate={onLocate} showRevision/>
+    </details>:null}
     {error?<Typography.Text type="warning">{tm(error)}</Typography.Text>:null}
     <Space wrap><Button size="small" onClick={open}>{t("Details")}</Button>
       <Button size="small" disabled={!online} onClick={onRefresh}>{t("Refresh")}</Button></Space>
@@ -89,7 +107,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
           {area.retryAt?<Typography.Text>{t("Retry after {value1}", {value1: formatDate(area.retryAt)})}</Typography.Text>:null}
           {area.failureCode?<Alert type="warning" message={t(scanFailure(area.failureCode))} description={area.failureCode}/>:null}
           {selected?<Button onClick={()=>onLocate(area.center)}>{t("Show area on map")}</Button>:null}</>:null}
-        {progress?<><Counts title={t("Mainland · LiDAR")} value={progress.lidar}/>
+        {progress?<><Counts title={t(progress.schemaVersion===7?'Mainland · LiDAR · current revision':"Mainland · LiDAR")} value={progress.lidar}/>
           <div><Typography.Text strong>{t("Source acquisition")}</Typography.Text>
             <div>{t("{value1} / {value2} areas registered for discovery", {value1: progress.acquisition.registered, value2: progress.acquisition.total})}</div>
             <div>{t("{value1} waiting for source data · {value2} downloading · {value3} verifying · {value4} downloaded, awaiting scan setup", {value1: progress.acquisition.awaiting, value2: progress.acquisition.downloading, value3: progress.acquisition.validating, value4: progress.acquisition.preparing})}</div>
@@ -102,9 +120,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
             <div>{t("{value1} · attempt {value2}", {value1: formatLocation(p.center), value2: p.attempts})}</div><div>{t(scanFailure(p.failureCode))}</div>
             <Typography.Text type="secondary">{p.retryAt ? t("Retry after {value1}", {value1: formatDate(p.retryAt)}) : t("An acquisition retry is needed.")}</Typography.Text>
             {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>{t("Locate")}</Button>:null}</div>)}</div>:null}
-          <div><Typography.Title level={5}>{t("Recent scan outcomes")}</Typography.Title>{progress.recent.length===0?<Typography.Text>{t("No scan outcomes yet.")}</Typography.Text>:progress.recent.filter(p=>p.modality!=='VISUAL').map(p=><div className="discovery-work-row" key={p.id}>
-            <div>{p.modality==='LIDAR' ? t("LiDAR") : t("Imagery")} · {formatLocation(p.center)} · {t(scanStages[p.stage].label)}</div>{p.failureCode?<div>{t(scanFailure(p.failureCode))}</div>:null}<Typography.Text type="secondary">{formatDate(p.completedAt)}</Typography.Text>
-            {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>{t("Locate")}</Button>:null}</div>)}</div>
+          <div><Typography.Title level={5}>{t(progress.schemaVersion===7?'Recent scan outcomes · current revision':"Recent scan outcomes")}</Typography.Title><ScanOutcomes items={progress.recent} onLocate={onLocate}/></div>
         </>:null}
       </Space>
     </WorkspacePanel>

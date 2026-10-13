@@ -1375,3 +1375,12 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .scanner-revision-history { width: 100%; }
 .scanner-revision-row { display: flex; flex-direction: column; gap: 4px; }
 .scanner-revision-row .ant-checkbox-wrapper { min-height: 44px; align-items: center; }
+.discovery-scan-history > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+}
+.discovery-scan-history > summary:focus-visible {
+  outline: 2px solid var(--ant-color-primary, #1677ff);
+  outline-offset: 2px;
+}

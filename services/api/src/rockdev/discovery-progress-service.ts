@@ -1,5 +1,5 @@
 import type {PoolClient} from "pg";
-import {DiscoveryCoverageQuerySchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,discoveryCoverageStage,
+import {DiscoveryCoverageQuerySchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,DiscoveryProgressQuerySchema,discoveryCoverageStage,
   type DiscoveryScanCoverageProperties as DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryAcquisitionsSql as acquisitions,discoveryDownloadProgress} from './discovery-download-progress.js';
@@ -11,16 +11,17 @@ const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE 
   'running',count(*) FILTER(WHERE ${filter} AND running),
   'queued',count(*) FILTER(WHERE ${filter} AND state IN ('QUEUED','RUNNING') AND NOT running AND NOT retrying),
   'retrying',count(*) FILTER(WHERE ${filter} AND retrying AND NOT running))`;
-const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))) running,
+const jobs=`SELECT j.*,p.paused,binding.revision_id scanner_revision,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))) running,
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
+  LEFT JOIN rockdev.discovery_scan_revision_bindings binding ON binding.job_id=coalesce((j.payload->>'scanJobId')::uuid,j.id)
   WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND j.kind<>'PUBLISH_IMAGERY_OVERVIEW' AND rockdev.discovery_scanner_job_active(j)
     AND (j.state NOT IN ('QUEUED','RUNNING') OR (j.state='RUNNING' AND j.lease_until>clock_timestamp())
       OR rockdev.scanning_job_selected(j) OR (j.kind='PUBLISH_MAP_LAYERS' AND EXISTS(
         SELECT 1 FROM rockdev.discovery_jobs parent WHERE parent.id::text=j.payload->>'scanJobId'
           AND rockdev.scanning_publication_allowed(parent))))`;
-const work=`SELECT j.id,j.kind,j.modality,(SELECT CASE WHEN admission.batch_id IS NOT NULL OR rockdev.discovery_manual_job(original)
+const work=`SELECT j.id,j.kind,j.modality,j.scanner_revision "scannerRevision",(SELECT CASE WHEN admission.batch_id IS NOT NULL OR rockdev.discovery_manual_job(original)
     THEN jsonb_build_object('source','MANUAL','score',0,'reasons',jsonb_build_array('Explicit manual selection'),
       'requestedAt',coalesce(admission.created_at,rockdev.discovery_job_request_at(original)),'frozen',admission.batch_id IS NOT NULL)
     ELSE jsonb_build_object('source','AUTOMATIC','score',0,'reasons',jsonb_build_array('Historical work; no current selection admission'),
@@ -49,20 +50,27 @@ function iso(value:unknown):unknown {
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,iso(v)]));
   return value;
 }
-export async function discoveryProgress(pool:DatabasePool) {
+export async function discoveryProgress(pool:DatabasePool,input:unknown={}) {
+  const detailed=DiscoveryProgressQuerySchema.parse(input).detailContract==='7';
   const c=await pool.connect();
   try {
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
-    const summary=(await c.query(`WITH jobs AS (${jobs}) SELECT ${counts("kind='SCAN'")} scans,
-      ${counts("kind='SCAN' AND modality='LIDAR'")} lidar,${counts("kind='SCAN' AND modality='VISUAL'")} imagery,
+    // Capture once in the same snapshot as the counts. A rollout resets current
+    // progress even before its first admission; evidence remains in history.
+    const scannerRevision=(await c.query('SELECT rockdev.discovery_current_scanner_revision() id')).rows[0]!.id as string|null;
+    const current="kind='SCAN' AND scanner_revision=$1";
+    const summary=(await c.query(`WITH jobs AS (${jobs}) SELECT ${counts(current)} scans,
+      ${counts(current+" AND modality='LIDAR'")} lidar,${counts(current+" AND modality='VISUAL'")} imagery,
       rockdev.discovery_automatic_scanning() "automaticScanning",
       (SELECT paused FROM rockdev.national_processing_control WHERE territory='MAINLAND') paused,
       false "automaticProgressionPaused",
       (SELECT priority FROM rockdev.national_processing_control WHERE territory='MAINLAND') priority,
-      greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id),
+      greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id
+          WHERE j.kind NOT IN ('SCAN','PUBLISH_MAP_LAYERS') OR j.scanner_revision=$1),
         (SELECT max(recorded_at) FROM rockdev.national_acquisition_events)) "lastProgressAt",
-      concat(count(*) FILTER(WHERE kind='SCAN' AND state='COMPLETED'),':',max(completed_at) FILTER(WHERE kind='SCAN')) "resultsRevision"
-      FROM jobs`)).rows[0]!;
+      concat(coalesce($1::text,'unavailable'),':',count(*) FILTER(WHERE ${current} AND state='COMPLETED'),
+        ':',max(completed_at) FILTER(WHERE ${current})) "resultsRevision"
+      FROM jobs`,[scannerRevision])).rows[0]!;
     const acquisition=(await c.query(`WITH areas AS (${acquisitions}) SELECT count(*)::int total,
       count(*) FILTER(WHERE NOT registered AND state NOT IN ('EMPTY','REGISTER','FAILED','COMPLETED')
         AND download_phase NOT IN ('DOWNLOADING','VALIDATING'))::int awaiting,
@@ -78,8 +86,14 @@ export async function discoveryProgress(pool:DatabasePool) {
       jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center,NULL "completedAt",
       CASE WHEN failure_code IS NOT NULL THEN retry_after ELSE NULL END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
       FROM areas WHERE download_phase IN ('DOWNLOADING','VALIDATING') LIMIT 1`)).rows;
-    const recent=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.kind='SCAN' AND j.state IN ('COMPLETED','SKIPPED','NO_DATA') ORDER BY coalesce(j.finished_at,j.completed_at) DESC,j.id DESC LIMIT 20`)).rows;
-    const problems=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.retrying AND NOT j.running ORDER BY j.retry_after,j.id LIMIT 20`)).rows;
+    const recent=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.kind='SCAN' AND j.scanner_revision=$1 AND j.state IN ('COMPLETED','SKIPPED','NO_DATA') ORDER BY coalesce(j.finished_at,j.completed_at) DESC,j.id DESC LIMIT 20`,[scannerRevision])).rows;
+    const problems=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.retrying AND NOT j.running
+      AND (j.kind NOT IN ('SCAN','PUBLISH_MAP_LAYERS') OR j.scanner_revision=$1) ORDER BY j.retry_after,j.id LIMIT 20`,[scannerRevision])).rows;
+    const history=detailed?{
+      scans:(await c.query(`WITH jobs AS (${jobs}) SELECT ${counts("kind='SCAN' AND scanner_revision IS DISTINCT FROM $1")} scans FROM jobs`,[scannerRevision])).rows[0]!.scans,
+      recent:(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.kind='SCAN' AND j.scanner_revision IS DISTINCT FROM $1
+        AND j.state IN ('COMPLETED','SKIPPED','NO_DATA') ORDER BY coalesce(j.finished_at,j.completed_at) DESC,j.id DESC LIMIT 20`,[scannerRevision])).rows,
+    }:undefined;
     const acquisitionProblems=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,
       CASE WHEN state='REGISTER' OR state='COMPLETED' THEN 'PREPARING' ELSE 'AWAITING_DATA' END stage,
       jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center,NULL "completedAt",
@@ -95,8 +109,14 @@ export async function discoveryProgress(pool:DatabasePool) {
       jsonb_build_array(ST_X(p),ST_Y(p)) center FROM details
       CROSS JOIN LATERAL (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(cell_x*512+256,cell_y*512+256),3763),4326) p) location
       ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')) DESC,requested_at DESC,cell_x,cell_y`)).rows;
-    const response=DiscoveryProgressSchema.parse(iso({schemaVersion:6,contract:'topomare.rockdev.discovery-progress.v6',generatedAt:new Date(),
-      ...summary,manualCells,acquisition,downloads,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
+    // Old clients have strict v6 readers. Both contracts use current counts;
+    // only negotiated v7 adds history and marks older in-flight worker leases.
+    const wireWork=(rows:Record<string,unknown>[])=>rows.map(({scannerRevision:revision,...row})=>
+      detailed?{...row,scannerRevision:revision??null}:row);
+    const response=DiscoveryProgressSchema.parse(iso({
+      ...(detailed?{schemaVersion:7,contract:'topomare.rockdev.discovery-progress.v7',scannerRevision,history}
+        :{schemaVersion:6,contract:'topomare.rockdev.discovery-progress.v6'}),generatedAt:new Date(),
+      ...summary,manualCells,acquisition,downloads,active:wireWork([...active,...downloading].slice(0,8)),recent:wireWork(recent),problems:wireWork([...acquisitionProblems,...problems].slice(0,20)),plans}));
     await c.query('COMMIT');return response;
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }

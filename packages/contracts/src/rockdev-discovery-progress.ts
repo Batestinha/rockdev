@@ -72,7 +72,15 @@ const DiscoveryProgressV5Schema=z.object({schemaVersion:z.literal(5),contract:z.
   automaticProgressionPaused:z.boolean().default(false),...DiscoveryProgressFields}).strict();
 const DiscoveryProgressV6Schema=z.object({schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.discovery-progress.v6'),
   automaticProgressionPaused:z.boolean(),...DiscoveryProgressFields}).strict();
-export const DiscoveryProgressSchema=z.discriminatedUnion('schemaVersion',[DiscoveryProgressV5Schema,DiscoveryProgressV6Schema]);
+const RevisionWorkSchema=WorkSchema.extend({scannerRevision:z.string().regex(/^[a-z0-9:_-]{1,100}$/u).nullable()});
+export const DiscoveryProgressV7Schema=DiscoveryProgressV6Schema.extend({
+  schemaVersion:z.literal(7),contract:z.literal('topomare.rockdev.discovery-progress.v7'),
+  scannerRevision:z.string().regex(/^[a-z0-9:_-]{1,100}$/u).nullable(),
+  active:z.array(RevisionWorkSchema).max(8),recent:z.array(RevisionWorkSchema).max(20),problems:z.array(RevisionWorkSchema).max(20),
+  history:z.object({scans:DiscoveryWorkCountsSchema,recent:z.array(RevisionWorkSchema).max(20)}).strict(),
+});
+export const DiscoveryProgressQuerySchema=z.object({detailContract:z.literal('7').optional()}).strict();
+export const DiscoveryProgressSchema=z.discriminatedUnion('schemaVersion',[DiscoveryProgressV5Schema,DiscoveryProgressV6Schema,DiscoveryProgressV7Schema]);
 export const DiscoveryCoverageQuerySchema=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-85).max(85),
   east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24),detailContract:z.literal('8').optional()})
   .strict().refine(v=>v.east>v.west&&v.north>v.south&&v.east-v.west<=30&&v.north-v.south<=30,'Choose a bounded map view');

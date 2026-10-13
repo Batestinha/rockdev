@@ -16,11 +16,13 @@ export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress
   return <section className="live-detection-activity" aria-label={t("Live detection activity")}>
     <Typography.Text strong>{t("Detection activity")}</Typography.Text>
     <Typography.Text type="secondary">{!online ? t("Offline · last received activity") : stale ? t("Last received activity · awaiting an update") : t("Live · refreshes every 5 seconds")}</Typography.Text>
+    {progress?.schemaVersion===7?<Typography.Text type="secondary">{t(progress.scannerRevision?'Current scanner revision':'Scanner revision unavailable')}</Typography.Text>:null}
     {active.length===0?<div>{progress?.paused ? t("Detection is paused.") : progress?.automaticProgressionPaused ? t("Automatic scanning is paused after completing a selection.") : scans?.queued ? t("No detection worker is running. Scans are queued.") : t("No detection worker is running now.")}</div>:active.map(work=>{
       const details=work.activity,reported=details?.reportedAt,steps=details?.progress;
       const fresh=online&&!stale&&Boolean(reported)&&Date.now()-Date.parse(reported!)<90000;
       return <article className="discovery-work-row" key={work.id}>
         <Typography.Text strong>{t(jobLabels[work.kind])}{work.modality?` · ${work.modality==='LIDAR'?'LiDAR':t('Imagery')}`:''}</Typography.Text>
+        {progress?.schemaVersion===7&&work.kind==='SCAN'&&'scannerRevision' in work&&work.scannerRevision!==progress.scannerRevision?<Typography.Text type="warning">{t('Earlier scanner revision · excluded from current progress')}</Typography.Text>:null}
         {work.center?<div>{work.center[1].toFixed(4)}, {work.center[0].toFixed(4)}{work.kind==='SCAN' ? t(" · 512 × 512 m") : ''}</div>:null}
         <div>{work.priority?.reasons.join(' · ')}</div>
         <div role="status">{steps ? t(workerStageLabels[steps.stage]) : t("Waiting for the worker to report its stage")}</div>
@@ -39,6 +41,7 @@ export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress
     })}
     {scans&&scans.total>0?<><Progress percent={Math.round(finished/scans.total*100)} showInfo={false} size="small" aria-label={t("Finished scan jobs")}/>
       <div>{t("{value1} / {value2} admitted scan jobs finished", {value1: finished.toLocaleString(), value2: scans.total.toLocaleString()})}</div>
-      <Typography.Text type="secondary">{t("Includes skipped and unusable cells. More jobs are added as data arrives.")}</Typography.Text></>:null}
+      <Typography.Text type="secondary">{t("Includes skipped and unusable cells. More jobs are added as data arrives.")}</Typography.Text>
+      <Typography.Text type="secondary">{t("Counts are scan jobs. Repeated scans of the same cell count separately.")}</Typography.Text></>:scans&&progress?.schemaVersion===7&&progress.scannerRevision?<div role="status">{t("No scan jobs admitted for this revision yet.")}</div>:null}
   </section>;
 }

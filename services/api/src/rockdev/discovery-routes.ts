@@ -183,7 +183,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
   route('get','/v5/rockdev/detector/feedback','rockdev.admin',async()=>discoveryFeedbackSettings(pool));
   route('post','/v5/rockdev/detector/feedback','rockdev.admin',async(request,_reply,actor)=>updateDiscoveryFeedbackSettings(pool,actor.topomareUserId,request.body));
-  route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
+  route('get','/v5/rockdev/detector/progress','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool,request.query)));
   route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
     reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
   });

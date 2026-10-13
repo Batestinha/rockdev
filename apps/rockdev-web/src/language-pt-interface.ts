@@ -1,5 +1,17 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Current scanner revision": "Revisão atual do analisador",
+  "Scanner revision unavailable": "Revisão do analisador indisponível",
+  "Earlier scanner revision · excluded from current progress": "Revisão anterior do analisador · não contabilizada no progresso atual",
+  "No scan jobs admitted for this revision yet.": "Ainda não foram admitidas tarefas de análise para esta revisão.",
+  "Counts are scan jobs. Repeated scans of the same cell count separately.": "Os valores contam tarefas de análise. Análises repetidas da mesma célula contam separadamente.",
+  "Mainland · current scanner revision": "Continente · revisão atual do analisador",
+  "Earlier scanner revisions · {value1} completed": "Revisões anteriores do analisador · {value1} concluídas",
+  "Historical jobs do not count toward current scan progress or coverage. Their results remain available in Candidates → Scanner history.": "As tarefas históricas não contam para o progresso nem para a cobertura da análise atual. Os resultados continuam disponíveis em Candidatos → Histórico do analisador.",
+  "Historical scan jobs": "Tarefas de análise históricas",
+  "Recent historical scan outcomes": "Resultados recentes de análises históricas",
+  "Mainland · LiDAR · current revision": "Continente · LiDAR · revisão atual",
+  "Recent scan outcomes · current revision": "Resultados recentes de análise · revisão atual",
   "Not scanned by the current scanner": "Não analisada pelo analisador atual",
   "Not scanned by the current scanner revision. Older results remain available in Scanner history.": "Não analisada pela revisão atual do analisador. Os resultados anteriores continuam disponíveis no Histórico do analisador.",
   "Coverage uses the current scanner revision.": "A cobertura corresponde à revisão atual do analisador.",

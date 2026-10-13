@@ -26,7 +26,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     if(!online||!active||!visible)return;
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
-      const r=await apiRequest('/v5/rockdev/detector/progress',{signal:c.signal});
+      const r=await apiRequest('/v5/rockdev/detector/progress?detailContract=7',{signal:c.signal});
       if(!r.ok)throw Error('Progress unavailable');const next=DiscoveryProgressSchema.parse(await r.json());
       if(!c.signal.aborted)startTransition(()=>{setProgress(next);setProgressError(false);setNow(Date.now());});
     }catch{if(!c.signal.aborted)startTransition(()=>setProgressError(true));}
