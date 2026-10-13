@@ -560,9 +560,17 @@ export async function validateGeoTiff(
   profile: RockdevDgtCollectionPolicy["gdalProfile"],
 ): Promise<string> {
   const pointCloud=profile==='DGT_LAZ_14_V1';
-  const child = spawn(pointCloud?join(dirname(gdalinfo),'pdal'):gdalinfo, pointCloud?["info","--metadata",path]:["-json", "-noct", path], {
+  // Staged downloads deliberately use .part names. Select the reviewed reader
+  // explicitly instead of relying on PDAL's filename extension inference.
+  const child = spawn(pointCloud?join(dirname(gdalinfo),'pdal'):gdalinfo, pointCloud?["info","--driver","readers.las","--metadata",path]:["-json", "-noct", path], {
     stdio: ["ignore", "pipe", "ignore"],
-    env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
+    env: {
+      PATH: "/usr/bin:/bin", LANG: "C.UTF-8", LC_ALL: "C.UTF-8",
+      // PDAL's local-file reader initializes Arbiter, which requires the
+      // container's existing home location even for an absolute local path.
+      // Preserve only this non-secret setting, not the worker's credentials.
+      ...(pointCloud && process.env.HOME ? { HOME: process.env.HOME } : {}),
+    },
   });
   const chunks: Buffer[] = [];
   let bytes = 0;
