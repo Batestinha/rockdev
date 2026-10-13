@@ -62,7 +62,12 @@ try{
  assert(last.collision);record(stage,{coarse,last});await page.screenshot({path:join(args.output,'refined.png')});
  stage='native-pan';const box=await page.evaluate(()=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:r.x+r.width*.3,y:r.y+r.height*.5};});
  if(args.browser.startsWith('waydroid')){
+  if(page.bringToFront)await page.bringToFront();
+  if(device)await device.tap({text:'No thanks'},{timeout:1500}).catch(()=>{});
+  await page.waitForTimeout(300);
   const p=await page.evaluate(box=>({x:Math.round(box.x*devicePixelRatio),y:Math.round((box.y+screen.height-innerHeight)*devicePixelRatio),dx:Math.round(60*devicePixelRatio)}),box);
+  await writeFile(join(args.output,'native-pan-input.json'),JSON.stringify({point:p,viewport:await page.evaluate(()=>({width:innerWidth,height:innerHeight,screenWidth:screen.width,screenHeight:screen.height,dpr:devicePixelRatio}))}));
+  await writeFile(join(args.output,'native-screen-before-pan.png'),execFileSync('adb',['-s',serial,'exec-out','screencap','-p'],{maxBuffer:16*1024**2}));
   execFileSync('adb',['-s',serial,'shell','input','swipe',String(p.x),String(p.y),String(p.x+p.dx),String(p.y),'600']);
  }else{await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+90,box.y,{steps:20});await page.mouse.up();}
  await until(async()=>{const s=await snapshot();return s.trustedInputs>0&&!s.motion.moving&&s.scale===1;});

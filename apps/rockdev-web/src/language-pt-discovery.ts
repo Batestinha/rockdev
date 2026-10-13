@@ -7,6 +7,7 @@ export const portugueseDiscovery:Record<string,string>={
   'Active ranking':'Ordenação ativa','Inactive ranking':'Ordenação inativa',
 
   'Inland-water coverage must be imported and verified before scanning. Ask an administrator to update the source data.':'A cobertura das águas interiores tem de ser importada e verificada antes da análise. Peça a um administrador para atualizar os dados da fonte.',
+  'Source files exceed this acquisition plan’s download allowance. An administrator must review the recorded size and increase the allowance before retrying.':'Os ficheiros de origem excedem o limite de descarregamento deste plano. Um administrador deve verificar o tamanho registado e aumentar o limite antes de tentar novamente.',
   'Original LAZ points are required. Ask an administrator to acquire or register the point-cloud source.':'São necessários os pontos LAZ originais. Peça a um administrador para obter ou registar a fonte da nuvem de pontos.',
   'Point data exceeds the scan limit. An administrator must review the source before retrying.':'Os dados de pontos excedem o limite da análise. Um administrador tem de rever a fonte antes de tentar novamente.',
   'Import and verify inland-water coverage before preparing this scan':'Importe e verifique a cobertura das águas interiores antes de preparar esta análise',

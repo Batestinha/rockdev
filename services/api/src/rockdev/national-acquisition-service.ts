@@ -201,10 +201,14 @@ export class NationalAcquisitionService {
         return;
       }
       const row=(await c.query<{id:string;cell_x:number;cell_y:number;state:string;preview_id:string|null;acquisition_job_id:string|null;
-        actor_user_id:string;attempts:number;manual:boolean;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`${scanningEligibleAcquisitionIdsCtes}
-        SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual
+        actor_user_id:string;attempts:number;manual:boolean;maximum_download_bytes:string;budget_receipt_sha256:string|null;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`${scanningEligibleAcquisitionIdsCtes}
+        SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual,
+          coalesce(budget.maximum_download_bytes,(p.configuration->>'maximumDownloadBytes')::bigint)::text maximum_download_bytes,
+          budget.receipt_sha256 budget_receipt_sha256
         FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
         JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
+        LEFT JOIN LATERAL (SELECT maximum_download_bytes,receipt_sha256 FROM rockdev.national_acquisition_budget_amendments
+          WHERE plan_id=p.id AND p.configuration->>'engine'='POINT_CLOUD_V1' ORDER BY id DESC LIMIT 1) budget ON true
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
         WHERE NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
         ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,
@@ -234,10 +238,18 @@ export class NationalAcquisitionService {
           if(Date.parse(preview.expiresAt)<=Date.now()) {
             await c.query("UPDATE rockdev.national_acquisition_cells SET state='QUEUED',preview_id=NULL,updated_at=clock_timestamp() WHERE id=$1",[row.id]);return;
           }
-          if(preview.estimatedBytes>row.configuration.maximumDownloadBytes)throw new DiscoveryError("download_budget","provider cell exceeds the authorized byte budget");
+          const maximumDownloadBytes=Number(row.maximum_download_bytes);
+          if(preview.estimatedBytes>maximumDownloadBytes){
+            // An unchanged inventory cannot recover by retrying every fifteen
+            // minutes. Retain the estimate and make operator intervention clear.
+            await c.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code='download_budget',retry_after='epoch',updated_at=clock_timestamp() WHERE id=$1",[row.id]);
+            await this.event(row.id,'DOWNLOAD_BUDGET_EXCEEDED',{previewId:preview.previewId,inventorySha256:preview.inventorySha256,
+              estimatedBytes:preview.estimatedBytes,maximumDownloadBytes,budgetReceiptSha256:row.budget_receipt_sha256});return;
+          }
           const result=await this.dgt.confirm(row.actor_user_id,preview.previewId,{mutationId:discoveryUuid(`national-confirm:${row.id}:${preview.previewId}`),inventorySha256:preview.inventorySha256});
           await c.query("UPDATE rockdev.national_acquisition_cells SET state='DOWNLOAD',acquisition_job_id=$2,updated_at=clock_timestamp() WHERE id=$1",[row.id,result.job.jobId]);
-          await this.event(row.id,'DOWNLOAD_QUEUED',{jobId:result.job.jobId,previewId:preview.previewId,inventorySha256:preview.inventorySha256});return;
+          await this.event(row.id,'DOWNLOAD_QUEUED',{jobId:result.job.jobId,previewId:preview.previewId,inventorySha256:preview.inventorySha256,
+            estimatedBytes:preview.estimatedBytes,maximumDownloadBytes,budgetReceiptSha256:row.budget_receipt_sha256});return;
         }
         // One acquisition/registration cell at a time, and a small detector backlog.
         const backlog=(await c.query<{active:number;queued:number}>(`SELECT

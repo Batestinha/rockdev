@@ -61,5 +61,13 @@ try{
   await client.query(`INSERT INTO rockdev.${table}(sha256,receipt) VALUES($1,$2) ON CONFLICT DO NOTHING`,[hash,text]);
   if(options['--previous'])await client.query('SELECT rockdev.activate_point_cloud_revision($1,$2,$3,$4)',[hash,workerImageDigest,options['--water-snapshot'],options['--previous']]);
   else await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,workerImageDigest,options['--water-snapshot']]);
+  // New native-point plans must not inherit a raster-sized cap. This is an
+  // append-only authorization bound to this activation, never a plan rewrite.
+  const plan=(await client.query<{id:string;maximum:string}>(`SELECT p.id,
+    coalesce((SELECT maximum_download_bytes FROM rockdev.national_acquisition_budget_amendments WHERE plan_id=p.id ORDER BY id DESC LIMIT 1),
+      (p.configuration->>'maximumDownloadBytes')::bigint)::text maximum
+    FROM rockdev.national_acquisition_plans p WHERE p.configuration->>'engine'='POINT_CLOUD_V1' ORDER BY p.created_at DESC,p.id LIMIT 1`)).rows[0];
+  if(plan&&Number(plan.maximum)<32*1024**3)await client.query('SELECT rockdev.amend_point_cloud_download_budget($1,$2,$3,$4)',
+    [plan.id,plan.maximum,32*1024**3,'point-cloud-policy-'+hash]);
   await client.query('COMMIT');console.log(JSON.stringify({activated:true,engine:'POINT_CLOUD_V1',qualification:options['--bootstrap']?'PROVISIONAL_COMMUNITY_LEARNING':'FIELD_QUALIFIED',receiptSha256:hash,workerImageDigest:workerImageDigest,waterSnapshotId:options['--water-snapshot']}));
 }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{await client.end();}
