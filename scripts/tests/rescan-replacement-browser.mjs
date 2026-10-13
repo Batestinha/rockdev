@@ -58,6 +58,8 @@ try{
  await writeFile(join(args.output,'resources.json'),JSON.stringify({runtime,port,database:args.database,serial:args.browser.startsWith('waydroid')?serial:null}));
  if(args.browser.startsWith('waydroid'))assert.equal(spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]).status,0);
  const url='http://127.0.0.1:'+port+'/test/browser-rescan-replacement.html';stage='geographic-replacement';await page.goto(url);
+ // Android retains localhost preference cookies across fixture ports.
+ await page.locator('button[data-language="en"]').click();
  if(args.checks!=='native'){await page.locator('[data-run]').click();
  const until=Date.now()+190000;while(Date.now()<until&&!await page.evaluate(()=>Boolean(window.rescanValidation)))await page.waitForTimeout(250);
  const validation=await page.evaluate(()=>window.rescanValidation);await writeFile(join(args.output,'postgis.json'),JSON.stringify(validation,null,2)+'\n');
