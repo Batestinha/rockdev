@@ -2,7 +2,7 @@ import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,Disc
 
 // Scan coverage uses one solid-fill palette in both map engines. Each lifecycle
 // has its own color because Google 3D does not support MapLibre fill patterns.
-export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Last reported: downloading data',color:'#0284c7',symbol:'↓'},
+export const scanStages={NOT_SCANNED:{label:'Not scanned by the current scanner',color:'#94a3b8',symbol:'○'},AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Last reported: downloading data',color:'#0284c7',symbol:'↓'},
   VALIDATING:{label:'Last reported: verifying / storing files',color:'#7c3aed',symbol:'◇'},
   PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#2563eb',symbol:'◷'},
   SCANNING:{label:'Scanning now',color:'#c026d3',symbol:'▶'},
@@ -11,6 +11,7 @@ export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#
   SKIPPED:{label:'Skipped before scanning',color:'#7f1d1d',symbol:'×'},SCANNED:{label:'Scanned',color:'#15803d',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#334155',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
+  if(area.stage==='NOT_SCANNED')return 'Not scanned by the current scanner revision. Older results remain available in Scanner history.';
   if(area.stage==='AWAITING_DATA')return 'Not scanned yet. Usable source files have not arrived for this area.';
   if(area.stage==='WAITING_PUBLICATION')return 'Scan outputs are retained. Map layers are waiting to be published.';
   if(area.stage==='PUBLISHING')return 'The worker is building and publishing map layers for these cells.';

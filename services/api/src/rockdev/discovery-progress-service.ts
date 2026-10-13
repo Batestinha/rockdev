@@ -110,39 +110,43 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
   ), envelope AS (SELECT ST_Envelope(ST_Collect(geometry)) g FROM grid),areas AS (${acquisitions}),
   purge AS (SELECT r.removed_at,b.geometry FROM rockdev.discovery_arrabida_purge_receipts r
     JOIN rockdev.discovery_boundary_snapshots b ON b.id=r.boundary_snapshot_id ORDER BY r.id DESC LIMIT 1),
-  scan_versions AS MATERIALIZED (
-    SELECT DISTINCT ON(f.cell_key,f.modality) f.job_id,f.cell_key,f.source_manifest_sha256,f.modality,f.geometry,
-      j.state,j.lease_until,j.retry_after,j.failure_code,j.attempts,j.queued_at,j.completed_at,p.paused,
-      old.completed_at last_completed_at,
-      (j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) running,
-      (j.state IN ('QUEUED','RUNNING') AND j.failure_code IS NOT NULL) retrying,
-      (j.state IN ('QUEUED','RUNNING') AND old.completed_at IS NOT NULL) updating
+  footprint_jobs AS MATERIALIZED (
+    SELECT f.*,j.payload,j.state,j.lease_until,j.retry_after,j.failure_code,j.attempts,j.queued_at,j.completed_at,j.territory,
+      binding.revision_id,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
     FROM rockdev.discovery_scan_footprints f JOIN rockdev.discovery_jobs j ON j.id=f.job_id
+    LEFT JOIN rockdev.discovery_scan_revision_bindings binding ON binding.job_id=j.id,envelope b
+    WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery')
+      AND f.geometry && b.g AND ST_Intersects(f.geometry,b.g)
+  ), completed_versions AS (
+    SELECT DISTINCT ON(cell_key,modality) cell_key,modality,completed_at
+    FROM footprint_jobs WHERE state='COMPLETED' AND ($6::text IS NULL OR revision_id=$6)
+    ORDER BY cell_key,modality,queued_at DESC,completed_at DESC,job_id DESC
+  ), scan_versions AS MATERIALIZED (
+    SELECT DISTINCT ON(f.cell_key,f.modality) f.job_id,f.cell_key,f.source_manifest_sha256,f.modality,f.geometry,
+      f.state,f.lease_until,f.retry_after,f.failure_code,f.attempts,f.queued_at,f.completed_at,f.core,p.paused,
+      old.completed_at last_completed_at,
+      (f.state='RUNNING' AND f.lease_until>clock_timestamp() AND NOT p.paused) running,
+      (f.state IN ('QUEUED','RUNNING') AND f.failure_code IS NOT NULL) retrying,
+      (f.state IN ('QUEUED','RUNNING') AND old.completed_at IS NOT NULL) updating
+    FROM footprint_jobs f
     JOIN rockdev.national_processing_control p USING(territory)
-    LEFT JOIN LATERAL (
-      SELECT completed.completed_at FROM rockdev.discovery_scan_footprints prior
-      JOIN rockdev.discovery_jobs completed ON completed.id=prior.job_id
-      WHERE prior.cell_key=f.cell_key AND prior.modality=f.modality AND completed.state='COMPLETED'
-      ORDER BY completed.queued_at DESC,completed.completed_at DESC,completed.id DESC LIMIT 1
-    ) old ON true
-    WHERE j.state<>'CANCELLED'
+    LEFT JOIN completed_versions old USING(cell_key,modality)
+    WHERE $6::text IS NULL OR f.revision_id=$6
+    -- Filter the revision before selecting the latest job: old live leases and
+    -- completions cannot own the current scanner's coverage.
     -- A later refresh can queue the same cell while its previous version still
     -- has a live worker lease. The live version owns the visible lifecycle until
     -- it finishes; otherwise the newer QUEUED row masks SCANNING on the map.
     ORDER BY f.cell_key,f.modality,
-      (j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) DESC,
-      j.queued_at DESC,j.id DESC
-  ), scans AS (
-    SELECT s.*,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
-    FROM scan_versions s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
-    WHERE j.territory='MAINLAND' AND j.payload ? 'terrain' AND NOT (j.payload ? 'imagery') AND ST_Intersects(s.geometry,b.g)
+      (f.state='RUNNING' AND f.lease_until>clock_timestamp() AND NOT p.paused) DESC,
+      f.queued_at DESC,f.job_id DESC
   ), inputs AS (
     SELECT g.i,g.j,'a:'||a.id id,NULL::text modality,a.state,
       false running,(a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,a.paused,false updating,
       NULL::timestamptz last_completed_at,a.retry_after,a.failure_code,
       (a.state='FAILED') attention,NOT a.registered AND a.state<>'EMPTY' awaiting,
       a.state='EMPTY' unavailable,a.download_phase='DOWNLOADING' downloading,a.download_phase='VALIDATING' validating,
-      a.download_phase IN ('REGISTERING','WAITING_FOR_REGISTRATION') preparing
+      a.download_phase IN ('REGISTERING','WAITING_FOR_REGISTRATION') preparing,a.registered scan_ready
     FROM grid g JOIN areas a ON a.cell_x*8000<(g.i+1)*$5 AND (a.cell_x+1)*8000>g.i*$5
       AND a.cell_y*8000<(g.j+1)*$5 AND (a.cell_y+1)*8000>g.j*$5
       AND a.geometry && g.geometry AND ST_Relate(a.geometry,g.geometry,'T********')
@@ -152,12 +156,20 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
     -- Assign each 512 m core by its native origin. Geographic boundary touches
     -- must not give a neighbouring cell a running/completed job it does not own.
     SELECT g.i,g.j,'s:'||s.job_id,s.modality,s.state,s.running,s.retrying,s.paused,s.updating,
-      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false,false
-    FROM grid g JOIN scans s ON floor((s.core->>0)::double precision/$5)=g.i
+      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false,false,false
+    FROM grid g JOIN scan_versions s ON floor((s.core->>0)::double precision/$5)=g.i
       AND floor((s.core->>1)::double precision/$5)=g.j
+    UNION ALL
+    -- Retain the old cell's footprint, without treating its evidence as a
+    -- completion, queued work, or source measurement of the active scanner.
+    SELECT DISTINCT g.i,g.j,'history',NULL::text,'NOT_SCANNED',false,false,false,false,
+      NULL::timestamptz,NULL::timestamptz,NULL::text,false,false,false,false,false,false,true
+    FROM grid g JOIN footprint_jobs s ON floor((s.core->>0)::double precision/$5)=g.i
+      AND floor((s.core->>1)::double precision/$5)=g.j
+    WHERE $6::text IS NOT NULL AND s.revision_id IS DISTINCT FROM $6
   ), grouped AS (
     SELECT i,j,jsonb_build_object('scans',${counts("modality IS NOT NULL")},'lidar',${counts("modality='LIDAR'")},
-      'imagery',${counts("modality='VISUAL'")},'areas',count(*) FILTER(WHERE modality IS NULL),
+      'imagery',${counts("modality='VISUAL'")},'areas',count(*) FILTER(WHERE id LIKE 'a:%'),
       'awaitingData',bool_or(awaiting),
       'paused',bool_or(paused),'updating',bool_or(updating),'retrying',count(*) FILTER(WHERE retrying AND NOT running),
       'needsAttention',count(*) FILTER(WHERE attention),'lastCompletedAt',max(last_completed_at),
@@ -170,7 +182,9 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND state IN ('QUEUED','RUNNING'))>0 THEN 'QUEUED'
         WHEN bool_or(preparing) THEN 'PREPARING'
         WHEN count(*) FILTER(WHERE state='SKIPPED')>0 AND NOT bool_or(awaiting) THEN 'SKIPPED'
-        WHEN bool_or(awaiting) THEN 'AWAITING_DATA' ELSE 'NO_COVERAGE' END) properties
+        WHEN bool_or(awaiting) THEN 'AWAITING_DATA'
+        WHEN count(*) FILTER(WHERE modality IS NOT NULL)>0 AND bool_and(unavailable) FILTER(WHERE modality IS NOT NULL) THEN 'NO_COVERAGE'
+        WHEN bool_or(scan_ready) THEN 'NOT_SCANNED' ELSE 'NO_COVERAGE' END) properties
     FROM inputs GROUP BY i,j
   )
   SELECT i,j,properties,ST_AsGeoJSON(g.geometry,9)::jsonb geometry,
@@ -183,7 +197,7 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     running:features.reduce((n,f)=>n+f[key].running,0),queued:features.reduce((n,f)=>n+f[key].queued,0),retrying:features.reduce((n,f)=>n+f[key].retrying,0),skipped:features.reduce((n,f)=>n+f[key].skipped,0),unavailable:features.reduce((n,f)=>n+f[key].unavailable,0)});
   const stages=features.map(f=>f.stage),scans=sum('scans');
   const stage=stages.includes('DOWNLOADING')?'DOWNLOADING':stages.includes('VALIDATING')?'VALIDATING':stages.includes('SCANNING')?'SCANNING':stages.includes('PREPARING')?'PREPARING':
-    stages.every(s=>s==='READY'||s==='SCANNED')?'READY':stages.some(s=>s==='READY'||s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':'NO_COVERAGE';
+    stages.every(s=>s==='READY'||s==='SCANNED')?'READY':stages.some(s=>s==='READY'||s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':stages.includes('NOT_SCANNED')?'NOT_SCANNED':'NO_COVERAGE';
   return {...features[0]!,id:'view',stage,scans,lidar:sum('lidar'),imagery:sum('imagery'),areas:features.reduce((n,f)=>n+f.areas,0),
     awaitingData:features.some(f=>f.awaitingData),
     paused:features.some(f=>f.paused),retrying:features.reduce((n,f)=>n+f.retrying,0),needsAttention:features.reduce((n,f)=>n+f.needsAttention,0),
@@ -200,25 +214,36 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     })) as DiscoveryCoverageProperties['sourceCoverage']};
 }
 export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient,signal?:AbortSignal) {
-  return budgetMapRead(pool,async()=>DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,client)),signal);
+  return budgetMapRead(pool,async()=>{
+    const detailed=DiscoveryCoverageQuerySchema.parse(raw).detailContract==='8';
+    const result=await readCoverage(pool,raw,client);
+    if(detailed)return DiscoveryScanCoverageSchema.parse(result);
+    // Existing clients and immutable map packs keep their original contract.
+    const legacy=(area:DiscoveryCoverageProperties)=>({...area,stage:area.stage==='NOT_SCANNED'?'PREPARING':area.stage});
+    const {scannerRevision:_,...body}=result;
+    return DiscoveryScanCoverageSchema.parse({...body,schemaVersion:7,contract:'topomare.rockdev.discovery-coverage.v7',
+      summary:result.summary?legacy(result.summary):null,
+      features:result.features.map(f=>({...f,properties:legacy(f.properties)}))});
+  },signal);
 }
 async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
   const q=DiscoveryCoverageQuerySchema.parse(raw),c=client??await pool.connect();
-  const version=7,contract='topomare.rockdev.discovery-coverage.v7',summaryScope='VISIBLE_CELLS';
+  const version=8,contract='topomare.rockdev.discovery-coverage.v8',summaryScope='VISIBLE_CELLS';
   try {
     if(!client)await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     await c.query('SET LOCAL statement_timeout=8000');
     await c.query('SET LOCAL jit=off');
+    const scannerRevision=(await c.query('SELECT rockdev.discovery_current_scanner_revision() revision')).rows[0]!.revision as string|null;
     // Clip before building the grid. Wide camera views must not produce work outside the survey.
     const clipped=(await c.query(`SELECT ST_XMin(g) w,ST_YMin(g) s,ST_XMax(g) e,ST_YMax(g) n FROM
       (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;
-    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){if(!client)await c.query('COMMIT');return {schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summaryScope,summary:null,features:[]};}
+    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){if(!client)await c.query('COMMIT');return {schemaVersion:version,contract,scannerRevision,generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summaryScope,summary:null,features:[]};}
     const extent=(await c.query(`SELECT ST_XMax(g)-ST_XMin(g) width,ST_YMax(g)-ST_YMin(g) height FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,4326),3763) g) b`,[clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
     // Every summary nests exactly in the 512 m scan lattice. Intermediate
     // levels avoid the previous jump straight from 512 m to 8 km.
     let size=q.zoom>=12?512:q.zoom>=10?2048:q.zoom>=8?8192:32768;
     while((Math.ceil(extent.width/size)+2)*(Math.ceil(extent.height/size)+2)>400)size*=2;
-    const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+    const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size,scannerRevision])).rows;
     if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');
     const emptySource=()=>({measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[] as string[],sourcesTruncated:false});
     const publications=(await c.query(`WITH measured AS (
@@ -229,15 +254,17 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
     ),selected AS (
       SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,j.state scan_state
       FROM measured p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
+      LEFT JOIN rockdev.discovery_scan_revision_bindings binding ON binding.job_id=j.id
       JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_sha256
-      WHERE p.native_crs=3763 AND p.modality='LIDAR' AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
+      WHERE ($6::text IS NULL OR binding.revision_id=$6) AND j.state<>'CANCELLED'
+        AND p.native_crs=3763 AND p.modality='LIDAR' AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
       ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
         (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.observed_at DESC)
       SELECT floor(cell_x*512.0/$5)::int i,floor(cell_y*512.0/$5)::int j,modality,
         count(*)*262144.0 measured,CASE WHEN bool_or(measurement_kind='POINTS') THEN NULL ELSE sum(valid_core_pixels*native_resolution*native_resolution) END valid,
         CASE WHEN bool_or(measurement_kind='POINTS') THEN NULL ELSE sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) END processed,
         (array_agg(DISTINCT source_sha256))[1:32] revisions,count(DISTINCT source_sha256)>32 truncated
-      FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+      FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size,scannerRevision])).rows;
     const publicationCounts=new Map<string,{pending:number;running:number}>();
     const byCell=new Map(publications.map(p=>[`${p.i}:${p.j}:${p.modality}`,p]));
     const features=rows.map(r=>{
@@ -258,7 +285,7 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
         [JSON.stringify({type:'GeometryCollection',geometries:features.map(f=>f.geometry)})])).rows[0];
       summary.areas=distinct?.n??0;summary.stage=discoveryCoverageStage(summary);
     }
-    const response={schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summaryScope,summary,features};
+    const response={schemaVersion:version,contract,scannerRevision,generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summaryScope,summary,features};
     if(!client)await c.query('COMMIT');return response;
   }catch(e){if(!client)await c.query('ROLLBACK');throw e;}finally{if(!client)c.release();}
 }

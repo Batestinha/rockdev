@@ -68,6 +68,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     <Space wrap><Button size="small" onClick={open}>{t("Details")}</Button>
       <Button size="small" disabled={!online} onClick={onRefresh}>{t("Refresh")}</Button></Space>
     <div className="discovery-view-status"><Typography.Text strong>{online ? t("This map view") : t("Downloaded coverage snapshot")}</Typography.Text>
+      {online&&coverage?.schemaVersion===8&&coverage.scannerRevision?<Typography.Text type="secondary">{t("Coverage uses the current scanner revision.")}</Typography.Text>:null}
       {!online&&coverage?<Typography.Paragraph type="secondary">{t("Saved {value1} · covers the downloaded region. Live job status is unavailable.", {value1: formatDate(coverage.generatedAt)})}</Typography.Paragraph>:null}
       {coverageUpdating?<div role="status">{t("Updating this view…")}</div>:coverage?.summary?<AreaCoverage area={coverage.summary}/>:<div>{!coverage ? t(coverageVisible?'Checking coverage…':'Coverage layer is off') : t("No survey coverage here")}</div>}
       {coverage&&!coverageUpdating?<Typography.Text type="secondary">{t(scanAreaMessage(coverage.summary,visibleCandidates,filtered))}</Typography.Text>:null}

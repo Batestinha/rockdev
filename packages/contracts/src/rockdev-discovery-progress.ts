@@ -74,18 +74,30 @@ const DiscoveryProgressV6Schema=z.object({schemaVersion:z.literal(6),contract:z.
   automaticProgressionPaused:z.boolean(),...DiscoveryProgressFields}).strict();
 export const DiscoveryProgressSchema=z.discriminatedUnion('schemaVersion',[DiscoveryProgressV5Schema,DiscoveryProgressV6Schema]);
 export const DiscoveryCoverageQuerySchema=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-85).max(85),
-  east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24)})
+  east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24),detailContract:z.literal('8').optional()})
   .strict().refine(v=>v.east>v.west&&v.north>v.south&&v.east-v.west<=30&&v.north-v.south<=30,'Choose a bounded map view');
-export const DiscoveryScanCoverageSchema=z.object({schemaVersion:z.literal(7),contract:z.literal('topomare.rockdev.discovery-coverage.v7'),
+export const DiscoveryScanCoverageV7Schema=z.object({schemaVersion:z.literal(7),contract:z.literal('topomare.rockdev.discovery-coverage.v7'),
   generatedAt:IsoDateTimeSchema,cellSizeMetres:z.number().positive(),aggregated:z.boolean(),
   summaryScope:z.literal('VISIBLE_CELLS'),
   summary:DiscoveryScanCoveragePropertiesSchema.nullable(),
   features:z.array(z.object({type:z.literal('Feature'),id:z.string(),geometry:RockdevGeoJsonAreaSchema,
     properties:DiscoveryScanCoveragePropertiesSchema}).strict()).max(500),
 }).strict();
+const DiscoveryRevisionCoveragePropertiesSchema=DiscoveryScanCoveragePropertiesSchema.extend({
+  stage:z.union([DiscoveryStageSchema,z.literal('NOT_SCANNED')]),
+});
+export const DiscoveryScanCoverageV8Schema=DiscoveryScanCoverageV7Schema.extend({
+  schemaVersion:z.literal(8),contract:z.literal('topomare.rockdev.discovery-coverage.v8'),
+  scannerRevision:z.string().regex(/^[a-z0-9:_-]{1,100}$/u).nullable(),
+  summary:DiscoveryRevisionCoveragePropertiesSchema.nullable(),
+  features:z.array(z.object({type:z.literal('Feature'),id:z.string(),geometry:RockdevGeoJsonAreaSchema,
+    properties:DiscoveryRevisionCoveragePropertiesSchema}).strict()).max(500),
+});
+// Immutable downloaded packs retain v7; live readers negotiate revision-aware v8.
+export const DiscoveryScanCoverageSchema=z.discriminatedUnion('schemaVersion',[DiscoveryScanCoverageV7Schema,DiscoveryScanCoverageV8Schema]);
 export type DiscoveryProgress=z.infer<typeof DiscoveryProgressSchema>;
 export type DiscoveryScanCoverage=z.infer<typeof DiscoveryScanCoverageSchema>;
-export type DiscoveryScanCoverageProperties=z.infer<typeof DiscoveryScanCoveragePropertiesSchema>;
+export type DiscoveryScanCoverageProperties=z.infer<typeof DiscoveryRevisionCoveragePropertiesSchema>;
 export type DiscoverySourceCoverage=z.infer<typeof DiscoverySourceCoverageSchema>;
 export type DiscoveryCoverageMode='COMBINED'|'LIDAR'|'VISUAL';
 
@@ -102,16 +114,18 @@ export function discoveryCoverageStage(area:DiscoveryScanCoverageProperties,mode
     v.processedAreaSquareMetres>=area.cellAreaSquareMetres-0.01);
   const pending=counts.some(v=>v.queued>0||v.retrying>0);
   const finished=counts.every(v=>v.total===v.completed+v.skipped+v.unavailable);
-  if(!pending&&!area.awaitingData&&finished&&counts.some(v=>v.completed>0)&&sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'READY' as const;
+  const measured=sources.filter((v,i)=>v.measuredAreaSquareMetres>0||counts[i]!.total>0);
+  const measuredCell=measured.length>0&&measured.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01);
+  if(!pending&&!area.awaitingData&&finished&&measuredCell&&counts.some(v=>v.completed>0)&&sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'READY' as const;
   // Native point counts do not imply a valid raster area. A complete scan
   // with retained point measurements reports scanned coverage explicitly.
-  if(!pending&&!area.awaitingData&&finished&&counts.some(v=>v.completed>0)&&sources.some(v=>v.measuredAreaSquareMetres>0&&v.validAreaSquareMetres===null))return 'SCANNED' as const;
+  if(!pending&&!area.awaitingData&&finished&&measuredCell&&counts.some(v=>v.completed>0)&&sources.some(v=>v.measuredAreaSquareMetres>0&&v.validAreaSquareMetres===null))return 'SCANNED' as const;
   if(complete&&!pending&&!area.awaitingData)return 'READY' as const;
   if(!pending&&sources.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&v.validAreaSquareMetres===0))return 'NO_COVERAGE' as const;
   if(counts.some(v=>v.completed>0)||sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'PARTIAL' as const;
   if(pending)return 'QUEUED' as const;
   if(counts.some(v=>v.skipped>0)&&counts.every(v=>v.total===v.skipped))return 'SKIPPED' as const;
-  if(area.stage==='PREPARING')return area.stage;
+  if(area.stage==='NOT_SCANNED'||area.stage==='PREPARING')return area.stage;
   if(area.stage==='NO_COVERAGE')return area.stage;
   return 'AWAITING_DATA' as const;
 }

@@ -1,5 +1,8 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Not scanned by the current scanner": "Não analisada pelo analisador atual",
+  "Not scanned by the current scanner revision. Older results remain available in Scanner history.": "Não analisada pela revisão atual do analisador. Os resultados anteriores continuam disponíveis no Histórico do analisador.",
+  "Coverage uses the current scanner revision.": "A cobertura corresponde à revisão atual do analisador.",
   "No matching records in the available sources": "Sem registos correspondentes nas fontes disponíveis",
   "Showing the last available edition": "A mostrar a última edição disponível",
   "Surface water": "Massas de água superficiais",

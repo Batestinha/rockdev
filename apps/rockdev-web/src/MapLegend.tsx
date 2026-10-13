@@ -60,7 +60,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
     <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
       <Checkbox aria-label={t('Show {stage}',{stage:t(item.label)})} checked={selectedStages.includes(stage)} onChange={event=>onStagesChange(toggle(selectedStages,stage,event.target.checked))}/>
       <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span></label>;})}</div></>:null,[onStagesChange,selectedStages,t]);
-  const scanKey=scanCoverage?<><div className="legend-scan-stages">{(['READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=>
+  const scanKey=scanCoverage?<><div className="legend-scan-stages">{(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=>
     <span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}</div>
     <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null;
   return <details ref={details} open={controls?.open} className="rockdev-map-legend" aria-label={t('Map legend and controls')}

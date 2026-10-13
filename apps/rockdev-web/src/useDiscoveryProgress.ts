@@ -38,7 +38,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
       if(!query){startTransition(()=>{setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);});return;}
-      const r=await apiRequest(`/v7/rockdev/detector/coverage?${query}`,{signal:c.signal});
+      const r=await apiRequest(`/v7/rockdev/detector/coverage?detailContract=8&${query}`,{signal:c.signal});
       if(!r.ok)throw Error('Coverage unavailable');const next=DiscoveryCoverageSchema.parse(await r.json());
       if(!c.signal.aborted)startTransition(()=>{setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());});
     }catch{if(!c.signal.aborted)startTransition(()=>setCoverageError(true));}
