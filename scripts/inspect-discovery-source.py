@@ -59,7 +59,10 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
         modality="LIDAR"
         path=verify(acquisition_root,item)
         if profile=="DGT_LAZ_14_V1":
-            result=subprocess.run(["pdal","info","--metadata",str(path)],check=True,timeout=120,capture_output=True)
+            # Acquired objects are stored by checksum without a file extension.
+            # Bind the verified native profile explicitly instead of asking PDAL
+            # to infer a reader from that storage name.
+            result=subprocess.run(["pdal","info","--driver","readers.las","--metadata",str(path)],check=True,timeout=120,capture_output=True)
             if len(result.stdout)>2*1024**2:raise ValueError("LAZ metadata exceeds its bound")
             metadata=json.loads(result.stdout)["metadata"]
             crs=rasterio.crs.CRS.from_wkt(metadata["srs"]["wkt"])
