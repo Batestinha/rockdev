@@ -2060,16 +2060,17 @@ export class RockdevDgtAcquisitionService {
 
   private async approvedImageQuarantine(client: Pick<DatabasePool, "query">, agentImageDigest: string | undefined) {
     if (!agentImageDigest) return undefined;
-    // Only recover this specific stale-image failure, after explicit equivalent
-    // release approval. Other quarantines, user cancellations and paused/out-of-
-    // plan cells remain untouched. Pending-work discovery calls this read-only.
+    // A reviewed equivalent image may repair either a stale image binding or
+    // the native LAS reader itself. Retry once per approved image, retaining
+    // the original bytes and requiring full native validation again. Other
+    // quarantines, cancellations and paused/out-of-plan cells stay untouched.
     const candidates = await client.query<{ id: string; event_id: string; preview_id: string;
-      policy_set_sha256: string; agent_image_digest: string }>(`${scanningEligibleAcquisitionIdsCtes}
-      SELECT job.id,latest.id event_id,job.preview_id,job.policy_set_sha256,job.agent_image_digest
+      policy_set_sha256: string; agent_image_digest: string; failure_code: string }>(`${scanningEligibleAcquisitionIdsCtes}
+      SELECT job.id,latest.id event_id,job.preview_id,job.policy_set_sha256,job.agent_image_digest,latest.failure_code
       FROM rockdev.dgt_acquisition_jobs job
       JOIN LATERAL (SELECT id,state,failure_code FROM rockdev.dgt_acquisition_job_events
         WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
-      WHERE latest.state='QUARANTINED' AND latest.failure_code='policy_binding_mismatch'
+      WHERE latest.state='QUARANTINED' AND latest.failure_code IN ('policy_binding_mismatch','pdal_rejected')
         AND ${scanningCurrentAcquisitionJobSql('job.id')}
         AND job.agent_image_digest<>$1
         AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_outbox recovered
@@ -2086,6 +2087,8 @@ export class RockdevDgtAcquisitionService {
     for (const row of candidates.rows) {
       try {
         const execution = await this.executionPolicyBinding(client, row.preview_id, row, agentImageDigest);
+        if (row.failure_code === 'pdal_rejected' &&
+            execution.policies.some(policy => policy.gdalProfile !== 'DGT_LAZ_14_V1')) continue;
         return { jobId: row.id, eventId: row.event_id, execution };
       } catch (error) {
         if (!(error instanceof RockdevDgtAcquisitionError) || error.code !== "policy_drift") throw error;

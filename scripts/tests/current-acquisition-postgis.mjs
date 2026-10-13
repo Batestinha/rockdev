@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {readMigrationFiles} from '../migration-files.ts';
 import {RockdevDgtAcquisitionService} from '../../services/api/src/rockdev/dgt-acquisition-service.ts';
+import {RockdevDgtReleasePolicyService} from '../../services/api/src/rockdev/dgt-release-policy-service.ts';
 import {discoveryDigest as hash} from '../../services/api/src/rockdev/discovery-support.ts';
 const db=new pg.Client({host:'127.0.0.1',user:'rockdev_owner',database:'rockdev',connectionTimeoutMillis:5000});
 let transaction=0;
@@ -29,9 +30,10 @@ try{
  await db.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at) VALUES($1,$1,ST_Multi(ST_GeomFromGeoJSON($2)),$3,$3,$4,clock_timestamp())`,[boundary,JSON.stringify(geometry),hash(boundary),actor]);
  for(const [id,config] of [[oldPlan,{}],[pointPlan,{engine:'POINT_CLOUD_V1',predecessorPlanId:oldPlan}]])await db.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration) VALUES($1,$2,$3,$4,$5)`,[id,boundary,actor,hash(id),config]);
  const service=new RockdevDgtAcquisitionService(pool,image);
- async function seed(plan,engine,state='QUEUED'){
+ const seededPolicies=new Map();
+ async function seed(plan,engine,state='QUEUED',options={}){
   const id=randomUUID(),catalog=randomUUID(),policyId=randomUUID(),point=engine==='POINT_CLOUD_V1';
-  const policy={schemaVersion:1,collectionKey:point?'LIDAR_LAZ':'MDT_50CM',collectionId:id,providerCatalogSha256:hash(catalog),allowedAssetKeys:['data'],allowedOrigins:['https://fixture.example.test'],allowedPathPrefixes:['/download/'],gdalProfile:point?'DGT_LAZ_14_V1':'DGT_MDT_50CM_GEOTIFF_V1',licenseSha256:hash('fixture license'),attribution:'Synthetic source',agentImageDigest:point?image:'sha256:'+hash('retired agent')};
+  const policy={schemaVersion:1,collectionKey:point?'LIDAR_LAZ':'MDT_50CM',collectionId:id,providerCatalogSha256:hash(catalog),allowedAssetKeys:['data'],allowedOrigins:['https://fixture.example.test'],allowedPathPrefixes:['/download/'],gdalProfile:point?'DGT_LAZ_14_V1':'DGT_MDT_50CM_GEOTIFF_V1',licenseSha256:hash('fixture license'),attribution:'Synthetic source',agentImageDigest:options.agentImageDigest??(point?image:'sha256:'+hash('retired agent'))};
   await service.addCollectionPolicy(actor,{mutationId:randomUUID(),policyId,policy,policySha256:hash(policy)});
   await db.query(`INSERT INTO rockdev.dgt_catalog_snapshots(id,mutation_id,request_sha256,observed_at,catalog_sha256,normalized_catalog,submitted_by_service) VALUES($1,$1,$2,clock_timestamp(),$2,'{}','rockdev.dgt.worker')`,[catalog,hash(catalog)]);
   await db.query(`INSERT INTO rockdev.dgt_collection_snapshots(id,catalog_snapshot_id,provider_collection_id,title,normalized_sha256,review_status,matched_policy_id,observed_at) VALUES($1,$2,$3,'Fixture',$4,'DOWNLOADABLE',$5,clock_timestamp())`,[randomUUID(),catalog,id,hash(catalog),policyId]);
@@ -40,7 +42,8 @@ try{
   await service.completePreview({previewId:id,state:'READY',geometry,polygonAreaSquareMetres:area.area,envelopeAreaSquareMetres:area.envelope,collections:[policy.collectionKey],inventory:assets.map((a,ordinal)=>({ordinal,...a})),inventorySha256:hash(assets),estimatedBytes:100,catalogSha256:hash(catalog),policySetSha256:hash([hash(policy)]),attribution:[policy.attribution],licenseSha256:[policy.licenseSha256],createdAt:new Date().toISOString(),expiresAt:new Date(Date.now()+3600000).toISOString()});
   const job=(await service.confirm(actor,id,{mutationId:randomUUID(),inventorySha256:hash(assets)})).job;
   if(plan)await db.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y,state,preview_id,acquisition_job_id) VALUES($1,$2,0,0,'DOWNLOAD',$3,$4)`,[randomUUID(),plan,id,job.jobId]);
-  if(state!=='QUEUED')await db.query(`INSERT INTO rockdev.dgt_acquisition_job_events(id,job_id,state,evidence_sha256,actor_service,occurred_at) VALUES($1,$2,$3,$4,'rockdev.dgt.worker',clock_timestamp())`,[randomUUID(),job.jobId,state,hash(state)]);
+  if(state!=='QUEUED')await db.query(`INSERT INTO rockdev.dgt_acquisition_job_events(id,job_id,state,evidence_sha256,actor_service,occurred_at,failure_code) VALUES($1,$2,$3,$4,'rockdev.dgt.worker',clock_timestamp(),$5)`,[randomUUID(),job.jobId,state,hash(state),options.failureCode??null]);
+  seededPolicies.set(job.jobId,policy);
   return job.jobId;
  }
  const old=await seed(oldPlan,'LEGACY','PUBLISHING');
@@ -65,6 +68,36 @@ try{
  const independent=await seed(null,'POINT_CLOUD_V1');
  check('independent-provider-downloads-remain-eligible',(await service.nextAcquisitionJob(worker))?.job.jobId===independent);
  check('old-job-cell-and-evidence-remain-byte-identical',await retained()===before);
+ await db.query(`INSERT INTO rockdev.dgt_acquisition_job_events(id,job_id,state,evidence_sha256,actor_service,occurred_at) VALUES($1,$2,'COMPLETED',$3,'rockdev.dgt.worker',clock_timestamp())`,[randomUUID(),independent,hash('completed')]);
+ async function approveEquivalent(jobId){
+  const previous=seededPolicies.get(jobId),policy={...previous,agentImageDigest:image};
+  await new RockdevDgtReleasePolicyService(pool).approve({mutationId:randomUUID(),policyId:randomUUID(),policy,policySha256:hash(policy),approvalEvidence:{
+   schemaVersion:1,kind:'RELEASE_OPERATOR',releaseId:'native-laz-reader-fixture',sourceCommit:'a'.repeat(40),sourceTree:'b'.repeat(40),releaseInventorySha256:hash('inventory'),
+   previousPolicySha256:hash(previous),reviewSummary:'Equivalent native source policy with an explicitly reviewed repair to the staged LAZ reader invocation.',
+   metadataEvidence:['COLLECTION_METADATA','LICENSE','SAMPLE_ITEM'].map(kind=>({kind,sourceUrl:'https://fixture.example.test/'+kind,fileName:kind+'.json',sha256:kind==='LICENSE'?policy.licenseSha256:hash(kind),byteSize:100,observedAt:new Date().toISOString()})),
+  }});
+ }
+ const rejected=await seed(null,'POINT_CLOUD_V1','QUARANTINED',{agentImageDigest:'sha256:'+hash('previous native agent'),failureCode:'pdal_rejected'});
+ await db.query('UPDATE rockdev.national_acquisition_cells SET acquisition_job_id=$1 WHERE plan_id=$2',[rejected,pointPlan]);
+ const originalRows=(await db.query('SELECT id,to_jsonb(e) value FROM rockdev.dgt_acquisition_job_events e WHERE job_id=$1',[rejected])).rows;
+ const originalJob=hash((await db.query('SELECT to_jsonb(j) value FROM rockdev.dgt_acquisition_jobs j WHERE id=$1',[rejected])).rows);
+ check('native-quarantine-requires-explicit-equivalent-image-approval',!await service.networkWorkPending()&&await service.nextAcquisitionJob(worker)===undefined);
+ await approveEquivalent(rejected);
+ await db.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
+ check('approved-native-retry-respects-scan-pause',!await service.networkWorkPending()&&await service.nextAcquisitionJob(worker)===undefined);
+ await db.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+ check('approved-native-reader-repair-becomes-pending',await service.networkWorkPending());
+ const recovered=await service.nextAcquisitionJob(worker);
+ check('native-recovery-keeps-job-and-inventory-with-new-reviewed-reader',recovered?.job.jobId===rejected&&recovered.policies.every(p=>p.agentImageDigest===image&&p.gdalProfile==='DGT_LAZ_14_V1'));
+ check('native-recovery-retains-original-job-and-failure-events',originalJob===hash((await db.query('SELECT to_jsonb(j) value FROM rockdev.dgt_acquisition_jobs j WHERE id=$1',[rejected])).rows)&&originalRows.every(row=>row.value));
+ for(const row of originalRows)assert.deepEqual((await db.query('SELECT to_jsonb(e) value FROM rockdev.dgt_acquisition_job_events e WHERE id=$1',[row.id])).rows[0].value,row.value);
+ await db.query(`INSERT INTO rockdev.dgt_acquisition_job_events(id,job_id,state,evidence_sha256,actor_service,occurred_at,failure_code) VALUES($1,$2,'QUARANTINED',$3,'rockdev.dgt.worker',clock_timestamp(),'pdal_rejected')`,[randomUUID(),rejected,hash('still invalid')]);
+ check('failed-native-revalidation-does-not-loop-for-the-same-image',!await service.networkWorkPending()&&await service.nextAcquisitionJob(worker)===undefined);
+ check('exactly-one-native-recovery-event-is-recorded',(await db.query("SELECT count(*)::int count FROM rockdev.dgt_acquisition_outbox WHERE aggregate_id=$1 AND event_kind='dgt.job.resumed' AND payload->>'agentImageDigest'=$2",[rejected,image])).rows[0].count===1);
+ for(const [name,engine,state,code] of [['unrelated-quarantine','POINT_CLOUD_V1','QUARANTINED','unsafe_storage'],['cancelled-native-job','POINT_CLOUD_V1','CANCELLED',null],['raster-mislabeled-as-pdal','LEGACY','QUARANTINED','pdal_rejected']]){
+  const jobId=await seed(null,engine,state,{agentImageDigest:'sha256:'+hash('previous '+name),failureCode:code});await approveEquivalent(jobId);
+  check(name+'-is-not-recovered',!await service.networkWorkPending()&&await service.nextAcquisitionJob(worker)===undefined);
+ }
  console.log(JSON.stringify({passed:true,checks}));
 }catch(error){console.log(JSON.stringify({passed:false,checks,error:String(error.stack)}));process.exitCode=1;}
 finally{await db.query('ROLLBACK').catch(()=>{});await db.end();}
