@@ -30,7 +30,7 @@ index 1a1e56b..ad53986 100644
  {
  	QApplication *app = qApp;
 diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
-index 27f21e5..15a31bd 100644
+index 27f21e5..08d6e16 100644
 --- a/src/desktop/mainwindow.cpp
 +++ b/src/desktop/mainwindow.cpp
 @@ -112,6 +112,7 @@ extern "C" {
@@ -131,7 +131,19 @@ index 27f21e5..15a31bd 100644
  }
  #endif
  
-@@ -1095,7 +1107,7 @@ void MainWindow::enableTopomareScopedMode()
+@@ -1090,12 +1102,19 @@ void MainWindow::enableTopomareScopedMode()
+ 	// A late Qt layout transition may restore desktop chrome. Reassert only
+ 	// presentation on repeated initialization, preserving the active tool.
+ 	if(!newlyScoped) return;
++	// Rockdev chooses Draw, Erase or Move explicitly. Do not reinterpret
++	// touch as panning after a pen/mouse event, or a careful erase as a
++	// long-press colour picker. Pinch zoom remains available.
++	auto &inputSettings = dpApp().settings();
++	inputSettings.setOneFingerTouch(int(desktop::settings::OneFingerTouchAction::Draw));
++	inputSettings.setOneFingerTap(int(desktop::settings::TouchTapAction::Nothing));
++	inputSettings.setOneFingerTapAndHold(int(desktop::settings::TouchTapAndHoldAction::Nothing));
+ 	for(QAction *action : findChildren<QAction *>()) {
+ 		action->setShortcuts({});
  	}
  	setContextMenuPolicy(Qt::NoContextMenu);
  	m_canvasView->viewWidget()->setContextMenuPolicy(Qt::NoContextMenu);
@@ -140,7 +152,7 @@ index 27f21e5..15a31bd 100644
  	handleTopomareCommand(0);
  }
  
-@@ -1151,6 +1163,11 @@ void MainWindow::handleTopomareCommand(int command)
+@@ -1151,6 +1170,11 @@ void MainWindow::handleTopomareCommand(int command)
  		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("REDO"));
  	} else if(command == 5) {
  		m_doc->client()->disconnectFromServer();
@@ -152,7 +164,7 @@ index 27f21e5..15a31bd 100644
  	} else if(command >= 6 && command <= 9) {
  		const unsigned int colors[]{0x2204ffu, 0xbb0000u, 0xff00e3u, 0xfab500u};
  		const unsigned int color = colors[command - 6];
-@@ -1159,6 +1176,15 @@ void MainWindow::handleTopomareCommand(int command)
+@@ -1159,6 +1183,15 @@ void MainWindow::handleTopomareCommand(int command)
  	}
  }
  
