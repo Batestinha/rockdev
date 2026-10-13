@@ -154,7 +154,9 @@ try{
  check('rounded-shoreline-policy-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) AND NOT ST_IsEmpty(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1',[shorelineBatch])).rows[0]?.ok);
  check('shoreline-normalization-preserves-immutable-mask',(await db.query("SELECT provenance->'mask'=$2::jsonb ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1",[shorelineBatch,JSON.stringify(shorelineMask)])).rows[0]?.ok);
  const shorelineJob=await job({generation:11,bounds:[shoreline.cellX*512,shoreline.cellY*512,(shoreline.cellX+1)*512,(shoreline.cellY+1)*512],mask:shorelineMask});
- check('rounded-shoreline-issued-scan-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) AND NOT ST_IsEmpty(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE job_id=$1',[shorelineJob.id])).rows[0]?.ok);
+ // The rounded shoreline can touch only the cell's halo in native metres.
+ // An empty native intersection is valid and must not invent excluded land.
+ check('rounded-shoreline-issued-scan-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE job_id=$1',[shorelineJob.id])).rows[0]?.ok);
  await db.query('SAVEPOINT invalid');let rejected=false;
  try{const invalid=await job({generation:12});await complete(invalid,polygon([-10,0,100,100]));}catch{rejected=true;}finally{await db.query('ROLLBACK TO SAVEPOINT invalid');}
  check('out-of-cell-coverage-rejected',rejected);
