@@ -95,7 +95,7 @@ try{
  const evidence=async()=>sha((await db.query('SELECT j.id,j.payload,j.state,r.receipt_sha256,r.receipt,m.evidence_sha256,m.evidence FROM rockdev.discovery_jobs j JOIN rockdev.discovery_receipts r ON r.job_id=j.id JOIN rockdev.discovery_scan_metrics m ON m.scan_job_id=j.id WHERE j.id=ANY($1::uuid[]) ORDER BY j.id',[old.map(j=>j.id)])).rows);
  const retained=await evidence(),original=await read();
  check('three-current-job-completions-count-without-candidates',original.scans.completed===3&&original.history.scans.total===0);
- check('repeated-scans-are-jobs-not-distinct-cells',(await db.query('SELECT count(DISTINCT cell_key)::int n FROM rockdev.discovery_scan_footprints WHERE job_id=ANY($1::uuid[])',[old.map(j=>j.id)])).rows[0].n===1);
+ check('repeated-scans-are-jobs-not-distinct-cells',(await db.query("SELECT count(DISTINCT payload#>'{terrain,cell,bounds}')::int n FROM rockdev.discovery_jobs WHERE id=ANY($1::uuid[])",[old.map(j=>j.id)])).rows[0].n===1);
  await activate(scannerB);const historical=await read();save('historical',historical);
  check('rollout-resets-current-progress-before-admission',historical.scannerRevision===scannerB&&historical.scans.total===0&&historical.lidar.completed===0&&historical.imagery.total===0);
  check('historical-completions-and-outcomes-retained',historical.history.scans.completed===3&&historical.history.recent.length===3&&historical.history.recent.every(j=>j.scannerRevision===scannerA));
