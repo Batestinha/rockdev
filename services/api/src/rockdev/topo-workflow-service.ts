@@ -103,7 +103,9 @@ const StoredEditorPresetSchema = RockdevEditorLaunchResponseSchema.shape.preset.
 function nextEditorPreset(currentWidth: number, canvasWidth: number, canvasHeight: number) {
   const widthPixels = Math.round(currentWidth * 1.25);
   return StoredEditorPresetSchema.parse({
-    color: "#2204ff", opacity: 1, widthPixels,
+    // Keep the retained launch contract readable by already-open clients.
+      // Native gesture v3 carries the contributor color; the editor opens in blue.
+      color: "#ff334e", opacity: 1, widthPixels,
     dashPaintWidths: 3,
     dashGapWidths: (currentWidth * 3) / widthPixels,
     eraserWidthMultiplier: 2, canvasWidth, canvasHeight,
