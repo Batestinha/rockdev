@@ -256,7 +256,7 @@ index 94f1856..e91f669 100644
 +.eraser-size-example[data-size="3"]{width:32px;height:32px}
 +#topomare-eraser-footprint{position:fixed;pointer-events:none;z-index:2147483646;transform:translate(-50%,-50%);border-radius:50%;box-sizing:border-box;border:2px solid white;outline:1px solid black;background:rgba(255,255,255,.08)}
 diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
-index 55f35c7..a906943 100644
+index 55f35c7..88281da 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
 @@ -27,10 +27,10 @@ import {
@@ -272,8 +272,12 @@ index 55f35c7..a906943 100644
    };
    function locateFile(path, scriptDirectory) {
      return (scriptDirectory || "") + path + cachebusterSuffix;
-@@ -232,14 +232,25 @@ import {
-     const portuguese = new URLSearchParams(location.search).get("locale") === "pt_PT";
+@@ -229,17 +229,28 @@ import {
+         tag("button", { type: "button", "data-command": "5", className: "done" }, "Done"),
+       ]),
+     ]);
+-    const portuguese = new URLSearchParams(location.search).get("locale") === "pt_PT";
++    const portuguese = window.drawpileLocale === "pt_PT";
      const colors = [
        ["#2204ff", portuguese ? "Azul" : "Blue"], ["#bb0000", portuguese ? "Vermelho" : "Red"],
 -      ["#ff00e3", "Magenta"], ["#fab500", portuguese ? "Dourado" : "Gold"],

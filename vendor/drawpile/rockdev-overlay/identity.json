@@ -75,7 +75,7 @@
     },
     {
       "path": "problem-line-colors.patch",
-      "sha256": "b6b17faf8ba3de03802d58d2cc649dc06b2b27c61dd652940ecc32acc4ec157d"
+      "sha256": "9d4c41efdd6a1aa09c90d56245b3a41046736741269b48f9702d88bbeb7434b9"
     }
   ],
   "ownership": "ROCKDEV",
