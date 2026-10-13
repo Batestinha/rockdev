@@ -125,7 +125,7 @@ interface PolicyDbRow {
 // Materialize the small compiled/manual frontier once per DGT queue read.
 // A correlated scanning_acquisition_allowed() call repeatedly calculates the
 // manual-stage ordinal, even for rows a cheaper anti-join later discards.
-import {scanningEligibleAcquisitionIdsCtes} from './scanning-acquisition-frontier.js';
+import {scanningCurrentAcquisitionJobSql,scanningEligibleAcquisitionIdsCtes} from './scanning-acquisition-frontier.js';
 
 export class RockdevDgtAcquisitionService {
   constructor(private readonly pool: DatabasePool, private readonly agentImageDigest?: string) {}
@@ -752,6 +752,7 @@ export class RockdevDgtAcquisitionService {
           LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
           WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
         AND latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+        AND ${scanningCurrentAcquisitionJobSql('job.id')}
         AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
           JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
           WHERE cell.acquisition_job_id=job.id AND control.paused))) pending`);
@@ -777,6 +778,7 @@ export class RockdevDgtAcquisitionService {
         ORDER BY newest.occurred_at DESC, newest.recorded_at DESC, newest.id DESC LIMIT 1
       ) latest ON true
       WHERE latest.state IN ('DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
+      AND ${scanningCurrentAcquisitionJobSql('event.job_id')}
       AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=event.job_id AND control.paused))
       ORDER BY event.occurred_at LIMIT 1
@@ -788,6 +790,7 @@ export class RockdevDgtAcquisitionService {
           LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
           WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
         AND latest.state IN ('QUEUED', 'DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
+        AND ${scanningCurrentAcquisitionJobSql('job.id')}
       AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))
       ORDER BY CASE latest.state WHEN 'QUEUED' THEN 1 ELSE 0 END,
@@ -2067,6 +2070,7 @@ export class RockdevDgtAcquisitionService {
       JOIN LATERAL (SELECT id,state,failure_code FROM rockdev.dgt_acquisition_job_events
         WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
       WHERE latest.state='QUARANTINED' AND latest.failure_code='policy_binding_mismatch'
+        AND ${scanningCurrentAcquisitionJobSql('job.id')}
         AND job.agent_image_digest<>$1
         AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_outbox recovered
           WHERE recovered.aggregate_id=job.id AND recovered.event_kind='dgt.job.resumed'

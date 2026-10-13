@@ -2,6 +2,17 @@
 // selected 512 m cell. A selected cell intersects at most four 8 km cells.
 // floor/ceil preserve positive-area overlap, including negative coordinates and
 // exact grid boundaries. The same bounded frontier gates admission and claims.
+// Retained raster downloads belong to the old national plan. They must not
+// occupy the single network slot after point-cloud activation. Independent
+// downloads and unfinished downloads from the current engine stay eligible.
+export const scanningCurrentAcquisitionJobSql = (jobId: 'job.id' | 'event.job_id') => `NOT EXISTS (
+  SELECT 1 FROM rockdev.national_acquisition_cells superseded_cell
+  JOIN rockdev.national_acquisition_plans superseded_plan ON superseded_plan.id=superseded_cell.plan_id
+  JOIN rockdev.discovery_processing_policy scanner_policy ON scanner_policy.singleton
+  WHERE superseded_cell.acquisition_job_id=${jobId} AND scanner_policy.engine='POINT_CLOUD_V1'
+    AND superseded_plan.configuration->>'engine' IS DISTINCT FROM 'POINT_CLOUD_V1'
+)`;
+
 export const scanningEligibleAcquisitionIdsCtes = `WITH automatic_frontier AS MATERIALIZED (
   SELECT (r.inputs->>'acquisitionPlanId')::uuid plan_id,f.cell_x,f.cell_y
   FROM rockdev.scanning_control c JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision
