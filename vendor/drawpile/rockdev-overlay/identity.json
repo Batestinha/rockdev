@@ -68,6 +68,10 @@
     {
       "path": "native-scoped-layout.patch",
       "sha256": "368f7b0c593f06a96abec4c0c060db99c51ae0b1590d2106c4fa622321e6acc2"
+    },
+    {
+      "path": "contributor-colors.patch",
+      "sha256": "8c050ab9bef8cbff253d4954f10a89d2e9b7e3bf695f4fa035221c027fee4375"
     }
   ],
   "ownership": "ROCKDEV",
@@ -90,6 +94,7 @@
     "rockdev-language-bound-workflow",
     "tiled-route-presentation",
     "native-startup-readiness-and-owned-argv",
-    "retained-native-scoped-layout"
+    "retained-native-scoped-layout",
+    "contributor-selected-route-colors"
   ]
 }

@@ -232,7 +232,8 @@ export const RockdevEditorLaunchResponseSchema = z.object({
   expiresAt: IsoDateTimeSchema,
   editorUrl: z.string().url().max(2_048),
   preset: z.object({
-    color: z.literal("#ff334e"),
+    // Retained launches may contain the retired fixed color. New launches use blue.
+    color: z.enum(["#2204ff", "#ff334e"]),
     opacity: z.literal(1),
     widthPixels: z.number().int().min(8).max(32),
     dashPaintWidths: z.union([z.literal(3), z.literal(4)]),

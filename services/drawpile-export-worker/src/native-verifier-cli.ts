@@ -15,7 +15,7 @@ import { canonicalJson } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import sharp from "sharp";
 import { applyFeatureTierUpdate, hasAllowedFeatureTiers } from "./feature-policy.js";
-import {activeRouteNumbers,chooseRouteColor,paintRoute,routeBottomAnchor,routeLabelsSvg,
+import {activeRouteNumbers,DEFAULT_ROUTE_COLOR,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg,
   type RouteLabel} from "./topo-presentation.js";
 
 const MAXIMUM_ENVELOPE_BYTES = 1_048_576;
@@ -784,8 +784,8 @@ async function renderActiveComposite(
   envelope: VerificationEnvelope,
   oraPath: string,
   outputPath: string,
-): Promise<{schemaVersion:1;policy:"AUTO_CONTRAST_NUMBERED_ROUTES_V1";routes:Array<{
-  lineId:string;number:number;color:string;labelDrawn:boolean}>}> {
+): Promise<{schemaVersion:2;policy:"CONTRIBUTOR_PALETTE_NUMBERED_ROUTES_V1";palette:string[];defaultColor:"#2204ff";routes:Array<{
+  lineId:string;number:number;labelColor:string;labelDrawn:boolean}>}> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
   try {
@@ -835,18 +835,19 @@ async function renderActiveComposite(
     }
     const output=Buffer.from(photo.data);
     try {
-    const preferred=chooseRouteColor(photo.data,undefined,width,height);
     const layerBuffers=new Map<number,{png:Buffer;attributes:Record<string,string>}>();
     selectedBottomToTop.forEach((attributes,index)=>{
       const match=/^data\/layer-([a-f0-9]{4,8})\.png$/u.exec(attributes.src??"");
       if(match)layerBuffers.set(Number.parseInt(match[1]!,16),{png:buffers[index]!,attributes});
     });
     const labels:RouteLabel[]=[];
-    const routes:Array<{lineId:string;number:number;color:string;labelDrawn:boolean}>=[];
+    const routes:Array<{lineId:string;number:number;labelColor:string;labelDrawn:boolean}>=[];
+    const stacking=new Map([...layerBuffers.keys()].map((id,index)=>[id,index]));
     for(const {line,number} of activeRouteNumbers(envelope.retainedLines,envelope.activeLineIds)){
       const layerIds=[line.drawpileLayerId,...envelope.attributedContributions
         .filter(item=>item.lineId===line.lineId).map(item=>item.drawpileLayerId)];
-      const mask=new Uint8Array(width*height);
+      const mask=new Uint8Array(width*height),ink=new Uint8Array(width*height*4);
+      layerIds.sort((a,b)=>stacking.get(a)!-stacking.get(b)!);
       try {
       for(const layerId of layerIds){
         const layer=layerBuffers.get(layerId);
@@ -857,24 +858,26 @@ async function renderActiveComposite(
           if(decoded.info.channels!==4)throw new Error("active problem layer channels differ");
           const visible=visibleLayerBounds(layer.attributes,decoded.info.width,decoded.info.height,width,height);
           if(visible)for(let y=0;y<visible.height;y++)for(let x=0;x<visible.width;x++){
-            const source=((visible.sourceTop+y)*decoded.info.width+visible.sourceLeft+x)*4+3;
+            const source=((visible.sourceTop+y)*decoded.info.width+visible.sourceLeft+x)*4;
             const target=(visible.top+y)*width+visible.left+x;
-            mask[target]=Math.max(mask[target]!,decoded.data[source]!);
+            blendRouteInk(ink,target,routeInkColor(decoded.data[source]!,decoded.data[source+1]!,decoded.data[source+2]!),decoded.data[source+3]!);
+            mask[target]=ink[target*4+3]!;
           }
         }finally{decoded.data.fill(0);}
       }
-      const color=chooseRouteColor(photo.data,mask,width,height,preferred);
+      const color=DEFAULT_ROUTE_COLOR;
       const anchor=routeBottomAnchor(mask,width,height);
-      if(anchor){paintRoute(output,mask,width,height,color);labels.push({number,anchor,color});}
-      routes.push({lineId:line.lineId,number,color:`#${color.map(value=>value.toString(16).padStart(2,'0')).join('')}`,
+      if(anchor){paintRoute(output,mask,width,height,ink);labels.push({number,anchor,color});}
+      routes.push({lineId:line.lineId,number,labelColor:'#2204ff',
         labelDrawn:anchor!==undefined});
-      } finally { mask.fill(0); }
+      } finally { mask.fill(0); ink.fill(0); }
     }
     const svg=routeLabelsSvg(labels,width,height);
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
       .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
-    return {schemaVersion:1,policy:"AUTO_CONTRAST_NUMBERED_ROUTES_V1",routes};
+    return {schemaVersion:2,policy:"CONTRIBUTOR_PALETTE_NUMBERED_ROUTES_V1",
+      palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#2204ff",routes};
     } finally { output.fill(0); photo.data.fill(0); }
   } finally {
     for (const buffer of buffers) buffer.fill(0);

@@ -1,19 +1,25 @@
 import {describe,expect,it} from 'vitest';
 import sharp from 'sharp';
-import {activeRouteNumbers,chooseRouteColor,contrastRatio,paintRoute,routeBottomAnchor,routeLabelsSvg} from '../src/topo-presentation.js';
+import {activeRouteNumbers,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg} from '../src/topo-presentation.js';
 
-describe('automatic topo presentation',()=>{
+describe('contributor-selected topo presentation',()=>{
   it('assigns dense visible numbers from immutable stable codes after an archive',()=>{
     const lines=[{lineId:'a',stableCode:'R000001'},{lineId:'b',stableCode:'R000002'},
       {lineId:'c',stableCode:'R000003'}];
     expect(activeRouteNumbers(lines,['c','a']).map(item=>[item.line.lineId,item.number])).toEqual([['a',1],['c',2]]);
     expect(activeRouteNumbers(lines,['a','b','c']).map(item=>item.number)).toEqual([1,2,3]);
   });
-  it('changes the route color when its photo background would hide the preferred color',()=>{
-    const photo=Uint8Array.from([245,245,245,255,245,245,245,255]);
-    const mask=Uint8Array.from([255,255]);
-    const color=chooseRouteColor(photo,mask,2,1,[255,255,255]);
-    expect(contrastRatio(color,[245,245,245])).toBeGreaterThan(3);
+  it('preserves each selected color on dark and light photographs and converts legacy ink to blue',()=>{
+    expect(routeInkColor(255,51,78)).toEqual([34,4,255]);
+    for(const color of ROUTE_PALETTE){
+      expect(routeInkColor(...color)).toEqual(color);
+      const ink=new Uint8Array(4);blendRouteInk(ink,0,color,255);
+      for(const value of [0,245]){
+        const photo=Uint8Array.from([value,value,value,255]);
+        paintRoute(photo,Uint8Array.from([255]),1,1,ink);
+        expect([...photo.slice(0,3)]).toEqual(color);
+      }
+    }
   });
   it('labels only routes with pixels and paints their line with a contrasting edge',()=>{
     const mask=Uint8Array.from([0,0,0,0,0,255,0,0,0]);

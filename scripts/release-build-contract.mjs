@@ -232,6 +232,7 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
     "tiled-route-presentation.patch",
     "native-startup-readiness.patch",
     "native-scoped-layout.patch",
+    "contributor-colors.patch",
   ];
   invariant(Array.isArray(overlay.patches) &&
     overlay.patches.length === expectedOverlayPatches.length,

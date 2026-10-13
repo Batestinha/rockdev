@@ -55,6 +55,7 @@ export async function waydroidFirefox({binary,runtime,serial}){
         throw Error('Visible browser element did not appear');
       }
       const api={first:()=>api,isVisible:async()=>{await refreshUrl();return evaluate(s=>[...document.querySelectorAll(s)].some(e=>e.getClientRects().length>0),selector);},
+        textContent:async()=>{await element();return evaluate(s=>[...document.querySelectorAll(s)].find(e=>e.getClientRects().length>0)?.textContent??null,selector);},
         click:async()=>{const id=await element();await command('/element/'+id+'/click',{});await refreshUrl();},
         fill:async text=>{const id=await element();await command('/element/'+id+'/clear',{});await command('/element/'+id+'/value',{text});},
         check:async()=>{const id=await element();if(!await command('/element/'+id+'/selected'))await command('/element/'+id+'/click',{});},

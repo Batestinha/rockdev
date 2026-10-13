@@ -1,7 +1,7 @@
 export type RouteLine = {lineId:string;stableCode:string};
 export type Rgb = readonly [number,number,number];
 export const ROUTE_PALETTE:readonly Rgb[]=[
-  [255,255,255],[0,0,0],[255,230,0],[0,255,255],[255,0,255],
+  [34,4,255],[187,0,0],[255,0,227],[250,181,0],
 ];
 
 export function activeRouteNumbers<T extends RouteLine>(lines:readonly T[],activeIds:readonly string[]):Array<{line:T;number:number}>{
@@ -23,40 +23,20 @@ export function contrastRatio(left:Rgb,right:Rgb):number{
   return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
 }
 
-function backgroundSamples(photo:Uint8Array,mask:Uint8Array|undefined,pixelCount:number):Rgb[]{
-  const samples:Rgb[]=[];
-  const stride=mask?1:Math.max(1,Math.floor(pixelCount/3000));
-  for(let pixel=0;pixel<pixelCount;pixel+=stride){
-    if(mask&&mask[pixel]===0)continue;
-    const offset=pixel*4;
-    samples.push([photo[offset]!,photo[offset+1]!,photo[offset+2]!]);
-    if(samples.length>=3000)break;
-  }
-  return samples;
+export const DEFAULT_ROUTE_COLOR:Rgb=[34,4,255];
+/** Retained canonical strokes used reserved red; display them in the new blue.
+ * Contributor-selected RGB and alpha never depend on the photograph. */
+export function routeInkColor(red:number,green:number,blue:number):Rgb {
+  return red>245&&green>=40&&green<=65&&blue>=65&&blue<=90
+    ?DEFAULT_ROUTE_COLOR:[red,green,blue];
 }
 
-function colorScore(samples:readonly Rgb[],color:Rgb):number{
-  const ratios:number[]=[];
-  for(const sample of samples)ratios.push(contrastRatio(color,sample));
-  if(!ratios.length)return 0;
-  ratios.sort((a,b)=>a-b);
-  const low=ratios[Math.floor((ratios.length-1)*0.1)]!;
-  const median=ratios[Math.floor((ratios.length-1)*0.5)]!;
-  return low*0.8+median*0.2;
-}
-
-/** Reuse the photo color when it clears the route's local contrast threshold. */
-export function chooseRouteColor(photo:Uint8Array,mask:Uint8Array|undefined,width:number,height:number,
-  preferred?:Rgb):Rgb{
-  const pixelCount=width*height;
-  const samples=backgroundSamples(photo,mask,pixelCount);
-  if(preferred&&colorScore(samples,preferred)>=3)return preferred;
-  let best=ROUTE_PALETTE[0]!,bestScore=-1;
-  for(const color of ROUTE_PALETTE){
-    const score=colorScore(samples,color);
-    if(score>bestScore){best=color;bestScore=score;}
-  }
-  return best;
+/** Composite retained layers in their native stacking order. */
+export function blendRouteInk(ink:Uint8Array,pixel:number,color:Rgb,alpha:number):void {
+  if(!alpha)return;
+  const offset=pixel*4,a=alpha/255,b=ink[offset+3]!/255,out=a+b*(1-a);
+  for(let c=0;c<3;c++)ink[offset+c]=Math.round((color[c]!*a+ink[offset+c]!*b*(1-a))/out);
+  ink[offset+3]=Math.round(out*255);
 }
 
 export function routeBottomAnchor(mask:Uint8Array,width:number,height:number):[number,number]|undefined{
@@ -68,8 +48,9 @@ export function routeBottomAnchor(mask:Uint8Array,width:number,height:number):[n
   return undefined;
 }
 
-export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height:number,color:Rgb):void{
-  const outline:Rgb=luminance(color)>0.45?[0,0,0]:[255,255,255];
+export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height:number,color:Rgb|Uint8Array):void{
+  const perPixel=color instanceof Uint8Array;
+  const outline:Rgb=luminance(perPixel?DEFAULT_ROUTE_COLOR:color)>0.45?[0,0,0]:[255,255,255];
   const blend=(pixel:number,rgb:Rgb,alpha:number)=>{
     const offset=pixel*4,weight=alpha/255;
     for(let channel=0;channel<3;channel++)output[offset+channel]=Math.round(
@@ -83,7 +64,7 @@ export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height
       if(mask[ny*width+nx]===0)blend(ny*width+nx,outline,215);
     }
   }
-  for(let pixel=0;pixel<mask.length;pixel++)if(mask[pixel]!>0)blend(pixel,color,mask[pixel]!);
+  for(let pixel=0;pixel<mask.length;pixel++)if(mask[pixel]!>0)blend(pixel,perPixel?[color[pixel*4]!,color[pixel*4+1]!,color[pixel*4+2]!]:color,mask[pixel]!);
 }
 
 export type RouteLabel={number:number;anchor:[number,number];color:Rgb};

@@ -1,4 +1,5 @@
 /* RockDev phone editor controls v1 */
+#topomare-editor-header #topomare-route-colors button { width: 44px; min-width: 44px; }
 @media (max-width: 700px) {
   #topomare-editor-header { flex-wrap: wrap; gap: 8px; padding: 8px; }
   #topomare-problem-title { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }

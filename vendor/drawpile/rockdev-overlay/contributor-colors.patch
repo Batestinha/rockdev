@@ -1,0 +1,503 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index cee1f33..27f21e5 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -937,8 +937,6 @@ protected:
+ 			m_photoContent = *content;
+ 			m_photo = engine->getLayerImage(1).convertToFormat(QImage::Format_ARGB32);
+ 			m_routes.clear();
+-			if(!m_photo.isNull() && qint64(m_photo.width())*m_photo.height() <= 20000000)
+-				m_preferred = topomare::RoutePresentation::photoColor(m_photo);
+ 		}
+ 		const QImage &photo = m_photo;
+ 		if(photo.isNull() || qint64(photo.width()) * photo.height() > 20000000) return;
+@@ -949,11 +947,6 @@ protected:
+ 		const QTransform canvasToView = QTransform(xAxis.x(), xAxis.y(), yAxis.x(), yAxis.y(),
+ 			origin.x(), origin.y()).inverted(&invertible);
+ 		if(!invertible) return;
+-		const QColor preferred = m_preferred;
+-		if(m_toolSettings->foregroundColor() != preferred)
+-			QTimer::singleShot(0, m_toolSettings, [settings = m_toolSettings, preferred]() {
+-				settings->setForegroundColor(preferred);
+-			});
+ 		QPainter painter(this);
+ 		painter.setRenderHint(QPainter::Antialiasing);
+ 		painter.setTransform(canvasToView);
+@@ -986,7 +979,7 @@ protected:
+ 				contents.append(*content);
+ 				revision.append(quintptr(id)); revision.append(quintptr(content->get()));
+ 			}
+-			cached->presentation.refresh(photo, preferred, revision,
++			cached->presentation.refresh(photo.size(), revision,
+ 				[&contents](int x, int y) {
+ 					topomare::RoutePresentation::Identity result;
+ 					for(const auto &content : contents) {
+@@ -998,7 +991,8 @@ protected:
+ 				}, [&engine,&routeLayerIds](const QRect &rect) {
+ 					QImage mask(rect.size(), QImage::Format_ARGB32); mask.fill(Qt::transparent);
+ 					QPainter painter(&mask);
+-					for(int id : routeLayerIds) painter.drawImage(QPoint(0,0), engine->getLayerImage(id,rect));
++					for(int id : routeLayerIds) painter.drawImage(QPoint(0,0),
++						topomare::RoutePresentation::routeInk(engine->getLayerImage(id,rect)));
+ 					return mask;
+ 				});
+ 			// Retain old contents until refresh has compared their native tile
+@@ -1036,7 +1030,6 @@ private:
+ 		QVector<drawdance::LayerContent> contents;
+ 	};
+ 	QCache<int,CachedRoute> m_routes{96*1024};
+-	QColor m_preferred;
+ 	// Polling only compares immutable state and the view transform. Static
+ 	// canvases no longer repaint or repeatedly scan their photo and routes.
+ 	drawdance::CanvasState m_lastState = drawdance::CanvasState::null();
+@@ -1102,6 +1095,7 @@ void MainWindow::enableTopomareScopedMode()
+ 	}
+ 	setContextMenuPolicy(Qt::NoContextMenu);
+ 	m_canvasView->viewWidget()->setContextMenuPolicy(Qt::NoContextMenu);
++	handleTopomareCommand(6);
+ 	handleTopomareCommand(0);
+ }
+ 
+@@ -1157,6 +1151,11 @@ void MainWindow::handleTopomareCommand(int command)
+ 		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("REDO"));
+ 	} else if(command == 5) {
+ 		m_doc->client()->disconnectFromServer();
++	} else if(command >= 6 && command <= 9) {
++		const unsigned int colors[]{0x2204ffu, 0xbb0000u, 0xff00e3u, 0xfab500u};
++		const unsigned int color = colors[command - 6];
++		m_doc->client()->setTopomareBrushColor(color);
++		m_dockToolSettings->setForegroundColor(QColor::fromRgb(color));
+ 	}
+ }
+ 
+diff --git a/src/desktop/topomare/routepresentation.h b/src/desktop/topomare/routepresentation.h
+index ac3432f..d89d1e1 100644
+--- a/src/desktop/topomare/routepresentation.h
++++ b/src/desktop/topomare/routepresentation.h
+@@ -12,7 +12,7 @@
+ #include <functional>
+ 
+ namespace topomare {
+-// Presentation only: the canonical server drawing remains the source of alpha.
++// Presentation only: canonical server pixels retain each contributor’s chosen color.
+ // Callers retain the immutable native contents while their tile identities are
+ // cached, preventing recycled native pointers from matching an old snapshot.
+ class RoutePresentation {
+@@ -30,42 +30,30 @@ public:
+         }();
+         return .2126 * channels[qRed(pixel)] + .7152 * channels[qGreen(pixel)] + .0722 * channels[qBlue(pixel)];
+     }
+-    static double score(const QColor &color, const QVector<double> &samples) {
+-        if(samples.isEmpty()) return 0;
+-        QVector<double> ratios; ratios.reserve(samples.size());
+-        const double foreground = luminance(color.rgb());
+-        for(double background : samples)
+-            ratios.append((std::max(foreground, background) + .05) / (std::min(foreground, background) + .05));
+-        const int low = (ratios.size() - 1) / 10, middle = (ratios.size() - 1) / 2;
+-        std::nth_element(ratios.begin(), ratios.begin() + low, ratios.end());
+-        const double lowValue = ratios[low];
+-        std::nth_element(ratios.begin(), ratios.begin() + middle, ratios.end());
+-        return .8 * lowValue + .2 * ratios[middle];
+-    }
+-    static QColor strongest(const QVector<double> &samples) {
+-        const QVector<QColor> palette{Qt::white, Qt::black, QColor(255,230,0), Qt::cyan, Qt::magenta};
+-        QColor best = palette.first(); double bestScore = -1;
+-        for(const QColor &color : palette) { const double value = score(color, samples);
+-            if(value > bestScore) {best = color; bestScore = value;} }
+-        return best;
+-    }
+-    static QColor photoColor(const QImage &photo) {
+-        QVector<double> samples;
+-        const int pixels = photo.width() * photo.height(), stride = std::max(1, pixels / 3000);
+-        for(int pixel = 0; pixel < pixels; pixel += stride)
+-            samples.append(luminance(photo.pixel(pixel % photo.width(), pixel / photo.width())));
+-        return strongest(samples);
++    // Old canonical strokes used one reserved red. Convert those retained
++    // pixels to the new default; new contributor colors retain their RGB.
++    static QImage routeInk(const QImage &input) {
++        QImage ink = input.convertToFormat(QImage::Format_ARGB32);
++        for(int y = 0; y < ink.height(); ++y) {
++            QRgb *row = reinterpret_cast<QRgb *>(ink.scanLine(y));
++            for(int x = 0; x < ink.width(); ++x) {
++                const QRgb p = row[x];
++                if(qAlpha(p) && qRed(p) > 245 && qGreen(p) >= 40 && qGreen(p) <= 65 && qBlue(p) >= 65 && qBlue(p) <= 90)
++                    row[x] = qRgba(34,4,255,qAlpha(p));
++            }
++        }
++        return ink;
+     }
+     // Return the number of canonical tiles rebuilt. An unchanged revision has
+-    // no image reads, pixel scans, contrast calculations, or image allocations.
+-    int refresh(const QImage &photo, const QColor &preferred, const Identity &revision,
++    // no image reads, pixel scans, or image allocations.
++    int refresh(const QSize &size, const Identity &revision,
+         const std::function<Identity(int,int)> &identities,
+         const std::function<QImage(const QRect &)> &render) {
+-        if(m_revision == revision && m_size == photo.size()) return 0;
+-        if(m_size != photo.size()) m_tiles.clear();
+-        m_size = photo.size();
+-        const int columns = (photo.width() + TileSize - 1) / TileSize;
+-        const int rows = (photo.height() + TileSize - 1) / TileSize;
++        if(m_revision == revision && m_size == size) return 0;
++        if(m_size != size) m_tiles.clear();
++        m_size = size;
++        const int columns = (size.width() + TileSize - 1) / TileSize;
++        const int rows = (size.height() + TileSize - 1) / TileSize;
+         int rebuilt = 0;
+         for(int y = 0; y < rows; ++y) for(int x = 0; x < columns; ++x) {
+             const int key = y * columns + x;
+@@ -77,8 +65,9 @@ public:
+                 continue;
+             }
+             Tile tile; tile.identity = current;
+-            tile.rect = QRect(x * TileSize, y * TileSize, TileSize, TileSize).intersected(photo.rect());
++            tile.rect = QRect(x * TileSize, y * TileSize, TileSize, TileSize).intersected(QRect(QPoint(0,0),size));
+             tile.mask = render(tile.rect).convertToFormat(QImage::Format_ARGB32);
++            tile.overlay = tile.mask.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+             ++rebuilt;
+             if(tile.mask.size() != tile.rect.size()) {m_tiles.remove(key); continue;}
+             for(int py = 0; py < tile.mask.height(); ++py) {
+@@ -86,36 +75,16 @@ public:
+                 int sum = 0, count = 0;
+                 for(int px = 0; px < tile.mask.width(); ++px) if(qAlpha(line[px])) {
+                     sum += tile.rect.x() + px; ++count;
+-                    if(tile.samples.size() < 32)
+-                        tile.samples.append(luminance(photo.pixel(tile.rect.x() + px, tile.rect.y() + py)));
+                 }
+                 if(count) {tile.lastY = tile.rect.y() + py; tile.sumX = sum; tile.countX = count;}
+             }
+             m_tiles.insert(key, tile);
+         }
+-        QVector<double> samples;
+         int lastY = -1; qint64 sumX = 0, countX = 0;
+         for(const Tile &tile : m_tiles) {
+-            for(double sample : tile.samples) if(samples.size() < 3000) samples.append(sample);
+             if(tile.lastY > lastY) {lastY = tile.lastY; sumX = tile.sumX; countX = tile.countX;}
+             else if(tile.lastY == lastY) {sumX += tile.sumX; countX += tile.countX;}
+         }
+-        if(samples != m_samples || !m_color.isValid()) {
+-            m_samples = samples;
+-            m_color = score(preferred, samples) >= 3 ? preferred : strongest(samples);
+-        }
+-        for(Tile &tile : m_tiles) if(tile.color != m_color) {
+-            tile.overlay = QImage(tile.mask.size(), QImage::Format_ARGB32_Premultiplied);
+-            for(int y = 0; y < tile.mask.height(); ++y) {
+-                const QRgb *source = reinterpret_cast<const QRgb *>(tile.mask.constScanLine(y));
+-                QRgb *target = reinterpret_cast<QRgb *>(tile.overlay.scanLine(y));
+-                for(int x = 0; x < tile.mask.width(); ++x) {
+-                    const int alpha = qAlpha(source[x]);
+-                    target[x] = qRgba(m_color.red()*alpha/255, m_color.green()*alpha/255, m_color.blue()*alpha/255, alpha);
+-                }
+-            }
+-            tile.color = m_color;
+-        }
+         m_visible = countX > 0;
+         m_anchor = QPointF(countX ? double(sumX)/countX : 0, lastY);
+         m_revision = revision;
+@@ -124,21 +93,20 @@ public:
+     void paint(QPainter &painter) const {for(const Tile &tile : m_tiles) painter.drawImage(tile.rect.topLeft(), tile.overlay);}
+     bool visible() const {return m_visible;}
+     QPointF anchor() const {return m_anchor;}
+-    QColor color() const {return m_color;}
++    QColor color() const {return QColor(34,4,255);}
+     int costKiB() const {
+-        qint64 bytes = sizeof(*this) + m_revision.size()*sizeof(quintptr) + m_samples.size()*sizeof(double);
+-        for(const Tile &tile : m_tiles) bytes += sizeof(tile) + tile.mask.sizeInBytes() + tile.overlay.sizeInBytes() + tile.identity.size()*sizeof(quintptr) + tile.samples.size()*sizeof(double);
++        qint64 bytes = sizeof(*this) + m_revision.size()*sizeof(quintptr);
++        for(const Tile &tile : m_tiles) bytes += sizeof(tile) + tile.mask.sizeInBytes() + tile.overlay.sizeInBytes() + tile.identity.size()*sizeof(quintptr);
+         return int((bytes + 1023)/1024);
+     }
+ private:
+     struct Tile {
+         Identity identity; QRect rect; QImage mask, overlay;
+-        QVector<double> samples; QColor color;
+         int lastY = -1, sumX = 0, countX = 0;
+     };
+     QMap<int,Tile> m_tiles;
+-    Identity m_revision; QSize m_size; QVector<double> m_samples;
+-    QColor m_color; QPointF m_anchor; bool m_visible = false;
++    Identity m_revision; QSize m_size;
++    QPointF m_anchor; bool m_visible = false;
+ };
+ }
+ #endif
+diff --git a/src/desktop/wasm/drawpile.css b/src/desktop/wasm/drawpile.css
+index 9f85d1c..94f1856 100644
+--- a/src/desktop/wasm/drawpile.css
++++ b/src/desktop/wasm/drawpile.css
+@@ -170,7 +170,7 @@ body.fullscreen {
+ 
+ #topomare-problem-layers ul { list-style: none; margin: .5rem 0 0; padding: 0; }
+ #topomare-problem-layers li { overflow-wrap: anywhere; padding: .3rem .5rem; }
+-#topomare-problem-layers li[aria-current="true"] { border-left: 3px solid #ff334e; font-weight: 700; }
++#topomare-problem-layers li[aria-current="true"] { border-left: 3px solid #2204ff; font-weight: 700; }
+ 
+ #console {
+   background-color: #eee;
+@@ -367,3 +367,12 @@ footer {
+ footer a {
+   color: #555;
+ }
++
++#topomare-editor-header { flex-wrap: wrap; gap: .35rem .75rem; }
++#topomare-editor-header nav { flex-wrap: wrap; }
++#topomare-editor-header button { min-height: 44px; min-width: 44px; }
++#topomare-route-colors { display: flex; gap: .4rem; }
++#topomare-route-colors button { padding: 6px; border: 2px solid #8c98a3; background: #17202a; }
++#topomare-route-colors button span { display: block; width: 26px; height: 26px; border-radius: 50%; border: 1px solid #fff; }
++#topomare-route-colors button[aria-pressed="true"] { border: 3px solid white; box-shadow: 0 0 0 2px #2204ff; }
++#topomare-editor-header button:focus-visible { outline: 3px solid #fab500; outline-offset: 2px; }
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index 1ba5284..4c7801f 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -229,6 +229,17 @@ import {
+         tag("button", { type: "button", "data-command": "5", className: "done" }, "Done"),
+       ]),
+     ]);
++    const portuguese = new URLSearchParams(location.search).get("locale") === "pt_PT";
++    const colors = [
++      ["#2204ff", portuguese ? "Azul" : "Blue"], ["#bb0000", portuguese ? "Vermelho" : "Red"],
++      ["#ff00e3", "Magenta"], ["#fab500", portuguese ? "Dourado" : "Gold"],
++    ];
++    const palette = tag("div", { id: "topomare-route-colors", role: "group",
++      "aria-label": portuguese ? "Cor do traço" : "Drawing color" }, colors.map(([color, name], index) =>
++      tag("button", { type: "button", "data-color": color, "data-command": String(6 + index),
++        "aria-label": `${name} ${color}`, title: `${name} ${color}`, "aria-pressed": index === 0 ? "true" : "false" },
++        tag("span", { style: `background:${color}`, "aria-hidden": "true" }, ""))));
++    header.append(palette);
+     const opening = tag("div", {
+       id: "topomare-opening",
+       role: "status",
+@@ -290,6 +301,10 @@ import {
+       const command = Number(button.dataset.command);
+       if (command <= 2) {
+         chooseMode(command);
++      } else if (command >= 6 && command <= 9) {
++        for (const choice of palette.querySelectorAll("button"))
++          choice.setAttribute("aria-pressed", choice === button ? "true" : "false");
++        config._drawpileTopomareCommand(command);
+       } else {
+         if (command === 5) {
+           opening.textContent = "Finishing problem…";
+@@ -332,6 +347,7 @@ import {
+         opening.replaceChildren("Problem layer is unavailable. Return to RockDev and try again.");
+         opening.removeAttribute("aria-busy");
+       } else {
++        config._drawpileTopomareCommand(Number(palette.querySelector('[aria-pressed="true"]').dataset.command));
+         opening.remove();
+         canvasReady = true;
+         notifyParent('CANVAS_READY', launch);
+diff --git a/src/libclient/net/client.cpp b/src/libclient/net/client.cpp
+index e4c5777..a916382 100644
+--- a/src/libclient/net/client.cpp
++++ b/src/libclient/net/client.cpp
+@@ -400,7 +400,7 @@ void Client::sendTopomareRouteGesture(const QString &intent)
+ 	if(!m_topomareScopedEditor || !isLoggedIn()) {
+ 		return;
+ 	}
+-	QJsonObject input{{QStringLiteral("version"), 2}, {QStringLiteral("intent"), intent}};
++	QJsonObject input{{QStringLiteral("version"), 3}, {QStringLiteral("intent"), intent}};
+ 	net::Message gesture = net::ServerCommand::make(
+ 		QStringLiteral("topomare-route-gesture-v1"), {}, input);
+ 	sendRemoteMessages(1, &gesture);
+@@ -413,7 +413,7 @@ void Client::sendTopomareRouteMove(
+ 	   sourceBounds.isEmpty() || delta.isNull()) {
+ 		return;
+ 	}
+-	QJsonObject input{{QStringLiteral("version"), 2},
++	QJsonObject input{{QStringLiteral("version"), 3},
+ 		{QStringLiteral("intent"), QStringLiteral("TRANSLATE")},
+ 		{QStringLiteral("x"), sourceBounds.x()},
+ 		{QStringLiteral("y"), sourceBounds.y()},
+@@ -428,7 +428,7 @@ void Client::sendTopomareRouteMove(
+ 
+ static void appendTopomareDabGestures(
+ 	QVector<net::Message> &out, bool erase, int x, int y,
+-	const QVector<QPair<int, int>> &nativeDeltas, int coordinateScale)
++	const QVector<QPair<int, int>> &nativeDeltas, int coordinateScale, unsigned int color)
+ {
+ 	if(nativeDeltas.isEmpty() || x < 0 || y < 0 || x > 1000000 ||
+ 	   y > 1000000) {
+@@ -443,11 +443,13 @@ static void appendTopomareDabGestures(
+ 		if(deltas.isEmpty()) {
+ 			return;
+ 		}
+-		QJsonObject input{{QStringLiteral("version"), 2},
++		QJsonObject input{{QStringLiteral("version"), 3},
+ 			{QStringLiteral("intent"), erase ? QStringLiteral("ERASE")
+ 				: QStringLiteral("DRAW")},
+ 			{QStringLiteral("x"), chunkX}, {QStringLiteral("y"), chunkY},
+ 			{QStringLiteral("deltas"), deltas}};
++		if(!erase) input.insert(QStringLiteral("color"),
++			QStringLiteral("#%1").arg(color, 6, 16, QLatin1Char('0')));
+ 		out.append(net::ServerCommand::make(
+ 			QStringLiteral("topomare-route-gesture-v1"), {}, input));
+ 		deltas = QJsonArray{};
+@@ -487,7 +489,7 @@ void Client::sendMessages(int count, const net::Message *msgs)
+ 			gestures.reserve(count);
+ 			for(int i = 0; i < count; ++i) {
+ 				const net::Message &message = msgs[i];
+-				QJsonObject input{{QStringLiteral("version"), 2}};
++				QJsonObject input{{QStringLiteral("version"), 3}};
+ 				switch(message.type()) {
+ 				case DP_MSG_UNDO_POINT:
+ 					continue;
+@@ -503,7 +505,7 @@ void Client::sendMessages(int count, const net::Message *msgs)
+ 					}
+ 					appendTopomareDabGestures(gestures, m_topomareBrushErase,
+ 						DP_msg_draw_dabs_classic_x(draw), DP_msg_draw_dabs_classic_y(draw),
+-						deltas, 1);
++						deltas, 1, m_topomareBrushColor);
+ 					continue;
+ 				}
+ 				case DP_MSG_DRAW_DABS_PIXEL:
+@@ -521,7 +523,7 @@ void Client::sendMessages(int count, const net::Message *msgs)
+ 					}
+ 					appendTopomareDabGestures(gestures, m_topomareBrushErase,
+ 						DP_msg_draw_dabs_pixel_x(draw), DP_msg_draw_dabs_pixel_y(draw),
+-						deltas, 4);
++						deltas, 4, m_topomareBrushColor);
+ 					continue;
+ 				}
+ 				case DP_MSG_DRAW_DABS_MYPAINT: {
+@@ -536,7 +538,7 @@ void Client::sendMessages(int count, const net::Message *msgs)
+ 					}
+ 					appendTopomareDabGestures(gestures, m_topomareBrushErase,
+ 						DP_msg_draw_dabs_mypaint_x(draw), DP_msg_draw_dabs_mypaint_y(draw),
+-						deltas, 1);
++						deltas, 1, m_topomareBrushColor);
+ 					continue;
+ 				}
+ 				case DP_MSG_DRAW_DABS_MYPAINT_BLEND: {
+@@ -554,7 +556,7 @@ void Client::sendMessages(int count, const net::Message *msgs)
+ 					}
+ 					appendTopomareDabGestures(gestures, m_topomareBrushErase,
+ 						DP_msg_draw_dabs_mypaint_blend_x(draw),
+-						DP_msg_draw_dabs_mypaint_blend_y(draw), deltas, 1);
++						DP_msg_draw_dabs_mypaint_blend_y(draw), deltas, 1, m_topomareBrushColor);
+ 					continue;
+ 				}
+ 				case DP_MSG_PEN_UP:
+diff --git a/src/libclient/net/client.h b/src/libclient/net/client.h
+index d5a2e5e..b0d743d 100644
+--- a/src/libclient/net/client.h
++++ b/src/libclient/net/client.h
+@@ -70,6 +70,10 @@ public:
+ 	void sendTopomareRouteGesture(const QString &intent);
+ 	void sendTopomareRouteMove(const QRect &sourceBounds, const QPoint &delta);
+ 	void setTopomareBrushIntent(bool erase) { m_topomareBrushErase = erase; }
++	void setTopomareBrushColor(unsigned int color) {
++		if(color == 0x2204ffu || color == 0xbb0000u || color == 0xff00e3u || color == 0xfab500u)
++			m_topomareBrushColor = color;
++	}
+ 
+ 	/**
+ 	 * @brief Get the local user's user/context ID
+@@ -394,6 +398,7 @@ private:
+ 	QUrl m_lastUrl;
+ 	bool m_topomareScopedEditor = false;
+ 	bool m_topomareBrushErase = false;
++	unsigned int m_topomareBrushColor = 0x2204ffu;
+ 	QPixmap m_usedAvatar;
+ 	uint8_t m_myId = 1;
+ 	bool m_builtin = false;
+diff --git a/src/libserver/tests/topomareeditorpolicy.cpp b/src/libserver/tests/topomareeditorpolicy.cpp
+index 7a83ba6..87587a7 100644
+--- a/src/libserver/tests/topomareeditorpolicy.cpp
++++ b/src/libserver/tests/topomareeditorpolicy.cpp
+@@ -66,7 +66,7 @@ private slots:
+ 		QCOMPARE(result.messages.at(0).type(), DP_MSG_UNDO_POINT);
+ 		DP_MsgDrawDabsClassic *draw = result.messages.at(1).toDrawDabsClassic();
+ 		QCOMPARE(DP_msg_draw_dabs_classic_layer(draw), 257u);
+-		QCOMPARE(DP_msg_draw_dabs_classic_color(draw), 0x00ff334eu);
++		QCOMPARE(DP_msg_draw_dabs_classic_color(draw), 0x002204ffu);
+ 		QCOMPARE(DP_msg_draw_dabs_classic_mode(draw), uint8_t(DP_BLEND_MODE_NORMAL));
+ 		int count = 0;
+ 		const DP_ClassicDab *dabs = DP_msg_draw_dabs_classic_dabs(draw, &count);
+@@ -98,6 +98,28 @@ private slots:
+ 			gesture(QStringLiteral("UNDO"))).accepted);
+ 	}
+ 
++	void preservesOnlyTheFourContributorColors()
++	{
++		const QStringList colors{QStringLiteral("#2204ff"), QStringLiteral("#bb0000"),
++			QStringLiteral("#ff00e3"), QStringLiteral("#fab500")};
++		for(const QString &color : colors) {
++			auto subject = state();
++			auto result = server::sanitizeTopomareEditorMessage(subject,
++				gesture(QStringLiteral("DRAW"), {{QStringLiteral("version"), 3},
++					{QStringLiteral("color"), color}, {QStringLiteral("x"), 400},
++					{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), sixDeltas()}}));
++			QVERIFY(result.accepted);
++			QCOMPARE(DP_msg_draw_dabs_classic_color(result.messages.last().toDrawDabsClassic()), color.mid(1).toUInt(nullptr,16));
++		}
++		for(const QJsonValue &color : {QJsonValue(QStringLiteral("#ffffff")), QJsonValue(QStringLiteral("#ff334e")), QJsonValue(0x2204ff), QJsonValue()}) {
++			auto subject = state();
++			QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++				gesture(QStringLiteral("DRAW"), {{QStringLiteral("version"), 3},
++					{QStringLiteral("color"), color}, {QStringLiteral("x"), 400},
++					{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), sixDeltas()}})).accepted);
++		}
++	}
++
+ 	void rejectsRawBrushPresetStructuralAndMalformedMessages()
+ 	{
+ 		auto subject = state();
+diff --git a/src/libserver/topomareeditorpolicy.cpp b/src/libserver/topomareeditorpolicy.cpp
+index 3ec3879..14c51df 100644
+--- a/src/libserver/topomareeditorpolicy.cpp
++++ b/src/libserver/topomareeditorpolicy.cpp
+@@ -143,15 +143,24 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
+ 		return reject(QStringLiteral("operation-not-granted"));
+ 	}
+ 	const QJsonObject &input = command.kwargs;
+-	if(input.value(QStringLiteral("version")).toInt(-1) != 2) {
++	int version = 0;
++	if(!exactInt(input.value(QStringLiteral("version")), 2, 3, version)) {
+ 		return reject(QStringLiteral("Editor updated. Reopen this editor tab from Rockdev."));
+ 	}
+ 	const QString intent = input.value(QStringLiteral("intent")).toString();
+ 	if(intent == QStringLiteral("DRAW") || intent == QStringLiteral("ERASE")) {
+-		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent"),
+-			   QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("deltas")})) {
+-			return reject(QStringLiteral("invalid-route-gesture"));
++		QSet<QString> keys{QStringLiteral("version"), QStringLiteral("intent"),
++			QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("deltas")};
++		unsigned int color = 0x2204ffu;
++		if(version == 3 && intent == QStringLiteral("DRAW")) {
++			keys.insert(QStringLiteral("color"));
++			const QString selected = input.value(QStringLiteral("color")).toString();
++			if(selected != QStringLiteral("#2204ff") && selected != QStringLiteral("#bb0000") &&
++			   selected != QStringLiteral("#ff00e3") && selected != QStringLiteral("#fab500"))
++				return reject(QStringLiteral("invalid-route-color"));
++			color = selected.mid(1).toUInt(nullptr, 16);
+ 		}
++		if(!exactKeys(input, keys)) return reject(QStringLiteral("invalid-route-gesture"));
+ 		int x = 0;
+ 		int y = 0;
+ 		const int maximumX = scope.canvasWidth * 4 - 1;
+@@ -190,7 +199,7 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
+ 			scope.widthPixels * (erase ? scope.eraserWidthMultiplier : 1), erase};
+ 		net::Message draw = net::Message::noinc(DP_msg_draw_dabs_classic_new(
+ 			state.clientId, 0, scope.layerId, x, y,
+-			erase ? 0u : 0x00ff334eu,
++			erase ? 0u : color,
+ 			erase ? DP_BLEND_MODE_ERASE : DP_BLEND_MODE_NORMAL,
+ 			setCanonicalDabs, canonical.deltas.size(), &canonical));
+ 		const bool newUndoPoint = !state.strokeActive;
+diff --git a/src/libshared/util/authtoken.cpp b/src/libshared/util/authtoken.cpp
+index cf07915..d2fed0b 100644
+--- a/src/libshared/util/authtoken.cpp
++++ b/src/libshared/util/authtoken.cpp
+@@ -232,8 +232,8 @@ bool AuthToken::validateTopomareEditorPayload(
+ 			value.toDouble() == expected;
+ 	};
+ 	if(objectKeys(preset) != presetKeys ||
+-	   preset.value(QStringLiteral("color")).toString() !=
+-		   QStringLiteral("#ff334e") ||
++	   (preset.value(QStringLiteral("color")).toString() != QStringLiteral("#ff334e") &&
++		preset.value(QStringLiteral("color")).toString() != QStringLiteral("#2204ff")) ||
+ 	   !isExactInt(QStringLiteral("opacity"), 1) || width < 8 ||
+ 	   width > 32 ||
+ 	   preset.value(QStringLiteral("widthPixels")).toDouble() != width ||

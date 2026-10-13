@@ -103,7 +103,7 @@ const StoredEditorPresetSchema = RockdevEditorLaunchResponseSchema.shape.preset.
 function nextEditorPreset(currentWidth: number, canvasWidth: number, canvasHeight: number) {
   const widthPixels = Math.round(currentWidth * 1.25);
   return StoredEditorPresetSchema.parse({
-    color: "#ff334e", opacity: 1, widthPixels,
+    color: "#2204ff", opacity: 1, widthPixels,
     dashPaintWidths: 3,
     dashGapWidths: (currentWidth * 3) / widthPixels,
     eraserWidthMultiplier: 2, canvasWidth, canvasHeight,
