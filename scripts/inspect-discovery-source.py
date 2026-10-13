@@ -15,6 +15,7 @@ os.environ["GDAL_NUM_THREADS"]="1"
 os.environ["OPENBLAS_NUM_THREADS"]="1"
 import rasterio
 from discovery_crs import matches_horizontal_crs
+from verified_raw import open_raw
 
 
 def verify(root:Path,item:dict):
@@ -57,25 +58,31 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
             # Old mixed acquisitions retain these objects in their original receipt.
             continue
         modality="LIDAR"
-        path=verify(acquisition_root,item)
         if profile=="DGT_LAZ_14_V1":
-            # Acquired objects are stored by checksum without a file extension.
-            # Bind the verified native profile explicitly instead of asking PDAL
-            # to infer a reader from that storage name.
-            result=subprocess.run(["pdal","info","--driver","readers.las","--metadata",str(path)],check=True,timeout=120,capture_output=True)
-            if len(result.stdout)>2*1024**2:raise ValueError("LAZ metadata exceeds its bound")
-            metadata=json.loads(result.stdout)["metadata"]
-            crs=rasterio.crs.CRS.from_wkt(metadata["srs"]["wkt"])
-            if not matches_horizontal_crs(crs,"EPSG:3763") or metadata["major_version"]!=1 or metadata["minor_version"]!=4 or metadata["dataformat_id"]!=8 or metadata["compressed"] is not True:
-                raise ValueError("raw LiDAR differs from its reviewed native profile")
-            count=metadata["count"]
-            bounds=[metadata[k] for k in ("minx","miny","maxx","maxy")]
-            if not 0<count<=50_000_000 or not all(math.isfinite(v) for v in bounds) or not 0<(bounds[2]-bounds[0])*(bounds[3]-bounds[1])<=4_000_000:
-                raise ValueError("raw LiDAR exceeds its point or spatial bounds")
+            if item["objectKey"]!=f"sha256/{item['sha256'][:2]}/{item['sha256']}":
+                raise ValueError("acquisition object key differs from its checksum")
+            with open_raw(acquisition_root,item["objectKey"],item,work.get("verifiedInputs",[]),[acquisition_root/"verification"]) as (descriptor,record):
+                native=record.get("native") if record else None
+                if native:
+                    if native["profile"]!=profile or native["nativeCrs"]!="EPSG:3763" or native["pointFormat"]!=8 or native["lasVersion"]!="1.4" or native["compressed"] is not True:
+                        raise ValueError("retained native metadata differs from its reviewed profile")
+                    count,bounds=native["pointCount"],native["metricBounds"]
+                else:
+                    result=subprocess.run(["pdal","info","--driver","readers.las","--metadata",f"/proc/self/fd/{descriptor}"],pass_fds=(descriptor,),check=True,timeout=120,capture_output=True)
+                    if len(result.stdout)>2*1024**2:raise ValueError("LAZ metadata exceeds its bound")
+                    metadata=json.loads(result.stdout)["metadata"]
+                    crs=rasterio.crs.CRS.from_wkt(metadata["srs"]["wkt"])
+                    if not matches_horizontal_crs(crs,"EPSG:3763") or metadata["major_version"]!=1 or metadata["minor_version"]!=4 or metadata["dataformat_id"]!=8 or metadata["compressed"] is not True:
+                        raise ValueError("raw LiDAR differs from its reviewed native profile")
+                    count=metadata["count"]
+                    bounds=[metadata[k] for k in ("minx","miny","maxx","maxy")]
+                if not 0<count<=50_000_000 or not all(math.isfinite(v) for v in bounds) or not 0<(bounds[2]-bounds[0])*(bounds[3]-bounds[1])<=4_000_000:
+                    raise ValueError("raw LiDAR exceeds its point or spatial bounds")
             point_count+=count
             groups[modality].append({"fileName":item["sha256"]+".laz","sha256":item["sha256"],"byteSize":item["byteSize"],
                 "metricBounds":bounds,"acquisitionObjectKey":item["objectKey"]})
             continue
+        path=verify(acquisition_root,item)
         with rasterio.Env(GDAL_CACHEMAX=32*1024**2),rasterio.open(path) as source:
             resolution=.5
             if not matches_horizontal_crs(source.crs,"EPSG:3763") or source.res!=(resolution,resolution) or source.transform.b!=0 or source.transform.d!=0:

@@ -17,6 +17,7 @@ from pathlib import Path
 import resource
 import subprocess
 import time
+from point_io import partition_sources, PreparationYield, should_yield
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -130,93 +131,6 @@ def source_path(source_root, acquisition_root, asset):
     if sha.hexdigest() != asset["sha256"]:
         raise ValueError("raw source checksum differs from its receipt")
     return current
-
-
-def partition_sources(preparation, source_root, acquisition_root, directory, pdal, deadline):
-    bounds = preparation["cell"]["bounds"]
-    halo = preparation["cell"]["haloMetres"]
-    w, s, e, n = bounds
-    extent = [w - halo, s - halo, e + halo, n + halo]
-    partitions, total = {}, 0
-    selected = [a for a in preparation["source"]["assets"] if a["metricBounds"][0] < e + halo and a["metricBounds"][2] > w - halo and a["metricBounds"][1] < n + halo and a["metricBounds"][3] > s - halo]
-    if not selected:
-        raise ValueError("POINT_CLOUD_SOURCE_REQUIRED: no raw LAZ covers this cell")
-    for ordinal, asset in enumerate(selected):
-        path = source_path(source_root, acquisition_root, asset)
-        csv_path = directory / f"source-{ordinal}.csv"
-        pipeline_path = directory / f"source-{ordinal}.pipeline.json"
-        # PDAL's stream mode keeps decompression memory independent of file size.
-        pipeline = [
-            {"type": "readers.las", "filename": str(path)},
-            {"type": "filters.crop", "bounds": f"([{extent[0]},{extent[2]}],[{extent[1]},{extent[3]}])"},
-            {"type": "filters.expression", "expression": "Withheld == 0 && Classification != 7 && Classification != 18"},
-            {"type": "writers.text", "filename": str(csv_path), "order": "X,Y,Z,Classification,ReturnNumber,NumberOfReturns", "keep_unspecified": False, "precision": 3},
-        ]
-        write_json(pipeline_path, pipeline)
-        try:
-            process = subprocess.Popen([pdal, "pipeline", str(pipeline_path), "--stream"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                while process.poll() is None:
-                    if time.monotonic() >= deadline:
-                        raise ValueError("POINT_DECODE_TIME_BOUND: subdivide the source window before retrying")
-                    if csv_path.exists() and csv_path.stat().st_size > 3 * 1024 ** 3:
-                        raise ValueError("decoded point stream exceeds its disk bound")
-                    time.sleep(.1)
-                if process.returncode:
-                    raise ValueError("PDAL could not decode the verified native source")
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                process.wait(timeout=10)
-            if csv_path.stat().st_size > 3 * 1024 ** 3:
-                raise ValueError("decoded point stream exceeds its disk bound")
-            with csv_path.open(newline="") as stream:
-                rows = csv.reader(stream)
-                header = next(rows)
-                if header != ["X", "Y", "Z", "Classification", "ReturnNumber", "NumberOfReturns"]:
-                    raise ValueError("PDAL omitted required point dimensions")
-                batch = []
-                def flush():
-                    nonlocal total
-                    points = np.array(batch, dtype=POINT)
-                    if not np.isfinite(xyz(points)).all():
-                        raise ValueError("non-finite native point coordinates")
-                    total += len(points)
-                    if total > MAX_TOTAL_POINTS:
-                        raise ValueError("POINT_DENSITY_BOUND: subdivide this cell before retrying")
-                    indices = np.column_stack([np.floor(points["x"] / WINDOW), np.floor(points["y"] / WINDOW)]).astype(np.int64)
-                    keys, inverse = np.unique(indices, axis=0, return_inverse=True)
-                    for i, key in enumerate(keys):
-                        key = tuple(int(v) for v in key)
-                        selected_points = points[inverse == i]
-                        count = partitions.get(key, 0) + len(selected_points)
-                        if count > MAX_PARTITION_POINTS:
-                            raise ValueError("POINT_DENSITY_BOUND: partition exceeds the inspected memory budget")
-                        partitions[key] = count
-                        with (directory / f"partition-{key[0]}-{key[1]}.bin").open("ab") as output:
-                            selected_points.tofile(output)
-                    batch.clear()
-                for row in rows:
-                    if len(row) != 6:
-                        raise ValueError("invalid PDAL point record")
-                    # writers.text formats integral dimensions with the requested
-                    # decimal precision too (e.g. classification "2.000"). Check
-                    # integrality and LAS bounds before casting into uint8.
-                    dimensions = tuple(float(value) for value in row[3:])
-                    if any(not math.isfinite(value) or not value.is_integer() or not 0 <= value <= limit
-                           for value, limit in zip(dimensions, (255, 15, 15))):
-                        raise ValueError("invalid LAS classification or return dimension")
-                    batch.append((float(row[0]), float(row[1]), float(row[2]), *(int(value) for value in dimensions)))
-                    if len(batch) == 100_000:
-                        flush()
-                        if time.monotonic() >= deadline:
-                            raise ValueError("POINT_DECODE_TIME_BOUND: subdivide the source window before retrying")
-                if batch:
-                    flush()
-        finally:
-            csv_path.unlink(missing_ok=True)
-            pipeline_path.unlink(missing_ok=True)
-    return partitions, selected
 
 
 def read_window(directory, partitions, bounds):
@@ -463,7 +377,7 @@ def excerpt_bytes(points, source_sha, key, crs):
     return None, 0
 
 
-def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
+def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, cache_root=None):
     started = time.monotonic()
     preparation = work["terrain"]
     source = preparation["source"]
@@ -473,21 +387,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
     if mask.get("version") != "mandatory-exclusion-v2" or not mask.get("waterSnapshotId"):
         raise ValueError("WATER_SNAPSHOT_REQUIRED: mandatory exclusions must be verified")
     directory.mkdir(parents=True, exist_ok=True)
-    # A retry rebuilds only known partition files recorded by this attempt.
-    manifest = directory / "partitions.json"
-    if manifest.exists():
-        old = json.loads(manifest.read_bytes())
-        for x, y in old:
-            (directory / f"partition-{int(x)}-{int(y)}.bin").unlink(missing_ok=True)
-    # On interruption before the final manifest, exact potential keys are known
-    # from issued bounds; their scope is exclusively this job directory.
     w, s, e, n = preparation["cell"]["bounds"]
-    halo = preparation["cell"]["haloMetres"]
-    keys = [(x, y) for x in range(math.floor((w-halo)/WINDOW), math.floor((e+halo)/WINDOW)+1) for y in range(math.floor((s-halo)/WINDOW), math.floor((n+halo)/WINDOW)+1)]
-    for x, y in keys:
-        (directory / f"partition-{x}-{y}.bin").unlink(missing_ok=True)
-    write_json(manifest, keys)
-    partitions, assets = partition_sources(preparation, source_root, acquisition_root, directory, pdal, started + max(10, time_budget - 90))
     crs = source["nativeCrs"]
     to_native = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     to_geo = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
@@ -497,7 +397,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
     total_core, eligible_core, excluded_core = 0, 0, 0
     windows = [(x, y) for x in range(math.floor(w/WINDOW), math.ceil(e/WINDOW)) for y in range(math.floor(s/WINDOW), math.ceil(n/WINDOW))]
     checkpoint = directory / "checkpoint.json"
-    binding = hashlib.sha256(json.dumps(work, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    binding = hashlib.sha256(json.dumps({k:v for k,v in work.items() if k != "verifiedInputs"}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     state = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else None
     if state is not None and (state.get("binding") != binding or state.get("contract") != "topomare.rockdev.point-cloud-checkpoint.v1"):
         raise ValueError("checkpoint belongs to different work")
@@ -523,8 +423,14 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
             "coverage": [mapping(part) for part in coverage_parts],
             "excerpts": {key: [base64.b64encode(v[0]).decode() if v[0] else None, v[1], v[2]] for key, v in candidate_points.items()}})
     try:
+        partitions, assets = partition_sources(preparation, source_root, acquisition_root, directory, pdal,
+            started + max(0, time_budget - 60), work.get("verifiedInputs", []), cache_root)
+    except PreparationYield:
+        save_checkpoint()
+        return {"status": "CHECKPOINT", "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}
+    try:
         for x, y in windows[completed:]:
-            if time.monotonic()-started > max(30, time_budget-60):
+            if should_yield(started + max(0, time_budget-60)):
                 save_checkpoint()
                 return {"status": "CHECKPOINT", "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}
             owner = [max(w, x*WINDOW), max(s, y*WINDOW), min(e, (x+1)*WINDOW), min(n, (y+1)*WINDOW)]
@@ -603,9 +509,9 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
         return {"status": "COMPLETED", "run": result, "measurement": measurement, "excerpts": excerpts, "omitted": omitted,
             "resources": {"wallSeconds": time.monotonic()-started, "peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024, "cpuThreads": 1}}
     finally:
-        for x, y in partitions:
-            (directory / f"partition-{x}-{y}.bin").unlink(missing_ok=True)
-        manifest.unlink(missing_ok=True)
+        # Preparation belongs to the job checkpoint. The worker's acknowledged
+        # terminal-job retention releases it; a normal yield must keep it.
+        pass
 
 
 if __name__ == "__main__":
@@ -615,16 +521,17 @@ if __name__ == "__main__":
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--acquisition-root", type=Path, required=True)
     parser.add_argument("--pdal", default="pdal")
+    parser.add_argument("--cache-root", type=Path)
     parser.add_argument("--time-budget", type=int, default=900)
     args = parser.parse_args()
     if args.input.stat().st_size > 8*1024**2:
         raise ValueError("point-cloud work exceeds its input bound")
     try:
-        result = run(json.loads(args.input.read_bytes()), args.source_root, args.acquisition_root, args.output.parent / "point-cloud", args.pdal, args.time_budget)
+        result = run(json.loads(args.input.read_bytes()), args.source_root, args.acquisition_root, args.output.parent / "point-cloud", args.pdal, args.time_budget, args.cache_root)
         write_json(args.output, result)
     except ValueError as error:
         code = str(error).split(":", 1)[0]
-        if code in {"POINT_CLOUD_SOURCE_REQUIRED", "WATER_SNAPSHOT_REQUIRED", "POINT_DENSITY_BOUND", "POINT_DECODE_TIME_BOUND"}:
+        if code in {"POINT_CLOUD_SOURCE_REQUIRED", "WATER_SNAPSHOT_REQUIRED", "POINT_DENSITY_BOUND", "POINT_DECODE_TIME_BOUND", "POINT_CACHE_CAPACITY", "POINT_COVERAGE_BOUND"}:
             # Only known policy codes cross the worker boundary. File paths and
             # raw native diagnostics stay in the operator log.
             write_json(args.output, {"status": "FAILED", "code": code})

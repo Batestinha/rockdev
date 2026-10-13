@@ -156,6 +156,8 @@ export class DiscoveryService {
     return await pendingScratchRetention(this.pool)||await pendingTemporaryArtifacts(this.pool);
   }
   async claim(serviceClass:"foreground"|"background"="background",supportsImageryOverviews=false):Promise<DiscoveryWork|undefined> {
+    const ready=await this.claimReady(serviceClass,supportsImageryOverviews);
+    if(ready)return ready;
     if(serviceClass==='background'&&supportsImageryOverviews)await discoveryTransaction(this.pool,queueImageryOverviews);
     await discoveryTransaction(this.pool,c=>queuePolygonReplacements(c));
     if(serviceClass==='background')await discoveryTransaction(this.pool,c=>queueSettlementRescan(c,input=>this.register(input,null,c)));
@@ -168,8 +170,11 @@ export class DiscoveryService {
     await this.learning.schedule();
     await discoveryTransaction(this.pool,c=>reconcileDiscoveryScans(c));
     await discoveryTransaction(this.pool,c=>queueManualDiscoveryScans(c));
+    await discoveryTransaction(this.pool,reconcileScanningProgress);
+    return this.claimReady(serviceClass,supportsImageryOverviews);
+  }
+  private async claimReady(serviceClass:'foreground'|'background',supportsImageryOverviews:boolean):Promise<DiscoveryWork|undefined>{
     return discoveryTransaction(this.pool,async c=>{
-      await reconcileScanningProgress(c);
       await c.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:discovery-context-sources',0))");
       // Enforce the shared heavy-worker limit across retries and job kinds, even with multiple worker processes.
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-single-heavy-work',0))");

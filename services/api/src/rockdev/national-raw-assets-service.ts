@@ -123,11 +123,11 @@ export class NationalRawAssetsService {
   }
   async pending() {return (await this.pool.query<{pending:boolean}>(`${finishedInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
     (EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())) OR eviction_id IS NOT NULL
-    OR (raw.present AND raw.reacquisition_id IS NULL AND ${disposableInput} AND NOT (${pinned}))) pending`)).rows[0]!.pending;}
+    ) pending`)).rows[0]!.pending;}
   async evict(recoverOnly=false) {
     return this.tx(async c=>{
       const rows=await c.query<{sha256:string;byte_size:string;eviction_id:string|null}>(`${finishedInputs} SELECT raw.sha256,raw.byte_size,raw.eviction_id FROM rockdev.national_raw_cache raw
-        WHERE raw.present AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL OR ${disposableInput})
+        WHERE raw.present AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL)
         ORDER BY (raw.eviction_id IS NULL),raw.last_used_at,raw.sha256 FOR UPDATE OF raw SKIP LOCKED LIMIT 16`,[recoverOnly]);
       const output=[];
       for(const row of rows.rows) {

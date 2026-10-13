@@ -2,9 +2,10 @@
 // Uses generated LAS 1.4 data in container tmpfs; no production service is needed.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {chmod, mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {verifyRawFile} from '../../packages/contracts/dist/native-file.js';
 import {nativeEnvironment} from '../../services/terrain-detector-worker/dist/native-environment.js';
 import {DiscoverySourceReceiptSchema, DiscoveryNativeRunSchema, DiscoveryPointMeasurementSchema} from '../../packages/contracts/dist/index.js';
 
@@ -28,8 +29,14 @@ try{
   const bytes=await readFile(generated),sha=createHash('sha256').update(bytes).digest('hex'),key=`sha256/${sha.slice(0,2)}/${sha}`;
   await mkdir(join(scratch,'sha256',sha.slice(0,2)),{recursive:true});
   await rename(generated,join(scratch,key));
+  await chmod(join(scratch,key),0o400);
+  let readBytes=0;const verificationDirectory=join(scratch,'verification');
+  const verified=await verifyRawFile(join(scratch,key),{sha256:sha,byteSize:bytes.length},{recordDirectories:[verificationDirectory],writeDirectory:verificationDirectory,onRead:n=>{readBytes+=n;}});
+  assert.equal(readBytes,bytes.length);readBytes=0;
+  const reused=await verifyRawFile(join(scratch,key),{sha256:sha,byteSize:bytes.length},{recordDirectories:[verificationDirectory],writeDirectory:verificationDirectory,onRead:n=>{readBytes+=n;}});
+  assert.equal(readBytes,0);assert.deepEqual(reused.record,verified.record);assert.equal(reused.reused,true);record('unchanged verified source is not read again');
   const object={objectKey:key,sha256:sha,byteSize:bytes.length,gdalProfile:'DGT_LAZ_14_V1'};
-  const work={cellId:'00000000-0000-4000-8000-000000000001',geography:{type:'Polygon',coordinates:[[[-9.1,38.4],[-9,38.4],[-9,38.5],[-9.1,38.4]]]},
+  const work={verifiedInputs:[verified.record],cellId:'00000000-0000-4000-8000-000000000001',geography:{type:'Polygon',coordinates:[[[-9.1,38.4],[-9,38.4],[-9,38.5],[-9.1,38.4]]]},
     receipt:{jobId:'00000000-0000-4000-8000-000000000002',receiptSha256:'a'.repeat(64),completedAt:'2026-10-13T00:00:00.000Z',objects:[object]}};
   const input=join(scratch,'work.json'),output=join(scratch,'receipt.json');await writeFile(input,JSON.stringify(work));
   run('/opt/geospatial/bin/python',['/workspace/scripts/inspect-discovery-source.py','--input',input,'--output',output,'--acquisition-root',scratch,'--image-digest','sha256:'+'f'.repeat(64)]);
@@ -43,7 +50,8 @@ try{
   await writeFile(input,JSON.stringify(pointWork));
   run('/opt/geospatial/bin/python',['/workspace/scripts/discover-point-cloud.py','--input',input,'--output',output,'--source-root',scratch,'--acquisition-root',scratch,'--time-budget','120']);
   const result=JSON.parse(await readFile(output,'utf8'));
-  assert.equal(result.status,'COMPLETED');DiscoveryNativeRunSchema.parse(result.run);DiscoveryPointMeasurementSchema.parse(result.measurement);
+  assert.equal(result.status,'COMPLETED');DiscoveryNativeRunSchema.parse(result.run);DiscoveryPointMeasurementSchema.parse(result.measurement);assert.equal(result.measurement.coverage.contract,'topomare.rockdev.point-coverage.v1');
+  record('installed scanner emits the spatial coverage required for publication');
   record('production point decoder completes with the same native environment');
   work.receipt.objects[0].sha256='0'.repeat(64);await writeFile(input,JSON.stringify(work));
   const bad=spawnSync('/opt/geospatial/bin/python',['/workspace/scripts/inspect-discovery-source.py','--input',input,'--output',output,'--acquisition-root',scratch,'--image-digest','sha256:'+'f'.repeat(64)],{env:environment,encoding:'utf8',timeout:30000});

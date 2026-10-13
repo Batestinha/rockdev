@@ -3,7 +3,7 @@
 export function nativeEnvironment():NodeJS.ProcessEnv {
   return {...Object.fromEntries([
     'PATH','LANG','LC_ALL','PROJ_DATA','GDAL_DATA','GDAL_DRIVER_PATH',
-    'GEOTIFF_CSV','GTIFF_REPORT_COMPD_CS','REPORT_COMPD_CS',
+    'GEOTIFF_CSV','GTIFF_REPORT_COMPD_CS','REPORT_COMPD_CS','ROCKDEV_PIPELINE_CONTROL',
   ].flatMap(name=>process.env[name]===undefined?[]:[[name,process.env[name]!]])),
   // PDAL needs a home directory even when reading local LAS/LAZ. Production
   // runs as a numeric UID with no passwd entry; use the private container tmpfs.

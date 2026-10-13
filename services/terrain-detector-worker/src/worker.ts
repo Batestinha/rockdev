@@ -12,10 +12,11 @@ import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,Discove
   type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork,type DiscoveryWorkerProgress} from "@topomare/rockdev-contracts";
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
+import {verifyRawFile, type VerifiedRawFile} from '@topomare/rockdev-contracts/native-file';
 import {cleanScratch} from './storage-retention.js';
 import {z} from 'zod';
 
-const PointFailure=z.object({status:z.literal('FAILED'),code:z.enum(['POINT_CLOUD_SOURCE_REQUIRED','WATER_SNAPSHOT_REQUIRED','POINT_DENSITY_BOUND','POINT_DECODE_TIME_BOUND'])}).strict();
+const PointFailure=z.object({status:z.literal('FAILED'),code:z.enum(['POINT_CLOUD_SOURCE_REQUIRED','WATER_SNAPSHOT_REQUIRED','POINT_DENSITY_BOUND','POINT_DECODE_TIME_BOUND','POINT_CACHE_CAPACITY','POINT_COVERAGE_BOUND'])}).strict();
 class PointPolicyFailure extends Error {constructor(readonly code:z.infer<typeof PointFailure>['code']){super(code);}}
 
 const MiB=1024**2;
@@ -114,7 +115,15 @@ export class DiscoveryWorker {
   private async api(action:string,body:unknown):Promise<unknown|undefined> {
     const response=await this.fetcher(`${this.config.apiOrigin}/internal/v6/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
     if(response.status===204)return undefined;
-    if(!response.ok){await response.body?.cancel();throw new Error(`discovery API ${action} failed (${response.status})`);}
+    if(!response.ok){
+      // Only a bounded, allowlisted error code leaves the authenticated response.
+      let code='';const reader=response.body?.getReader();
+      try{const chunks:Uint8Array[]=[];let size=0;if(reader)while(true){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>8192)break;chunks.push(r.value);}
+        if(size<=8192){const value=JSON.parse(Buffer.concat(chunks).toString('utf8'));const candidate=value.code??value.error;
+          if(typeof candidate==='string'&&/^[a-z][a-z0-9_]{0,95}$/u.test(candidate))code=` ${candidate}`;}
+      }catch{}finally{await reader?.cancel().catch(()=>undefined);reader?.releaseLock();}
+      throw new Error(`discovery API ${action} failed (${response.status})${code}`);
+    }
     if(!response.body)throw new Error("discovery API omitted response body");
     const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
     try {while(true){const result=await reader.read();if(result.done)break;size+=result.value.length;if(size>32*MiB){await reader.cancel();throw new Error("discovery API response exceeds its bound");}chunks.push(result.value);}}
@@ -154,14 +163,21 @@ export class DiscoveryWorker {
     } catch {/* cgroup v1 or missing delegated counters uses conservative summed RSS. */}
     return {wallSeconds:(performance.now()-started)/1000,peakRssMiB:peak,cpuThreads:1 as const};
   }
-  private async ensureInputs(preparation:Preparation,signal:AbortSignal) {
+  private async ensureInputs(preparation:Preparation,signal:AbortSignal,verifiedInputs?:VerifiedRawFile[]) {
     const sourceRoot=await managedPath(this.config.dataRoot,`discovery/sources/${preparation.sourceManifestSha256}`);
     await mkdir(sourceRoot,{recursive:true,mode:0o700});
     const [w,s,e,n]=preparation.cell.bounds,h=preparation.cell.haloMetres;
     const selected=preparation.source.assets.filter(asset=>asset.metricBounds[0]<e+h&&asset.metricBounds[2]>w-h&&asset.metricBounds[1]<n+h&&asset.metricBounds[3]>s-h);
     for(const asset of selected) {
       const path=asset.acquisitionObjectKey?await managedPath(this.config.acquisitionRoot,asset.acquisitionObjectKey):await managedPath(sourceRoot,asset.fileName);
-      try {const actual=await fileDigest(path);if(actual.sha256!==asset.sha256||actual.byteSize!==asset.byteSize)throw new Error("source asset differs from manifest");}
+      try {
+        if (verifiedInputs) {
+          const cache=join(this.config.dataRoot,'discovery','verified-raw');
+          const checked=await verifyRawFile(path,asset,{recordDirectories:[join(this.config.acquisitionRoot,'verification'),cache],
+            writeDirectory:cache,requireReadOnly:Boolean(asset.acquisitionObjectKey),shouldYield:()=>signal.aborted});
+          verifiedInputs.push(checked.record);
+        } else {const actual=await fileDigest(path);if(actual.sha256!==asset.sha256||actual.byteSize!==asset.byteSize)throw new Error("source asset differs from manifest");}
+      }
       catch(error) {
         if((error as NodeJS.ErrnoException).code==="ENOENT"&&asset.acquisitionObjectKey) {
           await this.api("raw-missing",{sourceManifestSha256:preparation.sourceManifestSha256,fileName:asset.fileName});
@@ -277,14 +293,19 @@ export class DiscoveryWorker {
     if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||work.payload.models?.lidar)
       throw Error('Point-cloud work requires raw LAZ and verified mandatory exclusions');
     await this.stage('PREPARING_LIDAR',0,3);
-    const sourceRoot=await this.ensureInputs(preparation,signal),input=join(directory,'point-work.json'),output=join(directory,'point-result.json');
+    const verifiedInputs:VerifiedRawFile[]=[];
+    const sourceRoot=await this.ensureInputs(preparation,signal,verifiedInputs),input=join(directory,'point-work.json'),output=join(directory,'point-result.json');
     const nativeDirectory=join(directory,'point-cloud'),checkpointPath=join(nativeDirectory,'checkpoint.json');
     await mkdir(nativeDirectory,{recursive:true,mode:0o700});
     if(work.checkpoint&&!(await maybeJson(checkpointPath)))await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);
-    await atomicJson(input,{...work.payload,workerImageDigest:this.config.imageDigest,workSha256:work.workSha256});
+    await atomicJson(input,{...work.payload,workerImageDigest:this.config.imageDigest,workSha256:work.workSha256,verifiedInputs});
     await this.stage('GEOMETRY',1,3);
     try{
-      await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,'--time-budget',String(Math.max(60,Math.floor(1050-(performance.now()-started)/1000)))],signal);
+      const admitted=Number(process.env.TOPOMARE_WORK_QUANTUM_SECONDS??780);
+      if(!Number.isInteger(admitted)||admitted<60||admitted>86400)throw Error('Invalid admitted worker quantum');
+      await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,
+        '--cache-root',join(this.config.dataRoot,'discovery','point-cache'),
+        '--time-budget',String(Math.max(0,Math.floor(Math.min(admitted,780)-(performance.now()-started)/1000)))],signal);
     }catch(error){
       const failure=PointFailure.safeParse(await maybeJson(output));
       if(failure.success)throw new PointPolicyFailure(failure.data.code);
@@ -369,7 +390,12 @@ export class DiscoveryWorker {
       else if(work.kind==='PUBLISH_MAP_LAYERS')throw Error('Human raster map generation has been retired');
       else if(work.kind==="REGISTER_SOURCE") {
         await this.stage('REGISTERING');
-        const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,work.payload);
+        const verifiedInputs:VerifiedRawFile[]=[];
+        for(const asset of work.payload.receipt.objects.filter(a=>a.gdalProfile==='DGT_LAZ_14_V1')){
+          const path=await managedPath(this.config.acquisitionRoot,asset.objectKey),cache=join(this.config.dataRoot,'discovery','verified-raw');
+          verifiedInputs.push((await verifyRawFile(path,asset,{recordDirectories:[join(this.config.acquisitionRoot,'verification'),cache],writeDirectory:cache})).record);
+        }
+        const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,{...work.payload,verifiedInputs});
         await this.native("inspect-discovery-source.py",["--input",input,"--output",output,"--acquisition-root",this.config.acquisitionRoot,"--image-digest",this.config.imageDigest],controller.signal);
         const parsed=DiscoverySourceReceiptSchema.parse(await maybeJson(output));this.peakNativeRssMiB=parsed.resources.peakRssMiB;
         receipt={...parsed,resources:await this.resources(started)};

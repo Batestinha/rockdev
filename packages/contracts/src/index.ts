@@ -1,4 +1,5 @@
 export * from "./canonical-json.js";
+export * from "./raw-file-record.js";
 export * from "./characteristics.js";
 export * from "./characteristic-filter-catalog.js";
 export * from "./rockdev-browse-v2.js";
