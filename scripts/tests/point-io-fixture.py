@@ -54,7 +54,10 @@ with tempfile.TemporaryDirectory(prefix='point-io-') as tmp:
     partitions,_=module.partition_sources(preparation,root,root,directory,'pdal',time.monotonic()+60,cache_root=cache)
     actual=np.concatenate([np.fromfile(directory/f'partition-{x}-{y}.bin',dtype=module.POINT) for x,y in sorted(partitions)])
     check('resume starts after committed source points',resumed[0]==514 and 0 not in resumed)
-    check('streaming crop and rounding equal original PDAL output',actual.tobytes()==expected.tobytes())
+    if actual.tobytes()!=expected.tobytes():
+        mismatches=[{'at':i,'actual':list(map(float,a)),'expected':list(map(float,b))} for i,(a,b) in enumerate(zip(actual,expected)) if a.tobytes()!=b.tobytes()]
+        raise AssertionError(json.dumps({'actualCount':len(actual),'expectedCount':len(expected),'mismatches':mismatches[:12]}))
+    check('streaming crop and rounding equal original PDAL output',True)
     resumed.clear();second=root/'second';second.mkdir()
     module.partition_sources(preparation,root,root,second,'pdal',time.monotonic()+60,cache_root=cache)
     check('another cell reuses decoded sources',not resumed)

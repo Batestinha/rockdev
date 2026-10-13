@@ -19,10 +19,11 @@ import numpy as np
 from verified_raw import open_raw
 
 POINT = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("classification", "u1"), ("return_number", "u1"), ("returns", "u1")])
+CACHED_POINT = np.dtype(POINT.descr + [("original_x", "<f8"), ("original_y", "<f8")])
 CACHE_BYTES = 8 * 1024 ** 3
 SOURCE_BATCH = 1_000_000
 WORK_BYTES = 40_000_000 * POINT.itemsize + 16 * 1024 ** 2
-DECODER = "pdal-las14-format8-original-xyz-valid-returns-v2"
+DECODER = "pdal-las14-format8-native-rounded-and-crop-xy-v3"
 
 
 class PreparationYield(Exception):
@@ -114,7 +115,8 @@ def metadata(pdal, descriptor, record):
 def decode(pdal, descriptor, start, count, target, deadline):
     pipeline = [{"type": "readers.las", "filename": f"/proc/self/fd/{descriptor}", "start": start, "count": count, "threads": 1},
                 {"type": "filters.expression", "expression": "Withheld == 0 && Classification != 7 && Classification != 18"},
-                {"type": "writers.text", "filename": "STDOUT", "order": "X,Y,Z,Classification,ReturnNumber,NumberOfReturns", "keep_unspecified": False, "precision": 17}]
+                {"type": "filters.ferry", "dimensions": "X=>OriginalX,Y=>OriginalY"},
+                {"type": "writers.text", "filename": "STDOUT", "order": "X:3,Y:3,Z:3,Classification:0,ReturnNumber:0,NumberOfReturns:0,OriginalX:17,OriginalY:17", "keep_unspecified": False, "precision": 3}]
     process = subprocess.Popen([pdal, "pipeline", "--stdin", "--stream"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(descriptor,))
     process.stdin.write(json.dumps(pipeline).encode())
@@ -133,8 +135,8 @@ def decode(pdal, descriptor, start, count, target, deadline):
                 nonlocal points
                 if not batch:
                     return
-                array = np.array(batch, dtype=POINT)
-                if not all(np.isfinite(array[k]).all() for k in ("x", "y", "z")):
+                array = np.array(batch, dtype=CACHED_POINT)
+                if not all(np.isfinite(array[k]).all() for k in ("x", "y", "z", "original_x", "original_y")):
                     raise ValueError("non-finite native point coordinates")
                 data = array.tobytes()
                 output.write(data)
@@ -160,16 +162,16 @@ def decode(pdal, descriptor, start, count, target, deadline):
                 for line in lines:
                     row = next(csv.reader([line.decode()]))
                     if not header:
-                        if row != ["X", "Y", "Z", "Classification", "ReturnNumber", "NumberOfReturns"]:
+                        if row != ["X", "Y", "Z", "Classification", "ReturnNumber", "NumberOfReturns", "OriginalX", "OriginalY"]:
                             raise ValueError("PDAL omitted required point dimensions")
                         header = True
                         continue
-                    if len(row) != 6:
+                    if len(row) != 8:
                         raise ValueError("invalid PDAL point record")
-                    dims = tuple(float(value) for value in row[3:])
+                    dims = tuple(float(value) for value in row[3:6])
                     if any(not math.isfinite(v) or not v.is_integer() or not 0 <= v <= bound for v, bound in zip(dims, (255, 15, 15))):
                         raise ValueError("invalid LAS classification or return dimension")
-                    batch.append((float(row[0]), float(row[1]), float(row[2]), *(int(v) for v in dims)))
+                    batch.append((float(row[0]), float(row[1]), float(row[2]), *(int(v) for v in dims), float(row[6]), float(row[7])))
                     if len(batch) == 100_000:
                         flush()
                     if points + len(batch) > count:
@@ -231,7 +233,7 @@ def partition_sources(preparation, source_root, acquisition_root, directory, pda
                 index = json.loads(index_path.read_bytes()) if index_path.exists() else {"source": asset["sha256"], "decoder": DECODER, "count": metadata(pdal, descriptor, record), "chunks": {}}
                 if index["source"] != asset["sha256"] or index["decoder"] != DECODER:
                     raise ValueError("decoded cache identity mismatch")
-                cache.reserve(cache_key, index["count"] * POINT.itemsize + 65536, folder, "source")
+                cache.reserve(cache_key, index["count"] * CACHED_POINT.itemsize + 65536, folder, "source")
                 folder.mkdir(exist_ok=True, mode=0o700)
                 for start in range(0, index["count"], SOURCE_BATCH):
                     chunk_key = f"{asset['sha256']}:{start}"
@@ -241,18 +243,17 @@ def partition_sources(preparation, source_root, acquisition_root, directory, pda
                         raise PreparationYield()
                     target = folder / f"{start}.bin"
                     chunk = index["chunks"].get(str(start))
-                    points = np.fromfile(target, dtype=POINT) if chunk and target.exists() else None
+                    points = np.fromfile(target, dtype=CACHED_POINT) if chunk and target.exists() else None
                     if points is None or len(points) != chunk["points"] or hashlib.sha256(points.tobytes()).hexdigest() != chunk["sha256"]:
                         # Derived cache corruption must not condemn verified raw
                         # evidence or restart every previously committed batch.
                         index["chunks"][str(start)] = decode(pdal, descriptor, start, min(SOURCE_BATCH, index["count"] - start), target, deadline)
                         atomic(index_path, index)
-                        points = np.fromfile(target, dtype=POINT)
-                    points = points[(points["x"] >= w-h) & (points["x"] <= e+h) & (points["y"] >= s-h) & (points["y"] <= n+h)]
-                    # Match the original PDAL pipeline: crop original coordinates
-                    # first, then round its text output to three decimal places.
-                    for dimension in ("x", "y", "z"):
-                        points[dimension] = np.fromiter((float(format(value, '.3f')) for value in points[dimension]), dtype=np.float64, count=len(points))
+                        points = np.fromfile(target, dtype=CACHED_POINT)
+                    points = points[(points["original_x"] >= w-h) & (points["original_x"] <= e+h) & (points["original_y"] >= s-h) & (points["original_y"] <= n+h)]
+                    # Keep PDAL's own rounding exactly. Original XY is retained
+                    # separately for crop predicates before that rounding.
+                    points = points[list(POINT.names)].astype(POINT)
                     state["total"] += len(points)
                     if state["total"] > 40_000_000:
                         raise ValueError("POINT_DENSITY_BOUND: subdivide this cell before retrying")
