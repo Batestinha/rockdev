@@ -15,7 +15,7 @@ export function PointCloudEvidence({candidate}:{candidate:DiscoveryCandidate}){
   useEffect(()=>{setData(undefined);setError(undefined);setRequested(false);},[candidate.candidateId]);
   useEffect(()=>{
     if(!requested||!excerpt)return;const controller=new AbortController();
-    void discoveryJson(`/v7/rockdev/detector/candidates/${encodeURIComponent(candidate.candidateId)}/point-excerpt?sha256=${excerpt.artifact.sha256}`,{signal:controller.signal})
+    void discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(candidate.candidateId)}?detail=point-excerpt&sha256=${excerpt.artifact.sha256}`,{signal:controller.signal})
       .then(value=>{if(!controller.signal.aborted)setData(Excerpt.parse(value));}).catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return()=>controller.abort();
   },[requested,candidate.candidateId,excerpt?.artifact.sha256]);

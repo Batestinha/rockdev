@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
 import {randomUUID,createHash} from 'node:crypto';
 import pg from 'pg';
+import Fastify from 'fastify';
+import {registerDiscoveryRoutes} from '../../services/api/src/rockdev/discovery-routes.ts';
+import {platformOperationId} from '../../services/api/src/platform-operation.ts';
 import {RockdevPlaceService} from '../../services/api/src/rockdev/place-service.ts';
 import {DiscoveryService} from '../../services/api/src/rockdev/discovery-service.ts';
 import {prepareScanningSelectionBatch} from '../../services/api/src/rockdev/scanning-selection-service.ts';
@@ -144,6 +147,14 @@ try{
  const bypassBatch=randomUUID();await db.query(`INSERT INTO rockdev.scanning_manual_batches(id,actor_user_id,request_sha256,inputs) VALUES($1,$2,$3,$4)`,[bypassBatch,actor,sha(bypassBatch),JSON.stringify({configuration:{coverageVersion:'native-point-coverage-v1',resultGeneration:11}})]);
  await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask,state,reason) VALUES($1,0,0,$2,'SKIPPED','administrative')`,[bypassBatch,JSON.stringify(await masks(await geo([220,220,290,290])))]);
  check('administrative-skip-does-not-retire',(await visible(hole))[0]?.excluded===false);
+ const shoreline=JSON.parse(await readFile(new URL('./rescan-shoreline-mask.json',import.meta.url),'utf8'));
+ const shorelineMask=await masks(shoreline.geometry),shorelineBatch=randomUUID();
+ await db.query(`INSERT INTO rockdev.scanning_manual_batches(id,actor_user_id,request_sha256,inputs) VALUES($1,$2,$3,$4)`,[shorelineBatch,actor,sha(shorelineBatch),JSON.stringify({configuration:{coverageVersion:'native-point-coverage-v1',resultGeneration:11}})]);
+ await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask) VALUES($1,$2,$3,$4)`,[shorelineBatch,shoreline.cellX,shoreline.cellY,JSON.stringify(shorelineMask)]);
+ check('rounded-shoreline-policy-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) AND NOT ST_IsEmpty(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1',[shorelineBatch])).rows[0]?.ok);
+ check('shoreline-normalization-preserves-immutable-mask',(await db.query("SELECT provenance->'mask'=$2::jsonb ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1",[shorelineBatch,JSON.stringify(shorelineMask)])).rows[0]?.ok);
+ const shorelineJob=await job({generation:11,bounds:[shoreline.cellX*512,shoreline.cellY*512,(shoreline.cellX+1)*512,(shoreline.cellY+1)*512],mask:shorelineMask});
+ check('rounded-shoreline-issued-scan-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) AND NOT ST_IsEmpty(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE job_id=$1',[shorelineJob.id])).rows[0]?.ok);
  await db.query('SAVEPOINT invalid');let rejected=false;
  try{const invalid=await job({generation:12});await complete(invalid,polygon([-10,0,100,100]));}catch{rejected=true;}finally{await db.query('ROLLBACK TO SAVEPOINT invalid');}
  check('out-of-cell-coverage-rejected',rejected);
@@ -214,6 +225,22 @@ try{
  snapshots.older=oldDetail;
  const [lng,lat]=oldDetail.location.coordinates,mapBounds={west:lng-.02,east:lng+.02,south:lat-.02,north:lat+.02};
  const service=new DiscoveryService(pool);
+ const routes=Fastify();
+ registerDiscoveryRoutes({server:routes,pool,places:new RockdevPlaceService(pool,{check:async()=>({allowed:true})}),service,
+   authorize:async(request,_reply,permission,operation)=>{assert.equal(permission,'rockdev.view');assert.notEqual(platformOperationId(request.method,request.url),'rockdev.unregistered');return operation({topomareUserId:actor},{});},
+   domainError:(error,reply)=>reply.code(400).send({error:String(error)}),serviceAuthorized:()=>false,mediaGateway:undefined});
+ try{
+   const historyReply=await routes.inject({url:'/v5/rockdev/detector/status?detail=scanner-revisions'});
+   check('history-uses-existing-authorized-status-operation',historyReply.statusCode===200&&historyReply.json().currentRevision===scannerB);
+   const query=new URLSearchParams({...mapBounds,scannerRevisions:scannerA,detailContract:'8'});
+   const mapReply=await routes.inject({url:'/v6/rockdev/detector/candidates/map?'+query});
+   check('revision-map-uses-existing-authorized-map-operation',mapReply.statusCode===200&&mapReply.json().candidates.some(c=>c.candidateId===versionedCandidate.id&&c.scannerRevision.id===scannerA));
+   const detailReply=await routes.inject({url:'/v6/rockdev/detector/candidates/'+versionedCandidate.id+'?detailContract=8'});
+   check('revision-detail-uses-existing-authorized-detail-operation',detailReply.statusCode===200&&detailReply.json().candidateId===versionedCandidate.id&&detailReply.json().scannerRevision.id===scannerA);
+   const legacyReply=await routes.inject({url:'/v6/rockdev/detector/candidates/'+versionedCandidate.id});
+   check('unversioned-detail-keeps-legacy-response',legacyReply.statusCode===200&&!('scannerRevision' in legacyReply.json()));
+   check('point-excerpt-uses-authorized-candidate-read',platformOperationId('GET','/v6/rockdev/detector/candidates/'+versionedCandidate.id+'?detail=point-excerpt&sha256='+sha('excerpt'))!=='rockdev.unregistered');
+ }finally{await routes.close();}
  check('default-map-hides-the-old-revision',!(await service.map(mapBounds)).candidates.some(c=>c.candidateId===versionedCandidate.id));
  check('history-map-shows-selected-revision',(await service.map({...mapBounds,scannerRevisions:scannerA,currentRevision:scannerB})).candidates.some(c=>c.candidateId===versionedCandidate.id));
  check('empty-revision-selection-hides-everything',(await service.map({...mapBounds,scannerRevisions:'none'})).candidates.length===0);

@@ -175,9 +175,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v5/rockdev/detector/priorities/regions','rockdev.admin',async()=>priorityRegions(pool));
   route('post','/v5/rockdev/detector/priorities/regions','rockdev.admin',async(request,_reply,actor)=>importPriorityRegion(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async(request,reply)=>{
-    const query=z.object({detail:z.literal('learning-evidence').optional()}).strict().parse(request.query);
+    const query=z.object({detail:z.enum(['learning-evidence','scanner-revisions']).optional()}).strict().parse(request.query);
     reply.header('cache-control','private, no-store');
-    return query.detail?service.learning.evidence():service.status();
+    return query.detail==='scanner-revisions'?service.scannerHistory():query.detail?service.learning.evidence():service.status();
   });
   route("get","/v1/rockdev/detector/learning-evidence","rockdev.view",async(_request,reply)=>
     reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
@@ -187,21 +187,23 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
     reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
   });
-  route('get','/v8/rockdev/detector/scanner-revisions','rockdev.view',async(_request,reply)=>{
-    reply.header('cache-control','private, no-store');return service.scannerHistory();
-  });
-  route('get','/v8/rockdev/detector/candidates/map','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
-  route('get','/v8/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
-    const candidate=await service.candidate(Id.parse(request.params).id,true);
-    return candidate??reply.code(404).send({error:'candidate_missing'});
-  });
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
-    const page=await service.map(request.query,signal);return {...page,candidates:page.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
+    // Negotiate the expanded response on the existing independently authorized
+    // read operation, just as place details negotiate their detail contract.
+    const {detailContract,...query}=z.object({detailContract:z.literal('8').optional()}).passthrough().parse(request.query);
+    const page=await service.map(query,signal);if(detailContract==='8')return page;
+    return {...page,candidates:page.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
   }));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>{
-    const query=z.object({includeFeedback:z.enum(['true','false']).optional()}).strict().parse(request.query);
-    const candidate=await service.candidate(Id.parse(request.params).id);
+    const query=z.union([
+      z.object({detail:z.literal('point-excerpt'),sha256:Sha256Schema}).strict(),
+      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.literal('8').optional()}).strict(),
+    ]).parse(request.query);
+    reply.header('cache-control','private, no-store');
+    if('detail' in query)return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
+    const candidate=await service.candidate(Id.parse(request.params).id,query.detailContract==='8');
     if(!candidate)return reply.code(404).send({error:'candidate_missing'});
+    if(query.detailContract==='8')return candidate;
     // Cached clients retain their strict v6 response until they load the new UI.
     const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;
     if(query.includeFeedback==='true')return compatible;
