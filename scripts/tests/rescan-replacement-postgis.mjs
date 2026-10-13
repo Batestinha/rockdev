@@ -158,7 +158,10 @@ try{
  const localShoreline=(await db.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_Translate(
    ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3763),$2,$3),4326),15)::jsonb geometry`,
    [JSON.stringify(shoreline.geometry),-shoreline.cellX*512,-shoreline.cellY*512])).rows[0].geometry;
- const shorelineJob=await job({generation:11,mask:await masks(localShoreline)});
+ // This source mask is partial: its excluded geometry lies in the halo. The
+ // fixture helper's usual fullyExcluded flag would correctly skip the scan.
+ const shorelineJob=await job({generation:11,mask:{...await masks(localShoreline),fullyExcluded:false,excludedCoreSquareMetres:0}});
+ check('partial-shoreline-scan-is-admitted',(await db.query('SELECT state FROM rockdev.discovery_jobs WHERE id=$1',[shorelineJob.id])).rows[0]?.state==='QUEUED');
  check('rounded-shoreline-issued-scan-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE job_id=$1',[shorelineJob.id])).rows[0]?.ok);
  await db.query('SAVEPOINT invalid');let rejected=false;
  try{const invalid=await job({generation:12});await complete(invalid,polygon([-10,0,100,100]));}catch{rejected=true;}finally{await db.query('ROLLBACK TO SAVEPOINT invalid');}
