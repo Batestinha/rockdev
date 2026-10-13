@@ -225,7 +225,7 @@ export class DrawingRevisionWorker {
               WHERE editor.drawing_document_id=pending.aggregate_id AND editor.released_at IS NULL)
             AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines line
               WHERE line.drawing_document_id=pending.aggregate_id AND line.state='ACTIVE'
-                AND line.drawpile_layer_id IS NULL)))
+                AND line.archived_at IS NULL AND line.drawpile_layer_id IS NULL)))
           AND (attempt.outbox_id IS NULL OR (attempt.state='FAILED' AND
               attempt.updated_at<=clock_timestamp()-interval '1 second' *
                 least(300,power(2,least(pending.attempts,8))))
@@ -268,10 +268,13 @@ export class DrawingRevisionWorker {
         await client.query("COMMIT");
         return "DEFERRED";
       }
+      // An archived problem whose layer never existed has no native ink to
+      // retain. It must not block previews of the successfully created layers.
       const lineRows = (await client.query<LineRow>(`
         SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
           lifecycle_revision::text,archived_at
         FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
+          AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
         ORDER BY stable_code,id FOR SHARE
       `, [drawing.id])).rows;
       if (lineRows.some((line) => line.drawpile_layer_id === null)) throw new Error("retained problem layer is not provisioned");
@@ -385,6 +388,7 @@ export class DrawingRevisionWorker {
       SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
         lifecycle_revision::text,archived_at
       FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
+        AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
       ORDER BY stable_code,id`, [request.drawingDocumentId])).rows;
     const currentRetained = currentRows.map((line) => ({
       problemId: line.id,stableCode: line.stable_code,semanticLayerId: line.semantic_layer_id,
