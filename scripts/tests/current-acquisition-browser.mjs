@@ -52,9 +52,19 @@ try{
  report.passed=true;
 }catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,6500);report.stage=stage;process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
+ await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');
  if(context)await Promise.race([context.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,15000))]);if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});
  if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
  if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
- await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
+ const ownedFlag='--user-data-dir='+join(runtime,'profile');
+ for(const line of execFileSync('ps',['-eo','pid=,args='],{encoding:'utf8'}).split('\n')){
+  const match=/^\s*(\d+)\s+(.*)$/.exec(line);
+  if(match&&match[2].split(' ').includes(ownedFlag)){
+   const command=(await readFile('/proc/'+match[1]+'/cmdline')).toString().split('\0');
+   if(command.includes(ownedFlag))try{process.kill(Number(match[1]),'SIGTERM');}catch{}
+  }
+ }
+ await new Promise(resolve=>setTimeout(resolve,1200));
+ await rm(runtime,{recursive:true,force:true,maxRetries:5,retryDelay:500});report.runtimeRemoved=true;await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
 }
 process.exit(process.exitCode??0);
