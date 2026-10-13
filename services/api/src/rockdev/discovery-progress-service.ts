@@ -68,8 +68,10 @@ export async function discoveryProgress(pool:DatabasePool,input:unknown={}) {
       greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id
           WHERE j.kind NOT IN ('SCAN','PUBLISH_MAP_LAYERS') OR j.scanner_revision=$1),
         (SELECT max(recorded_at) FROM rockdev.national_acquisition_events)) "lastProgressAt",
-      concat(coalesce($1::text,'unavailable'),':',count(*) FILTER(WHERE ${current} AND state='COMPLETED'),
-        ':',max(completed_at) FILTER(WHERE ${current})) "resultsRevision"
+      -- Invalidate candidate caches for either current or historical results,
+      -- while the displayed progress above remains strictly revision-scoped.
+      concat(coalesce($1::text,'unavailable'),':',count(*) FILTER(WHERE kind='SCAN' AND state='COMPLETED'),
+        ':',max(completed_at) FILTER(WHERE kind='SCAN')) "resultsRevision"
       FROM jobs`,[scannerRevision])).rows[0]!;
     const acquisition=(await c.query(`WITH areas AS (${acquisitions}) SELECT count(*)::int total,
       count(*) FILTER(WHERE NOT registered AND state NOT IN ('EMPTY','REGISTER','FAILED','COMPLETED')

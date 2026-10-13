@@ -138,7 +138,7 @@ try{
  const oldRetry=await read();check('old-retry-does-not-pollute-current-problems',oldRetry.scans.retrying===0&&oldRetry.history.scans.retrying===1&&!oldRetry.problems.some(j=>j.id===late.id));
  await db.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
  await complete(late);const lateComplete=await read();
- check('late-old-completion-updates-history-only',lateComplete.scans.completed===1&&lateComplete.history.scans.completed===4&&lateComplete.resultsRevision===outcomes.resultsRevision);
+ check('late-old-completion-refreshes-history-without-current-completion',lateComplete.scans.completed===1&&lateComplete.history.scans.completed===4&&lateComplete.resultsRevision!==outcomes.resultsRevision);
  await db.query('SET LOCAL ROLE rockdev_api');check('api-role-can-read-revision-counts',(await read()).scans.completed===1);await db.query('RESET ROLE');
  const routes=Fastify(),service=new DiscoveryService(pool);
  registerDiscoveryRoutes({server:routes,pool,places:new RockdevPlaceService(pool,{check:async()=>({allowed:true})}),service,
