@@ -28,7 +28,7 @@ function ScanOutcomes({items,onLocate,showRevision=false}:{items:DiscoveryProgre
   const {t,dateLocale}=useLanguage();
   return <>{items.length===0?<Typography.Text>{t("No scan outcomes yet.")}</Typography.Text>:items.filter(p=>p.modality!=='VISUAL').map(p=><div className="discovery-work-row" key={p.id}>
     <div>{t("LiDAR")} · {p.center?`${p.center[1].toFixed(3)}, ${p.center[0].toFixed(3)}`:t('Mainland')} · {t(scanStages[p.stage].label)}</div>
-    {showRevision&&'scannerRevision' in p?<div>{t('Scanner revision')}: {p.scannerRevision?<span title={p.scannerRevision}>{p.scannerRevision.replace(/^historical-/u,'').slice(0,12)}</span>:t('Unknown')}</div>:null}
+    {showRevision&&'scannerRevision' in p?<div>{t('Scanner revision')}: {typeof p.scannerRevision==='string'?<span title={p.scannerRevision}>{p.scannerRevision.replace(/^historical-/u,'').slice(0,12)}</span>:t('Unknown')}</div>:null}
     {p.failureCode?<div>{t(scanFailure(p.failureCode))}</div>:null}
     <Typography.Text type="secondary">{date(p.completedAt,dateLocale,t('No completed progress yet'))}</Typography.Text>
     {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>{t("Locate")}</Button>:null}

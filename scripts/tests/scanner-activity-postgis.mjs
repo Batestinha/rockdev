@@ -59,7 +59,7 @@ try{
  let ordinal=0;
  const job=async({generation=0,source='source-'+ordinal++,bounds=[0,0,512,512],mask=undefined,revision=undefined}={})=>{
   const id=randomUUID();mask??=await masks(null);
-  const payload={terrain:{source:{sourceId:source,nativeCrs:'EPSG:3763',format:'LAS_LAZ',assets:[{metricBounds:bounds}],resolutionMetres:.5},cell:{bounds,haloMetres:256},sourceManifestSha256:sourceSha,scanPolicyMask:mask},
+  const payload={terrain:{source:{sourceId:source,nativeCrs:'EPSG:3763',format:'LAS_LAZ',assets:[{fileName:'synthetic.laz',metricBounds:bounds}],resolutionMetres:.5},cell:{bounds,haloMetres:256},sourceManifestSha256:sourceSha,scanPolicyMask:mask},
    configuration:{engine:'POINT_CLOUD_V1',...(revision?{scannerRevision:revision}:{}),...(generation?{coverageVersion:'native-point-coverage-v1',resultGeneration:generation}:{})},models:{}};
   await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state)
    VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','QUEUED')`,[id,sha(id),JSON.stringify(payload)]);
