@@ -318,7 +318,7 @@ export class RockdevBrowseV2Service{
               AND ($1::text='' OR strpos(rockdev.normalize_search_text('Potential boulder'),rockdev.normalize_search_text($1))>0
                 OR strpos(rockdev.normalize_search_text('Potential short cliff'),rockdev.normalize_search_text($1))>0
                 OR strpos(rockdev.normalize_search_text('Potential rockfall area'),rockdev.normalize_search_text($1))>0)
-              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
           )) effective WHERE NOT effective.excluded

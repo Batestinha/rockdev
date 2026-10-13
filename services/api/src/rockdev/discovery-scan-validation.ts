@@ -140,9 +140,15 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     !sameBounds(run.sourceEvidence.coreBounds)||m.sourceId!==p.source.sourceId||m.sourceSha256!==p.sourceManifestSha256||m.crs!==p.source.nativeCrs||!sameBounds(m.coreBounds)||
     m.maskSha256!==p.scanPolicyMask!.sha256||run.statistics.policyMaskSha256!==m.maskSha256||run.statistics.pointPolicy!=='supported-surfaces-v1'||
     run.statistics.complete!==true||run.statistics.windowsCompleted!==m.windowsCompleted||run.statistics.windowsTotal!==m.windowsTotal||
-    run.statistics.eligibleCorePoints!==m.eligibleCorePoints||run.statistics.totalCorePoints!==m.totalCorePoints||run.statistics.excludedCorePoints!==m.excludedCorePoints||m.eligibleCorePoints+m.excludedCorePoints>m.totalCorePoints||m.meanPointSpacingMetres!==p.source.resolutionMetres||!retained(measurement!.artifact)||measurement!.artifact.byteSize>65536||
+    run.statistics.eligibleCorePoints!==m.eligibleCorePoints||run.statistics.totalCorePoints!==m.totalCorePoints||run.statistics.excludedCorePoints!==m.excludedCorePoints||m.eligibleCorePoints+m.excludedCorePoints>m.totalCorePoints||m.meanPointSpacingMetres!==p.source.resolutionMetres||!retained(measurement!.artifact)||measurement!.artifact.byteSize>5*1024**2||
     measurement!.artifact.mediaType!=='application/json'||receipt.artifacts.some(a=>a.mediaType==='image/tiff'))
     discoveryFail('point_cloud_binding','Point-cloud evidence differs from its issued cell, mask or source');
+  if(payload.configuration.coverageVersion==='native-point-coverage-v1'&&(!m.coverage||
+    !Number.isSafeInteger(payload.configuration.resultGeneration)||Number(payload.configuration.resultGeneration)<1))
+    discoveryFail('point_coverage_required','This rescan requires spatial point coverage and its immutable request generation');
+  if(m.coverage&&((m.coverage.assessed===null)!==(m.coverage.assessedSquareMetres===0)||
+    m.eligibleCorePoints===0&&m.coverage.assessed!==null))
+    discoveryFail('point_coverage_support','Assessed coverage requires observed eligible points');
   const [w,s,e,n]=p.cell.bounds,h=p.cell.haloMetres;
   const expectedWindows=(Math.ceil(e/64)-Math.floor(w/64))*(Math.ceil(n/64)-Math.floor(s/64));
   if(m.windowsTotal!==expectedWindows||run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!=='point-connected-gentle-base-v1')

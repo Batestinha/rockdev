@@ -1,6 +1,6 @@
 import {
   DiscoveryPlaceReviewRequestSchema,RockdevPlaceMutationResponseSchema,type DiscoveryPlaceReviewRequest,
-  DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,
+  DiscoveryScannerHistorySchema,DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,
   type DiscoveryMapMarker, type DiscoveryKind,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -23,8 +23,11 @@ export async function loadDetectorStatus(signal?:AbortSignal) {
 export async function loadLearningEvidence(signal?:AbortSignal) {
   return DiscoveryLearningEvidenceV1Schema.parse(await discoveryJson("/v5/rockdev/detector/status?detail=learning-evidence",signal?{signal}:undefined));
 }
+export async function loadScannerHistory(signal?:AbortSignal){
+  return DiscoveryScannerHistorySchema.parse(await discoveryJson('/v8/rockdev/detector/scanner-revisions',signal?{signal}:undefined));
+}
 export async function loadDetectorCandidates(input:{west:number;south:number;east:number;north:number;kind?:DiscoveryKind;
-  minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean},signal?:AbortSignal,
+  scannerRevisions?:string[];currentRevision?:string;minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean},signal?:AbortSignal,
   onPage?:(page:{candidates:DiscoveryMapMarker[];truncated:boolean})=>void) {
   const candidates=new Map<string,DiscoveryMapMarker>();let cursor:string|undefined,truncated=false;
   const seenCursors=new Set<string>();
@@ -32,8 +35,10 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
     signal?.throwIfAborted();const query=new URLSearchParams({west:String(input.west),south:String(input.south),east:String(input.east),north:String(input.north),
       limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false)});
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
+    if(input.scannerRevisions)query.set('scannerRevisions',input.scannerRevisions.length?input.scannerRevisions.join(','):'none');
+    if(input.currentRevision)query.set('currentRevision',input.currentRevision);
     if(input.minimumScore!==undefined)query.set("minimumScore",String(input.minimumScore));
-    const page=DiscoveryMapPageSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/map?${query}`,signal?{signal}:undefined));
+    const page=DiscoveryMapPageSchema.parse(await discoveryJson(`/v8/rockdev/detector/candidates/map?${query}`,signal?{signal}:undefined));
     signal?.throwIfAborted();for(const item of page.candidates)candidates.set(item.candidateId,item);
     truncated=Boolean(page.nextCursor)&&candidates.size>=5000;onPage?.({candidates:[...candidates.values()],truncated});
     if(!page.nextCursor)break;if(seenCursors.has(page.nextCursor))throw new Error("Discovery pagination did not advance");
@@ -67,7 +72,7 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
   }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v8/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {

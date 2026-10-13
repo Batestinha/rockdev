@@ -27,6 +27,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     {candidate.candidateKind!=='CLIFF_TO_APRON'?<RockdevMediaPanel placeId={savedId} compact
       {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>:null}
   </section>;
+  if(candidate.superseded)return null;
   const blockedPhotos=pendingPhotos(draft).length>0&&(stage==='BUSTED'||candidate.candidateKind==='CLIFF_TO_APRON');
   const save=async()=>{
     if(saving.current||blockedPhotos)return;

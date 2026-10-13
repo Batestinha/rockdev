@@ -48,6 +48,12 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
+      {candidate.scannerRevision?<Typography.Text>{t('Scanner revision')}: {t(candidate.scannerRevision.label)} · {candidate.scannerRevision.id.slice(0,12)}</Typography.Text>:null}
+      {candidate.scannerRevision&&!candidate.scannerRevision.current&&!candidate.superseded?<Alert type="warning" message={t('Older scanner result. Prefer a current scan before creating a place.')}/>:null}
+      {candidate.superseded?<Alert type="info" message={t('Superseded by newer scan evidence. This historical detection is read-only.')}/>:null}
+      {candidate.scanFreshness==='STALE'?<Alert type="info" message={t("Previous scan result — this area has not been fully reassessed.")}/>:null}
+      {candidate.scanFreshness==='NOT_REDETECTED'&&candidate.reviewedPlaceId?<Alert type="info" message={t("Not detected in the latest scan. Your place and review history are preserved.")}/>:null}
+      {candidate.scanFreshness==='POLICY_EXCLUDED'?<Alert type="info" message={t("Excluded by the latest verified scanning rules. Historical evidence is preserved.")}/>:null}
       {candidate.rockfallFeedback?<Typography.Paragraph>{t("{value1} boulders created within {value2} m since this area was predicted.{value3}", {value1: candidate.rockfallFeedback.boulderCount, value2: candidate.rockfallFeedback.radiusMetres, value3: candidate.rockfallFeedback.boulderCount>0 ? t(" Positive search feedback adds {value1} to its ranking.", {value1: candidate.rockfallFeedback.scoreContribution.toFixed(2)}) : t(" No finds yet; the area remains untested.")})}</Typography.Paragraph>:null}
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>{t("Locate on map")}</Button>
 </Space>

@@ -187,18 +187,30 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
     reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
   });
-  route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
+  route('get','/v8/rockdev/detector/scanner-revisions','rockdev.view',async(_request,reply)=>{
+    reply.header('cache-control','private, no-store');return service.scannerHistory();
+  });
+  route('get','/v8/rockdev/detector/candidates/map','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
+  route('get','/v8/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
+    const candidate=await service.candidate(Id.parse(request.params).id,true);
+    return candidate??reply.code(404).send({error:'candidate_missing'});
+  });
+  route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
+    const page=await service.map(request.query,signal);return {...page,candidates:page.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
+  }));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>{
     const query=z.object({includeFeedback:z.enum(['true','false']).optional()}).strict().parse(request.query);
     const candidate=await service.candidate(Id.parse(request.params).id);
     if(!candidate)return reply.code(404).send({error:'candidate_missing'});
     // Cached clients retain their strict v6 response until they load the new UI.
-    if(query.includeFeedback==='true')return candidate;
-    const {rockfallFeedback:_,...legacy}=candidate;return legacy;
+    const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;
+    if(query.includeFeedback==='true')return compatible;
+    const {rockfallFeedback:_,...legacy}=compatible;return legacy;
   });
   route('get','/v7/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
     const candidate=await service.candidate(Id.parse(request.params).id,true);
-    return candidate??reply.code(404).send({error:'candidate_missing'});
+    if(!candidate)return reply.code(404).send({error:'candidate_missing'});
+    const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
   });
   route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
     const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);

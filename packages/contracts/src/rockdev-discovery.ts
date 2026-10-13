@@ -81,6 +81,10 @@ export const DiscoveryPointMeasurementSchema=z.object({
   maskSha256:Sha256Schema,totalCorePoints:z.number().int().nonnegative().safe(),eligibleCorePoints:z.number().int().nonnegative().safe(),
   excludedCorePoints:z.number().int().nonnegative().safe(),sourceSha256s:z.array(Sha256Schema).min(1).max(200),
   meanPointSpacingMetres:z.number().positive(),windowsCompleted:z.number().int().nonnegative(),windowsTotal:z.number().int().positive(),
+  coverage:z.object({contract:z.literal('topomare.rockdev.point-coverage.v1'),maximumSupportEdgeMetres:z.literal(2),minimumSupportPoints:z.literal(10),supportRadiusMetres:z.literal(1.5),contextMarginMetres:z.literal(4),
+    assessed:z.object({type:z.literal('MultiPolygon'),coordinates:z.array(z.array(z.array(z.tuple([z.number().finite(),z.number().finite()])).min(4)).min(1)).max(100000)}).strict().nullable(),
+    assessedSquareMetres:z.number().finite().nonnegative().max(512*512),
+  }).strict().optional(),
 }).strict().refine(v=>v.eligibleCorePoints<=v.totalCorePoints&&v.excludedCorePoints<=v.totalCorePoints&&v.windowsCompleted===v.windowsTotal,'Point measurements must describe a complete bounded cell');
 export const DiscoveryPointExcerptSchema=z.object({
   stableKey:z.string().min(1).max(255),artifact:DiscoveryArtifactSchema.refine(a=>a.byteSize<=256*1024&&a.mediaType==='application/vnd.topomare.point-cloud+json+gzip','Point excerpt exceeds its byte bound'),
@@ -146,13 +150,20 @@ export const DiscoverySourceRegistrationSchema = z.object({
   priority: z.number().int().min(0).max(100).default(0),
 }).strict();
 export type DiscoverySourceRegistration = z.infer<typeof DiscoverySourceRegistrationSchema>;
+export const DiscoveryScannerRevisionSchema=z.object({id:z.string().regex(/^[a-z0-9:_-]{1,100}$/u),label:z.string().max(160),
+  engine:z.string().max(80),firstSeenAt:IsoDateTimeSchema,current:z.boolean()}).strict();
+export const DiscoveryScannerHistorySchema=z.object({currentRevision:z.string().nullable(),revisions:z.array(DiscoveryScannerRevisionSchema.extend({
+  candidates:z.number().int().nonnegative(),superseded:z.number().int().nonnegative()}).strict()).max(200)}).strict();
+export type DiscoveryScannerHistory=z.infer<typeof DiscoveryScannerHistorySchema>;
 export const DiscoveryMapMarkerSchema = z.object({
   candidateId: UuidSchema, objectId: UuidSchema, location: GeoJsonPointSchema, candidateKind: DiscoveryKindSchema,
+  scannerRevision:DiscoveryScannerRevisionSchema.optional(),superseded:z.boolean().optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
   modalities: z.array(DiscoveryModalitySchema).min(1).max(2), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
 }).strict();
 export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
 export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
+  scanFreshness:z.enum(['CURRENT','STALE','NOT_REDETECTED','POLICY_EXCLUDED']).optional(),
   pointEvidence:z.record(z.number().finite()).optional(),
   pointExcerpt:DiscoveryPointExcerptSchema.optional(),
   pointExcerptOmission:z.enum(['CELL_BYTE_LIMIT','INSUFFICIENT_POINTS']).optional(),
@@ -175,6 +186,8 @@ export const DiscoveryMapQuerySchema = z.object({
   minimumScore: z.coerce.number().min(0).max(1).default(0), kind: DiscoveryKindSchema.optional(),
   status: DiscoveryReviewStatusSchema.optional(), includeExcluded: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
   limit: z.coerce.number().int().min(1).max(1000).default(500), cursor: UuidSchema.optional(),
+  scannerRevisions:z.string().max(1616).regex(/^[a-z0-9:_,-]+$/u).transform(v=>v.split(',')).refine(v=>v.length<=16&&v.every(s=>s.length<=100)).optional(),
+  currentRevision:z.string().max(100).optional(),
 }).strict().refine(q => q.east > q.west && q.north > q.south && (q.east-q.west)*(q.north-q.south) <= 25, "choose a bounded viewport");
 export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(6), contract: z.literal("topomare.rockdev.discovery-map.v6"),
   candidates: z.array(DiscoveryMapMarkerSchema).max(1000), nextCursor: UuidSchema.nullable(),
@@ -210,7 +223,7 @@ export const DiscoveryStoredObservationSchema = z.union([
   DiscoveryObservationRequestSchema.innerType().extend({
     method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
     kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,
-    lifecycle: RockdevPlaceLifecycleSchema,
+    lifecycle: RockdevPlaceLifecycleSchema,sourceStageDecisionId:UuidSchema.optional(),
   }).strict(),
 ]);
 export const DiscoveryObjectCreateSchema=z.object({requestId:UuidSchema,kind:DiscoveryKindSchema,

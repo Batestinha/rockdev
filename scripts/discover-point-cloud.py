@@ -21,12 +21,12 @@ import time
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree, Delaunay, QhullError
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from shapely.geometry import Point, MultiPoint, shape, mapping, box
-from shapely.ops import transform
-from shapely import intersects_xy
+from shapely.geometry import MultiPolygon, Point, MultiPoint, shape, mapping, box
+from shapely.ops import transform, unary_union
+from shapely import intersects_xy, polygons
 from discovery_crs import PointTransformer as Transformer
 
 ENGINE = "POINT_CLOUD_V1"
@@ -38,6 +38,7 @@ MAX_TOTAL_POINTS = 40_000_000
 MAX_SOURCE_BYTES = 2 * 1024 ** 3
 EXCERPT_LIMIT = 256 * 1024
 CELL_EXCERPT_LIMIT = 8 * 1024 ** 2
+COVERAGE_EDGE_METRES = 2.0
 POINT = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("classification", "u1"), ("return_number", "u1"), ("returns", "u1")])
 
 
@@ -60,6 +61,52 @@ def xyz(points):
 def core_points(points, bounds):
     w, s, e, n = bounds
     return (points["x"] >= w) & (points["x"] < e) & (points["y"] >= s) & (points["y"] < n)
+
+
+def assessed_coverage(points, bounds, excluded):
+    """Conservative native-point support, never a raster or a source bounding box.
+
+    Short triangles cannot span large gaps. A bounded subset is sufficient to
+    prove support; dropping points only makes this proof more conservative.
+    Detection and numerical measurements continue using every native point.
+    """
+    w, s, e, n = bounds
+    selected = points[core_points(points, [w-6, s-6, e+6, n+6]) & np.isin(points["classification"], [1, 2])]
+    if excluded is not None:
+        selected = selected[~intersects_xy(excluded, selected["x"], selected["y"])]
+    xy = np.unique(np.column_stack([selected["x"], selected["y"]]), axis=0)
+    xy = xy[::max(1, math.ceil(len(xy)/60000))]
+    if len(xy) < 3:
+        return None
+    # Require at least the detector's neighbourhood support. Sparse triangles
+    # alone cannot prove that the scanner had enough points to assess a surface.
+    distances = cKDTree(xy).query(xy, k=10, distance_upper_bound=1.5, workers=1)[0]
+    xy = xy[np.isfinite(distances[:, -1])]
+    if len(xy) < 3:
+        return None
+    try:
+        triangles = xy[Delaunay(xy).simplices]
+    except QhullError:
+        return None
+    edges = np.linalg.norm(triangles-np.roll(triangles, 1, axis=1), axis=2)
+    triangles = triangles[np.max(edges, axis=1) <= COVERAGE_EDGE_METRES]
+    if not len(triangles):
+        return None
+    supported = unary_union(polygons(triangles))
+    if excluded is not None:
+        supported = supported.difference(excluded)
+    # The detector also needs a surrounding base patch. Erode before clipping
+    # to each owner window so adjacent windows do not acquire artificial seams.
+    supported = supported.buffer(-4).intersection(box(w, s, e, n))
+    supported = polygonal(supported)
+    return supported if not supported.is_empty else None
+
+
+def polygonal(geometry):
+    if geometry.geom_type == "Polygon":
+        return MultiPolygon([geometry]) if not geometry.is_empty else MultiPolygon([])
+    return MultiPolygon([part for g in getattr(geometry, "geoms", [])
+                         for part in polygonal(g).geoms])
 
 
 def source_path(source_root, acquisition_root, asset):
@@ -446,7 +493,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
     to_geo = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
     excluded_geometry = transform(to_native.transform, shape(mask["geometry"])) if mask.get("geometry") else None
     excluded = excluded_geometry
-    candidates, excerpts, omitted = [], [], []
+    candidates, excerpts, omitted, coverage_parts = [], [], [], []
     total_core, eligible_core, excluded_core = 0, 0, 0
     windows = [(x, y) for x in range(math.floor(w/WINDOW), math.ceil(e/WINDOW)) for y in range(math.floor(s/WINDOW), math.ceil(n/WINDOW))]
     checkpoint = directory / "checkpoint.json"
@@ -463,6 +510,9 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
         candidates = state["candidates"]
         completed = state["completed"]
         total_core, eligible_core, excluded_core = state["counts"]
+        if "coverage" not in state:
+            raise ValueError("checkpoint predates spatial coverage; restart this bounded scan")
+        coverage_parts = [shape(part) for part in state["coverage"]]
         candidate_points = {key: (base64.b64decode(v[0], validate=True) if v[0] else None, v[1], v[2]) for key, v in state["excerpts"].items()}
         if sum(len(v[0] or b"") for v in candidate_points.values()) > CELL_EXCERPT_LIMIT:
             raise ValueError("checkpoint exceeds excerpt budget")
@@ -470,6 +520,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
         write_json(checkpoint, {"contract": "topomare.rockdev.point-cloud-checkpoint.v1", "binding": binding,
             "workSha256": work.get("workSha256"), "workerImageDigest": work.get("workerImageDigest"),
             "completed": completed, "counts": [total_core, eligible_core, excluded_core], "candidates": candidates,
+            "coverage": [mapping(part) for part in coverage_parts],
             "excerpts": {key: [base64.b64encode(v[0]).decode() if v[0] else None, v[1], v[2]] for key, v in candidate_points.items()}})
     try:
         for x, y in windows[completed:]:
@@ -483,6 +534,9 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
             policy_excluded = intersects_xy(excluded, core["x"], core["y"]) if excluded is not None else np.zeros(len(core), dtype=bool)
             excluded_core += int(policy_excluded.sum())
             eligible_core += int((~policy_excluded & np.isin(core["classification"], [1, 2])).sum())
+            assessed = assessed_coverage(points, owner, excluded)
+            if assessed is not None:
+                coverage_parts.append(assessed)
             for candidate, excerpt in detect(points, owner, work["configuration"], excluded, to_geo):
                 if len(candidates) >= 1000:
                     raise ValueError("CANDIDATE_BOUND: subdivide dense candidate coverage")
@@ -518,11 +572,21 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900):
             path.write_bytes(data)
             used += len(data)
             excerpts.append({"stableKey": key, "path": str(path), "originalPoints": original, "retainedPoints": retained, "thinned": retained < original})
+        assessed = polygonal(unary_union(coverage_parts)) if coverage_parts else None
+        # Normalize polygonal output without smoothing over unobserved holes.
+        assessed_json = None if assessed is None or assessed.is_empty else mapping(assessed)
+        if assessed_json and assessed_json["type"] == "Polygon":
+            assessed_json = {"type": "MultiPolygon", "coordinates": [assessed_json["coordinates"]]}
+        coverage = {"contract": "topomare.rockdev.point-coverage.v1", "maximumSupportEdgeMetres": COVERAGE_EDGE_METRES,
+            "minimumSupportPoints": 10, "supportRadiusMetres": 1.5, "contextMarginMetres": 4,
+            "assessed": assessed_json, "assessedSquareMetres": 0 if assessed is None else assessed.area}
+        if len(json.dumps(coverage, separators=(",", ":"))) > 4*1024**2:
+            raise ValueError("POINT_COVERAGE_BOUND: subdivide complex coverage before retrying")
         measurement = {"contract": "topomare.rockdev.point-cloud-measurement.v1", "sourceId": source["sourceId"],
             "sourceSha256": preparation["sourceManifestSha256"], "crs": crs, "coreBounds": [w,s,e,n], "maskSha256": mask["sha256"],
             "totalCorePoints": total_core, "eligibleCorePoints": eligible_core, "excludedCorePoints": excluded_core,
             "sourceSha256s": sorted({a["sha256"] for a in assets}), "meanPointSpacingMetres": source["resolutionMetres"],
-            "windowsCompleted": len(windows), "windowsTotal": len(windows)}
+            "windowsCompleted": len(windows), "windowsTotal": len(windows), "coverage": coverage}
         write_json(directory / "point-measurement.json", measurement)
         statistics = {"complete": True, "windowsCompleted": len(windows), "windowsTotal": len(windows),
             "policyMaskSha256": mask["sha256"], "pointPolicy": "supported-surfaces-v1", "totalCorePoints": total_core,

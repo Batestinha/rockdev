@@ -314,7 +314,9 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
   const obsolete=(await db.query<{selection_id:string;batch_id:string}>(`SELECT link.selection_id,link.batch_id
     FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id
     JOIN rockdev.scanning_selections s ON s.id=link.selection_id
-    WHERE link.active AND s.state IN ('QUEUED','PAUSED') AND b.inputs->>'engine' IS DISTINCT FROM 'POINT_CLOUD_V1'
+    WHERE link.active AND s.state IN ('QUEUED','PAUSED') AND (b.inputs->>'engine' IS DISTINCT FROM 'POINT_CLOUD_V1'
+      OR b.inputs#>>'{configuration,coverageVersion}' IS DISTINCT FROM 'native-point-coverage-v1'
+      OR b.inputs#>>'{configuration,scannerRevision}' IS DISTINCT FROM rockdev.discovery_current_scanner_revision())
       AND EXISTS(SELECT 1 FROM rockdev.discovery_processing_policy WHERE engine='POINT_CLOUD_V1')
     ORDER BY s.queue_position,s.id LIMIT 1 FOR UPDATE OF link`)).rows[0];
   if(obsolete){

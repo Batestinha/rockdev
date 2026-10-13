@@ -76,7 +76,10 @@ export async function captureScanningInputs(db:DiscoveryDatabase,modalities:Scan
   const inputs=InputSchema.parse({...row.inputs as object,configuration:discoveryScanConfiguration,requiredModalities:modalities});
   if(inputs.engine==='POINT_CLOUD_V1'){
     if(!inputs.waterSnapshotId)discoveryFail('water_snapshot_required','Import and verify inland-water coverage before queueing scans');
-    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',engine:'POINT_CLOUD_V1'}};
+    const revision=(await db.query<{generation:string;scanner:string}>("SELECT nextval('rockdev.discovery_result_generation') generation,rockdev.discovery_current_scanner_revision() scanner")).rows[0]!;
+    if(!revision.scanner)discoveryFail('scanner_revision_required','Activate a retained scanner revision before preparing scans');
+    const generation=Number(revision.generation);
+    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',engine:'POINT_CLOUD_V1',coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision.scanner}};
   }
   return inputs;
 }

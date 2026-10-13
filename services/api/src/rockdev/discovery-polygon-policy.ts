@@ -35,12 +35,12 @@ export async function queuePolygonReplacements(db:PoolClient){
 }
 
 /** Use the same source-qualified, uncertainty-eroded polygons as preparation.
- * A proposal must have no excluded pixels throughout its object/source face. */
+ * A proposal must have no excluded area throughout its object/source face. */
 export async function polygonCandidateExclusions(db:DiscoveryDatabase,geometry:unknown,crs:string){
  const epsg=Number(crs.slice(5));
  const row=(await db.query<{bounds:[number,number,number,number]}>(`WITH g AS(SELECT ST_Transform(ST_GeomFromGeoJSON($1),$2::int) g)
   SELECT jsonb_build_array(ST_XMin(g),ST_YMin(g),ST_XMax(g),ST_YMax(g)) bounds FROM g`,[JSON.stringify(geometry),epsg])).rows[0]!;
- const inputs=await captureScanPolicyInputs(db),mask=await policyMaskForCell(db,row.bounds,crs,0,{...inputs,mainlandBoundaryId:null});
+ const inputs=await captureScanPolicyInputs(db),mask=await policyMaskForCell(db,row.bounds,crs,0,inputs);
  const geology=mask.components.find(component=>component.kind==='GEOLOGY')?.geometry;
  if(!geology)return [];
  const intersects=(await db.query<{excluded:boolean}>(`SELECT ST_Area(ST_Intersection(ST_GeomFromGeoJSON($1),ST_GeomFromGeoJSON($2))::geography)>0 excluded`,[JSON.stringify(geometry),JSON.stringify(geology)])).rows[0]!.excluded;

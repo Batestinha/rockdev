@@ -449,7 +449,7 @@ export class RockdevPlaceService {
           WITH candidate_identities AS MATERIALIZED (
             SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
             WHERE ($1::uuid IS NULL OR raw.object_id>$1)
-              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
             ORDER BY raw.object_id LIMIT $2
@@ -1559,12 +1559,16 @@ export class RockdevPlaceService {
         if(prior.request_sha256!==sha)throw new RockdevPlaceError("revision_conflict","This candidate is already reviewed. Open its development place.");
         await client.query("COMMIT");return RockdevPlaceMutationResponseSchema.parse({place:prior.response_snapshot,replayed:true});
       }
+      if((await client.query<{superseded:boolean}>('SELECT rockdev.discovery_candidate_is_superseded($1) superseded',[candidateId])).rows[0]!.superseded)
+        throw new RockdevPlaceError('revision_conflict','This candidate has been superseded. Inspect its history or use the current result.');
+      await client.query("SELECT set_config('rockdev.scanner_revisions',jsonb_build_array(revision_id)::text,true),set_config('rockdev.scanner_history','true',true),set_config('rockdev.scanner_candidate',$1::uuid::text,true) FROM rockdev.discovery_candidates c JOIN rockdev.discovery_scan_revision_bindings r ON r.job_id=c.job_id WHERE c.id=$1",[candidateId]);
       const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number}>(
         `SELECT kind,ST_AsGeoJSON(location)::jsonb location,coalesce(revision,0)::int revision
          FROM rockdev.discovery_effective_candidate_read(ARRAY[$1::uuid])`,[identity.object_id])).rows[0];
       if(!candidate||candidate.revision!==request.expectedObservationRevision)throw new RockdevPlaceError("revision_conflict","Candidate evidence changed. Reload before reviewing it.");
       const oldLink=await client.query(`SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=$1
-        UNION ALL SELECT 1 FROM rockdev.discovery_objects WHERE id=$1 AND boulder_id IS NOT NULL`,[identity.object_id]);
+        UNION ALL SELECT 1 FROM rockdev.discovery_objects WHERE id=$1 AND boulder_id IS NOT NULL
+        UNION ALL SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE object_id=$1`,[identity.object_id]);
       if(oldLink.rowCount)throw new RockdevPlaceError("revision_conflict","This object already has a development place.");
       const name=request.name,mutationId=request.requestId,location=candidate.location;
       if(candidate.kind==='CLIFF_TO_APRON'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(request.lifecycle))throw new RockdevPlaceError('invalid_place_kind','Search areas can only be Potential or Busted');
@@ -2112,7 +2116,10 @@ export class RockdevPlaceService {
   }
 
   private boulderSelect(): string {
-    return `SELECT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=boulder.id) has_discovery_evidence, boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) AS parent_depth,
+    return `SELECT EXISTS(SELECT 1 FROM rockdev.discovery_candidates candidate WHERE candidate.object_id IN (
+      SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_id=boulder.id
+      UNION SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=boulder.id
+      UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id=boulder.id)) has_discovery_evidence, boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) AS parent_depth,
       boulder.name, boulder.notes, boulder.feature_kind, boulder.standalone_lifecycle AS parent_lifecycle,
       CASE WHEN boulder.location IS NULL THEN NULL ELSE ST_AsGeoJSON(boulder.location)::text END AS location,
       boulder.position_source, boulder.aggregate_revision, boulder.geometry_revision,

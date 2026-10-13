@@ -1371,3 +1371,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 }
 
 .discovery-actions-menu .ant-dropdown-menu-item{min-height:44px;padding:10px 14px}
+
+.scanner-revision-history { width: 100%; }
+.scanner-revision-row { display: flex; flex-direction: column; gap: 4px; }
+.scanner-revision-row .ant-checkbox-wrapper { min-height: 44px; align-items: center; }

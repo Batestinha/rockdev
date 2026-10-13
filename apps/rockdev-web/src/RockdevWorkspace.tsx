@@ -53,7 +53,7 @@ import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,Roc
   ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
 import {type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
-  DiscoveryCandidate,
+  DiscoveryCandidate,DiscoveryScannerHistory,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
   DiscoveryStatus,
   RockdevCurrentMapCatalog,
@@ -149,7 +149,8 @@ import { RockdevOfflinePanel } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
 import {resolvePlaceCreationName} from './place-creation-name.js';
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
-import { loadDetectorCandidate, loadDetectorCandidateSnapshot, loadDetectorStatus } from "./detector-review-api.js";
+import {ScannerRevisionHistory} from './ScannerRevisionHistory.js';
+import { loadScannerHistory, loadDetectorCandidate, loadDetectorCandidateSnapshot, loadDetectorStatus } from "./detector-review-api.js";
 import {
   createPointProposal,
   createBoulder,
@@ -456,6 +457,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
+  const [scannerHistory,setScannerHistory]=useState<DiscoveryScannerHistory>();
+  const scannerHistoryRevision=useRef<string|null|undefined>(undefined);
+  const [scannerHistoryError,setScannerHistoryError]=useState<string>();
+  const [scannerRevisions,setScannerRevisions]=useState<string[]>();
+  const changeScannerRevisions=(ids:string[]|undefined)=>{setScannerRevisions(ids);setDetectorCandidates([]);setDiscoveryCandidatePage(1);};
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
@@ -829,6 +835,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [offline.online, offline.snapshot
     ? offline.snapshot.workspace.mapCatalog?.catalogVersion : undefined,reloadVersion]);
 
+  useEffect(()=>{
+    if(!offline.online||!active||workspace!=='discovery'||discoveryNavigation.view!=='candidates')return;
+    const controller=new AbortController();
+    void loadScannerHistory(controller.signal).then(history=>{
+      if(controller.signal.aborted)return;
+      if(scannerHistoryRevision.current!==history.currentRevision){setScannerRevisions(undefined);setDetectorCandidates([]);}
+      scannerHistoryRevision.current=history.currentRevision;setScannerHistory(history);
+      setScannerHistoryError(undefined);
+    }).catch(error=>{if(!controller.signal.aborted)setScannerHistoryError(error instanceof Error?error.message:'Scanner history unavailable');});
+    return()=>controller.abort();
+  },[offline.online,active,workspace,discoveryNavigation.view,detectorReloadVersion,reloadVersion]);
+
   useEffect(() => {
     if (!offline.online || !active) {
       setDetectorStatus(undefined);
@@ -890,12 +908,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ...(candidateKinds.length===1 ? {kind:candidateKinds[0]} : {}),
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
         includeExcluded:detectorExcluded,
+        ...(scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
       }, detectorSnapshot.current, controller.signal, (page)=>{
         if(!controller.signal.aborted)startTransition(()=>{setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);});
       }).then(() => {
         if(!controller.signal.aborted)startTransition(()=>setDetectorError(undefined));
       }).catch((caught) => {
         if (!controller.signal.aborted) {
+          if(caught instanceof Error&&caught.message==='Scanner revision changed. Reload current candidates.'){
+            setScannerRevisions(undefined);setScannerHistory(undefined);setDetectorCandidates([]);setDetectorReloadVersion(v=>v+1);return;
+          }
           startTransition(()=>setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available."));
         }
       }).finally(()=>{if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));});
@@ -907,7 +929,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [
     active, view,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
-    detectorMinimumScore,
+    detectorMinimumScore, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,
     reloadVersion,
     offline.online,
@@ -2150,6 +2172,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
           {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
+                      <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
                       <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show candidates needing review / exclusions")}</Checkbox>
                       <label className="detector-field-label">
                         <Typography.Text>{t("Minimum ranking score")}</Typography.Text>
@@ -2172,7 +2195,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       {!visibleDetectorCandidates.length?<p>{t(detectorCandidates.length?'No candidates match these filters.':'No candidates in this view.')}</p>:null}
                       <div className="discovery-candidate-list">{visibleDetectorCandidates.slice((Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))-1)*50,Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))*50).map(candidate=><Button key={candidate.candidateId} block
                         aria-pressed={selectedDetectorCandidateId===candidate.candidateId} onClick={()=>selectDetectorCandidate(candidate.candidateId)}>
-                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}
+                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}{candidate.superseded?` · ${t('Superseded')}`:candidate.scannerRevision&&!candidate.scannerRevision.current?` · ${t('Older revision')}`:''}
                       </Button>)}</div>
                       {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
                       {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}

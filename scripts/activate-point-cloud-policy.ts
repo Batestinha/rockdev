@@ -30,15 +30,17 @@ async function bounded(path:string,limit:number,privateFile=false){
     return await file.readFile('utf8');}finally{await file.close();}
 }
 const raw=process.argv.slice(2),options:Record<string,string>={};
-if(raw.length!==6)throw Error('Usage: activate-point-cloud-policy.ts (--quality /retained/quality.json | --bootstrap IMPLEMENTATION_SHA256) --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID');
-for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--bootstrap','--worker-image','--water-snapshot'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
+if(raw.length!==6&&raw.length!==8)throw Error('Usage: activate-point-cloud-policy.ts (--quality /retained/quality.json | --bootstrap IMPLEMENTATION_SHA256) --worker-image sha256:DIGEST --water-snapshot SNAPSHOT_ID [--previous RECEIPT_SHA256]');
+for(let i=0;i<raw.length;i+=2){const key=raw[i]!;if(!['--quality','--bootstrap','--worker-image','--water-snapshot','--previous'].includes(key)||options[key])throw Error('Invalid operator option');options[key]=raw[i+1]!;}
+if(options['--previous']&&(!options['--bootstrap']||!Sha.safeParse(options['--previous']).success))throw Error('A provisional revision requires a retained predecessor hash');
 if(Boolean(options['--quality'])===Boolean(options['--bootstrap']))throw Error('Choose provisional bootstrap or field qualification');
 const workerImageDigest=z.string().regex(/^sha256:[a-f0-9]{64}$/u).parse(options['--worker-image']);
 z.string().min(1).max(200).parse(options['--water-snapshot']);
 let text:string;let table:'discovery_point_quality_receipts'|'discovery_point_bootstrap_receipts';
 if(options['--bootstrap']){
   text=JSON.stringify({contract:'topomare.rockdev.point-cloud-bootstrap.v1',engine:'POINT_CLOUD_V1',
-    accuracy:'NOT_ESTABLISHED',implementationSha256:Sha.parse(options['--bootstrap']),workerImageDigest});
+    accuracy:'NOT_ESTABLISHED',implementationSha256:Sha.parse(options['--bootstrap']),workerImageDigest,
+    ...(options['--previous']?{coverageVersion:'native-point-coverage-v1',previousReceiptSha256:options['--previous']}:{})});
   table='discovery_point_bootstrap_receipts';
 }else{
   text=await bounded(options['--quality']!,16*1024**2);const receipt=Receipt.parse(JSON.parse(text));
@@ -57,6 +59,7 @@ const client=new pg.Client({connectionString:(await bounded(databaseFile,4096,tr
 try{
   await client.connect();await client.query('BEGIN');await client.query("SET LOCAL lock_timeout='10s'");await client.query("SET LOCAL statement_timeout='60s'");
   await client.query(`INSERT INTO rockdev.${table}(sha256,receipt) VALUES($1,$2) ON CONFLICT DO NOTHING`,[hash,text]);
-  await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,workerImageDigest,options['--water-snapshot']]);
+  if(options['--previous'])await client.query('SELECT rockdev.activate_point_cloud_revision($1,$2,$3,$4)',[hash,workerImageDigest,options['--water-snapshot'],options['--previous']]);
+  else await client.query('SELECT rockdev.activate_point_cloud_policy($1,$2,$3)',[hash,workerImageDigest,options['--water-snapshot']]);
   await client.query('COMMIT');console.log(JSON.stringify({activated:true,engine:'POINT_CLOUD_V1',qualification:options['--bootstrap']?'PROVISIONAL_COMMUNITY_LEARNING':'FIELD_QUALIFIED',receiptSha256:hash,workerImageDigest:workerImageDigest,waterSnapshotId:options['--water-snapshot']}));
 }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{await client.end();}

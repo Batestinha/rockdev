@@ -34,6 +34,7 @@ export async function capturePointFeedback(c:PoolClient,objectId:string,observat
     FROM rockdev.discovery_effective_observations o
     JOIN LATERAL (SELECT * FROM rockdev.discovery_candidates a WHERE a.object_id=o.object_id
       AND a.engine='POINT_CLOUD_V1' AND a.kind=o.observation->>'kind'
+      AND EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.id=a.job_id AND j.state='COMPLETED')
       AND (ST_Covers(a.footprint,ST_GeomFromGeoJSON(o.observation->'location'))
         OR ST_DWithin(a.location::geography,ST_GeomFromGeoJSON(o.observation->'location')::geography,5))
       ORDER BY a.created_at DESC,a.id LIMIT 1) candidate ON true
@@ -60,10 +61,13 @@ async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
   // sample's observation; repeated visits never increase that object's weight.
   const rows=await db.query(`SELECT id,object_id,observation_id,candidate_id,source_sha256,kind,presence,
     spatial_group,partition,features,baseline_score FROM (
-      SELECT DISTINCT ON(e.object_id) e.* FROM rockdev.discovery_point_examples e
+      SELECT DISTINCT ON(coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)) e.* FROM rockdev.discovery_point_examples e
+      JOIN rockdev.discovery_objects physical ON physical.id=e.object_id
+      LEFT JOIN rockdev.discovery_reviewed_objects link ON link.object_id=e.object_id
+      LEFT JOIN rockdev.discovery_boulder_links boulder_link ON boulder_link.object_id=e.object_id
       JOIN rockdev.discovery_effective_observations o ON o.id=e.observation_id
       WHERE e.kind=$1 AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
-      ORDER BY e.object_id,e.created_at DESC,e.id DESC) current ORDER BY object_id LIMIT 4096`,[kind]);
+      ORDER BY coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id),e.created_at DESC,e.id DESC) current ORDER BY object_id LIMIT 4096`,[kind]);
   return rows.rows.map(row=>Example.parse(row));
 }
 function counts(rows:Example[]) {return {positives:rows.filter(e=>e.presence).length,negatives:rows.filter(e=>!e.presence).length,
