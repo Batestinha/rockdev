@@ -72,6 +72,10 @@
     {
       "path": "contributor-colors.patch",
       "sha256": "938077cb76a27a7e6f6b00329b021714fb2a71726786bead72cb85a82afcc281"
+    },
+    {
+      "path": "problem-line-colors.patch",
+      "sha256": "7bec936414dc6c0bb01992ad17cff48fd72283313842126bcd65972565d53c77"
     }
   ],
   "ownership": "ROCKDEV",
@@ -95,6 +99,8 @@
     "tiled-route-presentation",
     "native-startup-readiness-and-owned-argv",
     "retained-native-scoped-layout",
-    "contributor-selected-route-colors"
+    "contributor-selected-route-colors",
+    "saved-problem-line-colors",
+    "scoped-eraser-sizes-footprint-and-clear"
   ]
 }
