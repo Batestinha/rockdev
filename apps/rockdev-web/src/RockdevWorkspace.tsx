@@ -39,6 +39,7 @@ import {ScanningDatasetsAdminPanel} from './ScanningDatasetsAdminPanel.js';
 import {OverlayLayersPanel} from './OverlayLayersPanel.js';
 import {overlayPreviewFeatures} from './thematic-features.js';
 import type {OverlayObjectPreview} from '@topomare/rockdev-contracts';
+import {ScanCellSelectionTools} from './ScanCellSelectionTools.js';
 import {useMapHierarchy} from './useMapHierarchy.js';
 import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
 import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
@@ -1885,6 +1886,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           data-sheet-detent={sheetDetent}>
           <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection||scanMapActive} onDetentChange={changeMobileSheet}/>
           {compactLayout&&scanMapActive?<div className="discovery-selection-summary">
+            {selectingScanCells?<ScanCellSelectionTools mode={prioritySelection.mode} onMode={prioritySelection.setMode}/>:null}
             <span role="status">{t(selectingScanCells?'{count} cells selected':'Select dataset items on the map',{count:prioritySelection.cells.length.toLocaleString(dateLocale)})}</span>
             <Button type="primary" onClick={()=>{setSelectingScanCells(false);setPickingObjects(false);}}>{t('Done')}</Button>
             <Button onClick={()=>{if(scanMapSession.current)prioritySelection.replace(scanMapSession.current.cells);setSelectingScanCells(false);setPickingObjects(false);setObjectPreview(undefined);}}>{t('Cancel')}</Button>

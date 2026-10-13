@@ -45,6 +45,7 @@ interface ActiveLine {
   stableCode: string;
   layerName: string;
   brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY";
+  lineColor?: string;
 }
 
 interface AttributedContribution {
@@ -394,7 +395,7 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
     const line = expectRecord(entry, `retained line ${index}`);
     exactKeys(line, [
       "lineId", "semanticLayerId", "drawpileLayerId", "stableCode", "layerName",
-      "brushPolicy",
+      "brushPolicy", ...(line.lineColor===undefined?[]:["lineColor"]),
     ]);
     if (
       !isStringMatching(line.lineId, UUID) ||
@@ -405,7 +406,8 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
       line.layerName.length > 160 ||
       (line.layerName !== line.stableCode &&
         !line.layerName.startsWith(`${String(line.stableCode)} `)) ||
-      line.brushPolicy !== "AUTHENTICATED_ROUTE_BRUSH_ONLY"
+      line.brushPolicy !== "AUTHENTICATED_ROUTE_BRUSH_ONLY" ||
+      (line.lineColor!==undefined && !["#2204ff","#bb0000","#ff00e3","#fab500"].includes(String(line.lineColor)))
     ) {
       throw new Error("retained line binding is invalid");
     }
@@ -784,7 +786,7 @@ async function renderActiveComposite(
   envelope: VerificationEnvelope,
   oraPath: string,
   outputPath: string,
-): Promise<{schemaVersion:2;policy:"CONTRIBUTOR_PALETTE_NUMBERED_ROUTES_V1";palette:string[];defaultColor:"#2204ff";routes:Array<{
+): Promise<{schemaVersion:3;policy:"PROBLEM_COLOR_NUMBERED_ROUTES_V1";palette:string[];defaultColor:"#ff00e3";routes:Array<{
   lineId:string;number:number;labelColor:string;labelDrawn:boolean}>}> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
@@ -865,10 +867,12 @@ async function renderActiveComposite(
           }
         }finally{decoded.data.fill(0);}
       }
-      const color=DEFAULT_ROUTE_COLOR;
+      const color:readonly [number,number,number]=line.lineColor
+        ? [1,3,5].map(offset=>Number.parseInt(line.lineColor!.slice(offset,offset+2),16)) as [number,number,number]
+        : DEFAULT_ROUTE_COLOR;
       const anchor=routeBottomAnchor(mask,width,height);
-      if(anchor){paintRoute(output,mask,width,height,ink);labels.push({number,anchor,color});}
-      routes.push({lineId:line.lineId,number,labelColor:'#2204ff',
+      if(anchor){paintRoute(output,mask,width,height,line.lineColor?color:ink);labels.push({number,anchor,color});}
+      routes.push({lineId:line.lineId,number,labelColor:line.lineColor??'#ff00e3',
         labelDrawn:anchor!==undefined});
       } finally { mask.fill(0); ink.fill(0); }
     }
@@ -876,8 +880,8 @@ async function renderActiveComposite(
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
       .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
-    return {schemaVersion:2,policy:"CONTRIBUTOR_PALETTE_NUMBERED_ROUTES_V1",
-      palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#2204ff",routes};
+    return {schemaVersion:3,policy:"PROBLEM_COLOR_NUMBERED_ROUTES_V1",
+      palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#ff00e3",routes};
     } finally { output.fill(0); photo.data.fill(0); }
   } finally {
     for (const buffer of buffers) buffer.fill(0);

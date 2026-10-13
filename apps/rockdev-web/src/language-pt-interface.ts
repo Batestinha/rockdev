@@ -1,5 +1,21 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Cell selection mode": "Modo de seleção de células",
+  "Select / deselect": "Selecionar / remover",
+  "Tap or drag to select or deselect cells. Use Add or Remove to edit an area. Space-drag pans the map.": "Toque ou arraste para selecionar ou remover células. Use Adicionar ou Remover para alterar uma área. Espaço e arrastar desloca o mapa.",
+  "Use these cells": "Usar estas células",
+  "Add the previewed cells, then remove any cells you do not want before queueing.": "Adicione as células pré-visualizadas e remova as que não pretende antes de colocar na fila.",
+  "This area is too large to preview its full grid. Use these cells to load and edit the complete selection.": "Esta área é demasiado grande para pré-visualizar toda a grelha. Use estas células para carregar e editar a seleção completa.",
+  "{count} dataset cells previewed · not yet added": "{count} células do conjunto de dados pré-visualizadas · ainda não adicionadas",
+
+  "Line color": "Cor da linha",
+  "Pink": "Rosa",
+  "Blue": "Azul",
+  "Red": "Vermelho",
+  "Gold": "Dourado",
+  "Changes the existing line without redrawing.": "Altera a linha existente sem voltar a desenhar.",
+  "Saved · preview updating": "Guardado · a atualizar a pré-visualização",
+  "Could not save the line color. Try again.": "Não foi possível guardar a cor da linha. Tente novamente.",
   "Current scanner revision": "Revisão atual do analisador",
   "Scanner revision unavailable": "Revisão do analisador indisponível",
   "Earlier scanner revision · excluded from current progress": "Revisão anterior do analisador · não contabilizada no progresso atual",

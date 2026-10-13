@@ -62,7 +62,14 @@ export async function waydroidFirefox({binary,runtime,serial}){
         waitFor:async({timeout=45000}={})=>{const until=Date.now()+timeout;while(Date.now()<until){if(await api.isVisible().catch(()=>false))return;await pause(100);}throw Error('Browser element did not become visible');}};
       return api;
     };
+    let mousePoint={x:0,y:0};
+    const pointer=(type,actions)=>command('/actions',{actions:[{type:'pointer',id:'fixture-'+type,parameters:{pointerType:type},actions}]});
+    const move=(x,y,duration=0)=>({type:'pointerMove',origin:'viewport',x:Math.round(x),y:Math.round(y),duration});
     const page={evaluate,locator,url:()=>url,goto:async target=>{await command('/url',{url:target});await refreshUrl();},
+      touchscreen:{tap:async(x,y)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}])},
+      mouse:{move:async(x,y)=>{mousePoint={x,y};await pointer('mouse',[move(x,y)]);},
+        down:async()=>pointer('mouse',[{type:'pointerDown',button:0}]),up:async()=>pointer('mouse',[{type:'pointerUp',button:0}]),
+        click:async(x,y)=>{mousePoint={x,y};await pointer('mouse',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]);}},
       keyboard:{press:async key=>{const value={Tab:'\uE004',Escape:'\uE00C',Enter:'\uE007',Space:' '}[key];assert(value);
         await command('/actions',{actions:[{type:'key',id:'fixture-keyboard',actions:[{type:'keyDown',value},{type:'keyUp',value}]}]});}},
       waitForTimeout:async ms=>{await pause(ms);await refreshUrl();},

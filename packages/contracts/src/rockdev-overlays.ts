@@ -33,11 +33,12 @@ export type OverlayObjectDetail=z.infer<typeof OverlayObjectDetailSchema>;
 export const OverlayObjectPreviewRequestSchema=z.object({
   objects:z.array(OverlayObjectRefSchema).min(1).max(32),selectionId:UuidSchema.optional(),
   expectedRevision:z.number().int().positive().optional(),kind:z.enum(['FRESH','MAINTENANCE']).default('FRESH'),
+  cellLimit:z.number().int().min(1).max(5000).default(200),
 }).strict().refine(v=>Boolean(v.selectionId)===Boolean(v.expectedRevision),'Bind a target selection to its revision');
 export const OverlayObjectPreviewSchema=z.object({
   schemaVersion:z.literal(1),objects:z.array(OverlayObjectDetailSchema),cellCount:z.number().int().nonnegative(),
   newCellCount:z.number().int().nonnegative(),outsideMainland:z.boolean(),truncated:z.boolean(),
-  cells:z.array(z.object({x:z.number().int(),y:z.number().int(),geometry:RockdevGeoJsonAreaSchema}).strict()).max(200),
+  cells:z.array(z.object({x:z.number().int(),y:z.number().int(),geometry:RockdevGeoJsonAreaSchema}).strict()).max(5000),
 }).strict();
 export type OverlayObjectPreview=z.infer<typeof OverlayObjectPreviewSchema>;
 export const OverlayIdentifyRequestSchema=z.object({
@@ -107,6 +108,7 @@ export const UNESCO_GEOPARK_REVIEW={
 
 // Scanner reads also include private uploaded sources; public overlays keep their publication policy.
 export const ScanningDatasetPreviewRequestSchema=z.object({
+  cellLimit:z.number().int().min(1).max(5000).default(200),
   objects:z.array(OverlayObjectRefSchema).min(1).max(32).optional(),
   wholeDataset:z.object({sourceId:UuidSchema,snapshotId:UuidSchema}).strict().optional(),
   selectionId:UuidSchema.optional(),expectedRevision:z.number().int().positive().optional(),

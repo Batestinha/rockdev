@@ -1,10 +1,14 @@
 import {forwardRef,useCallback,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {Alert,Button,Modal,Space,Spin,Typography} from 'antd';
 import {ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,ROCKDEV_DRAWPILE_ORIGIN,RockdevDrawpileParentCommandSchema,
-  type RockdevEditorLaunchResponse} from '@topomare/rockdev-contracts';
+  RockdevEditorPresentationSchema,type RockdevDrawpileParentCommand,type RockdevEditorLaunchResponse} from '@topomare/rockdev-contracts';
 import {authorizePhotoRead,finishProblemEditor,launchProblemEditor,RockdevMediaRequestError} from './media-api.js';
 import {loadDrawpileWorkflowEntry,trustedDrawpileFrameEvent,validateDrawpileScopedLaunch} from './drawpile-workflow-bridge.js';
 import {useLanguage} from './language.js';
+import {apiRequest} from '@topomare/rockdev-web-ui';
+import {commitField,focusField,readField,releaseField} from './collaboration-api.js';
+import {saveConnectedDraft,clearConnectedDraft} from './connected-draft-store.js';
+import {useRockdevOffline} from './RockdevOfflineContext.js';
 
 export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>;close():void}
 type Target={problemId:string;photoId:string;abort:AbortController;launch?:RockdevEditorLaunchResponse;closing?:boolean;onChanged?:()=>void};
@@ -21,6 +25,7 @@ function LoadingPhoto({photoId}:{photoId:string}){
 }
 
 export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void}>(function DrawpileWorkflowEditor({readinessVersion,onChanged},ref){
+  const offline=useRockdevOffline();
   const {t,language,tm}=useLanguage(),frame=useRef<HTMLIFrameElement>(null),[workflowId,setWorkflowId]=useState(()=>crypto.randomUUID());
   const currentWorkflow=useRef(workflowId);currentWorkflow.current=workflowId;
   const [entry,setEntry]=useState<string>(),[initialError,setInitialError]=useState<string>(),[retry,setRetry]=useState(0);
@@ -29,10 +34,54 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   const [canvasReady,setCanvasReady]=useState(false),[error,setError]=useState<string>(),[phase,setPhase]=useState('Opening problem…');
   const waiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]),wakeLayer=useRef<(()=>void)|undefined>(undefined);
   const changed=useRef(onChanged);changed.current=onChanged;
-  const send=useCallback((command:{launchId:string;problemId:string}&({type:'OPEN';editorUrl:string}|{type:'DISCONNECT'}))=>{
+  const send=useCallback((command:RockdevDrawpileParentCommand extends infer T ? T extends RockdevDrawpileParentCommand ? Omit<T,'schemaVersion'|'contract'|'workflowId'> : never : never)=>{
     const message=RockdevDrawpileParentCommandSchema.parse({...command,schemaVersion:1,contract:ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,workflowId:currentWorkflow.current});
     frame.current?.contentWindow?.postMessage(message,ROCKDEV_DRAWPILE_ORIGIN);
   },[]);
+  const presentation=useCallback(async(current:Target)=>{
+    if(!current.launch)throw Error('Editor launch is unavailable');
+    const response=await apiRequest(`/v6/rockdev/editor-launches/${current.launch.launchId}/presentation`,{cache:'no-store'});
+    if(!response.ok)throw Error('Problem colors are unavailable');
+    return RockdevEditorPresentationSchema.parse(await response.json());
+  },[]);
+  const colorSaving=useRef(false);
+  const saveColor=useCallback(async(current:Target,mutationId:string,color:string)=>{
+    if(!current.launch||colorSaving.current)return;
+    colorSaving.current=true;
+    const launch=current.launch,field={recordKind:'PROBLEM' as const,recordId:current.problemId,fieldKey:'LINE_COLOR'};
+    const journal={...field,actorId:offline.actorId};let leaseId:string|undefined;
+    try{
+      const lease=await focusField(field);leaseId=lease.leaseId;
+      const baseline=await readField(field);
+      if(baseline.value!==color){
+        await saveConnectedDraft(journal,{value:color,baseRevision:baseline.fieldRevision,mutationId,leaseId});
+        await commitField(field,{mutationId,leaseId,expectedFieldRevision:baseline.fieldRevision,value:color});
+        await clearConnectedDraft(journal,mutationId);
+      }
+      if(target.current===current&&!current.closing)send({type:'COLOR_RESULT',launchId:launch.launchId,
+        problemId:current.problemId,mutationId,saved:true,presentation:await presentation(current)});
+      (current.onChanged??changed.current)();
+    }catch{
+      if(target.current===current&&!current.closing)send({type:'COLOR_RESULT',launchId:launch.launchId,
+        problemId:current.problemId,mutationId,saved:false});
+    }finally{
+      if(leaseId)await releaseField(field,leaseId).catch(()=>undefined);
+      colorSaving.current=false;
+    }
+  },[offline.actorId,presentation,send]);
+  useEffect(()=>{
+    if(!canvasReady)return;
+    let disposed=false,inFlight=false;
+    const refresh=async()=>{const current=target.current;
+      if(!current?.launch||current.closing||colorSaving.current||inFlight)return;inFlight=true;
+      try{const data=await presentation(current);
+        if(!disposed&&target.current===current&&!current.closing&&!colorSaving.current)
+          send({type:'PRESENTATION',launchId:current.launch.launchId,problemId:current.problemId,presentation:data});
+      }catch{/* Retain the current verified presentation through a refresh failure. */}
+      finally{inFlight=false;}
+    };
+    const timer=window.setInterval(()=>void refresh(),5000);return()=>{disposed=true;window.clearInterval(timer);};
+  },[canvasReady,presentation,send]);
   const reset=()=>{ready.current=false;broken.current=false;setEntry(undefined);setInitialError(undefined);setWorkflowId(crypto.randomUUID());setRetry(n=>n+1);};
   useEffect(()=>{
     const abort=new AbortController();ready.current=false;
@@ -72,7 +121,8 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
         return;
       }
       if(!current?.launch)return;
-      if(message.type==='CANVAS_READY'){if(!current.closing){setCanvasReady(true);setPhase('Drawing');}}
+      if(message.type==='COLOR_REQUEST'){void saveColor(current,message.mutationId,message.color);}
+      else if(message.type==='CANVAS_READY'){if(!current.closing){setCanvasReady(true);setPhase('Drawing');}}
       else if(message.type==='REQUEST_CLOSE')close();
       else if(message.type==='DISCONNECTED'){
         const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);
@@ -82,7 +132,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
       }
     };
     window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);
-  },[close]);
+  },[close,saveColor]);
   useImperativeHandle(ref,()=>({close,open:async(problemId,photoId,onChanged)=>{
     if(target.current)throw Error('Finish the current drawing before opening another problem.');
     const current:Target={problemId,photoId,abort:new AbortController(),...(onChanged?{onChanged}:{})};target.current=current;setVisible(current);setCanvasReady(false);setError(undefined);setPhase('Opening problem…');

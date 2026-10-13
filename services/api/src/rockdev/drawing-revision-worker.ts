@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   DrawingRevisionRequestSchema,
+  type RockdevLineColor,
   DrawingRevisionResultSchema,
   drawpileContributionLayerName,
   UuidSchema,
@@ -119,6 +120,7 @@ interface LineRow {
   metadata_revision: string;
   lifecycle_revision: string;
   archived_at: Date | null;
+  line_color: RockdevLineColor;
 }
 
 interface RevisionAttemptRow {
@@ -272,7 +274,7 @@ export class DrawingRevisionWorker {
       // retain. It must not block previews of the successfully created layers.
       const lineRows = (await client.query<LineRow>(`
         SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
-          lifecycle_revision::text,archived_at
+          lifecycle_revision::text,archived_at,line_color
         FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
           AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
         ORDER BY stable_code,id FOR SHARE
@@ -282,11 +284,13 @@ export class DrawingRevisionWorker {
         problemId: line.id, stableCode: line.stable_code, semanticLayerId: line.semantic_layer_id,
         drawpileLayerId: line.drawpile_layer_id!,
         metadataRevision: safeInteger(line.metadata_revision, "problem metadata revision"),
+        lineColor: line.line_color,
       }));
       const retainedLines = lineRows.map((line) => ({
         problemId: line.id, stableCode: line.stable_code, semanticLayerId: line.semantic_layer_id,
         drawpileLayerId: line.drawpile_layer_id!,
         metadataRevision: safeInteger(line.metadata_revision, "problem metadata revision"),
+        lineColor: line.line_color,
         active: line.archived_at === null,
       }));
       const contributions=(await client.query<{id:string;line_id:string;actor_user_id:string;
@@ -386,14 +390,14 @@ export class DrawingRevisionWorker {
       WHERE link.drawing_document_id=$1::uuid AND link.state='ACTIVE'`, [request.drawingDocumentId, inserted.id]);
     const currentRows = (await client.query<LineRow>(`
       SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
-        lifecycle_revision::text,archived_at
+        lifecycle_revision::text,archived_at,line_color
       FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
         AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
       ORDER BY stable_code,id`, [request.drawingDocumentId])).rows;
     const currentRetained = currentRows.map((line) => ({
       problemId: line.id,stableCode: line.stable_code,semanticLayerId: line.semantic_layer_id,
       drawpileLayerId: line.drawpile_layer_id ?? "",metadataRevision: safeInteger(line.metadata_revision,
-        "problem metadata revision"),active: line.archived_at === null,
+        "problem metadata revision"),lineColor:line.line_color,active: line.archived_at === null,
     }));
     if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { CharacteristicMutationValueSchema, IsoDateTimeSchema, UuidSchema, canonicalJson } from "@topomare/rockdev-contracts";
+import { CharacteristicMutationValueSchema, RockdevLineColorSchema, IsoDateTimeSchema, UuidSchema, canonicalJson } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
@@ -20,7 +20,7 @@ export const OfflineFieldMutationSchema = FieldMutationSchema.omit({leaseId:true
 export const FieldLeaseSchema = z.object({ leaseId: UuidSchema.optional() }).strict();
 export type FieldTarget = z.infer<typeof Target>;
 
-const problemFields = new Set(["PROBLEM_NAME", "GRADE_VALUE", "DESCRIPTION",
+const problemFields = new Set(["PROBLEM_NAME", "GRADE_VALUE", "DESCRIPTION", "LINE_COLOR",
   "CHARACTERISTIC_LANDING", "CHARACTERISTIC_HIGHBALL", "CHARACTERISTIC_TIDE_DEPENDENT"]);
 const placeFields = new Set(["NAME", "CHARACTERISTIC_TIDE_DEPENDENT"]);
 
@@ -243,6 +243,7 @@ export class CollaborationService {
         throw new CollaborationError("field_invalid", "Characteristic key does not match the leased field");
       return parsed;
     }
+    if (target.fieldKey === "LINE_COLOR") return RockdevLineColorSchema.parse(value);
     if (target.fieldKey === "PROBLEM_NAME") return z.string().trim().min(1).max(240).nullable().parse(value);
     if (target.fieldKey === "GRADE_VALUE") return z.string().trim().min(1).max(50).nullable().parse(value);
     if (target.fieldKey === "NAME") return z.string().trim().min(1).max(240).parse(value);
@@ -260,7 +261,7 @@ export class CollaborationService {
     const table = target.recordKind === "PROBLEM" ? "rockdev.topo_lines"
       : located.subject === "BOULDER" ? "rockdev.boulders" : "rockdev.development_place_containers";
     const column = ({ NAME:"name", PROBLEM_NAME:"problem_name", GRADE_VALUE:"grade_value",
-      DESCRIPTION:"description" } as Record<string,string>)[target.fieldKey];
+      DESCRIPTION:"description", LINE_COLOR:"line_color" } as Record<string,string>)[target.fieldKey];
     return (await client.query<{ value: unknown }>(`SELECT ${column} AS value FROM ${table} WHERE id=$1`,
       [target.recordId])).rows[0]?.value;
   }
@@ -287,7 +288,7 @@ export class CollaborationService {
         SET grade_system=CASE WHEN $2::text IS NULL THEN NULL ELSE 'Font' END,
           grade_value=$2,metadata_revision=metadata_revision+1 WHERE id=$1`,[target.recordId,value]);
       else {
-        const column=target.fieldKey==="PROBLEM_NAME"?"problem_name":"description";
+        const column=target.fieldKey==="PROBLEM_NAME"?"problem_name":target.fieldKey==="LINE_COLOR"?"line_color":"description";
         await client.query(`UPDATE rockdev.topo_lines SET ${column}=$2,metadata_revision=metadata_revision+1
           WHERE id=$1`,[target.recordId,value]);
       }

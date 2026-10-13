@@ -35,7 +35,7 @@ export function thematicTileOutline(rings:readonly (readonly {x:number;y:number}
 export function overlayPreviewFeatures(preview:OverlayObjectPreview|undefined):ThematicFeature[]{
   if(!preview)return [];
   return [...preview.objects.flatMap((o,i)=>o.geometry?[{key:'object:'+i,name:o.name,geometry:o.geometry,color:'#e11d48',opacity:0,highlight:true}]:[]),
-    ...preview.cells.map(c=>({key:`preview:${c.x}:${c.y}`,name:`${c.x}, ${c.y}`,geometry:c.geometry,color:'#facc15',opacity:.05,highlight:true}))];
+    ...(preview.truncated?[]:preview.cells).map(c=>({key:`preview:${c.x}:${c.y}`,name:`${c.x}, ${c.y}`,geometry:c.geometry,color:'#facc15',opacity:.05,highlight:true}))];
 }
 export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal,
   onProgress?:(result:ThematicLoadResult)=>void):Promise<ThematicLoadResult>{

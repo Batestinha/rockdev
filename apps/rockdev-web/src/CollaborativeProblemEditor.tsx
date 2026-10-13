@@ -1,24 +1,25 @@
 import {useLanguage} from './language.js';
 import {FontGradeSelect} from "./FontGradeSelect.js";
-import {canonicalJson,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
+import {canonicalJson,ROCKDEV_LINE_COLORS,ROCKDEV_DEFAULT_LINE_COLOR,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
 import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {clearConnectedDraft,readConnectedDraft,saveConnectedDraft,type ConnectedFieldDraft} from "./connected-draft-store.js";
 
-type Key="PROBLEM_NAME"|"GRADE_VALUE"|"DESCRIPTION"|"CHARACTERISTIC_LANDING"|
+type Key="PROBLEM_NAME"|"GRADE_VALUE"|"DESCRIPTION"|"LINE_COLOR"|"CHARACTERISTIC_LANDING"|
   "CHARACTERISTIC_HIGHBALL"|"CHARACTERISTIC_TIDE_DEPENDENT";
 type State={value:unknown;status:"idle"|"focused"|"saving"|"saved"|"locked"|"stale"|"revoked"|"offline";
   message?:string|undefined;current?:unknown;currentRevision?:number|undefined};
 type Slot={lease?:LeaseState|undefined;recoveryLeaseId?:string|undefined;focused:boolean;timer?:number|undefined;pendingId?:string|undefined;pendingValue?:unknown;
   saving:boolean;inFlight?:Promise<void>|undefined;saveDone?:Promise<void>|undefined;blocked:boolean;revision?:number|undefined;
   durable?:Promise<boolean>|undefined;focusDone?:Promise<void>|undefined;ready:boolean};
-const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","CHARACTERISTIC_LANDING",
+const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","LINE_COLOR","CHARACTERISTIC_LANDING",
   "CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"];
-const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",
+const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",LINE_COLOR:"Line color",
   CHARACTERISTIC_LANDING:"Landing",CHARACTERISTIC_HIGHBALL:"Highball",CHARACTERISTIC_TIDE_DEPENDENT:"Tide dependent"};
 function initial(problem:RockdevProblemRecordV2,key:Key):unknown{
+  if(key==="LINE_COLOR")return problem.lineColor??ROCKDEV_DEFAULT_LINE_COLOR;
   if(key==="PROBLEM_NAME")return problem.problemName;
   if(key==="GRADE_VALUE")return problem.gradeValue;
   if(key==="DESCRIPTION")return problem.description;
@@ -113,7 +114,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
       accepted=true;
       await clearConnectedDraft(journalTarget(key),mutationId);
       if(slot.pendingId===mutationId){slot.pendingValue=undefined;slot.pendingId=undefined;}
-      if(alive.current)update(key,{status:"saved",message:"Saved · Mergin projection pending"});
+      if(alive.current)update(key,{status:"saved",message:key==="LINE_COLOR"?"Saved · preview updating":"Saved · Mergin projection pending"});
       onActivity();
     }catch(caught){
       const error=caught as Error&{code?:string;status?:number;current?:{fieldRevision?:number;value?:unknown}};
@@ -279,6 +280,21 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   return <Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
     {scalar("PROBLEM_NAME")}{scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
+    <div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>
+      <div role="group" aria-labelledby={`line-color-${problem.id}`} style={{display:"flex",gap:8,flexWrap:"wrap"}}
+        onFocus={()=>void focus("LINE_COLOR")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))void blur("LINE_COLOR");}}>
+        {ROCKDEV_LINE_COLORS.map((color,index)=><Button key={color} disabled={!hydrated}
+          data-line-color={color} aria-pressed={fields.LINE_COLOR.value===color}
+          aria-label={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`}
+          title={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`}
+          onClick={()=>change("LINE_COLOR",color)} style={{width:44,height:44,padding:7,
+            outline:fields.LINE_COLOR.value===color?"2px solid currentColor":undefined,outlineOffset:2}}>
+          <span aria-hidden="true" style={{display:"block",width:26,height:26,background:color,border:"1px solid #fff",borderRadius:"50%"}}/>
+        </Button>)}
+      </div>
+      <Typography.Text type="secondary">{t("Changes the existing line without redrawing.")}</Typography.Text>
+      {status("LINE_COLOR")}{conflict("LINE_COLOR")}
+    </div>
     <div className="collaboration-field"><label>{t("Landing")}</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
       options={[1,2,3].map(value=>({value,label:t("{value1} · {value2} of 3 stars", {value1: "★".repeat(value), value2: value})}))}
       onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}

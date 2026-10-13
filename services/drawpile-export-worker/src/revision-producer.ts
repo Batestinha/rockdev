@@ -263,6 +263,7 @@ export class DrawingRevisionProducerService {
         layerName: layerNames.get(line.problemId)!,
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY" as const,
         active: line.active,
+        ...(line.lineColor?{lineColor:line.lineColor}:{}),
       })),
       contribution_set: input.attributedContributions??[],
     };

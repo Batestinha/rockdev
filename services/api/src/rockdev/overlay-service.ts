@@ -147,7 +147,7 @@ export async function resolveOverlayObjects(db:DiscoveryDatabase,refs:OverlayObj
 export const overlayRequestedCells=`requested AS MATERIALIZED (
   SELECT ST_Transform(ST_GeomFromEWKB(decode(value,'hex')),3763) geometry FROM jsonb_array_elements_text($1::jsonb)
 ),${mainlandSelectionCellCtes}`;
-type PreviewBinding={kind:'FRESH'|'MAINTENANCE';selectionId?:string|undefined;expectedRevision?:number|undefined};
+type PreviewBinding={kind:'FRESH'|'MAINTENANCE';selectionId?:string|undefined;expectedRevision?:number|undefined;cellLimit?:number};
 async function previewGeometry(db:DiscoveryDatabase,q:PreviewBinding,requested:string,parameter:unknown,objects:OverlayObjectDetail[]){
   let kind=q.kind;
   if(q.selectionId){const target=(await db.query<{revision:string;kind:typeof kind;state:string}>(
@@ -161,12 +161,12 @@ async function previewGeometry(db:DiscoveryDatabase,q:PreviewBinding,requested:s
       SELECT 1 FROM rockdev.scanning_selection_cells c WHERE c.selection_id=$3 AND c.cell_x=e.cell_x AND c.cell_y=e.cell_y)) added,
       coalesce((SELECT jsonb_agg(jsonb_build_object('x',cell_x,'y',cell_y,'geometry',ST_AsGeoJSON(ST_Transform(
         ST_MakeEnvelope(cell_x*512,cell_y*512,(cell_x+1)*512,(cell_y+1)*512,3763),4326))::jsonb))
-      FROM(SELECT * FROM eligible ORDER BY cell_x,cell_y LIMIT 200) shown),'[]') cells`,[parameter,kind,q.selectionId??null])).rows[0]!;
+      FROM(SELECT * FROM eligible ORDER BY cell_x,cell_y LIMIT $4) shown),'[]') cells`,[parameter,kind,q.selectionId??null,q.cellLimit??200])).rows[0]!;
   const outsideMainland=!(await db.query(`WITH requested AS MATERIALIZED (${requested}) SELECT 1 FROM rockdev.dgt_reviewed_mainland_boundaries b
     JOIN rockdev.scanning_mainland_fragments f ON f.boundary_id=b.id WHERE b.id=(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
     AND EXISTS(SELECT 1 FROM requested WHERE ST_Intersects(f.geometry,requested.geometry)) LIMIT 1`,[parameter])).rowCount;
   return OverlayObjectPreviewSchema.parse({schemaVersion:1,objects,cellCount:result.count,newCellCount:result.added,
-    outsideMainland,truncated:result.count>200,cells:result.cells});
+    outsideMainland,truncated:result.count>(q.cellLimit??200),cells:result.cells});
 }
 export async function previewOverlayObjects(db:DiscoveryDatabase,raw:unknown,scanning=false){
   const q=OverlayObjectPreviewRequestSchema.parse(raw),objects=await resolveOverlayObjects(db,q.objects,scanning);

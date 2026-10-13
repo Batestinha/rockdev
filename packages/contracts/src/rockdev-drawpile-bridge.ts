@@ -1,10 +1,13 @@
 import {z} from 'zod';
 import {Sha256Schema,UuidSchema} from './common.js';
+import {RockdevLineColorSchema} from './rockdev-topo-colors.js';
+import {RockdevEditorPresentationSchema} from './rockdev-topo.js';
 export const ROCKDEV_DRAWPILE_BRIDGE_CONTRACT='topomare.rockdev.drawpile-bridge.v1' as const;
 export const ROCKDEV_DRAWPILE_ORIGIN='https://rockdevdraw.topomare.de';
 const Common={schemaVersion:z.literal(1),contract:z.literal(ROCKDEV_DRAWPILE_BRIDGE_CONTRACT),workflowId:UuidSchema};
 const Target={...Common,launchId:UuidSchema,problemId:UuidSchema};
 export const RockdevDrawpileFrameEventSchema=z.union([
+  z.object({...Target,type:z.literal('COLOR_REQUEST'),mutationId:UuidSchema,color:RockdevLineColorSchema}).strict(),
   z.object({...Common,type:z.literal('INITIALIZED')}).strict(),
   z.object({...Target,type:z.enum(['CANVAS_READY','REQUEST_CLOSE','DISCONNECTED'])}).strict(),
   z.object({...Common,type:z.enum(['ERROR','FATAL_ERROR']),launchId:UuidSchema.optional(),problemId:UuidSchema.optional(),message:z.string().min(1).max(1000)}).strict()
@@ -12,6 +15,8 @@ export const RockdevDrawpileFrameEventSchema=z.union([
 ]);
 export type RockdevDrawpileFrameEvent=z.infer<typeof RockdevDrawpileFrameEventSchema>;
 export const RockdevDrawpileParentCommandSchema=z.union([
+  z.object({...Target,type:z.literal('PRESENTATION'),presentation:RockdevEditorPresentationSchema}).strict(),
+  z.object({...Target,type:z.literal('COLOR_RESULT'),mutationId:UuidSchema,saved:z.boolean(),presentation:RockdevEditorPresentationSchema.optional()}).strict(),
   z.object({...Target,type:z.literal('OPEN'),editorUrl:z.string().url().max(2000)}).strict(),
   z.object({...Target,type:z.literal('DISCONNECT')}).strict(),
 ]);

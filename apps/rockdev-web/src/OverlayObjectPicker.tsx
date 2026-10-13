@@ -11,6 +11,7 @@ export type OverlayPickerContext={layers:readonly OverlayLayer[];states:readonly
   onEnableLayer:(id:string)=>void;geologyVisible?:boolean;geologyRevision?:string;zoom?:number;
   onPreview:(preview:OverlayObjectPreview|undefined)=>void;onLocate:(point:[number,number])=>void};
 type Props=OverlayPickerContext&{online:boolean;disabled:boolean;drafts:readonly ScanningSelection[];
+  onPendingCells?:(count:number|undefined)=>void;
   embedded?:boolean;onDraftReady?:(item:ScanningSelection)=>Promise<void>;kind:'FRESH'|'MAINTENANCE';createDraft:(fallbackName:string)=>Promise<ScanningSelection>;onChanged:()=>Promise<void>};
 const identity=(feature:OverlayFeature)=>JSON.stringify(feature.ref);
 const GEOLOGY='GEOLOGY';
@@ -103,12 +104,13 @@ export function OverlayObjectPicker(props:Props){
     const controller=new AbortController();setPreview(undefined);setPreviewError(undefined);latest.current.onPreview(undefined);setPreviewing(false);
     if(!hasSelection||!props.online||existing&&!target)return;
     setPreviewing(true);
-    void previewDatasetItems({...payload,kind:props.kind,...(target?{selectionId:target.id,expectedRevision:target.revision}:{})},controller.signal).then(value=>{
+    void previewDatasetItems({...payload,cellLimit:5000,kind:props.kind,...(target?{selectionId:target.id,expectedRevision:target.revision}:{})},controller.signal).then(value=>{
       if(controller.signal.aborted)return;setPreview({binding,value});latest.current.onPreview(value);
     }).catch(e=>{if(!controller.signal.aborted)setPreviewError(e instanceof Error?e.message:'Map object request failed');})
       .finally(()=>{if(!controller.signal.aborted)setPreviewing(false);});
     return()=>controller.abort();
   },[binding,props.online]);
+  useEffect(()=>{latest.current.onPendingCells?.(validPreview?.cellCount);},[validPreview?.cellCount]);
   const save=async()=>{
     if(!validPreview||mutation.current||existing&&!target)return;
     mutation.current=true;setBusy(true);setError(undefined);
@@ -130,8 +132,10 @@ export function OverlayObjectPicker(props:Props){
       mutation.current=false;if(mounted.current)setBusy(false);}
   };
   const options=[...new Map([...chosen,...results].map(item=>[identity(item),item])).values()];
+  const useCells=<Button type="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(props.embedded?'Use these cells':existing?'Add to draft':'Save as new draft')}</Button>;
   return <details className="overlay-object-picker" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
     <summary>{t('Select from datasets')}</summary><Space direction="vertical" style={{width:'100%'}}>
+      {props.embedded&&hasSelection?<div className="dataset-cell-preview-action">{useCells}<small>{t('Add the previewed cells, then remove any cells you do not want before queueing.')}</small></div>:null}
       <label>{t('Dataset (optional)')}
         <Select style={{width:'100%'}} aria-label={t('Dataset')} showSearch optionFilterProp="label" allowClear
           placeholder={t('All datasets')} value={source} disabled={disabled} onChange={value=>{setSource(value);setQuery('');setOverlaps(undefined);}}
@@ -175,9 +179,9 @@ export function OverlayObjectPicker(props:Props){
         {validPreview?<><p>{t('{count} intersecting cells; {added} new cells.',{count:validPreview.cellCount.toLocaleString(dateLocale),added:validPreview.newCellCount.toLocaleString(dateLocale)})}</p>
           <small>{t('Whole 512 m mainland cells are selected. Geology and settlement filters apply when queued.')}</small>
           {validPreview.outsideMainland?<Alert type="info" message={t('These objects do not intersect mainland Portugal.')}/>:null}
-          {validPreview.truncated?<small>{t('The map shows the first 200 preview cells; the count includes all cells.')}</small>:null}
+          {validPreview.truncated?<small>{t('This area is too large to preview its full grid. Use these cells to load and edit the complete selection.')}</small>:null}
         </>:null}
-        <Space wrap><Button type="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(props.embedded?'Review scan':existing?'Add to draft':'Save as new draft')}</Button>
+        <Space wrap>{!props.embedded?useCells:null}
           {!props.embedded?<Button disabled={disabled||!existing&&!props.drafts.length||!!recoveredDraft.current} type="link" onClick={()=>setExisting(!existing)}>{t(existing?'Use a new draft':'Add to existing draft')}</Button>:null}</Space>
       </>:null}
       {previewing||identifying||busy?<span role="status">{t('Loading…')}</span>:null}

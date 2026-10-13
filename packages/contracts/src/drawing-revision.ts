@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {RockdevLineColorSchema} from "./rockdev-topo-colors.js";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema,
   DrawpileExportFrozenContributionSchema,drawpileContributionLayerName } from "./drawpile-command-agent.js";
@@ -9,6 +10,7 @@ export const DrawingRevisionActiveLineSchema = z.object({
   semanticLayerId: UuidSchema,
   drawpileLayerId: z.string().regex(/^[1-9][0-9]{0,7}$/u),
   metadataRevision: z.number().int().positive().safe(),
+  lineColor: RockdevLineColorSchema.optional(),
 }).strict();
 
 export const DrawingRevisionRetainedLineSchema = DrawingRevisionActiveLineSchema.extend({
@@ -16,7 +18,7 @@ export const DrawingRevisionRetainedLineSchema = DrawingRevisionActiveLineSchema
 }).strict();
 
 function retainedLineIdentity(value: z.infer<typeof DrawingRevisionActiveLineSchema>): string {
-  return `${value.problemId}\0${value.stableCode}\0${value.semanticLayerId}\0${value.drawpileLayerId}\0${value.metadataRevision}`;
+  return `${value.problemId}\0${value.stableCode}\0${value.semanticLayerId}\0${value.drawpileLayerId}\0${value.metadataRevision}\0${value.lineColor??""}`;
 }
 
 function validateLineSelection(

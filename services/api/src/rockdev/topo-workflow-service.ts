@@ -58,6 +58,7 @@ interface DrawingPresentationRow {
 
 interface LinePresentationRow {
   topo_line_id: string;
+  line_color: string;
   description: string | null;
   archived_at: Date | null;
   archive_reason: string | null;
@@ -161,7 +162,7 @@ export class RockdevTopoWorkflowService {
         WHERE document.id=ANY($1::uuid[])
       `, [drawingIds]),
       lineIds.length === 0 ? { rows: [] as LinePresentationRow[] } : this.pool.query<LinePresentationRow>(`
-        SELECT line.id topo_line_id,line.description,line.archived_at,line.archive_reason,
+        SELECT line.id topo_line_id,line.description,line.line_color,line.archived_at,line.archive_reason,
           lease.actor_display_name active_lease_name,
           EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch
             WHERE launch.topo_line_id=line.id AND launch.consumed_at IS NULL
@@ -277,6 +278,7 @@ export class RockdevTopoWorkflowService {
                         id: line.id,
                         stableCode: line.stableCode,
                         problemName: line.problemName,
+                        lineColor: state?.line_color ?? "#ff00e3",
                         presentationName: rockdevProblemPresentationName(line.problemName, line.stableCode),
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),
@@ -453,13 +455,15 @@ export class RockdevTopoWorkflowService {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const launchId = UuidSchema.parse(launchIdInput);
     const rows = await this.pool.query<{ target_problem_id: string; problem_id: string;
-      drawpile_layer_id: string; stable_code: string; problem_name: string | null }>(`
+      drawpile_layer_id: string; stable_code: string; problem_name: string | null; line_color:string; stroke_width:number }>(`
       SELECT launch.topo_line_id target_problem_id,line.id problem_id,
-        line.drawpile_layer_id,line.stable_code,line.problem_name
+        line.drawpile_layer_id,line.stable_code,line.problem_name,line.line_color,(launch.preset->>'widthPixels')::int stroke_width
       FROM rockdev.topo_editor_launches launch
       JOIN rockdev.topo_lines line ON line.drawing_document_id=launch.drawing_document_id
       WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
-        AND launch.expires_at>clock_timestamp() AND line.state='ACTIVE'
+        AND (launch.expires_at>clock_timestamp() OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
+          WHERE lease.launch_id=launch.id AND lease.actor_user_id=$2 AND lease.released_at IS NULL
+            AND lease.watchdog_expires_at>clock_timestamp())) AND line.state='ACTIVE'
         AND line.archived_at IS NULL
         AND line.drawpile_layer_id IS NOT NULL
       ORDER BY line.stable_code
@@ -470,9 +474,10 @@ export class RockdevTopoWorkflowService {
     return RockdevEditorPresentationSchema.parse({
       schemaVersion: 1, contract: "topomare.rockdev.editor-presentation.v1",
       launchId, targetProblemId: rows.rows[0]!.target_problem_id,
+      strokeWidthPixels:rows.rows[0]!.stroke_width,
       layers: rows.rows.map((row) => ({
         problemId: row.problem_id, layerId: Number(row.drawpile_layer_id),
-        stableCode: row.stable_code,
+        stableCode: row.stable_code, lineColor:row.line_color,
         presentationName: rockdevProblemPresentationName(row.problem_name, row.stable_code),
       })),
     });

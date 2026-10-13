@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {RockdevLineColorSchema} from "./rockdev-topo-colors.js";
 import { CharacteristicReadValueSchema, CharacteristicMutationValueSchema } from "./characteristics.js";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevPhotoSourceSchema, RockdevTopoStartResponseSchema } from "./rockdev.js";
@@ -28,11 +29,13 @@ export const RockdevEditorPresentationSchema = z.object({
   contract: z.literal("topomare.rockdev.editor-presentation.v1"),
   launchId: UuidSchema,
   targetProblemId: UuidSchema,
+  strokeWidthPixels: z.number().int().min(8).max(32).optional(),
   layers: z.array(z.object({
     problemId: UuidSchema,
     layerId: z.number().int().min(2).max(8_388_607),
     stableCode: z.string().regex(/^R[0-9]{3,}$/u),
     presentationName: z.string().trim().min(1).max(260),
+    lineColor: RockdevLineColorSchema.optional(),
   }).strict()).min(1).max(1_000),
 }).strict();
 
@@ -82,6 +85,7 @@ export const RockdevProblemRecordV2Schema = z.object({
   gradeValue: z.string().trim().min(1).max(50).optional(),
   description: z.string().trim().min(1).max(10_000),
   lineDrawn: z.boolean().optional(),
+  lineColor: RockdevLineColorSchema.optional(),
   characteristics: z.array(CharacteristicReadValueSchema).max(3),
   metadataRevision: z.number().int().positive().safe(),
   archiveState: RockdevTopoArchiveStateSchema,

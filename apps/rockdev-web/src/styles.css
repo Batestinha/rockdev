@@ -1360,7 +1360,11 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .discovery-candidate-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
 [data-theme="dark"] .discovery-navigation{background:#141414}
 
-.discovery-selection-summary{display:flex;align-items:center;gap:8px;min-height:52px;font-size:14px}
+.discovery-selection-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:52px;font-size:14px}
+.scan-cell-selection-tools{display:flex;flex-wrap:wrap;gap:8px}
+.scan-cell-selection-tools .ant-btn{min-height:44px}
+.dataset-cell-preview-action{display:grid;gap:8px}
+.discovery-selection-summary .scan-cell-selection-tools{flex-basis:100%}
 .discovery-selection-summary .ant-btn{min-height:44px}
 .rockdev-scan-picking>*:not(.discovery-selection-summary):not(.mobile-panel-resize-handle){display:none!important}
 .manual-selection-editor .ant-input,.manual-selection-editor .ant-select-selector,.discovery-bounds .ant-input-number{min-height:44px}

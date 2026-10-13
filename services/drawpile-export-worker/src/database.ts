@@ -4,6 +4,7 @@ import {
   DrawpileSessionUlidSchema,
   Sha256Schema,
   UuidSchema,
+  RockdevLineColorSchema,
 } from "@topomare/rockdev-contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -35,6 +36,7 @@ const FrozenLineSchema = z
     layerName: z.string().min(1).max(160),
     brushPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
     active: z.boolean().optional(),
+    lineColor: RockdevLineColorSchema.optional(),
   })
   .strict();
 

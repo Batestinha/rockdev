@@ -1,5 +1,5 @@
-import {scanFailure} from '../src/discovery-progress';
-import {portugueseDiscovery} from '../src/language-pt-discovery';
+import {scanFailure} from '../src/discovery-progress.js';
+import {portugueseDiscovery} from '../src/language-pt-discovery.js';
 const message=scanFailure('download_budget');let pt=false;
 const show=()=>{document.querySelector('[data-problem]')!.textContent=pt?(portugueseDiscovery[message]??message):message;};
 document.querySelector('[data-language]')!.addEventListener('click',()=>{pt=!pt;show();});

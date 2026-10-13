@@ -5,6 +5,7 @@ import type {usePrioritySelection} from './use-priority-selection.js';
 import {useLanguage} from './language.js';
 import {useScanEditorNavigation} from './DiscoveryNavigation.js';
 import {OverlayObjectPicker,type OverlayPickerContext} from './OverlayObjectPicker.js';
+import {ScanCellSelectionTools} from './ScanCellSelectionTools.js';
 import {commandScanningSelection,controlScanningSelectionQueue,loadScanningSelections,orderScanningSelections} from './scanning-selections-api.js';
 
 type Props={online:boolean;canAdmin:boolean;active?:boolean;selecting:boolean;selection:ReturnType<typeof usePrioritySelection>;onSelecting:(value:boolean)=>void;onChanged:()=>void;objects?:OverlayPickerContext;onEditorClose?:()=>void};
@@ -21,8 +22,9 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
   const [bounds,setBounds]=useState<[number|null,number|null,number|null,number|null]>([null,null,null,null]);
   const [cancelTarget,setCancelTarget]=useState<ScanningSelection>();
   const [notQueued,setNotQueued]=useState(false);
-  const wasSelecting=useRef(false);
-  useEffect(()=>{if(wasSelecting.current&&!selecting&&active&&selection.cells.length)setStep('REVIEW');wasSelecting.current=selecting;},[selecting,active,selection.cells.length]);
+  const [pendingDatasetCells,setPendingDatasetCells]=useState<number>();
+  const [pickerGeneration,setPickerGeneration]=useState(0);
+  const clearArea=()=>{selection.clear();setPendingDatasetCells(undefined);setPickerGeneration(value=>value+1);};
   const extent=useMemo(()=>{let w=Infinity,s=Infinity,e=-Infinity,n=-Infinity;for(const cell of selection.cells)for(const polygon of cell.geometry.type==='Polygon'?[cell.geometry.coordinates]:cell.geometry.coordinates)for(const ring of polygon)for(const [x,y] of ring){w=Math.min(w,x);e=Math.max(e,x);s=Math.min(s,y);n=Math.max(n,y);}return Number.isFinite(w)?[w,s,e,n].map(v=>v.toFixed(4)).join(', '):'';},[selection.cells]);
   const commands=useRef(new Map<string,ScanningSelectionCommand>()),editor=useRef(editing);editor.current=editing;
   const mounted=useRef(true),running=useRef(false),refreshSequence=useRef(0);
@@ -54,7 +56,7 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
     return commandScanningSelection(saved);
   };
   const keep=(item:ScanningSelection)=>{editor.current=item;setEditing(item);return item;};
-  const resetEditor=()=>{editor.current=undefined;setEditing(undefined);selection.clear();onSelecting(false);objects?.onPicking(false);
+  const resetEditor=()=>{editor.current=undefined;setEditing(undefined);clearArea();onSelecting(false);objects?.onPicking(false);
     setName('');setKind('FRESH');setPauseAfter(false);setStep('CLOSED');setNotQueued(false);commands.current.clear();onEditorClose?.();};
   const saveDraft=async(fallbackName?:string)=>{
     let item=editor.current;
@@ -122,21 +124,21 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
       <label>{t('Selection name')}<Input value={name} maxLength={200} onChange={event=>setName(event.target.value)} disabled={busy}/></label>
       <label>{t('Selection kind')}<Select value={kind} disabled={!!editing||commands.current.has('create-identity')||disabled} onChange={setKind} options={[{value:'FRESH',label:t('Fresh scan')},{value:'MAINTENANCE',label:t('Maintenance rescan')}]}/></label>
       <Checkbox checked={pauseAfter} disabled={busy} onChange={event=>setPauseAfter(event.target.checked)}>{t('Pause queue after completion')}</Checkbox>
-      <p role="status">{t('{count} cells selected',{count:selection.cells.length.toLocaleString(dateLocale)})}{selection.busy?' · '+t('Loading cells…'):''}</p>
+      <p role="status">{pendingDatasetCells!==undefined?t('{count} dataset cells previewed · not yet added',{count:pendingDatasetCells.toLocaleString(dateLocale)}):t('{count} cells selected',{count:selection.cells.length.toLocaleString(dateLocale)})}{selection.busy?' · '+t('Loading cells…'):''}</p>
       {step==='AREA'?<>
-        <Space wrap><Button disabled={disabled} onClick={()=>onSelecting(!selecting)}>{t(selecting?'Done':'Select cells on map')}</Button>
+        <Space wrap><Button disabled={disabled||selection.busy||pendingDatasetCells!==undefined} onClick={()=>onSelecting(!selecting)}>{t(selecting?'Done':'Select cells on map')}</Button>
           <Button disabled={!selection.canUndo||busy||selection.busy} onClick={selection.undo}>{t('Undo')}</Button>
-          <Button disabled={busy||selection.busy} onClick={selection.clear}>{t('Clear')}</Button></Space>
-        {selecting?<p>{t('Click selects one cell; Ctrl/Cmd-click toggles. Drag selects freely; Shift adds, Alt removes, and Space-drag pans.')}</p>:null}
+          <Button disabled={busy||selection.busy} onClick={clearArea}>{t('Clear')}</Button></Space>
+        {selecting?<><ScanCellSelectionTools mode={selection.mode} onMode={selection.setMode}/><p>{t('Tap or drag to select or deselect cells. Use Add or Remove to edit an area. Space-drag pans the map.')}</p></>:null}
         <details><summary>{t('Enter area bounds')}</summary><div className="discovery-bounds">
           {(['West longitude','South latitude','East longitude','North latitude'] as const).map((label,i)=><label key={label}>{t(label)}<InputNumber value={bounds[i]??null} min={i%2?-90:-180} max={i%2?90:180} onChange={v=>setBounds(old=>old.map((n,j)=>j===i?v:n) as typeof bounds)}/></label>)}
           <Button disabled={disabled||bounds.some(v=>v===null)||Number(bounds[0])>=Number(bounds[2])||Number(bounds[1])>=Number(bounds[3])} onClick={()=>{
-            const [w,s,e,n]=bounds as [number,number,number,number];void selection.gesture({geometry:{geometry:{type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]}},operation:selection.mode,preview:false});
+            const [w,s,e,n]=bounds as [number,number,number,number];void selection.gesture({geometry:{geometry:{type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]}},operation:'REPLACE',preview:false});
           }}>{t('Select bounds')}</Button></div></details>
-        {objects?<OverlayObjectPicker {...objects} online={online&&active} disabled={disabled} drafts={editing?[editing]:[]} kind={kind} embedded
-          createDraft={saveDraft} onDraftReady={async item=>{keep(item);setName(item.name);if(!await selection.loadSelection(item.id,item.revision))throw Error('Could not load the saved draft. Retry from Scans.');review();}}
+        {objects?<OverlayObjectPicker key={pickerGeneration} {...objects} online={online&&active} disabled={disabled||selection.busy} drafts={editing?[editing]:[]} kind={kind} embedded onPendingCells={setPendingDatasetCells}
+          createDraft={saveDraft} onDraftReady={async item=>{keep(item);setName(item.name);if(!await selection.loadSelection(item.id,item.revision))throw Error('Could not load the saved draft. Retry from Scans.');setPendingDatasetCells(undefined);onSelecting(true);}}
           onChanged={async()=>{await refresh();onChanged();}}/>:null}
-        <Button type="primary" disabled={disabled||selection.busy||!selection.cells.length} onClick={review}>{t('Review scan')}</Button>
+        <Button type="primary" disabled={disabled||selection.busy||!selection.cells.length||pendingDatasetCells!==undefined} onClick={review}>{t('Review scan')}</Button>
       </>:<>
         <p>{t('Selected extent: {extent}',{extent})}</p>
         <p>{t('Geology, settlements, sea and inland water are excluded during processing. Eligible land in partial cells is scanned.')}</p>

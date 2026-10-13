@@ -23,8 +23,8 @@ export function contrastRatio(left:Rgb,right:Rgb):number{
   return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
 }
 
-export const DEFAULT_ROUTE_COLOR:Rgb=[34,4,255];
-/** Retained canonical strokes used reserved red; display them in the new blue.
+export const DEFAULT_ROUTE_COLOR:Rgb=[255,0,227];
+/** Retained canonical strokes used reserved red; display them in the default pink.
  * Contributor-selected RGB and alpha never depend on the photograph. */
 export function routeInkColor(red:number,green:number,blue:number):Rgb {
   return red>245&&green>=40&&green<=65&&blue>=65&&blue<=90
@@ -92,7 +92,7 @@ export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:
     const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
     const [ax,ay]=label.anchor;
     const candidates:[[number,number],[number,number],[number,number],[number,number]]=[
-      [ax+size*0.15,ay],[ax-boxWidth-size*0.15,ay],
+      [ax+size*0.3,ay],[ax-boxWidth-size*0.3,ay],
       [ax-boxWidth/2,ay-boxHeight-size*0.1],[ax-boxWidth/2,ay+boxHeight+size*0.1],
     ];
     const fits=(x:number,y:number)=>placed.every(([left,top,right,bottom])=>
