@@ -71,7 +71,7 @@
     },
     {
       "path": "contributor-colors.patch",
-      "sha256": "8c050ab9bef8cbff253d4954f10a89d2e9b7e3bf695f4fa035221c027fee4375"
+      "sha256": "938077cb76a27a7e6f6b00329b021714fb2a71726786bead72cb85a82afcc281"
     }
   ],
   "ownership": "ROCKDEV",

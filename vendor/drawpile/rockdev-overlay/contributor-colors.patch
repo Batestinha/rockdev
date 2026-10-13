@@ -264,7 +264,7 @@ index 1ba5284..4c7801f 100644
 +      "aria-label": portuguese ? "Cor do traço" : "Drawing color" }, colors.map(([color, name], index) =>
 +      tag("button", { type: "button", "data-color": color, "data-command": String(6 + index),
 +        "aria-label": `${name} ${color}`, title: `${name} ${color}`, "aria-pressed": index === 0 ? "true" : "false" },
-+        tag("span", { style: `background:${color}`, "aria-hidden": "true" }, ""))));
++        tag("span", { "aria-hidden": "true" }, ""))));
 +    header.append(palette);
      const opening = tag("div", {
        id: "topomare-opening",

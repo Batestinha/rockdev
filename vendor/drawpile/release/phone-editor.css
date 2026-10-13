@@ -11,3 +11,9 @@
   #topomare-editor-header nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #topomare-editor-header button { min-width: 0; }
 }
+
+/* Swatches use the shared stylesheet so the editor's CSP can reject inline styles. */
+#topomare-route-colors button[data-color="#2204ff"] span { background: #2204ff; }
+#topomare-route-colors button[data-color="#bb0000"] span { background: #bb0000; }
+#topomare-route-colors button[data-color="#ff00e3"] span { background: #ff00e3; }
+#topomare-route-colors button[data-color="#fab500"] span { background: #fab500; }
