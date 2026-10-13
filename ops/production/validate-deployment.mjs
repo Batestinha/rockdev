@@ -227,6 +227,9 @@ function validateHttps(value, key, issuer = false) {
 }
 
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
+  const acquisitionVolume = environment.get("ROCKDEV_DGT_ACQUISITION_VOLUME");
+  invariant(acquisitionVolume === undefined || /^topomare-rockdev-dgt-acquisition-data-v[1-9][0-9]*$/u.test(acquisitionVolume),
+    "dgt_acquisition_volume_invalid");
   invariant(![...environment.keys()].some(key=>key.startsWith("ROCKDEV_DETECTOR_")||key.startsWith("ROCKDEV_NATIONAL_SEED_")||key.startsWith("ROCKDEV_MAP_PACK_V2_")),"retired_discovery_environment");
   invariant(["true","false"].includes(requireEnvironment(environment,"ROCKDEV_DISCOVERY_ENABLED")),"discovery_flag_invalid");
   invariant(!["ROCKDEV_MAP_IMAGERY_FILE_NAME","ROCKDEV_MAP_GEOLOGY_FILE_NAME","ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME"].some(key=>environment.has(key)),"retired_map_environment");
@@ -738,7 +741,7 @@ export function validateRenderedCompose(
     ["map-data", "topomare-rockdev-map-data-v1"],
     ["map-pack-data", "topomare-rockdev-map-pack-data-v1"],
     ["detector-data", "topomare-rockdev-detector-data-v1"],
-    ["dgt-acquisition-data", "topomare-rockdev-dgt-acquisition-data-v1"],
+    ["dgt-acquisition-data", environment.get("ROCKDEV_DGT_ACQUISITION_VOLUME") ?? "topomare-rockdev-dgt-acquisition-data-v1"],
     ["mergin-database-data", "topomare-rockdev-mergin-postgres-v1"],
     ["mergin-redis-data", "topomare-rockdev-mergin-redis-v1"],
     ["mergin-projects", "topomare-rockdev-mergin-projects-v1"],

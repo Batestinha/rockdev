@@ -1376,7 +1376,7 @@ volumes:
     name: topomare-rockdev-detector-data-v1
   dgt-acquisition-data:
     external: true
-    name: topomare-rockdev-dgt-acquisition-data-v1
+    name: ${ROCKDEV_DGT_ACQUISITION_VOLUME:-topomare-rockdev-dgt-acquisition-data-v1}
   mergin-database-data:
     external: true
     name: topomare-rockdev-mergin-postgres-v1

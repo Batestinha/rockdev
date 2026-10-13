@@ -205,6 +205,16 @@ enforces both the 8 GiB per-file limit and a 100 GiB aggregate store ceiling fro
 metadata. This application ceiling remains mandatory even when the backing ext4 filesystem does
 not support an independently enforceable project quota.
 
+`ROCKDEV_DGT_ACQUISITION_VOLUME` can select a separately provisioned external source-download
+volume when native point-cloud batches do not fit the SSD reserve. The default remains
+`topomare-rockdev-dgt-acquisition-data-v1`. Use a direct bulk-disk path outside the host's
+SSD bind mounts. At an idle acquisition/detector boundary, copy the complete store with
+ownership, permissions and hard links, verify a checksum comparison, and retain a migration
+receipt and the original volume. Then switch the volume consistently for acquisition, its
+initializer and the detector before resuming the same job. Do not lower the 128 GiB reserve,
+change frozen inventories or remove retained evidence to admit a download. Keep the new store
+selected during rollback; synchronize any later writes before returning to the original store.
+
 The Drawpile outbox uses `https://rockdev.topomare.de` for its authenticated media-control POSTs
 and `https://rockdevphotos.topomare.de` for capability-bound object reads. The gateway must route
 only `/v1/photos/*/read-authorizations` on the Rockdev host to the media loopback before the web
