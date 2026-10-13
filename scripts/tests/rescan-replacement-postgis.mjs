@@ -153,9 +153,12 @@ try{
  await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask) VALUES($1,$2,$3,$4)`,[shorelineBatch,shoreline.cellX,shoreline.cellY,JSON.stringify(shorelineMask)]);
  check('rounded-shoreline-policy-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) AND NOT ST_IsEmpty(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1',[shorelineBatch])).rows[0]?.ok);
  check('shoreline-normalization-preserves-immutable-mask',(await db.query("SELECT provenance->'mask'=$2::jsonb ok FROM rockdev.discovery_scan_resolutions WHERE batch_id=$1",[shorelineBatch,JSON.stringify(shorelineMask)])).rows[0]?.ok);
- const shorelineJob=await job({generation:11,bounds:[shoreline.cellX*512,shoreline.cellY*512,(shoreline.cellX+1)*512,(shoreline.cellY+1)*512],mask:shorelineMask});
- // The rounded shoreline can touch only the cell's halo in native metres.
- // An empty native intersection is valid and must not invent excluded land.
+ // Move the real shoreline to the isolated fixture's reviewed mainland; job
+ // admission correctly refuses scans outside that deliberately small boundary.
+ const localShoreline=(await db.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_Translate(
+   ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3763),$2,$3),4326),15)::jsonb geometry`,
+   [JSON.stringify(shoreline.geometry),-shoreline.cellX*512,-shoreline.cellY*512])).rows[0].geometry;
+ const shorelineJob=await job({generation:11,mask:await masks(localShoreline)});
  check('rounded-shoreline-issued-scan-mask-remains-valid',(await db.query('SELECT ST_IsValid(excluded) ok FROM rockdev.discovery_scan_resolutions WHERE job_id=$1',[shorelineJob.id])).rows[0]?.ok);
  await db.query('SAVEPOINT invalid');let rejected=false;
  try{const invalid=await job({generation:12});await complete(invalid,polygon([-10,0,100,100]));}catch{rejected=true;}finally{await db.query('ROLLBACK TO SAVEPOINT invalid');}
@@ -307,3 +310,6 @@ try{
  console.log(JSON.stringify({passed:true,checks,snapshots}));
 }catch(error){console.log(JSON.stringify({passed:false,checks,error:String(error.stack)}));process.exitCode=1;}
 finally{await db.query('ROLLBACK').catch(()=>{});await db.end();}
+// Imported route services own periodic caches. The disposable browser job is
+// complete after its transaction is rolled back and the connection is closed.
+process.exit(process.exitCode??0);
