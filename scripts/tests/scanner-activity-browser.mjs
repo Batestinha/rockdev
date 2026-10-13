@@ -77,7 +77,7 @@ try{
  stage='portuguese-and-dark';await page.locator('[data-language="pt"]').click();
  await until(()=>page.evaluate(()=>document.querySelector('.live-detection-activity').innerText.includes('Ainda não foram admitidas tarefas de análise para esta revisão.')));
  assert(await page.evaluate(()=>document.querySelector('.discovery-scan-history > summary').textContent.includes('Revisões anteriores do analisador')));
- await page.locator('[data-theme]').click();await page.waitForTimeout(100);await page.screenshot({path:join(args.output,'empty-dark-pt.png')});record(stage);
+ await page.locator('button[data-theme]').click();await page.waitForTimeout(100);await page.screenshot({path:join(args.output,'empty-dark-pt.png')});record(stage);
  stage='offline-retained-history';await page.locator('[data-offline]').click();
  assert(await page.evaluate(()=>document.querySelector('.live-detection-activity').innerText.includes('Offline · última atividade recebida')));await page.locator('.discovery-scan-history > summary').click();
  assert(await page.evaluate(()=>document.querySelector('.discovery-scan-history').innerText.includes('5 concluídas')));record(stage);
