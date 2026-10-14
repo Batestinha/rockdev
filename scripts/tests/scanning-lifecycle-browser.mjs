@@ -114,7 +114,11 @@ try{
  await page.screenshot({path:join(args.output,'paused-pt-light.png')});record(stage);
  const layout=await page.evaluate(()=>({width:innerWidth,contentWidth:document.documentElement.scrollWidth}));assert(layout.contentWidth<=layout.width+1);record('reflow',layout);
  report.passed=true;
-}catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,6500);report.stage=stage;process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+}catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,6500);report.stage=stage;process.exitCode=1;
+ if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,
+  username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),
+  signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('.ant-result-title')?.textContent})).catch(()=>({unavailable:true}));
+ if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
  if(context)await Promise.race([context.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,15000))]);if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});
  if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
