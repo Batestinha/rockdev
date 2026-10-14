@@ -9,7 +9,7 @@ export function cesiumMovingQuality(zoom:number,mobile:boolean,constrained=false
     error:Math.round(far.error+(24-far.error)*fraction)};
 }
 /** Distance-sensitive motion quality, with measured slow frames retaining the
- * previous performance limits. Buffer changes occur at most four times/second;
+ * previous performance limits. Continuous motion updates occur at most four times/second;
  * physical camera rest restores full detail after the shared 300 ms deadline.
  * Keep the constrained profile across a series of gestures: retrying high
  * detail every two seconds churned refinement and buffers on slower GPUs. */
@@ -18,11 +18,15 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   let moving=false,pressed=false,disposed=false,lastAdjustment=-Infinity,lastFrame:number|undefined;
   let constrainedUntil=0,lastZoom=16,adjustments=0;
   const frames:number[]=[];
-  const quality=(motion:boolean)=>{
+  const quality=(motion:boolean,transition=false)=>{
     if(disposed||viewer.isDestroyed())return;
     uploads.setMoving(motion);
     const now=performance.now();
-    if(motion&&now-lastAdjustment<250)return;
+    // A new physical gesture must lower quality before its first frame, even
+    // when full resting quality returned less than 250 ms ago. Only updates
+    // within the same gesture are throttled; delaying this transition rendered
+    // the start of every short drag at full resolution on constrained devices.
+    if(motion&&!transition&&now-lastAdjustment<250)return;
     // Bound surface/zoom sampling even when the resulting profile is unchanged.
     // Otherwise a steady zoom would ray-pick once per rendered frame.
     lastAdjustment=now;
@@ -35,7 +39,7 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
   const removeMotion=observeCesiumCameraMotion(viewer,value=>{
     moving=value;lastFrame=undefined;frames.length=0;
     // A stationary press/edit may not resize the depth buffer used for picking.
-    if(value||!pressed)quality(value);
+    if(value||!pressed)quality(value,true);
   });
   const removeFrame=viewer.scene.postRender.addEventListener(()=>{
     if(!moving){lastFrame=undefined;return;}

@@ -103,6 +103,13 @@ try{
  }else{await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+90,box.y,{steps:25});await page.mouse.up();}};await pan();
  await until(async()=>{const s=await snapshot();return s.trustedInputs>0&&!s.diagnostics.scene.motion.moving&&s.diagnostics.scene.resolutionScale===1;});
  const panned=await snapshot();assert(Math.hypot(...panned.position.map((n,i)=>n-before.position[i]))>1);record(stage,panned);
+ stage='first-frame-after-short-rest';
+ // Start again immediately after the shared idle deadline. A throttle must not
+ // leave this first physical frame at full resolution for another 250 ms.
+ await page.evaluate(()=>{window.__firstMotionScale=undefined;const v=window.detailFixture.viewer();const remove=v.scene.postRender.addEventListener(()=>{
+  const scene=window.__rockdevCesiumDiagnostics().scene;if(scene.motion.moving){window.__firstMotionScale=scene.resolutionScale;remove();}});});
+ await pan();const firstMotionScale=await page.evaluate(()=>window.__firstMotionScale);assert(Number.isFinite(firstMotionScale)&&firstMotionScale<=.85);record(stage,{firstMotionScale});
+ await until(async()=>{const s=await snapshot();return !s.diagnostics.scene.motion.moving&&s.diagnostics.scene.resolutionScale===1;});
  stage='slow-device-recovery-hysteresis';
  // Bounded browser-main-thread pressure during real native motion. Full resting
  // quality must return while the lighter *moving* profile survives short rests.

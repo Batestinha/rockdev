@@ -173,7 +173,9 @@ Forty browser-fixture camera rays must match the unmodified engine exactly.
 During physical camera motion, including inertia, zoom 16 and farther out uses
 resolution 0.35 desktop / 0.75 mobile and screen-space error 96 / 48. Motion
 quality interpolates toward resolution 0.85 and error 24 at zoom 19 and closer.
-Sampling and drawing-buffer adjustments are limited to once per 250 ms.
+During continuous motion, sampling and drawing-buffer adjustments are limited
+to once per 250 ms. Starting a new physical gesture applies its moving profile
+before the first frame, including immediately after a short resting interval.
 Measured slow frames restore the previous performance limits for at least 30 seconds
 after the last slow frame, spanning successive gestures without repeatedly
 churning refinement. The 20.8 ms median / 33.3 ms p95 adaptation thresholds leave
