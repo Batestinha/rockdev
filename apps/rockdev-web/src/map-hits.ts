@@ -1,5 +1,5 @@
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
-import {outdoorPoiCategory,outdoorPoiIcon} from '@topomare/rockdev-contracts';
+import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-contracts';
 import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 export type MapHitKind='PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
@@ -23,12 +23,15 @@ export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void)
     ...(activate?{activate}:{})};
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
+  const ferrata=(kind==='ROAD'||kind==='TRAIL')&&isViaFerrata(properties);
+  if(ferrata)kind='TRAIL';
+  const objectType=ferrata?'Via ferrata':kind;
   if(kind==='POI'&&properties.category)properties={...properties,category:outdoorPoiCategory(String(properties.kind??''),properties),icon:outdoorPoiIcon(String(properties.kind??''),properties)};
   const raw=properties['@relation_id']?'relation/'+String(properties['@relation_id']):properties['@id']?String(properties['@type']??'way')+'/'+String(properties['@id']):properties.osmWayId??properties.osm_id??properties.id??id;
   // Anonymous vector features must not collapse into one empty-ID entry. Tile
   // clipping can duplicate a feature, so prefer its published OSM ID whenever present.
   const identity=String(raw||geometryIdentity(geometry)),key=(kind==='ROAD'||kind==='TRAIL'?'osm:way:':`osm:${kind.toLowerCase()}:`)+identity;
-  return {key,kind,id:identity,name:String(properties.label_text||properties.name||properties['name:pt']||properties.ref||properties.kind||kind),objectType:kind,
+  return {key,kind,id:identity,name:String(properties.label_text||properties.name||properties['name:pt']||properties.ref||(ferrata?objectType:properties.kind)||kind),objectType,
     context:'OpenStreetMap',geometry,properties,...(activate?{activate}:{})};
 }
 function geometryIdentity(geometry:GeoJSON.Geometry):string {

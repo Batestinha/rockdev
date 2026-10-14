@@ -39,6 +39,8 @@ export const portugueseNavigation:Record<string,string>={
   'Online routing is unavailable and this area is not downloaded':'O cálculo de percursos online está indisponível e esta área não foi descarregada',
   'POI categories':'Categorias de pontos de interesse','Outdoor map key':'Legenda do mapa de natureza',
   'Unrated path':'Caminho sem dificuldade indicada','Trail visibility: {value}':'Visibilidade do trilho: {value}',
+  'Via ferrata':'Via ferrata','Via ferrata difficulty: {grade}':'Dificuldade da via ferrata: {grade}',
+  'Via ferrata difficulty not recorded':'Dificuldade da via ferrata não indicada',
   'clear':'nítido','faint':'pouco visível','unknown':'desconhecida',
   'T1 · Hiking':'T1 · Caminhada','T2 · Mountain hiking':'T2 · Caminhada de montanha',
   'T3 · Demanding mountain hiking':'T3 · Caminhada de montanha exigente','T4 · Alpine hiking':'T4 · Caminhada alpina',

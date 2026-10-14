@@ -444,3 +444,49 @@ passes do not waive those live gates.
 Rollback disables that flag and activates the previous signed RockDev/Platform
 release. Preserve both additive migrations, account pools and usage history.
 Do not restore a whole database just to roll back the renderer.
+
+### Close cliff rotation regression
+
+`npm run test:3d-cliff-regressions -- --output /absolute/new-evidence --runtime /absolute/task-runtime --credentials /absolute/machine-credentials`
+
+This mandatory camera regression uses headed desktop Chromium and Firefox, then
+real Waydroid Chromium and Firefox at the documented device serial. Prepare the
+machine identities through Platform's `ROCKDEV-MACHINE-E2E.md`; the runner logs
+in through that path before switching to procedurally owned cliff geometry.
+The runtime supplies the pinned Playwright browsers and geckodriver. Waydroid
+must be running with task-owned Chromium installation recorded in the adjacent
+`waydroid-resources.json`; no human profile or physical phone is used.
+
+The case starts at zoom 20.5 against an 80 m cliff, holds Ctrl with the left
+mouse button, rotates diagonally and repeatedly moves through both tilt limits.
+Waydroid exercises native two-finger rotation and tilt. It records every camera
+frame, rejects discontinuous position/orientation changes, checks reversal,
+requires trusted input, and verifies terrain collision remains enabled and the
+camera stays outside the owned terrain. Elevated region, area and sector bounds
+must also respect the configured zoom limits. Exact profiles, reverse ports and
+fixture builds are removed by the runners. A separate bounded live Sesimbra
+case checks the same gesture against real provider detail without exporting
+provider geometry or terrain heights.
+
+The orbit adapter observes the pinned Cesium 1.146 controller's movement and
+collision-height reads. It rejects a colliding orbit increment instead of
+allowing Cesium to lift and reorient it around the old pivot. Pan, zoom and
+stationary refinement retain native collision handling. Re-run this matrix when
+upgrading Cesium; do not replace the physical gestures with camera assignments.
+
+The creation regression uses the same four real browsers and machine identity
+path, with owned HTTP responses and the production Workspace and map engines:
+`npm run test:place-creation-regressions -- --runtime /absolute/runtime --credentials /absolute/credentials --output /absolute/new-evidence`.
+It covers retry idempotency, retained unfinished drafts, ending coordinate
+picking after save/close/discard, and removal of the completed-workspace banner.
+It makes no live place writes.
+
+For via ferrata coverage, first run `node --import tsx
+scripts/tests/build-ferrata-fixture.mjs /absolute/new-fixture
+/absolute/pinned-python /absolute/pinned-tippecanoe` (as one command), then
+pass `--ferrata /absolute/new-fixture` to the cliff matrix. This exercises the
+production OSM extractor and actual PMTiles encoding, new and historical
+archive layouts, MapLibre and native Cesium lines, trail controls, inspection,
+and negative cases for difficult hiking paths and route approach members.
+Google's native SDK remains part of the separate bounded live-provider matrix.
+The fixture directory is task-owned and must be removed after validation.

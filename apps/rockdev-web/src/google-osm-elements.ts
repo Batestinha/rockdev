@@ -26,7 +26,7 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
     const element=new sdk.Polyline3DInteractiveElement({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
       altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:trail.color,strokeWidth:trail.width,
       outerColor:trail.casing,outerWidth:0.4,zIndex:0});
-    element.setAttribute('aria-label',`OSM trail: ${name||trail.label}`);
+    element.setAttribute('aria-label',`OSM ${trail.viaFerrata?'via ferrata':'trail'}: ${name||trail.label}`);
     element.addEventListener('gmp-click',event=>{event.stopPropagation();if(options.onHit)options.onHit(event);else options.onTrail(p);});return element;
   }
   if(feature.kind==='BUILDING'&&g.type==='Polygon'){

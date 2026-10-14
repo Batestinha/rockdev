@@ -93,7 +93,7 @@ export function classifyOsmLabels(p:Record<string,unknown>,identity:string):OsmL
   }
   else if(p.natural==='water'||p.waterway||p.landuse==='reservoir')cls='water';
   else if(p.highway&&!['bus_stop','services','rest_area','elevator','crossing'].includes(String(p.highway))){cls=outdoorWayFacts(p).trail?'trail':'road';group=cls==='trail'?'trails':'roads';text=[name,ref].filter(Boolean).join(' · ');}
-  else if(p.route||p.railway&&!['station','halt','tram_stop'].includes(String(p.railway))){cls='route';text=name||ref;}
+  else if(p.route||p.railway&&!['station','halt','tram_stop'].includes(String(p.railway))){cls='route';text=name||ref;if(p.route==='via_ferrata')group='trails';}
   else if(p.boundary){cls='boundary';minimum=({country:3,region:5,district:8,continent:0} as Record<string,number>)[osmGeographicScope(p)??'']??12;}
   else if(p.aeroway){cls='aviation';minimum=({aerodrome:10,runway:14,taxiway:17,helipad:16} as Record<string,number>)[String(p.aeroway)]??15;text=[name,String(p.iata??p.icao??ref).trim()].filter(Boolean).join(' · ');}
   else if(poi){cls='poi';group='pois';}
@@ -104,7 +104,7 @@ export function classifyOsmLabels(p:Record<string,unknown>,identity:string):OsmL
     const policy=OSM_LABEL_COVERAGE[role],category=outdoorPoiCategory(kind,p);
     labels.push({label_id:`${osmCanonicalLabelIdentity(p,identity)}:${role}`,label_class:role,label_text:value,name,ref,
       source_id:osmCanonicalLabelIdentity(p,identity),label_policy_version:OSM_LABEL_POLICY_VERSION,
-      ...Object.fromEntries(['@type','@id','@relation_id','place','addr:street','addr:city','aeroway','iata','icao','route','network','operator','boundary','admin_level','water','natural','landuse','leisure','amenity','tourism','shop','building'].filter(key=>p[key]!==undefined).map(key=>[key,String(p[key])])),
+      ...Object.fromEntries(['@type','@id','@relation_id','highway','via_ferrata_scale','ferrata','place','addr:street','addr:city','aeroway','iata','icao','route','network','operator','boundary','admin_level','water','natural','landuse','leisure','amenity','tourism','shop','building'].filter(key=>p[key]!==undefined).map(key=>[key,String(p[key])])),
       display_min_zoom:zoom,display_max_zoom:osmGeographicMaximumZoom(p),priority:policy.priority,label_group:control,
       kind,category,color:policy.color,italic:policy.italic,
       ...(p.ele!==undefined?{ele:String(p.ele)}:{}),

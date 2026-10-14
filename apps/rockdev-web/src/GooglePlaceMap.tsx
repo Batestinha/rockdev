@@ -519,7 +519,7 @@ export function GooglePlaceMap(props: Props) {
     const cosine=Math.max(.2,Math.cos(node.point[1]*Math.PI/180));
     const fitScale=Math.min(usableWidth*360/(512*Math.max(east-west,1e-5)),usableHeight*360*cosine/(512*Math.max(north-south,1e-5)));
     const fitZoom=Math.max(3,Math.min(20,Math.log2(fitScale)-1));
-    const targetZoom=props.exploreNode?.fitBounds?fitZoom:Math.max(camera.current.zoom,node.nextExpansionZoom);
+    const targetZoom=props.exploreNode?.fitBounds?Math.min(fitZoom,props.exploreNode.maximumZoom??node.nextExpansionZoom):Math.max(camera.current.zoom,node.nextExpansionZoom);
     const latitudeSpan=360*height/(512*2**targetZoom)*Math.cos(node.point[1]*Math.PI/180);
     const panelShift=mobile?latitudeSpan*Math.min(.25,(props.mapBottomInset??0)/(2*height)):0;
     const longitudeShift=mobile?0:360/(512*2**targetZoom)*Math.min(200,width*.2);

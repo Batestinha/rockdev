@@ -52,7 +52,7 @@ import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema,
   ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
-import {type MapNodeV1} from '@topomare/rockdev-contracts';
+import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,DiscoveryScannerHistory,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
@@ -368,7 +368,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [selectedPlaceId, setSelectedPlaceId] = useState<string|undefined>(()=>initialLocation().place);
   const selectionHistory=useRef<MapPanelSelection[]>([]);
   const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string>();
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean}>();
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number}>();
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -613,10 +613,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(createOpen&&!createdInline&&!queuedInline&&(createForm.isFieldsTouched()||pendingPhotos(manualPhotos).length>0)){
         Modal.confirm({title:t("Close this place draft?"),content:t("Your unfinished draft will be kept so you can resume it later."),
           okText:t("Close draft"),cancelText:t("Keep editing"),onOk:()=>{
-            setCreateOpen(false);setPanelOpen(false);setSheetDetent('closed');
+            setCreateOpen(false);setCanvasTool('BROWSE');setPanelOpen(false);setSheetDetent('closed');
           }});
         return;
       }
+      setCreateOpen(false);setCanvasTool('BROWSE');
       if(hasSheetSelection)dismissMobileSheet();
       else{setPanelOpen(false);setSheetDetent('closed');}
       return;
@@ -1141,8 +1142,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const bounds=placeFootprintBounds(selectedPlace),[[west,south],[east,north]]=bounds;
     const node:MapNodeV1={kind:'PLACE',key:`place:${selectedPlace.placeId}`,placeId:selectedPlace.placeId,
       point:[(west+east)/2,(south+north)/2],bounds,immediateMemberCount:1,
-      underlyingPlaceCount:1,children:[],nextExpansionZoom:20};
-    setExploreNode({node,revision:Date.now(),fitBounds:true});
+      underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind])+1};
+    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind]});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
@@ -1696,7 +1697,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <div className="workspace-global-notices">
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
       {mainView==='browse'?connectivityAlert:null}
-      {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline ? t("A saved boulder photo workspace is available") : queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline ? t("Resume photos and topos") : queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
+      {createMutationId&&!createOpen&&!createdInline?<Alert className="rockdev-alert" type="info" message={queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
       {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={t("Position draft for {value1}", {value1: positionTarget.name})}
         action={<Button onClick={showPositionDraft}>{t("Resume position")}</Button>}/>:null}
       {geometryIntent&&!geometryOpen?<Alert className="rockdev-alert" type="info" message={t("A boundary draft is retained")}
@@ -1807,7 +1808,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
                   terrainTool={terrainTool}
-                  coordinatePicking={editorMap?.coordinatePicking??createOpen}
+                  coordinatePicking={editorMap?.coordinatePicking??(createOpen&&!createdInline&&!queuedInline)}
                   online={offline.online}
                   markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
                   {...(editorMap?.marker?{draftMarker:editorMap.marker}:draftMarker ? { draftMarker } : {})}
@@ -2046,10 +2047,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
           {/* No form exists before a proposal starts. Once started, keep it
               mounted when closed so draft fields and photo state survive. */}
-          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>setCreateOpen(false)}>
+          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t("Propose a place")} onClose={()=>{setCreateOpen(false);setCanvasTool('BROWSE');}}>
             {createdInline?<>
               <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
-                setCreateOpen(false);setPlaceTab('media');selectMapPlace(createdInline.placeId);
+                setCreateOpen(false);setCanvasTool('BROWSE');setPlaceTab('media');selectMapPlace(createdInline.placeId);
               }}>{t("Open place")}</Button>}/>
               <RockdevMediaPanel placeId={createdInline.placeId} compact active={createOpen&&!offlinePanelOpen}
                 {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>
@@ -2161,6 +2162,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setCreateMutationId(undefined);
                     setProposalMethod('coordinates');
                     setDraftMarker(undefined);
+                    setCanvasTool('BROWSE');
                     setCreateParentContextId(undefined);
                     setParentCandidates(undefined);
                     setParentCandidatesError(undefined);
@@ -2214,6 +2216,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
         {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
           {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
+          {mapHitDetail.objectType==='Via ferrata'?<Typography.Text>{mapHitDetail.properties?.via_ferrata_scale!==undefined?
+            t('Via ferrata difficulty: {grade}',{grade:String(mapHitDetail.properties.via_ferrata_scale)}):t('Via ferrata difficulty not recorded')}</Typography.Text>:null}
           {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
             .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
           {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}

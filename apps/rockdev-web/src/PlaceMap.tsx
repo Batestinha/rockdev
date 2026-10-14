@@ -1362,12 +1362,12 @@ export function PlaceMap({
       const canvas=instance.getCanvas();
       const offset: [number,number]=mobile?[0,-Math.min(Math.max(mapBottomInset/2,48),canvas.clientHeight*.3)]:
         [-Math.min(200,canvas.clientWidth*.2),0];
-      instance.easeTo({center:node.point,zoom:Math.max(instance.getZoom(),node.nextExpansionZoom),offset,duration:350});
+      instance.easeTo({center:node.point,zoom:exploreNode?.fitBounds?exploreNode.maximumZoom??node.nextExpansionZoom:Math.max(instance.getZoom(),node.nextExpansionZoom),offset,duration:350});
       return;
     }
     const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:
       {left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
-    const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:exploreNode?.fitBounds?20:node.nextExpansionZoom});
+    const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:exploreNode?.maximumZoom??node.nextExpansionZoom});
     if(camera)instance.easeTo({...camera,...(exploreNode?.fitBounds?{}:{zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom)}),duration:350});
   },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 

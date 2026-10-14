@@ -10,6 +10,7 @@ from pathlib import Path
 import osmium
 
 TAGS={"highway","name","ref","surface","tracktype","smoothness","width","incline","sac_scale","trail_visibility",
+      "via_ferrata_scale","ferrata","assisted_trail","safety_rope","ladder","rungs","stemples","handrail",
       "access","foot","foot:forward","foot:backward","bicycle","horse","motor_vehicle","bridge","tunnel","seasonal","opening_hours","oneway:foot","area"}
 class Highways(osmium.SimpleHandler):
     """Bounded 0.25-degree shards. Whole ways cross seams without losing nodes."""

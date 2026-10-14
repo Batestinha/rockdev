@@ -1,0 +1,14 @@
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {join,resolve} from 'node:path';
+import assert from 'node:assert/strict';
+import {classifyOutdoorSequence} from '../build-outdoor-display.ts';
+const [runtime,python,tippecanoe]=process.argv.slice(2);for(const x of [runtime,python,tippecanoe])assert.equal(resolve(x),x);
+await mkdir(runtime,{mode:0o700});const root=resolve(import.meta.dirname,'../..');
+const extraction=JSON.parse(execFileSync(python,[join(root,'scripts/tests/ferrata-osm-fixture.py'),root,runtime],{encoding:'utf8',timeout:30000,maxBuffer:65536}));
+const classification=await classifyOutdoorSequence(join(runtime,'ferrata.geojsonseq'),join(runtime,'display.geojsonseq'));
+const features=(await readFile(join(runtime,'display.geojsonseq'),'utf8')).trim().split('\n').map(JSON.parse);
+const old=features.filter(f=>!f.tippecanoe.layer.startsWith('label_')).map(f=>({...f,tippecanoe:{...f.tippecanoe,layer:f.properties.highway==='via_ferrata'?'roads':f.tippecanoe.layer}}));
+await writeFile(join(runtime,'old.geojsonseq'),old.map(JSON.stringify).join('\n')+'\n');
+for(const kind of ['display','old'])execFileSync(tippecanoe,['-o',join(runtime,kind+'.pmtiles'),'-Z10','-z16','--no-feature-limit','--no-tile-size-limit','--buffer=8',...(kind==='display'?['--name=topomare.rockdev.osm-labels.v1','--description={"labelPolicyVersion":2}']:[]),join(runtime,kind+'.geojsonseq')],{env:{...process.env,TIPPECANOE_MAX_THREADS:'2'},stdio:['ignore','ignore','pipe'],timeout:120000,maxBuffer:1048576});
+await writeFile(join(runtime,'proof.json'),JSON.stringify({extraction,classification,features},null,2));console.log(JSON.stringify({extraction,classification}));

@@ -25,6 +25,7 @@ import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
 import {retainCesiumRefinementPicking} from './cesium-refinement-picking.js';
 import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
 import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
+import {attachCesiumOrbitCollision} from './cesium-orbit-collision.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 import {attachCesiumCameraAnchor} from './cesium-camera-anchor.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
@@ -69,6 +70,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     const v=viewer.current;if(!v||v.isDestroyed())return;
     const exactHeight=tiles.current?.getHeight(Cartographic.fromDegrees(...next.center),v.scene);
     camera.current=next;const placement=moveSceneCamera(v,next,pitch,exactHeight??height);cameraAnchor.current?.set(placement);
+  };
+  const fitCamera=(coordinates:readonly (readonly number[])[],maximumZoom=18)=>{
+    const v=viewer.current;if(!v||v.isDestroyed())return;
+    cameraAnchor.current?.cancel();
+    const placement=fitSceneCoordinates(v,coordinates,latest.current.mapBottomInset,maximumZoom);
+    if(placement)cameraAnchor.current?.set(placement);
   };
   const report=()=>{
     const v=viewer.current;if(!v||v.isDestroyed()||!latest.current.active)return;
@@ -207,8 +214,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
         cameraSurface.current=releaseCollisionReads.pick;
         const releaseCameraSurface=attachCesiumCameraSurface(v,releaseCollisionReads.pick);
+        const releaseOrbitCollision=attachCesiumOrbitCollision(v,point=>tileset.getHeight(point,v!.scene));
         const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
-        disposeListeners.push(()=>{releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();releaseRefinementPicking();});
+        disposeListeners.push(()=>{releaseOrbitCollision();releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();releaseRefinementPicking();});
         tiles.current=tileset;v.scene.primitives.add(tileset);
         const releaseMotion=attachCesiumMotionQuality(v,tileset,mobile,()=>viewCamera(v!,camera.current,cameraSurface.current).zoom);disposeListeners.push(releaseMotion);
         let pendingTiles=0,processingTiles=0;
@@ -219,6 +227,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           resolutionScale:v.resolutionScale,maximumScreenSpaceError:tileset.maximumScreenSpaceError,
           motion:releaseMotion.snapshot(),
           cameraSurface:releaseCameraSurface.stats,
+          orbit:releaseOrbitCollision.stats,
           collision:{...releaseCollisionReads.stats,enabled:tileset.enableCollision&&v.scene.screenSpaceCameraController.enableCollisionDetection},
           raster:rasterProvider.current?{...rasterProvider.current.diagnostics,...rasterProvider.current.tileDiagnostics(),lastFailure:rasterProvider.current.diagnostics.lastFailure?
             {kind:rasterProvider.current.diagnostics.lastFailure.kind,status:rasterProvider.current.diagnostics.lastFailure.status}:undefined}:undefined,
@@ -357,7 +366,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
-    if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;cameraAnchor.current?.cancel();fitSceneCoordinates(v,[[w,s],[e,s],[e,n],[w,n]],props.mapBottomInset);}
+    if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitCamera([[w,s],[e,s],[e,n],[w,n]],props.exploreNode.maximumZoom??node.nextExpansionZoom??18);}
     else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
   },[props.exploreNode?.revision,props.active,revision]);
   useEffect(()=>{
@@ -381,20 +390,18 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     props.selectedDetectorCandidateId,props.mapRevealRevision,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.geometryFrame||focused.current.geometry===props.geometryFrame.key)return;
-    focused.current.geometry=props.geometryFrame.key;cameraAnchor.current?.cancel();fitSceneCoordinates(viewer.current,props.geometryFrame.coordinates,props.mapBottomInset);
+    focused.current.geometry=props.geometryFrame.key;fitCamera(props.geometryFrame.coordinates);
   },[props.geometryFrame?.key,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.selectedFootprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
     focused.current.footprint=props.footprintFocusRevision;
-    cameraAnchor.current?.cancel();
-    fitSceneCoordinates(viewer.current,props.selectedFootprint.footprint.coordinates.flat(),props.mapBottomInset);
+    fitCamera(props.selectedFootprint.footprint.coordinates.flat());
   },[props.footprintFocusRevision,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
-    cameraAnchor.current?.cancel();
-    fitSceneCoordinates(viewer.current,[...props.accessOverlay.parkings.map(p=>p.coordinate),
-      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])],props.mapBottomInset);
+    fitCamera([...props.accessOverlay.parkings.map(p=>p.coordinate),
+      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])]);
   },[props.accessFitRevision,props.active,revision]);
   const navigate=(delta:number,north=false)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;

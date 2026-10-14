@@ -45,9 +45,12 @@ const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) {
   if (fixture.map !== this) {
     fixture.map = this;
+    if(new URLSearchParams(location.search).has('creation'))this.setTransformRequest(url=>({
+      url:url.startsWith('https://browser-fixture.invalid/tiles/')?url.replace('https://browser-fixture.invalid/tiles/',location.origin+'/fixture/raster/'):url,
+    }));
     fixture.initialViews.push([this.getCenter().lng,this.getCenter().lat,this.getZoom()]);
     this.on("error", event => { if (fixture.mapErrors.length < 20) fixture.mapErrors.push(String(event.error)); });
-    this.jumpTo({ center: [-9.09066, 38.44043], zoom: 17, pitch: 0, bearing: 0 });
+    this.jumpTo({ center: new URLSearchParams(location.search).has('creation')?[-9.15,38.75]:[-9.09066,38.44043], zoom: 17, pitch: 0, bearing: 0 });
   }
   return addControl.apply(this, args);
 };

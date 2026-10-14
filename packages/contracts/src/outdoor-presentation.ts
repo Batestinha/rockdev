@@ -9,15 +9,27 @@ export const OUTDOOR_DIFFICULTIES=[
   {tag:'difficult_alpine_hiking',grade:6,color:'#242424',label:'T6 · Difficult alpine hiking'},
 ] as const;
 export const OUTDOOR_NEUTRAL='#826a50';
+export const OUTDOOR_VIA_FERRATA={color:'#a344c9',width:3,label:'Via ferrata'} as const;
+const ferrataGrades=Array.from({length:7},(_,grade)=>[String(grade),grade+'+',grade+'-']).flat();
+/** Fixed protection alone also occurs on hiking paths. Only explicit ferrata
+ * tagging identifies a ferrata; relation membership can include approach paths. */
+export function isViaFerrata(p:Record<string,unknown>):boolean {
+  return p.highway==='via_ferrata'||p.ferrata==='yes'||
+    ferrataGrades.includes(String(p.via_ferrata_scale??''));
+}
+export function viaFerrataExpression():unknown[]{
+  return ['any',['==',['get','highway'],'via_ferrata'],['==',['get','ferrata'],'yes'],
+    ['in',['to-string',['coalesce',['get','via_ferrata_scale'],'']],['literal',ferrataGrades]]];
+}
 export const OUTDOOR_WAY_COLORS={restricted:'#ac7772',paved:'#92928b',unpaved:'#a89275',unknown:'#b8b2a7'} as const;
 export const OUTDOOR_ROAD_COLORS={motorway:'#eab47b',trunk:'#f4d399',primary:'#f4d399',secondary:'#fff4d5',other:'#fffdf5'} as const;
 export const OUTDOOR_VISIBILITY={clear:[8,2],faint:[2,4],unknown:[6,2,1,2]} as const;
 export const OUTDOOR_WAY_ZOOMS={motorway:6,trunk:6,primary:6,secondary:8,tertiary:10,track:11} as const;
 export function outdoorWayMinimumZoom(properties:Record<string,unknown>):number {
-  return properties.sac_scale?10:OUTDOOR_WAY_ZOOMS[String(properties.highway) as keyof typeof OUTDOOR_WAY_ZOOMS]??12;
+  return isViaFerrata(properties)||properties.sac_scale?10:OUTDOOR_WAY_ZOOMS[String(properties.highway) as keyof typeof OUTDOOR_WAY_ZOOMS]??12;
 }
 export function outdoorWayZoomExpression():unknown[]{
-  return ['case',['has','sac_scale'],10,['match',['get','highway'],...Object.entries(OUTDOOR_WAY_ZOOMS).flat(),12]];
+  return ['case',['any',viaFerrataExpression(),['has','sac_scale']],10,['match',['get','highway'],...Object.entries(OUTDOOR_WAY_ZOOMS).flat(),12]];
 }
 /** Native Cesium dash materials use a 16-bit pattern. */
 export function outdoorDashMask(pattern:readonly number[]):number {
@@ -79,10 +91,10 @@ export function outdoorWayFacts(p:Record<string,unknown>){
   const surface=paved.has(String(p.surface))?'paved':unpaved.has(String(p.surface))?'unpaved':'unknown';
   const track=/^grade[1-5]$/u.test(String(p.tracktype))?Number(String(p.tracktype).slice(-1)):null;
   const restricted=['private','no'].includes(String(p.access))||['private','no'].includes(String(p.foot))||['PRIVATE','PROHIBITED'].includes(String(p.accessClass));
-  const trail=paths.has(highway);
-  return {highway,trail,difficulty:difficulty?.grade??null,visibility,surface,track,restricted,
+  const viaFerrata=isViaFerrata(p),trail=viaFerrata||paths.has(highway);
+  return {highway,trail,viaFerrata,viaFerrataGrade:viaFerrata?String(p.via_ferrata_scale??''):null,difficulty:difficulty?.grade??null,visibility,surface,track,restricted,
     casing:OUTDOOR_WAY_COLORS[restricted?'restricted':surface],
-    color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:OUTDOOR_ROAD_COLORS[highway.replace(/_link$/u,'') as keyof typeof OUTDOOR_ROAD_COLORS]??OUTDOOR_ROAD_COLORS.other),width:['motorway','trunk','primary'].includes(highway)?4:['secondary','tertiary'].includes(highway)?3.5:highway==='track'?3:2.5,
+    color:viaFerrata?OUTDOOR_VIA_FERRATA.color:difficulty?.color??(trail?OUTDOOR_NEUTRAL:OUTDOOR_ROAD_COLORS[highway.replace(/_link$/u,'') as keyof typeof OUTDOOR_ROAD_COLORS]??OUTDOOR_ROAD_COLORS.other),width:viaFerrata?OUTDOOR_VIA_FERRATA.width:['motorway','trunk','primary'].includes(highway)?4:['secondary','tertiary'].includes(highway)?3.5:highway==='track'?3:2.5,
     dash:trail?OUTDOOR_VISIBILITY[visibility]:[1,0] as readonly number[]};
 }
 /** Original landscape glyphs, in a 20 × 20 viewBox. The map and legend use

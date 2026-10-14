@@ -1,4 +1,4 @@
-import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,Rectangle,type Viewer,type Ray,type Scene} from 'cesium';
+import {Cartesian2,Cartesian3,Cartographic,Ellipsoid,HeadingPitchRange,IntersectionTests,Matrix4,Math as CMath,Plane,type Viewer,type Ray,type Scene} from 'cesium';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 const circumference=40075016.68557849;
 // Coarse globe triangles and transient depth passes are not usable ground.
@@ -101,14 +101,21 @@ export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
     south:Math.max(-85,camera.center[1]-span,Math.min(...ys)-pad),
     north:Math.min(85,camera.center[1]+span,Math.max(...ys)+pad),zoom:camera.zoom};
 }
-export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0){
+export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0,maximumZoom=18){
   if(!coordinates.length)return;
   const west=Math.min(...coordinates.map(c=>c[0]!)),east=Math.max(...coordinates.map(c=>c[0]!)),
     south=Math.min(...coordinates.map(c=>c[1]!)),north=Math.max(...coordinates.map(c=>c[1]!));
-  if(east-west<1e-6&&north-south<1e-6){moveSceneCamera(viewer,{center:[west,south],zoom:18,bearing:0});return;}
-  const padding=Math.max(.00005,Math.max(east-west,north-south)*.15);
-  const rectangle=Rectangle.fromDegrees(west-padding,south-padding,east+padding,north+padding);
-  viewer.camera.setView({destination:rectangle});
-  if(bottomInset>0)viewer.camera.zoomOut(viewer.camera.positionCartographic.height*Math.min(1,bottomInset/Math.max(1,viewer.canvas.clientHeight)));
-  viewer.scene.requestRender();
+  const center:[number,number]=[(west+east)/2,(south+north)/2];
+  const width=viewer.canvas.clientWidth,height=viewer.canvas.clientHeight;
+  const usableWidth=Math.max(100,width-96),usableHeight=Math.max(100,height-Math.min(bottomInset,height*.45)-112);
+  const cosine=Math.max(.2,Math.cos(CMath.toRadians(center[1]))),heading=viewer.camera.heading;
+  // Fit in the current orientation, reserving a half-view margin for relief
+  // and oblique projection. A geographic rectangle placed on the ellipsoid
+  // can put a close camera inside elevated terrain, causing collision handling
+  // to push it to maximum zoom. Use the same surface anchor as other moves.
+  const dx=Math.max(east-west,1e-5),dy=Math.max(north-south,1e-5)/cosine;
+  const x=dx*Math.abs(Math.cos(heading))+dy*Math.abs(Math.sin(heading));
+  const y=dy*Math.abs(Math.cos(heading))+dx*Math.abs(Math.sin(heading));
+  const zoom=Math.max(0,Math.min(maximumZoom,Math.log2(Math.min(usableWidth*360/(512*x),usableHeight*360/(512*y)))-1));
+  return moveSceneCamera(viewer,{center,zoom,bearing:CMath.toDegrees(heading)});
 }

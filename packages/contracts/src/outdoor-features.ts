@@ -1,7 +1,7 @@
 import {outdoorPoiCategory,outdoorPoiIcon,outdoorWayFacts} from './outdoor-presentation.js';
 
 export const OUTDOOR_TAGS=['name','name:pt','ref','ele','highway','surface','tracktype','smoothness','width','incline',
-  'sac_scale','trail_visibility','access','foot','bicycle','horse','motor_vehicle','bridge','tunnel','layer','ford',
+  'sac_scale','via_ferrata_scale','ferrata','assisted_trail','safety_rope','ladder','rungs','stemples','handrail','trail_visibility','access','foot','bicycle','horse','motor_vehicle','bridge','tunnel','layer','ford',
   'natural','landuse','water','waterway','intermittent','seasonal','wetland','tidal','building','building:levels',
   'height','min_height','railway','power','man_made','barrier','boundary','admin_level','protect_class','leisure',
   'addr:housenumber','addr:street','addr:place','addr:city','aeroway','iata','icao','route','network','operator','place','@relation_members','@label_suppressed','amenity','tourism','shop','historic','opening_hours','wheelchair','description','@type','@id'] as const;

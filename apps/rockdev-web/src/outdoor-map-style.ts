@@ -1,4 +1,4 @@
-import {osmGeographicMaximumZoomExpression} from '@topomare/rockdev-contracts';
+import {osmGeographicMaximumZoomExpression,viaFerrataExpression,OUTDOOR_VIA_FERRATA} from '@topomare/rockdev-contracts';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_LANDSCAPES,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
   ROCKDEV_POI_CATEGORIES,outdoorPoiCategoryExpression,outdoorWayZoomExpression,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
@@ -41,16 +41,20 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     layer('natural-lines','line','natural',{'line-color':'#8d8273','line-width':1.5,'line-dasharray':[4,1]},{},line,12);
     layer('barriers','line','barriers',{'line-color':'#817b73','line-width':1,'line-dasharray':[2,2]},{},line,15);
     layer('gates','symbol','barriers',{}, {'icon-image':'rockdev-maki-entrance','icon-size':.7},point,15);
-    for(const kind of ['roads','trails']){
-      const enabled=kind==='roads'?Boolean(preferences.roadsEnabled):trails;
-      const way=['all',line,['>=',['zoom'],outdoorWayZoomExpression()]];
-      const width=mapWayWidth(['get','highway']);
+    // Historical archives put highway=via_ferrata in roads. Both archive
+    // layouts use the trail control, independently of road visibility.
+    for(const sourceKind of ['roads','trails'])for(const ferrata of [false,true]){
+      const kind=sourceKind+(ferrata?'-via-ferrata':'');
+      const enabled=ferrata||sourceKind==='trails'?trails:Boolean(preferences.roadsEnabled);
+      const tagged=ferrata?viaFerrataExpression():['!',viaFerrataExpression()];
+      const way=['all',line,tagged,['>=',['zoom'],outdoorWayZoomExpression()]];
+      const width=ferrata?OUTDOOR_VIA_FERRATA.width:mapWayWidth(['get','highway']);
       const restricted=['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])];
-      layer(kind+'-surface','line',kind,{'line-color':['case',restricted,OUTDOOR_WAY_COLORS.restricted,['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],OUTDOOR_WAY_COLORS.paved,['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],OUTDOOR_WAY_COLORS.unpaved,OUTDOOR_WAY_COLORS.unknown],
-        'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,kind==='roads'?6:10);
-      layer(kind,'line',kind,{'line-color':['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),kind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
-        'line-width':width,'line-dasharray':kind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,kind==='roads'?6:10);
-      layer(kind+'-labels','symbol',kind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,['has','name']],14);
+      layer(kind+'-surface','line',sourceKind,{'line-color':['case',restricted,OUTDOOR_WAY_COLORS.restricted,['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],OUTDOOR_WAY_COLORS.paved,['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],OUTDOOR_WAY_COLORS.unpaved,OUTDOOR_WAY_COLORS.unknown],
+        'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
+      layer(kind,'line',sourceKind,{'line-color':ferrata?OUTDOOR_VIA_FERRATA.color:['match',['get','sac_scale'],...OUTDOOR_DIFFICULTIES.flatMap(item=>[item.tag,item.color]),sourceKind==='trails'?'#826a50':mapRoadColor(['get','highway'])],
+        'line-width':width,'line-dasharray':!ferrata&&sourceKind==='roads'?[1,0]:['match',['get','trail_visibility'],['excellent','good'],['literal',OUTDOOR_VISIBILITY.clear],['intermediate','bad','horrible','no'],['literal',OUTDOOR_VISIBILITY.faint],['literal',OUTDOOR_VISIBILITY.unknown]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
+      layer(kind+'-labels','symbol',sourceKind,labelPaint,{...labels,...visible(!expanded&&enabled&&preferences.namesEnabled),'symbol-placement':'line'},['all',line,tagged,['has','name']],14);
     }
     const sourceName=['case',['!=',['coalesce',['get','name'],''],''],['get','name'],['coalesce',['get','name:pt'],'']];
     const sourceKind=['coalesce',['get','kind_detail'],['get','kind'],['get','amenity'],['get','tourism'],['get','natural'],''];

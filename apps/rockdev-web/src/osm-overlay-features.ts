@@ -2,7 +2,7 @@ import {hasOsmLabels,hasCanonicalGeographicLabels,inspectOsmLabels} from './osm-
 import {selectOsmSymbols} from './osm-label-rendering.js';
 import {osmLabelVisible,osmLabelText,OSM_AMENITY_SYMBOLS,osmAmenityKind,osmGeographicMaximumZoom,osmCanonicalLabelIdentity,osmHistoricalLabelUsable} from '@topomare/rockdev-contracts';
 import {outdoorSources} from './outdoor-sources.js';
-import {areaContains,boundsIntersect,polygonBounds,outdoorWayMinimumZoom} from '@topomare/rockdev-contracts';
+import {areaContains,boundsIntersect,polygonBounds,outdoorWayMinimumZoom,isViaFerrata} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {poiCategoryVisible,DEFAULT_POI_CATEGORIES} from './map-annotations.js';
@@ -44,7 +44,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
     const tiles=osmTiles(view,source.maximumZoom),archive=openPersistentPmtiles(source.archiveUrl,source.sourceVersion);
     const expanded='outdoorContract' in source&&hasOsmLabels(source);
     const layers:{name:string;kind:OsmSceneFeature['kind']}[]='outdoorContract' in source?[
-      ...(preferences.roads&&view.zoom>=6?[{name:'roads',kind:'ROAD' as const}]:[]),
+      ...((preferences.roads&&view.zoom>=6||overlayIds.includes(source.sourceId)&&view.zoom>=10)?[{name:'roads',kind:'ROAD' as const}]:[]),
       ...(overlayIds.includes(source.sourceId)&&view.zoom>=10?[{name:'trails',kind:'TRAIL' as const}]:[]),
       ...(!expanded&&preferences.pois&&view.zoom>=10?[{name:'pois',kind:'POI' as const}]:[]),
       ...(expanded&&(preferences.names||preferences.pois)?[{name:'label_points',kind:'LABEL' as const},{name:'label_lines',kind:'LABEL' as const}]:[]),
@@ -68,14 +68,19 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
         if(result.data.byteLength>8*1024**2)throw Error('OSM tile exceeds its display budget');
         await yieldForWork();signal.throwIfAborted();let sliceStarted=performance.now();
         const decoded=new VectorTile(new Pbf(result.data));
-        for(const {name,kind} of layers){
+        for(const {name,kind:sourceKind} of layers){
           const layer=decoded.layers[name];if(!layer)continue;
           for(let i=0;i<Math.min(layer.length,20000);i++){
             if(i%16===0&&performance.now()-sliceStarted>=2){
               await yieldForWork();signal.throwIfAborted();sliceStarted=performance.now();
             }
-            if((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates>=100000)){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
+            // Pre-ferrata display archives stored these ways as roads. Their
+            // effective kind must follow the trail toggle before budgeting.
+            const kind=sourceKind==='ROAD'&&'outdoorContract' in source&&isViaFerrata(p)?'TRAIL':sourceKind;
+            if('outdoorContract' in source&&((kind==='ROAD'&&!preferences.roads)||
+              (kind==='TRAIL'&&!overlayIds.includes(source.sourceId))))continue;
+            if((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates>=100000)){limited=true;break;}
             const label=name==='label_points'||name==='label_lines';
             if(label&&'outdoorContract' in source&&!hasCanonicalGeographicLabels(source)&&osmGeographicMaximumZoom(p)<24&&sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'))continue;
             if((kind==='LABEL'||kind==='POI')&&(view.zoom>=osmGeographicMaximumZoom(p)||!osmHistoricalLabelUsable(p,name==='label_lines')))continue;
