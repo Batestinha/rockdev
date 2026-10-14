@@ -174,7 +174,10 @@ During physical camera motion, including inertia, zoom 16 and farther out uses
 resolution 0.35 desktop / 0.75 mobile and screen-space error 96 / 48. Motion
 quality interpolates toward resolution 0.85 and error 24 at zoom 19 and closer.
 Sampling and drawing-buffer adjustments are limited to once per 250 ms.
-Measured slow frames temporarily restore the previous performance limits.
+Measured slow frames restore the previous performance limits for at least 30 seconds
+after the last slow frame, spanning successive gestures without repeatedly
+churning refinement. The 20.8 ms median / 33.3 ms p95 adaptation thresholds leave
+headroom before the hard responsiveness limits.
 After 300 ms of settled pose, resolution
 returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
 events and sub-millimetre collision corrections cannot keep this profile stuck.

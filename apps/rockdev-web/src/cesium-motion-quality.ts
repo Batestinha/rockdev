@@ -10,7 +10,9 @@ export function cesiumMovingQuality(zoom:number,mobile:boolean,constrained=false
 }
 /** Distance-sensitive motion quality, with measured slow frames retaining the
  * previous performance limits. Buffer changes occur at most four times/second;
- * physical camera rest restores full detail after the shared 300 ms deadline. */
+ * physical camera rest restores full detail after the shared 300 ms deadline.
+ * Keep the constrained profile across a series of gestures: retrying high
+ * detail every two seconds churned refinement and buffers on slower GPUs. */
 export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mobile:boolean,zoom:()=>number=()=>16){
   const restingError=mobile?24:16,uploads=cesiumUploadBudget(viewer);
   let moving=false,pressed=false,disposed=false,lastAdjustment=-Infinity,lastFrame:number|undefined;
@@ -40,9 +42,11 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
     const now=performance.now();
     if(lastFrame!==undefined){frames.push(now-lastFrame);if(frames.length>30)frames.shift();}
     lastFrame=now;
-    if(frames.length>=12){
+    if(frames.length>=6){
       const sorted=[...frames].sort((a,b)=>a-b);
-      if(sorted[Math.floor(sorted.length*.5)]!>33.3||sorted[Math.floor(sorted.length*.95)]!>66.7)constrainedUntil=now+2000;
+      // Preserve headroom for a 60 Hz input stream before the hard acceptance
+      // limits (33.3 ms median / 66.7 ms p95) have already been exceeded.
+      if(sorted[Math.floor(sorted.length*.5)]!>20.8||sorted[Math.floor(sorted.length*.95)]!>33.3)constrainedUntil=now+30000;
     }
     quality(true);
   });

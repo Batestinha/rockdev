@@ -97,12 +97,19 @@ try{
  }
  record(stage,{before:zoomBefore.camera,after:(await snapshot()).camera});
  stage='physical-pan';const box=await page.evaluate(()=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:r.x+r.width*.3,y:r.y+r.height*.5};});
- if(args.browser.startsWith('waydroid')){
+ const pan=async()=>{if(args.browser.startsWith('waydroid')){
   const p=await page.evaluate(box=>({x:Math.round(box.x*devicePixelRatio),y:Math.round((box.y+screen.height-innerHeight)*devicePixelRatio),dx:Math.round(60*devicePixelRatio)}),box);
   execFileSync('adb',['-s',serial,'shell','input','swipe',String(p.x),String(p.y),String(p.x+p.dx),String(p.y),'600']);
- }else{await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+90,box.y,{steps:25});await page.mouse.up();}
+ }else{await page.mouse.move(box.x,box.y);await page.mouse.down();await page.mouse.move(box.x+90,box.y,{steps:25});await page.mouse.up();}};await pan();
  await until(async()=>{const s=await snapshot();return s.trustedInputs>0&&!s.diagnostics.scene.motion.moving&&s.diagnostics.scene.resolutionScale===1;});
  const panned=await snapshot();assert(Math.hypot(...panned.position.map((n,i)=>n-before.position[i]))>1);record(stage,panned);
+ stage='slow-device-recovery-hysteresis';
+ // Bounded browser-main-thread pressure during real native motion. Full resting
+ // quality must return while the lighter *moving* profile survives short rests.
+ await page.evaluate(()=>{const v=window.detailFixture.viewer();let frames=18;
+  const remove=v.scene.postRender.addEventListener(()=>{if(frames--<=0){remove();return;}const end=performance.now()+40;while(performance.now()<end){}v.scene.requestRender();});});
+ await pan();await until(async()=>{const s=await snapshot();return !s.diagnostics.scene.motion.moving&&s.diagnostics.scene.resolutionScale===1;});
+ await page.waitForTimeout(3000);const constrained=await snapshot();assert(constrained.diagnostics.scene.motion.constrained);assert.equal(constrained.diagnostics.scene.resolutionScale,1);record(stage,constrained.diagnostics.scene.motion);
  stage='stationary-stability';await page.waitForTimeout(1500);const settled=await snapshot();await page.waitForTimeout(1500);const stable=await snapshot();
  assert(Math.hypot(...stable.position.map((n,i)=>n-settled.position[i]))<.001);assert.equal(stable.diagnostics.scene.resolutionScale,1);record(stage,stable);
  stage='label-policy-and-encoded-tiles';const proof=await page.evaluate(()=>window.detailFixture.policyProof());record(stage,proof);
