@@ -5,6 +5,7 @@ import {LanguageProvider} from '../src/language.js';
 import {initializePreferences} from '../src/workspace-preferences.js';
 import {viewCamera} from '../src/cesium-map-camera.js';
 import {cesiumMovingQuality} from '../src/cesium-motion-quality.js';
+import {retainCesiumRefinementPicking} from '../src/cesium-refinement-picking.js';
 import {osmGeographicMaximumZoom,classifyOsmLabels,osmLabelVisible,osmHistoricalLabelUsable,OSM_LABEL_SCHEMA,ROCKDEV_POI_CATEGORIES} from '@topomare/rockdev-contracts';
 import {selectOsmSymbols} from '../src/osm-label-rendering.js';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
@@ -45,13 +46,24 @@ async function refinementProof(){
   await ready();const before={pixel:await pixels(),errors:(tiles as any)._selectedTiles.map((t:any)=>t.geometricError)};
   if(!before.errors.includes(64)||before.pixel[0]!<=before.pixel[1]! * 2)throw Error('Coarse parent regression was not reproduced');
   tiles.skipLevelOfDetail=true;native.scene.requestRender();await new Promise(r=>setTimeout(r,500));await ready();
+  const unadaptedHeight=tiles.getHeight(Cartographic.fromDegrees(-9.15,38.75),native.scene);
+  if(Math.abs(unadaptedHeight!-104)>.1)throw Error('Native coarse collision mismatch must be reproduced');
+  const releasePicking=retainCesiumRefinementPicking(tiles);
   const after={pixel:await pixels(),errors:(tiles as any)._selectedTiles.map((t:any)=>t.geometricError),height:tiles.getHeight(Cartographic.fromDegrees(-9.15,38.75),native.scene)};
   if(!after.errors.includes(0)||after.pixel[1]!<=after.pixel[0]! * 2)throw Error('Fine child pixels must replace the coarse parent');
   if(!tiles.enableCollision||!Number.isFinite(after.height)||Math.abs(after.height!-100)>.1)throw Error('Refined collision surface must remain correct');
   const depth=native.scene.pickPosition(new Cartesian2(native.canvas.clientWidth/2,native.canvas.clientHeight/2));
   if(!depth||Math.abs(Cartographic.fromCartesian(depth).height-100)>.2)throw Error('Refined editing depth must match the displayed surface');
   if(!(window as any).__rockdevCesiumDiagnostics().scene.skipLevelOfDetail)throw Error('Application must enable the verified refinement policy');
-  return {before,after,depthHeight:Cartographic.fromCartesian(depth).height};
+  const ray=native.camera.getPickRay(new Cartesian2(native.canvas.clientWidth/2,native.canvas.clientHeight/2))!;
+  const selected=(tiles as any)._selectedTiles,point=(tiles as any).pick(ray,(native.scene as any).frameState);
+  if(!point||Math.abs(Cartographic.fromCartesian(point).height-100)>.2)throw Error('Camera ray must match the visible fine child');
+  // A child miss must leave the parent surface available beside the patch.
+  const outside=tiles.getHeight(Cartographic.fromDegrees(-9.145,38.75),native.scene);
+  if(!selected.length||Math.abs(outside!-104)>.2)throw Error('Uncovered parent surface must remain pickable');
+  releasePicking();
+  if(Math.abs(tiles.getHeight(Cartographic.fromDegrees(-9.15,38.75),native.scene)!-unadaptedHeight!)>.1)throw Error('Picking adapter must restore native behavior');
+  return {before,after,unadaptedHeight,outside,depthHeight:Cartographic.fromCartesian(depth).height};
  }finally{native.destroy();div.remove();main.useDefaultRenderLoop=true;main.scene.requestRender();}
 }
 async function policyProof(){

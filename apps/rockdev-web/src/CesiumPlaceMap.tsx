@@ -22,6 +22,7 @@ import {attachCesiumHover} from './cesium-hover.js';
 import {mapCreditHtml,cesiumCreditHtml} from './map-credit.js';
 import {shareCesiumFrameHeights} from './cesium-frame-heights.js';
 import {retainCesiumCollisionReads} from './cesium-collision-cache.js';
+import {retainCesiumRefinementPicking} from './cesium-refinement-picking.js';
 import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
 import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
@@ -202,11 +203,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           {showCreditsOnScreen:true,enableCollision:true,skipLevelOfDetail:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
+        const releaseRefinementPicking=retainCesiumRefinementPicking(tileset);
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
         cameraSurface.current=releaseCollisionReads.pick;
         const releaseCameraSurface=attachCesiumCameraSurface(v,releaseCollisionReads.pick);
         const releaseFrameHeights=shareCesiumFrameHeights(tileset,v.scene);
-        disposeListeners.push(()=>{releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();});
+        disposeListeners.push(()=>{releaseCameraSurface();releaseFrameHeights();releaseCollisionReads();releaseRefinementPicking();});
         tiles.current=tileset;v.scene.primitives.add(tileset);
         const releaseMotion=attachCesiumMotionQuality(v,tileset,mobile,()=>viewCamera(v!,camera.current,cameraSurface.current).zoom);disposeListeners.push(releaseMotion);
         let pendingTiles=0,processingTiles=0;

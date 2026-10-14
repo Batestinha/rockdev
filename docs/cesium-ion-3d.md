@@ -177,6 +177,13 @@ cache or tightening screen-space error did not fix it. Skip traversal removed th
 patches using the same admitted root. A local external-empty-subtree fixture
 checks the parent-to-child transition against actual rendered pixels. Collision,
 editing depth picks, the upload budget and cache limits remain enabled.
+Mixed-detail CPU picking follows the same replacement hierarchy as the native
+stencil rendering: an intersected fine child masks its coarse ancestors, while
+the parent remains pickable outside the child's actual surface. Cesium's native
+triangle queries and bounded reader are retained. This prevents a camera from
+colliding with an invisible parent above the displayed fine terrain. A real
+WebGL fixture reproduces the unmodified engine's wrong parent height before
+checking fine-child collision, camera rays, uncovered parent pixels and teardown.
 
 During physical camera motion, including inertia, zoom 16 and farther out uses
 resolution 0.35 desktop / 0.75 mobile and screen-space error 96 / 48. Motion
