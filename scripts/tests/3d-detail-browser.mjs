@@ -75,7 +75,7 @@ try{
  assert.equal(starts,2);assert.equal((await snapshot()).diagnostics.unresolvedTileFailures,0);record(stage,await snapshot());
  stage='quarter-zoom';const before=await snapshot();await page.locator('.cesium-map-navigation button[aria-label="Zoom in"]').click();
  await page.waitForTimeout(700);const after=await snapshot();assert(Math.abs(after.camera.zoom-before.camera.zoom-.25)<.01);assert(after.collision&&after.inertiaZoom===0);
- assert(after.orientation.every((n,i)=>Math.abs(n-before.orientation[i])<1e-5));
+ assert(after.orientation.every((n,i)=>Math.abs(Math.atan2(Math.sin(n-before.orientation[i]),Math.cos(n-before.orientation[i])))<1e-5));
  await page.locator('.cesium-map-navigation button[aria-label="Zoom out"]').click();await page.waitForTimeout(700);
  assert(Math.abs((await snapshot()).camera.zoom-before.camera.zoom)<.01);record(stage,{before,after});
  stage='native-zoom-input';
