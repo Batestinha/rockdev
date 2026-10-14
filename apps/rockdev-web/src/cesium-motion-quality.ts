@@ -30,7 +30,9 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
     // Bound surface/zoom sampling even when the resulting profile is unchanged.
     // Otherwise a steady zoom would ray-pick once per rendered frame.
     lastAdjustment=now;
-    if(motion)lastZoom=zoom();
+    // The constrained profile ignores distance; avoid an unnecessary mesh ray
+    // query in the very state where the device needs its previous low cost.
+    if(motion&&now>=constrainedUntil)lastZoom=zoom();
     const {scale,error}=motion?cesiumMovingQuality(lastZoom,mobile,now<constrainedUntil):{scale:1,error:restingError};
     if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
     viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;adjustments++;

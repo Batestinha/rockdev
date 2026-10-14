@@ -24,7 +24,7 @@ try{
  else if(args.browser==='waydroid-chromium'){const ownership=JSON.parse(await readFile(join(args.runtime,'../waydroid-resources.json'),'utf8'));assert(ownership.packagesInitiallyAbsent.includes('org.chromium.chrome'));assert.equal(spawnSync('adb',['-s',serial,'shell','pm','clear','org.chromium.chrome']).status,0);spawnSync('adb',['-s',serial,'shell','pm','grant','org.chromium.chrome','android.permission.POST_NOTIFICATIONS']);device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',hasTouch:true,args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
  else{context=await (args.browser==='desktop-chromium'?chromium:firefox).launchPersistentContext(join(runtime,'profile'),{headless:false,viewport:{width:1100,height:800},locale:'en-US',...(args.browser==='desktop-chromium'?{executablePath:'/home/sidecar/.local/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=gl']}:{firefoxUserPrefs:{'webgl.force-enabled':true}})});page=context.pages()[0]??await context.newPage();}
  stage='machine-login';await loginMachine(page,await machineCredential(args.credentials,'admin'));authenticated=true;report.userAgent=await page.evaluate(()=>navigator.userAgent);record(stage);
- let fixture,starts=0,missingRequests=0;const labelTiles=await detailLabelTiles(runtime),labelArchives={old:labelTiles.archive(1),current:labelTiles.archive(2)};
+ let fixture,coarseFixture,starts=0,missingRequests=0;const labelTiles=await detailLabelTiles(runtime),labelArchives={old:labelTiles.archive(1),current:labelTiles.archive(2)};
  server=createServer(async(req,res)=>{try{
   const path=new URL(req.url,'http://fixture.invalid').pathname;
   const headers={'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin','Cache-Control':'no-store'};
@@ -47,6 +47,12 @@ try{
   if(labelTile){data=labelTiles.tile(...labelTile.slice(1).map(Number));type='application/x-protobuf';}
   else if(path==='/fixture/tileset.json'){data=JSON.stringify(fixture.tileset);type='application/json';}
   else if(path==='/fixture/surface.glb'){data=fixture.glb;type='model/gltf-binary';}
+  else if(path==='/fixture/coarse.glb'){data=coarseFixture.glb;type='model/gltf-binary';}
+  else if(path==='/fixture/empty.json'){data=JSON.stringify({asset:{version:'1.1'},geometricError:0,root:{boundingVolume:fixture.tileset.root.boundingVolume,geometricError:0}});type='application/json';}
+  else if(path==='/fixture/refinement.json'){data=JSON.stringify({asset:{version:'1.1'},geometricError:1000,root:{...structuredClone(fixture.tileset.root),geometricError:64,refine:'REPLACE',content:{uri:base+'/fixture/coarse.glb'},children:[
+   {boundingVolume:fixture.tileset.root.boundingVolume,geometricError:0,content:{uri:base+'/fixture/surface.glb'}},
+   {boundingVolume:fixture.tileset.root.boundingVolume,geometricError:0,content:{uri:base+'/fixture/empty.json'}}]}});type='application/json';}
+
   else if(path==='/fixture/facade.png'){data=await readFile(join(root,'scripts/tests/workspace-grid-background.png'));type='image/png';}
   else if(path==='/fixture/label-evidence'){data=JSON.stringify(labelTiles.evidence);type='application/json';}
   else if(path==='/favicon.ico'){res.writeHead(204);res.end();return;}
@@ -58,7 +64,7 @@ try{
   res.writeHead(200,{...headers,'content-type':type});res.end(data);
  }catch{res.writeHead(404);res.end();}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));port=server.address().port;base='http://127.0.0.1:'+port;
- fixture=cesiumFixture(base);
+ fixture=cesiumFixture(base);coarseFixture=cesiumFixture(base,{color:[.7,.05,.05,1],floorHeight:4});
  await writeFile(join(args.output,'resources.json'),JSON.stringify({runtime,port,serial:args.browser.startsWith('waydroid')?serial:null}));
  if(args.browser.startsWith('waydroid'))assert.equal(spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]).status,0);
  stage='failed-tile-lifetime';page.on?.('pageerror',error=>{(report.browserErrors??=[]).push(error.message);});await page.goto(base+'/test/browser-3d-detail.html');
@@ -119,6 +125,7 @@ try{
  await page.waitForTimeout(3000);const constrained=await snapshot();assert(constrained.diagnostics.scene.motion.constrained);assert.equal(constrained.diagnostics.scene.resolutionScale,1);record(stage,constrained.diagnostics.scene.motion);
  stage='stationary-stability';await page.waitForTimeout(1500);const settled=await snapshot();await page.waitForTimeout(1500);const stable=await snapshot();
  assert(Math.hypot(...stable.position.map((n,i)=>n-settled.position[i]))<.001);assert.equal(stable.diagnostics.scene.resolutionScale,1);record(stage,stable);
+ stage='external-empty-subtree-refinement';record(stage,await page.evaluate(()=>window.detailFixture.refinementProof()));
  stage='label-policy-and-encoded-tiles';const proof=await page.evaluate(()=>window.detailFixture.policyProof());record(stage,proof);
  await page.screenshot({path:join(args.output,'recovered.png')});report.passed=true;
 }catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,4500);report.stage=stage;

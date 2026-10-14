@@ -10,9 +10,10 @@ import {selectOsmSymbols} from '../src/osm-label-rendering.js';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
 import {mapAnnotationLayers} from '../src/map-annotations.js';
 import {inspectOsmLabels,hasCanonicalGeographicLabels} from '../src/osm-label-capability.js';
+import {loadOsmSceneFeatures} from '../src/osm-overlay-features.js';
 import {osmSources} from './osm-fixture.js';
 import maplibregl from 'maplibre-gl';
-import type {Viewer} from 'cesium';
+import {Viewer,Cesium3DTileset,Cartographic,Cartesian2} from 'cesium';
 import '../src/styles.css';
 
 initializePreferences({language:'en'});
@@ -27,6 +28,32 @@ const snapshot=()=>{const v=viewer(),diagnostics=(window as any).__rockdevCesium
   orientation:v?[v.camera.heading,v.camera.pitch,v.camera.roll]:undefined,
   collision:v?.scene.screenSpaceCameraController.enableCollisionDetection,inertiaZoom:v?.scene.screenSpaceCameraController.inertiaZoom};};
 document.addEventListener('pointerdown',e=>{if(e.isTrusted)state.trustedInputs++;});
+async function refinementProof(){
+ const main=viewer()!;main.useDefaultRenderLoop=false;
+ const div=document.createElement('div');div.style.cssText='position:fixed;inset:0;z-index:30000';document.body.append(div);
+ const native=new Viewer(div,{globe:false,baseLayer:false,animation:false,timeline:false,baseLayerPicker:false,geocoder:false,homeButton:false,
+  sceneModePicker:false,navigationHelpButton:false,fullscreenButton:false,selectionIndicator:false,infoBox:false,requestRenderMode:true,
+  maximumRenderTimeChange:Infinity,skyBox:false,skyAtmosphere:false,msaaSamples:1,contextOptions:{webgl:{alpha:false,antialias:false}}});
+ try{
+  const tiles=await Cesium3DTileset.fromUrl('/fixture/refinement.json',{enableCollision:true});native.scene.primitives.add(tiles);
+  native.camera.setView({destination:main.camera.positionWC,orientation:{direction:main.camera.directionWC,up:main.camera.upWC}});
+  const ready=async()=>{const end=performance.now()+15000;while(performance.now()<end){native.scene.requestRender();
+   if(tiles.tilesLoaded&&(tiles as any)._selectedTiles.length)return;await new Promise(r=>setTimeout(r,75));}throw Error('Refinement did not settle');};
+  const pixels=()=>new Promise<number[]>(resolve=>{const remove=native.scene.postRender.addEventListener(()=>{
+   remove();const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const context=canvas.getContext('2d')!;
+   context.drawImage(native.canvas,Math.floor(native.canvas.width/2),Math.floor(native.canvas.height/2),1,1,0,0,1,1);resolve([...context.getImageData(0,0,1,1).data]);});native.scene.requestRender();});
+  await ready();const before={pixel:await pixels(),errors:(tiles as any)._selectedTiles.map((t:any)=>t.geometricError)};
+  if(!before.errors.includes(64)||before.pixel[0]!<=before.pixel[1]! * 2)throw Error('Coarse parent regression was not reproduced');
+  tiles.skipLevelOfDetail=true;native.scene.requestRender();await new Promise(r=>setTimeout(r,500));await ready();
+  const after={pixel:await pixels(),errors:(tiles as any)._selectedTiles.map((t:any)=>t.geometricError),height:tiles.getHeight(Cartographic.fromDegrees(-9.15,38.75),native.scene)};
+  if(!after.errors.includes(0)||after.pixel[1]!<=after.pixel[0]! * 2)throw Error('Fine child pixels must replace the coarse parent');
+  if(!tiles.enableCollision||!Number.isFinite(after.height)||Math.abs(after.height!-100)>.1)throw Error('Refined collision surface must remain correct');
+  const depth=native.scene.pickPosition(new Cartesian2(native.canvas.clientWidth/2,native.canvas.clientHeight/2));
+  if(!depth||Math.abs(Cartographic.fromCartesian(depth).height-100)>.2)throw Error('Refined editing depth must match the displayed surface');
+  if(!(window as any).__rockdevCesiumDiagnostics().scene.skipLevelOfDetail)throw Error('Application must enable the verified refinement policy');
+  return {before,after,depthHeight:Cartographic.fromCartesian(depth).height};
+ }finally{native.destroy();div.remove();main.useDefaultRenderLoop=true;main.scene.requestRender();}
+}
 async function policyProof(){
  const checks:string[]=[],check=(name:string,pass:boolean)=>{if(!pass)throw Error(name);checks.push(name);};
  const controls={names:true,pois:true,roads:true,trails:true,poiCategories:ROCKDEV_POI_CATEGORIES};
@@ -74,9 +101,21 @@ async function policyProof(){
   const district=await zoom(9);check('legacy-district-fallback',district.some(f=>f.layer.id.endsWith(':place-names')&&f.properties.kind==='county'));
   const detailed=await zoom(12);check('fallback-district-ends-before-twelve',!detailed.some(f=>f.properties.kind==='county'));
  }finally{map.remove();div.remove();}
+ // Both 3D engines consume this decoder. Exercise actual PMTiles ranges and
+ // encoded features, including the old-archive fallback, before native placement.
+ for(const archive of [source,current]){
+  const fallback={...osmSources[1]!,sourceId:'decoder-fallback',sourceVersion:'fallback-policy-v1',minimumZoom:0,maximumZoom:16,archiveUrl:source.archiveUrl};
+  const catalog={sources:[archive,fallback]} as any;
+  const load=(zoom:number)=>loadOsmSceneFeatures(catalog,{west:-9.152,east:-9.148,south:38.748,north:38.752,zoom},[],
+   {names:true,pois:true,roads:true,buildings:false,poiCategories:ROCKDEV_POI_CATEGORIES},new AbortController().signal);
+  const overview=await load(6),detail=await load(19);
+  check('3d-country-one-canonical-anchor-'+archive.sourceVersion,overview.features.filter(f=>f.properties.name==='Portugal').length===1);
+  check('3d-broad-names-hidden-at-detail-'+archive.sourceVersion,detail.features.every(f=>osmGeographicMaximumZoom(f.properties)===24));
+  check('3d-distinct-same-name-towns-'+archive.sourceVersion,detail.features.filter(f=>f.properties.name==='Setúbal').length===2);
+ }
  return checks;
 }
-Object.assign(window,{detailFixture:{snapshot,viewer,policyProof}});
+Object.assign(window,{detailFixture:{snapshot,viewer,policyProof,refinementProof}});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><div style={{height:'100dvh'}}>
  <Retained3DMap provider="cesium-ion" selectionRevision={1} active={true} onAdmissionChange={v=>state.ready=v}
   onLoading={v=>state.loading=v} onFailure={v=>state.failed.push(v)} cameraRequest={camera}

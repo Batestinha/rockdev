@@ -170,6 +170,14 @@ scoped to the controller's synchronous update; editing/selection depth picks,
 unsupported scene modes, exaggeration and no-hit fallback retain native behavior.
 Forty browser-fixture camera rays must match the unmodified engine exactly.
 
+The Google photogrammetry tileset uses Cesium's supported `skipLevelOfDetail`
+traversal. Live Ribeiro do Cavalo checks found that the default replacement
+traversal retained coarse parent surfaces despite loaded finer content; increasing
+cache or tightening screen-space error did not fix it. Skip traversal removed the
+patches using the same admitted root. A local external-empty-subtree fixture
+checks the parent-to-child transition against actual rendered pixels. Collision,
+editing depth picks, the upload budget and cache limits remain enabled.
+
 During physical camera motion, including inertia, zoom 16 and farther out uses
 resolution 0.35 desktop / 0.75 mobile and screen-space error 96 / 48. Motion
 quality interpolates toward resolution 0.85 and error 24 at zoom 19 and closer.

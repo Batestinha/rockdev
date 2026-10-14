@@ -199,7 +199,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         const resource=props.admittedRoot?new AdmittedRootResource(resourceOptions,props.endpoint.url,props.admittedRoot):new Resource(resourceOptions);
         disposeListeners.push(()=>resource.request.cancelFunction?.());props.runtime.enter('root');
         const tileset=await Cesium3DTileset.fromUrl(resource,
-          {showCreditsOnScreen:true,enableCollision:true,cacheBytes:(mobile?256:512)*1024**2,
+          {showCreditsOnScreen:true,enableCollision:true,skipLevelOfDetail:true,cacheBytes:(mobile?256:512)*1024**2,
             maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
         if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
@@ -224,6 +224,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
           selectedTiles:statistics().selected,pitch:v.camera.pitch,
           pendingTiles,processingTiles,cacheBytes:tileset.cacheBytes,maximumCacheOverflowBytes:tileset.maximumCacheOverflowBytes,
           totalMemoryUsageInBytes:tileset.totalMemoryUsageInBytes,
+          skipLevelOfDetail:tileset.skipLevelOfDetail,
         };
         disposeListeners.push(tileset.allTilesLoaded.addEventListener(()=>{
           overlays.current?.refineHeights();
