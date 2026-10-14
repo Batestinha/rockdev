@@ -611,8 +611,9 @@ revision and provisional bootstrap; an operational pipeline receipt is not a
 substitute. Preserve SSD hot paths, existing I/O limits and pressure admission.
 
 Before recovery, retain a checksummed queue snapshot and the original REORDER
-audit ID. Keep the manual queue paused, pause global scanning and hold an idle
-worker boundary. In the released operator image, run:
+audit ID. Keep the manual queue paused and hold an idle worker boundary. The activation
+option checks the snapshotted global control and temporarily pauses it inside
+the recovery transaction. In the released operator image, run:
 
 ```sh
 node --import tsx scripts/recover-scanner-revision.ts \
@@ -629,8 +630,8 @@ It reopens completed faulty requests, creates new immutable batches without old
 terminal credit, retires unfinished faulty jobs and invalidates their completion
 credit across overlapping requests. Source selections, completed receipts,
 previous masks, completion events and independent human evidence stay intact.
-Restore the prior global scan control after successful recovery, keeping the
-manual queue paused for the user. Verify ordering, zero old-revision credit,
+The activation option restores the prior global scan control before commit,
+keeping the manual queue paused for the user. Verify ordering, zero old-revision credit,
 shared-cell deduplication and preserved receipts before releasing the boundary.
 
 Full-cell native replay and API publication are bounded regressions, not national
