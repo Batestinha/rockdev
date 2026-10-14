@@ -220,7 +220,7 @@ host I/O pressure. Keep the SSD store selected during application rollback; sync
 later writes before explicitly returning to a recovery copy. Frozen source inventories and
 completed scientific evidence remain unchanged.
 
-The incremental pipeline requires migrations 302–304 and compatible API, acquisition,
+The incremental pipeline requires migrations 302–305 and compatible API, acquisition,
 and detector images before enabling the optional host companion. Publish each validated
 LAZ file with its immutable hash, chunk hashes and native-header receipt. An unchanged
 read-only inode reuses that proof; it does not trigger another full hash or point count.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {pointDownloadPlan,pointCellFrontier,registerReadyPointCells} from '../../services/api/src/rockdev/incremental-source-service.ts';
+import {reconcileScanningProgress} from '../../services/api/src/rockdev/scanning-progress-service.ts';
 import {NationalRawAssetsService} from '../../services/api/src/rockdev/national-raw-assets-service.ts';
 const sha=x=>createHash('sha256').update(String(x)).digest('hex');
 export async function pipelineFilesFixture({db,pool,actor,acquisition,create,service,check}){
@@ -73,5 +74,13 @@ export async function pipelineFilesFixture({db,pool,actor,acquisition,create,ser
   await db.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,'{"status":"COMPLETED","synthetic":true}',true)`,[randomUUID(),job.id,sha(job.id+'complete')]);
   await db.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[job.id]);
   check('incremental-completion-resolves-the-request-cell',(await db.query('SELECT rockdev.scanning_cell_resolution(1,0,$1,$2,NULL) value',[inputs,job.payload.terrain.scanPolicyMask])).rows[0].value.state==='SCANNED');
+  await db.query('DELETE FROM rockdev.scanning_dirty_cells WHERE cell_x=1 AND cell_y=0');
+  const geography=(await db.query('SELECT ST_AsGeoJSON(geography)::jsonb geometry FROM rockdev.discovery_sources WHERE manifest_sha256=$1',[sourceSha])).rows[0].geometry;
+  const rebound=await service.register({source:{...job.payload.terrain.source,sourceVersion:'fixture-repackaged'},modality:'LIDAR',territory:'MAINLAND',geography,priority:0},actor,db,undefined,{x:1,y:0,planId:acquisition,proof:{fixture:'repackaged'}});
+  check('completed-work-rebinding-does-not-rescan',rebound.queued===0);
+  check('completed-work-rebinding-notifies-progress',!!(await db.query('SELECT 1 FROM rockdev.scanning_dirty_cells WHERE cell_x=1 AND cell_y=0')).rowCount);
+  await reconcileScanningProgress(db);
+  check('rebound-completion-updates-visible-request-counts',(await db.query('SELECT state FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND cell_x=1 AND cell_y=0',[selection.activeBatchId])).rows[0].state==='SCANNED');
+
  }finally{await db.query('ROLLBACK TO SAVEPOINT pipeline_files');await db.query('RELEASE SAVEPOINT pipeline_files');}
 }
