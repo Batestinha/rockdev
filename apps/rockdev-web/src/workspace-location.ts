@@ -13,7 +13,10 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const requestedView=q.get('view');
   const view:MainView=requestedView==='browse'||requestedView==='map'?requestedView:legacy==='places'?'browse':'map';
   const requestedPanel=q.get('panel');
-  const panel=panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)??null;
+  const discoveryLink=['overview','candidates','scans','activity'].includes(q.get('discoveryView')??'')
+    ||uuid.test(q.get('scanRequest')??'');
+  const panel=panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)
+    ??(!q.has('place')&&!q.has('candidate')&&discoveryLink?'discovery':null);
   const requestedTab=q.get('tab');
   const base:WorkspaceLocation={view,panel,place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
     tab:requestedTab==='catalog'?'rockdb':tabs.find(value=>value===requestedTab)??'overview'};

@@ -383,8 +383,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [mapCatalog, setMapCatalog] = useState<RockdevCurrentMapCatalog>();
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [compactLayout,setCompactLayout]=useState(isCompactWorkspace);
-  const [panelOpen,setPanelOpen]=useState(()=>!isCompactWorkspace()||Boolean(initialLocation().place||initialLocation().candidate));
-  const [sheetDetent,setSheetDetent]=useState<SheetDetent>(()=>initialLocation().place||initialLocation().candidate?'intermediate':'closed');
+  const [panelOpen,setPanelOpen]=useState(()=>!isCompactWorkspace()||Boolean(initialLocation().panel||initialLocation().place||initialLocation().candidate));
+  const [sheetDetent,setSheetDetent]=useState<SheetDetent>(()=>initialLocation().place||initialLocation().candidate?'intermediate':initialLocation().panel?'near-full':'closed');
   const [mobileSearchOpen,setMobileSearchOpen]=useState(false);
   const [mobileNavigationTarget,setMobileNavigationTarget]=useState<HTMLElement|null>(null);
   const [mobileAccountActionsTarget,setMobileAccountActionsTarget]=useState<HTMLElement|null>(null);

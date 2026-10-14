@@ -45,7 +45,7 @@ scan_jobs AS MATERIALIZED(
   'scan_request',jsonb_build_object('selectionId',s.id,'queuePosition',s.queue_position,'scannerRevision',s.scanner_revision,
     'cells',jsonb_build_object('total',s.total,'resolved',s.resolved,'scanned',s.scanned,'skipped',s.skipped,'unavailable',s.unavailable,'blocked',s.blocked),
     'jobIds',coalesce(jobs.ids,'[]'::jsonb)||coalesce(downloads.ids,'[]'::jsonb)),
-  'path','/?view=map&discoveryView=scans&scanRequest='||s.id) j
+  'path','/?view=map&panel=discovery&discoveryView=scans&scanRequest='||s.id) j
  FROM requests s
  LEFT JOIN LATERAL(SELECT bool_or(j.live AND EXISTS(SELECT 1 FROM rockdev.scanning_claim_requests admission WHERE admission.kind='SCAN' AND admission.claim_id=j.lease_id AND admission.selection_id=s.id)) live,max(j.progress_at) heartbeat_at,
    greatest(max(j.progress_at),max(j.completed_at),max(j.queued_at)) updated_at,
@@ -64,13 +64,13 @@ scan_jobs AS MATERIALIZED(
    WHEN j.state IN('QUEUED','RUNNING') AND (p.paused OR j.kind='SCAN' AND (SELECT paused FROM rockdev.scanning_selection_control)) THEN 'paused'
    WHEN j.state='RUNNING' THEN 'waiting' ELSE j.state::text END,
   'updated_at',coalesce(j.retired_at,j.progress_at,j.completed_at,j.queued_at),'failure_code',coalesce(j.retired_reason,lower(j.failure_code)),
-  'service_class',CASE WHEN rockdev.discovery_manual_job(j.base_job) THEN 'foreground' ELSE 'background' END,'path','/?discoveryView=activity')
+  'service_class',CASE WHEN rockdev.discovery_manual_job(j.base_job) THEN 'foreground' ELSE 'background' END,'path','/?panel=discovery&discoveryView=activity')
  FROM scan_jobs j LEFT JOIN rockdev.national_processing_control p USING(territory)
  WHERE $2='rockdev:discovery:'||j.id OR NOT EXISTS(SELECT 1 FROM request_jobs link
    JOIN rockdev.scanning_selections s ON s.id=link.selection_id WHERE link.job_id=j.id AND s.state<>'DRAFT')
  UNION ALL SELECT 'acquisition','source-updates',to_jsonb(a)||jsonb_build_object('executor','rockdev-acquisition',
   'id',a.id,'created_at',a.queued_at,'updated_at',greatest(a.occurred_at,a.heartbeat_at,a.retired_at,a.queued_at),
-  'started_at',a.claimed_at,'title','Source acquisition · '||left(a.id::text,8),'path','/?discoveryView=activity',
+  'started_at',a.claimed_at,'title','Source acquisition · '||left(a.id::text,8),'path','/?panel=discovery&discoveryView=activity',
   'state',CASE WHEN a.live THEN 'running' WHEN a.completed_at IS NOT NULL THEN 'completed'
    WHEN a.retired_reason IS NOT NULL THEN 'superseded' WHEN a.state IN('FAILED','CANCELLED','QUARANTINED') THEN a.state::text
    WHEN a.national AND (SELECT paused FROM rockdev.scanning_selection_control) THEN 'paused'
