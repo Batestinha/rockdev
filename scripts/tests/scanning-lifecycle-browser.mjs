@@ -95,10 +95,10 @@ try{
  await page.locator('.ant-drawer-close').click();
  await until(()=>page.evaluate(()=>!document.querySelector('.ant-drawer-open')));
  await page.evaluate(()=>{window.fixtureInputs=[];for(const type of ['pointerdown','pointerup','click','touchstart'])document.addEventListener(type,e=>window.fixtureInputs.push({type,tag:e.target.tagName,role:e.target.getAttribute('role'),text:e.target.textContent.slice(0,80)}),true);
-  document.querySelector('[data-node-key="history"] [role="tab"]').scrollIntoView({block:'center',inline:'center'});});
+  document.querySelector('[data-activity-view="history"]').scrollIntoView({block:'center',inline:'center'});});
  await page.waitForTimeout(400);
- if(args.browser==='waydroid-chromium')await page.locator('[data-node-key="history"] [role="tab"]').tap();
- else await page.locator('[data-node-key="history"] [role="tab"]').click();
+ if(args.browser==='waydroid-chromium')await page.locator('[data-activity-view="history"]').tap();
+ else await page.locator('[data-activity-view="history"]').click();
  stage='history-period';await until(()=>page.evaluate(()=>!!document.querySelector('[aria-label="History period"]')));
  await page.locator('div.ant-select[aria-label="History period"] .ant-select-selector').click();
  const clickText=async text=>{await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="'+text+'"]').click();};
