@@ -1426,6 +1426,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
+    setError(undefined);
     const mutationId=crypto.randomUUID();setCreateMutationId(mutationId);
     setProposalMethod(method??(pickedCoordinate||draftMarker?'map':'coordinates'));
     photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);setPhotoImportBusy(false);
@@ -1713,7 +1714,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           action={<Button disabled={!offline.online} loading={applicationUpdating}
             onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
       ) : null}
-      {error ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
+      {error&&!(createOpen&&!createdInline&&!queuedInline) ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
       {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
         action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
       </div>
@@ -2150,6 +2151,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   disabled={submitting} online={offline.online}/>:null}
                 {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message={t("Remove selected boulder photos before saving another place kind.")}
                   action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>{t("Remove photos")}</Button>}/>:null}
+                {error?<Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)}/>:null}
                 <Space wrap size="small">
                   <Button size="small" type="primary" htmlType="submit" loading={submitting}
                     disabled={photoImportBusy || !creatableKinds.includes(createKind) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length>0)}>
@@ -2159,6 +2161,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoImportBusy(false);setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);
                     photoUploads.discard(manualPhotosKey);
                     setCreateOpen(false);
+                    setError(undefined);
                     setCreateMutationId(undefined);
                     setProposalMethod('coordinates');
                     setDraftMarker(undefined);

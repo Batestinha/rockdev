@@ -64,6 +64,10 @@ try{
   await until(()=>page.evaluate(()=>!!window.workspaceDiscoveryFixture?.map?.isStyleLoaded()));record(stage);
   assert(!(await bodyText()).includes('This page cannot read the current Rockdev data'),'The owned catalog must satisfy the current contract');
   const propose=async(name)=>{
+    // The compact layout keeps the current sheet open after closing its detail.
+    // Return to the map before using its proposal button, as a person would.
+    if(android&&!await page.evaluate(()=>[...document.querySelectorAll('button')].some(e=>e.getClientRects().length&&e.textContent.trim()==='Propose')))
+      await clickText('Hide panel');
     const menu=await page.evaluate(()=>[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&e.textContent.trim()==='Propose')?.getAttribute('aria-haspopup')==='menu');
     await clickText('Propose');if(menu)await clickText('From coordinates','[role="menuitem"]');
     await page.locator('.create-location-card #name').fill(name);
@@ -71,7 +75,7 @@ try{
     await page.locator('.create-location-card #longitude').fill('-9.15');
     await page.waitForTimeout(600);
   };
-  const cursor=async()=>{await page.mouse.move(100,300);await page.waitForTimeout(200);return page.evaluate(()=>{
+  const cursor=async()=>{await page.waitForTimeout(200);return page.evaluate(()=>{
     const c=document.querySelector('.cesium-map-host canvas')??document.querySelector('canvas.maplibregl-canvas');return getComputedStyle(c).cursor;
   });};
   stage='creation-retry-retains-draft';await propose('Owned boulder one');await clickText('Create');
@@ -86,6 +90,7 @@ try{
   assert.notEqual(await cursor(),'crosshair');record(stage);await page.screenshot({path:join(args.output,'creation-completed.png')});
   stage='unfinished-draft-retained';await propose('Retained unfinished boulder');
   await clickText('', '.workspace-detail-panel[aria-label="Propose a place"] .workspace-panel-heading-actions [aria-label="Close selection"]');
+  if(android)await clickText('Hide panel');
   await until(async()=>(await bodyText()).includes('A proposed place draft is retained'));
   assert.notEqual(await cursor(),'crosshair');await clickText('Resume place draft');
   assert.equal(await page.evaluate(()=>document.querySelector('.create-location-card #name').value),'Retained unfinished boulder');record(stage);
@@ -102,7 +107,7 @@ try{
   assert(!(await bodyText()).includes('Resume photos and topos'));assert.notEqual(await cursor(),'crosshair');record(stage);
   report.requests={created:fixture.created.size,attempts:fixture.mutations.length,errors:fixture.errors};assert.deepEqual(fixture.errors,[]);
   await page.screenshot({path:join(args.output,'cesium-created.png')});report.passed=true;
-}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,3500);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,3500);process.exitCode=1;if(authenticated&&fixture){report.failureState=await page.evaluate(()=>({body:document.body.innerText.slice(-12000),fields:[...document.querySelectorAll('.create-location-card input')].map(e=>({id:e.id,value:e.value})),validation:[...document.querySelectorAll('.ant-form-item-explain-error')].map(e=>e.textContent)})).catch(()=>null);report.attempts=fixture.mutations.length;}if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
   if(fixture)report.fixtureErrors=fixture.errors;
   await touchSession?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});

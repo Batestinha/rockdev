@@ -88,6 +88,7 @@ try{
  stage='grant';const subject=await page.evaluate(async()=>{const r=await fetch('/platform-api/v1/auth/session').then(r=>r.json());return r.user.id;});
  const grant=await post('development-sessions',{requestId:binding.developmentSessionId,subjectId:subject,sessionId:binding.sessionId,credentialKind:'BROWSER_SESSION',maximumStarts:1,expiresAt:new Date(Date.now()+45*60000).toISOString(),purpose:'Live Sesimbra cliff regression '+process.env.ROCKDEV_ACCEPTANCE_RUN_ID+' '+args.browser+' '+args.provider+'; one paid start'});
  assert.equal(grant.developmentSessionId,binding.developmentSessionId);granted=true;
+ await writeFile(join(args.output,'provider-grant.json'),JSON.stringify({...binding,provider:args.provider,maximumStarts:1,expiresAt:grant.expiresAt??null},null,2)+'\n');
  await page.evaluate(binding=>{sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding));localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));},binding);
  stage='view';await page.goto(origin+'/?view=map&map=-9.12147863112218,38.433843267945,17.4,0');
  await page.locator('canvas.maplibregl-canvas').waitFor();
