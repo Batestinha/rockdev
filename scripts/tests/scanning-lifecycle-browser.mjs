@@ -14,7 +14,10 @@ for(const key of ['output','runtime','platform','credentials'])assert.equal(reso
 assert.equal(args.database,'rockdev-lifecycle-db-20261014');
 const root=resolve(import.meta.dirname,'../..'),serial='192.168.240.112:5555';
 await mkdir(args.output,{mode:0o700});const runtime=join(args.runtime,args.browser+'-'+Date.now());await mkdir(runtime,{mode:0o700});
-const report={browser:args.browser,sourceCommit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),checks:[],passed:false};
+const runnerCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+const sourceCommit=process.env.ROCKDEV_TEST_SOURCE_COMMIT??runnerCommit;
+assert.equal(execFileSync('git',['diff','--name-only',sourceCommit,runnerCommit,'--','apps','services','packages','db'],{cwd:root,encoding:'utf8'}).trim(),'');
+const report={browser:args.browser,sourceCommit,runnerCommit,checks:[],passed:false};
 const record=(name,detail)=>{report.checks.push({name,passed:true,...(detail?{detail}:{})});console.log(JSON.stringify({check:name,passed:true}));};
 let context,device,webdriver,page,server,port,authenticated=false,stage='launch';
 async function until(fn,ms=45000){const deadline=Date.now()+ms;while(Date.now()<deadline){if(await fn())return;await page.waitForTimeout(150);}throw Error('Timed out: '+stage);}
@@ -83,7 +86,9 @@ try{
  assert(await page.evaluate(()=>[...document.querySelectorAll('.ant-drawer-body a')].some(a=>a.href.includes('scanRequest=')&&a.href.includes('discoveryView=scans'))));
  assert(await page.evaluate(()=>document.querySelector('.ant-drawer-body').innerText.includes('Resume the scan queue in RockDev')));
  await page.screenshot({path:join(args.output,'request-details.png')});record(stage);
- await page.locator('.ant-drawer-close').click();await page.locator('[data-node-key="history"]').click();
+ await page.locator('.ant-drawer-close').click();
+ await until(()=>page.evaluate(()=>!document.querySelector('.ant-drawer-open')));
+ await page.locator('[data-node-key="history"] [role="tab"]').click();
  stage='history-period';await until(()=>page.evaluate(()=>!!document.querySelector('[aria-label="History period"]')));
  await page.locator('div.ant-select[aria-label="History period"] .ant-select-selector').click();
  const clickText=async text=>{await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="'+text+'"]').click();};
