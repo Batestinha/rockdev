@@ -107,10 +107,14 @@ https://www.thebmc.co.uk/en/sandston-bouldering-font-best-practice
 
 * BOULDER: individual exposed objects, approximately 2 m minimum height where measurable.
 * CLIFF_TO_APRON: competent source cliffs and possible downslope boulder accumulations.
-* LOW_CLIFF: attached face with actual toe-to-crest height 2–10 m and gentle base. Defaults: face
-  slope >=45 degrees, base >=3 m along and 3 m outward, mean slope <=10 degrees, p90 <=15 degrees,
-  no detected base step >0.5 m. A low section of a tall cliff is not a short cliff. Missing crest/base
-  is uncertain, not a fabricated measurement. Base material is distinct from face geology.
+* LOW_CLIFF: supported attached face with observed height 2–10 m. Base geometry,
+  slope and roughness are optional measurements. Missing or sloped bases cannot
+  reject a detection. Partial extent and height lower bounds are visible review
+  information; a measured partial face is not a claim that the whole cliff is short.
+
+The 2026-10-14 native-point revision supersedes the raster/visual implementation
+proposals below. Prominence and connected-face detection operate only on point
+clouds. Keep mandatory geology, urban and open/inland water exclusions.
 
 Use bounded native terrain windows, multiscale background removal, prominence and segmentation.
 Borrow bounded processing/relief ideas from https://github.com/LoganJonesDevelopment/mn-rock-finder

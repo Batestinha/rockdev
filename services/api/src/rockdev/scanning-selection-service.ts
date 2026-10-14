@@ -321,12 +321,11 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
     ORDER BY s.queue_position,s.id LIMIT 1 FOR UPDATE OF link`)).rows[0];
   if(obsolete){
     const current=await selection(db,obsolete.selection_id,true);
-    const replacement=await materializeBatch(db,current,current.actor_user_id);
-    // Completed evidence remains byte-for-byte unchanged. New masks are issued
-    // only for outstanding cells, and the old batch remains in the audit trail.
-    await db.query(`INSERT INTO rockdev.scanning_manual_cells(request_id,cell_x,cell_y,mask,state,reason,detail)
-      SELECT $1,cell_x,cell_y,mask,state,reason,detail||jsonb_build_object('preservedFromBatch',$2::text)
-      FROM rockdev.scanning_manual_cells WHERE request_id=$2::uuid AND state IN ('SCANNED','SKIPPED','UNAVAILABLE')`,[replacement,obsolete.batch_id]);
+    await materializeBatch(db,current,current.actor_user_id);
+    // Preserve the old batch as evidence. Every selected cell needs a fresh
+    // policy mask and resolution under the new scientific revision, including
+    // previous SCANNED, SKIPPED and UNAVAILABLE outcomes. Compatible results
+    // are shared by scanning_cell_resolution, never copied as terminal credit.
   }
   const next=(await db.query<{selection_id:string;batch_id:string;inputs:unknown}>(`SELECT link.selection_id,link.batch_id,b.inputs
     FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_selections s ON s.id=link.selection_id

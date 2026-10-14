@@ -36,16 +36,16 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[error,setError]=useState<string>();
   const status=supplied??loaded;
   useEffect(()=>{if(!online||supplied)return;const c=new AbortController();void loadDetectorStatus(c.signal).then(setLoaded).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[online,supplied]);
-  const metric=(value:number|null,suffix:string)=>value===null?"Unverified":`${value.toFixed(1)}${suffix}`;
+  const metric=(value:number|null,suffix:string)=>value===null?t("Unverified"):`${value.toFixed(1)}${suffix}`;
   return <Space direction="vertical" className="site-detail-stack" size="middle" style={{width:"100%"}}>
     {status&&(embedded||!candidate)?<DiscoveryStatusSummary status={status}/>:null}
     {error?<Alert type="warning" showIcon message={tm(error)}/>:null}
     {!online?<Alert type="info" message={t("Connect to review this candidate and save a development place.")}/>:null}
     {candidate?<>
-      <Typography.Text strong>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</Typography.Text>
-      <Typography.Text type="secondary">{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description}</Typography.Text>
-      <Space wrap><Tag color={candidatePresentation[candidate.candidateKind].color}>{candidatePresentation[candidate.candidateKind].label}</Tag>
-        <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
+      <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</Typography.Text>
+      <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
+      <Space wrap><Tag color={candidatePresentation[candidate.candidateKind].color}>{t(candidatePresentation[candidate.candidateKind].label)}</Tag>
+        <Tag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
       {candidate.scannerRevision?<Typography.Text>{t('Scanner revision')}: {t(candidate.scannerRevision.label)} · {candidate.scannerRevision.id.slice(0,12)}</Typography.Text>:null}
@@ -64,6 +64,11 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron step") : t("Base step")}</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
       {candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">{t("{value1} predictions require an exposed height of 2–10 m. The measured value and its uncertainty are shown above.", {value1: candidate.candidateKind==="BOULDER" ? t("Boulder") : t("Short-cliff")})}</Typography.Text>:<Typography.Text type="secondary">{t("Source cliff over 20 m: rockfall search locations require a measured source cliff height strictly above 20 m. The source cliff height is not the height of a detected boulder. Record individual boulders separately when found.")}</Typography.Text>}
+      {candidate.measurementStatus?<Typography.Paragraph type="secondary">
+        {t(candidate.measurementStatus.height==='LOWER_BOUND'?'Height is a lower bound from the observed face; the cliff may extend farther.':'Height is an estimate from local point relief.')}<br/>
+        {t('Base measurements do not determine whether a rock is detected.')}
+        {candidate.measurementStatus.base==='UNRESOLVED'?<> {t(candidate.candidateKind==='CLIFF_TO_APRON'?'Source cliff detected; an apron has not been established.':'Base not resolved in the source points.')}</>:null}
+      </Typography.Paragraph>:null}
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED") ? t("Unverified imagery lead") : t("Prediction requires review or is excluded")}
         description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}

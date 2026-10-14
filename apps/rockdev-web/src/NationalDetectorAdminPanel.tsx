@@ -24,7 +24,7 @@ export function NationalDetectorAdminPanel() {
     catch(e){setError(e instanceof Error?e.message:"Discovery action failed");}finally{setBusy(false);}};
   return <Card title={t("Boulder discovery")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
-      <Typography.Paragraph>{t("Direct boulder detection identifies candidates for boulders and short cliffs with a gentle base, between 2 and 10 m high. LiDAR provides evidence for review. Plausible locations to find boulders are identified separately: rockfall from an adjacent source cliff over 20 m high onto gentle ground suggests a place to search, without establishing that a boulder is present.")}</Typography.Paragraph>
+      <Typography.Paragraph>{t("Point-cloud detection identifies possible boulders and short cliffs 2–10 m high, and source cliffs over 20 m high. Base slope is a separate measurement and never a detection requirement. A source cliff suggests possible rockfall; an individual boulder or accumulation area still needs its own evidence.")}</Typography.Paragraph>
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status} {...(evidence?{evidence}:{})}/>:null}
       {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}>

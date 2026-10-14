@@ -17,6 +17,12 @@ import {
 export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
+export const DiscoveryPointMeasurementStatusSchema=z.object({
+  contract:z.literal('topomare.rockdev.point-measurement-status.v2'),
+  height:z.enum(['ESTIMATED','LOWER_BOUND']),base:z.enum(['MEASURED','UNRESOLVED']),
+  extent:z.enum(['RESOLVED','PARTIAL']),attachment:z.enum(['ISOLATED','ATTACHED','UNKNOWN']),
+  material:z.enum(['ROCK_SUPPORTED','UNCERTAIN']),
+}).strict();
 export const DiscoveryMetricsSchema = z.object({
   heightMetres: z.number().finite().nonnegative().nullable(), heightUncertaintyMetres: z.number().finite().nonnegative().nullable(),
   faceSlopeDegrees: z.number().min(0).max(90).nullable(), baseMeanSlopeDegrees: z.number().min(0).max(90).nullable(),
@@ -27,6 +33,7 @@ export const DiscoveryNativeCandidateSchema = z.object({
   stableKey: z.string().min(1).max(255), kind: DiscoveryKindSchema, location: GeoJsonPointSchema,
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
   metrics: DiscoveryMetricsSchema, score: z.number().min(0).max(1),
+  measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   pointEvidence:z.record(z.number().finite()).optional(),
   reasonCodes: z.array(z.string().min(1).max(120)).max(64), reviewFlags: z.array(z.string().min(1).max(120)).max(64),
 }).strict();
@@ -158,6 +165,7 @@ export type DiscoveryScannerHistory=z.infer<typeof DiscoveryScannerHistorySchema
 export const DiscoveryMapMarkerSchema = z.object({
   candidateId: UuidSchema, objectId: UuidSchema, location: GeoJsonPointSchema, candidateKind: DiscoveryKindSchema,
   scannerRevision:DiscoveryScannerRevisionSchema.optional(),superseded:z.boolean().optional(),
+  measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
   modalities: z.array(DiscoveryModalitySchema).min(1).max(2), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
 }).strict();

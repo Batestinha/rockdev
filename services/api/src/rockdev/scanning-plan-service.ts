@@ -6,7 +6,7 @@ import {
 } from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
-import {discoveryScanConfiguration} from './discovery-scan-policy.js';
+import {discoveryScanConfiguration,discoveryPointPolicy} from './discovery-scan-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 
 const InputSchema=z.object({
@@ -79,7 +79,7 @@ export async function captureScanningInputs(db:DiscoveryDatabase,modalities:Scan
     const revision=(await db.query<{generation:string;scanner:string}>("SELECT nextval('rockdev.discovery_result_generation') generation,rockdev.discovery_current_scanner_revision() scanner")).rows[0]!;
     if(!revision.scanner)discoveryFail('scanner_revision_required','Activate a retained scanner revision before preparing scans');
     const generation=Number(revision.generation);
-    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',engine:'POINT_CLOUD_V1',coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision.scanner}};
+    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',pointPolicy:discoveryPointPolicy,engine:'POINT_CLOUD_V1',coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision.scanner}};
   }
   return inputs;
 }

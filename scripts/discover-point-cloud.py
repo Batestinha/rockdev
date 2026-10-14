@@ -6,6 +6,8 @@ neighbourhoods with overlapping context; only the owner window emits a result.
 Thresholds are provisional until the geographically held-out quality gate passes.
 """
 import argparse
+from collections import Counter
+from point_detection import detect_candidates, POLICY
 import base64
 import csv
 import gzip
@@ -205,8 +207,8 @@ def neighbourhood_features(coordinates, radius=1.5):
 def robust_base(coordinates):
     if len(coordinates) < 20:
         return None
-    # Fixed seed and stable input ordering make reruns reproducible. Restrict
-    # RANSAC to gentle planes; a sloping cliff cannot become its own base.
+    # Fixed seed and stable input ordering make measurements reproducible.
+    # Slope is measured, never used to exclude a candidate or support patch.
     random = np.random.default_rng(0)
     sample = coordinates[np.linspace(0, len(coordinates) - 1, min(3000, len(coordinates))).astype(int)]
     origin = np.median(sample[:, :2], axis=0)
@@ -217,8 +219,6 @@ def robust_base(coordinates):
         if abs(np.linalg.det(a[selected])) < .01:
             continue
         plane = np.linalg.solve(a[selected], sample[selected, 2])
-        if np.linalg.norm(plane[:2]) > math.tan(math.radians(15)):
-            continue
         residual = np.abs(a @ plane - sample[:, 2])
         inliers = residual < .25
         if inliers.sum() >= 20 and (best is None or inliers.sum() > best[0].sum()):
@@ -229,7 +229,7 @@ def robust_base(coordinates):
     plane = np.linalg.lstsq(a[inliers], sample[inliers, 2], rcond=None)[0]
     residual = np.abs(a[inliers] @ plane - sample[inliers, 2])
     slope = math.degrees(math.atan(np.linalg.norm(plane[:2])))
-    if slope > 10 or np.quantile(residual, .95) > .25:
+    if np.quantile(residual, .95) > .25:
         return None
     return origin, plane, slope, float(np.quantile(residual, .95)), sample[inliers]
 
@@ -251,139 +251,10 @@ def component_indices(coordinates, radius=1.0):
     return [order[cuts[i]:cuts[i + 1]] for i in range(count) if cuts[i + 1] - cuts[i] >= 12]
 
 
-def detect(points, owner, configuration, excluded, to_geo):
-    eligible = np.isin(points["classification"], [1, 2])
-    if excluded is not None:
-        eligible &= ~intersects_xy(excluded, points["x"], points["y"])
-    solid = points[eligible]
-    if len(solid) < 40:
-        return []
-    coordinates = xyz(solid)
-    tree, normals, planarity, scattering, curvature, support = neighbourhood_features(coordinates)
-    xy_tree = cKDTree(coordinates[:, :2])
-    slopes = np.degrees(np.arccos(np.clip(abs(normals[:, 2]), 0, 1)))
-    face = (slopes >= 45) & (support >= 10) & (planarity >= .25) & (scattering <= .2)
-    face_indices = np.flatnonzero(face)
-    candidates = []
-    for component in component_indices(coordinates[face]):
-        ids = face_indices[component]
-        face_xyz = coordinates[ids]
-        footprint = MultiPoint(face_xyz[:, :2]).convex_hull.buffer(.35)
-        if footprint.area < 1 or footprint.area > 2000 or excluded is not None and footprint.intersects(excluded):
-            continue
-        centre = np.array(footprint.centroid.coords[0])
-        # Ownership is half-open. Reject faces reaching the context edge: a
-        # truncated fragment must not be described as a complete rock object.
-        fw, fs, fe, fn = footprint.bounds
-        if fw <= owner[0]-CONTEXT+1 or fs <= owner[1]-CONTEXT+1 or fe >= owner[2]+CONTEXT-1 or fn >= owner[3]+CONTEXT-1:
-            continue
-        if not (owner[0] <= centre[0] < owner[2] and owner[1] <= centre[1] < owner[3]):
-            continue
-        ring = footprint.buffer(4).difference(footprint.buffer(.3))
-        radius = max(8, float(np.linalg.norm(np.array(footprint.bounds[2:]) - np.array(footprint.bounds[:2]))) + 5)
-        # XY query includes the whole height profile even at a >20m source.
-        nearby_ids = xy_tree.query_ball_point(centre, radius, workers=1)
-        nearby = coordinates[nearby_ids]
-        ring_points = nearby[intersects_xy(ring, nearby[:, 0], nearby[:, 1])]
-        base_fit = robust_base(ring_points)
-        if base_fit is None:
-            continue
-        origin, plane, base_slope, uncertainty, base_points = base_fit
-        heights = face_xyz[:, 2] - (face_xyz[:, :2] - origin) @ plane[:2] - plane[2]
-        height = float(np.quantile(heights, .95))
-        if height < 2:
-            continue
-        inside = intersects_xy(footprint.buffer(.5), nearby[:, 0], nearby[:, 1])
-        surface = nearby[inside]
-        surface_heights = surface[:, 2] - (surface[:, :2] - origin) @ plane[:2] - plane[2]
-        cap = surface[surface_heights >= .8 * height]
-        toe = face_xyz[heights <= max(.75, height * .2)]
-        if len(cap) < 8 or len(toe) < 6:
-            continue
-        # Multiple independent crest/toe sections prevent one isolated high
-        # point, a ridge crest, or a discontinuous face from setting the height.
-        covariance = np.cov(face_xyz[:, :2], rowvar=False)
-        values, vectors = np.linalg.eigh(covariance)
-        axis = vectors[:, 1]
-        along = (face_xyz[:, :2] - centre) @ axis
-        edges = np.linspace(np.quantile(along, .02), np.quantile(along, .98), 6)
-        profiles = []
-        for left, right in zip(edges[:-1], edges[1:]):
-            h = heights[(along >= left) & (along <= right)]
-            if len(h) >= 6 and np.quantile(h, .1) <= max(.75, height * .2) and np.quantile(h, .9) >= height * .7:
-                profiles.append(float(np.quantile(h, .9) - np.quantile(h, .1)))
-        if len(profiles) < 3:
-            continue
-        # The lower face must meet an observed gentle support patch. No gap is
-        # filled or assumed safe. Support is retained as its own footprint.
-        base_tree = cKDTree(base_points)
-        connected = np.isfinite(base_tree.query(toe, k=1, distance_upper_bound=1.25, workers=1)[0])
-        if connected.mean() < .5:
-            continue
-        base_polygon = MultiPoint(base_points[:, :2]).convex_hull
-        if base_polygon.area < 9 or excluded is not None and base_polygon.intersects(excluded):
-            continue
-        _, base_normals, _, _, _, base_support = neighbourhood_features(base_points)
-        supported = base_support >= 10
-        if supported.sum() < 20:
-            continue
-        base_slopes = np.degrees(np.arccos(np.clip(abs(base_normals[supported, 2]), 0, 1)))
-        base_mean, base_p90 = float(base_slopes.mean()), float(np.quantile(base_slopes, .9))
-        distances, adjacent = cKDTree(base_points[:, :2]).query(base_points[:, :2], k=min(4, len(base_points)), distance_upper_bound=.75)
-        valid = np.isfinite(distances) & (adjacent < len(base_points))
-        dz = abs(base_points[np.minimum(adjacent, len(base_points)-1), 2]-base_points[:, 2, None])
-        base_step = float(dz[valid].max())
-        if base_mean > 10 or base_p90 > 15 or base_step > .5:
-            continue
-        elongation = math.sqrt(float(max(values[1], 1e-8) / max(values[0], 1e-8)))
-        all_local = points[(points["x"] >= footprint.bounds[0]) & (points["x"] <= footprint.bounds[2]) & (points["y"] >= footprint.bounds[1]) & (points["y"] <= footprint.bounds[3])]
-        competing = np.isin(all_local["classification"], [3, 4, 5, 6, 9, 26]).mean() if len(all_local) else 0
-        multiple_returns = (all_local["returns"] > 1).mean() if len(all_local) else 0
-        if competing > .2 or multiple_returns > .4:
-            continue
-        normal_xy = normals[ids, :2].copy()
-        radial = face_xyz[:, :2]-centre
-        normal_xy *= np.where(np.sum(normal_xy*radial, axis=1)<0,-1,1)[:, None]
-        direction_spread = 1 - np.linalg.norm(normal_xy.mean(axis=0)) / max(np.linalg.norm(normal_xy, axis=1).mean(), 1e-8)
-        # Near-perfect planar, narrow vertical faces with a flat cap are more
-        # plausibly walls/structures; uncertain cases do not become candidates.
-        cap_cov = np.linalg.eigvalsh(np.cov(cap, rowvar=False)) if len(cap) >= 8 else np.ones(3)
-        planar_cap = cap_cov[0] / max(cap_cov.sum(), 1e-8) < .002
-        planar_face = float(np.median(planarity[ids])) > .85
-        if planar_cap and planar_face or elongation > 25:
-            continue
-        if 2 <= height <= 10 and elongation < 2.8 and footprint.area <= 150:
-            kind = "BOULDER"
-            if direction_spread < .25:
-                continue
-        elif 2 <= height <= 10 and elongation >= 2.8:
-            kind = "LOW_CLIFF"
-        elif height > 20:
-            kind = "CLIFF_TO_APRON"
-        else:
-            continue
-        geo = transform(to_geo.transform, footprint.simplify(.15, preserve_topology=True))
-        base_geo = transform(to_geo.transform, base_polygon.simplify(.15, preserve_topology=True))
-        location = list(to_geo.transform(*centre))
-        key = hashlib.sha256(f"{kind}:{round(centre[0], 1)}:{round(centre[1], 1)}".encode()).hexdigest()
-        score = float(np.clip(.4 + .2 * min(len(profiles) / 5, 1) + .2 * connected.mean() + .2 * (1 - competing), 0, 1))
-        candidate = {"stableKey": "point-cloud-v1:" + key, "kind": kind,
-            "location": {"type": "Point", "coordinates": location}, "footprint": mapping(geo),
-            "base": mapping(base_geo), "sourceFace": mapping(geo) if kind == "CLIFF_TO_APRON" else None,
-            "metrics": {"heightMetres": height, "heightUncertaintyMetres": max(.1, uncertainty),
-                "faceSlopeDegrees": float(np.median(slopes[ids])), "baseMeanSlopeDegrees": base_mean,
-                "baseP90SlopeDegrees": base_p90, "baseMaxStepMetres": base_step,
-                "prominenceMetres": height, "areaSquareMetres": float(footprint.area)},
-            "pointEvidence": {"surfacePoints": len(surface), "facePoints": len(ids), "capPoints": len(cap), "toePoints": len(toe),
-                "basePoints": len(base_points), "supportedProfiles": len(profiles), "elongation": elongation,
-                "medianPlanarity": float(np.median(planarity[ids])), "medianScattering": float(np.median(scattering[ids])),
-                "medianCurvature": float(np.median(curvature[ids])), "baseConnectionFraction": float(connected.mean()),
-                "competingClassFraction": float(competing), "multipleReturnFraction": float(multiple_returns)},
-            "score": score, "reasonCodes": ["RAW_POINT_CLOUD", "SUPPORTED_CAP_FLANK_BASE", "MULTIPLE_CREST_TOE_PROFILES", "GENTLE_CONNECTED_BASE"],
-            "reviewFlags": ["RANKING_NOT_PROBABILITY", "FIELD_REVIEW_REQUIRED"]}
-        excerpt = points[core_points(points, footprint.buffer(4).bounds)]
-        candidates.append((candidate, excerpt))
-    return candidates
+def detect(points, owner, configuration, excluded, to_geo, diagnostics=None):
+    counters = diagnostics if diagnostics is not None else Counter()
+    return detect_candidates(points, owner, configuration, excluded, to_geo,
+        neighbourhood_features, robust_base, component_indices, counters)
 
 
 def excerpt_bytes(points, source_sha, key, crs):
@@ -421,6 +292,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
     excluded = native_exclusion(mask.get("geometry"), to_native)
     candidates, excerpts, omitted, coverage_parts = [], [], [], []
     total_core, eligible_core, excluded_core = 0, 0, 0
+    diagnostics = Counter()
     windows = [(x, y) for x in range(math.floor(w/WINDOW), math.ceil(e/WINDOW)) for y in range(math.floor(s/WINDOW), math.ceil(n/WINDOW))]
     checkpoint = directory / "checkpoint.json"
     binding = hashlib.sha256(json.dumps({k:v for k,v in work.items() if k != "verifiedInputs"}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -446,6 +318,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
         return (c["stableKey"] not in preferred, -c["score"], c["stableKey"])
     if state:
         candidates = state["candidates"]
+        diagnostics.update(state.get("diagnostics", {}))
         completed = state["completed"]
         total_core, eligible_core, excluded_core = state["counts"]
         if "coverage" not in state:
@@ -458,7 +331,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
         progress(directory,'CHECKPOINTING')
         write_json(checkpoint, {"contract": "topomare.rockdev.point-cloud-checkpoint.v1", "binding": binding,
             "workSha256": work.get("workSha256"), "workerImageDigest": work.get("workerImageDigest"),
-            "completed": completed, "counts": [total_core, eligible_core, excluded_core], "candidates": candidates,
+            "diagnostics": dict(diagnostics), "completed": completed, "counts": [total_core, eligible_core, excluded_core], "candidates": candidates,
             "coverage": [mapping(part) for part in coverage_parts],
             "excerpts": {key: [base64.b64encode(v[0]).decode() if v[0] else None, v[1], v[2]] for key, v in candidate_points.items()}})
     try:
@@ -477,13 +350,15 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
             points = read_window(directory, partitions, [owner[0]-CONTEXT, owner[1]-CONTEXT, owner[2]+CONTEXT, owner[3]+CONTEXT])
             core = points[core_points(points, owner)]
             total_core += len(core)
+            for classification in np.unique(core["classification"]):
+                diagnostics[f"class{int(classification)}CorePoints"] += int((core["classification"] == classification).sum())
             policy_excluded = intersects_xy(excluded, core["x"], core["y"]) if excluded is not None else np.zeros(len(core), dtype=bool)
             excluded_core += int(policy_excluded.sum())
             eligible_core += int((~policy_excluded & np.isin(core["classification"], [1, 2])).sum())
             assessed = assessed_coverage(points, owner, excluded)
             if assessed is not None:
                 coverage_parts.append(assessed)
-            for candidate, excerpt in detect(points, owner, work["configuration"], excluded, to_geo):
+            for candidate, excerpt in detect(points, owner, work["configuration"], excluded, to_geo, diagnostics):
                 if len(candidates) >= 1000:
                     raise ValueError("CANDIDATE_BOUND: subdivide dense candidate coverage")
                 candidates.append(candidate)
@@ -535,11 +410,12 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
             "windowsCompleted": len(windows), "windowsTotal": len(windows), "coverage": coverage}
         write_json(directory / "point-measurement.json", measurement)
         statistics = {"complete": True, "windowsCompleted": len(windows), "windowsTotal": len(windows),
-            "policyMaskSha256": mask["sha256"], "pointPolicy": "supported-surfaces-v1", "totalCorePoints": total_core,
+            "policyMaskSha256": mask["sha256"], "pointPolicy": POLICY, "totalCorePoints": total_core,
             "eligibleCorePoints": eligible_core, "excludedCorePoints": excluded_core,
             "minimumBoulderHeightMetres": 2, "maximumBoulderHeightMetres": 10,
             "minimumLowCliffHeightMetres": 2, "maximumLowCliffHeightMetres": 10,
-            "apronMinimumSourceHeightExclusiveMetres": 20, "apronPolicy": "point-connected-gentle-base-v1",
+            "apronMinimumSourceHeightExclusiveMetres": 20, "apronPolicy": "point-source-face-v2",
+            "diagnosticsVersion": "point-stage-counts-v2", **{f"diagnostic_{k}":v for k,v in diagnostics.items()},
             "excerptBytes": used, "omittedExcerpts": len(omitted), "scoreMeaning": "RANKING_NOT_PROBABILITY"}
         result = {"schemaVersion": 1, "contract": "topomare.rockdev.discovery-native-run.v1", "modality": "LIDAR", "engine": ENGINE,
             "sourceEvidence": {"sourceId": source["sourceId"], "sourceSha256": preparation["sourceManifestSha256"], "format": "LAS_LAZ",

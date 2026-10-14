@@ -23,7 +23,7 @@ sys.path.insert(0, str(scripts))
 spec = importlib.util.spec_from_file_location('native', scripts / 'discover-point-cloud.py')
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
-from shapely.geometry import box, mapping
+from shapely.geometry import box, mapping, shape
 from shapely.ops import transform
 from discovery_crs import PointTransformer
 
@@ -73,13 +73,14 @@ with tempfile.TemporaryDirectory(prefix='point-native-fixture-', dir=Path('/scra
     repeated=native.run(work,directory,directory,directory/'repeat','pdal',120)
     check('deterministic-candidates',result['run']==repeated['run'])
     geo=PointTransformer.from_crs('EPSG:3763','EPSG:4326')
-    # The island contains the rock centre but is too small for its full face
-    # and support patch. A clipped fragment must not become a candidate.
+    # Water excludes its own footprint. Missing base support on an island
+    # must not impose a flat-base eligibility requirement.
     mask=box(0,0,64,64).difference(box(29,29,35,35))
     work['terrain']['scanPolicyMask']['geometry']=mapping(transform(geo.transform,mask))
     masked=native.run(work,directory,directory,directory/'masked','pdal',120)
     check('water-mask-keeps-island-points',0<masked['measurement']['excludedCorePoints']<masked['measurement']['totalCorePoints'])
-    check('ineligible-base-rejects-candidate',not masked['run']['candidates'])
+    back=PointTransformer.from_crs('EPSG:4326','EPSG:3763')
+    check('island-candidates-do-not-overlap-water',all(transform(back.transform,shape(c['footprint'])).intersection(mask).area<1e-5 for c in masked['run']['candidates']))
     work['terrain']['scanPolicyMask']['geometry']=None
     points=native.np.array(rows,dtype=native.POINT)
     points['classification']=5

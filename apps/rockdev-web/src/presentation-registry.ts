@@ -25,8 +25,8 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
 
 export const candidatePresentation = {
   BOULDER: { label: "Boulder candidate", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
-  CLIFF_TO_APRON: { label: "Rockfall from adjacent cliff", observedLabel: "Rockfall from adjacent cliff", color: "#007b82", group: "LOCATION" },
-  LOW_CLIFF: { label: "Short cliff · gentle base", observedLabel: "Short cliff (2–10 m, gentle base)", color: "#7046a8", group: "DIRECT" },
+  CLIFF_TO_APRON: { label: "Cliff · possible rockfall area", observedLabel: "Cliff · possible rockfall area", color: "#007b82", group: "LOCATION" },
+  LOW_CLIFF: { label: "Short cliff", observedLabel: "Short cliff (2–10 m)", color: "#7046a8", group: "DIRECT" },
 } as const;
 
 export const candidateGroupPresentation = {
@@ -39,7 +39,7 @@ export const candidateGroupPresentation = {
   LOCATION: {
     label: "Plausible location to find boulders",
     heightLabel: "Source cliff over 20 m",
-    description: "A source cliff over 20 m high above gentle ground indicates a plausible place to search for fallen boulders. This setting does not establish that an individual boulder is present.",
+    description: "A source cliff over 20 m high indicates a possible rockfall source. Its base and any accumulation area are assessed separately; this does not establish that an individual boulder is present.",
     kinds: ["CLIFF_TO_APRON"],
   },
 } as const;

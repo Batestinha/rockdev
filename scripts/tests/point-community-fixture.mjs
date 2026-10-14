@@ -11,7 +11,7 @@ export async function pointCommunityChecks(db){
  try{
   const job=randomUUID(),actor=randomUUID(),sha='9'.repeat(64),groups={TRAIN:[],VALIDATION:[],TEST:[]};
   await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
-   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}',$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,sha]);
+   VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}'::jsonb||jsonb_build_object('configuration',jsonb_build_object('engine','POINT_CLOUD_V1','scannerRevision',rockdev.discovery_current_scanner_revision())),$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,sha]);
   for(let i=0;Object.values(groups).some(a=>a.length<3);i++){
    const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;
    const part=pointFeedbackPartition(x,y).partition;if(groups[part]?.length<3)groups[part].push([x,y]);
@@ -21,8 +21,8 @@ export async function pointCommunityChecks(db){
   async function seed(x,y,presence,{observe=true,engine='POINT_CLOUD_V1'}={}){
    const object=randomUUID(),candidate=randomUUID(),observation=randomUUID();
    const location=(await db.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326),15)::jsonb g',[x,y])).rows[0].g;
-   const payload={score:.5,metrics:{heightMetres:presence?8:2.1,faceSlopeDegrees:65,baseMeanSlopeDegrees:3,baseP90SlopeDegrees:4,baseMaxStepMetres:.1},
-    pointEvidence:{supportedProfiles:presence?10:3,competingClassFraction:presence?0:.1,multipleReturnFraction:0,medianPlanarity:.5,medianScattering:.05,elongation:1},
+   const payload={score:.5,measurementStatus:{contract:'topomare.rockdev.point-measurement-status.v2',height:'ESTIMATED',base:'UNRESOLVED',extent:'RESOLVED',attachment:'UNKNOWN',material:'ROCK_SUPPORTED'},metrics:{prominenceMetres:presence?8:2.1,heightMetres:presence?8:2.1,faceSlopeDegrees:65,baseMeanSlopeDegrees:3,baseP90SlopeDegrees:4,baseMaxStepMetres:.1},
+    pointEvidence:{surfacePoints:100,facePoints:40,supportedProfiles:presence?10:3,competingClassFraction:presence?0:.1,multipleReturnFraction:0,medianPlanarity:.5,medianScattering:.05,elongation:1},
     base:{},geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]};
    await db.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
     VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_Buffer(ST_GeomFromGeoJSON($2)::geography,2)::geometry)`,[object,JSON.stringify(location)]);

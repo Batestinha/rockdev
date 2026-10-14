@@ -10,3 +10,6 @@ export const discoveryScanConfiguration = {
 
 /** Geometry receipts must identify the connected-base implementation. */
 export const discoveryApronPolicy = "connected-gentle-base-v1";
+
+/** Native proposals identify rocks independently of landing-area suitability. */
+export const discoveryPointPolicy = 'point-prominence-faces-v2';

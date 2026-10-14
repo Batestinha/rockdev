@@ -1,4 +1,18 @@
 export const portugueseDiscovery:Record<string,string>={
+  'Cliff · possible rockfall area':'Escarpa · possível zona de queda de rochas',
+  'A source cliff over 20 m high indicates a possible rockfall source. Its base and any accumulation area are assessed separately; this does not establish that an individual boulder is present.':'Uma escarpa com mais de 20 m indica uma possível origem de queda de rochas. A base e qualquer zona de acumulação são avaliadas separadamente; isto não confirma a presença de um bloco individual.',
+  'Point-cloud detection identifies possible boulders and short cliffs 2–10 m high, and source cliffs over 20 m high. Base slope is a separate measurement and never a detection requirement. A source cliff suggests possible rockfall; an individual boulder or accumulation area still needs its own evidence.':'A deteção por nuvem de pontos identifica possíveis blocos e escarpas baixas de 2–10 m, e escarpas de origem com mais de 20 m. O declive da base é uma medição separada e nunca um requisito de deteção. Uma escarpa sugere possível queda de rochas; um bloco individual ou uma zona de acumulação precisa de evidência própria.',
+
+  'Show excluded candidates':'Mostrar candidatos excluídos',
+  'Short cliff':'Escarpa baixa',
+  'Short cliff (2–10 m)':'Escarpa baixa (2–10 m)',
+  'Uncertain':'Incerto',
+  'Base measurements do not determine whether a rock is detected.':'As medições da base não determinam se uma rocha é detetada.',
+  'Height is an estimate from local point relief.':'A altura é uma estimativa do relevo local dos pontos.',
+  'Height is a lower bound from the observed face; the cliff may extend farther.':'A altura é um limite inferior da face observada; a escarpa pode estender-se mais.',
+  'Base not resolved in the source points.':'Base não resolvida nos pontos da fonte.',
+  'Source cliff detected; an apron has not been established.':'Escarpa de origem detetada; não foi identificada uma zona de acumulação.',
+
   'Previous':'Anterior','Short cliffs':'Falésias baixas',
   'Ordinary place confirmations and corrections contribute point-cloud examples automatically. Views and unreviewed areas are not labels. Ranking updates need separate geographic feedback; area precision and recall are not established.':'As confirmações e correções habituais dos locais contribuem automaticamente com exemplos de nuvens de pontos. As visualizações e áreas não revistas não são rótulos. As atualizações da ordenação exigem contributos de áreas geográficas separadas; a precisão e a sensibilidade por área ainda não estão estabelecidas.',
   'Community point-cloud learning is paused.':'A aprendizagem comunitária de nuvens de pontos está em pausa.',

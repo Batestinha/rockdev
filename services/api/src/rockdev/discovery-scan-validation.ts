@@ -2,7 +2,7 @@ import type { DiscoveryScanPayload, DiscoveryScanReceiptSchema } from "@topomare
 import type { z } from "zod";
 import { discoveryFail } from "./discovery-support.js";
 import { discoverySceneMetricBounds } from "./discovery-scene-geometry.js";
-import { discoveryApronPolicy, discoveryScanConfiguration } from "./discovery-scan-policy.js";
+import { discoveryApronPolicy, discoveryPointPolicy, discoveryScanConfiguration } from "./discovery-scan-policy.js";
 
 type Receipt=z.infer<typeof DiscoveryScanReceiptSchema>;
 /** Publication must account for every independently requested detector. A
@@ -123,6 +123,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
 
 function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
   const preparation=payload.terrain,measurement=receipt.pointMeasurement;
+  const independent=payload.configuration.pointPolicy===discoveryPointPolicy;
   if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||
     payload.models?.lidar||payload.models?.visual||payload.imagery||receipt.noData?.length||receipt.scenes?.length||receipt.measurements?.length||
     receipt.runs.some(run=>run.engine!=='POINT_CLOUD_V1'||run.modality!=='LIDAR'||run.sourceEvidence.format!=='LAS_LAZ'))
@@ -138,7 +139,7 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
   const sameBounds=(bounds:readonly number[]|undefined)=>bounds?.length===4&&bounds.every((v,i)=>v===p.cell.bounds[i]);
   if(run.sourceEvidence.sourceId!==p.source.sourceId||run.sourceEvidence.sourceSha256!==p.sourceManifestSha256||run.sourceEvidence.crs!==p.source.nativeCrs||
     !sameBounds(run.sourceEvidence.coreBounds)||m.sourceId!==p.source.sourceId||m.sourceSha256!==p.sourceManifestSha256||m.crs!==p.source.nativeCrs||!sameBounds(m.coreBounds)||
-    m.maskSha256!==p.scanPolicyMask!.sha256||run.statistics.policyMaskSha256!==m.maskSha256||run.statistics.pointPolicy!=='supported-surfaces-v1'||
+    m.maskSha256!==p.scanPolicyMask!.sha256||run.statistics.policyMaskSha256!==m.maskSha256||run.statistics.pointPolicy!==(independent?discoveryPointPolicy:'supported-surfaces-v1')||
     run.statistics.complete!==true||run.statistics.windowsCompleted!==m.windowsCompleted||run.statistics.windowsTotal!==m.windowsTotal||
     run.statistics.eligibleCorePoints!==m.eligibleCorePoints||run.statistics.totalCorePoints!==m.totalCorePoints||run.statistics.excludedCorePoints!==m.excludedCorePoints||m.eligibleCorePoints+m.excludedCorePoints>m.totalCorePoints||m.meanPointSpacingMetres!==p.source.resolutionMetres||!retained(measurement!.artifact)||measurement!.artifact.byteSize>5*1024**2||
     measurement!.artifact.mediaType!=='application/json'||receipt.artifacts.some(a=>a.mediaType==='image/tiff'))
@@ -151,7 +152,7 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     discoveryFail('point_coverage_support','Assessed coverage requires observed eligible points');
   const [w,s,e,n]=p.cell.bounds,h=p.cell.haloMetres;
   const expectedWindows=(Math.ceil(e/64)-Math.floor(w/64))*(Math.ceil(n/64)-Math.floor(s/64));
-  if(m.windowsTotal!==expectedWindows||run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!=='point-connected-gentle-base-v1')
+  if(m.windowsTotal!==expectedWindows||run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!==(independent?'point-source-face-v2':'point-connected-gentle-base-v1'))
     discoveryFail('point_configuration_binding','Point run differs from its issued windows or eligibility policy');
   const expected=[...new Set(p.source.assets.filter(a=>a.metricBounds[0]<e+h&&a.metricBounds[2]>w-h&&a.metricBounds[1]<n+h&&a.metricBounds[3]>s-h).map(a=>a.sha256))].sort();
   if(JSON.stringify(expected)!==JSON.stringify([...m.sourceSha256s].sort()))discoveryFail('point_source_assets','Point-cloud coverage must account for every admitted source file');
@@ -159,10 +160,13 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
   if(keys.size!==run.candidates.length)discoveryFail('point_candidate_identity','Duplicate point candidate identity');
   for(const candidate of run.candidates){
     const height=candidate.metrics.heightMetres;
-    if(!candidate.pointEvidence||height===null||(candidate.kind==='CLIFF_TO_APRON'?height<=20:height<2||height>10)||
-      !candidate.base||candidate.metrics.baseMeanSlopeDegrees===null||candidate.metrics.baseMeanSlopeDegrees>10||candidate.metrics.baseP90SlopeDegrees===null||candidate.metrics.baseP90SlopeDegrees>15||candidate.metrics.baseMaxStepMetres===null||candidate.metrics.baseMaxStepMetres>.5||
-      (candidate.pointEvidence.supportedProfiles??0)<3||(candidate.pointEvidence.baseConnectionFraction??0)<.5)
-      discoveryFail('point_candidate_support','Candidates must retain measured height, multiple profiles and observed connected base support');
+    if(!candidate.pointEvidence||height===null||(candidate.kind==='CLIFF_TO_APRON'?height<=20:height<2||height>10))
+      discoveryFail('point_candidate_support','Candidates must retain point support and the requested height range');
+    if(independent&&(!candidate.measurementStatus||candidate.metrics.faceSlopeDegrees===null||candidate.metrics.faceSlopeDegrees<45||
+      (candidate.pointEvidence.facePoints??0)<12||(candidate.pointEvidence.surfacePoints??0)<30||
+      candidate.kind==='CLIFF_TO_APRON'&&!candidate.sourceFace||
+      (candidate.measurementStatus.base==='MEASURED')!==Boolean(candidate.base)))
+      discoveryFail('point_candidate_measurements','Native proposals must state measured support and unresolved geometry explicitly');
   }
   for(const excerpt of receipt.pointExcerpts??[]){
     if(!keys.has(excerpt.stableKey)||accounted.has(excerpt.stableKey)||!retained(excerpt.artifact))discoveryFail('point_excerpt_binding','Excerpt does not bind one retained candidate');

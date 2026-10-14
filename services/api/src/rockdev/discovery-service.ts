@@ -33,7 +33,7 @@ import { pendingHumanFindSources,queueHumanFindSources,type HumanFindScanCause }
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import { pendingDiscoveryContextRefresh, refreshDiscoveryContexts } from "./discovery-context-service.js";
 import { validateDiscoveryScanReceipt } from "./discovery-scan-validation.js";
-import { discoveryScanConfiguration as scanConfiguration } from "./discovery-scan-policy.js";
+import { discoveryScanConfiguration as scanConfiguration, discoveryPointPolicy } from "./discovery-scan-policy.js";
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {budgetMapRead} from './map-read-budget.js';
@@ -116,7 +116,7 @@ export class DiscoveryService {
         const payload={terrain:preparation,...(preferred?{preferredEvidenceKeys:preferred}:{}),
           configuration:{...(planned?.inputs.configuration??scanConfiguration),...standaloneConfiguration,preserveScenes:registration.priority>=50,
             modelRevision:planned?(planned.inputs.modelRevisions?.[registration.modality]??discoveryDigest(planned.inputs.models[registration.modality])):modelRevision,
-            ...(pointCloud?{engine:'POINT_CLOUD_V1',policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
+            ...(pointCloud?{engine:'POINT_CLOUD_V1',pointPolicy:discoveryPointPolicy,policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
           models:pointCloud?{}:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
         const workSha=discoveryDigest({kind:"SCAN",payload});
@@ -469,7 +469,7 @@ export class DiscoveryService {
             ELSE false END) valid FROM position`,
         [geo,point,...bounds,Number(run.sourceEvidence.crs.slice(5)),geometries,HALO])).rows[0];
       if(!valid?.valid)discoveryFail("candidate_geometry","candidate geometry is invalid or outside its owned native cell");
-      if(candidate.kind==='CLIFF_TO_APRON'&&!await admitRockfallArea(c,candidate.location,jobId,policy))continue;
+      if(candidate.kind==='CLIFF_TO_APRON'&&!candidate.measurementStatus&&!await admitRockfallArea(c,candidate.location,jobId,policy))continue;
       // Intersection and shape agreement retain adjacent separate boulders. No radius-wide suppression.
       const matches=(await c.query<{id:string;physical_place_id:string|null}>(`SELECT o.id,b.id physical_place_id FROM rockdev.discovery_objects o
         LEFT JOIN rockdev.discovery_effective_observations h ON h.object_id=o.id
@@ -488,7 +488,7 @@ export class DiscoveryService {
       const geology=await discoveryGeology(c,candidate.sourceFace??candidate.footprint,candidate.kind);
       const exclusions=await discoveryArtificialExclusions(c,candidate.footprint,candidate.kind,candidate.sourceFace,candidate.base,candidate.location);
       exclusions.push(...await polygonCandidateExclusions(c,candidate.sourceFace??candidate.footprint,run.sourceEvidence.crs));
-      if(candidate.reviewFlags.includes("OBJECT_EXTENT_UNRESOLVED"))exclusions.push("OBJECT_EXTENT_UNRESOLVED");
+      if(!candidate.measurementStatus&&candidate.reviewFlags.includes("OBJECT_EXTENT_UNRESOLVED"))exclusions.push("OBJECT_EXTENT_UNRESOLVED");
       const excluded=exclusions.length>0;
       const payload={...candidate,geology:geology.assessment,geologicalGate:geology.gate,exclusionReasons:exclusions};
       const score=Math.max(0,Math.min(1,candidate.score+geology.rankingAdjustment));
@@ -556,7 +556,7 @@ export class DiscoveryService {
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))]]):{rows:[]};
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
-      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded}));
+      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{})}));
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
     }),signal);
@@ -582,7 +582,7 @@ export class DiscoveryService {
       (SELECT e->>'reason' FROM jsonb_array_elements(r.receipt->'omittedPointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) omission
       FROM rockdev.discovery_candidates c JOIN rockdev.discovery_receipts r ON r.job_id=c.job_id
       WHERE c.id=$1 AND r.receipt->>'status'='COMPLETED' LIMIT 1`,[row.id])).rows[0]:undefined;
-    return DiscoveryCandidateSchema.parse({candidateId:id,scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
+    return DiscoveryCandidateSchema.parse({candidateId:id,scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(row.payload.measurementStatus?{measurementStatus:row.payload.measurementStatus}:{}),...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
       ...(row.payload.scanFreshness?{scanFreshness:row.payload.scanFreshness}:{}),
       ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
       status:row.place_lifecycle??"UNREVIEWED",reviewedPlaceId:row.reviewed_place_id??null,

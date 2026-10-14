@@ -308,7 +308,7 @@ try{
  const replacement=(await db.query('SELECT b.id,b.inputs FROM rockdev.scanning_selection_batches l JOIN rockdev.scanning_manual_batches b ON b.id=l.batch_id WHERE l.selection_id=$1 AND l.active',[pendingSelection])).rows[0];
  check('outstanding-old-revision-request-is-reprepared',replacement.id!==pendingBatch&&replacement.inputs.configuration.scannerRevision===implementation);
  const preserved=(await db.query('SELECT * FROM rockdev.scanning_manual_cells WHERE request_id=$1 AND cell_x=2',[replacement.id])).rows[0];
- check('repreparation-keeps-completed-cell-and-provenance',preserved.state==='SCANNED'&&preserved.detail.preservedFromBatch===pendingBatch);
+ check('new-revision-repreparation-resets-completion-credit',preserved.state!=='SCANNED'&&!preserved.detail.preservedFromBatch);
  check('repreparation-does-not-rewrite-old-cells',pendingHistory===sha((await db.query('SELECT * FROM rockdev.scanning_manual_cells WHERE request_id=$1 ORDER BY cell_x',[pendingBatch])).rows));
  console.log(JSON.stringify({passed:true,checks,snapshots}));
 }catch(error){console.log(JSON.stringify({passed:false,checks,error:String(error.stack)}));process.exitCode=1;}

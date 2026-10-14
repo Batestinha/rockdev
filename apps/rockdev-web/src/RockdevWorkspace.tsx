@@ -2175,7 +2175,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
                       <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
-                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show candidates needing review / exclusions")}</Checkbox>
+                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show excluded candidates")}</Checkbox>
                       <label className="detector-field-label">
                         <Typography.Text>{t("Minimum ranking score")}</Typography.Text>
                         <InputNumber
@@ -2197,7 +2197,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       {!visibleDetectorCandidates.length?<p>{t(detectorCandidates.length?'No candidates match these filters.':'No candidates in this view.')}</p>:null}
                       <div className="discovery-candidate-list">{visibleDetectorCandidates.slice((Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))-1)*50,Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))*50).map(candidate=><Button key={candidate.candidateId} block
                         aria-pressed={selectedDetectorCandidateId===candidate.candidateId} onClick={()=>selectDetectorCandidate(candidate.candidateId)}>
-                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}{candidate.superseded?` · ${t('Superseded')}`:candidate.scannerRevision&&!candidate.scannerRevision.current?` · ${t('Older revision')}`:''}
+                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}{candidate.measurementStatus&&(candidate.measurementStatus.material==='UNCERTAIN'||candidate.measurementStatus.extent==='PARTIAL')?` · ${t('Uncertain')}`:''}{candidate.superseded?` · ${t('Superseded')}`:candidate.scannerRevision&&!candidate.scannerRevision.current?` · ${t('Older revision')}`:''}
                       </Button>)}</div>
                       {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
                       {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}

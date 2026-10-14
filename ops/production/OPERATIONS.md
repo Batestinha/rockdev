@@ -596,3 +596,44 @@ If the final migration or smoke test fails, keep the new API read only and use
 a corrective forward release. An old app image cannot run after assignment
 tables are dropped. Monitor lease contention and expiry, stream reconnects,
 offline stale/revoked results, and v6 projection lag.
+
+## Native point presence and paused queue recovery
+
+`point-prominence-faces-v2` separates rock presence from base measurements.
+Boulders and short cliffs retain the 2–10 m height range; large source faces have
+an observed height above 20 m. Sloped or unobserved bases never suppress them.
+Candidate ranks are not probabilities. Uncertainty is visible by default while
+mandatory geology, urban and open/inland-water exclusions remain enforced.
+
+Deploy compatible contracts, API, web, native worker and operator readers with
+append-only migrations 306–309. A scientific change needs a new implementation
+revision and provisional bootstrap; an operational pipeline receipt is not a
+substitute. Preserve SSD hot paths, existing I/O limits and pressure admission.
+
+Before recovery, retain a checksummed queue snapshot and the original REORDER
+audit ID. Keep the manual queue paused, pause global scanning and hold an idle
+worker boundary. In the released operator image, run:
+
+```sh
+node --import tsx scripts/recover-scanner-revision.ts \
+  --manifest /recovery/manifest.json --snapshot /recovery/snapshot.json \
+  --activation /recovery/activation.json
+```
+
+The optional activation file binds `workerImageDigest`, `previousReceiptSha256`
+and verified `waterSnapshotId`. Activation and queue recovery share one
+transaction; dry-run rolls everything back. Repeat the exact inputs with
+`--apply` after inspecting the preview. The command rejects changed queue or
+selection revisions and unaudited order, and is idempotent by request ID.
+It reopens completed faulty requests, creates new immutable batches without old
+terminal credit, retires unfinished faulty jobs and invalidates their completion
+credit across overlapping requests. Source selections, completed receipts,
+previous masks, completion events and independent human evidence stay intact.
+Restore the prior global scan control after successful recovery, keeping the
+manual queue paused for the user. Verify ordering, zero old-revision credit,
+shared-cell deduplication and preserved receipts before releasing the boundary.
+
+Full-cell native replay and API publication are bounded regressions, not national
+precision/recall qualification. Independent positive observations without a
+candidate are retained as source-bound proposal evidence; unreviewed areas,
+views and unmatched observations never become automatic negative labels.
