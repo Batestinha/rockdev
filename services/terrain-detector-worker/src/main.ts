@@ -11,15 +11,27 @@ if (runOnceValue !== "true" && runOnceValue !== "false") {
   throw new Error("ROCKDEV_HEAVY_RUN_ONCE must be exactly true or false");
 }
 const runOnce = runOnceValue === "true";
+const pipeline=process.env.ROCKDEV_PIPELINE_MEMBER==='true';
+const quantum=Number(process.env.TOPOMARE_WORK_QUANTUM_SECONDS??780);
+if(!Number.isInteger(quantum)||quantum<60||quantum>86400)throw Error('Invalid worker quantum');
+const deadline=performance.now()+Math.min(780,quantum)*1000-60000;
+const ready=()=>writeFile('/tmp/rockdev-terrain-detector-ready',new Date().toISOString(),{mode:0o600});
+await ready();
+const heartbeat=setInterval(()=>{void ready().catch(()=>undefined);},30000);heartbeat.unref();
+let progressed=false;
 let stopped = false;
 const stop = () => { stopped = true; worker.requestStop(); };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
-while (!stopped) {
+while (!stopped&&(!runOnce||performance.now()<deadline)) {
   if(retentionOnly){const cleaned=await worker.cleanupScratch();process.stdout.write(JSON.stringify(cleaned)+'\n');if(!cleaned.jobs)break;continue;}
   const worked = await worker.runOnce();
-  await writeFile("/tmp/rockdev-terrain-detector-ready", new Date().toISOString(), { mode: 0o600 });
-  if (runOnce) break;
-  if (!worked) await new Promise((resolve) => setTimeout(resolve, config.pollMilliseconds));
+  progressed=progressed||worked;await ready();
+  if(runOnce&&!pipeline)break;
+  if(!worked||worker.waitingForResources)await new Promise(resolve=>setTimeout(resolve,pipeline?5000:config.pollMilliseconds));
 }
+
+clearInterval(heartbeat);
+if(runOnce)console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',outcome:worker.waitingForResources?'deferred':progressed?'progressed':'idle',
+ reason:worker.waitingForResources?'io_pressure':progressed?'scan_progress':'no_ready_input',retryAt:worker.waitingForResources?new Date(Date.now()+30000).toISOString():null}));

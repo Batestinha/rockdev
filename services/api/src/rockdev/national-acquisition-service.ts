@@ -14,6 +14,9 @@ import {refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {scanningEligibleAcquisitionIdsCtes} from './scanning-acquisition-frontier.js';
 
 const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
+  AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_jobs j WHERE j.id=cell.acquisition_job_id
+    AND (SELECT count(*) FROM rockdev.dgt_raw_publications p WHERE p.job_id=j.id)=
+      (SELECT count(*) FROM rockdev.dgt_acquisition_inventory i WHERE i.preview_id=j.preview_id))
   AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id
     AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.receipt->'objects') o WHERE o->>'gdalProfile' IN ('DGT_MDT_50CM_GEOTIFF_V1','DGT_LAZ_14_V1')))
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=cell.id)
@@ -276,6 +279,19 @@ export class NationalAcquisitionService {
     const c=await this.pool.connect();try{await c.query("BEGIN");
       await c.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-acquisition-registration',0))");
+      // New native acquisitions have already published immutable file metadata.
+      // Their complete-area receipt closes acquisition, without another file pass.
+      const closed=(await c.query<{id:string;acquisition_job_id:string}>(`UPDATE rockdev.national_acquisition_cells cell
+        SET state='COMPLETED',updated_at=clock_timestamp() WHERE cell.state='REGISTER'
+        AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id)
+        AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_jobs j WHERE j.id=cell.acquisition_job_id
+          AND (SELECT count(*) FROM rockdev.dgt_raw_publications p WHERE p.job_id=j.id)>0
+          AND (SELECT count(*) FROM rockdev.dgt_raw_publications p WHERE p.job_id=j.id)=
+            (SELECT count(*) FROM rockdev.dgt_acquisition_inventory i WHERE i.preview_id=j.preview_id))
+        RETURNING cell.id,cell.acquisition_job_id`)).rows;
+      for(const cell of closed){const evidence={contract:'topomare.rockdev.incremental-registration.v1',acquisitionJobId:cell.acquisition_job_id};
+        await c.query(`INSERT INTO rockdev.national_acquisition_events(id,cell_id,event,evidence,evidence_sha256)
+          VALUES($1,$2,'FILE_METADATA_REGISTERED',$3,$4)`,[randomUUID(),cell.id,JSON.stringify(evidence),discoveryDigest(evidence)]);}
       // Upgrade already queued/retrying registration work through the same
       // preflight as new work, without rewriting its payload or attempt history.
       const existing=await c.query<{id:string;payload:unknown}>(`SELECT j.id,j.payload FROM rockdev.discovery_jobs j

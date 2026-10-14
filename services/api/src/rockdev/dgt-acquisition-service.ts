@@ -1,3 +1,5 @@
+import {NationalRawAssetsService} from './national-raw-assets-service.js';
+import {pointDownloadPlan} from './incremental-source-service.js';
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
@@ -760,7 +762,7 @@ export class RockdevDgtAcquisitionService {
       Boolean(await this.approvedImageQuarantine(this.pool, agentImageDigest));
   }
 
-  async nextAcquisitionJob(workerInstanceId: string) {
+  async nextAcquisitionJob(workerInstanceId: string,pipeline?:"incremental-files-v1") {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -768,6 +770,8 @@ export class RockdevDgtAcquisitionService {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job', 0))",
       );
+      const frontier=pipeline?await pointDownloadPlan(client):undefined;
+      if(frontier)await new NationalRawAssetsService(this.pool).prepareFrontier(frontier.missing,client);
       const active = await client.query<{ job_id: string }>(`
       SELECT event.job_id
       FROM rockdev.dgt_acquisition_job_events event
@@ -799,9 +803,28 @@ export class RockdevDgtAcquisitionService {
         coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'phase')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
         coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'band')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
         coalesce((SELECT (rockdev.discovery_acquisition_priority(a)->>'score')::int FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0) DESC,
-        job.queued_at, job.id LIMIT 1`,
-    [active.rows[0]?.job_id ?? null]);
-      let row = result.rows[0];
+        job.queued_at, job.id LIMIT 64`,
+    [pipeline?null:active.rows[0]?.job_id ?? null]);
+      let itemOrder:number[]|undefined;
+      let row:JobDbRow|undefined;
+      for(const candidate of result.rows){
+        const national=(await client.query(`SELECT 1 FROM rockdev.national_acquisition_cells a
+          JOIN rockdev.national_acquisition_plans p ON p.id=a.plan_id
+          WHERE a.acquisition_job_id=$1 AND p.configuration->>'engine'='POINT_CLOUD_V1'`,[candidate.id])).rowCount;
+        const order=pipeline&&national?frontier!.orders.get(candidate.id)??[]:undefined;
+        if(order?.length===0&&candidate.state!=='CANCEL_REQUESTED'){
+          const complete=(await client.query<{complete:boolean}>(`SELECT
+            (SELECT count(*) FROM rockdev.dgt_raw_publications WHERE job_id=$1)=
+            (SELECT count(*) FROM rockdev.dgt_acquisition_inventory WHERE preview_id=$2) complete`,[candidate.id,candidate.preview_id])).rows[0]!.complete;
+          if(!complete)continue;
+        }
+        const claimed=(await client.query(`SELECT 1 FROM rockdev.dgt_acquisition_claims c
+          WHERE c.job_id=$1 AND c.worker_instance_id<>$2 AND
+            GREATEST(c.lease_expires_at,coalesce((SELECT max(h.lease_expires_at) FROM rockdev.dgt_acquisition_claim_heartbeats h WHERE h.claim_id=c.id),c.lease_expires_at))>clock_timestamp()
+          ORDER BY c.claimed_at DESC,c.id DESC LIMIT 1`,[candidate.id,workerInstanceId])).rowCount;
+        if(claimed)continue;
+        row=candidate;itemOrder=order;break;
+      }
       if (!row) {
         const recoverable = await this.approvedImageQuarantine(client, this.agentImageDigest);
         if (recoverable) {
@@ -817,7 +840,8 @@ export class RockdevDgtAcquisitionService {
               VALUES($1,$2,'QUEUED',$3,'rockdev.dgt.worker',clock_timestamp())`,
               [eventId, recoverable.jobId, this.digest({ eventId, ...detail })]);
             await this.enqueue(client, recoverable.jobId, "dgt.job.resumed", detail);
-            row = (await client.query<JobDbRow>(`${this.jobQuery()} WHERE job.id=$1`, [recoverable.jobId])).rows[0];
+            // Re-enter the ordinary bounded frontier selection on the next tick.
+            // Recovery must never bypass its item order or live-claim checks.
           }
         }
       }
@@ -914,8 +938,9 @@ export class RockdevDgtAcquisitionService {
         FROM rockdev.dgt_acquisition_publication_intents
         WHERE job_id = $1 ORDER BY item_ordinal
       `, [row.id]);
+      if(pipeline)await client.query(`INSERT INTO rockdev.dgt_pipeline_claims(claim_id,protocol) VALUES($1,$2) ON CONFLICT DO NOTHING`,[claim.id,pipeline]);
       const work = RockdevDgtAgentAcquisitionWorkSchema.parse({
-        kind: "ACQUISITION",
+        kind: "ACQUISITION",...(pipeline?{pipeline}:{}),...(itemOrder?{itemOrder}:{}),
         claim: {
           claimId: claim.id,
           workerInstanceId: claim.worker_instance_id,
@@ -1602,6 +1627,8 @@ export class RockdevDgtAcquisitionService {
       `, [event.retentionEventId, event.jobId, event.itemOrdinal ?? null, event.action,
         event.objectKeySha256, event.reasonCode, event.eligibleAt,
         event.acknowledgedAt ?? null, event.evidenceSha256]);
+      if(event.action==='PURGE_ACKNOWLEDGED')await client.query(`DELETE FROM rockdev.dgt_staging_reservations
+        WHERE job_id=$1 AND ($2::integer IS NULL OR item_ordinal=$2)`,[event.jobId,event.itemOrdinal??null]);
       await client.query("COMMIT");
       return { retentionEventId: event.retentionEventId, recorded: true };
     } catch (error) {
@@ -1838,7 +1865,10 @@ export class RockdevDgtAcquisitionService {
                    )
                  ) AS previous_complete
         `, [event.jobId, event.itemOrdinal]);
-        if (!item.rows[0]?.valid || !item.rows[0].previous_complete) {
+        const incremental=(await client.query(`SELECT 1 FROM rockdev.dgt_pipeline_claims p
+          JOIN rockdev.dgt_acquisition_claims c ON c.id=p.claim_id WHERE c.job_id=$1
+          AND c.id=(SELECT id FROM rockdev.dgt_acquisition_claims WHERE job_id=$1 ORDER BY claimed_at DESC,id DESC LIMIT 1)`,[event.jobId])).rowCount;
+        if (!item.rows[0]?.valid || !item.rows[0].previous_complete&&!incremental) {
           throw new RockdevDgtAcquisitionError(
             "agent_submission_mismatch",
             "DGT item event is outside the frozen sequential inventory",
@@ -1869,6 +1899,7 @@ export class RockdevDgtAcquisitionService {
         ) VALUES ($1,$2,$3::rockdev.dgt_acquisition_job_state,$4,$5,$6,'rockdev.dgt.worker',$7)
       `, [event.eventId, event.jobId, state, event.itemOrdinal ?? null,
         event.evidenceSha256, event.sanitizedFailureCode ?? null, event.occurredAt]);
+      if(event.event==='ITEM_PUBLISHED')await client.query('DELETE FROM rockdev.dgt_staging_reservations WHERE job_id=$1 AND item_ordinal=$2',[event.jobId,event.itemOrdinal]);
       await client.query("COMMIT");
       return { eventId: event.eventId, recorded: true };
     } catch (error) {

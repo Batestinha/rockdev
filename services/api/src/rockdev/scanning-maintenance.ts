@@ -86,7 +86,8 @@ export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown
         throw error;
       }
       const registered=await discoveryTransaction(pool,c=>queueScanningRegistration(c,input=>service.register(input,null,c)));
-      busy=busy||registered;
+      const ready=await service.registerReadyCells();
+      busy=busy||registered||ready>0;
       failures=0;
     }catch(error){failures=Math.min(6,failures+1);report(error);}
     finally{if(!stopped){

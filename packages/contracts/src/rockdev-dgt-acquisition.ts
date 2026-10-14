@@ -578,7 +578,10 @@ export type RockdevDgtAgentJobEvent = z.infer<typeof RockdevDgtAgentJobEventSche
 
 export const RockdevDgtWorkerQuerySchema = z.object({
   workerInstanceId: UuidSchema,
-}).strict();
+  pipeline: z.literal("incremental-files-v1").optional(),
+  status:z.literal("1").optional(),jobId:UuidSchema.optional(),claimId:UuidSchema.optional(),
+}).strict().refine(v=>Boolean(v.status)===(Boolean(v.jobId)&&Boolean(v.claimId))&&Boolean(v.jobId)===Boolean(v.claimId),
+  {message:"Status probes require an exact job and claim identity"});
 
 export const RockdevDgtAcquisitionClaimSchema = z.object({
   claimId: UuidSchema,
@@ -723,6 +726,8 @@ export const RockdevDgtAgentPreviewWorkSchema = z.object({
 
 export const RockdevDgtAgentAcquisitionWorkSchema = z.object({
   kind: z.literal("ACQUISITION"),
+  pipeline: z.literal("incremental-files-v1").optional(),
+  itemOrder: z.array(z.number().int().min(0).max(4999)).max(5000).optional(),
   claim: RockdevDgtAcquisitionClaimSchema,
   job: RockdevDgtAcquisitionJobSchema,
   catalogSha256: Sha256Schema,
@@ -735,6 +740,8 @@ export const RockdevDgtAgentAcquisitionWorkSchema = z.object({
   publicationIntents: z.array(RockdevDgtPublicationIntentSchema).max(5_000),
 }).strict().superRefine((work, context) => {
   const ordinals = new Set(work.inventory.map((item) => item.ordinal));
+  if(work.itemOrder&&(work.pipeline!=='incremental-files-v1'||new Set(work.itemOrder).size!==work.itemOrder.length||
+    work.itemOrder.some(ordinal=>!ordinals.has(ordinal))))context.addIssue({code:'custom',path:['itemOrder'],message:'File order must bind unique inventory ordinals and the incremental protocol'});
   const validations = new Map(work.itemValidations.map((item) => [item.itemOrdinal, item]));
   if (validations.size !== work.itemValidations.length ||
       work.itemValidations.some((item) => item.jobId !== work.job.jobId || !ordinals.has(item.itemOrdinal))) {

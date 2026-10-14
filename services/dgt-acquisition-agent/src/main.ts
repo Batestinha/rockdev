@@ -1,3 +1,4 @@
+import {PipelineIoGate} from '@topomare/rockdev-contracts/pipeline-io';
 import { loadConfig } from "./config.js";
 import { DgtAcquisitionAgent, sanitizedFailureCode } from "./agent.js";
 import { writeFile } from "node:fs/promises";
@@ -29,6 +30,7 @@ const readinessHeartbeat = setInterval(() => {
 }, 30_000);
 readinessHeartbeat.unref();
 
+const ioGate=new PipelineIoGate();
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => { stopping = true; });
@@ -38,19 +40,20 @@ while (!stopping) {
   let worked = false;
   try {
     const started = performance.now();
-    // Acquisition work always starts from current provider metadata. The
-    // catalog-only light job exits after recording its immutable observation.
-    if (runOnce && config.enabled) await agent.refreshCatalog();
+    // Catalog refresh has its own light admission. Frozen acquisition inventories
+    // retain their reviewed metadata without refetching the catalog each quantum.
+    if (runOnce && config.enabled && workJob === "rockdev-source-refresh") await agent.refreshCatalog();
     if (!stopping && workJob !== "rockdev-source-refresh") {
       if (runOnce) {
         const remaining = Math.max(0, quantumMilliseconds - (performance.now() - started));
         // An explicit admission exhausted by catalog work must not start a file.
-        if (quantumMilliseconds === 0 || remaining > 0) await runDgtQuantum(agent, {
+        if (quantumMilliseconds === 0 || remaining > 0) await runDgtQuantum({tick:stop=>agent.tick(()=>stop()||!ioGate.allowed('download')),waitingForResources:()=>agent.waitingForResources()}, {
           milliseconds: remaining,
           stopped: () => stopping,
+          waitForWork:process.env.ROCKDEV_PIPELINE_MEMBER==='true',
           afterStep: () => writeFile(readinessPath, "ready\n", { mode: 0o600 }),
         });
-      } else worked = await agent.tick(() => stopping);
+      } else worked = await agent.tick(() => stopping||!ioGate.allowed('download'));
     }
   }
   catch (error) {
@@ -71,3 +74,9 @@ while (!stopping) {
     await new Promise((resolve) => setTimeout(resolve, config.pollMilliseconds));
   }
 }
+
+clearInterval(readinessHeartbeat);
+if(runOnce&&!process.exitCode)console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',
+ outcome:agent.waitingForResources()||!ioGate.allowed('download')?'deferred':'progressed',
+ reason:agent.waitingForResources()?'storage_or_io_wait':!ioGate.allowed('download')?'io_pressure':'acquisition_progress',
+ retryAt:agent.waitingForResources()||!ioGate.allowed('download')?new Date(Date.now()+30000).toISOString():null}));

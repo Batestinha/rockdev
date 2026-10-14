@@ -1,5 +1,10 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Stored files become scan inputs independently. A cell can scan when all files covering it and its surrounding area are ready.": "Os ficheiros guardados ficam disponíveis individualmente. Uma célula pode ser analisada quando todos os ficheiros da célula e da área envolvente estiverem prontos.",
+  "Downloads follow the next cells in the scan queue. Currently {value2} processing jobs are pending.": "Os descarregamentos seguem as próximas células da fila. Há {value2} tarefas de processamento pendentes.",
+  "Register file metadata": "Registar metadados dos ficheiros",
+  "Files are hashed during download and checked before publication. Scanning can use ready files while later files download. Counts exclude partial transfers.": "A integridade é calculada durante o descarregamento e verificada antes da publicação. A análise pode usar os ficheiros prontos enquanto outros são descarregados. As contagens excluem transferências parciais.",
+
   "Cell selection mode": "Modo de seleção de células",
   "Select / deselect": "Selecionar / remover",
   "Tap or drag to select or deselect cells. Use Add or Remove to edit an area. Space-drag pans the map.": "Toque ou arraste para selecionar ou remover células. Use Adicionar ou Remover para alterar uma área. Espaço e arrastar desloca o mapa.",
@@ -1232,6 +1237,11 @@ export const portugueseInterface: Record<string,string> = {
   "Starting worker": "A iniciar o processo",
   "Preparing survey grid": "A preparar a grelha de levantamento",
   "Evaluating priority rules": "A avaliar regras de prioridade",
+  "Checking retained source verification": "A conferir a verificação guardada das fontes",
+  "Preparing LiDAR points": "A preparar os pontos LiDAR",
+  "Decoding source points": "A descodificar os pontos de origem",
+  "Saving a resumable checkpoint": "A guardar o progresso para retomar",
+  "Waiting for server I/O capacity": "A aguardar capacidade de leitura e escrita do servidor",
   "Checking source files": "A verificar ficheiros de origem",
   "Preparing LiDAR raster": "A preparar a matriz LiDAR",
   "Preparing imagery raster": "A preparar a matriz de imagens",

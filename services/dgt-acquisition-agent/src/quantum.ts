@@ -8,11 +8,12 @@ export function dgtQuantumMilliseconds(value: string | undefined): number {
 }
 
 /** Serial, independently receipted steps; never another worker or scheduler slot. */
-export async function runDgtQuantum(agent: { tick: (shouldYield: () => boolean) => Promise<boolean> }, options: {
+export async function runDgtQuantum(agent: { tick: (shouldYield: () => boolean) => Promise<boolean>; waitingForResources?: () => boolean }, options: {
   milliseconds: number;
   stopped: () => boolean;
   afterStep: () => Promise<void>;
   now?: () => number;
+  waitForWork?: boolean;
 }): Promise<number> {
   const now = options.now ?? (() => performance.now());
   const started = now();
@@ -21,11 +22,14 @@ export async function runDgtQuantum(agent: { tick: (shouldYield: () => boolean) 
   const shouldYield = () => options.stopped() ||
     (options.milliseconds > 0 && now() - started >= options.milliseconds);
   let steps = 0;
-  while (!options.stopped() && steps < 64 && (steps === 0 || now() - started < options.milliseconds)) {
+  while (!options.stopped() && steps < (options.waitForWork?1000:64) && (steps === 0 || now() - started < options.milliseconds)) {
     const worked = await agent.tick(shouldYield);
     steps++;
     await options.afterStep();
-    if (!worked) break;
+    if (!worked || agent.waitingForResources?.()) {
+      if (!options.waitForWork) break;
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
   }
   return steps;
 }

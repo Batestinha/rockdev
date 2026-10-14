@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./pipeline-io": {
+      "types": "./dist/pipeline-io.d.ts",
+      "default": "./dist/pipeline-io.js"
     }
   },
   "scripts": {

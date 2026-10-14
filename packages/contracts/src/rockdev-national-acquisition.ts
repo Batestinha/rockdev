@@ -14,9 +14,9 @@ export const NationalAcquisitionWorkSchema=z.object({
   configuration:NationalAcquisitionConfigurationSchema,receipt:RockdevDgtAcquisitionReceiptV2Schema,
 }).strict();
 export type NationalAcquisitionWork=z.infer<typeof NationalAcquisitionWorkSchema>;
-const RawObjectSchema=z.object({operationId:UuidSchema,sha256:Sha256Schema,byteSize:z.number().int().positive().max(2*1024**3),
+const RawObjectSchema=z.object({operationId:UuidSchema,sha256:Sha256Schema,byteSize:z.number().int().positive().max(64*1024**3),
   objectKey:z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u)}).strict();
 const exactObjectKey=(v:{objectKey:string;sha256:string})=>v.objectKey===`sha256/${v.sha256.slice(0,2)}/${v.sha256}`;
 export const NationalRawEvictionSchema=RawObjectSchema.refine(exactObjectKey,"object key must bind the exact content digest");
-export const NationalRawReacquisitionSchema=RawObjectSchema.extend({acquisitionJobId:UuidSchema,
+export const NationalRawReacquisitionSchema=RawObjectSchema.extend({acquisitionJobId:UuidSchema,publicationIntentId:UuidSchema.optional(),
   inventory:RockdevDgtInventoryItemSchema,policy:RockdevDgtCollectionPolicySchema}).strict().refine(exactObjectKey,"object key must bind the exact content digest");

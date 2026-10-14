@@ -17,7 +17,7 @@ from pathlib import Path
 import resource
 import subprocess
 import time
-from point_io import partition_sources, PreparationYield, should_yield
+from point_io import partition_sources, PreparationYield, should_yield, progress
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -417,6 +417,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
         if sum(len(v[0] or b"") for v in candidate_points.values()) > CELL_EXCERPT_LIMIT:
             raise ValueError("checkpoint exceeds excerpt budget")
     def save_checkpoint():
+        progress(directory,'CHECKPOINTING')
         write_json(checkpoint, {"contract": "topomare.rockdev.point-cloud-checkpoint.v1", "binding": binding,
             "workSha256": work.get("workSha256"), "workerImageDigest": work.get("workerImageDigest"),
             "completed": completed, "counts": [total_core, eligible_core, excluded_core], "candidates": candidates,
@@ -425,11 +426,12 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
     try:
         partitions, assets = partition_sources(preparation, source_root, acquisition_root, directory, pdal,
             started + max(0, time_budget - 60), work.get("verifiedInputs", []), cache_root)
-    except PreparationYield:
+    except PreparationYield as pause:
         save_checkpoint()
-        return {"status": "CHECKPOINT", "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}
+        return {"status": "CHECKPOINT", "resourceWait": bool(str(pause)), "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}
     try:
         for x, y in windows[completed:]:
+            progress(directory,'GEOMETRY',completed,len(windows))
             if should_yield(started + max(0, time_budget-60)):
                 save_checkpoint()
                 return {"status": "CHECKPOINT", "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}

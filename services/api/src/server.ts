@@ -1011,7 +1011,8 @@ export function createServer(input: {
     authorized(request, reply, "rockdev.dgt.worker", async () => {
       try {
         const query = RockdevDgtWorkerQuerySchema.parse(request.query);
-        const work = await dgtAcquisition.nextAcquisitionJob(query.workerInstanceId);
+        if(query.status)return await nationalRawAssets.acquisitionStatus({contract:"topomare.rockdev.acquisition-status.v1",jobId:query.jobId,claimId:query.claimId,workerInstanceId:query.workerInstanceId});
+        const work = await dgtAcquisition.nextAcquisitionJob(query.workerInstanceId,query.pipeline);
         return work ?? reply.code(204).send();
       } catch (error) { return domainError(error, reply); }
     }));
@@ -1145,13 +1146,19 @@ export function createServer(input: {
 
   for(const action of ["claim","evictions","removed","reacquired","failed"] as const) server.post(`/internal/v1/rockdev/dgt-raw-assets/${action}`,async(request,reply)=>
     authorized(request,reply,"rockdev.dgt.worker",async()=>{
-      try{if(action==="evictions") {const b=z.object({recoverOnly:z.boolean()}).strict().parse(request.body);return await nationalRawAssets.evict(b.recoverOnly);}
+      try{if(action==="evictions") {const b=z.object({recoverOnly:z.boolean(),requiredBytes:z.number().int().nonnegative().max(64*1024**3).optional()}).strict().parse(request.body);return await nationalRawAssets.evict(b.recoverOnly,b.requiredBytes);}
       if(action==="claim") {
+        if((request.body as {contract?:string})?.contract==='topomare.rockdev.raw-scrub-claim.v1')return await nationalRawAssets.claimScrub(request.body)??reply.code(204).send();
+        if((request.body as {contract?:string})?.contract==='topomare.rockdev.raw-storage.v1')return await nationalRawAssets.reserveFile(request.body);
         z.object({}).strict().parse(request.body);
         return await nationalRawAssets.claim()??reply.code(204).send();
       }
       if(action==="removed")return await nationalRawAssets.removed(request.body);
-      if(action==="reacquired")return await nationalRawAssets.reacquired(request.body);
+      if(action==="reacquired"){
+        if((request.body as {contract?:string})?.contract==='topomare.rockdev.raw-scrub-result.v1')return await nationalRawAssets.scrubbed(request.body);
+        const result=await nationalRawAssets.reacquired(request.body);
+        await discovery.registerReadyCells();return result;
+      }
       return await nationalRawAssets.failed(request.body);
     }catch(e){return domainError(e,reply);}
   }));

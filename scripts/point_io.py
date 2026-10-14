@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+import re
 import numpy as np
 from verified_raw import open_raw
 
@@ -39,17 +40,47 @@ def atomic(path, value):
     temporary.replace(path)
 
 
+_pressure = {"next": 0, "held": False, "recovery": 0, "valid": False}
+
+
 def should_yield(deadline):
     if time.monotonic() >= deadline:
         return True
     control = os.environ.get("ROCKDEV_PIPELINE_CONTROL")
     if control:
         try:
-            info = json.loads(Path(control).read_bytes())
-            return info["expiresAtMs"] < time.time() * 1000 or not info["bulkAllowed"]
+            fd = os.open(control, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                data = os.read(fd, 4097)
+            finally:
+                os.close(fd)
+            if len(data) > 4096:
+                return True
+            info = json.loads(data)
+            now = time.time() * 1000
+            return not now <= info["expiresAtMs"] <= now + 30000 or info["bulkAllowed"] is not True
         except (OSError, ValueError, KeyError):
             return True
-    return False
+    now = time.monotonic()
+    if now >= _pressure["next"]:
+        _pressure["next"] = now + 5
+        try:
+            value = float(re.search(r"^full avg10=(\d+(?:\.\d+)?) ", Path('/proc/pressure/io').read_text(), re.M)[1])
+            if not 0 <= value <= 100:
+                raise ValueError('Invalid host pressure')
+            if value >= 10:
+                _pressure["held"] = True
+            _pressure["recovery"] = _pressure["recovery"] + 1 if value <= 2 else 0
+            if _pressure["recovery"] >= 4:
+                _pressure["held"] = False
+            _pressure["valid"] = True
+        except (OSError, ValueError, TypeError):
+            _pressure.update(held=True, valid=False, recovery=0)
+    return not _pressure["valid"] or _pressure["held"]
+
+
+def progress(directory, stage, completed=0, total=1):
+    atomic(Path(directory) / 'runtime-progress.json', {"stage": stage, "completedSteps": completed, "totalSteps": max(1, total)})
 
 
 class Cache:
@@ -77,9 +108,18 @@ class Cache:
         existing = self.db.execute("SELECT bytes FROM entries WHERE key=?", (key,)).fetchone()
         incoming = max(0, size - (existing[0] if existing else 0))
         used = self.db.execute("SELECT coalesce(sum(bytes),0) FROM entries").fetchone()[0]
+        # The host's hot tier stops all writers below 25% free. Account for
+        # unfinished partition writes as well as this incoming cache entry;
+        # reserved work may not have reached disk yet.
+        work_reserve = self.db.execute("SELECT coalesce(sum(bytes),0) FROM entries WHERE kind='work'").fetchone()[0]
+        if kind == 'work':
+            work_reserve += incoming
+        def available(disk):
+            reserve = disk.f_blocks * disk.f_frsize * .25
+            return disk.f_bavail * disk.f_frsize - incoming - work_reserve >= reserve
         for old, target, count in self.db.execute("SELECT key,path,bytes FROM entries WHERE kind='source' ORDER BY used,key").fetchall():
             disk = os.statvfs(self.root)
-            if used + incoming <= CACHE_BYTES and disk.f_bavail * disk.f_frsize - incoming >= disk.f_blocks * disk.f_frsize * .2:
+            if used + incoming <= CACHE_BYTES and available(disk):
                 break
             if old == key or old in protected:
                 continue
@@ -91,9 +131,9 @@ class Cache:
             self.db.execute("DELETE FROM entries WHERE key=?", (old,))
             used -= count
         disk = os.statvfs(self.root)
-        if used + incoming > CACHE_BYTES or disk.f_bavail * disk.f_frsize - incoming < disk.f_blocks * disk.f_frsize * .2:
+        if used + incoming > CACHE_BYTES or not available(disk):
             self.db.commit()
-            raise ValueError("POINT_CACHE_CAPACITY: release unreferenced preparation space before retrying")
+            raise PreparationYield("POINT_CACHE_CAPACITY")
         self.db.execute("INSERT INTO entries VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET bytes=excluded.bytes,used=excluded.used",
                         (key, str(path), size, kind, time.time()))
         self.db.commit()
@@ -219,6 +259,7 @@ def partition_sources(preparation, source_root, acquisition_root, directory, pda
     cache = Cache(cache_root or directory / "decoded-sources")
     try:
         cache.reserve("work-" + hashlib.sha256(str(directory).encode()).hexdigest(), WORK_BYTES, directory, "work")
+        progress(directory,'DECODING_POINTS',0,len(selected))
         for asset in selected:
             if should_yield(deadline):
                 raise PreparationYield()
@@ -236,6 +277,7 @@ def partition_sources(preparation, source_root, acquisition_root, directory, pda
                 cache.reserve(cache_key, index["count"] * CACHED_POINT.itemsize + 65536, folder, "source")
                 folder.mkdir(exist_ok=True, mode=0o700)
                 for start in range(0, index["count"], SOURCE_BATCH):
+                    progress(directory,'DECODING_POINTS',start // SOURCE_BATCH,math.ceil(index["count"] / SOURCE_BATCH))
                     chunk_key = f"{asset['sha256']}:{start}"
                     if chunk_key in state["completed"]:
                         continue

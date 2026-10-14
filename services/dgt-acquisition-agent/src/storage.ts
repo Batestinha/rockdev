@@ -1,4 +1,6 @@
-import {managedCapacity} from "./managed-geodata.js";
+import {PipelineYield,PipelineIoGate} from '@topomare/rockdev-contracts/pipeline-io';
+import {RawFileHasher, RAW_CHUNK_BYTES, rawIdentity, readRawRecord, saveRawRecord, verifyRawFile,
+  type VerifiedRawFile} from '@topomare/rockdev-contracts/native-file';
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -30,6 +32,7 @@ import { safeOpenStream, SafeNetworkError } from "./safe-network.js";
 export const MAXIMUM_DGT_FILE_BYTES = 64 * 1_073_741_824;
 export const MAXIMUM_DGT_JOB_BYTES = 128 * 1_073_741_824;
 export const DGT_STORAGE_RESERVE_BYTES = 128 * 1_073_741_824;
+const ioGate=new PipelineIoGate();
 const SYNC_INTERVAL_BYTES = 16 * 1_048_576;
 const ResumeSchema = z.object({
   schemaVersion: z.literal(1),
@@ -63,6 +66,7 @@ export class DgtStorageError extends Error {
       | "file_limit"
       | "gdal_rejected" | "pdal_rejected",
     message: string,
+    readonly requiredBytes=0,
   ) { super(message); }
 }
 
@@ -227,15 +231,18 @@ export async function assertCapacity(root: string, remainingBoundedBytes: number
       remainingBoundedBytes > MAXIMUM_DGT_JOB_BYTES) {
     throw new DgtStorageError("file_limit", "remaining acquisition bound is invalid");
   }
-  if(!await managedCapacity(root,remainingBoundedBytes))throw new DgtStorageError("storage_exhausted","managed geodata budget or 20 percent free reserve reached");
+  // Aggregate quota has already been reserved through the database before this
+  // file is opened. The local check protects this filesystem's actual free space.
   await assertDiskReserve(root,remainingBoundedBytes);
 }
 
 async function assertDiskReserve(root:string,remainingBoundedBytes:number):Promise<void> {
   const filesystem = await statfs(root, { bigint: true });
   const free=filesystem.bavail*filesystem.bsize-BigInt(remainingBoundedBytes);
-  if (free < BigInt(DGT_STORAGE_RESERVE_BYTES) || free*5n<filesystem.blocks*filesystem.bsize) {
-    throw new DgtStorageError("storage_exhausted", "storage cannot preserve its free-space reserve");
+  if (free < BigInt(DGT_STORAGE_RESERVE_BYTES) || free*4n<filesystem.blocks*filesystem.bsize) {
+    const required=Number((BigInt(DGT_STORAGE_RESERVE_BYTES)>filesystem.blocks*filesystem.bsize/4n
+      ?BigInt(DGT_STORAGE_RESERVE_BYTES):filesystem.blocks*filesystem.bsize/4n)-free);
+    throw new DgtStorageError("storage_exhausted", "storage cannot preserve its free-space reserve",Math.max(1,required));
   }
 }
 
@@ -244,6 +251,7 @@ export interface DownloadResult {
   byteSize: number;
   contentSha256: string;
   validator: ResponseValidator;
+  chunks: string[];
 }
 
 async function readResume(path: string): Promise<z.infer<typeof ResumeSchema> | undefined> {
@@ -266,11 +274,12 @@ async function writeResume(path: string, value: z.infer<typeof ResumeSchema>): P
   await rename(temporary, path);
 }
 
-async function hashPrefix(handle: FileHandle, size: number): Promise<ReturnType<typeof createHash>> {
-  const hash = createHash("sha256");
+async function hashPrefix(handle: FileHandle, size: number): Promise<RawFileHasher> {
+  const hash = new RawFileHasher();
   const buffer = Buffer.allocUnsafe(4 * 1_048_576);
   let offset = 0;
   while (offset < size) {
+    if(!ioGate.allowed('bulk'))throw new PipelineYield();
     const length = Math.min(buffer.length, size - offset);
     const read = await handle.read(buffer, 0, length, offset);
     if (read.bytesRead !== length) throw new DgtStorageError("unsafe_storage", "staging file changed while hashing");
@@ -353,7 +362,17 @@ export async function verifyPublishedObject(
 ): Promise<boolean> {
   if (objectKey !== `sha256/${sha256.slice(0, 2)}/${sha256}` ||
       !/^[a-f0-9]{64}$/u.test(sha256)) return false;
-  return verifyFile(join(root, "objects", objectKey), byteSize, sha256, true);
+  try {
+    await verifyRawFile(join(root, 'objects', objectKey), {byteSize, sha256}, {
+      shouldYield:()=>!ioGate.allowed('bulk'),
+      recordDirectories: [join(root, 'objects', 'verification')], writeDirectory: join(root, 'objects', 'verification'),
+    });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if ((error as NodeJS.ErrnoException).code === 'WORK_YIELD') throw new PipelineYield();
+    throw error;
+  }
 }
 
 export async function verifyStagingObject(
@@ -411,7 +430,9 @@ export async function downloadItem(input: {
   session: DgtProviderSession;
   remainingBoundedBytes: number;
   onProgress?: () => Promise<void>;
+  shouldYield?:()=>boolean;
 }): Promise<DownloadResult> {
+  if(input.shouldYield?.())throw new PipelineYield();
   const paths = itemPaths(input.root, input.jobId, input.item.ordinal);
   await mkdir(paths.directory, { recursive: false, mode: 0o700 }).catch(async (error: NodeJS.ErrnoException) => {
     if (error.code !== "EEXIST") throw error;
@@ -482,6 +503,7 @@ export async function downloadItem(input: {
         await input.onProgress?.();
         let unsynced = 0;
         for await (const rawChunk of response.stream) {
+          if(input.shouldYield?.()){await handle.datasync();throw new PipelineYield();}
           const chunk = Buffer.from(rawChunk as Uint8Array);
           if (metadata.size + chunk.length > responseFacts.totalBytes ||
               metadata.size + chunk.length > MAXIMUM_DGT_FILE_BYTES) {
@@ -514,6 +536,7 @@ export async function downloadItem(input: {
         if(response?.stream.errored===error&&!(error instanceof DgtStorageError)&&!(error instanceof SafeNetworkError))
           error=new SafeNetworkError('transport_failed','provider response stream failed');
         response?.stream.destroy();
+        if(error instanceof PipelineYield)throw error;
         if(error instanceof SafeNetworkError&&!['timeout','transport_failed'].includes(error.code))throw error;
         if (error instanceof DgtStorageError) {
           if (error.code !== "provider_unavailable" || attempt === 4) throw error;
@@ -531,10 +554,12 @@ export async function downloadItem(input: {
     if (!resume || metadata.size !== resume.totalBytes) {
       throw new DgtStorageError("download_failed", "download did not complete after five attempts");
     }
+    const verified = hash.finish();
     return {
       path: paths.part,
       byteSize: metadata.size,
-      contentSha256: hash.digest("hex"),
+      contentSha256: verified.sha256,
+      chunks: verified.chunks,
       validator: { kind: resume.validatorKind, value: resume.validator },
     };
   } finally { await handle.close(); }
@@ -558,6 +583,7 @@ export async function validateGeoTiff(
   gdalinfo: string,
   path: string,
   profile: RockdevDgtCollectionPolicy["gdalProfile"],
+  onNative?: (metadata: NonNullable<VerifiedRawFile['native']>) => void,
 ): Promise<string> {
   const pointCloud=profile==='DGT_LAZ_14_V1';
   // Staged downloads deliberately use .part names. Select the reviewed reader
@@ -569,7 +595,7 @@ export async function validateGeoTiff(
       // PDAL's local-file reader initializes Arbiter, which requires the
       // container's existing home location even for an absolute local path.
       // Preserve only this non-secret setting, not the worker's credentials.
-      ...(pointCloud && process.env.HOME ? { HOME: process.env.HOME } : {}),
+      ...(pointCloud ? { HOME: '/tmp' } : {}),
     },
   });
   const chunks: Buffer[] = [];
@@ -590,7 +616,12 @@ export async function validateGeoTiff(
   let raw: unknown;
   try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
   catch { throw new DgtStorageError(pointCloud?"pdal_rejected":"gdal_rejected", pointCloud?"PDAL produced invalid LAZ metadata":"GDAL produced invalid JSON"); }
-  return pointCloud?validateLazDocument(raw):validateGeoTiffDocument(raw, profile);
+  if (!pointCloud) return validateGeoTiffDocument(raw, profile);
+  const metadataSha256 = validateLazDocument(raw);
+  const m = (raw as {metadata: {count: number; minx: number; miny: number; maxx: number; maxy: number}}).metadata;
+  onNative?.({profile, metadataSha256, pointCount: m.count, metricBounds: [m.minx,m.miny,m.maxx,m.maxy],
+    nativeCrs: 'EPSG:3763', pointFormat: 8, lasVersion: '1.4', compressed: true});
+  return metadataSha256;
 }
 
 export function validateLazDocument(raw:unknown):string{
@@ -646,6 +677,7 @@ export async function publishContentAddressed(
   stagingPath: string,
   sha256: string,
   byteSize: number,
+  verified?: {chunks: string[]; native?: VerifiedRawFile['native']},
 ): Promise<{ objectKey: string; objectPath: string; deduplicated: boolean }> {
   if (!/^[a-f0-9]{64}$/u.test(sha256)) throw new DgtStorageError("unsafe_storage", "content digest is invalid");
   const prefixRoot = join(root, "objects", "sha256");
@@ -670,7 +702,7 @@ export async function publishContentAddressed(
     if (!existing.isFile() || existing.size !== byteSize || existing.uid !== process.getuid?.()) {
       throw new DgtStorageError("unsafe_storage", "content-addressed object conflicts with publication");
     }
-    if (!await verifyFile(objectPath, byteSize, sha256, true)) {
+    if (!await verifyPublishedObject(root, `sha256/${sha256.slice(0,2)}/${sha256}`, byteSize, sha256)) {
       throw new DgtStorageError("unsafe_storage", "content-addressed object digest conflicts");
     }
   }
@@ -679,5 +711,20 @@ export async function publishContentAddressed(
   await unlink(`${stagingPath.slice(0, -".part".length)}.resume.json`).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
+  const records = join(root, 'objects', 'verification');
+  const handle = await open(objectPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    await handle.sync();
+    const identity = rawIdentity(await handle.stat({bigint: true}));
+    const retained = deduplicated ? await readRawRecord(records, sha256) : undefined;
+    if (verified || retained) await saveRawRecord(records, {
+      contract: 'topomare.rockdev.verified-raw-file.v1', sha256, byteSize, identity,
+      chunkBytes: RAW_CHUNK_BYTES, chunks: (verified ?? retained)!.chunks,
+      verifiedAt: retained?.verifiedAt ?? new Date().toISOString(),
+      ...((verified?.native ?? retained?.native) ? {native: (verified?.native ?? retained?.native)!} : {}),
+    });
+  } finally {await handle.close();}
+  const directory = await open(digestRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {await directory.sync();} finally {await directory.close();}
   return { objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`, objectPath, deduplicated };
 }

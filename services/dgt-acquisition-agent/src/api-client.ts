@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   ROCKDEV_PROVIDER_INTERNAL_PATH,ProviderAccountListSchema,ProviderCredentialGrantRequestSchema,
   ProviderCredentialGrantSchema,ProviderCredentialLeaseSchema,ProviderCredentialLeaseRequestSchema,
+  RawFileReadySchema,RawFileStatusSchema, type RawFileReady,
   LEGACY_DGT_ACCOUNT_ID,type ProviderValidationSchema,
   RockdevDgtAcquisitionJobSchema,
   RockdevDgtAcquisitionReceiptSchema,
@@ -207,9 +208,19 @@ export class RockdevAgentApiClient {
 
   async nextAcquisition(): Promise<RockdevDgtAgentWork | undefined> {
     return this.#getWork(`/internal/v1/rockdev/dgt-work/next-acquisition?workerInstanceId=${
-      encodeURIComponent(this.config.workerInstanceId)}`);
+      encodeURIComponent(this.config.workerInstanceId)}&pipeline=incremental-files-v1`);
   }
 
+  async fileReady(value:RawFileReady){
+    RawFileReadySchema.parse(value);
+    return this.rawAssets('reacquired',value);
+  }
+  async acquisitionStatus(jobId:string,claimId:string){
+    const query=new URLSearchParams({status:'1',workerInstanceId:this.config.workerInstanceId,jobId,claimId});
+    const response=await this.#request('/internal/v1/rockdev/dgt-work/next-acquisition?'+query,{method:'GET'});
+    if(!response.ok)throw new DgtServiceError('rockdev',response.status);
+    return RawFileStatusSchema.parse(await boundedJson(response,4096));
+  }
   async rawAssets(action:"claim"|"evictions"|"removed"|"reacquired"|"failed",body:unknown={}):Promise<unknown> {
     const response=await this.#request(`/internal/v1/rockdev/dgt-raw-assets/${action}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
     if(response.status===204)return undefined;

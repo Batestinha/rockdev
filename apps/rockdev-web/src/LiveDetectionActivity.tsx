@@ -3,7 +3,8 @@ import {Button,Progress,Typography} from 'antd';
 import type {DiscoveryProgress,DiscoveryWorkerProgress} from '@topomare/rockdev-contracts';
 
 export const workerStageLabels:Record<DiscoveryWorkerProgress['stage'],string>={
-  STARTING:'Starting worker',PRIORITY_GRID:'Preparing survey grid',PRIORITY_RULES:'Evaluating priority rules',READING_INPUTS:'Checking source files',PREPARING_LIDAR:'Preparing LiDAR raster',
+  STARTING:'Starting worker',PRIORITY_GRID:'Preparing survey grid',PRIORITY_RULES:'Evaluating priority rules',READING_INPUTS:'Checking retained source verification',PREPARING_LIDAR:'Preparing LiDAR points',
+  DECODING_POINTS:'Decoding source points',CHECKPOINTING:'Saving a resumable checkpoint',RESOURCE_WAIT:'Waiting for server I/O capacity',
   PREPARING_IMAGERY:'Preparing imagery raster',GEOMETRY:'Detecting terrain geometry',LIDAR_MODEL:'Running LiDAR model',
   VISUAL_MODEL:'Running imagery model',REVIEW_SCENES:'Building candidate review images',REGISTERING:'Registering downloaded sources',
   MAP_LAYERS:'Building map rasters',TRAINING:'Training detection model',EVALUATING:'Evaluating detection model',SAVING_RESULTS:'Saving results',

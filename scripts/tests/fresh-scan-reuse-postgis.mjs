@@ -1,3 +1,4 @@
+import {pipelineFilesFixture} from './pipeline-files-fixture.mjs';
 // Invoked only by the real-browser fixture, in an unpublished disposable DB.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -34,7 +35,7 @@ try{
   await db.query('INSERT INTO rockdev.schema_migrations(version,sha256) VALUES($1,$2)',[file,sha(sql)]);await db.query('COMMIT');
  }
  await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='20s'");
- for(const file of files.filter(n=>n>='290_'&&n<'301_'))await db.query(await readFile(new URL('../../db/migrations/'+file,import.meta.url),'utf8'));
+ for(const file of files.filter(n=>n>='290_'))await db.query(await readFile(new URL('../../db/migrations/'+file,import.meta.url),'utf8'));
  check('append-only-migrations-apply',true);
  await db.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
  const actor=randomUUID(),boundary=randomUUID(),acquisition=randomUUID(),water='fresh-reuse-water',scanner=sha('reuse-scanner');
@@ -70,15 +71,25 @@ try{
  const jobs=async()=> (await db.query("SELECT id,payload,state FROM rockdev.discovery_jobs WHERE kind='SCAN' ORDER BY payload#>'{terrain,cell,bounds}',queued_at,id")).rows;
  const inputs=async id=>(await db.query('SELECT b.inputs FROM rockdev.scanning_selection_batches l JOIN rockdev.scanning_manual_batches b ON b.id=l.batch_id WHERE l.selection_id=$1 AND l.active',[id])).rows[0].inputs;
  const compatible=async(job,request,mask=job.payload.terrain.scanPolicyMask)=>(await db.query('SELECT rockdev.scanning_payload_compatible($1,$2,$3) ok',[job.payload,request,mask])).rows[0].ok;
+ await pipelineFilesFixture({db,pool,actor,acquisition,create,service,check});
  const park=await create('Park',[0,1,2]),small=await create('Earlier small selection',[0,1]);
  await order([small.id,park.id]);
- check('pre-upgrade-small-request-admits-two-jobs',(await service.register(registration,actor)).queued===2);
+ check('small-request-admits-two-jobs',(await service.register(registration,actor)).queued===2);
  const original=await jobs(),parkInputs=await inputs(park.id);
- check('pre-upgrade-reproduces-incompatible-overlap',!(await compatible(original[0],parkInputs)));
+ check('fresh-request-generations-share-compatible-work',await compatible(original[0],parkInputs));
  const before=sha((await db.query('SELECT id,inputs FROM rockdev.scanning_manual_batches ORDER BY id')).rows);
- await db.query(await readFile(new URL('../../db/migrations/301_fresh_scan_reuse.sql',import.meta.url),'utf8'));
+
  check('migration-preserves-frozen-requests',before===sha((await db.query('SELECT id,inputs FROM rockdev.scanning_manual_batches ORDER BY id')).rows));
  await db.query('SET LOCAL ROLE rockdev_api');
+ const repackaged={...registration,source:{...registration.source,sourceId:'repackaged-same-raw',sourceVersion:'file-ready-v1'}};
+ const nativeIdentity=(await db.query('SELECT rockdev.discovery_raw_scan_identity($1) identity',[original[0].payload])).rows[0].identity;
+ check('canonical-identity-ignores-manifest-packaging',(await db.query('SELECT rockdev.discovery_raw_scan_identity($1) identity',[
+  {...original[0].payload,terrain:{...original[0].payload.terrain,sourceManifestSha256:sha('new packaging'),source:repackaged.source}}
+ ])).rows[0].identity===nativeIdentity);
+ check('canonical-identity-keeps-raw-and-mask-changes',(await db.query('SELECT rockdev.discovery_raw_scan_identity($1) identity',[
+  {...original[0].payload,terrain:{...original[0].payload.terrain,scanPolicyMask:{...original[0].payload.terrain.scanPolicyMask,sha256:sha('other-mask')}}}
+ ])).rows[0].identity!==nativeIdentity);
+ check('storage-ledger-reserves-derived-cache',Number((await db.query('SELECT rockdev.managed_geodata_accounted_bytes() n')).rows[0].n)>=8*1024**3);
  check('existing-fresh-batch-reuses-queued-job',await compatible(original[0],parkInputs));
  check('unknown-request-cannot-opt-into-reuse',!(await compatible(original[0],{...parkInputs,frozenAt:'unretained-request'})));
  check('different-scanner-revision-is-not-reused',!(await compatible({...original[0],payload:{...original[0].payload,configuration:{...original[0].payload.configuration,scannerRevision:sha('old-scanner')}}},parkInputs)));
@@ -102,6 +113,16 @@ try{
   await db.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',lease_id=NULL,lease_until=NULL,completed_at=clock_timestamp() WHERE id=$1",[j.id]);
  };
  for(const j of original)await finish(j);
+ await db.query('SAVEPOINT unrelated_registration');
+ await db.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER' WHERE plan_id=$1",[acquisition]);
+ for(const j of original){
+  const [x,y]=j.payload.terrain.cell.bounds,mask=j.payload.terrain.scanPolicyMask;
+  const prior=(await db.query('SELECT rockdev.scanning_cell_resolution_v301($1,$2,$3,$4,NULL) v',[x/512,y/512,parkInputs,mask])).rows[0].v;
+  check('legacy-survey-registration-block-reproduced-'+x,prior.reason==='SOURCE_REGISTRATION_PENDING');
+  const next=(await db.query('SELECT rockdev.scanning_cell_resolution($1,$2,$3,$4,NULL) v',[x/512,y/512,parkInputs,mask])).rows[0].v;
+  check('completed-native-cell-does-not-wait-for-unrelated-registration-'+x,next.state==='SCANNED');
+ }
+ await db.query('ROLLBACK TO SAVEPOINT unrelated_registration');await db.query('RELEASE SAVEPOINT unrelated_registration');
  await db.query('SET LOCAL ROLE rockdev_api');await reconcileScanningProgress(db);
  let state=(await rows()).find(s=>s.id===park.id);diagnostic=state;
  check('shared-completions-count-towards-park',state.cellCount===3&&state.resolvedCount===2);

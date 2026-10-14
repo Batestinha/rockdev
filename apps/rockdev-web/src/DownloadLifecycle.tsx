@@ -19,8 +19,8 @@ export function DownloadLifecycle({downloads,online,stale,onLocate}:{downloads:D
     <div role="status">{!online ? t("Offline · last received download status") : stale ? t("Download status is out of date") : downloads ? t(downloadPhaseLabels[downloads.status]) : t("Checking downloads…")}</div>
     {downloads?<>
       <Typography.Text type="secondary">{t("{value1} survey areas queued for data", {value1: downloads.queuedAreas.toLocaleString()})}</Typography.Text>
-      {downloads.status==='WAITING_FOR_PROCESSING'?<div>{t("Background downloads wait for fewer than {value1} pending processing jobs. Currently {value2} pending. Manual selections and earlier geographic priorities can advance sooner.", {value1: downloads.backlogLimit??t("Unknown"), value2: downloads.processingBacklog.toLocaleString(dateLocale)})}</div>:null}
-      {downloads.status==='WAITING_FOR_REGISTRATION'?<div>{t("Downloaded files are verified. Source registration must finish before the next area can download.")}</div>:null}
+      {downloads.status==='WAITING_FOR_PROCESSING'?<div>{t("Downloads follow the next cells in the scan queue. Currently {value2} processing jobs are pending.", {value1: downloads.backlogLimit??t("Unknown"), value2: downloads.processingBacklog.toLocaleString(dateLocale)})}</div>:null}
+      {downloads.status==='WAITING_FOR_REGISTRATION'?<div>{t("Stored files become scan inputs independently. A cell can scan when all files covering it and its surrounding area are ready.")}</div>:null}
       {current?<><Typography.Text type="secondary">{t("Last worker report: {value1}", {value1: date(current.heartbeatAt,dateLocale,t("No activity recorded"))})}</Typography.Text>
         <div>{t("A report can remain after a worker stops. It does not confirm a worker is running now.")}</div>
         <div>{current.currentFile?<><strong>{t("Last reported file: {value1} / {value2}", {value1: current.currentFile.ordinal+1, value2: current.totalFiles})}</strong>
@@ -31,8 +31,8 @@ export function DownloadLifecycle({downloads,online,stale,onLocate}:{downloads:D
         <Typography.Text type="secondary">{t("The current file is counted after verification.")}</Typography.Text>
         <Button size="small" onClick={()=>onLocate(current.center)}>{t("Show download area")}</Button></>:null}
       <details><summary>{t("Download lifecycle & recent areas")}</summary>
-        <ol className="download-lifecycle-steps"><li>{t("Queue area")}</li><li>{t("Check source inventory")}</li><li>{t("Download files")}</li><li>{t("Verify and store each file")}</li><li>{t("Register sources")}</li><li>{t("Ready for scanning")}</li></ol>
-        <Typography.Paragraph type="secondary">{t("Each file is checked before it is stored. Progress counts verified files and bytes; a partly transferred file is not included.")}</Typography.Paragraph>
+        <ol className="download-lifecycle-steps"><li>{t("Queue area")}</li><li>{t("Check source inventory")}</li><li>{t("Download files")}</li><li>{t("Verify and store each file")}</li><li>{t("Register file metadata")}</li><li>{t("Ready for scanning")}</li></ol>
+        <Typography.Paragraph type="secondary">{t("Files are hashed during download and checked before publication. Scanning can use ready files while later files download. Counts exclude partial transfers.")}</Typography.Paragraph>
         {downloads.recent.length===0?<div>{t("No acquisition activity yet.")}</div>:downloads.recent.map(a=><article className="discovery-work-row" key={a.cellId} aria-label={t("Download area {value1}, {value2}", {value1: a.center[1].toFixed(3), value2: a.center[0].toFixed(3)})}>
           <Typography.Text strong>{t(downloadPhaseLabels[a.phase])} · {a.center[1].toFixed(3)}, {a.center[0].toFixed(3)}</Typography.Text>
           {a.totalFiles>0?<><Progress percent={Math.min(100,Math.round(a.validatedFiles/a.totalFiles*100))} size="small" status={a.phase==='NEEDS_ATTENTION'?'exception':'normal'} aria-label={t("Verified files")}/>

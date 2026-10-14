@@ -205,15 +205,40 @@ enforces both the 8 GiB per-file limit and a 100 GiB aggregate store ceiling fro
 metadata. This application ceiling remains mandatory even when the backing ext4 filesystem does
 not support an independently enforceable project quota.
 
-`ROCKDEV_DGT_ACQUISITION_VOLUME` can select a separately provisioned external source-download
-volume when native point-cloud batches do not fit the SSD reserve. The default remains
-`topomare-rockdev-dgt-acquisition-data-v1`. Use a direct bulk-disk path outside the host's
-SSD bind mounts. At an idle acquisition/detector boundary, copy the complete store with
-ownership, permissions and hard links, verify a checksum comparison, and retain a migration
-receipt and the original volume. Then switch the volume consistently for acquisition, its
-initializer and the detector before resuming the same job. Do not lower the 128 GiB reserve,
-change frozen inventories or remove retained evidence to admit a download. Keep the new store
-selected during rollback; synchronize any later writes before returning to the original store.
+`ROCKDEV_DGT_ACQUISITION_VOLUME` selects the source-download store shared by acquisition,
+its initializer and the detector. All active LAZ files, download staging and decoding caches
+belong on SSD storage. On the reviewed host, `topomare-rockdev-dgt-acquisition-data-v3`
+binds `/srv/topomare-hot/apps/rockdev/dgt-acquisition-data-v3`; the earlier HDD v2 store is
+retained solely for cutover recovery. Do not fall back to HDD when SSD capacity is unavailable.
+Wait for capacity and evict only eligible cache objects through the retention ledger.
+Preserve the stricter of the application reserve and the host's 25% free-space floor.
+
+For a storage cutover, wait for an idle acquisition/detector boundary, copy the complete
+store with ownership, permissions and hard links, verify retained content hashes, and retain
+a migration receipt and the original volume. Pace the one-time transfer and pause it under
+host I/O pressure. Keep the SSD store selected during application rollback; synchronize any
+later writes before explicitly returning to a recovery copy. Frozen source inventories and
+completed scientific evidence remain unchanged.
+
+The incremental pipeline requires migrations 302–304 and compatible API, acquisition,
+and detector images before enabling the optional host companion. Publish each validated
+LAZ file with its immutable hash, chunk hashes and native-header receipt. An unchanged
+read-only inode reuses that proof; it does not trigger another full hash or point count.
+A cell is admitted only after its complete frozen halo inventory is ready. Prefetch is
+limited to the current cell plus four following cells, with an 8 GiB additional budget
+shared across survey areas. Explicit rescans retain distinct identities; fresh requests
+share compatible queued, running and completed work.
+
+The paired workers share the host heavy lane and its I/O ceiling. Downloads yield at 5%
+full I/O pressure, bulk reads at 10%; both recover after four samples at or below 2%.
+Missing or stale telemetry closes work admission. Capacity waits preserve checkpoints.
+Run `record-pipeline-release.ts` in the operator image with retained browser/native
+acceptance digests to record an operational revision without changing scientific history.
+
+Idle acquisition scrubs retained raw files after 30 days, at most 256 MiB per admission
+and 1 MiB/s. Corrupt inputs move to `quarantine/<sha256>.<scrub-lease-id>` in the active
+store. These files belong to Rockdev recovery, are bound to scrub receipts, and remain
+until replacement bytes are verified and an explicit retention action approves removal.
 
 The Drawpile outbox uses `https://rockdev.topomare.de` for its authenticated media-control POSTs
 and `https://rockdevphotos.topomare.de` for capability-bound object reads. The gateway must route

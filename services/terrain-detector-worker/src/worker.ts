@@ -1,4 +1,5 @@
-import { DiscoveryPriorityBatchSchema,DiscoveryPointMeasurementSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
+import {PipelineIoGate} from '@topomare/rockdev-contracts/pipeline-io';
+import { DiscoveryWorkerProgressSchema,DiscoveryPriorityBatchSchema,DiscoveryPointMeasurementSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -91,6 +92,10 @@ export class DiscoveryWorker {
   private peakNativeRssMiB=0;
   private stopping=false;
   private activeController:AbortController|undefined;
+  private readonly ioGate=new PipelineIoGate();
+  waitingForResources=false;
+  private readonly admissionStarted=performance.now();
+  private nativeProgressPath:string|undefined;
   private activity:DiscoveryWorkerProgress={stage:'STARTING',completedSteps:0,totalSteps:2};
   private reportActivity:(()=>Promise<void>)|undefined;
   private async stage(stage:DiscoveryWorkerProgress['stage'],completedSteps=this.activity.completedSteps,totalSteps=this.activity.totalSteps) {
@@ -174,7 +179,7 @@ export class DiscoveryWorker {
         if (verifiedInputs) {
           const cache=join(this.config.dataRoot,'discovery','verified-raw');
           const checked=await verifyRawFile(path,asset,{recordDirectories:[join(this.config.acquisitionRoot,'verification'),cache],
-            writeDirectory:cache,requireReadOnly:Boolean(asset.acquisitionObjectKey),shouldYield:()=>signal.aborted});
+            writeDirectory:cache,requireReadOnly:Boolean(asset.acquisitionObjectKey),shouldYield:()=>signal.aborted||!this.ioGate.allowed('bulk')});
           verifiedInputs.push(checked.record);
         } else {const actual=await fileDigest(path);if(actual.sha256!==asset.sha256||actual.byteSize!==asset.byteSize)throw new Error("source asset differs from manifest");}
       }
@@ -184,7 +189,7 @@ export class DiscoveryWorker {
           throw new Error("native source reacquisition queued");
         }
         if((error as NodeJS.ErrnoException).code!=="ENOENT"||!asset.downloadUrl)throw error;
-        const disk=await statfs(this.config.dataRoot);if(disk.bavail*disk.bsize-asset.byteSize<disk.blocks*disk.bsize*.2)throw new Error("geodata free-space reserve reached");
+        const disk=await statfs(this.config.dataRoot);if(disk.bavail*disk.bsize-asset.byteSize<disk.blocks*disk.bsize*.25)throw new Error("geodata free-space reserve reached");
         await download(asset.downloadUrl,path,asset,signal);
       }
     }
@@ -292,28 +297,32 @@ export class DiscoveryWorker {
     const preparation=work.payload.terrain;
     if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||work.payload.models?.lidar)
       throw Error('Point-cloud work requires raw LAZ and verified mandatory exclusions');
-    await this.stage('PREPARING_LIDAR',0,3);
+    await this.stage('READING_INPUTS',0,3);
     const verifiedInputs:VerifiedRawFile[]=[];
     const sourceRoot=await this.ensureInputs(preparation,signal,verifiedInputs),input=join(directory,'point-work.json'),output=join(directory,'point-result.json');
     const nativeDirectory=join(directory,'point-cloud'),checkpointPath=join(nativeDirectory,'checkpoint.json');
     await mkdir(nativeDirectory,{recursive:true,mode:0o700});
     if(work.checkpoint&&!(await maybeJson(checkpointPath)))await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);
     await atomicJson(input,{...work.payload,workerImageDigest:this.config.imageDigest,workSha256:work.workSha256,verifiedInputs});
-    await this.stage('GEOMETRY',1,3);
+    await this.stage('DECODING_POINTS',0,1);
+    this.nativeProgressPath=join(nativeDirectory,'runtime-progress.json');
     try{
       const admitted=Number(process.env.TOPOMARE_WORK_QUANTUM_SECONDS??780);
       if(!Number.isInteger(admitted)||admitted<60||admitted>86400)throw Error('Invalid admitted worker quantum');
       await this.native('discover-point-cloud.py',['--input',input,'--output',output,'--source-root',sourceRoot,'--acquisition-root',this.config.acquisitionRoot,
         '--cache-root',join(this.config.dataRoot,'discovery','point-cache'),
-        '--time-budget',String(Math.max(0,Math.floor(Math.min(admitted,780)-(performance.now()-started)/1000)))],signal);
+        '--time-budget',String(Math.max(0,Math.floor(Math.min(admitted,780)-(performance.now()-this.admissionStarted)/1000)))],signal);
     }catch(error){
       const failure=PointFailure.safeParse(await maybeJson(output));
       if(failure.success)throw new PointPolicyFailure(failure.data.code);
       throw error;
     }
-    const result=await maybeJson(output) as {status:'COMPLETED'|'CHECKPOINT';run:unknown;measurement:unknown;excerpts:{stableKey:string;path:string;originalPoints:number;retainedPoints:number;thinned:boolean}[];omitted:unknown[];resources:{peakRssMiB:number}};
+    this.nativeProgressPath=undefined;
+    const result=await maybeJson(output) as {status:'COMPLETED'|'CHECKPOINT';resourceWait?:boolean;run:unknown;measurement:unknown;excerpts:{stableKey:string;path:string;originalPoints:number;retainedPoints:number;thinned:boolean}[];omitted:unknown[];resources:{peakRssMiB:number}};
     this.peakNativeRssMiB=Math.max(this.peakNativeRssMiB,result.resources.peakRssMiB);
     if(result.status==='CHECKPOINT'){
+      this.waitingForResources=Boolean(result.resourceWait);
+      if(this.waitingForResources)await this.stage('RESOURCE_WAIT');
       const checkpoint=await this.retain(checkpointPath);
       return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-scan-receipt.v1',status:'CHECKPOINT',
         checkpoint,runs:[],artifacts:[checkpoint],imageDigest:this.config.imageDigest,resources:await this.resources(started)});
@@ -334,7 +343,8 @@ export class DiscoveryWorker {
       imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
   async runOnce():Promise<boolean> {
-    if(this.stopping)return false;
+    this.waitingForResources=!this.ioGate.allowed('bulk');
+    if(this.stopping||this.waitingForResources)return false;
     const claimed=await this.api("claim",{serviceClass:this.config.workClass,
       ...(this.config.workClass==='background'?{capabilities:['PUBLISHED_RGB_OVERVIEWS_V1']}:{} )});
     if(!claimed){
@@ -352,15 +362,20 @@ export class DiscoveryWorker {
     this.activity={stage:'STARTING',completedSteps:0,totalSteps:2};
     let reporting=Promise.resolve();
     this.reportActivity=()=>{
-      const progress={...this.activity};
       reporting=reporting.then(async()=>{
+        if(this.nativeProgressPath){
+          const metadata=await lstat(this.nativeProgressPath).catch(()=>undefined);
+          if(metadata?.isFile()&&metadata.size<=4096){const sampled=DiscoveryWorkerProgressSchema.safeParse(await maybeJson(this.nativeProgressPath));
+            if(sampled.success)this.activity=sampled.data;}
+        }
+        const progress={...this.activity};
         const response=await this.api('heartbeat',{jobId:work.jobId,leaseId:work.leaseId,progress});
         if(!(response as {active:boolean})?.active){controller.abort();throw new Error('Discovery lease is no longer active');}
       });return reporting;
     };
     const timer=setInterval(()=>{this.peakNodeRssMiB=Math.max(this.peakNodeRssMiB,process.memoryUsage().rss/MiB);if(renewing)return;renewing=true;
       void this.reportActivity?.().catch(()=>controller.abort()).finally(()=>{renewing=false;});
-    },30_000);
+    },5000);
     let published=false;
     try {
       await this.stage('STARTING');
@@ -393,7 +408,7 @@ export class DiscoveryWorker {
         const verifiedInputs:VerifiedRawFile[]=[];
         for(const asset of work.payload.receipt.objects.filter(a=>a.gdalProfile==='DGT_LAZ_14_V1')){
           const path=await managedPath(this.config.acquisitionRoot,asset.objectKey),cache=join(this.config.dataRoot,'discovery','verified-raw');
-          verifiedInputs.push((await verifyRawFile(path,asset,{recordDirectories:[join(this.config.acquisitionRoot,'verification'),cache],writeDirectory:cache})).record);
+          verifiedInputs.push((await verifyRawFile(path,asset,{recordDirectories:[join(this.config.acquisitionRoot,'verification'),cache],writeDirectory:cache,shouldYield:()=>!this.ioGate.allowed('bulk')})).record);
         }
         const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,{...work.payload,verifiedInputs});
         await this.native("inspect-discovery-source.py",["--input",input,"--output",output,"--acquisition-root",this.config.acquisitionRoot,"--image-digest",this.config.imageDigest],controller.signal);
@@ -413,8 +428,12 @@ export class DiscoveryWorker {
       }
       if(work.kind!=='SCAN'&&work.kind!=='REFRESH_PRIORITIES')await this.stage('SAVING_RESULTS',1,2);
       await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});published=true;return true;
-    } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":error instanceof PointPolicyFailure?error.code:"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
-    finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;
+    } catch(error) {
+      this.waitingForResources=(error as NodeJS.ErrnoException).code==='WORK_YIELD';
+      await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:this.waitingForResources?'RESOURCE_WAIT':controller.signal.aborted?"PAUSED_OR_LEASE_LOST":error instanceof PointPolicyFailure?error.code:"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);
+      if(this.waitingForResources)return false;throw error;
+    }
+    finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;this.nativeProgressPath=undefined;
       if(published)await this.cleanupScratch(work.jobId).then(()=>this.cleanupTemporaryArtifacts()).catch(()=>{process.stderr.write('Completed scratch cleanup will be retried\n');});}
   }
 }

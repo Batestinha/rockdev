@@ -5,7 +5,7 @@ import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 
 export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','VALIDATING','PREPARING','QUEUED','SCANNING','WAITING_PUBLICATION','PUBLISHING','READY','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
 export const DiscoveryWorkerProgressSchema=z.object({
-  stage:z.enum(['STARTING','PRIORITY_GRID','PRIORITY_RULES','READING_INPUTS','PREPARING_LIDAR','PREPARING_IMAGERY','GEOMETRY','LIDAR_MODEL','VISUAL_MODEL','REVIEW_SCENES','REGISTERING','MAP_LAYERS','TRAINING','EVALUATING','SAVING_RESULTS']),
+  stage:z.enum(['STARTING','PRIORITY_GRID','PRIORITY_RULES','READING_INPUTS','PREPARING_LIDAR','DECODING_POINTS','CHECKPOINTING','RESOURCE_WAIT','PREPARING_IMAGERY','GEOMETRY','LIDAR_MODEL','VISUAL_MODEL','REVIEW_SCENES','REGISTERING','MAP_LAYERS','TRAINING','EVALUATING','SAVING_RESULTS']),
   completedSteps:z.number().int().min(0).max(1000000),totalSteps:z.number().int().min(1).max(1000000),
 }).strict().refine(p=>p.completedSteps<=p.totalSteps,'Completed steps cannot exceed planned steps');
 export type DiscoveryWorkerProgress=z.infer<typeof DiscoveryWorkerProgressSchema>;

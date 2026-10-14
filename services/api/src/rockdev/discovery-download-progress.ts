@@ -14,7 +14,7 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
   WHEN state='DOWNLOAD' THEN 'WAITING_FOR_WORKER'
   WHEN state='PREVIEW' THEN 'DISCOVERING' ELSE 'QUEUED' END download_phase
   FROM (SELECT c.*,p.paused,f.geometry,
-    EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) registered,
+    (EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) OR EXISTS(SELECT 1 FROM rockdev.national_acquisition_events e WHERE e.cell_id=c.id AND e.event='FILE_METADATA_REGISTERED')) registered,
     e.state download_state,e.item_ordinal download_item_ordinal,e.occurred_at download_last_event,e.failure_code download_failure,
     greatest(cl.lease_expires_at,h.lease_expires_at) download_lease_until,
     coalesce(h.occurred_at,cl.claimed_at) download_heartbeat_at,r.completed_at download_completed_at,

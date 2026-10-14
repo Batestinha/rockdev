@@ -1,3 +1,4 @@
+import {registerReadyPointCells,type IncrementalSourceBinding} from './incremental-source-service.js';
 import {pendingPhysicalPlaceMatches} from './discovery-place-matching.js';
 import {reconcilePhysicalPlaceMatches} from './physical-place-stage.js';
 import {freezeJobPriority,refreshCellPriority,pendingPriorityInputRefresh,queuePriorityInputRefresh,finishPriorityEvaluation,hasDynamicPriorityRules} from './discovery-priority-service.js';
@@ -50,7 +51,7 @@ export class DiscoveryService {
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
   constructor(private readonly pool:DatabasePool,private readonly worker:{imageDigest?:string}={}) { this.learning=new DiscoveryLearningService(pool); }
 
-  async register(raw:unknown,actor:string|null,client?:PoolClient,humanFind?:HumanFindScanCause) {
+  async register(raw:unknown,actor:string|null,client?:PoolClient,humanFind?:HumanFindScanCause,incremental?:IncrementalSourceBinding) {
     const registration=DiscoverySourceRegistrationSchema.parse(raw),source=registration.source;
     if(registration.modality!=="LIDAR")discoveryFail("scanner_retired","Image scanning has been retired; only LiDAR sources can be scanned");
     const sha=discoveryDigest(source);
@@ -64,6 +65,8 @@ export class DiscoveryService {
         [sha,source.sourceId,source.sourceVersion,registration.modality,registration.territory,JSON.stringify(source),JSON.stringify(registration.geography),actor]);
       const retained=(await c.query<{manifest_sha256:string}>("SELECT manifest_sha256 FROM rockdev.discovery_sources WHERE source_id=$1 AND source_version=$2 AND modality=$3",[source.sourceId,source.sourceVersion,registration.modality])).rows[0];
       if(retained?.manifest_sha256!==sha)discoveryFail("source_conflict","this source version already identifies different immutable bytes");
+      if(incremental)await c.query(`INSERT INTO rockdev.discovery_incremental_sources(manifest_sha256,plan_id,cell_x,cell_y,inventory_proof,proof_sha256)
+        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[sha,incremental.planId,incremental.x,incremental.y,JSON.stringify(incremental.proof),discoveryDigest(incremental.proof)]);
       const frozenInputs=registration.territory==='MAINLAND';
       const models=frozenInputs?{}:await this.learning.activeArtifacts(c),modelRevision=frozenInputs?'bootstrap':await discoveryModelRevision(c,"LIDAR"),cells=new Set<string>();
       const policyInputs=await captureScanPolicyInputs(c),settlementSnapshotId=policyInputs.settlementSnapshotId??undefined;
@@ -76,6 +79,7 @@ export class DiscoveryService {
         for(let x=Math.floor(w/CELL);x<Math.ceil(e/CELL);x++)for(let y=Math.floor(s/CELL);y<Math.ceil(n/CELL);y++)cells.add(`${x}:${y}`);
         if(cells.size>100_000)discoveryFail("source_cell_budget","source exceeds100000 bounded scan cells");
       }
+      if(incremental){cells.clear();cells.add(`${incremental.x}:${incremental.y}`);}
       let queued=0;
       const refreshPriority=registration.territory==='MAINLAND'&&await hasDynamicPriorityRules(c);
       for(const cell of [...cells].sort()) {
@@ -84,7 +88,7 @@ export class DiscoveryService {
         for(const planned of preparations){
         // Completed evidence can remain compatible with an empty polygon mask;
         // every runnable scan carries its own frozen polygon policy.
-        if(planned&&!humanFind&&(await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f
+        if(planned&&!humanFind&&!incremental&&(await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f
           JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE f.cell_key=md5(jsonb_build_array($1::text,$2::int,$3::jsonb)::text)
             AND f.source_manifest_sha256=$4 AND j.state IN ('COMPLETED','NO_DATA','QUEUED','RUNNING')
             AND rockdev.scanning_payload_compatible(j.payload,$5,$6) LIMIT 1`,
@@ -115,10 +119,21 @@ export class DiscoveryService {
             ...(pointCloud?{engine:'POINT_CLOUD_V1',policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
           models:pointCloud?{}:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
-        const workSha=discoveryDigest({kind:"SCAN",payload}),id=discoveryUuid(workSha);
-        const inserted=await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
+        const workSha=discoveryDigest({kind:"SCAN",payload});
+        const canonical=pointCloud?(await c.query<{identity:string}>('SELECT rockdev.discovery_raw_scan_identity($1) identity',[JSON.stringify(payload)])).rows[0]!.identity:null;
+        if(canonical)await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['native-scan:'+canonical]);
+        const reused=canonical?(await c.query<{id:string}>(`SELECT j.id FROM rockdev.discovery_canonical_scans identity
+          JOIN rockdev.discovery_jobs j ON j.id=identity.job_id WHERE identity.identity=$1 AND j.state IN('QUEUED','RUNNING','COMPLETED','NO_DATA')
+          ORDER BY (j.state='COMPLETED') DESC,(j.state='RUNNING') DESC,j.queued_at,j.id LIMIT 1`,[canonical])).rows[0]?.id:undefined;
+        const id=reused??discoveryUuid(workSha);
+        const inserted=reused?{rowCount:0,rows:[]}:await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
           SELECT $1,$2,'SCAN',$3,$2,$4,$5 WHERE ST_Intersects(ST_Transform(ST_MakeEnvelope($6,$7,$8,$9,$10),4326),ST_GeomFromGeoJSON($11))
           ON CONFLICT(job_key) DO NOTHING RETURNING state`,[id,workSha,JSON.stringify(payload),registration.territory,registration.priority,...bounds,Number(source.nativeCrs.slice(5)),JSON.stringify(registration.geography)]);
+        if(canonical&&(reused||inserted.rowCount||(await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE id=$1 AND state<>'CANCELLED'",[id])).rowCount)){
+          await c.query('INSERT INTO rockdev.discovery_canonical_scans(identity,job_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[canonical,id]);
+          await c.query(`INSERT INTO rockdev.discovery_scan_source_aliases(manifest_sha256,cell_x,cell_y,job_id,identity)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,[sha,x,y,id,canonical]);
+        }
         queued+=inserted.rows.filter(row=>row.state==="QUEUED").length;
         if(inserted.rowCount)await new NationalRawAssetsService(this.pool).prepareScan(id,assets.filter(a=>a.acquisitionObjectKey).map(a=>a.sha256),c);
         if(refreshPriority&&inserted.rowCount)await refreshCellPriority(c,x,y);
@@ -137,6 +152,7 @@ export class DiscoveryService {
     return client?run(client):discoveryTransaction(this.pool,run);
   }
 
+  async registerReadyCells(){return registerReadyPointCells(this.pool,(input,c,binding)=>this.register(input,null,c,undefined,binding));}
   async pending() {
     if(await pendingImageryOverviews(this.pool))return true;
     if(await pendingPolygonReplacements(this.pool))return true;
@@ -158,6 +174,7 @@ export class DiscoveryService {
   async claim(serviceClass:"foreground"|"background"="background",supportsImageryOverviews=false):Promise<DiscoveryWork|undefined> {
     const ready=await this.claimReady(serviceClass,supportsImageryOverviews);
     if(ready)return ready;
+    await this.registerReadyCells();
     if(serviceClass==='background'&&supportsImageryOverviews)await discoveryTransaction(this.pool,queueImageryOverviews);
     await discoveryTransaction(this.pool,c=>queuePolygonReplacements(c));
     if(serviceClass==='background')await discoveryTransaction(this.pool,c=>queueSettlementRescan(c,input=>this.register(input,null,c)));
@@ -253,7 +270,9 @@ export class DiscoveryService {
   }
   async failed(jobId:string,leaseId:string,code:string) {
     await this.pool.query(`UPDATE rockdev.discovery_jobs SET state='QUEUED',lease_id=NULL,lease_until=NULL,
-      retry_after=clock_timestamp()+least(3600,60*greatest(1,attempts))*interval '1 second',failure_code=$3
+      retry_after=clock_timestamp()+CASE WHEN $3='RESOURCE_WAIT' THEN 30 ELSE least(3600,60*greatest(1,attempts)) END*interval '1 second',
+      runtime_progress=CASE WHEN $3='RESOURCE_WAIT' THEN jsonb_build_object('stage','RESOURCE_WAIT','totalSteps',1,'completedSteps',0) ELSE runtime_progress END,
+      failure_code=CASE WHEN $3='RESOURCE_WAIT' THEN NULL ELSE $3 END
       WHERE id=$1 AND lease_id=$2 AND state='RUNNING'`,[jobId,leaseId,code.slice(0,120)]);
     return {recorded:true};
   }

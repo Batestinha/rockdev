@@ -1,10 +1,12 @@
-import {managedGeodataUsage,managedRoots} from "./managed-geodata.js";
+import {scrubRaw} from './raw-scrub.js';
+import {PipelineYield,PipelineIoGate} from '@topomare/rockdev-contracts/pipeline-io';
 import {open,unlink} from "node:fs/promises";
 import {constants} from "node:fs";
 import {join} from "node:path";
 import { randomUUID } from "node:crypto";
+import {verifyRawFile,saveRawRecord,type VerifiedRawFile} from '@topomare/rockdev-contracts/native-file';
 import {
-  canonicalJson, NationalRawEvictionSchema, NationalRawReacquisitionSchema,
+  canonicalJson, RawStorageResponseSchema, NationalRawEvictionSchema, NationalRawReacquisitionSchema,
   RockdevDgtAcquisitionReceiptSchema,RockdevDgtAcquisitionReceiptV3Schema,LEGACY_DGT_ACCOUNT_ID,
   RockdevDgtAgentJobEventSchema,
   RockdevDgtCredentialValidationResponseSchema,
@@ -57,8 +59,9 @@ export class DgtAcquisitionAgent {
   readonly #api: RockdevAgentApiClient;
   readonly #platform: PlatformCredentialClient;
   readonly #providerFactory: () => DgtProviderSession;
-  #lastCatalogRefresh = 0;
+  #lastCatalogRefresh = process.env.TOPOMARE_WORK_JOB==='rockdev-acquisition'?Date.now():0;
   #ready = false;
+  #requiredStorageBytes=0;
 
   static readonly catalogFallbackMilliseconds = 24 * 60 * 60 * 1_000;
 
@@ -75,6 +78,10 @@ export class DgtAcquisitionAgent {
     this.#providerFactory = dependencies.providerFactory ?? (() => new DgtProviderSession());
   }
 
+  private readonly ioGate=new PipelineIoGate();
+  private resourceWait=false;
+  private scrubUsed=false;
+  waitingForResources(){return this.resourceWait;}
   ready(): boolean { return this.#ready; }
 
   async initialize(): Promise<void> {
@@ -83,6 +90,7 @@ export class DgtAcquisitionAgent {
   }
 
   async tick(shouldYield: () => boolean = () => false): Promise<boolean> {
+    this.resourceWait=false;
     if (!this.#ready) throw new Error("DGT agent is not initialized");
     if (!this.config.enabled || shouldYield()) return false;
     if (Date.now() - this.#lastCatalogRefresh >= DgtAcquisitionAgent.catalogFallbackMilliseconds) {
@@ -115,13 +123,18 @@ export class DgtAcquisitionAgent {
       await this.#purgeRetention(retention);
       return true;
     }
+    if(!this.scrubUsed&&!shouldYield()){
+      this.scrubUsed=true;
+      const work=await this.#api.rawAssets('claim',{contract:'topomare.rockdev.raw-scrub-claim.v1'});
+      if(work){await this.#api.rawAssets('reacquired',await scrubRaw(this.config.storageRoot,work,()=>shouldYield()||!this.ioGate.allowed('bulk')));return true;}
+    }
     return false;
   }
 
   async #rawAssets(shouldYield: () => boolean):Promise<boolean> {
     {
-      const recoverOnly=await managedGeodataUsage(managedRoots(this.config.storageRoot))<480*1024**3;
-      const work=z.object({objects:z.array(NationalRawEvictionSchema).max(16)}).strict().parse(await this.#api.rawAssets("evictions",{recoverOnly}));
+      const work=z.object({objects:z.array(NationalRawEvictionSchema).max(16)}).strict().parse(await this.#api.rawAssets("evictions",
+        {recoverOnly:this.#requiredStorageBytes===0,requiredBytes:this.#requiredStorageBytes}));
       for(const item of work.objects) {
         if (shouldYield()) return true;
         const path=join(this.config.storageRoot,"objects",item.objectKey);
@@ -130,10 +143,12 @@ export class DgtAcquisitionAgent {
           const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const st=await h.stat();
             if(!st.isFile()||st.size!==item.byteSize||st.uid!==process.getuid?.())throw new DgtStorageError("unsafe_storage","eviction object differs from its receipt");
           }finally{await h.close();}
-          if(!await verifyPublishedObject(this.config.storageRoot,item.objectKey,item.byteSize,item.sha256))throw new DgtStorageError("unsafe_storage","eviction checksum mismatch");
+          // A retained eviction lease authorizes this exact owned object. Reading
+          // every byte immediately before unlinking it serves no integrity purpose.
           await unlink(path);
         }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
         await this.#api.rawAssets("removed",item);
+        this.#requiredStorageBytes=Math.max(0,this.#requiredStorageBytes-item.byteSize);
       }
       if(work.objects.length)return true;
     }
@@ -146,14 +161,22 @@ export class DgtAcquisitionAgent {
       if(!await verifyPublishedObject(this.config.storageRoot,work.objectKey,work.byteSize,work.sha256)) {
         const {provider}=await this.#authenticated("DOWNLOAD",work.acquisitionJobId);
         const refreshed=await provider.refreshItem(work.inventory,work.policy);
+        await this.#reserveFile(work.acquisitionJobId,work.inventory.ordinal);
         const downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.acquisitionJobId,item:work.inventory,
-          refreshed,policy:work.policy,session:provider,remainingBoundedBytes:work.byteSize});
+          refreshed,policy:work.policy,session:provider,remainingBoundedBytes:work.byteSize,shouldYield});
         if(downloaded.contentSha256!==work.sha256||downloaded.byteSize!==work.byteSize)throw new DgtStorageError("unsafe_storage","reacquired source differs from retained content");
-        await validateGeoTiff(this.config.gdalinfo,downloaded.path,work.policy.gdalProfile);
-        await publishContentAddressed(this.config.storageRoot,downloaded.path,work.sha256,work.byteSize);
+        let native: VerifiedRawFile['native'];
+        await validateGeoTiff(this.config.gdalinfo,downloaded.path,work.policy.gdalProfile, value => {native=value;});
+        await publishContentAddressed(this.config.storageRoot,downloaded.path,work.sha256,work.byteSize,
+          {chunks: downloaded.chunks, ...(native ? {native} : {})});
       }
-      await this.#api.rawAssets("reacquired",ack);return true;
-    }catch(e){await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256}).catch(()=>undefined);throw e;}
+      await this.#api.rawAssets("reacquired",ack);
+      if(work.publicationIntentId&&work.policy.gdalProfile==='DGT_LAZ_14_V1')
+        await this.#publishFileReady(work.acquisitionJobId,work.inventory.ordinal,work.publicationIntentId,work.objectKey,work.sha256,work.byteSize);
+      return true;
+    }catch(e){if(e instanceof PipelineYield||e instanceof DgtStorageError&&e.code==='storage_exhausted'){
+      if(e instanceof DgtStorageError)this.#requiredStorageBytes=Math.min(64*1024**3,e.requiredBytes);
+      this.resourceWait=true;return true;}await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256}).catch(()=>undefined);throw e;}
   }
   async #purgeRetention(work: RockdevDgtRetentionWork): Promise<void> {
     const expectedObjectKeySha256 = evidenceSha256({ kind: "STAGING_PREFIX", jobId: work.jobId });
@@ -270,6 +293,29 @@ export class DgtAcquisitionAgent {
     await removePreviewCheckpoint(this.config.storageRoot, work.previewId);
   }
 
+  async #fileReady(work:AcquisitionWork,intent:z.infer<typeof RockdevDgtPublicationIntentSchema>,profile:string){
+    if(work.pipeline!=='incremental-files-v1'||profile!=='DGT_LAZ_14_V1')return;
+    await this.#publishFileReady(work.job.jobId,intent.itemOrdinal,intent.publicationIntentId,intent.objectKey,intent.contentSha256,intent.byteSize);
+  }
+  async #publishFileReady(jobId:string,itemOrdinal:number,publicationIntentId:string,objectKey:string,sha256:string,byteSize:number){
+    const root=join(this.config.storageRoot,'objects'),path=join(root,objectKey),records=join(root,'verification');
+    let checked;
+    try{checked=await verifyRawFile(path,{sha256,byteSize},{recordDirectories:[records],writeDirectory:records,
+      shouldYield:()=>!this.ioGate.allowed('bulk')});}
+    catch(e){if((e as NodeJS.ErrnoException).code==='WORK_YIELD')throw new PipelineYield();throw e;}
+    if(!checked.record.native){
+      let native:VerifiedRawFile['native'];
+      await validateGeoTiff(this.config.gdalinfo,path,'DGT_LAZ_14_V1',value=>{native=value;});
+      if(!native)throw new DgtStorageError('pdal_rejected','Native file metadata is missing');
+      checked.record.native=native;await saveRawRecord(records,checked.record);
+    }
+    await this.#api.fileReady({contract:'topomare.rockdev.raw-file-ready.v1',jobId,itemOrdinal,publicationIntentId,record:checked.record});
+  }
+  async #reserveFile(jobId:string,itemOrdinal:number){
+    const result=RawStorageResponseSchema.parse(await this.#api.rawAssets('claim',{
+      contract:'topomare.rockdev.raw-storage.v1',jobId,itemOrdinal}));
+    if(!result.admitted){this.#requiredStorageBytes=result.requiredBytes;throw new PipelineYield();}
+  }
   async #acquire(work: AcquisitionWork, shouldYield: () => boolean): Promise<void> {
     if (work.job.state === "CANCEL_REQUESTED") {
       await this.#terminal(work.job.jobId, "CANCELLED", undefined);
@@ -325,23 +371,35 @@ export class DgtAcquisitionAgent {
     let actualBytes = 0;
     let phase='file_checkpoint',itemOrdinal:number|undefined;
     try {
-      for (const item of work.inventory) {
+      const required=work.itemOrder?new Set(work.itemOrder):undefined;
+      // Existing publications are metadata-only receipt members. Only frontier
+      // dependencies may initiate download or native validation in this turn.
+      const ordered=work.itemOrder?[
+        ...work.itemOrder.map(ordinal=>work.inventory.find(item=>item.ordinal===ordinal)!),
+        ...work.inventory.filter(item=>!required!.has(item.ordinal)),
+      ]:work.inventory;
+      for (const item of ordered) {
         itemOrdinal=item.ordinal;phase='file_checkpoint';
         // Publications and validation evidence are durable per file. A normal
         // yield leaves the claim resumable, without a failure or partial job
         // receipt. Never interrupt an in-flight download/validation/publication.
         if (shouldYield()) return;
         await heartbeat();
-        const latest = await this.#api.nextAcquisition();
-        if (latest?.kind === "ACQUISITION" && latest.job.jobId === work.job.jobId &&
-            latest.job.state === "CANCEL_REQUESTED") {
-          await this.#terminal(work.job.jobId, "CANCELLED", undefined);
-          return;
+        const latest = await this.#api.acquisitionStatus(work.job.jobId,work.claim.claimId);
+        if(latest.state==='YIELD')return;
+        if(latest.state==='CANCEL'){
+          await this.#terminal(work.job.jobId,'CANCELLED',undefined);return;
         }
         const policy = policyByCollection.get(item.collectionId);
         if (!policy) throw new DgtProviderError("metadata_drift", "inventory has no reviewed collection policy");
         const retainedValidation = validationByOrdinal.get(item.ordinal);
         const retainedPublication = publicationByOrdinal.get(item.ordinal);
+        if(required&&!required.has(item.ordinal)&&retainedValidation&&retainedPublication){
+          receiptObjects.push(receiptObject(item,policy,retainedValidation,retainedPublication.objectKey,
+            retainedValidation.accountId??LEGACY_DGT_ACCOUNT_ID,retainedValidation.credentialVersion??work.credentialVersion));
+          actualBytes+=retainedValidation.byteSize;continue;
+        }
+        if(required&&!required.has(item.ordinal))continue;
         if (retainedPublication) {
           if (!retainedValidation || retainedValidation.contentSha256 !== retainedPublication.contentSha256 ||
               retainedValidation.byteSize !== retainedPublication.byteSize ||
@@ -349,6 +407,9 @@ export class DgtAcquisitionAgent {
                 retainedPublication.byteSize, retainedPublication.contentSha256)) {
             throw new DgtStorageError("unsafe_storage", "published acquisition evidence has no exact local object");
           }
+          await this.#event(work.job.jobId,'ITEM_PUBLISHED',{itemOrdinal:item.ordinal,
+            evidence:{intentSha256:retainedPublication.intentSha256,objectKeySha256:evidenceSha256(retainedPublication.objectKey)}});
+          await this.#fileReady(work,retainedPublication,policy.gdalProfile);
           receiptObjects.push(receiptObject(item, policy, retainedValidation, retainedPublication.objectKey,
             retainedValidation.accountId??LEGACY_DGT_ACCOUNT_ID,retainedValidation.credentialVersion??work.credentialVersion));
           actualBytes += retainedValidation.byteSize;
@@ -375,6 +436,7 @@ export class DgtAcquisitionAgent {
             itemOrdinal: item.ordinal,
             evidence: { intentSha256: intent.intentSha256, objectKeySha256: evidenceSha256(intent.objectKey) },
           });
+          await this.#fileReady(work,intent,policy.gdalProfile);
           receiptObjects.push(receiptObject(item, policy, retainedValidation, intent.objectKey,
             retainedValidation.accountId??LEGACY_DGT_ACCOUNT_ID,retainedValidation.credentialVersion??work.credentialVersion));
           actualBytes += retainedValidation.byteSize;
@@ -392,8 +454,8 @@ export class DgtAcquisitionAgent {
         // Re-authenticate at the file boundary. A failed account can be replaced
         // without discarding earlier immutable publications or this item's
         // validator-bound partial bytes.
-        const remainingBoundedBytes = work.inventory.slice(item.ordinal)
-          .reduce((sum, pending) => sum + pending.estimatedBytes, 0);
+        const remainingBoundedBytes = item.estimatedBytes;
+        await this.#reserveFile(work.job.jobId,item.ordinal);
         if (actualBytes + remainingBoundedBytes > MAXIMUM_DGT_JOB_BYTES) {
           throw new DgtStorageError("file_limit", "acquisition exceeds its 128 GiB aggregate bound");
         }
@@ -412,10 +474,10 @@ export class DgtAcquisitionAgent {
             refreshed=await active.provider.refreshItem(item,policy);
             phase='download';
             downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.job.jobId,item,refreshed,policy,
-              session:active.provider,remainingBoundedBytes,onProgress:heartbeat});
+              session:active.provider,remainingBoundedBytes,onProgress:heartbeat,shouldYield});
             break;
           }catch(error){
-            if(isTransientDgtError(error)||error instanceof SafeNetworkError)throw error;
+            if(error instanceof PipelineYield||isTransientDgtError(error)||error instanceof SafeNetworkError)throw error;
             // A partial has an immutable validator sidecar. If the account lost
             // authentication, another account can safely resume that same file.
             // One fresh session retry also handles an expired cookie without
@@ -435,8 +497,9 @@ export class DgtAcquisitionAgent {
           throw new DgtStorageError("file_limit", "actual acquisition bytes exceed 128 GiB");
         }
         phase='gdal_validation';
+        let native: VerifiedRawFile['native'];
         const gdalEvidenceSha256 = await validateGeoTiff(
-          this.config.gdalinfo, downloaded.path, policy.gdalProfile,
+          this.config.gdalinfo, downloaded.path, policy.gdalProfile, value => {native=value;},
         );
         const validatedAt = new Date().toISOString();
         const validationEvidenceId = randomUUID();
@@ -477,16 +540,21 @@ export class DgtAcquisitionAgent {
         await publishContentAddressed(
           this.config.storageRoot, downloaded.path,
           downloaded.contentSha256, downloaded.byteSize,
+          {chunks: downloaded.chunks, ...(native ? {native} : {})},
         );
         phase='publication_report';
         await this.#event(work.job.jobId, "ITEM_PUBLISHED", {
           itemOrdinal: item.ordinal,
           evidence: { intentSha256: intent.intentSha256, objectKeySha256: evidenceSha256(intent.objectKey) },
         });
+        await this.#fileReady(work,intent,policy.gdalProfile);
         receiptObjects.push(receiptObject(item, policy, validation, intent.objectKey,
           active.lease.accountId,active.lease.credentialVersion));
         actualBytes += downloaded.byteSize;
       }
+      if(receiptObjects.length!==work.inventory.length)return;
+      const ordinals=new Map(work.inventory.map(i=>[`${i.collectionId}\0${i.itemId}\0${i.assetKey}`,i.ordinal]));
+      receiptObjects.sort((a,b)=>ordinals.get(`${a.collectionId}\0${a.itemId}\0${a.assetKey}`)!-ordinals.get(`${b.collectionId}\0${b.itemId}\0${b.assetKey}`)!);
       phase='receipt';
       const completedAt = new Date().toISOString();
       await heartbeat();
@@ -509,6 +577,10 @@ export class DgtAcquisitionAgent {
       });
       await this.#api.receipt(receipt);
     } catch (error) {
+      if(error instanceof PipelineYield||error instanceof DgtStorageError&&error.code==='storage_exhausted'){
+        if(error instanceof DgtStorageError)this.#requiredStorageBytes=Math.min(64*1024**3,error.requiredBytes);
+        this.resourceWait=true;return;
+      }
       // Diagnostic allowlist only: no exception text, stack, provider body,
       // URL, credential, account details or storage path.
       console.error(JSON.stringify({event:'dgt_acquisition_interrupted',jobId:work.job.jobId,

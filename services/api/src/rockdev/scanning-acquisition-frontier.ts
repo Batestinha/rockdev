@@ -27,8 +27,8 @@ export const scanningEligibleAcquisitionIdsCtes = `WITH automatic_frontier AS MA
 ),manual_frontier AS MATERIALIZED (
   SELECT DISTINCT b.plan_id,x.cell_x,y.cell_y FROM ready_manual_batches b
   JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id
-  CROSS JOIN LATERAL generate_series(floor(m.cell_x*512.0/8000)::int,ceil((m.cell_x+1)*512.0/8000)::int-1) x(cell_x)
-  CROSS JOIN LATERAL generate_series(floor(m.cell_y*512.0/8000)::int,ceil((m.cell_y+1)*512.0/8000)::int-1) y(cell_y)
+  CROSS JOIN LATERAL generate_series(floor((m.cell_x*512.0-256)/8000)::int,ceil(((m.cell_x+1)*512.0+256)/8000)::int-1) x(cell_x)
+  CROSS JOIN LATERAL generate_series(floor((m.cell_y*512.0-256)/8000)::int,ceil(((m.cell_y+1)*512.0+256)/8000)::int-1) y(cell_y)
   WHERE m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
 ),eligible_ids AS MATERIALIZED (
   SELECT cell.id FROM rockdev.national_acquisition_cells cell
