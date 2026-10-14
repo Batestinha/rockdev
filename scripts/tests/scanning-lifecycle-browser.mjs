@@ -94,6 +94,9 @@ try{
  await page.screenshot({path:join(args.output,'request-details.png')});record(stage);
  await page.locator('.ant-drawer-close').click();
  await until(()=>page.evaluate(()=>!document.querySelector('.ant-drawer-open')));
+ await page.evaluate(()=>{window.fixtureInputs=[];for(const type of ['pointerdown','pointerup','click','touchstart'])document.addEventListener(type,e=>window.fixtureInputs.push({type,tag:e.target.tagName,role:e.target.getAttribute('role'),text:e.target.textContent.slice(0,80)}),true);
+  document.querySelector('[data-node-key="history"] [role="tab"]').scrollIntoView({block:'center',inline:'center'});});
+ await page.waitForTimeout(400);
  if(args.browser==='waydroid-chromium')await page.locator('[data-node-key="history"] [role="tab"]').tap();
  else await page.locator('[data-node-key="history"] [role="tab"]').click();
  stage='history-period';await until(()=>page.evaluate(()=>!!document.querySelector('[aria-label="History period"]')));
@@ -118,7 +121,7 @@ try{
  if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,
   username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),
   signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('.ant-result-title')?.textContent})).catch(()=>({unavailable:true}));
- if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+ if(authenticated){report.fixtureInputs=await page?.evaluate(()=>window.fixtureInputs).catch(()=>undefined);await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}}
 finally{
  if(context)await Promise.race([context.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,15000))]);if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});
  if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
