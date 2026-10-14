@@ -1,4 +1,6 @@
 export const portugueseScanning:Record<string,string>={
+  '{done} of {total} cells resolved':'{done} de {total} células resolvidas',
+  'This scan request is not available.':'Este pedido de análise não está disponível.',
   "Scanner history":"Histórico do analisador",
   "Only the current scanner revision is shown by default. A rescan uses the same revision unless the scanner changes.":"Por predefinição, só é mostrada a revisão atual do analisador. Uma nova análise usa a mesma revisão, exceto se o analisador mudar.",
   "Connect to load scanner history.":"Ligue-se para carregar o histórico do analisador.",

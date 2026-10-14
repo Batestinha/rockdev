@@ -160,7 +160,7 @@ export class DiscoveryService {
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
     if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE (rockdev.scanning_job_allowed(j) OR
+      JOIN rockdev.national_processing_control p USING(territory) WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) AND (rockdev.scanning_job_allowed(j) OR
         j.kind='PUBLISH_IMAGERY_OVERVIEW' AND rockdev.imagery_overview_parent_valid(j.payload))
       AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
       AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
@@ -203,7 +203,7 @@ export class DiscoveryService {
           AND rockdev.discovery_manual_job(j) AND rockdev.scanning_job_allowed(j) LIMIT 1`)).rowCount)return;
       const row=(await c.query<JobRow>(`SELECT j.* FROM rockdev.discovery_jobs j
         JOIN rockdev.national_processing_control p USING(territory)
-        WHERE (rockdev.scanning_job_allowed(j) OR
+        WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) AND (rockdev.scanning_job_allowed(j) OR
           j.kind='PUBLISH_IMAGERY_OVERVIEW' AND $3::boolean AND rockdev.imagery_overview_parent_valid(j.payload))
           AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (($2='foreground' AND rockdev.discovery_manual_job(j)) OR
@@ -263,6 +263,7 @@ export class DiscoveryService {
     const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes',
       runtime_progress=coalesce($3::jsonb,j.runtime_progress),progress_at=CASE WHEN $3::jsonb IS NULL THEN j.progress_at ELSE clock_timestamp() END
       FROM rockdev.national_processing_control p WHERE j.id=$1 AND j.lease_id=$2 AND j.state='RUNNING'
+      AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id)
       AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
       AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
         WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
@@ -273,7 +274,7 @@ export class DiscoveryService {
       retry_after=clock_timestamp()+CASE WHEN $3='RESOURCE_WAIT' THEN 30 ELSE least(3600,60*greatest(1,attempts)) END*interval '1 second',
       runtime_progress=CASE WHEN $3='RESOURCE_WAIT' THEN jsonb_build_object('stage','RESOURCE_WAIT','totalSteps',1,'completedSteps',0) ELSE runtime_progress END,
       failure_code=CASE WHEN $3='RESOURCE_WAIT' THEN NULL ELSE $3 END
-      WHERE id=$1 AND lease_id=$2 AND state='RUNNING'`,[jobId,leaseId,code.slice(0,120)]);
+      WHERE id=$1 AND lease_id=$2 AND state='RUNNING' AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=$1)`,[jobId,leaseId,code.slice(0,120)]);
     return {recorded:true};
   }
   async publish(raw:unknown) {
@@ -285,7 +286,7 @@ export class DiscoveryService {
       const job=(await c.query<JobRow>("SELECT * FROM rockdev.discovery_jobs WHERE id=$1 FOR UPDATE",[request.jobId])).rows[0];
       if(!job||job.work_sha256!==request.workSha256)discoveryFail("work_binding","receipt does not bind an issued immutable work item");
       if((await c.query("SELECT 1 FROM rockdev.discovery_receipts WHERE job_id=$1 AND receipt_sha256=$2",[job.id,receiptSha])).rowCount)return {recorded:true,replayed:true};
-      if(!(await c.query("SELECT rockdev.discovery_scanner_job_active(j) active FROM rockdev.discovery_jobs j WHERE id=$1",[job.id])).rows[0]?.active)
+      if(!(await c.query("SELECT rockdev.discovery_scanner_job_active(j) AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) active FROM rockdev.discovery_jobs j WHERE id=$1",[job.id])).rows[0]?.active)
         discoveryFail("scanner_retired","Image scanning has been retired");
       if(job.state!=="RUNNING"||job.lease_id!==request.leaseId||!job.lease_until||job.lease_until.getTime()<=Date.now())discoveryFail("lease_lost","work lease is no longer active");
       if(job.kind==="SCAN") {

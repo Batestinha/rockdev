@@ -1,5 +1,6 @@
 import {NationalRawAssetsService} from './national-raw-assets-service.js';
-import {pointDownloadPlan} from './incremental-source-service.js';
+import {pinPointDownloadPlan} from './incremental-source-service.js';
+import {acquisitionWorkPlan} from './dgt-work-plan.js';
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
@@ -746,20 +747,9 @@ export class RockdevDgtAcquisitionService {
   }
 
   async networkWorkPending(agentImageDigest = this.agentImageDigest) {
-    const result = await this.pool.query<{ pending: boolean }>(`${scanningEligibleAcquisitionIdsCtes}
-      SELECT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_jobs job
-      JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
-        WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
-      WHERE (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-          LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
-          WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
-        AND latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
-        AND ${scanningCurrentAcquisitionJobSql('job.id')}
-        AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-          JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
-          WHERE cell.acquisition_job_id=job.id AND control.paused))) pending`);
-    return result.rows[0]?.pending === true ||
-      Boolean(await this.approvedImageQuarantine(this.pool, agentImageDigest));
+    const plan=await acquisitionWorkPlan(this.pool);
+    return plan.jobs.length>0||plan.frontier.missing.length>0||
+      Boolean(await this.approvedImageQuarantine(this.pool,agentImageDigest));
   }
 
   async nextAcquisitionJob(workerInstanceId: string,pipeline?:"incremental-files-v1") {
@@ -770,41 +760,13 @@ export class RockdevDgtAcquisitionService {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job', 0))",
       );
-      const frontier=pipeline?await pointDownloadPlan(client):undefined;
-      if(frontier)await new NationalRawAssetsService(this.pool).prepareFrontier(frontier.missing,client);
-      const active = await client.query<{ job_id: string }>(`
-      SELECT event.job_id
-      FROM rockdev.dgt_acquisition_job_events event
-      JOIN LATERAL (
-        SELECT newest.state
-        FROM rockdev.dgt_acquisition_job_events newest
-        WHERE newest.job_id = event.job_id
-        ORDER BY newest.occurred_at DESC, newest.recorded_at DESC, newest.id DESC LIMIT 1
-      ) latest ON true
-      WHERE latest.state IN ('DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
-      AND ${scanningCurrentAcquisitionJobSql('event.job_id')}
-      AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-        JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=event.job_id AND control.paused))
-      ORDER BY event.occurred_at LIMIT 1
-    `);
-      const result = await client.query<JobDbRow>(`${scanningEligibleAcquisitionIdsCtes}
-      ${this.jobQuery()}
-      WHERE job.id = coalesce($1::uuid, job.id)
-        AND (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-          LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
-          WHERE cell.acquisition_job_id=job.id AND eligible.id IS NULL))
-        AND latest.state IN ('QUEUED', 'DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
-        AND ${scanningCurrentAcquisitionJobSql('job.id')}
-      AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
-        JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))
-      ORDER BY CASE latest.state WHEN 'QUEUED' THEN 1 ELSE 0 END,
-        coalesce((SELECT rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),false) DESC,
-        (SELECT rockdev.discovery_acquisition_request_at(a) FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id) ASC NULLS LAST,
-        coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'phase')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
-        coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'band')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
-        coalesce((SELECT (rockdev.discovery_acquisition_priority(a)->>'score')::int FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0) DESC,
-        job.queued_at, job.id LIMIT 64`,
-    [pipeline?null:active.rows[0]?.job_id ?? null]);
+      const plan=await acquisitionWorkPlan(client),frontier=plan.frontier;
+      if(pipeline){
+        await new NationalRawAssetsService(this.pool).prepareFrontier(frontier.missing,client);
+        await pinPointDownloadPlan(client,frontier);
+      }
+      const result=await client.query<JobDbRow>(`${this.jobQuery()} WHERE job.id=ANY($1::uuid[])
+        ORDER BY array_position($1::uuid[],job.id)`,[plan.jobs.map(j=>j.id)]);
       let itemOrder:number[]|undefined;
       let row:JobDbRow|undefined;
       for(const candidate of result.rows){
@@ -818,9 +780,10 @@ export class RockdevDgtAcquisitionService {
             (SELECT count(*) FROM rockdev.dgt_acquisition_inventory WHERE preview_id=$2) complete`,[candidate.id,candidate.preview_id])).rows[0]!.complete;
           if(!complete)continue;
         }
+        if((await client.query('SELECT 1 FROM rockdev.dgt_staging_purge_leases WHERE job_id=$1 AND expires_at>clock_timestamp()',[candidate.id])).rowCount)continue;
         const claimed=(await client.query(`SELECT 1 FROM rockdev.dgt_acquisition_claims c
           WHERE c.job_id=$1 AND c.worker_instance_id<>$2 AND
-            GREATEST(c.lease_expires_at,coalesce((SELECT max(h.lease_expires_at) FROM rockdev.dgt_acquisition_claim_heartbeats h WHERE h.claim_id=c.id),c.lease_expires_at))>clock_timestamp()
+            rockdev.dgt_claim_live(c.id)
           ORDER BY c.claimed_at DESC,c.id DESC LIMIT 1`,[candidate.id,workerInstanceId])).rowCount;
         if(claimed)continue;
         row=candidate;itemOrder=order;break;
@@ -849,6 +812,10 @@ export class RockdevDgtAcquisitionService {
         await client.query("COMMIT");
         return undefined;
       }
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:dgt:lifecycle:${row.id}`]);
+      if((await client.query("SELECT 1 FROM rockdev.scanning_work_retirements WHERE kind='ACQUISITION' AND job_id=$1",[row.id])).rowCount){
+        await client.query('COMMIT');return undefined;
+      }
       const existingClaim = await client.query<{
         id: string; worker_instance_id: string; claimed_at: Date;
         lease_expires_at: Date; claim_sha256: string; active: boolean;
@@ -856,8 +823,7 @@ export class RockdevDgtAcquisitionService {
         SELECT claim.id, claim.worker_instance_id, claim.claimed_at,
                claim.lease_expires_at,
                claim.claim_sha256,
-               GREATEST(claim.lease_expires_at, coalesce(heartbeat.lease_expires_at,
-                 claim.lease_expires_at)) > clock_timestamp() AS active
+               rockdev.dgt_claim_live(claim.id) AS active
         FROM rockdev.dgt_acquisition_claims claim
         LEFT JOIN LATERAL (
           SELECT max(lease_expires_at) AS lease_expires_at
@@ -1015,6 +981,8 @@ export class RockdevDgtAcquisitionService {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
         `rockdev:dgt:claim:${heartbeat.claimId}`,
       ]);
+      if(!(await client.query('SELECT rockdev.dgt_claim_live($1) live',[heartbeat.claimId])).rows[0]?.live)
+        throw new RockdevDgtAcquisitionError('agent_submission_mismatch','DGT claim has ended');
       const replay = await client.query<{
         claim_id: string; job_id: string; worker_instance_id: string;
         occurred_at: Date; lease_expires_at: Date; evidence_sha256: string;
@@ -1053,6 +1021,7 @@ export class RockdevDgtAcquisitionService {
         LEFT JOIN rockdev.dgt_acquisition_claim_heartbeats extension
           ON extension.claim_id = claim.id
         WHERE claim.id = $1 AND claim.job_id = $2 AND claim.worker_instance_id = $3
+          AND rockdev.dgt_claim_live(claim.id)
         GROUP BY claim.id
       `, [heartbeat.claimId, heartbeat.jobId, heartbeat.workerInstanceId]);
       const binding = claim.rows[0];
@@ -1549,7 +1518,11 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job',0))");
       await this.lockDgtEntity(client, "job", event.jobId);
+      if(event.reasonCode==='work_retired'&&event.action!=='PURGE_ACKNOWLEDGED'&&
+        !(await client.query('SELECT rockdev.dgt_retired_staging_safe($1) safe',[event.jobId])).rows[0]?.safe)
+        throw new RockdevDgtAcquisitionError('agent_submission_mismatch','Retired staging acquired a consumer or live claim');
       const job = await client.query<{ id: string }>(
         "SELECT id FROM rockdev.dgt_acquisition_jobs WHERE id = $1",
         [event.jobId],
@@ -1557,6 +1530,16 @@ export class RockdevDgtAcquisitionService {
       if (!job.rows[0]) {
         throw new RockdevDgtAcquisitionError("job_not_found", "DGT retention job was not found");
       }
+      if(event.action==='PURGE_REQUESTED'){
+        if((await client.query(`SELECT 1 FROM rockdev.national_raw_cache WHERE acquisition_job_id=$1 AND lease_until>clock_timestamp()
+          UNION ALL SELECT 1 FROM rockdev.dgt_acquisition_claims WHERE job_id=$1 AND rockdev.dgt_claim_live(id) LIMIT 1`,[event.jobId])).rowCount)
+          throw new RockdevDgtAcquisitionError('agent_submission_mismatch','Staging is still leased by a worker');
+        const lease=await client.query(`INSERT INTO rockdev.dgt_staging_purge_leases(job_id,request_id,expires_at)
+          VALUES($1,$2,clock_timestamp()+interval '5 minutes') ON CONFLICT(job_id) DO UPDATE
+          SET request_id=$2,expires_at=excluded.expires_at
+          WHERE dgt_staging_purge_leases.expires_at<=clock_timestamp() OR dgt_staging_purge_leases.request_id=$2 RETURNING job_id`,[event.jobId,event.retentionEventId]);
+        if(!lease.rowCount)throw new RockdevDgtAcquisitionError('agent_submission_mismatch','Staging purge is already leased');
+      }else if(event.action==='PURGE_ACKNOWLEDGED')await client.query('UPDATE rockdev.dgt_staging_purge_leases SET expires_at=clock_timestamp() WHERE job_id=$1',[event.jobId]);
       const replay = await client.query<{
         job_id: string; item_ordinal: number | null; action: string;
         object_key_sha256: string; reason_code: string; eligible_at: Date;
@@ -1665,6 +1648,8 @@ export class RockdevDgtAcquisitionService {
       FROM rockdev.dgt_acquisition_retention_ledger retained
       WHERE retained.action = 'STAGING_RETAINED'
         AND retained.item_ordinal IS NULL
+        AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_staging_purge_leases purge WHERE purge.job_id=retained.job_id AND purge.expires_at>clock_timestamp())
+        AND (retained.reason_code<>'work_retired' OR rockdev.dgt_retired_staging_safe(retained.job_id))
         AND retained.eligible_at <= clock_timestamp()
         AND NOT EXISTS (
           SELECT 1
@@ -2103,6 +2088,7 @@ export class RockdevDgtAcquisitionService {
         WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest ON true
       WHERE latest.state='QUARANTINED' AND latest.failure_code IN ('policy_binding_mismatch','pdal_rejected')
         AND ${scanningCurrentAcquisitionJobSql('job.id')}
+        AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='ACQUISITION' AND r.job_id=job.id)
         AND job.agent_image_digest<>$1
         AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_outbox recovered
           WHERE recovered.aggregate_id=job.id AND recovered.event_kind='dgt.job.resumed'

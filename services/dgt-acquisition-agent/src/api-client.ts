@@ -196,6 +196,16 @@ export class PlatformCredentialClient {
 }
 
 export class RockdevAgentApiClient {
+  private rawOperation:{id:string;sha:string}|undefined;
+  setRawOperation(id:string,sha:string){this.rawOperation={id,sha};}
+  clearRawOperation(){this.rawOperation=undefined;}
+  private activeClaim:{jobId:string;claimId:string}|undefined;
+  setAcquisitionClaim(jobId:string,claimId:string){this.activeClaim={jobId,claimId};}
+  clearAcquisitionClaim(){this.activeClaim=undefined;}
+  async checkpoint(input:{jobId:string;claimId:string;outcome:'YIELDED'|'COMPLETED'|'FAILED'|'RETIRED';reason:string;itemOrdinal?:number}){
+    return this.#json('/internal/v1/rockdev/dgt-claim-checkpoints',{...input,workerInstanceId:this.config.workerInstanceId});
+  }
+
   constructor(private readonly config: DgtAgentConfig) {}
 
   async nextValidation(): Promise<RockdevDgtAgentWork | undefined> {
@@ -324,6 +334,9 @@ export class RockdevAgentApiClient {
       headers: {
         accept: "application/json",
         "x-topomare-machine-delegation": `Bearer ${token}`,
+        ...(this.rawOperation?{'x-rockdev-raw-operation':this.rawOperation.id,'x-rockdev-raw-sha256':this.rawOperation.sha}:{}),
+        ...(this.activeClaim?{'x-rockdev-acquisition-claim':this.activeClaim.claimId,
+          'x-rockdev-worker-instance':this.config.workerInstanceId}:{}),
         ...init.headers,
       },
     });

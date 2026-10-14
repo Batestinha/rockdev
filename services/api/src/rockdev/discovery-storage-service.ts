@@ -5,7 +5,8 @@ import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryUuid,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 
 const eligible=`(j.state IN ('COMPLETED','NO_DATA') AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status' IN ('COMPLETED','NO_DATA'))
-    OR j.kind='PUBLISH_MAP_LAYERS' AND j.state='CANCELLED' AND j.failure_code='RASTER_MAPS_RETIRED') AND j.lease_id IS NULL
+    OR j.kind='PUBLISH_MAP_LAYERS' AND j.state='CANCELLED' AND j.failure_code='RASTER_MAPS_RETIRED'
+    OR j.state='CANCELLED' AND EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='SCAN' AND retired.job_id=j.id)) AND j.lease_id IS NULL
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_storage_retention_events e WHERE e.scope='DISCOVERY_SCRATCH'
     AND e.object_key='discovery/jobs/'||j.job_key AND e.action='REMOVED')`;
 export async function pendingScratchRetention(db:DiscoveryDatabase) {

@@ -1,3 +1,4 @@
+import {checkpointAcquisition,withAcquisitionMutation} from './rockdev/scanning-work-lifecycle.js';
 import {NavigationService,NavigationError} from './rockdev/navigation-service.js';
 import {mapCatalogV4,RockdevMapCatalogV5Schema,type RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
 import {MapPreferencesService,MapPreferencesConflict} from './rockdev/map-preferences-service.js';
@@ -512,7 +513,15 @@ export function createServer(input: {
           permissionKey,
           ...(sourceApproval ? { sourceApproval } : {}),
         },
-        (actor) => operation(actor, credential),
+        (actor) => {
+          const path=request.url.split('?')[0]!;
+          const guarded=['dgt-job-events','dgt-item-validations','dgt-credential-bindings','dgt-publication-intents','dgt-receipts']
+            .some(name=>path==='/internal/v1/rockdev/'+name)||
+            path.startsWith('/internal/v1/rockdev/dgt-raw-assets/')&&
+              ['topomare.rockdev.raw-storage.v1','topomare.rockdev.raw-file-ready.v1'].includes((request.body as {contract?:string})?.contract??'');
+          return guarded?withAcquisitionMutation(input.pool,request.headers,(request.body as {jobId?:string})?.jobId,
+            ()=>operation(actor,credential),path.startsWith('/internal/v1/rockdev/dgt-raw-assets/')).catch(error=>domainError(error,reply)):operation(actor,credential);
+        },
         (permission,latencyMs)=>request.log.info({stage:"platform_authorization",permissionKey:permission,latencyMs},
           "Platform authorization stage"),
       );
@@ -1052,6 +1061,11 @@ export function createServer(input: {
           RockdevDgtAgentJobEventSchema.parse(request.body),
         ));
       } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post('/internal/v1/rockdev/dgt-claim-checkpoints',async(request,reply)=>
+    authorized(request,reply,'rockdev.dgt.worker',async()=>{
+      try{return await checkpointAcquisition(input.pool,request.body);}catch(error){return domainError(error,reply);}
     }));
 
   server.post("/internal/v1/rockdev/dgt-claim-heartbeats", async (request, reply) =>

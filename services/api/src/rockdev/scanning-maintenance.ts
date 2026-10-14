@@ -6,6 +6,7 @@ import {advanceScanningPreview,scanningLock} from './scanning-plan-service.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
 import {DiscoveryService} from './discovery-service.js';
 import {prepareScanningSelectionBatch} from './scanning-selection-service.js';
+import {reconcileScanningLifecycle} from './scanning-work-lifecycle.js';
 
 type Registration=z.input<typeof DiscoverySourceRegistrationSchema>;
 /** Shared acquired data is revisited at each stage, but registration admits only
@@ -68,7 +69,8 @@ export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown
         await c.query("SET LOCAL statement_timeout='10s'");
         const prepared=await prepareScanningSelectionBatch(c);
         const result=await reconcileScanningProgress(c);
-        return prepared>0||result.reconciled>0||result.completed>0;
+        const retired=await reconcileScanningLifecycle(c);
+        return prepared>0||result.reconciled>0||result.completed>0||retired>0;
       });
       let compiling:string|undefined;
       try{

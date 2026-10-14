@@ -1,18 +1,85 @@
-import type { Pool } from "pg";
-import type { ActivityQuery } from "./activity-contract.js";
-import { readSqlActivity } from "./activity-sql.js";
-const RAW_ACTIVITY_SQL = `
- SELECT 'discovery' AS kind,CASE WHEN j.kind='SCAN' THEN 'terrain-analysis' ELSE 'discovery-maintenance' END AS activity,to_jsonb(j)||jsonb_build_object(
- 'title',replace(j.kind,'_',' ')||' · '||j.territory||' · '||coalesce(j.payload->>'sourceId',left(j.id::text,8)),
- 'state',CASE WHEN p.paused AND j.kind NOT IN('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') AND (j.state='QUEUED' OR j.state='RUNNING' AND (j.lease_until IS NULL OR j.lease_until<now())) THEN 'paused' WHEN j.state='RUNNING' AND (j.lease_until IS NULL OR j.lease_until<now()) THEN 'queued' ELSE j.state::text END,
- 'service_class',CASE WHEN rockdev.discovery_manual_job(j) THEN 'foreground' ELSE 'background' END,'path','/') AS j
- FROM rockdev.discovery_jobs j LEFT JOIN rockdev.national_processing_control p USING(territory)
- UNION ALL SELECT 'map-pack','map-packs',to_jsonb(w)||jsonb_build_object('id',r.id,'title','Map preparation · '||left(r.id::text,8),'created_at',r.requested_at,'actor_user_id',r.actor_user_id,'path','/')
- FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
- UNION ALL SELECT 'export','exports',to_jsonb(j)||jsonb_build_object('actor_user_id',j.requested_by,'title','Drawing export · '||left(j.drawing_document_id::text,8),'path','/') FROM rockdev.drawing_export_jobs j
- UNION ALL SELECT 'acquisition','source-updates',to_jsonb(j)||coalesce(to_jsonb(e),'{}'::jsonb)||jsonb_build_object('id',j.id,'created_at',j.queued_at,'updated_at',coalesce(e.occurred_at,j.queued_at),'title','Source acquisition · '||left(j.id::text,8),'path','/')
- FROM rockdev.dgt_acquisition_jobs j LEFT JOIN LATERAL(SELECT state,occurred_at,failure_code FROM rockdev.dgt_acquisition_job_events WHERE job_id=j.id ORDER BY occurred_at DESC,id DESC LIMIT 1) e ON true`;
-export const ROCKDEV_ACTIVITY_SQL = `SELECT kind,activity,j||jsonb_strip_nulls(jsonb_build_object('executor',CASE kind WHEN 'discovery' THEN 'rockdev-detector' WHEN 'map-pack' THEN 'rockdev-map-pack' WHEN 'export' THEN 'rockdev-export' WHEN 'acquisition' THEN 'rockdev-acquisition' END)) AS j FROM (${RAW_ACTIVITY_SQL}) native_tasks`;
+import type { Pool } from 'pg';
+import type { ActivityQuery } from './activity-contract.js';
+import { readSqlActivity } from './activity-sql.js';
 
-export const readRockdevActivity = (pool: Pool, query: ActivityQuery) =>
-  readSqlActivity(pool, "rockdev", ROCKDEV_ACTIVITY_SQL, query);
+// Child work remains available by stable ID without adding to request totals.
+// History keeps immutable completed work and persisted retirements.
+export const ROCKDEV_ACTIVITY_SQL=`WITH requests AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_progress),
+request_jobs AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_jobs),
+request_acquisitions AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_acquisitions),
+scan_jobs AS MATERIALIZED(
+ SELECT j.*,j base_job,retired.reason retired_reason,retired.retired_at,
+  j.state='RUNNING' AND j.lease_until>now() live
+ FROM rockdev.discovery_jobs j LEFT JOIN rockdev.scanning_work_retirements retired ON retired.kind='SCAN' AND retired.job_id=j.id
+), acquisitions AS MATERIALIZED(
+ SELECT j.*,event.state,event.failure_code,event.occurred_at,claim.id claim_id,
+  claim.claimed_at,coalesce(heartbeat.occurred_at,claim.claimed_at) heartbeat_at,
+  coalesce(rockdev.dgt_claim_live(claim.id),false) live,retired.reason retired_reason,retired.retired_at,
+  receipt.completed_at,cell.retry_after,cell.failure_code cell_failure,
+  EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins a WHERE a.job_id=j.id) national
+ FROM rockdev.dgt_acquisition_jobs j
+ LEFT JOIN LATERAL(SELECT state,occurred_at,failure_code FROM rockdev.dgt_acquisition_job_events
+   WHERE job_id=j.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1)event ON true
+ LEFT JOIN LATERAL(SELECT * FROM rockdev.dgt_acquisition_claims WHERE job_id=j.id ORDER BY claimed_at DESC,id DESC LIMIT 1)claim ON true
+ LEFT JOIN LATERAL(SELECT occurred_at FROM rockdev.dgt_acquisition_claim_heartbeats WHERE claim_id=claim.id ORDER BY occurred_at DESC,id DESC LIMIT 1)heartbeat ON true
+ LEFT JOIN rockdev.scanning_work_retirements retired ON retired.kind='ACQUISITION' AND retired.job_id=j.id
+ LEFT JOIN rockdev.dgt_acquisition_receipts receipt ON receipt.job_id=j.id
+ LEFT JOIN rockdev.national_acquisition_cells cell ON cell.acquisition_job_id=j.id
+), raw_tasks AS(
+ SELECT 'scan-request' kind,'terrain-analysis' activity,jsonb_build_object(
+  'id',s.id,'title',s.name,'actor_user_id',s.actor_user_id,'executor','rockdev-detector',
+  'created_at',s.created_at,'updated_at',greatest(s.updated_at,jobs.updated_at,downloads.updated_at),
+  'completed_at',s.completed_at,'heartbeat_at',greatest(jobs.heartbeat_at,downloads.heartbeat_at),
+  'state',CASE WHEN s.state IN('COMPLETED','CANCELLED') THEN s.state
+    WHEN jobs.live OR downloads.live THEN 'running' WHEN s.queue_paused THEN 'paused'
+    WHEN s.blocked>0 OR downloads.failed THEN 'blocked' WHEN greatest(jobs.retry_at,downloads.retry_at)>now() THEN 'retrying' ELSE 'waiting' END,
+  'failure_code',CASE WHEN s.queue_paused THEN 'scan_queue_paused' WHEN downloads.failed THEN 'source_acquisition_failed'
+    WHEN s.blocked>0 THEN 'scan_cells_blocked' WHEN NOT s.prepared THEN 'scan_preparing' ELSE NULL END,
+  'retry_after',greatest(jobs.retry_at,downloads.retry_at),
+  'runtime_progress',jsonb_build_object('completedSteps',s.resolved,'totalSteps',s.total,'unit','cells'),
+  'scan_request',jsonb_build_object('selectionId',s.id,'queuePosition',s.queue_position,'scannerRevision',s.scanner_revision,
+    'cells',jsonb_build_object('total',s.total,'resolved',s.resolved,'scanned',s.scanned,'skipped',s.skipped,'unavailable',s.unavailable,'blocked',s.blocked),
+    'jobIds',coalesce(jobs.ids,'[]'::jsonb)||coalesce(downloads.ids,'[]'::jsonb)),
+  'path','/?view=map&discoveryView=scans&scanRequest='||s.id) j
+ FROM requests s
+ LEFT JOIN LATERAL(SELECT bool_or(j.live AND EXISTS(SELECT 1 FROM rockdev.scanning_claim_requests admission WHERE admission.kind='SCAN' AND admission.claim_id=j.lease_id AND admission.selection_id=s.id)) live,max(j.progress_at) heartbeat_at,
+   greatest(max(j.progress_at),max(j.completed_at),max(j.queued_at)) updated_at,
+   min(j.retry_after) FILTER(WHERE j.state IN('QUEUED','RUNNING')) retry_at,
+   jsonb_agg('rockdev:discovery:'||j.id ORDER BY j.queued_at,j.id) ids
+   FROM request_jobs link JOIN scan_jobs j ON j.id=link.job_id WHERE link.selection_id=s.id)jobs ON true
+ LEFT JOIN LATERAL(SELECT bool_or(a.live AND EXISTS(SELECT 1 FROM rockdev.scanning_claim_requests admission WHERE admission.kind='ACQUISITION' AND admission.claim_id=a.claim_id AND admission.selection_id=s.id)) live,max(a.heartbeat_at) heartbeat_at,
+   greatest(max(a.occurred_at),max(a.heartbeat_at)) updated_at,min(a.retry_after) retry_at,
+   bool_or(a.state IN('FAILED','QUARANTINED') AND a.retired_reason IS NULL) failed,
+   jsonb_agg('rockdev:acquisition:'||a.id ORDER BY a.queued_at,a.id) ids
+   FROM request_acquisitions link JOIN acquisitions a ON a.id=link.job_id WHERE link.selection_id=s.id)downloads ON true
+ WHERE s.state<>'DRAFT'
+ UNION ALL SELECT 'discovery',CASE WHEN j.kind='SCAN' THEN 'terrain-analysis' ELSE 'discovery-maintenance' END,to_jsonb(j)||jsonb_build_object(
+  'executor','rockdev-detector','title',replace(j.kind,'_',' ')||' · '||j.territory||' · '||coalesce(j.payload->>'sourceId',left(j.id::text,8)),
+  'state',CASE WHEN j.live THEN 'running' WHEN j.retired_reason IS NOT NULL THEN 'superseded'
+   WHEN j.state IN('QUEUED','RUNNING') AND (p.paused OR j.kind='SCAN' AND (SELECT paused FROM rockdev.scanning_selection_control)) THEN 'paused'
+   WHEN j.state='RUNNING' THEN 'waiting' ELSE j.state::text END,
+  'updated_at',coalesce(j.retired_at,j.progress_at,j.completed_at,j.queued_at),'failure_code',coalesce(j.retired_reason,lower(j.failure_code)),
+  'service_class',CASE WHEN rockdev.discovery_manual_job(j.base_job) THEN 'foreground' ELSE 'background' END,'path','/?discoveryView=activity')
+ FROM scan_jobs j LEFT JOIN rockdev.national_processing_control p USING(territory)
+ WHERE $2='rockdev:discovery:'||j.id OR NOT EXISTS(SELECT 1 FROM request_jobs link
+   JOIN rockdev.scanning_selections s ON s.id=link.selection_id WHERE link.job_id=j.id AND s.state<>'DRAFT')
+ UNION ALL SELECT 'acquisition','source-updates',to_jsonb(a)||jsonb_build_object('executor','rockdev-acquisition',
+  'id',a.id,'created_at',a.queued_at,'updated_at',greatest(a.occurred_at,a.heartbeat_at,a.retired_at,a.queued_at),
+  'started_at',a.claimed_at,'title','Source acquisition · '||left(a.id::text,8),'path','/?discoveryView=activity',
+  'state',CASE WHEN a.completed_at IS NOT NULL THEN 'completed' WHEN a.live THEN 'running'
+   WHEN a.retired_reason IS NOT NULL THEN 'superseded' WHEN a.state IN('FAILED','CANCELLED','QUARANTINED') THEN a.state::text
+   WHEN a.national AND (SELECT paused FROM rockdev.scanning_selection_control) THEN 'paused'
+   WHEN a.retry_after>now() THEN 'retrying' ELSE 'waiting' END,
+  'failure_code',CASE WHEN a.retired_reason IS NOT NULL THEN a.retired_reason
+    WHEN a.national AND (SELECT paused FROM rockdev.scanning_selection_control) THEN 'scan_queue_paused'
+    WHEN NOT a.live AND a.claim_id IS NOT NULL AND a.state IN('DOWNLOADING','VALIDATING','PUBLISHING') THEN 'worker_claim_ended'
+    ELSE lower(coalesce(a.failure_code,a.cell_failure)) END)
+ FROM acquisitions a WHERE $2='rockdev:acquisition:'||a.id OR NOT EXISTS(
+  SELECT 1 FROM request_acquisitions link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
+  WHERE link.job_id=a.id AND s.state<>'DRAFT' AND a.retired_reason IS NULL)
+ UNION ALL SELECT 'map-pack','map-packs',to_jsonb(w)||jsonb_build_object('executor','rockdev-map-pack','id',r.id,'title','Map preparation · '||left(r.id::text,8),'created_at',r.requested_at,'actor_user_id',r.actor_user_id,'path','/')
+ FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
+ UNION ALL SELECT 'export','exports',to_jsonb(j)||jsonb_build_object('executor','rockdev-export','actor_user_id',j.requested_by,'title','Drawing export · '||left(j.drawing_document_id::text,8),'path','/') FROM rockdev.drawing_export_jobs j
+) SELECT * FROM raw_tasks`;
+
+export const readRockdevActivity=(pool:Pool,query:ActivityQuery)=>readSqlActivity(pool,'rockdev',ROCKDEV_ACTIVITY_SQL,query);

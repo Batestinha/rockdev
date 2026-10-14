@@ -225,6 +225,10 @@ export class NationalAcquisitionService {
       if(!row)return;
       try {
         if(row.state==='DOWNLOAD') {
+          if((await c.query("SELECT 1 FROM rockdev.scanning_work_retirements WHERE kind='ACQUISITION' AND job_id=$1",[row.acquisition_job_id])).rowCount){
+            await c.query("UPDATE rockdev.national_acquisition_cells SET state='QUEUED',acquisition_job_id=NULL,preview_id=NULL,retry_after='epoch',failure_code=NULL,updated_at=clock_timestamp() WHERE id=$1",[row.id]);
+            await this.event(row.id,'RETIRED_ACQUISITION_REPLACED',{previousJobId:row.acquisition_job_id},c);return;
+          }
           const receipt=(await c.query<{receipt_sha256:string}>("SELECT receipt_sha256 FROM rockdev.dgt_acquisition_receipts WHERE job_id=$1",[row.acquisition_job_id])).rows[0];
           if(receipt){await c.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER',updated_at=clock_timestamp(),failure_code=NULL WHERE id=$1",[row.id]);return;}
           const job=await this.dgt.readJob(row.actor_user_id,row.acquisition_job_id!);

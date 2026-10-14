@@ -39,7 +39,7 @@ type NativeDependency={preview_id:string;ordinal:number;job_id:string|null;estim
 const itemIdentity=(d:NativeDependency)=>[d.collection_id,d.item_id,d.asset_key,d.stable_metadata_sha256].join(':');
 /** Frozen searches may meet at an acquisition-area edge. Coverage is proved by
  * their union; an intersecting ready tile by itself never establishes coverage. */
-async function nativeCellInputs(c:PoolClient,cell:PointCell){
+async function nativeCellInputs(c:Pick<PoolClient,'query'>,cell:PointCell){
  const bounds=[cell.cell_x*512-256,cell.cell_y*512-256,(cell.cell_x+1)*512+256,(cell.cell_y+1)*512+256];
  const previews=(await c.query<{id:string;inventory_sha256:string;catalog_sha256:string}>(`
   SELECT p.id,p.inventory_sha256,p.catalog_sha256 FROM rockdev.national_acquisition_cells a
@@ -66,7 +66,7 @@ async function nativeCellInputs(c:PoolClient,cell:PointCell){
    LEFT JOIN rockdev.dgt_raw_publications p ON p.publication_intent_id=intent.id
    JOIN rockdev.dgt_acquisition_jobs j ON j.id=intent.job_id
    JOIN rockdev.dgt_acquisition_inventory same ON same.preview_id=j.preview_id AND same.ordinal=intent.item_ordinal
-   JOIN rockdev.national_raw_cache raw ON raw.sha256=intent.content_sha256
+   LEFT JOIN rockdev.national_raw_cache raw ON raw.sha256=intent.content_sha256
    LEFT JOIN LATERAL(SELECT record FROM rockdev.dgt_raw_verifications WHERE sha256=intent.content_sha256 ORDER BY recorded_at DESC LIMIT 1)v ON true
    WHERE same.collection_id=i.collection_id AND same.item_id=i.item_id AND same.asset_key=i.asset_key
     AND same.stable_metadata_sha256=i.stable_metadata_sha256
@@ -78,7 +78,7 @@ async function nativeCellInputs(c:PoolClient,cell:PointCell){
 }
 /** One global budget, including dependencies shared by neighbouring acquisition
  * areas. Partial area jobs yield so the next needed area can make progress. */
-export async function pointDownloadPlan(c:PoolClient){
+export async function pointDownloadPlan(c:Pick<PoolClient,'query'>){
  const orders=new Map<string,number[]>(),pins=new Set<string>(),missing=new Set<string>(),seen=new Set<string>();
  const cells=await pointCellFrontier(c);let additional=0;
  for(let index=0;index<cells.length;index++){
@@ -94,12 +94,13 @@ export async function pointDownloadPlan(c:PoolClient){
    else if(d.job_id){const items=orders.get(d.job_id)??[];items.push(d.ordinal);orders.set(d.job_id,items);}
   }
  }
- // These short leases protect only the same bounded frontier used for download
- // admission. Explicit holds and unfinished scans retain their own protection.
+ return {orders,missing:[...missing],pins:[...pins]};
+}
+/** Claim-side protection is separate from the pure admission/activity plan. */
+export async function pinPointDownloadPlan(c:PoolClient,plan:Awaited<ReturnType<typeof pointDownloadPlan>>){
  await c.query(`INSERT INTO rockdev.dgt_frontier_pins(sha256,expires_at)
   SELECT unnest($1::text[]),clock_timestamp()+interval '20 minutes'
-  ON CONFLICT(sha256) DO UPDATE SET expires_at=excluded.expires_at`,[[...pins]]);
- return {orders,missing:[...missing]};
+  ON CONFLICT(sha256) DO UPDATE SET expires_at=excluded.expires_at`,[plan.pins]);
 }
 export async function registerReadyPointCells(pool:DatabasePool,register:Register){
  return discoveryTransaction(pool,async c=>{

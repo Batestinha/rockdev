@@ -112,9 +112,15 @@ export class DgtAcquisitionAgent {
       return true;
     }
     const acquisition = await this.#api.nextAcquisition();
-    if (shouldYield()) return false;
     if (acquisition?.kind === "ACQUISITION") {
-      await this.#acquire(acquisition, shouldYield);
+      this.#api.setAcquisitionClaim(acquisition.job.jobId,acquisition.claim.claimId);
+      let outcome:'YIELDED'|'COMPLETED'|'FAILED'='YIELDED',reason='frontier_checkpoint';
+      try {if(!shouldYield())outcome=(await this.#acquire(acquisition,shouldYield))??'YIELDED';}
+      catch(error){if(error instanceof DgtTerminalError)outcome='FAILED';reason=isTransientDgtError(error)?'provider_retry':'worker_interrupted';throw error;}
+      finally{
+        try{await this.#api.checkpoint({jobId:acquisition.job.jobId,claimId:acquisition.claim.claimId,outcome,reason});}
+        finally{this.#api.clearAcquisitionClaim();}
+      }
       return true;
     }
     const retention = await this.#api.nextRetention();
@@ -155,6 +161,7 @@ export class DgtAcquisitionAgent {
     if (shouldYield()) return false;
     const response=await this.#api.rawAssets("claim");if(!response)return false;
     const work=NationalRawReacquisitionSchema.parse(response);
+    this.#api.setRawOperation(work.operationId,work.sha256);
     const ack={operationId:work.operationId,sha256:work.sha256,byteSize:work.byteSize,objectKey:work.objectKey};
     try {
       if(work.policy.agentImageDigest!==this.config.imageDigest)throw new DgtProviderError("provider_drift","raw source policy targets another agent image");
@@ -170,20 +177,21 @@ export class DgtAcquisitionAgent {
         await publishContentAddressed(this.config.storageRoot,downloaded.path,work.sha256,work.byteSize,
           {chunks: downloaded.chunks, ...(native ? {native} : {})});
       }
-      await this.#api.rawAssets("reacquired",ack);
       if(work.publicationIntentId&&work.policy.gdalProfile==='DGT_LAZ_14_V1')
         await this.#publishFileReady(work.acquisitionJobId,work.inventory.ordinal,work.publicationIntentId,work.objectKey,work.sha256,work.byteSize);
+      await this.#api.rawAssets("reacquired",ack);
       return true;
     }catch(e){if(e instanceof PipelineYield||e instanceof DgtStorageError&&e.code==='storage_exhausted'){
       if(e instanceof DgtStorageError)this.#requiredStorageBytes=Math.min(64*1024**3,e.requiredBytes);
-      this.resourceWait=true;return true;}await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256}).catch(()=>undefined);throw e;}
+      this.resourceWait=true;await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256,reason:"YIELD"});return true;}await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256}).catch(()=>undefined);throw e;}
+    finally{this.#api.clearRawOperation();}
   }
   async #purgeRetention(work: RockdevDgtRetentionWork): Promise<void> {
     const expectedObjectKeySha256 = evidenceSha256({ kind: "STAGING_PREFIX", jobId: work.jobId });
     if (work.objectKeySha256 !== expectedObjectKeySha256 || Date.parse(work.eligibleAt) > Date.now()) {
       throw new DgtStorageError("unsafe_storage", "retention work is not bound to an eligible staging prefix");
     }
-    if (work.state === "ELIGIBLE") {
+    {
       const retentionEventId = randomUUID();
       const unsigned = {
         retentionEventId,
@@ -198,7 +206,7 @@ export class DgtAcquisitionAgent {
         evidenceSha256: evidenceSha256(unsigned),
       }));
     }
-    await purgeRetainedStaging(this.config.storageRoot, work.jobId);
+    await purgeRetainedStaging(this.config.storageRoot, work.jobId,()=>!this.ioGate.allowed('bulk'));
     const retentionEventId = randomUUID();
     const acknowledgedAt = new Date().toISOString();
     const unsigned = {
@@ -316,7 +324,7 @@ export class DgtAcquisitionAgent {
       contract:'topomare.rockdev.raw-storage.v1',jobId,itemOrdinal}));
     if(!result.admitted){this.#requiredStorageBytes=result.requiredBytes;throw new PipelineYield();}
   }
-  async #acquire(work: AcquisitionWork, shouldYield: () => boolean): Promise<void> {
+  async #acquire(work: AcquisitionWork, shouldYield: () => boolean): Promise<'COMPLETED'|undefined> {
     if (work.job.state === "CANCEL_REQUESTED") {
       await this.#terminal(work.job.jobId, "CANCELLED", undefined);
       return;
@@ -420,10 +428,21 @@ export class DgtAcquisitionAgent {
               retainedValidation.gdalProfile !== policy.gdalProfile) {
             throw new DgtStorageError("unsafe_storage", "retained validation evidence differs from work inventory");
           }
-          const path = await verifyStagingObject(
-            this.config.storageRoot, work.job.jobId, item.ordinal,
-            retainedValidation.byteSize, retainedValidation.contentSha256,
-          );
+          let path:string;
+          if(await hasResumableStagingBytes(this.config.storageRoot,work.job.jobId,item.ordinal)){
+            path=await verifyStagingObject(this.config.storageRoot,work.job.jobId,item.ordinal,
+              retainedValidation.byteSize,retainedValidation.contentSha256);
+          }else{
+            // Retained validation is evidence, not a promise that temporary
+            // staging bytes survived. Recover the exact frozen source once.
+            await this.#reserveFile(work.job.jobId,item.ordinal);
+            const refreshed=await active.provider.refreshItem(item,policy);
+            const recovered=await downloadItem({root:this.config.storageRoot,jobId:work.job.jobId,item,refreshed,policy,
+              session:active.provider,remainingBoundedBytes:retainedValidation.byteSize,onProgress:heartbeat,shouldYield});
+            if(recovered.byteSize!==retainedValidation.byteSize||recovered.contentSha256!==retainedValidation.contentSha256)
+              throw new DgtStorageError('unsafe_storage','Recovered bytes differ from retained validation');
+            path=recovered.path;
+          }
           const intent = await this.#createPublicationIntent(
             work.job.jobId, item.ordinal, retainedValidation.validationEvidenceId,
             retainedValidation.contentSha256, retainedValidation.byteSize,
@@ -576,6 +595,7 @@ export class DgtAcquisitionAgent {
         receiptSha256: evidenceSha256(unsignedReceipt),
       });
       await this.#api.receipt(receipt);
+      return 'COMPLETED';
     } catch (error) {
       if(error instanceof PipelineYield||error instanceof DgtStorageError&&error.code==='storage_exhausted'){
         if(error instanceof DgtStorageError)this.#requiredStorageBytes=Math.min(64*1024**3,error.requiredBytes);

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "9195bbc7d7ea3863391026af83ae2d6d0469935cd01ce54dae0f74c25c350118",
+  "catalogueSha256": "1eeac50bd868b9fbb14a1adf2289b7875067201acc5e557cbbd2e5c43629b477",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -32,17 +32,6 @@
       "routeTemplate": "/v1/rockdev/photos/:photoId",
       "parameterPatterns": {
         "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-      }
-    },
-    {
-      "id": "rockdev.delete.v11.collaboration.by-recordKind.by-recordId.by-fieldKey.lease.by-leaseId",
-      "method": "DELETE",
-      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease/:leaseId",
-      "parameterPatterns": {
-        "recordKind": "(?:PLACE|PROBLEM)",
-        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-        "fieldKey": "[A-Z][A-Z0-9_]{0,79}",
-        "leaseId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
     },
     {
@@ -234,35 +223,9 @@
       }
     },
     {
-      "id": "rockdev.get.v11.collaboration.by-recordKind.by-recordId.by-fieldKey",
-      "method": "GET",
-      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",
-      "parameterPatterns": {
-        "recordKind": "(?:PLACE|PROBLEM)",
-        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
-      }
-    },
-    {
       "id": "rockdev.get.v11.places.by-placeId.collaboration",
       "method": "GET",
       "routeTemplate": "/v11/rockdev/places/:placeId/collaboration",
-      "parameterPatterns": {
-        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-      }
-    },
-    {
-      "id": "rockdev.get.v11.places.by-placeId.collaboration",
-      "method": "GET",
-      "routeTemplate": "/v11/rockdev/places/:placeId/collaboration",
-      "parameterPatterns": {
-        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-      }
-    },
-    {
-      "id": "rockdev.get.v11.places.by-placeId.events",
-      "method": "GET",
-      "routeTemplate": "/v11/rockdev/places/:placeId/events",
       "parameterPatterns": {
         "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
@@ -531,22 +494,6 @@
       "parameterPatterns": {}
     },
     {
-      "id": "rockdev.get.v5.geology.legends",
-      "method": "GET",
-      "routeTemplate": "/v5/rockdev/geology/legends",
-      "parameterPatterns": {}
-    },
-    {
-      "id": "rockdev.get.v5.geology.maps.by-revision.by-id.artifacts.by-sha256",
-      "method": "GET",
-      "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/artifacts/:sha256",
-      "parameterPatterns": {
-        "revision": "[0-9]{1,18}",
-        "id": "[a-z0-9][a-z0-9._-]{0,79}",
-        "sha256": "[a-f0-9]{64}"
-      }
-    },
-    {
       "id": "rockdev.get.v5.geology.maps.by-revision.by-id.artifacts.by-sha256",
       "method": "GET",
       "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/artifacts/:sha256",
@@ -566,41 +513,12 @@
       }
     },
     {
-      "id": "rockdev.get.v5.geology.maps.by-revision.by-id.legend",
-      "method": "GET",
-      "routeTemplate": "/v5/rockdev/geology/maps/:revision/:id/legend",
-      "parameterPatterns": {
-        "revision": "[0-9]{1,18}",
-        "id": "[a-z0-9][a-z0-9._-]{0,79}"
-      }
-    },
-    {
       "id": "rockdev.get.v5.geology.outline.by-collectionId.by-featureId",
       "method": "GET",
       "routeTemplate": "/v5/rockdev/geology/outline/:collectionId/:featureId",
       "parameterPatterns": {
         "collectionId": "[A-Za-z0-9_.:%~-]+",
         "featureId": "[A-Za-z0-9_.:%~-]+"
-      }
-    },
-    {
-      "id": "rockdev.get.v5.geology.outline.by-collectionId.by-featureId",
-      "method": "GET",
-      "routeTemplate": "/v5/rockdev/geology/outline/:collectionId/:featureId",
-      "parameterPatterns": {
-        "collectionId": "[A-Za-z0-9_.:%~-]+",
-        "featureId": "[A-Za-z0-9_.:%~-]+"
-      }
-    },
-    {
-      "id": "rockdev.get.v5.geology.tiles.by-revision.by-z.by-x.by-y.png",
-      "method": "GET",
-      "routeTemplate": "/v5/rockdev/geology/tiles/:revision/:z/:x/:y.png",
-      "parameterPatterns": {
-        "revision": "[0-9]{1,18}",
-        "z": "[0-9]+",
-        "x": "[0-9]+",
-        "y": "[0-9]+"
       }
     },
     {
@@ -873,12 +791,6 @@
       "parameterPatterns": {}
     },
     {
-      "id": "rockdev.get.v8.offline.workspace",
-      "method": "GET",
-      "routeTemplate": "/v8/rockdev/offline/workspace",
-      "parameterPatterns": {}
-    },
-    {
       "id": "rockdev.get.v9.offline.batches.by-batchId",
       "method": "GET",
       "routeTemplate": "/v9/rockdev/offline/batches/:batchId",
@@ -916,16 +828,6 @@
       "routeTemplate": "/v1/rockdev/approach-routes/:routeId/characteristics",
       "parameterPatterns": {
         "routeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
-      }
-    },
-    {
-      "id": "rockdev.patch.v11.collaboration.by-recordKind.by-recordId.by-fieldKey",
-      "method": "PATCH",
-      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",
-      "parameterPatterns": {
-        "recordKind": "(?:PLACE|PROBLEM)",
-        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
       }
     },
     {
@@ -1379,16 +1281,6 @@
       }
     },
     {
-      "id": "rockdev.post.v11.collaboration.by-recordKind.by-recordId.by-fieldKey.lease",
-      "method": "POST",
-      "routeTemplate": "/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease",
-      "parameterPatterns": {
-        "recordKind": "(?:PLACE|PROBLEM)",
-        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-        "fieldKey": "[A-Z][A-Z0-9_]{0,79}"
-      }
-    },
-    {
       "id": "rockdev.post.v3.place-geometry-previews",
       "method": "POST",
       "routeTemplate": "/v3/rockdev/place-geometry-previews",
@@ -1590,12 +1482,6 @@
       "parameterPatterns": {}
     },
     {
-      "id": "rockdev.post.v5.geology.context",
-      "method": "POST",
-      "routeTemplate": "/v5/rockdev/geology/context",
-      "parameterPatterns": {}
-    },
-    {
       "id": "rockdev.post.v5.map-packs",
       "method": "POST",
       "routeTemplate": "/v5/rockdev/map-packs",
@@ -1711,12 +1597,6 @@
       "id": "rockdev.post.v7.offline.batches",
       "method": "POST",
       "routeTemplate": "/v7/rockdev/offline/batches",
-      "parameterPatterns": {}
-    },
-    {
-      "id": "rockdev.post.v8.offline.field-batches",
-      "method": "POST",
-      "routeTemplate": "/v8/rockdev/offline/field-batches",
       "parameterPatterns": {}
     },
     {
@@ -2607,6 +2487,12 @@
       "id": "rockdev.post.v1.land-datasets.refresh",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/land-datasets/refresh",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.internal.v1.dgt-claim-checkpoints",
+      "method": "POST",
+      "routeTemplate": "/internal/v1/rockdev/dgt-claim-checkpoints",
       "parameterPatterns": {}
     }
   ]

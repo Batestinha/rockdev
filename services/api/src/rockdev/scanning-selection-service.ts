@@ -242,9 +242,7 @@ async function selectionView(db:DiscoveryDatabase,id:string):Promise<ScanningSel
     (SELECT count(*)::int FROM rockdev.scanning_selection_cells c WHERE c.selection_id=s.id) cell_count,
     (SELECT count(*)::int FROM rockdev.scanning_selection_sources source WHERE source.selection_id=s.id) source_count,
     (SELECT count(*)::int FROM rockdev.scanning_selection_source_features feature WHERE feature.selection_id=s.id) feature_count,
-    (SELECT count(*)::int FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_manual_cells cell ON cell.request_id=link.batch_id
-      WHERE link.selection_id=s.id AND (link.active OR (s.state='COMPLETED' AND link.batch_id=s.id))
-        AND cell.state IN ('SCANNED','SKIPPED','UNAVAILABLE')) resolved_count,
+    (SELECT resolved FROM rockdev.scanning_request_progress progress WHERE progress.id=s.id) resolved_count,
     (SELECT count(*)::int FROM rockdev.scanning_selection_batches link JOIN rockdev.scanning_manual_cells cell ON cell.request_id=link.batch_id
       WHERE link.selection_id=s.id AND link.active) prepared_count,
     EXISTS(SELECT 1 FROM rockdev.scanning_selection_batches link WHERE link.selection_id=s.id AND link.active AND NOT link.prepared) preparing,
@@ -254,7 +252,7 @@ async function selectionView(db:DiscoveryDatabase,id:string):Promise<ScanningSel
   return ScanningSelectionSchema.parse({id:row.id,name:row.name,kind:row.kind,state:row.state,
     filters:{geology:row.geology_filter,settlements:row.settlement_filter},pauseAfterCompletion:row.pause_after_completion,
     revision:Number(row.revision),queuePosition:row.queue_position===null?null:Number(row.queue_position),
-    cellCount:row.cell_count,resolvedCount:row.state==='COMPLETED'?row.cell_count:(row.resolved_count??0),sourceCount:row.source_count,featureCount:row.feature_count,
+    cellCount:row.cell_count,resolvedCount:row.resolved_count??0,sourceCount:row.source_count,featureCount:row.feature_count,
     preparedCount:row.prepared_count??0,preparing:row.preparing,
     createdAt:row.created_at.toISOString(),updatedAt:row.updated_at.toISOString(),completedAt:row.completed_at?.toISOString()??null,
     activeBatchId:row.active_batch_id??null});

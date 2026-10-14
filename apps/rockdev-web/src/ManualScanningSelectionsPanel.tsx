@@ -3,7 +3,7 @@ import {Alert,Button,Checkbox,Dropdown,Input,InputNumber,Modal,Select,Space,Typo
 import type {ScanningSelection,ScanningSelectionCommand} from '@topomare/rockdev-contracts';
 import type {usePrioritySelection} from './use-priority-selection.js';
 import {useLanguage} from './language.js';
-import {useScanEditorNavigation} from './DiscoveryNavigation.js';
+import {readScanRequest,useScanEditorNavigation} from './DiscoveryNavigation.js';
 import {OverlayObjectPicker,type OverlayPickerContext} from './OverlayObjectPicker.js';
 import {ScanCellSelectionTools} from './ScanCellSelectionTools.js';
 import {commandScanningSelection,controlScanningSelectionQueue,loadScanningSelections,orderScanningSelections} from './scanning-selections-api.js';
@@ -14,6 +14,9 @@ const queueOrder=(a:ScanningSelection,b:ScanningSelection)=>Number(a.kind==='MAI
 
 export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selecting,selection,onSelecting,onChanged,objects,onEditorClose}:Props){
   const {t,tm,dateLocale}=useLanguage();
+  const [linkedRequest,setLinkedRequest]=useState(()=>readScanRequest(new URL(location.href)));
+  const focusedRequest=useRef<string|undefined>(undefined);
+  useEffect(()=>{const pop=()=>{focusedRequest.current=undefined;setLinkedRequest(readScanRequest(new URL(location.href)));};window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
   const [status,setStatus]=useState<Awaited<ReturnType<typeof loadScanningSelections>>>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[busy,setBusy]=useState(false);
   const [name,setName]=useState(''),[kind,setKind]=useState<'FRESH'|'MAINTENANCE'>('FRESH'),[pauseAfter,setPauseAfter]=useState(false);
@@ -40,6 +43,13 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
     void load();const timer=setInterval(()=>void load(),15_000),returned=()=>void load();document.addEventListener('visibilitychange',returned);
     return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',returned);};
   },[active,online,canAdmin,refresh]);
+  useEffect(()=>{
+    if(!active||!status||!linkedRequest||focusedRequest.current===linkedRequest)return;
+    const row=document.querySelector<HTMLElement>(`[data-scan-request="${linkedRequest}"]`);
+    if(!row)return;focusedRequest.current=linkedRequest;
+    const disclosure=row.closest('details');if(disclosure)disclosure.open=true;
+    row.scrollIntoView({block:'nearest'});row.focus({preventScroll:true});
+  },[active,status,linkedRequest]);
   const queued=(status?.items??[]).filter(item=>['QUEUED','PAUSED'].includes(item.state)).sort(queueOrder);
   const drafts=(status?.items??[]).filter(item=>item.state==='DRAFT');
   const history=(status?.items??[]).filter(item=>['CANCELLED','COMPLETED'].includes(item.state)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
@@ -101,8 +111,9 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
   });
   const disabled=!online||busy;
   const review=()=>{onSelecting(false);objects?.onPicking(false);setStep('REVIEW');};
-  const row=(item:ScanningSelection)=><article key={item.id} className="discovery-work-row">
+  const row=(item:ScanningSelection)=><article key={item.id} data-scan-request={item.id} tabIndex={-1} aria-label={item.name} className="discovery-work-row">
     <strong>{item.name}</strong><span>{t(stateLabel[item.state])} · {t(item.kind==='FRESH'?'Fresh':'Maintenance')} · {t('{count} cells',{count:item.cellCount.toLocaleString(dateLocale)})}</span>
+    {item.state!=='DRAFT'?<small>{t('{done} of {total} cells resolved',{done:item.resolvedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
     {item.preparing?<small role="status">{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
     {!['CANCELLED','COMPLETED'].includes(item.state)?<Space wrap>
       <Button disabled={disabled||step!=='CLOSED'||item.state==='DRAFT'&&!item.cellCount} onClick={()=>item.state==='DRAFT'?editCells(item,true):void run(()=>mutate(item,item.state==='PAUSED'?'RESUME':'PAUSE'))}>{t(item.state==='DRAFT'?'Review':item.state==='PAUSED'?'Resume':'Pause')}</Button>
@@ -117,6 +128,7 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
   </article>;
   if(!canAdmin)return <p>{t('An administrator can create and manage scans.')}</p>;
   return <section className="discovery-progress-card manual-scanning-selections" aria-label={t('Scans')}>
+    {linkedRequest&&status&&!status.items.some(item=>item.id===linkedRequest)?<Alert type="info" message={t('This scan request is not available.')}/>:null}
     <Space wrap><Button type="primary" disabled={disabled||step!=='CLOSED'} onClick={()=>setStep('AREA')}>{t('New scan')}</Button>
       <Button disabled={disabled||!status} onClick={()=>status&&void run(()=>controlScanningSelectionQueue(status.queueGeneration,!status.queuePaused))}>{t(status?.queuePaused?'Resume queue':'Pause queue')}</Button></Space>
     {step!=='CLOSED'?<div className="manual-selection-editor" role="region" aria-label={t('Scan editor')}>

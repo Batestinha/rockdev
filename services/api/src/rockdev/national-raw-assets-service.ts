@@ -1,3 +1,4 @@
+import {pointDownloadPlan} from './incremental-source-service.js';
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
 import {RawScrubClaimSchema,RawScrubWorkSchema,RawScrubResultSchema,RawStorageRequestSchema,RawStorageResponseSchema,RawFileReadySchema,RawFileStatusRequestSchema,RawFileStatusSchema,NationalRawEvictionSchema,NationalRawReacquisitionSchema,DiscoveryRasterSourceSchema,DiscoverySourceWorkPayloadSchema} from "@topomare/rockdev-contracts";
@@ -10,16 +11,22 @@ import {dgtPolicyForImage} from "./dgt-release-policy-service.js";
 // acquisition pins once, using the job/ordinal index instead of scanning all
 // validation evidence separately for every cached object. A yielded job still
 // owns its validated bytes even when its worker lease has expired.
-const acquisitionInputs=`WITH acquisition_inputs AS MATERIALIZED (
-  SELECT validation.content_sha256 AS sha256
-  FROM rockdev.dgt_acquisition_jobs job
-  JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
-    WHERE job_id=job.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) latest
-    ON latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
-  JOIN rockdev.dgt_acquisition_item_validation_evidence validation ON validation.job_id=job.id
-  WHERE NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts receipt WHERE receipt.job_id=job.id))`;
+const acquisitionInputs=`WITH needed_jobs AS MATERIALIZED (
+  SELECT job.id,job.preview_id FROM rockdev.dgt_acquisition_jobs job
+  JOIN LATERAL(SELECT state FROM rockdev.dgt_acquisition_job_events WHERE job_id=job.id
+    ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1)latest ON true
+  WHERE rockdev.dgt_acquisition_needed(job.id) AND (latest.state IN('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+    OR latest.state='COMPLETED' AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins a WHERE a.job_id=job.id))
+),needed_items AS MATERIALIZED(
+  SELECT i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256 FROM needed_jobs j
+  JOIN rockdev.dgt_acquisition_inventory i ON i.preview_id=j.preview_id WHERE rockdev.dgt_acquisition_needed(j.id,i.ordinal)
+),acquisition_inputs AS MATERIALIZED (
+  SELECT DISTINCT v.content_sha256 sha256 FROM needed_items needed
+  JOIN rockdev.dgt_acquisition_inventory i USING(collection_id,item_id,asset_key,stable_metadata_sha256)
+  JOIN rockdev.dgt_acquisition_jobs j ON j.preview_id=i.preview_id
+  JOIN rockdev.dgt_acquisition_item_validation_evidence v ON v.job_id=j.id AND v.item_ordinal=i.ordinal)`;
 const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-  WHERE (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED' AND rockdev.discovery_scanner_job_active(j))) AND
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) AND (j.state='RUNNING' OR (j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state='QUEUED' AND rockdev.discovery_scanner_job_active(j) AND rockdev.scanning_job_has_consumer(j))) AND
     (j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'imagery'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))
@@ -42,7 +49,11 @@ const finishedInputs=`${acquisitionInputs}, finished_inputs AS MATERIALIZED(
     CROSS JOIN LATERAL jsonb_array_elements(s.manifest->'assets') a
     WHERE EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions acquisition
       WHERE acquisition.manifest_sha256=s.manifest_sha256))`;
-const disposableInput=`raw.sha256 IN (SELECT sha256 FROM finished_inputs)`;
+const retiredInput=`EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='ACQUISITION' AND r.job_id=raw.acquisition_job_id)`;
+const independentRecovery=`NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins origin WHERE origin.job_id=raw.acquisition_job_id)
+ AND EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused)`;
+const unconfirmedBytes=`raw.present OR NOT EXISTS(SELECT 1 FROM rockdev.national_raw_events e WHERE e.sha256=raw.sha256
+ AND e.event='REMOVED' AND e.recorded_at>=raw.last_used_at)`;
 export class NationalRawAssetsService {
   constructor(private readonly pool:DatabasePool,private readonly agentImageDigest?:string) {}
   async claimScrub(input:unknown){
@@ -115,8 +126,7 @@ export class NationalRawAssetsService {
         FROM rockdev.dgt_acquisition_publication_intents p
         JOIN rockdev.dgt_acquisition_item_validation_evidence v ON v.id=p.validation_evidence_id
         WHERE p.id=$1 AND p.job_id=$2 AND p.item_ordinal=$3
-        AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_job_events e
-          WHERE e.job_id=p.job_id AND e.item_ordinal=p.item_ordinal AND e.state='PUBLISHING')`,
+        `,
         [value.publicationIntentId,value.jobId,value.itemOrdinal])).rows[0];
       if(!binding||binding.content_sha256!==record.sha256||Number(binding.byte_size)!==record.byteSize||
         binding.gdal_profile!==record.native!.profile||binding.gdal_evidence_sha256!==record.native!.metadataSha256)
@@ -145,8 +155,10 @@ export class NationalRawAssetsService {
   async acquisitionStatus(input:unknown){
     const value=RawFileStatusRequestSchema.parse(input);
     const row=(await this.pool.query<{state:string;active:boolean;paused:boolean}>(`
-      SELECT latest.state,GREATEST(claim.lease_expires_at,coalesce(heartbeat.expires,claim.lease_expires_at))>clock_timestamp() active,
-        EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused) paused
+      SELECT latest.state,rockdev.dgt_claim_live(claim.id) AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='ACQUISITION' AND r.job_id=claim.job_id) active,
+        (EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused) OR
+         EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins origin,rockdev.scanning_selection_control control WHERE origin.job_id=claim.job_id AND control.paused) OR
+         NOT rockdev.dgt_acquisition_needed(claim.job_id)) paused
       FROM rockdev.dgt_acquisition_claims claim
       LEFT JOIN LATERAL(SELECT max(lease_expires_at) expires FROM rockdev.dgt_acquisition_claim_heartbeats WHERE claim_id=claim.id) heartbeat ON true
       JOIN LATERAL(SELECT state FROM rockdev.dgt_acquisition_job_events WHERE job_id=claim.job_id
@@ -206,7 +218,17 @@ export class NationalRawAssetsService {
     }
   }
   async prepareFrontier(hashes:string[],c:PoolClient){
-    for(const sha of hashes)await this.requireCachedAsset(c,sha,{reason:'FRONTIER_INPUT'},true);
+    for(const sha of hashes){
+      // A retained publication intent can predate the raw cache. Register its
+      // exact immutable identity before recovery; absence is not corruption.
+      const inserted=await c.query(`INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id,present)
+        SELECT p.content_sha256,p.byte_size,p.job_id,false FROM rockdev.dgt_acquisition_publication_intents p
+        JOIN rockdev.dgt_acquisition_item_validation_evidence v ON v.id=p.validation_evidence_id
+          AND v.content_sha256=p.content_sha256 AND v.byte_size=p.byte_size
+        WHERE p.content_sha256=$1 ORDER BY p.job_id,p.item_ordinal LIMIT 1 ON CONFLICT DO NOTHING`,[sha]);
+      if(inserted.rowCount)await this.event(c,sha,randomUUID(),'REGISTERED',{reason:'FRONTIER_RETAINED_PUBLICATION'});
+      await this.requireCachedAsset(c,sha,{reason:'FRONTIER_INPUT'},true);
+    }
   }
   async prepareScan(jobId:string,hashes:string[],c:PoolClient){
     for(const sha of new Set(hashes))await this.requireCachedAsset(c,sha,{scanJobId:jobId,reason:'SELECTED_SCAN_INPUT'});
@@ -236,17 +258,29 @@ export class NationalRawAssetsService {
       return {queued:true};
     });
   }
-  async pending() {return (await this.pool.query<{pending:boolean}>(`${finishedInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
-    (EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())) OR eviction_id IS NOT NULL
-    ) pending`)).rows[0]!.pending;}
+  async pending() {
+    const plan=await pointDownloadPlan(this.pool);
+    return (await this.pool.query<{pending:boolean}>(`${acquisitionInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
+      ((sha256=ANY($1::text[]) OR (${independentRecovery})) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp()))
+      OR eviction_id IS NOT NULL OR ((${retiredInput}) AND ((${unconfirmedBytes}) OR reacquisition_id IS NOT NULL) AND (lease_until IS NULL OR lease_until<=clock_timestamp()) AND NOT (${pinned}))) pending`,[plan.missing])).rows[0]!.pending;
+  }
   async evict(recoverOnly=false,requiredBytes=0) {
     return this.tx(async c=>{
-      const rows=await c.query<{sha256:string;byte_size:string;eviction_id:string|null}>(`${finishedInputs} SELECT raw.sha256,raw.byte_size,raw.eviction_id FROM rockdev.national_raw_cache raw
-        WHERE raw.present AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL)
+      const abandoned=(await c.query<{sha256:string;reacquisition_id:string}>(`${acquisitionInputs}
+       SELECT raw.sha256,raw.reacquisition_id FROM rockdev.national_raw_cache raw WHERE raw.reacquisition_id IS NOT NULL
+        AND (raw.lease_until IS NULL OR raw.lease_until<=clock_timestamp()) AND (${retiredInput}) AND NOT (${pinned})
+       ORDER BY raw.last_used_at,raw.sha256 FOR UPDATE OF raw SKIP LOCKED LIMIT 16`)).rows;
+      for(const row of abandoned){
+       if((await c.query(`${acquisitionInputs} SELECT 1 FROM rockdev.national_raw_cache raw WHERE raw.sha256=$1 AND (${pinned})`,[row.sha256])).rowCount)continue;
+       await this.event(c,row.sha256,row.reacquisition_id,'REACQUISITION_RETIRED',{reason:'no_current_consumer'});
+       await c.query('UPDATE rockdev.national_raw_cache SET reacquisition_id=NULL,lease_until=NULL WHERE sha256=$1',[row.sha256]);
+      }
+      const rows=await c.query<{sha256:string;byte_size:string;eviction_id:string|null;retired:boolean}>(`${finishedInputs} SELECT raw.sha256,raw.byte_size,raw.eviction_id,(${retiredInput}) retired FROM rockdev.national_raw_cache raw
+        WHERE (raw.present OR (${retiredInput}) AND (${unconfirmedBytes})) AND raw.reacquisition_id IS NULL AND NOT (${pinned}) AND (NOT $1::boolean OR raw.eviction_id IS NOT NULL OR (${retiredInput}))
         ORDER BY (raw.eviction_id IS NULL),raw.last_used_at,raw.sha256 FOR UPDATE OF raw SKIP LOCKED LIMIT 16`,[recoverOnly||requiredBytes===0]);
       const output=[];let authorizedBytes=0;
       for(const row of rows.rows) {
-        if(!row.eviction_id&&authorizedBytes>=requiredBytes)break;
+        if(!row.eviction_id&&!row.retired&&authorizedBytes>=requiredBytes)continue;
         // The row lock may have waited for hold/job admission. Re-read pins in
         // a fresh READ COMMITTED snapshot before authorizing physical deletion.
         if((await c.query(`${acquisitionInputs} SELECT 1 FROM rockdev.national_raw_cache raw
@@ -271,13 +305,15 @@ export class NationalRawAssetsService {
   }
   async claim() {
     return this.tx(async c=>{
-      const row=(await c.query<{sha256:string;byte_size:string;acquisition_job_id:string;reacquisition_id:string}>(`SELECT * FROM rockdev.national_raw_cache
-        WHERE EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job',0))");
+      const plan=await pointDownloadPlan(c);
+      const row=(await c.query<{sha256:string;byte_size:string;acquisition_job_id:string;reacquisition_id:string}>(`SELECT raw.* FROM rockdev.national_raw_cache raw
+        WHERE (sha256=ANY($1::text[]) OR (${independentRecovery})) AND EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_staging_purge_leases purge WHERE purge.job_id=raw.acquisition_job_id AND purge.expires_at>clock_timestamp()) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
         ORDER BY EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.state IN ('QUEUED','RUNNING')
           AND rockdev.discovery_manual_job(j) AND
-          (j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',national_raw_cache.sha256)) OR
-           j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',national_raw_cache.sha256)))) DESC,
-          retry_after,last_used_at FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+          (j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
+           j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))) DESC,
+          retry_after,last_used_at FOR UPDATE SKIP LOCKED LIMIT 1`,[plan.missing])).rows[0];
       if(!row)return;
       const inventory=(await c.query<{ordinal:number;collection_id:string;item_id:string;asset_key:string;stable_metadata_sha256:string;footprint:unknown;policy_id:string;publication_intent_id:string|null}>(`
         SELECT i.ordinal,i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256,ST_AsGeoJSON(i.footprint,17)::jsonb footprint,collection.matched_policy_id policy_id,publication.id publication_intent_id
@@ -311,8 +347,8 @@ export class NationalRawAssetsService {
     });return {recorded:true};
   }
   async failed(input:unknown) {
-    const b=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u),operationId:z.string().uuid()}).strict().parse(input);
-    await this.pool.query("UPDATE rockdev.national_raw_cache SET lease_until=NULL,retry_after=clock_timestamp()+interval '15 minutes' WHERE sha256=$1 AND reacquisition_id=$2",[b.sha256,b.operationId]);
+    const b=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u),operationId:z.string().uuid(),reason:z.enum(["YIELD"]).optional()}).strict().parse(input);
+    await this.pool.query("UPDATE rockdev.national_raw_cache SET lease_until=NULL,retry_after=clock_timestamp()+CASE WHEN $3='YIELD' THEN interval '30 seconds' ELSE interval '15 minutes' END WHERE sha256=$1 AND reacquisition_id=$2",[b.sha256,b.operationId,b.reason??null]);
     return {recorded:true};
   }
 }

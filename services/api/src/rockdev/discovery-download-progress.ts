@@ -6,17 +6,17 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
   WHEN registered THEN 'READY' WHEN state='EMPTY' THEN 'NO_DATA'
   WHEN state='FAILED' OR download_state IN ('FAILED','QUARANTINED','CANCELLED') THEN 'NEEDS_ATTENTION'
   WHEN failure_code IS NOT NULL OR (registration_failure IS NOT NULL AND NOT coalesce(registration_running,false)) THEN 'RETRYING'
-  WHEN paused THEN 'PAUSED'
   WHEN registration_running THEN 'REGISTERING'
-  WHEN state IN ('REGISTER','COMPLETED') OR download_completed_at IS NOT NULL THEN 'WAITING_FOR_REGISTRATION'
   WHEN state='DOWNLOAD' AND download_lease_until>clock_timestamp() AND download_state='DOWNLOADING' THEN 'DOWNLOADING'
   WHEN state='DOWNLOAD' AND download_lease_until>clock_timestamp() AND download_state IN ('VALIDATING','PUBLISHING') THEN 'VALIDATING'
+  WHEN paused THEN 'PAUSED'
+  WHEN state IN ('REGISTER','COMPLETED') OR download_completed_at IS NOT NULL THEN 'WAITING_FOR_REGISTRATION'
   WHEN state='DOWNLOAD' THEN 'WAITING_FOR_WORKER'
   WHEN state='PREVIEW' THEN 'DISCOVERING' ELSE 'QUEUED' END download_phase
-  FROM (SELECT c.*,p.paused,f.geometry,
+  FROM (SELECT c.*,(p.paused OR coalesce((SELECT paused FROM rockdev.scanning_selection_control),false)) paused,f.geometry,
     (EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) OR EXISTS(SELECT 1 FROM rockdev.national_acquisition_events e WHERE e.cell_id=c.id AND e.event='FILE_METADATA_REGISTERED')) registered,
     e.state download_state,e.item_ordinal download_item_ordinal,e.occurred_at download_last_event,e.failure_code download_failure,
-    greatest(cl.lease_expires_at,h.lease_expires_at) download_lease_until,
+    CASE WHEN rockdev.dgt_claim_live(cl.id) THEN greatest(cl.lease_expires_at,h.lease_expires_at) END download_lease_until,
     coalesce(h.occurred_at,cl.claimed_at) download_heartbeat_at,r.completed_at download_completed_at,
     registration.failure_code registration_failure,registration.retry_after registration_retry_at,
     (registration.state='RUNNING' AND registration.lease_until>clock_timestamp()) registration_running
@@ -33,16 +33,26 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
     LEFT JOIN LATERAL (SELECT state,failure_code,retry_after,lease_until FROM rockdev.discovery_jobs
       WHERE kind='REGISTER_SOURCE' AND payload->>'cellId'=c.id::text AND state IN ('QUEUED','RUNNING')
       ORDER BY queued_at DESC,id DESC LIMIT 1) registration ON true
-    WHERE NOT rockdev.scanning_manual_only() OR c.state='EMPTY'
+    WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='ACQUISITION' AND retired.job_id=c.acquisition_job_id) AND (NOT rockdev.scanning_manual_only() OR c.state='EMPTY'
+      OR rockdev.dgt_acquisition_needed(c.acquisition_job_id)
+      OR EXISTS(SELECT 1 FROM rockdev.scanning_selections selected
+        JOIN rockdev.scanning_selection_batches link ON link.selection_id=selected.id AND link.active
+        JOIN rockdev.scanning_manual_batches batch ON batch.id=link.batch_id AND batch.inputs->>'acquisitionPlanId'=c.plan_id::text
+        JOIN rockdev.scanning_selection_cells m ON m.selection_id=selected.id
+        LEFT JOIN rockdev.scanning_manual_cells prepared ON prepared.request_id=batch.id AND prepared.cell_x=m.cell_x AND prepared.cell_y=m.cell_y
+        WHERE selected.state IN('QUEUED','PAUSED') AND coalesce(prepared.state,'PENDING') IN('PENDING','BLOCKED')
+         AND NOT coalesce((prepared.mask->>'fullyExcluded')::boolean,false)
+         AND c.cell_x*8000<(m.cell_x+1)*512+256 AND (c.cell_x+1)*8000>m.cell_x*512-256
+         AND c.cell_y*8000<(m.cell_y+1)*512+256 AND (c.cell_y+1)*8000>m.cell_y*512-256)
       OR EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions admitted WHERE admitted.cell_id=c.id)
       OR rockdev.scanning_acquisition_allowed(c.cell_x,c.cell_y,c.plan_id)
-      OR greatest(cl.lease_expires_at,h.lease_expires_at)>clock_timestamp()
-      OR (registration.state='RUNNING' AND registration.lease_until>clock_timestamp())) a`;
+      OR rockdev.dgt_claim_live(cl.id)
+      OR (registration.state='RUNNING' AND registration.lease_until>clock_timestamp()))) a`;
 
 export async function discoveryDownloadProgress(c:PoolClient) {
   const summary=(await c.query(`WITH areas AS (${discoveryAcquisitionsSql}) SELECT
     count(*) FILTER(WHERE state='QUEUED' OR download_phase='WAITING_FOR_WORKER')::int "queuedAreas",
-    coalesce(bool_or(paused),false) paused,
+    (EXISTS(SELECT 1 FROM rockdev.scanning_selection_control WHERE paused) OR EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)) paused,
     count(*) FILTER(WHERE download_phase='DOWNLOADING')::int downloading,
     count(*) FILTER(WHERE download_phase='VALIDATING')::int validating,
     count(*) FILTER(WHERE download_phase='DISCOVERING')::int discovering,
@@ -82,8 +92,8 @@ export async function discoveryDownloadProgress(c:PoolClient) {
     LEFT JOIN LATERAL (SELECT count(DISTINCT item_ordinal) files FROM rockdev.dgt_acquisition_job_events WHERE job_id=a.acquisition_job_id AND state='PUBLISHING') published ON true
     ORDER BY (download_phase IN ('DOWNLOADING','VALIDATING','DISCOVERING','REGISTERING')) DESC,
       greatest(download_last_event,download_heartbeat_at,download_completed_at,updated_at) DESC,a.id`)).rows;
-  const status=summary.paused?'PAUSED':summary.downloading?'DOWNLOADING':summary.validating?'VALIDATING':
-    summary.discovering?'DISCOVERING':summary.registrationRunning?'REGISTERING':
+  const status=summary.downloading?'DOWNLOADING':summary.validating?'VALIDATING':
+    summary.discovering?'DISCOVERING':summary.registrationRunning?'REGISTERING':summary.paused?'PAUSED':
     summary.needsAttention?'NEEDS_ATTENTION':summary.retrying?'RETRYING':
     summary.registering?'WAITING_FOR_REGISTRATION':
     !summary.automatic&&!summary.manual?'DISABLED':summary.queuedAreas&&summary.backlogLimit!==null&&summary.processingBacklog>=summary.backlogLimit&&!summary.manual?'WAITING_FOR_PROCESSING':

@@ -51,7 +51,7 @@ export const ActivityTaskSchema = z
       .object({
         completed: z.number().nonnegative(),
         total: z.number().positive(),
-        unit: z.enum(["steps", "files", "pages", "bytes"]),
+        unit: z.enum(["steps", "files", "pages", "bytes", "cells"]),
       })
       .strict()
       .refine((v) => v.completed <= v.total)
@@ -62,6 +62,12 @@ export const ActivityTaskSchema = z
       .nullable(),
     retryAt: Time.nullable(),
     attempts: z.number().int().nonnegative(),
+    scanRequest: z.object({
+      selectionId:z.string().uuid(),queuePosition:z.number().int().nonnegative().nullable(),scannerRevision:z.string().max(128).nullable(),
+      cells:z.object({total:z.number().int().nonnegative(),resolved:z.number().int().nonnegative(),scanned:z.number().int().nonnegative(),
+        skipped:z.number().int().nonnegative(),unavailable:z.number().int().nonnegative(),blocked:z.number().int().nonnegative()}).strict(),
+      jobIds:z.array(z.string().max(200)).max(5000),
+    }).strict().optional(),
     // Relative application navigation only. Credentials and document contents are never telemetry.
     path: z
       .string()

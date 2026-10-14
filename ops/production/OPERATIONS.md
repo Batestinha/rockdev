@@ -638,3 +638,32 @@ Full-cell native replay and API publication are bounded regressions, not nationa
 precision/recall qualification. Independent positive observations without a
 candidate are retained as source-bound proposal evidence; unreviewed areas,
 views and unmatched observations never become automatic negative labels.
+
+## Scan request activity and work retirement
+
+Migrations 310–311 add append-only work retirement, claim checkpoints and shared
+request progress. Publish the compatible Platform activity reader and checkpoint
+authorization operation before activating the new API and acquisition worker at
+a worker boundary. Keep the scanner queue paused through this release; activation
+does not grant permission to resume it. Verify the original request order and cell
+membership before and after activation.
+
+Activity presents each named scan request once. Downloads and scan jobs remain
+linked in its details. A live claim identifies the request that admitted it;
+expired `PUBLISHING` events do not imply a running worker. Pausing stops admission
+but retains inputs needed by every queued or individually paused request.
+
+Maintenance retires obsolete unfinished work after a scanner revision or queue
+change, otherwise within five minutes. It preserves completed evidence, receipts,
+request history and source inventories. Worker checkpoints permanently end their
+claim, and late mutations cannot reactivate it. Download admission is a read-only
+plan shared with claiming; only claims create pins or recovery work. Missing
+cache entries are reconstructed from immutable publication evidence.
+
+Retired temporary bytes are released through the existing retention ledgers.
+Current consumers, explicit holds and live leases prevent removal; staging purges
+have their own bounded lease. Cleanup and exact-file recovery remain bounded and
+respect the pipeline I/O gate. Use the real-browser lifecycle fixture against a
+disposable PostGIS database, then verify production activity and unchanged pause
+state through the documented machine-E2E path. Do not resume scanning to test this
+release.

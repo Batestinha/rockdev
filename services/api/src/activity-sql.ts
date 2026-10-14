@@ -41,7 +41,8 @@ export async function readSqlActivity(
   'reason',CASE WHEN lower(j->>'state')='no_data' THEN 'source_data_unavailable' WHEN coalesce(j->>'error_code',j->>'failure_code',j->>'last_error_code') ~ '^[a-z][a-z0-9_]{0,127}$' THEN coalesce(j->>'error_code',j->>'failure_code',j->>'last_error_code') ELSE NULL END,
   'retryAt',CASE WHEN greatest((j->>'next_retry_at')::timestamptz,(j->>'retry_after')::timestamptz,(j->>'available_at')::timestamptz)::timestamptz>now() THEN greatest((j->>'next_retry_at')::timestamptz,(j->>'retry_after')::timestamptz,(j->>'available_at')::timestamptz) ELSE NULL END,
   'attempts',coalesce((j->>'attempts')::int,(j->>'attempt')::int,(j->>'attempt_count')::int,0),'path',j->>'path'
- ) - CASE WHEN j->>'executor' IS NULL THEN 'executor' ELSE '_absent_field' END AS task FROM raw), normalized AS (
+ ) || CASE WHEN j->'scan_request' IS NOT NULL THEN jsonb_build_object('scanRequest',j->'scan_request') ELSE '{}'::jsonb END
+ - CASE WHEN j->>'executor' IS NULL THEN 'executor' ELSE '_absent_field' END AS task FROM raw), normalized AS (
  SELECT CASE WHEN task->>'state' IN('waiting','retrying') AND block.value IS NOT NULL THEN task||jsonb_build_object('state',CASE WHEN block.value->>'code' IN('runtime_configuration_unavailable','runtime_image_unavailable','agent_auth_unavailable','agent_assignment_unavailable','fixture_evidence_missing') THEN 'blocked' WHEN block.value->>'code'='admission_paused' THEN 'paused' WHEN block.value->>'code'='retry_backoff' THEN 'retrying' ELSE task->>'state' END,'reason',block.value->>'code','retryAt',coalesce(nullif(task->'retryAt','null'::jsonb),block.value->'retryAt')) ELSE task END AS task FROM base_tasks
  LEFT JOIN LATERAL (SELECT value FROM jsonb_array_elements($10::jsonb) WHERE value->>'source'=task->>'source' AND (CASE WHEN value->>'executor' IS NOT NULL THEN value->>'executor'=task->>'executor' ELSE value->>'activity'=task->>'activity' END) LIMIT 1) block ON true
  ), scoped AS (
@@ -60,6 +61,9 @@ export async function readSqlActivity(
   try {
     await client.query("BEGIN READ ONLY");
     await client.query("SET LOCAL statement_timeout='3000ms'");
+    // These bounded projections do not benefit from LLVM compilation. A large
+    // immutable history must not spend the request budget compiling its query.
+    await client.query('SET LOCAL jit=off');
     const result = await client.query(sql, [
       source,
       query.id ?? null,

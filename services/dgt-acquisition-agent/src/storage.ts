@@ -389,7 +389,7 @@ export async function verifyStagingObject(
   return path;
 }
 
-export async function purgeRetainedStaging(root: string, jobId: string): Promise<void> {
+export async function purgeRetainedStaging(root: string, jobId: string, shouldYield=()=>false): Promise<void> {
   const paths = itemPaths(root, jobId, 0);
   let names: string[];
   try {
@@ -399,7 +399,9 @@ export async function purgeRetainedStaging(root: string, jobId: string): Promise
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
+  const deadline=Date.now()+240_000;
   for (const name of names.sort()) {
+    if(shouldYield()||Date.now()>=deadline)throw new PipelineYield();
     if (!/^(?:[0-9]|[1-9][0-9]{1,2}|[1-4][0-9]{3})\.(?:part|resume\.json(?:\.new)?)$/u.test(name)) {
       throw new DgtStorageError("unsafe_storage", "retained staging directory has an unexpected entry");
     }
