@@ -66,7 +66,7 @@ export async function waydroidFirefox({binary,runtime,serial,proxy}){
     const pointer=(type,actions)=>command('/actions',{actions:[{type:'pointer',id:'fixture-'+type,parameters:{pointerType:type},actions}]});
     const move=(x,y,duration=0)=>({type:'pointerMove',origin:'viewport',x:Math.round(x),y:Math.round(y),duration});
     const page={evaluate,locator,url:()=>url,goto:async target=>{await command('/url',{url:target});await refreshUrl();},
-      touchscreen:{tap:async(x,y)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]),
+      touchscreen:{tap:async(x,y)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},{type:'pause',duration:100},{type:'pointerUp',button:0}]),
         drag:async(x,y,dx,dy)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},...Array.from({length:45},(_,step)=>move(x+dx*(step+1)/45,y+dy*(step+1)/45,33)),{type:'pointerUp',button:0}]),
         rotate:async(x,y,radius)=>command('/actions',{actions:[-1,1].map((sign,index)=>({type:'pointer',id:'rotate-'+index,parameters:{pointerType:'touch'},actions:[move(x+sign*radius,y),{type:'pointerDown',button:0},...Array.from({length:45},(_,step)=>{const angle=.6*(step+1)/45;return move(x+sign*radius*Math.cos(angle),y+sign*radius*Math.sin(angle),33);}),{type:'pointerUp',button:0}]}))}),
         pinch:async(x,y,from,to)=>command('/actions',{actions:[-1,1].map((sign,index)=>({type:'pointer',id:'pinch-'+index,parameters:{pointerType:'touch'},actions:[move(x+sign*from,y),{type:'pointerDown',button:0},...Array.from({length:12},(_,step)=>move(x+sign*(from+(to-from)*(step+1)/12),y,35)),{type:'pointerUp',button:0}]}))})},

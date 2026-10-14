@@ -7,7 +7,21 @@ export function installGoogleRenderFrameProbe(){
   const host=globalThis;
   if(host.__rockdevGoogleDrawProbe)return;
   let target,active=false,queued=false,draws=0,frames=[],lastPose,listener;
+  let canvases=new Set();
+  const steadyStates=new WeakMap();
   const originals=[];
+  // Register before the application's listener, including maps created after
+  // iframe document.open(). Public SDK completion is distinct from a camera
+  // that has merely stopped changing while tiles are still being refined.
+  const add=host.EventTarget.prototype.addEventListener;
+  host.EventTarget.prototype.addEventListener=function(type,...rest){
+    if(type==='gmp-steadychange'&&this.tagName==='GMP-MAP-3D'&&!steadyStates.has(this)){
+      const state={observed:false,isSteady:false,changes:0};steadyStates.set(this,state);
+      add.call(this,type,event=>{state.observed=true;state.isSteady=event.isSteady===true;state.changes++;});
+    }
+    return add.call(this,type,...rest);
+  };
+  originals.push(()=>{host.EventTarget.prototype.addEventListener=add;});
   const pose=()=>{
     const c=target?.cameraPosition;
     return c?[Number(c.lng),Number(c.lat),Number(c.altitude),Number(target.heading),Number(target.tilt),Number(target.roll??0)]:undefined;
@@ -21,7 +35,13 @@ export function installGoogleRenderFrameProbe(){
     return false;
   };
   const observe=context=>{
-    if(!active||!target?.isConnected||!owned(context.canvas))return;
+    if(!active||!target?.isConnected)return;
+    const canvas=context.canvas;
+    if(!canvases.has(canvas)){
+      if(!owned(canvas))return;
+      if(canvases.size>=4)throw Error('Google draw probe exceeded its context bound');
+      canvases.add(canvas);
+    }
     draws++;
     if(queued)return;queued=true;
     queueMicrotask(()=>{
@@ -40,18 +60,27 @@ export function installGoogleRenderFrameProbe(){
       const original=prototype[key];
       prototype[key]=function(...args){
         const result=original.apply(this,args),count=key==='drawArrays'||key==='drawArraysInstanced'?args[2]:args[1];
-        if([this.TRIANGLES,this.TRIANGLE_STRIP,this.TRIANGLE_FAN].includes(args[0])&&count>=3)observe(this);
+        if((args[0]===this.TRIANGLES||args[0]===this.TRIANGLE_STRIP||args[0]===this.TRIANGLE_FAN)&&count>=3)observe(this);
         return result;
       };
       originals.push(()=>{prototype[key]=original;});
     }
   }
   host.__rockdevGoogleDrawProbe={
+    steady:map=>steadyStates.get(map),
     start(map,onFrame){
       if(active||map?.tagName!=='GMP-MAP-3D'||!map.isConnected)throw Error('One connected native Google map is required');
-      target=map;frames=[];draws=0;lastPose=pose();listener=onFrame;active=true;
+      target=map;canvases=new Set();frames=[];draws=0;lastPose=pose();listener=onFrame;active=true;
     },
-    stop(){active=false;listener=undefined;return {metric:'native-map-webgl-draw-camera-frame-v1',draws,frames};},
+    stop(){
+      active=false;listener=undefined;
+      // Ownership is stable during one gesture measurement. Check it again at
+      // the boundary instead of walking the shadow DOM for every GPU draw.
+      // Reparented/detached canvases invalidate the evidence rather than being
+      // silently counted as the original map.
+      for(const canvas of canvases)if(!canvas.isConnected||!owned(canvas))throw Error('Observed native canvas ownership changed');
+      return {metric:'native-map-webgl-draw-camera-frame-v1',instrumentation:'bounded-canvas-ownership-v2',draws,frames};
+    },
     dispose(){active=false;listener=undefined;for(const restore of originals.reverse())restore();delete host.__rockdevGoogleDrawProbe;},
   };
 }

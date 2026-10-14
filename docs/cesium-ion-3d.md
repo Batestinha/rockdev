@@ -13,6 +13,15 @@ provider acceptance. The previously deployed
 v15 release still has failing Firefox performance evidence. Its artifacts and
 failed reports remain retained; no earlier failure is waived by this work.
 
+The 2026-10-14 detail candidate is implemented and tested in a private preview,
+not deployed. Current functional fixtures and live journeys pass in headed
+Chromium/Firefox desktop and real Waydroid Chromium/Firefox. One desktop Google
+Firefox pan comparison misses the 10% relative target: p95 19.36 → 21.44 ms
+(+10.744%); its absolute gates pass. Waydroid Chromium Cesium meets the relative
+target but retains slow absolute timings in both builds. These results do not
+establish full production performance qualification. The delivery receipt keeps
+all failed runs, harness corrections, exact bundle hashes and paired timings.
+
 ## Accounts and credentials
 
 Administration → Provider accounts exposes both Cesium ion and Google Maps. Platform

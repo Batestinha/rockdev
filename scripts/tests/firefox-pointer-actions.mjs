@@ -38,7 +38,7 @@ export async function firefoxPointerActions(page,{nativeStream=false,shiftKey=fa
               if(x<0||y<0||x>rect.width||y>rect.height)throw Error('Pointer outside owned browser');
               win.synthesizeMouseEvent(type,Math.floor(x)+rect.left,Math.floor(y)+rect.top,
                 {identifier:win.windowUtils.DEFAULT_MOUSE_POINTER_ID,button:type==='mousemove'?0:button,
-                  buttons,clickCount:type==='mousemove'?0:1,modifiers:gesture.shiftKey?1:0,pressure:0,inputSource:win.MouseEvent.MOZ_SOURCE_MOUSE},
+                  buttons,clickCount:type==='mousemove'?0:1,modifiers:gesture.shiftKey?win.windowUtils.MODIFIER_SHIFT:0,pressure:0,inputSource:win.MouseEvent.MOZ_SOURCE_MOUSE},
                 {isDOMEventSynthesized:true,isWidgetEventSynthesized:false,isAsyncEnabled:true,toWindow:true},callback);
             };
             const release=()=>{if(held){held=false;send('mouseup',x,y,0);}delete win.__rockdevNativePointer;};

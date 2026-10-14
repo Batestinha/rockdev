@@ -13,16 +13,20 @@ export async function googleNativeView(page){
     center:{lng:map.center.lng,lat:map.center.lat,altitude:map.center.altitude??0},
     cameraPosition:map.cameraPosition?{lng:map.cameraPosition.lng,lat:map.cameraPosition.lat,altitude:map.cameraPosition.altitude}:null,
     range:map.range,heading:map.heading,tilt:map.tilt,roll:map.roll??0,connected:map.isConnected,
+    rendererSteady:window.__rockdevGoogleDrawProbe?.steady?.(map),
   }));
 }
 export async function waitGoogleCameraSettled(page){
   let prior=await googleNativeView(page),unchanged=0;
-  for(let count=0;count<60;count++){
+  for(let count=0;count<180;count++){
     await page.waitForTimeout(250);const view=await googleNativeView(page);
     assert(view.cameraPosition&&view.connected,'Native physical Google camera required');
     const stable=prior.cameraPosition&&['lat','lng','altitude'].every(key=>Math.abs(view.cameraPosition[key]-prior.cameraPosition[key])<
       (key==='altitude'?.001:1e-9))&&['range','heading','tilt'].every(key=>Math.abs(view[key]-prior[key])<1e-6);
-    unchanged=stable?unchanged+1:0;if(unchanged>=3)return view;prior=view;
+    const steadySupported=await (await googleMapFrame(page)).evaluate(()=>typeof window.__rockdevGoogleDrawProbe?.steady==='function');
+    unchanged=stable?unchanged+1:0;
+    if(unchanged>=3&&(!steadySupported||view.rendererSteady?.observed&&view.rendererSteady.isSteady))return view;
+    prior=view;
   }
   throw Error('Native Google camera did not settle');
 }
@@ -52,7 +56,7 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
   await frame.evaluate(offset=>{
     const map=document.querySelector('gmp-map-3d'),draw=window.__rockdevGoogleDrawProbe;
     if(!draw||!map?.cameraPosition)throw Error('Observable native draw and physical camera required');
-    let dragging=false,started=false,last,lastMotion=-Infinity,downs=0,moves=0,untrusted=0,priorInput;
+    let dragging=false,started=false,last,lastMotion=-Infinity,downs=0,moves=0,untrusted=0,shiftedMoves=0,priorInput;
     const queue=[],responses=[],intervals=[],cadence=[];
     const initial={lat:map.cameraPosition.lat,lng:map.cameraPosition.lng,altitude:map.cameraPosition.altitude,heading:map.heading,tilt:map.tilt};let peakHeading=0,peakTilt=0;
     const angle=(a,b)=>Math.abs((a-b+540)%360-180);
@@ -64,7 +68,7 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
     const move=event=>{
       if(!dragging)return;
       const coalesced=event.getCoalescedEvents?.(),samples=coalesced?.length?coalesced:[event];
-      for(const sample of samples){moves++;if(!sample.isTrusted)untrusted++;const at=enqueue(sample);
+      for(const sample of samples){moves++;if(!sample.isTrusted)untrusted++;if(sample.shiftKey)shiftedMoves++;const at=enqueue(sample);
         if(!started){started=true;last=at;}if(priorInput!==undefined)cadence.push(at-priorInput);priorInput=at;}
     };
     map.addEventListener('pointerdown',down,true);map.addEventListener('pointermove',move,true);window.addEventListener('pointerup',up,true);
@@ -80,9 +84,9 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
       finish:()=>{
         const evidence=draw.stop();map.removeEventListener('pointerdown',down,true);map.removeEventListener('pointermove',move,true);window.removeEventListener('pointerup',up,true);
         const sorted=intervals.toSorted((a,b)=>a-b),delivery=cadence.toSorted((a,b)=>a-b),eye=map.cameraPosition;
-        return {metric:evidence.metric,draws:evidence.draws,frames:evidence.frames.length,medianFrameMs:sorted[Math.floor(sorted.length*.5)],
+        return {metric:evidence.metric,instrumentation:evidence.instrumentation,draws:evidence.draws,frames:evidence.frames.length,medianFrameMs:sorted[Math.floor(sorted.length*.5)],
           p95FrameMs:sorted[Math.floor(sorted.length*.95)],longestFrameMs:sorted.at(-1),pointerResponses:responses,
-          pendingPointerMoves:queue.filter(item=>item.kind==='pointermove').length,downCount:downs,moves,untrustedMoves:untrusted,
+          pendingPointerMoves:queue.filter(item=>item.kind==='pointermove').length,downCount:downs,moves,untrustedMoves:untrusted,shiftedMoves,
           inputCadenceMedianMs:delivery[Math.floor(delivery.length*.5)],inputCadenceP95Ms:delivery[Math.floor(delivery.length*.95)],
           peakHeadingChangedDegrees:peakHeading,peakTiltChangedDegrees:peakTilt,
           cameraMovedMetres:Math.hypot((eye.lng-initial.lng)*111320*Math.cos(eye.lat*Math.PI/180),(eye.lat-initial.lat)*111320,eye.altitude-initial.altitude)};
@@ -108,6 +112,7 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
         await pointer.up();
       }
       await frame.waitForFunction(()=>window.__rockdevPanProbe.settled(),undefined,{timeout:15000});
+      if(await frame.evaluate(()=>typeof window.__rockdevGoogleDrawProbe?.steady==='function'))await waitGoogleCameraSettled(page);
     }
   }finally{
     await pointer?.up().catch(()=>undefined);await pointer?.dispose?.();
@@ -117,14 +122,17 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
   Object.assign(result,summarizePointerResponses(result.pointerResponses),summarizeDispatchedResponses(result.pointerResponses,sent));
   delete result.pointerResponses;
   Object.assign(result,{gesture,inputTransport:pointer.kind,dispatchLatenessMaxMs:Math.max(...lateness),
-    metricLimit:'WebGL draw submission after physical-camera change, not display presentation',rotationInput:'Shift-left-drag'});
+    metricLimit:'WebGL draw submission after physical-camera change, not display presentation',rotationInput:gesture==='rotation'?'Shift-left-drag':'left-drag'});
   console.log(JSON.stringify({googleNavigation:result}));
   assert.equal(result.metric,'native-map-webgl-draw-camera-frame-v1');assert.equal(result.downCount,3);
   assert.equal(result.moves,135);assert.equal(result.dispatchedMoves,135);assert.equal(result.untrustedMoves,0);
   assert.equal(result.pendingPointerMoves,0);assert.equal(result.inputSamples,result.moves);
   assert(result.frames>=10&&result.draws>=result.frames,'Opaque or unobserved SDK rendering cannot qualify');
   assert(result.cameraMovedMetres>1,'Native physical camera must move');
-  if(gesture==='rotation')assert(result.peakHeadingChangedDegrees>.57&&result.peakTiltChangedDegrees>.57,
-    'The native rotation gesture must visibly change both heading and tilt');
+  if(gesture==='rotation'){
+    assert.equal(result.shiftedMoves,result.moves,'Every native rotation sample must carry Shift');
+    assert(result.peakHeadingChangedDegrees>.57&&result.peakTiltChangedDegrees>.57,
+      'The native rotation gesture must visibly change both heading and tilt');
+  }
   return result;
 }

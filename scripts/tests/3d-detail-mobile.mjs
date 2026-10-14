@@ -21,6 +21,29 @@ const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()};
 const report={browser:args.browser,provider:args.provider,checks:[],navigation:[],passed:false,binding};
 const check=(name,value)=>{assert(value,name);report.checks.push({name,passed:true});console.log(JSON.stringify({check:name,passed:true}));};
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await page.waitForTimeout(150);}throw Error('Timed out: '+stage);}
+async function waitNativeRender(){
+ if(args.provider!=='google-maps')return;
+ await until(()=>page.evaluate(()=>{const frame=document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow;
+  const map=frame?.document.querySelector('gmp-map-3d'),state=frame?.__rockdevGoogleDrawProbe?.steady?.(map);return state?.observed&&state.isSteady;}));
+}
+async function tapControl(selector){
+ if(!webdriver){await page.locator(selector).click();return;}
+ // Let Android's async scroller settle before a trusted touch. WebDriver's
+ // element click can otherwise hit the previous position inside the legend.
+ await page.evaluate(s=>document.querySelector(s)?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}),selector);
+ await page.waitForTimeout(350);
+ const point=await page.evaluate(s=>{const e=document.querySelector(s),r=e?.getBoundingClientRect();if(!r)return null;
+  const x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
+  return x>0&&y>0&&x<innerWidth&&y<innerHeight&&(hit===e||e.contains(hit))?{x,y}:null;},selector);
+ assert(point,'Control must be visible and unobscured before native touch');
+ const state=await page.evaluate(s=>{const e=document.querySelector(s);window.__mobileControlEvents=[];
+  for(const type of ['pointerdown','pointerup','touchstart','touchend','click'])e.addEventListener(type,event=>window.__mobileControlEvents.push({type,trusted:event.isTrusted}),{once:true});
+  return {disabled:e.disabled,checked:e.getAttribute('aria-checked')};},selector);
+ assert(!state.disabled,'Control must be enabled before native touch');
+ await page.touchscreen.tap(point.x,point.y);
+ await page.waitForTimeout(300);
+ report.controlTaps??=[];report.controlTaps.push({selector,point,before:state,after:await page.evaluate(s=>({checked:document.querySelector(s)?.getAttribute('aria-checked'),events:window.__mobileControlEvents}),selector)});
+}
 async function post(path,data){return page.evaluate(async({path,data})=>{
  const csrf=document.cookie.split('; ').find(s=>s.startsWith('__Host-topomare-csrf=')||s.startsWith('topomare_csrf='))?.split('=').slice(1).join('=');
  if(!csrf)throw Error('CSRF cookie unavailable');
@@ -66,22 +89,25 @@ try{
     if(url.pathname==='/api/v2/rockdev/maps/3d/starts'){
      const body=JSON.parse(init.body);if(window.__mobileStarts.length||body.provider!==provider||body.sessionId!==binding.sessionId||body.developmentSessionId!==binding.developmentSessionId)throw Error('Unexpected provider start');window.__mobileStarts.push(body.requestId);
     }else if(!['/api/v2/rockdev/maps/3d/observations','/api/v5/rockdev/geology/context'].includes(url.pathname)){window.__mobileWrites.push(url.pathname);throw Error('Read-only browser case');}
-   }return original.apply(this,arguments);
+   }return original.apply(window,arguments);
   };window.__mobileRestoreFetch=()=>{window.fetch=original;};
   document.addEventListener('load',event=>{if(event.target instanceof HTMLIFrameElement&&event.target.closest('[data-map-renderer="google-maps"]'))event.target.contentWindow.eval('('+probe+')()');},true);
  },{binding,provider:args.provider,probe:installGoogleRenderFrameProbe.toString()});
- await page.locator('.rockdev-map-legend > summary').click();
+ await tapControl('.rockdev-map-legend > summary');
  if(args.provider==='google-maps'){
   await page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');input?.closest('.ant-select')?.setAttribute('data-mobile-renderer','true');});
-  await page.locator('[data-mobile-renderer] .ant-select-selector').click();await page.locator('.ant-select-item-option[title="Google Maps 3D"]').click();
+  await tapControl('[data-mobile-renderer] .ant-select-selector');await tapControl('.ant-select-item-option[title="Google Maps 3D"]');
  }
- await page.locator('[role="switch"][aria-label="Enable 3D view"]').click();
+ // Selecting a development provider also enables 3D. Do not toggle it off.
+ if(!await page.evaluate(()=>document.querySelector('[role="switch"][aria-label="Enable 3D view"]')?.getAttribute('aria-checked')==='true'))
+  await tapControl('[role="switch"][aria-label="Enable 3D view"]');
  stage='ready';await until(()=>page.evaluate(provider=>{
   if(provider==='cesium-ion')return ['ready','degraded'].includes(window.__rockdevCesiumDiagnostics?.().phase)&&window.__rockdevCesiumDiagnostics?.().scene?.selectedTiles>0;
   const map=document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.document.querySelector('gmp-map-3d');return map?.cameraPosition&&Number.isFinite(map.cameraPosition.altitude);
  },args.provider));
- if(await page.evaluate(()=>document.querySelector('.rockdev-map-legend')?.open))await page.locator('.rockdev-map-legend > summary').click();
+ if(await page.evaluate(()=>document.querySelector('.rockdev-map-legend')?.open))await tapControl('.rockdev-map-legend > summary');
  await page.waitForTimeout(5000);
+ await waitNativeRender();
  await page.evaluate(provider=>{
   let v,map,w=window;if(provider==='cesium-ion'){
    const h=document.querySelector('.cesium-map-host'),c=h.querySelector('canvas');let f=h[Object.keys(h).find(k=>k.startsWith('__reactFiber'))];for(;f&&!v;f=f.return)for(let h=f.memoizedState;h&&typeof h==='object';h=h.next){const value=h.memoizedState?.current;if(value?.scene?.canvas===c&&value.isDestroyed)v=value;}
@@ -104,18 +130,22 @@ try{
  check('native-map-ready',true);report.settled=await page.evaluate(()=>({camera:window.__mobileDetail.native(),diagnostics:window.__rockdevCesiumDiagnostics?.()}));await page.screenshot({path:join(args.output,'settled.png')});
  stage='movement';
  for(const gesture of ['pan','rotation'])for(let round=0;round<3;round++){
-  await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(900);const box=await page.evaluate(()=>window.__mobileDetail.box());await page.evaluate(()=>window.__mobileDetail.start());await nativeTouch(gesture,box);
+  await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(900);await waitNativeRender();const box=await page.evaluate(()=>window.__mobileDetail.box());await page.evaluate(()=>window.__mobileDetail.start());await nativeTouch(gesture,box);
   const m=await page.evaluate(()=>window.__mobileDetail.finish());assert(m.moves>10&&m.untrusted===0&&m.frames>10&&Number.isFinite(m.p95FrameMs));
   const movement=Math.hypot(...['x','y','z'].map(k=>m.after.position[k]-m.before.position[k]));assert(movement>1);report.navigation.push({gesture,round,...m,movement});
  }
- stage='pinch';await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(1000);const before=await page.evaluate(()=>window.__mobileDetail.native());await nativeTouch('pinch',await page.evaluate(()=>window.__mobileDetail.box()));await page.waitForTimeout(1000);const after=await page.evaluate(()=>window.__mobileDetail.native());
+ stage='pinch';await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(1000);await waitNativeRender();const before=await page.evaluate(()=>window.__mobileDetail.native());await nativeTouch('pinch',await page.evaluate(()=>window.__mobileDetail.box()));await page.waitForTimeout(1000);const after=await page.evaluate(()=>window.__mobileDetail.native());
  check('native-pinch-moves-camera',Math.hypot(...['x','y','z'].map(k=>after.position[k]-before.position[k]))>1);report.pinch={before,after,policy:args.provider==='google-maps'?'SDK-native pinch retained':'Cesium reduced pinch sensitivity'};
  stage='settled-camera';await page.waitForTimeout(1500);const settled=await page.evaluate(()=>window.__mobileDetail.native());await page.waitForTimeout(1500);const final=await page.evaluate(()=>window.__mobileDetail.native());check('stationary-camera-stable',Math.hypot(...['x','y','z'].map(k=>settled.position[k]-final.position[k]))<.01);
  if(args.provider==='cesium-ion')check('full-resting-quality',await page.evaluate(()=>window.__rockdevCesiumDiagnostics().scene.resolutionScale===1));
  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
  await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=true;
-}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated){
+ report.failureState=await page?.evaluate(()=>({online:navigator.onLine,enabled3d:document.querySelector('[role="switch"][aria-label="Enable 3D view"]')?.getAttribute('aria-checked'),cesium:window.__rockdevCesiumDiagnostics?.(),googleMounted:!!document.querySelector('[data-map-renderer="google-maps"] iframe')})).catch(()=>null);
+ await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
+}}
 finally{
+ report.providerStarts=granted?await page?.evaluate(()=>window.__mobileStarts?.length??null).catch(()=>null):0;
  if(granted)try{await page.evaluate(()=>window.__mobileRestoreFetch?.());await post('development-sessions/revoke',{developmentSessionId:binding.developmentSessionId});report.revoked=true;}catch{report.revoked=false;process.exitCode=1;}
  await cdp?.detach().catch(()=>{});await context?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;
  await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,stage:report.stage,error:report.error}));

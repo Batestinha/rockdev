@@ -296,6 +296,40 @@ try{
   await page.getByRole('button',{name:'Discard draft',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.create-location-card'));
   functional.push('retained draft survives navigation; explicit discard removes it');
+  // Native button bounds against the actual compiled renderer. Camera setup
+  // is fixture-only; the controls themselves receive trusted browser clicks.
+  await restoreInitialView();
+  await page.evaluate(()=>{
+    const host=document.querySelector('.cesium-map-host'),canvas=host.querySelector('canvas');let viewer;
+    for(let fiber=host[Object.keys(host).find(k=>k.startsWith('__reactFiber'))];fiber&&!viewer;fiber=fiber.return)
+      for(let hook=fiber.memoizedState;hook&&typeof hook==='object';hook=hook.next){const value=hook.memoizedState?.current;if(value?.scene?.canvas===canvas&&value.isDestroyed)viewer=value;}
+    const C=viewer.camera.positionWC.constructor,ahead=C.add(viewer.camera.positionWC,viewer.camera.directionWC,new C()),P=viewer.scene.cartesianToCanvasCoordinates(ahead).constructor;
+    const target=viewer.scene.pickPosition(new P(canvas.clientWidth/2,canvas.clientHeight/2));if(!target)throw Error('Bounds setup requires visible terrain');
+    const direction=C.normalize(C.subtract(viewer.camera.positionWC,target,new C()),new C());
+    window.__zoomBounds={viewer,target,direction,place:range=>{const destination=C.add(target,C.multiplyByScalar(direction,range,new C()),new C());viewer.camera.setView({destination,orientation:{direction:viewer.camera.directionWC,up:viewer.camera.upWC}});viewer.scene.requestRender();},position:()=>{const p=viewer.camera.positionWC;return [p.x,p.y,p.z];}};
+  });
+  try{
+    await page.waitForTimeout(800);
+    const plus=page.locator('.cesium-map-navigation button[aria-label="Zoom in"]'),minus=page.locator('.cesium-map-navigation button[aria-label="Zoom out"]');
+    // Reach the near limit through real controls. A depth-picked setup point
+    // may be a fixture marker or roof rather than the controller's terrain;
+    // directly placing the camera eight metres from that point is not a valid
+    // test of the user-facing limit.
+    for(let i=0;i<20;i++){await plus.click();await page.waitForTimeout(50);}
+    await page.waitForTimeout(500);const near=await page.evaluate(()=>window.__zoomBounds.position());
+    for(let i=0;i<4;i++)await plus.click();await page.waitForTimeout(500);
+    const nearAfter=await page.evaluate(()=>window.__zoomBounds.position()),nearMovement=Math.hypot(...nearAfter.map((v,i)=>v-near[i]));
+    if(nearMovement>=.05)console.log(JSON.stringify({nearZoomLimit:await page.evaluate(()=>{
+      const v=window.__zoomBounds.viewer;let tiles;for(let i=0;i<v.scene.primitives.length;i++){const p=v.scene.primitives.get(i);if(p.statistics)tiles=p;}
+      return {minimumZoomDistance:v.scene.screenSpaceCameraController.minimumZoomDistance,height:v.camera.positionCartographic.height,
+        groundHeight:tiles.getHeight(v.camera.positionCartographic,v.scene),motion:window.__rockdevCesiumDiagnostics().scene.motion};
+    }),nearMovement}));
+    assert(nearMovement<.05,'Further zoom-in must stop at the near limit: '+nearMovement);
+    await page.evaluate(()=>window.__zoomBounds.place(1e9));await page.waitForTimeout(800);
+    const far=await page.evaluate(()=>window.__zoomBounds.position());for(let i=0;i<4;i++)await minus.click();await page.waitForTimeout(500);
+    const farAfter=await page.evaluate(()=>window.__zoomBounds.position());assert(Math.hypot(...farAfter.map((v,i)=>v-far[i]))<.05,'Further zoom-out must stop at the overview limit');
+    functional.push('native zoom controls retain near and overview limits');
+  }finally{await page.evaluate(()=>{delete window.__zoomBounds;});await restoreInitialView();}
   const account=page.locator('.app-shell-account-trigger');
   if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
   await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Language',exact:true})}).locator('.ant-select-selector').click();
