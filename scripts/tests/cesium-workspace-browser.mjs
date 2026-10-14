@@ -65,6 +65,7 @@ const requests={},unknown=[],errors=[],checks=[],visualChecks=[],functional=[],s
 let sharedAppearance={schemaVersion:1,revision:1,containerColors:{...DEFAULT_CONTAINER_BOUNDARY_COLORS},updatedAt:'2026-10-10T12:00:00.000Z',updatedBy:null};
 const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()},accountId='00000000-0000-4000-8000-000000000001';
 let browser,page,starts=0,rootHttpRequests=0,finishProfile,failed=false,failure,graphics,budgetZero=false,navigationFailure;
+let machineLoggedIn=!process.env.ROCKDEV_MACHINE_CREDENTIALS;
 const counts={total:0,queued:0,running:0,completed:0,retrying:0,skipped:0,unavailable:0};
 const progress=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date().toISOString(),
   paused:false,automaticScanning:true,manualCells:[],priority:0,scans:counts,lidar:counts,imagery:counts,
@@ -84,6 +85,7 @@ try{
     ...(navigationTesting?{permissions:['geolocation'],geolocation:{longitude:navigationRoute.waypoints[0].location[0],latitude:navigationRoute.waypoints[0].location[1],accuracy:1200}}:{})});page=await context.newPage();
   if(process.env.ROCKDEV_MACHINE_CREDENTIALS){
     await loginMachine(page,await machineCredential(process.env.ROCKDEV_MACHINE_CREDENTIALS,'admin'));
+    machineLoggedIn=true;
     await page.goto('about:blank');
   }
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
@@ -320,7 +322,7 @@ try{
   assert.equal(checks.length,14);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
   }
 }catch(error){failed=true;failure=(error.stack??error.message).slice(0,2500);console.log(JSON.stringify({failure,unknown,errors}));
-  if(page){
+  if(page&&machineLoggedIn){
     if(navigationTesting){
       const panel=await page.locator('.rockdev-navigation-panel').evaluate(element=>element.outerHTML).catch(()=>undefined);
       if(panel)await writeFile(join(output,'failure-navigation-panel.html'),panel);
