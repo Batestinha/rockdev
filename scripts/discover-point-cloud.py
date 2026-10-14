@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import resource
 import subprocess
@@ -425,7 +426,19 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
     binding = hashlib.sha256(json.dumps({k:v for k,v in work.items() if k != "verifiedInputs"}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     state = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else None
     if state is not None and (state.get("binding") != binding or state.get("contract") != "topomare.rockdev.point-cloud-checkpoint.v1"):
-        raise ValueError("checkpoint belongs to different work")
+        same_work = (state.get("contract") == "topomare.rockdev.point-cloud-checkpoint.v1"
+                     and re.fullmatch(r"[a-f0-9]{64}", work.get("workSha256", ""))
+                     and state.get("workSha256") == work["workSha256"])
+        previous_image, current_image = state.get("workerImageDigest", ""), work.get("workerImageDigest", "")
+        if (same_work and re.fullmatch(r"sha256:[a-f0-9]{64}", previous_image)
+                and re.fullmatch(r"sha256:[a-f0-9]{64}", current_image) and previous_image != current_image):
+            # The worker copied a hash-verified immutable checkpoint into this
+            # image's job directory. Recompute its unfinished geometry using
+            # the shared raw-point cache; keep the original artifact and avoid
+            # mixing partial measurements from different implementations.
+            state = None
+        else:
+            raise ValueError("checkpoint belongs to different work")
     completed = 0
     candidate_points = {}
     preferred = set(work.get("preferredEvidenceKeys", []))

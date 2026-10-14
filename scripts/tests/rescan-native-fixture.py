@@ -119,6 +119,27 @@ with tempfile.TemporaryDirectory(prefix='point-native-fixture-', dir=Path('/scra
     resumed=native.run(work,directory,directory,directory/'resumable','pdal',120)
     uninterrupted=native.run(work,directory,directory,directory/'uninterrupted','pdal',120)
     check('resumed-coverage-equals-uninterrupted',json.dumps(resumed['measurement'],sort_keys=True)==json.dumps(uninterrupted['measurement'],sort_keys=True) and json.dumps(resumed['run'],sort_keys=True)==json.dumps(uninterrupted['run'],sort_keys=True))
+    versioned=json.loads(json.dumps(work));versioned['workSha256']='d'*64;versioned['workerImageDigest']='sha256:'+'e'*64
+    offset[0]=0;native.detect=delayed;native.time.monotonic=lambda:original_clock()+offset[0]
+    try:old_image=native.run(versioned,directory,directory,directory/'image-change','pdal',120)
+    finally:native.detect=original_detect;native.time.monotonic=original_clock
+    check('old-image-checkpoint-created',old_image['status']=='CHECKPOINT')
+    previous=(directory/'image-change/checkpoint.json').read_bytes()
+    foreign={**versioned,'workSha256':'f'*64}
+    try:
+        native.run(foreign,directory,directory,directory/'image-change','pdal',120)
+        rejected=False
+    except ValueError:
+        rejected=True
+    check('foreign-work-checkpoint-rejected',rejected and (directory/'image-change/checkpoint.json').read_bytes()==previous)
+    versioned['workerImageDigest']='sha256:'+'f'*64;visited=[]
+    def counted(points,owner,*args):
+        visited.append(owner);return original_detect(points,owner,*args)
+    native.detect=counted
+    try:upgraded=native.run(versioned,directory,directory,directory/'image-change','pdal',120)
+    finally:native.detect=original_detect
+    check('new-image-restarts-unfinished-geometry',upgraded['status']=='COMPLETED' and len(visited)==2)
+    check('new-image-coverage-equals-clean-scan',json.dumps(upgraded['measurement'],sort_keys=True)==json.dumps(uninterrupted['measurement'],sort_keys=True))
     asset['sha256']='c'*64
     try:
         native.source_path(directory,directory,asset)

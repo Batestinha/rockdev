@@ -248,6 +248,10 @@ Native scan masks repair topology before and after coordinate conversion. Invali
 polygon components are repaired individually and unioned so overlapping exclusions
 remain excluded. The repair preserves holes and component edges, adds no buffers,
 and retains the immutable source mask hash. An unrepaired invalid mask fails closed.
+When a new worker image receives a verified checkpoint for the same work hash, it
+recomputes unfinished geometry from the retained raw-point cache. It never mixes
+partial measurements from different images or rewrites the original checkpoint
+artifact. Checkpoints for different work remain rejected.
 
 Idle acquisition scrubs retained raw files after 30 days, at most 256 MiB per admission
 and 1 MiB/s. Corrupt inputs move to `quarantine/<sha256>.<scrub-lease-id>` in the active
