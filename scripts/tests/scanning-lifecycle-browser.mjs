@@ -29,7 +29,7 @@ try{
   assert(ownership.owner==='rockdev-lifecycle-3d-20261014'&&ownership.serial===serial&&ownership.packagesInitiallyAbsent.includes('org.chromium.chrome'));
   assert.equal(spawnSync('adb',['-s',serial,'shell','pm','clear','org.chromium.chrome']).status,0);
   assert.equal(spawnSync('adb',['-s',serial,'shell','pm','grant','org.chromium.chrome','android.permission.POST_NOTIFICATIONS']).status,0);
-  device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
+  device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',hasTouch:true,args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
  else{context=await (args.browser==='desktop-chromium'?chromium:firefox).launchPersistentContext(join(runtime,'profile'),{headless:false,viewport:{width:1366,height:900},locale:'en-US',...(args.browser==='desktop-chromium'?{executablePath:'/home/sidecar/.local/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']}: {})});page=context.pages()[0]??await context.newPage();}
  stage='machine-login';await loginMachine(page,await machineCredential(args.credentials,'admin'));authenticated=true;
  const session=await page.evaluate(async()=>{const r=await fetch('/api/v5/rockdev/workspace-bootstrap');return {status:r.status,body:await r.json(),userAgent:navigator.userAgent};});
