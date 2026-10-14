@@ -59,19 +59,36 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
   return false;
 }
 
+/** Retirement must commit independently of potentially expensive mask work.
+ * Pausing scanning also pauses preparation, while stale work still retires. */
+export async function maintainScanningQueue(pool:DatabasePool){
+  const lifecycle=await discoveryTransaction(pool,async c=>{
+    if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)
+      return {retired:0,paused:true};
+    await c.query("SET LOCAL statement_timeout='10s'");await c.query('SET LOCAL jit=off');
+    const retired=await reconcileScanningLifecycle(c);
+    const paused=(await c.query<{paused:boolean}>(`SELECT
+      EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
+      OR rockdev.scanning_manual_only() AND EXISTS(SELECT 1 FROM rockdev.scanning_selection_control WHERE paused) paused`)).rows[0]!.paused;
+    return {retired,paused};
+  });
+  if(lifecycle.paused)return {busy:lifecycle.retired>0,paused:true};
+  const scheduled=await discoveryTransaction(pool,async c=>{
+    if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)return false;
+    await c.query("SET LOCAL statement_timeout='10s'");await c.query('SET LOCAL jit=off');
+    const prepared=await prepareScanningSelectionBatch(c),result=await reconcileScanningProgress(c);
+    return prepared>0||result.reconciled>0||result.completed>0;
+  });
+  return {busy:lifecycle.retired>0||scheduled,paused:false};
+}
+
 export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown)=>void){
   const service=new DiscoveryService(pool);let stopped=false;let failures=0;let timer:ReturnType<typeof setTimeout>|undefined;let pending:Promise<void>|undefined;
   const pass=async()=>{
     let busy=false;
     try{
-      busy=await discoveryTransaction(pool,async c=>{
-        if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)return false;
-        await c.query("SET LOCAL statement_timeout='10s'");
-        const prepared=await prepareScanningSelectionBatch(c);
-        const result=await reconcileScanningProgress(c);
-        const retired=await reconcileScanningLifecycle(c);
-        return prepared>0||result.reconciled>0||result.completed>0||retired>0;
-      });
+      const queue=await maintainScanningQueue(pool);busy=queue.busy;
+      if(queue.paused){failures=0;return;}
       let compiling:string|undefined;
       try{
         const compiled=await discoveryTransaction(pool,async c=>{

@@ -7,6 +7,7 @@ import {commandScanningSelection} from '../../services/api/src/rockdev/scanning-
 import {readRockdevActivity} from '../../services/api/src/activity-provider.ts';
 import {ActivityQuerySchema} from '../../services/api/src/activity-contract.ts';
 import {reconcileScanningLifecycle,checkpointAcquisition,assertAcquisitionClaim} from '../../services/api/src/rockdev/scanning-work-lifecycle.ts';
+import {maintainScanningQueue} from '../../services/api/src/rockdev/scanning-maintenance.ts';
 import {pointDownloadPlan} from '../../services/api/src/rockdev/incremental-source-service.ts';
 import {discoveryDownloadProgress} from '../../services/api/src/rockdev/discovery-download-progress.ts';
 import {NationalRawAssetsService} from '../../services/api/src/rockdev/national-raw-assets-service.ts';
@@ -80,7 +81,10 @@ try{
  check('admission-does-not-create-pins',(await db.query('SELECT count(*)::int n FROM rockdev.dgt_frontier_pins')).rows[0].n===pins);
  check('paused-worker-cannot-claim',await service.nextAcquisitionJob(worker,'incremental-files-v1')===undefined);
  const raw=new NationalRawAssetsService(pool,image);check('paused-raw-recovery-cannot-start',!await raw.pending()&&await raw.claim()===undefined);
- await reconcileScanningLifecycle(db);
+ const batchesBefore=(await db.query('SELECT count(*)::int n FROM rockdev.scanning_manual_batches')).rows[0].n;
+ const maintenance=await maintainScanningQueue(pool);
+ check('paused-maintenance-retires-without-preparing-masks',maintenance.busy&&maintenance.paused&&
+  (await db.query('SELECT count(*)::int n FROM rockdev.scanning_manual_batches')).rows[0].n===batchesBefore);
  check('obsolete-acquisition-retired',(await db.query("SELECT 1 FROM rockdev.scanning_work_retirements WHERE kind='ACQUISITION' AND job_id=$1",[old])).rowCount===1);
  check('needed-acquisition-is-not-retired',(await db.query("SELECT 1 FROM rockdev.scanning_work_retirements WHERE job_id=$1",[current])).rowCount===0);
  check('obsolete-staging-has-ledger-work',(await service.nextRetentionWork())?.jobId===old);
