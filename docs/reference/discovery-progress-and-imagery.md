@@ -2,7 +2,7 @@
 
 ## Current request activity and retirement
 
-Activity lists named scan requests in scheduling order. Its current-revision
+Activity lists named scan requests. Its current-revision
 cell counts distinguish scanned, excluded and unusable outcomes. Overlapping
 requests share compatible work; only the request that admitted a live claim
 appears running. Expired claims and a paused queue cannot leave a stale

@@ -6,13 +6,14 @@ import type {MapAnnotationPreferences} from './map-annotations.js';
 import {MAP_FONT,poiCategoryFilter} from './map-annotations.js';
 import {outdoorSources} from './outdoor-sources.js';
 import {mapRoadColor,mapWayWidth} from './map-way-paint.js';
-import {hasOsmLabels,inspectOsmLabels} from './osm-label-capability.js';
+import {hasOsmLabels,hasCanonicalGeographicLabels,inspectOsmLabels} from './osm-label-capability.js';
 import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from '@topomare/rockdev-contracts';
 export {outdoorSources} from './outdoor-sources.js';
 export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean):LayerSpecification[]{
   const layers:Record<string,unknown>[]=[];
   for(const source of outdoorSources(catalog)){
     const expanded=hasOsmLabels(source);
+    const geographicFallback=!hasCanonicalGeographicLabels(source)&&catalog.sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS');
     const name=`rockdev-map-${source.sourceId}`,prefix=`rockdev-outdoor:${source.sourceId}:`;
     const layer=(id:string,type:string,sourceLayer:string,paint:unknown,layout:unknown={},filter?:unknown,minzoom=10)=>{
       layers.push({id:prefix+id,type,source:name,'source-layer':sourceLayer,minzoom,paint,layout,...(filter?{filter}:{})});};
@@ -61,6 +62,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
       ['all',poiCategoryFilter(preferences.poiCategories),['==',sourceName,''],['in',sourceKind,['literal',Object.keys(OSM_AMENITY_SYMBOLS)]],['<=',['coalesce',['get','min_zoom'],15],['zoom']]],10);
     const group=['get','label_group'],text=['get','label_text'];
     const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['min',['get','display_max_zoom'],osmGeographicMaximumZoomExpression()]],
+      ...(geographicFallback?[['==',osmGeographicMaximumZoomExpression(),24]]:[]),
       ['any',['!=',group,'roads'],Boolean(preferences.roadsEnabled)],['any',['!=',group,'trails'],trails],
       ['any',['!=',group,'pois'],['all',preferences.poisEnabled,poiCategoryFilter(preferences.poiCategories)]]];
     for(const sourceLayer of ['label_points','label_lines']){

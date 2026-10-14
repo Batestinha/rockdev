@@ -228,7 +228,9 @@ statistical areas below 12. Towns, beaches, trails, peaks and Rockdev places kee
 their useful labels regardless of name. The extraction/display pipeline selects
 one stable OSM relation anchor before tile clipping, with polygon holes excluded.
 Old boundary fragments are suppressed until an immutable archive refresh; their
-boundary geometry remains. Existing schema-v1 archives and fallback place layers
+boundary geometry remains. Stable geographic points from the fallback basemap
+remain visible in the meantime. Archive metadata selects that compatibility path
+once per immutable version, without resetting the map. Existing schema-v1 archives and fallback place layers
 use the same scope limits. Schema capability remains v1 with a separate policy
 version, so this does not require an API/database migration. New overview labels
 can be stored from zoom 0; addresses remain stored at 16 and displayed at 18.

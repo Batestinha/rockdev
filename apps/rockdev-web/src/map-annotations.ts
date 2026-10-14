@@ -1,5 +1,5 @@
 import {OSM_AMENITY_SYMBOLS,osmGeographicMaximumZoomExpression} from '@topomare/rockdev-contracts';
-import {hasOsmLabels} from './osm-label-capability.js';
+import {hasOsmLabels,hasCanonicalGeographicLabels} from './osm-label-capability.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from '@topomare/rockdev-contracts';
 import type { ExpressionSpecification, LayerSpecification, Map as MapLibreMap } from "maplibre-gl";
@@ -90,7 +90,11 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
     const filter='filter' in layer?layer.filter:undefined;
     if(!layer.id.endsWith(':place-names'))return {...layer,filter:outsideOutdoorFilter(catalog,filter)!};
     const covered={...catalog,sources:catalog.sources.filter(s=>!('outdoorContract' in s)||hasOsmLabels(s))} as RockdevMapCatalog;
-    return {...layer,filter:outsideOutdoorFilter(covered,filter)!};
+    const canonical={...catalog,sources:catalog.sources.filter(s=>!('outdoorContract' in s)||hasCanonicalGeographicLabels(s))} as RockdevMapCatalog;
+    // Older archives only have fragment anchors. Retain the basemap's stable
+    // geographic points until their replacement archive declares policy v2.
+    const broad=['all',filter!,['<',osmGeographicMaximumZoomExpression(),24]];
+    return {...layer,filter:['any',outsideOutdoorFilter(covered,filter)!,outsideOutdoorFilter(canonical,broad)!] as ExpressionSpecification};
   });
 }
 

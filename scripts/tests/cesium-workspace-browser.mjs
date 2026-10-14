@@ -26,6 +26,7 @@ import {DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema} fr
 import {runWorkspaceNavigationChecks} from './workspace-navigation-browser-checks.mjs';
 import {navigationPortugalFixture} from './navigation-portugal-fixture.mjs';
 import {runOutdoorLegendChecks} from './outdoor-legend-browser-checks.mjs';
+import {machineCredential,loginMachine} from './live-map-development-session.mjs';
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
@@ -81,6 +82,10 @@ try{
   console.log(JSON.stringify({graphics,diagnosticOnly:true}));
   const context=await browser.newContext({viewport:navigationTesting?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',
     ...(navigationTesting?{permissions:['geolocation'],geolocation:{longitude:navigationRoute.waypoints[0].location[0],latitude:navigationRoute.waypoints[0].location[1],accuracy:1200}}:{})});page=await context.newPage();
+  if(process.env.ROCKDEV_MACHINE_CREDENTIALS){
+    await loginMachine(page,await machineCredential(process.env.ROCKDEV_MACHINE_CREDENTIALS,'admin'));
+    await page.goto('about:blank');
+  }
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
   await page.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));});
   if(retention&&!providerTesting)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);

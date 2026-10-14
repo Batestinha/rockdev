@@ -9,6 +9,7 @@ import {osmGeographicMaximumZoom,classifyOsmLabels,osmLabelVisible,osmHistorical
 import {selectOsmSymbols} from '../src/osm-label-rendering.js';
 import {outdoorMapLayers} from '../src/outdoor-map-style.js';
 import {mapAnnotationLayers} from '../src/map-annotations.js';
+import {inspectOsmLabels,hasCanonicalGeographicLabels} from '../src/osm-label-capability.js';
 import {osmSources} from './osm-fixture.js';
 import maplibregl from 'maplibre-gl';
 import type {Viewer} from 'cesium';
@@ -50,7 +51,10 @@ async function policyProof(){
  check('same-named-distinct-relations-preserved',new Set(boundaries.map((f:any)=>f.properties.source_id)).size===2);
  const anchor=boundaries.find((f:any)=>f.properties.source_id==='osm:relation:42').geometry.coordinates;
  check('canonical-anchor-excludes-hole',!(anchor[0]>-9.1504&&anchor[0]<-9.1496&&anchor[1]>38.7496&&anchor[1]<38.7504));
- const source={...osmSources[1]!,sourceId:'detail',minimumZoom:0,maximumZoom:16,labelSchema:OSM_LABEL_SCHEMA,outdoorContract:'topomare.rockdev.outdoor-vector.v1'};
+ const source={...osmSources[1]!,sourceId:'detail',minimumZoom:0,maximumZoom:16,labelSchema:OSM_LABEL_SCHEMA,outdoorContract:'topomare.rockdev.outdoor-vector.v1',archiveUrl:location.origin+'/fixture/labels-old.pmtiles'};
+ const current={...source,sourceVersion:'current-labels-v2',archiveUrl:location.origin+'/fixture/labels-current.pmtiles'};
+ await Promise.all([inspectOsmLabels(source as any),inspectOsmLabels(current as any)]);
+ check('archive-policy-capability',!hasCanonicalGeographicLabels(source as any)&&hasCanonicalGeographicLabels(current as any));
  const catalog={sources:[source,{...osmSources[1]!,sourceId:'fallback'}]} as any;
  const preferences={namesEnabled:true,poisEnabled:true,roadsEnabled:true,buildingsEnabled:false,poiCategories:ROCKDEV_POI_CATEGORIES};
  const layers=[...outdoorMapLayers(catalog,preferences,true,false),...mapAnnotationLayers(catalog,preferences)];
@@ -65,6 +69,10 @@ async function policyProof(){
   check('broad-area-labels-hidden-at-detail',visible.every(f=>!['country','continent'].includes(f.properties.place)&&f.properties.label_class!=='boundary'));
   const encoded=map.querySourceFeatures('rockdev-map-detail',{sourceLayer:'label_points'});
   check('overzoom-address-stored-in-z16',encoded.some(f=>f.properties.label_class==='address'&&f.properties.display_min_zoom===18));
+  const zoom=async(z:number)=>{await new Promise<void>(resolve=>{map.once('idle',()=>resolve());map.jumpTo({zoom:z});});return map.queryRenderedFeatures();};
+  const country=await zoom(6);check('legacy-country-fallback',country.some(f=>f.layer.id.endsWith(':place-names')&&f.properties.kind==='country'));
+  const district=await zoom(9);check('legacy-district-fallback',district.some(f=>f.layer.id.endsWith(':place-names')&&f.properties.kind==='county'));
+  const detailed=await zoom(12);check('fallback-district-ends-before-twelve',!detailed.some(f=>f.properties.kind==='county'));
  }finally{map.remove();div.remove();}
  return checks;
 }

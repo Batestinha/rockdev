@@ -24,10 +24,15 @@ try{
  else if(args.browser==='waydroid-chromium'){const ownership=JSON.parse(await readFile(join(args.runtime,'../waydroid-resources.json'),'utf8'));assert(ownership.packagesInitiallyAbsent.includes('org.chromium.chrome'));assert.equal(spawnSync('adb',['-s',serial,'shell','pm','clear','org.chromium.chrome']).status,0);spawnSync('adb',['-s',serial,'shell','pm','grant','org.chromium.chrome','android.permission.POST_NOTIFICATIONS']);device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',hasTouch:true,args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
  else{context=await (args.browser==='desktop-chromium'?chromium:firefox).launchPersistentContext(join(runtime,'profile'),{headless:false,viewport:{width:1100,height:800},locale:'en-US',...(args.browser==='desktop-chromium'?{executablePath:'/home/sidecar/.local/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=gl']}:{firefoxUserPrefs:{'webgl.force-enabled':true}})});page=context.pages()[0]??await context.newPage();}
  stage='machine-login';await loginMachine(page,await machineCredential(args.credentials,'admin'));authenticated=true;report.userAgent=await page.evaluate(()=>navigator.userAgent);record(stage);
- let fixture,starts=0,missingRequests=0;const labelTiles=await detailLabelTiles(runtime);
+ let fixture,starts=0,missingRequests=0;const labelTiles=await detailLabelTiles(runtime),labelArchives={old:labelTiles.archive(1),current:labelTiles.archive(2)};
  server=createServer(async(req,res)=>{try{
   const path=new URL(req.url,'http://fixture.invalid').pathname;
   const headers={'Cross-Origin-Opener-Policy':'same-origin','Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin','Cache-Control':'no-store'};
+  const archive=/^\/fixture\/labels-(old|current)\.pmtiles$/.exec(path);
+  if(archive){const bytes=labelArchives[archive[1]],range=/^bytes=(\d+)-(\d+)$/.exec(req.headers.range??'');
+   if(range){const start=Number(range[1]),end=Math.min(bytes.length-1,Number(range[2]));res.writeHead(206,{...headers,'content-type':'application/octet-stream','content-range':`bytes ${start}-${end}/${bytes.length}`,'content-length':end-start+1});res.end(bytes.subarray(start,end+1));}
+   else{res.writeHead(200,{...headers,'content-type':'application/octet-stream','content-length':bytes.length});res.end(bytes);}return;
+  }
   if(path==='/api/v2/rockdev/maps/3d/starts'){
    const chunks=[];for await(const part of req){chunks.push(part);assert(Buffer.concat(chunks).length<4096);}const input=JSON.parse(Buffer.concat(chunks));starts++;
    const root=structuredClone(fixture.tileset);if(starts===1){root.root.geometricError=30;root.root.refine='ADD';root.root.children=[{boundingVolume:root.root.boundingVolume,geometricError:0,content:{uri:base+'/fixture/missing.glb'}}];}
@@ -102,7 +107,9 @@ try{
  assert(Math.hypot(...stable.position.map((n,i)=>n-settled.position[i]))<.001);assert.equal(stable.diagnostics.scene.resolutionScale,1);record(stage,stable);
  stage='label-policy-and-encoded-tiles';const proof=await page.evaluate(()=>window.detailFixture.policyProof());record(stage,proof);
  await page.screenshot({path:join(args.output,'recovered.png')});report.passed=true;
-}catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,4500);report.stage=stage;if(authenticated)report.failureState=await page?.evaluate(()=>window.detailFixture?.snapshot()).catch(()=>undefined);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+}catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,4500);report.stage=stage;
+ if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('.ant-result-title')?.textContent})).catch(()=>({unavailable:true}));
+ if(authenticated)report.failureState=await page?.evaluate(()=>window.detailFixture?.snapshot()).catch(()=>undefined);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
  if(context)await context.close().catch(()=>{});if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});
  if(port&&args.browser.startsWith('waydroid'))spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);

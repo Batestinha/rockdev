@@ -1,4 +1,4 @@
-import {hasOsmLabels,inspectOsmLabels} from './osm-label-capability.js';
+import {hasOsmLabels,hasCanonicalGeographicLabels,inspectOsmLabels} from './osm-label-capability.js';
 import {selectOsmSymbols} from './osm-label-rendering.js';
 import {osmLabelVisible,osmLabelText,OSM_AMENITY_SYMBOLS,osmAmenityKind,osmGeographicMaximumZoom,osmCanonicalLabelIdentity,osmHistoricalLabelUsable} from '@topomare/rockdev-contracts';
 import {outdoorSources} from './outdoor-sources.js';
@@ -77,6 +77,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             if((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates>=100000)){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
             const label=name==='label_points'||name==='label_lines';
+            if(label&&'outdoorContract' in source&&!hasCanonicalGeographicLabels(source)&&osmGeographicMaximumZoom(p)<24&&sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'))continue;
             if((kind==='LABEL'||kind==='POI')&&(view.zoom>=osmGeographicMaximumZoom(p)||!osmHistoricalLabelUsable(p,name==='label_lines')))continue;
             if(label&&!osmLabelVisible(p,view.zoom,{names:preferences.names,pois:preferences.pois,roads:!!preferences.roads,trails:overlayIds.includes(source.sourceId),poiCategories:preferences.poiCategories??DEFAULT_POI_CATEGORIES}))continue;
             if('outdoorContract' in source&&(kind==='ROAD'||kind==='TRAIL')&&outdoorWayMinimumZoom(p)>view.zoom)continue;
@@ -95,7 +96,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             for(const geometry of parts){
               if(geometry.type!=='LineString'&&geometry.type!=='Point'&&geometry.type!=='Polygon')continue;
               const coordinates=geometry.type==='Point'?[geometry.coordinates]:geometry.type==='Polygon'?geometry.coordinates.flat():geometry.coordinates;
-              if(!('outdoorContract' in source)&&outdoor.some(detail=>(name!=='places'||hasOsmLabels(detail)&&view.zoom>=detail.minimumZoom)&&coordinates.some(c=>areaContains(detail.coverage,[c[0]!,c[1]!]))))continue;
+              if(!('outdoorContract' in source)&&outdoor.some(detail=>(name!=='places'||(osmGeographicMaximumZoom(p)<24?hasCanonicalGeographicLabels(detail):hasOsmLabels(detail))&&view.zoom>=detail.minimumZoom)&&coordinates.some(c=>areaContains(detail.coverage,[c[0]!,c[1]!]))))continue;
               if(coordinates.length>20000||((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates+coordinates.length>100000))){limited=true;continue;}
               let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
               for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}
