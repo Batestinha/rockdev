@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {bootstrap,catalog,places,coverage,coverageStatus,zeroStatus,learningEvidence,reviewedPlace} from './workspace-discovery-fixtures.mjs';
 import {emptyScanCoverage,emptyMapLayers} from './map-layer-fixture.ts';
-import {buildMapNodesV1,DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1,DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,RockdevMapChildrenPageSchema} from '@topomare/rockdev-contracts';
 import {photoTopoFixture} from './photo-topo-browser-fixture.mjs';
 import {cesiumFixture} from './cesium-fixture.mjs';
 
@@ -53,6 +53,11 @@ export function placeCreationFixture(base,raster){
       const eligible=[...created.values()].map(v=>v.place);
       if(p==='/api/v1/rockdev/map-nodes/viewport'){await json({schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});return true;}
       if(p==='/api/v7/rockdev/places/viewport'){await json({...places,places:eligible});return true;}
+      if(p==='/api/v6/rockdev/places/children'){
+        const parentPlaceId=url.searchParams.get('parentPlaceId');
+        await json(RockdevMapChildrenPageSchema.parse({schemaVersion:1,contract:'topomare.rockdev.map-children.v1',parentPlaceId,
+          places:eligible.filter(place=>place.parentPlaceId===parentPlaceId),nextCursor:null}));return true;
+      }
       if(p==='/api/v4/rockdev/places/parent-candidates'){await json({schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});return true;}
       if(p==='/api/v5/rockdev/geology/context'){await json({schemaVersion:1,contract:'topomare.rockdev.geology-context.v1',samples:body.coordinates.map(coordinate=>({coordinate,status:'MISSING',degradedFallback:false,boundaryUncertain:false,units:[]}))});return true;}
       if(p==='/api/v4/rockdev/coverage'){await json(coverage);return true;}

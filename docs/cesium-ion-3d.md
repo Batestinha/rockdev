@@ -490,3 +490,29 @@ archive layouts, MapLibre and native Cesium lines, trail controls, inspection,
 and negative cases for difficult hiking paths and route approach members.
 Google's native SDK remains part of the separate bounded live-provider matrix.
 The fixture directory is task-owned and must be removed after validation.
+
+Run the separate live regression once per browser/provider, with an explicit
+one-start development grant and the exact compiled asset binding:
+`npm run test:live-cliff-navigation -- --browser desktop-chromium --provider cesium-ion --runtime /absolute/runtime --credentials /absolute/credentials --output /absolute/new-evidence`.
+Set `ROCKDEV_ACCEPTANCE_RUN_ID`, `ROCKDEV_ACCEPTANCE_ENTRY` and
+`ROCKDEV_ACCEPTANCE_SHA256` from the commissioned run and release receipt. The
+browser choices are desktop/Waydroid Chromium/Firefox; providers are
+`cesium-ion` and `google-maps`. This case records only camera poses and screen
+images, never provider meshes or sampled terrain heights. It revokes its grant
+and closes its own profiles after both success and failure.
+
+Google Shift-drag keeps a stable target through supported direct camera
+properties; its native retargeting beside a cliff could collapse range to zero.
+The map uses the supported `minAltitude: 2` metre ground-clearance limit. Ctrl
+free-look, pan and touch retain SDK input behavior. See the
+[Google Map3DElement reference](https://developers.google.com/maps/documentation/javascript/reference/3d-map).
+The live regression covers both desktop rotation modifiers, repeated tilt limits,
+reversal, camera continuity, native touch, and nonzero range.
+
+A via ferrata classification does not supply missing altitude. OSM way 884820422
+in the retained source is a difficult hiking path with no elevation or ferrata
+tag. Both 3D engines project its two-dimensional line onto provider surfaces;
+a cliff or overhang can make that line appear at the foot or water surface.
+The live Google comparison retained this displacement with occluded segments
+hidden. Do not invent route heights, shift its surveyed XY coordinates, or
+relabel this particular way without authoritative source data.

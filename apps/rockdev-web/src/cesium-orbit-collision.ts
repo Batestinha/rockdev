@@ -71,7 +71,11 @@ export function attachCesiumOrbitCollision(viewer:Viewer,heightAt:(point:Cartogr
     inertia=false;collided=false;updating=true;
     try{
       const result=update.apply(this,args);
-      if(collided){
+      // A new touch pivot can put the camera above the horizon even when
+      // Cesium's pivot-relative maximumTiltAngle was respected. Stop that
+      // increment too, so reversing a two-finger tilt cannot flip the view.
+      const tiltOutsideView=(orbit||inertia&&controller._lastInertiaTiltMovement?.inertiaEnabled)&&camera.pitch>-.001;
+      if(collided||tiltOutsideView){
         Cartesian3.clone(position,camera.position);Cartesian3.clone(direction,camera.direction);
         Cartesian3.clone(up,camera.up);Cartesian3.clone(right,camera.right);
         if(controller._lastInertiaTiltMovement)controller._lastInertiaTiltMovement.inertiaEnabled=false;

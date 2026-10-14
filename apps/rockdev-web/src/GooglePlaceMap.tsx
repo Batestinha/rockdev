@@ -35,6 +35,7 @@ import {collectSpatialMapHits,type MapHitTarget} from './map-hit-spatial.js';
 import {googleMapHitProjection} from './google-map-hit-projection.js';
 import {googleHitHighlight} from './google-hit-highlight.js';
 import {preserveGoogleGroundTarget} from './google-camera-anchor.js';
+import {attachGoogleOrbitInput} from './google-orbit-input.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -240,6 +241,7 @@ export function GooglePlaceMap(props: Props) {
     let reportTimer: ReturnType<typeof setTimeout> | undefined;
     let observer: ResizeObserver | undefined;
     let removeZoomInput:(()=>void)|undefined;
+    let removeOrbitInput:(()=>void)|undefined;
     const report = () => {
       const instance = map.current, element = container.current;
       if (!instance || !element || !latest.current.active || !element.clientHeight) return;
@@ -287,7 +289,7 @@ export function GooglePlaceMap(props: Props) {
         setZoom(next.zoom);
         return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },
           range: googleRange(next, cameraHeight()), heading: next.bearing,
-          tilt: GOOGLE_INITIAL_TILT, maxTilt: 75, fov: GOOGLE_FOV,
+          tilt: GOOGLE_INITIAL_TILT, maxTilt: 75, minAltitude: 2, fov: GOOGLE_FOV,
           // Rockdev's OSM-label switch controls its own retained source data.
           // Google's native POI labels are not equivalent to those preferences.
           mode: "SATELLITE",
@@ -300,6 +302,7 @@ export function GooglePlaceMap(props: Props) {
         for (const event of cameraEvents) instance.addEventListener(event, scheduleReport);
         instance.addEventListener('gmp-steadychange',initialSceneReady);
         for(const event of ['pointerdown','wheel','keydown'])instance.addEventListener(event,cancelGroundTarget,{capture:true,passive:true});
+        removeOrbitInput=attachGoogleOrbitInput(instance,()=>!!latest.current.active&&!latest.current.selectingScanCells);
         // Google POI labels are for orientation. No Places requests are needed.
         instance.addEventListener("gmp-click", event => {
           if(touchContext.suppressNative())return;
@@ -323,6 +326,7 @@ export function GooglePlaceMap(props: Props) {
     return () => {
       clearTimeout(reportTimer); observer?.disconnect();
       removeZoomInput?.();
+      removeOrbitInput?.();
       cancelGroundTarget();
       frame.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);

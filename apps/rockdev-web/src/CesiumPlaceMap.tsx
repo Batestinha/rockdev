@@ -57,6 +57,12 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     return()=>props.registerCameraReader?.(undefined);
   },[props.registerCameraReader]);
   const [revision,setRevision]=useState(0),[view,setView]=useState<MapViewport>();
+  useEffect(()=>{
+    const canvas=viewer.current?.canvas;if(!canvas)return;
+    // Finishing a form changes the tool while the pointer is over the panel.
+    // Do not leave the last hover cursor painted until another map movement.
+    canvas.style.cursor=props.selectingScanCells||props.coordinatePicking||props.markerPlacementEnabled||props.inspectCoordinate||props.terrainTool!=='NONE'?'crosshair':'';
+  },[revision,props.selectingScanCells,props.coordinatePicking,props.markerPlacementEnabled,props.inspectCoordinate,props.terrainTool]);
   const [message,setMessage]=useState<string>(),[osmMessage,setOsmMessage]=useState<string>();
   const [streamMessage,setStreamMessage]=useState<string>();
   const rasterProvider=useRef<CompositeRasterProvider|undefined>(undefined);

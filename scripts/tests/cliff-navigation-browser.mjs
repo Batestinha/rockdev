@@ -80,17 +80,17 @@ try{
     const x=box.x+box.width*.5,y=box.y+box.height*.55,radius=Math.min(50,box.width*.12);
     if(webdriver){
       await page.touchscreen.rotate(x,y,radius);
-      for(const sign of [-1,1,-1,1])await leg(()=>page.touchscreen.tilt(x,box.y+box.height*(sign<0?.75:.25),sign*box.height*.5,radius));
+      for(const sign of [-1,1,-1,1])await leg(async()=>{for(let sweep=0;sweep<4;sweep++)await page.touchscreen.tilt(x,box.y+box.height*(sign<0?.85:.15),sign*box.height*.7,radius);});
     }else{
       touchSession=await context.newCDPSession(page);
       const gesture=async(kind,sign)=>{
-        const startY=kind==='tilt'?box.y+box.height*(sign<0?.75:.25):y;
-        const points=t=>[-1,1].map((side,id)=>({id,x:x+side*radius*Math.cos(kind==='rotate'?.7*t:0),y:startY+(kind==='tilt'?sign*box.height*.5*t:side*radius*Math.sin(.7*t)),radiusX:2,radiusY:2,force:1}));
+        const startY=kind==='tilt'?box.y+box.height*(sign<0?.85:.15):y;
+        const points=t=>[-1,1].map((side,id)=>({id,x:x+side*radius*Math.cos(kind==='rotate'?.7*t:0),y:startY+(kind==='tilt'?sign*box.height*.7*t:side*radius*Math.sin(.7*t)),radiusX:2,radiusY:2,force:1}));
         await touchSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(0)});
         for(let step=1;step<=90;step++){await touchSession.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(step/90)});await page.waitForTimeout(17);}
         await touchSession.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
       };
-      await gesture('rotate',1);for(const sign of [-1,1,-1,1])await leg(()=>gesture('tilt',sign));
+      await gesture('rotate',1);for(const sign of [-1,1,-1,1])await leg(async()=>{for(let sweep=0;sweep<4;sweep++)await gesture('tilt',sign);});
     }
   }
   await page.waitForTimeout(800);const result=await page.evaluate(()=>window.cliffFixture.stop());
@@ -100,6 +100,7 @@ try{
   const metrics={frames:frames.length,trustedInputs:result.trustedInputs,collision:result.collision,stops:result.stops,
     maxDirectionStepDegrees:Math.max(...angles),maxPositionStepMetres:Math.max(...steps),
     tiltLegs,pitchRange:Math.max(...frames.map(f=>f.pitch))-Math.min(...frames.map(f=>f.pitch)),minimumClearance:Math.min(...frames.filter(f=>f.clearance!==null).map(f=>f.clearance))};
+  report.cameraMetrics=metrics;
   assert(metrics.frames>30&&metrics.trustedInputs>20,'The test must exercise real input and camera frames');
   if(args.legacy==='1'){
     assert(metrics.maxDirectionStepDegrees>12||metrics.maxPositionStepMetres>8,'The owned cliff must reproduce the unprotected jump');record('baseline-defect-reproduced',metrics);

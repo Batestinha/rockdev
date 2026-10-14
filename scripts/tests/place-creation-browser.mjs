@@ -53,17 +53,19 @@ try{
   await writeFile(join(args.output,'resources.json'),JSON.stringify({runtime,port,serial:android?serial:null}));
   if(android)assert.equal(spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]).status,0);
   const clickText=async(text,selector='button')=>{
-    const found=await page.evaluate(({text,selector})=>{
+    await until(()=>page.evaluate(({text,selector})=>{
       document.querySelectorAll('[data-native-test-action]').forEach(e=>e.removeAttribute('data-native-test-action'));
       const e=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&e.textContent.trim()===text);
       if(!e)return false;e.setAttribute('data-native-test-action','1');e.scrollIntoView({block:'center'});return true;
-    },{text,selector});assert(found,'Visible action missing: '+text);await page.locator('[data-native-test-action="1"]').click();
+    },{text,selector}));await page.locator('[data-native-test-action="1"]').click();
   };
   const bodyText=()=>page.evaluate(()=>document.body.innerText);
   stage='workspace-ready';await page.goto(base+'/test/browser-workspace-discovery.html?creation=1&map=-9.15,38.75,17,0');
   await until(()=>page.evaluate(()=>!!window.workspaceDiscoveryFixture?.map?.isStyleLoaded()));record(stage);
+  assert(!(await bodyText()).includes('This page cannot read the current Rockdev data'),'The owned catalog must satisfy the current contract');
   const propose=async(name)=>{
-    await clickText('Propose');await clickText('From coordinates','[role="menuitem"]');
+    const menu=await page.evaluate(()=>[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&e.textContent.trim()==='Propose')?.getAttribute('aria-haspopup')==='menu');
+    await clickText('Propose');if(menu)await clickText('From coordinates','[role="menuitem"]');
     await page.locator('.create-location-card #name').fill(name);
     await page.locator('.create-location-card #latitude').fill('38.7499');
     await page.locator('.create-location-card #longitude').fill('-9.15');
