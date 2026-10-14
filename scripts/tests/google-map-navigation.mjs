@@ -54,7 +54,7 @@ export async function measureGoogleNavigation(page,{gesture='pan'}={}){
     if(!draw||!map?.cameraPosition)throw Error('Observable native draw and physical camera required');
     let dragging=false,started=false,last,lastMotion=-Infinity,downs=0,moves=0,untrusted=0,priorInput;
     const queue=[],responses=[],intervals=[],cadence=[];
-    const initial={...map.cameraPosition,heading:map.heading,tilt:map.tilt};let peakHeading=0,peakTilt=0;
+    const initial={lat:map.cameraPosition.lat,lng:map.cameraPosition.lng,altitude:map.cameraPosition.altitude,heading:map.heading,tilt:map.tilt};let peakHeading=0,peakTilt=0;
     const angle=(a,b)=>Math.abs((a-b+540)%360-180);
     const stamp=event=>event.timeStamp>1e12?event.timeStamp-performance.timeOrigin:event.timeStamp;
     const enqueue=event=>{const at=stamp(event);queue.push({at,received:performance.now(),kind:event.type,

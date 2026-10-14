@@ -1,6 +1,6 @@
 import {hasOsmLabels,inspectOsmLabels} from './osm-label-capability.js';
 import {selectOsmSymbols} from './osm-label-rendering.js';
-import {osmLabelVisible,osmLabelText,OSM_AMENITY_SYMBOLS,osmAmenityKind} from '@topomare/rockdev-contracts';
+import {osmLabelVisible,osmLabelText,OSM_AMENITY_SYMBOLS,osmAmenityKind,osmGeographicMaximumZoom,osmCanonicalLabelIdentity,osmHistoricalLabelUsable} from '@topomare/rockdev-contracts';
 import {outdoorSources} from './outdoor-sources.js';
 import {areaContains,boundsIntersect,polygonBounds,outdoorWayMinimumZoom} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
@@ -77,6 +77,7 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             if((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates>=100000)){limited=true;break;}
             const f=layer.feature(i),p=f.properties;
             const label=name==='label_points'||name==='label_lines';
+            if((kind==='LABEL'||kind==='POI')&&(view.zoom>=osmGeographicMaximumZoom(p)||!osmHistoricalLabelUsable(p,name==='label_lines')))continue;
             if(label&&!osmLabelVisible(p,view.zoom,{names:preferences.names,pois:preferences.pois,roads:!!preferences.roads,trails:overlayIds.includes(source.sourceId),poiCategories:preferences.poiCategories??DEFAULT_POI_CATEGORIES}))continue;
             if('outdoorContract' in source&&(kind==='ROAD'||kind==='TRAIL')&&outdoorWayMinimumZoom(p)>view.zoom)continue;
             if(kind==='ROAD'&&((!p.highway&&!isOsmRoad(p))||Number(p.min_zoom??0)>view.zoom))continue;
@@ -84,6 +85,8 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             if(kind==='POI'&&((osmLabelText(p)&&!preferences.names)||(!osmLabelText(p)&&!OSM_AMENITY_SYMBOLS[osmAmenityKind(p)])))continue;
             if(kind==='POI'&&(Number(p.min_zoom??15)>view.zoom||(!('outdoorContract' in source)&&!p.name&&view.zoom<16)||
               !poiCategoryVisible(String(p.kind??''),preferences.poiCategories??DEFAULT_POI_CATEGORIES,p)))continue;
+            if(label){p.label_id=osmCanonicalLabelIdentity(p,String(p.label_id))+':'+String(p.label_class);}
+            else if((kind==='LABEL'||kind==='POI')&&f.id!==undefined){p.source_id=`${source.sourceId}:${name}:${f.id}`;p.label_id=String(p.source_id);}
             const geo=f.toGeoJSON(tile.x,tile.y,tile.z);
             if(label&&Number.isFinite(p.anchor_lng)&&Number.isFinite(p.anchor_lat))geo.geometry={type:'Point',coordinates:[Number(p.anchor_lng),Number(p.anchor_lat)]};
             const parts=geo.geometry.type==='MultiLineString'
@@ -92,13 +95,13 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             for(const geometry of parts){
               if(geometry.type!=='LineString'&&geometry.type!=='Point'&&geometry.type!=='Polygon')continue;
               const coordinates=geometry.type==='Point'?[geometry.coordinates]:geometry.type==='Polygon'?geometry.coordinates.flat():geometry.coordinates;
-              if(!('outdoorContract' in source)&&outdoor.some(detail=>(name!=='places'||hasOsmLabels(detail))&&coordinates.some(c=>areaContains(detail.coverage,[c[0]!,c[1]!]))))continue;
+              if(!('outdoorContract' in source)&&outdoor.some(detail=>(name!=='places'||hasOsmLabels(detail)&&view.zoom>=detail.minimumZoom)&&coordinates.some(c=>areaContains(detail.coverage,[c[0]!,c[1]!]))))continue;
               if(coordinates.length>20000||((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates+coordinates.length>100000))){limited=true;continue;}
               let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
               for(const [x,y] of coordinates){west=Math.min(west,x!);east=Math.max(east,x!);south=Math.min(south,y!);north=Math.max(north,y!);}
               if(east<view.west||west>view.east||north<view.south||south>view.north)continue;
               if(kind==='ROAD'&&geometry.type!=='LineString')continue;
-              const key=label?`${source.sourceId}:${String(p.label_id)}`:`${source.sourceId}:${name}:${kind}:${f.id??''}:${JSON.stringify(geometry.coordinates)}`;
+              const key=label?`${source.sourceId}:${String(p.label_id)}`:`${source.sourceId}:${name}:${kind}:${p.label_id??`${f.id??''}:${JSON.stringify(geometry.coordinates)}`}`;
               if(!seen.has(key)){seen.add(key);features.push({key,kind:label&&p.label_group==='pois'?'POI':kind,geometry,properties:p});if(kind!=='LABEL'&&kind!=='POI')totalCoordinates+=coordinates.length;
                 // Reduce the reservoir by global priority, never arrival order.
                 if(features.length>5000){const selected=selectOsmSymbols(features);limited||=selected.limited;features.splice(0,features.length,...selected.features);}}

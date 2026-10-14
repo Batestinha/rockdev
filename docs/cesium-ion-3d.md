@@ -170,9 +170,12 @@ scoped to the controller's synchronous update; editing/selection depth picks,
 unsupported scene modes, exaggeration and no-hit fallback retain native behavior.
 Forty browser-fixture camera rays must match the unmodified engine exactly.
 
-During physical camera motion, including inertia, resolution is 0.35 desktop /
-0.75 mobile and screen
-space error is 96 desktop / 48 mobile. After 300 ms of settled pose, resolution
+During physical camera motion, including inertia, zoom 16 and farther out uses
+resolution 0.35 desktop / 0.75 mobile and screen-space error 96 / 48. Motion
+quality interpolates toward resolution 0.85 and error 24 at zoom 19 and closer.
+Sampling and drawing-buffer adjustments are limited to once per 250 ms.
+Measured slow frames temporarily restore the previous performance limits.
+After 300 ms of settled pose, resolution
 returns to 1 and error to 16 / 24. Clicks do not change resolution. Frustum-only
 events and sub-millimetre collision corrections cannot keep this profile stuck.
 Hover, viewport publication and bounded label sampling share that motion state.
@@ -204,6 +207,31 @@ Geometry visualizers and primitive rendering are not skipped. Screen-space
 decluttering keeps its current world-anchored representatives during gestures
 and inertia, then recomputes in an idle frame. It never hides all labels during
 navigation, and a fresh gesture cancels a pending layout pass.
+
+Discrete 3D zoom buttons and unmodified +/- keys move a quarter level. Wheel
+and trackpad deltas stay proportional with lower sensitivity; browser modifier
+shortcuts are preserved. Cesium dollies directly toward the rendered cursor
+anchor and disables zoom inertia. Google updates the supported `range` property
+directly, preserving the SDK's terrain-resolved center, altitude and orientation.
+Cesium's native pinch factor is reduced. Google pinch remains SDK-managed to
+preserve combined touch pan/rotation; the SDK has no supported sensitivity knob.
+MapLibre's zoom controls are unchanged.
+
+Tile failures persist for the lifetime of a Cesium tileset. `allTilesLoaded`
+reports traversal completion and cannot clear an unresolved failure. The visible
+Retry 3D action uses normal audited admission and disposes the failed instance;
+it does not rotate accounts or silently spend another provider start.
+
+Geographic label policy v2 uses semantic scope: continent/large region names
+end below zoom 5, countries below 7, states/regions below 10, and districts or
+statistical areas below 12. Towns, beaches, trails, peaks and Rockdev places keep
+their useful labels regardless of name. The extraction/display pipeline selects
+one stable OSM relation anchor before tile clipping, with polygon holes excluded.
+Old boundary fragments are suppressed until an immutable archive refresh; their
+boundary geometry remains. Existing schema-v1 archives and fallback place layers
+use the same scope limits. Schema capability remains v1 with a separate policy
+version, so this does not require an API/database migration. New overview labels
+can be stored from zoom 0; addresses remain stored at 16 and displayed at 18.
 
 One 45-second visible-time deadline covers admission, engine, root metadata,
 surface and first validated frame. Child-tile transient errors retry twice with

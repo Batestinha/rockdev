@@ -1,4 +1,4 @@
-import {OSM_AMENITY_SYMBOLS} from '@topomare/rockdev-contracts';
+import {OSM_AMENITY_SYMBOLS,osmGeographicMaximumZoomExpression} from '@topomare/rockdev-contracts';
 import {hasOsmLabels} from './osm-label-capability.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {OUTDOOR_POI_GROUPS,outdoorPoiCategory,outdoorPoiCategoryExpression} from '@topomare/rockdev-contracts';
@@ -70,7 +70,7 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
       filter: ["all",["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]],roadFilter], layout: { ...labelLayout, ...visibility(preferences.namesEnabled&&!!preferences.roadsEnabled), "symbol-placement": "line",
         "text-rotation-alignment": "map", "text-size": 11, "text-max-angle": 35, "symbol-spacing": 300 }, paint: labelPaint });
     layers.push({ id: `${prefix}place-names`, type: "symbol", source: name, "source-layer": "places",
-      filter: ["all", ["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],
+      filter: ["all",["<",["zoom"],osmGeographicMaximumZoomExpression() as ExpressionSpecification], ["any",["!=",["coalesce",["get","name"],""],""],["!=",["coalesce",["get","name:pt"],""],""]], ["<=", ["coalesce", ["get", "min_zoom"], 0], ["zoom"]]],
       layout: { ...labelLayout, ...visibility(preferences.namesEnabled),
         "text-size": ["interpolate", ["linear"], ["zoom"], 4, 11, 10, 14, 16, 16], "text-max-width": 12,
         "text-padding": 4 }, paint: labelPaint });
@@ -86,7 +86,12 @@ export function mapAnnotationLayers(catalog: RockdevMapCatalog, preferences: Map
         "icon-image": ["concat","rockdev-maki-",["match",["coalesce",["get","kind_detail"],["get","kind"],""],...Object.entries(OSM_AMENITY_SYMBOLS).flat(),""]] as unknown as ExpressionSpecification,
         "icon-size": 0.6, "icon-padding": 4, "icon-pitch-alignment": "viewport", "icon-rotation-alignment": "viewport" } });
   }
-  return layers.map(layer=>layer.id.endsWith(':place-names')?{...layer,filter:outsideOutdoorFilter({...catalog,sources:catalog.sources.filter(s=>!('outdoorContract' in s)||hasOsmLabels(s))} as RockdevMapCatalog,'filter' in layer?layer.filter:undefined)!}:{...layer,filter:outsideOutdoorFilter(catalog,'filter' in layer?layer.filter:undefined)!});
+  return layers.map(layer=>{
+    const filter='filter' in layer?layer.filter:undefined;
+    if(!layer.id.endsWith(':place-names'))return {...layer,filter:outsideOutdoorFilter(catalog,filter)!};
+    const covered={...catalog,sources:catalog.sources.filter(s=>!('outdoorContract' in s)||hasOsmLabels(s))} as RockdevMapCatalog;
+    return {...layer,filter:outsideOutdoorFilter(covered,filter)!};
+  });
 }
 
 export function applyMapAnnotations(map: MapLibreMap, catalog: RockdevMapCatalog | undefined, preferences: MapAnnotationPreferences): void {

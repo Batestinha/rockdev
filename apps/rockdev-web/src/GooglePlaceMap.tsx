@@ -1,4 +1,5 @@
 import {useMapPickInput} from './use-map-pick-input.js';
+import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {googleThematicFeatures} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
@@ -238,6 +239,7 @@ export function GooglePlaceMap(props: Props) {
     let lastSdkTarget:[number,number]|undefined;
     let reportTimer: ReturnType<typeof setTimeout> | undefined;
     let observer: ResizeObserver | undefined;
+    let removeZoomInput:(()=>void)|undefined;
     const report = () => {
       const instance = map.current, element = container.current;
       if (!instance || !element || !latest.current.active || !element.clientHeight) return;
@@ -305,6 +307,8 @@ export function GooglePlaceMap(props: Props) {
           void primaryCoordinate(event);
         });
         mapHost.current!.append(instance);
+        mapHost.current!.tabIndex=0;
+        removeZoomInput=attach3DZoomInput(mapHost.current!,delta=>changeZoom(delta),()=>!!latest.current.active&&!latest.current.selectingScanCells);
         observer = new ResizeObserver(scheduleReport); observer.observe(container.current!);
         setRevision(value => value + 1);
       },
@@ -318,6 +322,7 @@ export function GooglePlaceMap(props: Props) {
     retained.setActive(latest.current.active);
     return () => {
       clearTimeout(reportTimer); observer?.disconnect();
+      removeZoomInput?.();
       cancelGroundTarget();
       frame.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
@@ -693,8 +698,8 @@ export function GooglePlaceMap(props: Props) {
     onContextMenu={openContextMenu}>
     <div ref={mapHost} className="google-map-host"/>
     <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label={t("Map navigation")}>
-      <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>changeZoom(1)}>+</button>
-      <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>changeZoom(-1)}>−</button>
+      <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>changeZoom(MAP_3D_ZOOM_STEP)}>+</button>
+      <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>changeZoom(-MAP_3D_ZOOM_STEP)}>−</button>
       <button type="button" aria-label={t("Reset bearing to north")} title={t("Reset bearing to north")}
         onClick={()=>moveCamera({...camera.current,bearing:0})}><span aria-hidden="true">▲</span></button>
     </div>

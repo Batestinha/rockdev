@@ -52,7 +52,7 @@ export function selectOsmSymbols(features:OsmSceneFeature[]){
     const g=feature.geometry,p=feature.properties,anchor=g.type==='Point'?g.coordinates:undefined;
     const identity=String(p.label_id??feature.key);
     const role=String(p.label_class??feature.kind);
-    const spatial=anchor?`${role}:${osmLabelText(p)||osmSymbol(p)}:${anchor[0]!.toFixed(5)}:${anchor[1]!.toFixed(5)}`:identity;
+    const spatial=anchor&&!p.source_id?`${role}:${osmLabelText(p)||osmSymbol(p)}:${anchor[0]!.toFixed(5)}:${anchor[1]!.toFixed(5)}`:identity;
     if(seen.has(identity)||seen.has(spatial))continue;
     seen.add(identity);seen.add(spatial);deduped.push(feature);
   }

@@ -7,7 +7,7 @@
 .cesium-map-navigation { position: absolute; top: 10px; left: 10px; z-index: 4; background: white; border-radius: 4px; box-shadow: 0 0 0 2px #0002; }
 .cesium-map-navigation button { display: block; width: 32px; height: 32px; border: 0; background: transparent; color: #172b36; cursor: pointer; }
 .cesium-map-navigation button + button { border-top: 1px solid #ddd; }
-.cesium-map-status { position: absolute; top: 12px; left: 12px; right: 58px; z-index: 4; background: #fffef0ee; color: #172b36; border-radius: 5px; padding: 8px 12px; pointer-events: none; }
+.cesium-map-status { position: absolute; top: 12px; left: 58px; right: 12px; z-index: 4; background: #fffef0ee; color: #172b36; border-radius: 5px; padding: 8px 12px; pointer-events: none; }
 .cesium-map-credits { padding: 2px 5px; background: #172b36ed; color: white; font: 11px/1.1 Arial,sans-serif; }
 .cesium-map-credits .cesium-credit-textContainer { white-space: normal; overflow-wrap: anywhere; color: white; font-size: inherit; }
 .cesium-map-credits .cesium-credit-textContainer a { color: #c4e6ff; }
@@ -24,3 +24,5 @@
 @media (max-width: 800px), (max-width: 1000px) and (max-height: 500px) {
   .rockdev-map-workspace .cesium-map-navigation { top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); }
 }
+
+.cesium-map-status button { min-height:44px; margin-inline-start:8px; pointer-events:auto; color:inherit; background:#fff; border:1px solid #657379; }

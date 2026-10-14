@@ -15,9 +15,10 @@ export function Retained3DMap({provider,selectionRevision,credentialStates,retry
   onAdmissionChange:(admitted:boolean)=>void;onLoading:(loading:boolean)=>void;onFailure:(message:string)=>void;
 }){
   const [attempt,setAttempt]=useState<Map3DStartResponse>();
+  const [streamRetry,setStreamRetry]=useState(0);
   const latest=useRef(props);latest.current=props;
   const admission=useRef(onAdmissionChange);admission.current=onAdmissionChange;
-  const started=useRef(false),live=useRef(false),failed=useRef(false),lastRetry=useRef(retryRevision);
+  const started=useRef(false),live=useRef(false),failed=useRef(false),lastRetry=useRef(`${retryRevision}:${streamRetry}`);
   const session=useRef<ReturnType<typeof map3DSession>|undefined>(undefined);
   const runtime=useRef<CesiumRuntimeState|undefined>(undefined),observed=useRef(false);
   useEffect(()=>{live.current=true;return()=>{
@@ -37,9 +38,9 @@ export function Retained3DMap({provider,selectionRevision,credentialStates,retry
     fail('This map credential was disabled, removed or rotated. Start a new view with an authorized account.');
   },[attempt,credentialStates]);
   useEffect(()=>{
-    if(lastRetry.current!==retryRevision){lastRetry.current=retryRevision;
+    if(lastRetry.current!==`${retryRevision}:${streamRetry}`){lastRetry.current=`${retryRevision}:${streamRetry}`;
       // Preference changes and healthy instances never consume another load.
-      if(failed.current){started.current=false;failed.current=false;observed.current=false;setAttempt(undefined);runtime.current?.dispose();}}
+      if(failed.current||runtime.current?.unresolvedTileFailures){started.current=false;failed.current=false;observed.current=false;setAttempt(undefined);runtime.current?.dispose();}}
     if(!props.active||started.current||!selectionRevision)return;
     started.current=true;latest.current.onLoading(true);
     session.current=map3DSession();
@@ -52,7 +53,7 @@ export function Retained3DMap({provider,selectionRevision,credentialStates,retry
     void startMap3D({requestId:crypto.randomUUID(),...session.current,provider,selectionRevision},state.abort.signal)
       .then(next=>{if(!live.current||runtime.current!==state||failed.current||state.abort.signal.aborted)return;state.enter('engine');setAttempt(next);admission.current(true);})
       .catch(error=>{if(live.current&&runtime.current===state&&!failed.current&&!state.abort.signal.aborted)fail(error.message);});
-  },[props.active,selectionRevision,retryRevision,provider]);
+  },[props.active,selectionRevision,retryRevision,streamRetry,provider]);
   const report=(result:'VALID'|'NETWORK_ERROR'|'QUOTA_EXCEEDED'|'BROWSER_UNSUPPORTED'|'UNKNOWN_ERROR',message?:string)=>{
     if(!attempt||failed.current||!live.current)return;
     runtime.current?.finish();runtime.current?.enter(result==='VALID'?'ready':'failed');
@@ -64,6 +65,7 @@ export function Retained3DMap({provider,selectionRevision,credentialStates,retry
   if(attempt.provider==='cesium-ion')return <CesiumMapErrorBoundary key={attempt.requestId} onFailure={message=>report('UNKNOWN_ERROR',message)}>
     <Suspense fallback={<div role="status">Loading Cesium 3D…</div>}><LazyCesiumPlaceMap {...props}
       endpoint={attempt.endpoint} admittedRoot={attempt.root} runtime={runtime.current!}
+      onRetry={()=>{if(runtime.current?.unresolvedTileFailures)setStreamRetry(value=>value+1);}}
       onReady={()=>report('VALID')} onFailure={(message,result)=>report(result==='VALID'? 'UNKNOWN_ERROR':result??'UNKNOWN_ERROR',message)}/></Suspense>
   </CesiumMapErrorBoundary>;
   return <GoogleMapErrorBoundary key={attempt.requestId} onFailure={message=>report('UNKNOWN_ERROR',message)}>

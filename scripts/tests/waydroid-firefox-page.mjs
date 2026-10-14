@@ -6,7 +6,7 @@ import {createServer} from 'node:net';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-export async function waydroidFirefox({binary,runtime,serial}){
+export async function waydroidFirefox({binary,runtime,serial,proxy}){
   assert.equal(serial,'192.168.240.112:5555','Select the recorded Waydroid device explicitly');
   await mkdir(runtime,{recursive:true,mode:0o700});
   const reserve=createServer();await new Promise(resolve=>reserve.listen(0,'127.0.0.1',resolve));
@@ -22,7 +22,7 @@ export async function waydroidFirefox({binary,runtime,serial}){
   async function close(){try{if(session)await fetch(base+'/session/'+session,{method:'DELETE',signal:AbortSignal.timeout(15000)});}finally{child.kill('SIGTERM');}}
   try{
     for(let i=0;i<100;i++){if(await request('/status').catch(()=>false))break;await pause(100);}
-    const result=await request('/session',{capabilities:{alwaysMatch:{browserName:'firefox','moz:firefoxOptions':{
+    const result=await request('/session',{capabilities:{alwaysMatch:{browserName:'firefox',...(proxy?{acceptInsecureCerts:true,proxy:{proxyType:'manual',httpProxy:proxy,sslProxy:proxy,noProxy:['localhost','127.0.0.1']}}:{}),'moz:firefoxOptions':{
       androidPackage:'org.mozilla.firefox',androidDeviceSerial:serial,
       // Mozilla bug 2064671: continuous onboarding otherwise leaves WebDriver
       // attached to an invisible GeckoView. This flag is for automation only.
@@ -66,7 +66,8 @@ export async function waydroidFirefox({binary,runtime,serial}){
     const pointer=(type,actions)=>command('/actions',{actions:[{type:'pointer',id:'fixture-'+type,parameters:{pointerType:type},actions}]});
     const move=(x,y,duration=0)=>({type:'pointerMove',origin:'viewport',x:Math.round(x),y:Math.round(y),duration});
     const page={evaluate,locator,url:()=>url,goto:async target=>{await command('/url',{url:target});await refreshUrl();},
-      touchscreen:{tap:async(x,y)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}])},
+      touchscreen:{tap:async(x,y)=>pointer('touch',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]),
+        pinch:async(x,y,from,to)=>command('/actions',{actions:[-1,1].map((sign,index)=>({type:'pointer',id:'pinch-'+index,parameters:{pointerType:'touch'},actions:[move(x+sign*from,y),{type:'pointerDown',button:0},...Array.from({length:12},(_,step)=>move(x+sign*(from+(to-from)*(step+1)/12),y,35)),{type:'pointerUp',button:0}]}))})},
       mouse:{move:async(x,y)=>{mousePoint={x,y};await pointer('mouse',[move(x,y)]);},
         down:async()=>pointer('mouse',[{type:'pointerDown',button:0}]),up:async()=>pointer('mouse',[{type:'pointerUp',button:0}]),
         click:async(x,y)=>{mousePoint={x,y};await pointer('mouse',[move(x,y),{type:'pointerDown',button:0},{type:'pointerUp',button:0}]);}},

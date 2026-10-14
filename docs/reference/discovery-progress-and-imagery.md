@@ -1,5 +1,36 @@
 # Discovery progress and mainland imagery
 
+## Current request activity and retirement
+
+Activity lists named scan requests in scheduling order. Its current-revision
+cell counts distinguish scanned, excluded and unusable outcomes. Overlapping
+requests share compatible work; only the request that admitted a live claim
+appears running. Expired claims and a paused queue cannot leave a stale
+"publishing" event appearing as running. Request links open Discovery → Scans
+and focus the identified request; historical child links remain readable.
+
+Background maintenance retires obsolete scan jobs and acquisitions with no
+current consumer, including while paused. Retirement commits separately from
+mask preparation, so a preparation timeout cannot roll cleanup back. Pausing
+also stops preparation. Sweeps are bounded and recheck request/revision changes;
+active claims, later overlapping requests, raw-file holds and completed evidence
+remain protected. Physical staging removal uses the existing retention ledger
+and an exclusive, renewable purge lease. Ending a worker claim is immutable and
+prevents a late heartbeat or publication from reviving it.
+
+Deployment requires explicitly running the image-owned `scripts/migrate.ts`
+through `311_scan_request_activity.sql`, then `scripts/verify-migrations.ts`.
+Changing `ROCKDEV_MIGRATION_TARGET` or reloading the service alone does not run
+the operator migration profile. Deploy compatible API, acquisition-worker and
+Hub readers together, retaining the original queue control and scanner revision.
+
+`scripts/tests/scanning-lifecycle-browser.mjs` drives disposable PostGIS and
+the compiled Hub through real desktop and Waydroid Chromium/Firefox. Production
+verification compares queue identity/order/membership and immutable evidence
+before and after, without resuming scans.
+
+## Coverage and source progress
+
 Discovery exposes authenticated, read-only `/v5/rockdev/detector/progress` and
 `/v7/rockdev/detector/coverage` projections. The first separates acquisition,
 registration, LiDAR scans and imagery scans. Worker activity is derived from

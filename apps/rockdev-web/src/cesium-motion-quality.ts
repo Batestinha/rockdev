@@ -2,32 +2,58 @@ import type {Cesium3DTileset,Viewer} from 'cesium';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 import {cesiumUploadBudget} from './cesium-upload-budget.js';
 
-/** Two fixed quality profiles. Physical camera motion includes inertia; the
- * shared tracker restores full quality after 300 ms of settled pose. */
-export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mobile:boolean){
-  const restingError=mobile?24:16;
-  const uploads=cesiumUploadBudget(viewer);
-  let moving=false,pressed=false,disposed=false;
+export function cesiumMovingQuality(zoom:number,mobile:boolean,constrained=false){
+  const far={scale:mobile?.75:.35,error:mobile?48:96};
+  const fraction=constrained?0:Math.max(0,Math.min(1,(zoom-16)/3));
+  return {scale:Math.round((far.scale+(.85-far.scale)*fraction)*100)/100,
+    error:Math.round(far.error+(24-far.error)*fraction)};
+}
+/** Distance-sensitive motion quality, with measured slow frames retaining the
+ * previous performance limits. Buffer changes occur at most four times/second;
+ * physical camera rest restores full detail after the shared 300 ms deadline. */
+export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mobile:boolean,zoom:()=>number=()=>16){
+  const restingError=mobile?24:16,uploads=cesiumUploadBudget(viewer);
+  let moving=false,pressed=false,disposed=false,lastAdjustment=-Infinity,lastFrame:number|undefined;
+  let constrainedUntil=0,lastZoom=16,adjustments=0;
+  const frames:number[]=[];
   const quality=(motion:boolean)=>{
     if(disposed||viewer.isDestroyed())return;
     uploads.setMoving(motion);
-    const scale=motion?(mobile?.75:.35):1,error=motion?(mobile?48:96):restingError;
+    const now=performance.now();
+    if(motion&&now-lastAdjustment<250)return;
+    // Bound surface/zoom sampling even when the resulting profile is unchanged.
+    // Otherwise a steady zoom would ray-pick once per rendered frame.
+    lastAdjustment=now;
+    if(motion)lastZoom=zoom();
+    const {scale,error}=motion?cesiumMovingQuality(lastZoom,mobile,now<constrainedUntil):{scale:1,error:restingError};
     if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
-    viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;
+    viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;adjustments++;
     viewer.scene.requestRender();
   };
-  const removeMotion=observeCesiumCameraMotion(viewer,value=>{moving=value;if(value||!pressed)quality(value);});
-  // A click/edit is not a camera gesture. Resizing its depth buffer before the
-  // click handler runs would invalidate surface picking in that same frame.
-  // Bound upload work before the first camera frame as well. Unlike a drawing
-  // buffer resize, changing this budget cannot invalidate click/depth picking.
+  const removeMotion=observeCesiumCameraMotion(viewer,value=>{
+    moving=value;lastFrame=undefined;frames.length=0;
+    // A stationary press/edit may not resize the depth buffer used for picking.
+    if(value||!pressed)quality(value);
+  });
+  const removeFrame=viewer.scene.postRender.addEventListener(()=>{
+    if(!moving){lastFrame=undefined;return;}
+    const now=performance.now();
+    if(lastFrame!==undefined){frames.push(now-lastFrame);if(frames.length>30)frames.shift();}
+    lastFrame=now;
+    if(frames.length>=12){
+      const sorted=[...frames].sort((a,b)=>a-b);
+      if(sorted[Math.floor(sorted.length*.5)]!>33.3||sorted[Math.floor(sorted.length*.95)]!>66.7)constrainedUntil=now+2000;
+    }
+    quality(true);
+  });
   const down=()=>{pressed=true;uploads.setMoving(true);};
   const up=()=>{pressed=false;if(!moving)quality(false);};
   const blur=()=>{pressed=false;quality(false);};
   const hidden=()=>{if(document.hidden)blur();};
   viewer.canvas.addEventListener('pointerdown',down);window.addEventListener('pointerup',up);
   window.addEventListener('pointercancel',up);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',hidden);
-  return Object.assign(()=>{removeMotion();quality(false);uploads.dispose();disposed=true;viewer.canvas.removeEventListener('pointerdown',down);
+  return Object.assign(()=>{removeFrame();removeMotion();quality(false);uploads.dispose();disposed=true;viewer.canvas.removeEventListener('pointerdown',down);
     window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);window.removeEventListener('blur',blur);
-    document.removeEventListener('visibilitychange',hidden);},{snapshot:()=>({moving,pressed,restorationPending:moving&&!pressed,uploadBudgetMs:uploads.snapshot()})});
+    document.removeEventListener('visibilitychange',hidden);},{snapshot:()=>({moving,pressed,zoom:lastZoom,constrained:performance.now()<constrainedUntil,
+      adjustments,restorationPending:moving&&!pressed,uploadBudgetMs:uploads.snapshot()})});
 }

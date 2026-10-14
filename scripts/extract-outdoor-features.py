@@ -207,16 +207,25 @@ def main() -> None:
                     tags=json.loads(raw)
                     relation_name=tags.get("name","").strip() or tags.get("name:pt","").strip()
                     way_name=original.get("name","").strip() or original.get("name:pt","").strip()
-                    if relation_name and relation_name==way_name and tags.get("ref","")==original.get("ref",""):continue
+                    if relation_name and relation_name==way_name and tags.get("ref","")==original.get("ref",""):
+                        if tags.get("boundary"):original["@label_suppressed"]=True
+                        else:continue
                     tags.update({"@label_only":True,"@relation_members":f"way:{way.id}:{role}","@relation_id":str(relation)})
                     self.emit(way,"lines",factory.create_linestring,tags,f"osm:relation:{relation}:way:{way.id}:member:{ordinal}")
                 # Polygon copies own area features. Keep lines for paths, waterways,
                 # barriers and boundaries even when they form closed rings.
                 if not any(key in way.tags for key in ("highway", "waterway", "railway", "power", "barrier", "boundary")) and way.is_closed():
                     return
-                self.emit(way, "lines", factory.create_linestring)
+                self.emit(way, "lines", factory.create_linestring, original)
             def area(self, area):
-                self.emit(area, "areas", factory.create_multipolygon)
+                tags={tag.k:tag.v for tag in area.tags}
+                if area.from_way():
+                    name=tags.get("name", "").strip() or tags.get("name:pt", "").strip()
+                    for relation,raw in label_index.execute("SELECT relation,tags FROM members WHERE way=? ORDER BY relation",(area.orig_id(),)):
+                        parent=json.loads(raw)
+                        if parent.get("boundary") and name and name==(parent.get("name", "").strip() or parent.get("name:pt", "").strip()):
+                            tags["@relation_id"]=str(relation);break
+                self.emit(area, "areas", factory.create_multipolygon,tags)
         # Untagged ways may be members of named routes or boundaries. Keep
         # their callbacks; node coordinates are still indexed on disk.
         Handler().apply_file(str(args.source), locations=True, idx=f"sparse_file_array,{args.node_index}", filters=[])

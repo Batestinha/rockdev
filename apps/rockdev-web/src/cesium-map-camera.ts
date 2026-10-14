@@ -35,6 +35,20 @@ export function pickSceneCoordinateAfterRender(viewer:Viewer,point:Cartesian2):P
   });
 }
 export type SceneRayPicker=(ray:Ray,scene:Scene)=>Cartesian3|undefined;
+/** Direct dolly toward the rendered cursor anchor. Native collision handling
+ * remains enabled; no reorientation, easing or asynchronous height query. */
+export function zoomSceneCamera(viewer:Viewer,delta:number,previous:MapCamera,pick:SceneRayPicker|undefined,point?:Cartesian2){
+  const current=viewCamera(viewer,previous,pick),step=Math.max(0,Math.min(22,current.zoom+delta))-current.zoom;
+  if(!step||!pick)return;
+  const cursor=point??new Cartesian2(viewer.canvas.clientWidth/2,viewer.canvas.clientHeight/2);
+  const ray=viewer.camera.getPickRay(cursor),target=ray?pick(ray,viewer.scene):undefined;
+  if(!target&&point)return zoomSceneCamera(viewer,delta,previous,pick);
+  if(!target)return;
+  const vector=Cartesian3.subtract(target,viewer.camera.positionWC,new Cartesian3()),range=Cartesian3.magnitude(vector);
+  if(range<=0)return;
+  viewer.camera.move(Cartesian3.normalize(vector,vector),range-Math.max(8,range*2**-step));
+  viewer.scene.requestRender();
+}
 export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA,pick?:SceneRayPicker):MapCamera{
   const canvas=viewer.canvas,point=new Cartesian2(canvas.clientWidth/2,canvas.clientHeight/2);
   // No ground in the centre pixel (sky or unloaded mesh) means retain the last

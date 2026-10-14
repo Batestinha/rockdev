@@ -1,3 +1,4 @@
+import {osmGeographicMaximumZoomExpression} from '@topomare/rockdev-contracts';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_WAY_COLORS,OUTDOOR_LAND_COLORS,OUTDOOR_LANDSCAPES,OUTDOOR_VISIBILITY,OUTDOOR_PICTOGRAMS,OUTDOOR_CATEGORY_COLORS,OUTDOOR_PAVED_SURFACES,OUTDOOR_UNPAVED_SURFACES,
   ROCKDEV_POI_CATEGORIES,outdoorPoiCategoryExpression,outdoorWayZoomExpression,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {LayerSpecification,Map as MapLibreMap} from 'maplibre-gl';
@@ -59,7 +60,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
       'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'},
       ['all',poiCategoryFilter(preferences.poiCategories),['==',sourceName,''],['in',sourceKind,['literal',Object.keys(OSM_AMENITY_SYMBOLS)]],['<=',['coalesce',['get','min_zoom'],15],['zoom']]],10);
     const group=['get','label_group'],text=['get','label_text'];
-    const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['get','display_max_zoom']],
+    const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['min',['get','display_max_zoom'],osmGeographicMaximumZoomExpression()]],
       ['any',['!=',group,'roads'],Boolean(preferences.roadsEnabled)],['any',['!=',group,'trails'],trails],
       ['any',['!=',group,'pois'],['all',preferences.poisEnabled,poiCategoryFilter(preferences.poiCategories)]]];
     for(const sourceLayer of ['label_points','label_lines']){
@@ -69,7 +70,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
           'text-size':12,'text-max-width':14,'text-padding':4,'text-keep-upright':true,'text-pitch-alignment':'viewport',
           'text-offset':['case',['==',['get','label_class'],'address'],['literal',[0,2.3]],['literal',[0,0]]],
           'symbol-placement':placement,'symbol-sort-key':['get','priority'],'text-max-angle':35,'symbol-spacing':300},
-        ['all',controls,['!=',text,'']],6);
+        ['all',controls,['!=',text,''],...(sourceLayer==='label_lines'?[['!=',['get','label_class'],'boundary'],['!', ['has','boundary']],['==',osmGeographicMaximumZoomExpression(),24]]:[])],0);
       layer(sourceLayer+'-symbols','symbol',sourceLayer,{},
         {...visible(expanded&&preferences.poisEnabled),'icon-image':['concat','rockdev-maki-',['get','symbol']],
           'icon-size':.75,'icon-padding':4,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport','symbol-sort-key':['get','priority']},

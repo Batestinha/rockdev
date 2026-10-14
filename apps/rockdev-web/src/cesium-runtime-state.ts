@@ -8,13 +8,21 @@ export class CesiumRuntimeState {
   readonly abort=new AbortController();
   private readonly started=performance.now();
   private readonly events:Diagnostic[]=[];
+  // A loaded event only says the current traversal has no remaining work.
+  // Failed tiles are no longer pending, so that event cannot prove recovery.
+  unresolvedTileFailures=0;
   private stopDeadline:(()=>void)|undefined;
   inspect:(()=>Record<string,unknown>)|undefined;
-  enter(phase:CesiumLoadPhase){this.phase=phase;this.push({phase,atMs:performance.now()-this.started});}
+  enter(phase:CesiumLoadPhase){
+    this.phase=phase==='ready'&&this.unresolvedTileFailures>0?'degraded':phase;
+    this.push({phase:this.phase,atMs:performance.now()-this.started});
+  }
+  tileFault(error:unknown){this.unresolvedTileFailures++;const failure=this.fault(error);
+    if(this.phase==='ready')this.enter('degraded');return failure;}
   fault(error:unknown){const safe=safeMapError(error);this.push({phase:this.phase,atMs:performance.now()-this.started,
     failure:safe.kind,...(safe.status===undefined?{}:{status:safe.status})});return safe;}
   private push(event:Diagnostic){this.events.push(event);if(this.events.length>128)this.events.shift();}
-  snapshot(){return {phase:this.phase,events:this.events.map(event=>({...event})),scene:this.inspect?.()};}
+  snapshot(){return {phase:this.phase,unresolvedTileFailures:this.unresolvedTileFailures,events:this.events.map(event=>({...event})),scene:this.inspect?.()};}
   watch(active:()=>boolean,expired:()=>void){
     this.stopDeadline?.();
     this.stopDeadline=watchVisibleDeadline(active,()=>{this.fault(new MapResourceError('TIMEOUT'));this.enter('failed');
