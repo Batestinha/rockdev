@@ -27,7 +27,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from shapely.geometry import MultiPolygon, Point, MultiPoint, shape, mapping, box
 from shapely.ops import transform, unary_union
-from shapely import intersects_xy, polygons
+from shapely import intersects_xy, polygons, make_valid
 from discovery_crs import PointTransformer as Transformer
 
 ENGINE = "POINT_CLOUD_V1"
@@ -62,6 +62,32 @@ def xyz(points):
 def core_points(points, bounds):
     w, s, e, n = bounds
     return (points["x"] >= w) & (points["x"] < e) & (points["y"] >= s) & (points["y"] < n)
+
+
+def exclusion_topology(excluded):
+    if excluded.is_valid:
+        return excluded
+    # Repair components separately, then union them: treating an overlapping
+    # MultiPolygon as one ring graph can turn its overlap into an eligible hole.
+    if excluded.geom_type in ("MultiPolygon", "GeometryCollection"):
+        return unary_union([exclusion_topology(part) for part in excluded.geoms])
+    return make_valid(excluded)
+
+
+def native_exclusion(geometry, to_native):
+    """Retain exclusion edges and holes across native-coordinate conversion.
+
+    Reprojection can turn touching component boundaries into tiny crossings.
+    Repair their topology before point predicates or polygon overlays; never
+    buffer, simplify, or silently discard a mandatory exclusion.
+    """
+    if geometry is None:
+        return None
+    excluded = exclusion_topology(shape(geometry))
+    excluded = exclusion_topology(transform(to_native.transform, excluded))
+    if not excluded.is_valid:
+        raise ValueError("INVALID_SCAN_MASK: exclusion topology could not be repaired")
+    return excluded
 
 
 def assessed_coverage(points, bounds, excluded):
@@ -391,8 +417,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
     crs = source["nativeCrs"]
     to_native = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
     to_geo = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
-    excluded_geometry = transform(to_native.transform, shape(mask["geometry"])) if mask.get("geometry") else None
-    excluded = excluded_geometry
+    excluded = native_exclusion(mask.get("geometry"), to_native)
     candidates, excerpts, omitted, coverage_parts = [], [], [], []
     total_core, eligible_core, excluded_core = 0, 0, 0
     windows = [(x, y) for x in range(math.floor(w/WINDOW), math.ceil(e/WINDOW)) for y in range(math.floor(s/WINDOW), math.ceil(n/WINDOW))]

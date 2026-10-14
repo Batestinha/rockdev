@@ -229,11 +229,25 @@ limited to the current cell plus four following cells, with an 8 GiB additional 
 shared across survey areas. Explicit rescans retain distinct identities; fresh requests
 share compatible queued, running and completed work.
 
-The paired workers share the host heavy lane and its I/O ceiling. Downloads yield at 5%
-full I/O pressure, bulk reads at 10%; both recover after four samples at or below 2%.
+After replacing an older API, reconcile native jobs admitted between migration 303's
+backfill and API activation into `discovery_canonical_scans`, using
+`discovery_raw_scan_identity(payload)` and the same `native-scan:<identity>` advisory
+lock as the API. Append missing identity/job pairs only; preserve completed receipts
+and frozen requests. Verify that each compatible queued/running/completed identity
+has a reusable index entry before incremental source registration resumes.
+
+The paired workers share the host heavy lane and its I/O ceiling. The host applies
+per-container limits before launch: detector reads 8 MB/s and writes 2 MB/s;
+acquisition reads and writes 2 MB/s. Downloads yield at 2% full I/O pressure,
+bulk reads at 5%; both recover after four samples at or below 1%.
 Missing or stale telemetry closes work admission. Capacity waits preserve checkpoints.
 Run `record-pipeline-release.ts` in the operator image with retained browser/native
 acceptance digests to record an operational revision without changing scientific history.
+
+Native scan masks repair topology before and after coordinate conversion. Invalid
+polygon components are repaired individually and unioned so overlapping exclusions
+remain excluded. The repair preserves holes and component edges, adds no buffers,
+and retains the immutable source mask hash. An unrepaired invalid mask fails closed.
 
 Idle acquisition scrubs retained raw files after 30 days, at most 256 MiB per admission
 and 1 MiB/s. Corrupt inputs move to `quarantine/<sha256>.<scrub-lease-id>` in the active
