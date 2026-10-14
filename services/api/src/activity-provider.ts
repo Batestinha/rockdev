@@ -13,8 +13,9 @@ scan_jobs AS MATERIALIZED(
  FROM rockdev.discovery_jobs j LEFT JOIN rockdev.scanning_work_retirements retired ON retired.kind='SCAN' AND retired.job_id=j.id
 ), acquisitions AS MATERIALIZED(
  SELECT j.*,event.state,event.failure_code,event.occurred_at,claim.id claim_id,
-  claim.claimed_at,coalesce(heartbeat.occurred_at,claim.claimed_at) heartbeat_at,
-  coalesce(rockdev.dgt_claim_live(claim.id),false) live,retired.reason retired_reason,retired.retired_at,
+  claim.claimed_at,greatest(coalesce(heartbeat.occurred_at,claim.claimed_at),recovery.admitted_at) heartbeat_at,
+  coalesce(rockdev.dgt_claim_live(claim.id),false) OR coalesce(recovery.live,false) live,
+  recovery.selections recovery_selections,retired.reason retired_reason,retired.retired_at,
   receipt.completed_at,cell.retry_after,cell.failure_code cell_failure,
   EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins a WHERE a.job_id=j.id) national
  FROM rockdev.dgt_acquisition_jobs j
@@ -22,6 +23,10 @@ scan_jobs AS MATERIALIZED(
    WHERE job_id=j.id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1)event ON true
  LEFT JOIN LATERAL(SELECT * FROM rockdev.dgt_acquisition_claims WHERE job_id=j.id ORDER BY claimed_at DESC,id DESC LIMIT 1)claim ON true
  LEFT JOIN LATERAL(SELECT occurred_at FROM rockdev.dgt_acquisition_claim_heartbeats WHERE claim_id=claim.id ORDER BY occurred_at DESC,id DESC LIMIT 1)heartbeat ON true
+ LEFT JOIN LATERAL(SELECT bool_or(true) live,max(admission.admitted_at) admitted_at,
+   jsonb_agg(admission.selection_id) selections FROM rockdev.national_raw_cache raw
+   LEFT JOIN rockdev.scanning_raw_claim_requests admission ON admission.operation_id=raw.reacquisition_id AND admission.lease_until=raw.lease_until
+   WHERE raw.acquisition_job_id=j.id AND raw.reacquisition_id IS NOT NULL AND raw.lease_until>now())recovery ON true
  LEFT JOIN rockdev.scanning_work_retirements retired ON retired.kind='ACQUISITION' AND retired.job_id=j.id
  LEFT JOIN rockdev.dgt_acquisition_receipts receipt ON receipt.job_id=j.id
  LEFT JOIN rockdev.national_acquisition_cells cell ON cell.acquisition_job_id=j.id
@@ -47,7 +52,7 @@ scan_jobs AS MATERIALIZED(
    min(j.retry_after) FILTER(WHERE j.state IN('QUEUED','RUNNING')) retry_at,
    jsonb_agg('rockdev:discovery:'||j.id ORDER BY j.queued_at,j.id) ids
    FROM request_jobs link JOIN scan_jobs j ON j.id=link.job_id WHERE link.selection_id=s.id)jobs ON true
- LEFT JOIN LATERAL(SELECT bool_or(a.live AND EXISTS(SELECT 1 FROM rockdev.scanning_claim_requests admission WHERE admission.kind='ACQUISITION' AND admission.claim_id=a.claim_id AND admission.selection_id=s.id)) live,max(a.heartbeat_at) heartbeat_at,
+ LEFT JOIN LATERAL(SELECT bool_or(a.live AND (a.recovery_selections ? s.id::text OR EXISTS(SELECT 1 FROM rockdev.scanning_claim_requests admission WHERE admission.kind='ACQUISITION' AND admission.claim_id=a.claim_id AND admission.selection_id=s.id AND rockdev.dgt_claim_live(admission.claim_id)))) live,max(a.heartbeat_at) heartbeat_at,
    greatest(max(a.occurred_at),max(a.heartbeat_at)) updated_at,min(a.retry_after) retry_at,
    bool_or(a.state IN('FAILED','QUARANTINED') AND a.retired_reason IS NULL) failed,
    jsonb_agg('rockdev:acquisition:'||a.id ORDER BY a.queued_at,a.id) ids
@@ -66,7 +71,7 @@ scan_jobs AS MATERIALIZED(
  UNION ALL SELECT 'acquisition','source-updates',to_jsonb(a)||jsonb_build_object('executor','rockdev-acquisition',
   'id',a.id,'created_at',a.queued_at,'updated_at',greatest(a.occurred_at,a.heartbeat_at,a.retired_at,a.queued_at),
   'started_at',a.claimed_at,'title','Source acquisition · '||left(a.id::text,8),'path','/?discoveryView=activity',
-  'state',CASE WHEN a.completed_at IS NOT NULL THEN 'completed' WHEN a.live THEN 'running'
+  'state',CASE WHEN a.live THEN 'running' WHEN a.completed_at IS NOT NULL THEN 'completed'
    WHEN a.retired_reason IS NOT NULL THEN 'superseded' WHEN a.state IN('FAILED','CANCELLED','QUARANTINED') THEN a.state::text
    WHEN a.national AND (SELECT paused FROM rockdev.scanning_selection_control) THEN 'paused'
    WHEN a.retry_after>now() THEN 'retrying' ELSE 'waiting' END,

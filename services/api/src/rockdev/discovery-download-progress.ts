@@ -3,6 +3,7 @@ import type {PoolClient} from 'pg';
 // Immutable transfer evidence and the current lease are both needed: a last
 // DOWNLOADING event alone can outlive the worker that emitted it.
 export const discoveryAcquisitionsSql=`SELECT a.*,CASE
+  WHEN recovery_lease_until>clock_timestamp() THEN 'DOWNLOADING'
   WHEN registered THEN 'READY' WHEN state='EMPTY' THEN 'NO_DATA'
   WHEN state='FAILED' OR download_state IN ('FAILED','QUARANTINED','CANCELLED') THEN 'NEEDS_ATTENTION'
   WHEN failure_code IS NOT NULL OR (registration_failure IS NOT NULL AND NOT coalesce(registration_running,false)) THEN 'RETRYING'
@@ -15,9 +16,10 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
   WHEN state='PREVIEW' THEN 'DISCOVERING' ELSE 'QUEUED' END download_phase
   FROM (SELECT c.*,(p.paused OR coalesce((SELECT paused FROM rockdev.scanning_selection_control),false)) paused,f.geometry,
     (EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) OR EXISTS(SELECT 1 FROM rockdev.national_acquisition_events e WHERE e.cell_id=c.id AND e.event='FILE_METADATA_REGISTERED')) registered,
-    e.state download_state,e.item_ordinal download_item_ordinal,e.occurred_at download_last_event,e.failure_code download_failure,
-    CASE WHEN rockdev.dgt_claim_live(cl.id) THEN greatest(cl.lease_expires_at,h.lease_expires_at) END download_lease_until,
-    coalesce(h.occurred_at,cl.claimed_at) download_heartbeat_at,r.completed_at download_completed_at,
+    e.state download_state,coalesce(recovery.item_ordinal,e.item_ordinal) download_item_ordinal,e.occurred_at download_last_event,e.failure_code download_failure,
+    greatest(CASE WHEN rockdev.dgt_claim_live(cl.id) THEN greatest(cl.lease_expires_at,h.lease_expires_at) END,recovery.lease_until) download_lease_until,
+    recovery.lease_until recovery_lease_until,
+    greatest(coalesce(h.occurred_at,cl.claimed_at),recovery.admitted_at) download_heartbeat_at,r.completed_at download_completed_at,
     registration.failure_code registration_failure,registration.retry_after registration_retry_at,
     (registration.state='RUNNING' AND registration.lease_until>clock_timestamp()) registration_running
     FROM rockdev.national_acquisition_cells c
@@ -30,10 +32,17 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
     LEFT JOIN LATERAL (SELECT occurred_at,lease_expires_at FROM rockdev.dgt_acquisition_claim_heartbeats
       WHERE claim_id=cl.id ORDER BY lease_expires_at DESC,id DESC LIMIT 1) h ON true
     LEFT JOIN rockdev.dgt_acquisition_receipts r ON r.job_id=c.acquisition_job_id
+    LEFT JOIN LATERAL(SELECT raw.lease_until,admission.admitted_at,v.item_ordinal
+      FROM rockdev.national_raw_cache raw JOIN rockdev.dgt_acquisition_item_validation_evidence v
+       ON v.job_id=raw.acquisition_job_id AND v.content_sha256=raw.sha256
+      LEFT JOIN rockdev.scanning_raw_claim_requests admission
+       ON admission.operation_id=raw.reacquisition_id AND admission.lease_until=raw.lease_until
+      WHERE raw.acquisition_job_id=c.acquisition_job_id AND raw.reacquisition_id IS NOT NULL AND raw.lease_until>clock_timestamp()
+      ORDER BY admission.admitted_at DESC,raw.sha256 LIMIT 1)recovery ON true
     LEFT JOIN LATERAL (SELECT state,failure_code,retry_after,lease_until FROM rockdev.discovery_jobs
       WHERE kind='REGISTER_SOURCE' AND payload->>'cellId'=c.id::text AND state IN ('QUEUED','RUNNING')
       ORDER BY queued_at DESC,id DESC LIMIT 1) registration ON true
-    WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='ACQUISITION' AND retired.job_id=c.acquisition_job_id) AND (NOT rockdev.scanning_manual_only() OR c.state='EMPTY'
+    WHERE (rockdev.dgt_claim_live(cl.id) OR recovery.lease_until>clock_timestamp() OR NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='ACQUISITION' AND retired.job_id=c.acquisition_job_id)) AND (NOT rockdev.scanning_manual_only() OR c.state='EMPTY'
       OR rockdev.dgt_acquisition_needed(c.acquisition_job_id)
       OR EXISTS(SELECT 1 FROM rockdev.scanning_selections selected
         JOIN rockdev.scanning_selection_batches link ON link.selection_id=selected.id AND link.active
@@ -47,6 +56,7 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
       OR EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions admitted WHERE admitted.cell_id=c.id)
       OR rockdev.scanning_acquisition_allowed(c.cell_x,c.cell_y,c.plan_id)
       OR rockdev.dgt_claim_live(cl.id)
+      OR recovery.lease_until>clock_timestamp()
       OR (registration.state='RUNNING' AND registration.lease_until>clock_timestamp()))) a`;
 
 export async function discoveryDownloadProgress(c:PoolClient) {

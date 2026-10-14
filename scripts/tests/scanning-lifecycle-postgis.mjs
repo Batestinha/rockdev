@@ -139,7 +139,13 @@ try{
  check('known-file-does-not-reclaim-whole-inventory',await service.nextAcquisitionJob(worker,'incremental-files-v1')===undefined);
  check('claim-prepares-only-missing-file',(await db.query('SELECT reacquisition_id FROM rockdev.national_raw_cache WHERE sha256=$1',[fileSha])).rows[0]?.reacquisition_id);
  const recovery=await raw.claim();check('recovery-keeps-frozen-file-and-policy',recovery?.sha256===fileSha&&recovery.inventory.ordinal===0&&recovery.publicationIntentId===intentId&&recovery.policy.agentImageDigest===image);
+ check('raw-recovery-runs-only-its-admitting-request',(await read({id:'rockdev:scan-request:'+first.id})).tasks[0].state==='running'&&(await read({id:'rockdev:scan-request:'+later.id})).tasks[0].state==='paused');
+ check('raw-recovery-visible-in-discovery',(await discoveryDownloadProgress(db)).status==='DOWNLOADING');
+ await db.query('UPDATE rockdev.scanning_selection_control SET paused=true');
+ check('pause-keeps-draining-raw-recovery-visible',(await read({id:'rockdev:scan-request:'+first.id})).tasks[0].state==='running');
  await raw.failed({sha256:fileSha,operationId:recovery.operationId,reason:'YIELD'});
+ check('yielded-raw-recovery-leaves-running-state',(await read({id:'rockdev:scan-request:'+first.id})).tasks[0].state!=='running');
+ await db.query('UPDATE rockdev.scanning_selection_control SET paused=false');
  check('yield-releases-recovery-lease',(await db.query('SELECT lease_until FROM rockdev.national_raw_cache WHERE sha256=$1',[fileSha])).rows[0].lease_until===null);
  const abandonedSha=hash('obsolete bytes'),holdSha=hash('held obsolete bytes'),operation=randomUUID(),hold=randomUUID();
  for(const sha of [abandonedSha,holdSha])await db.query('INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id,present,reacquisition_id) VALUES($1,100,$2,true,$3)',[sha,old,sha===abandonedSha?operation:null]);

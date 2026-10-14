@@ -68,3 +68,20 @@ CREATE TRIGGER dgt_claim_request AFTER INSERT ON rockdev.dgt_acquisition_claims
 CREATE TRIGGER scan_claim_request AFTER UPDATE OF lease_id ON rockdev.discovery_jobs
  FOR EACH ROW EXECUTE FUNCTION rockdev.record_scanning_claim_request();
 REVOKE ALL ON FUNCTION rockdev.record_scanning_claim_request() FROM PUBLIC;
+
+CREATE FUNCTION rockdev.record_scanning_raw_claim_request() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+ IF NEW.reacquisition_id IS NOT NULL AND NEW.lease_until>clock_timestamp()
+  AND NEW.lease_until IS DISTINCT FROM OLD.lease_until THEN
+  INSERT INTO rockdev.scanning_raw_claim_requests(operation_id,sha256,lease_until,job_id,selection_id)
+   VALUES(NEW.reacquisition_id,NEW.sha256,NEW.lease_until,NEW.acquisition_job_id,
+    (SELECT s.id FROM rockdev.scanning_request_acquisitions a
+     JOIN rockdev.scanning_request_progress s ON s.id=a.selection_id
+     WHERE a.job_id=NEW.acquisition_job_id AND rockdev.scanning_manual_ready(s.batch_id)
+     ORDER BY CASE s.kind WHEN 'FRESH' THEN 0 ELSE 1 END,s.queue_position,s.id LIMIT 1));
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER raw_claim_request AFTER UPDATE OF lease_until ON rockdev.national_raw_cache
+ FOR EACH ROW EXECUTE FUNCTION rockdev.record_scanning_raw_claim_request();
+REVOKE ALL ON FUNCTION rockdev.record_scanning_raw_claim_request() FROM PUBLIC;

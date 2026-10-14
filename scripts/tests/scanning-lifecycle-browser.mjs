@@ -23,7 +23,13 @@ let context,device,webdriver,page,server,port,authenticated=false,stage='launch'
 async function until(fn,ms=45000){const deadline=Date.now()+ms;while(Date.now()<deadline){if(await fn())return;await page.waitForTimeout(150);}throw Error('Timed out: '+stage);}
 try{
  if(args.browser==='waydroid-firefox'){webdriver=await waydroidFirefox({binary:join(args.runtime,'geckodriver'),runtime,serial});page=webdriver.page;}
- else if(args.browser==='waydroid-chromium'){device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
+ else if(args.browser==='waydroid-chromium'){
+  // This task installed this dedicated package; never clear the user's Chrome.
+  const ownership=JSON.parse(await readFile(resolve(args.runtime,'../waydroid-resources.json'),'utf8'));
+  assert(ownership.owner==='rockdev-lifecycle-3d-20261014'&&ownership.serial===serial&&ownership.packagesInitiallyAbsent.includes('org.chromium.chrome'));
+  assert.equal(spawnSync('adb',['-s',serial,'shell','pm','clear','org.chromium.chrome']).status,0);
+  assert.equal(spawnSync('adb',['-s',serial,'shell','pm','grant','org.chromium.chrome','android.permission.POST_NOTIFICATIONS']).status,0);
+  device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',args:['--no-first-run','--disable-fre'],timeout:45000});page=await context.newPage();}
  else{context=await (args.browser==='desktop-chromium'?chromium:firefox).launchPersistentContext(join(runtime,'profile'),{headless:false,viewport:{width:1366,height:900},locale:'en-US',...(args.browser==='desktop-chromium'?{executablePath:'/home/sidecar/.local/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage']}: {})});page=context.pages()[0]??await context.newPage();}
  stage='machine-login';await loginMachine(page,await machineCredential(args.credentials,'admin'));authenticated=true;
  const session=await page.evaluate(async()=>{const r=await fetch('/api/v5/rockdev/workspace-bootstrap');return {status:r.status,body:await r.json(),userAgent:navigator.userAgent};});
@@ -88,7 +94,8 @@ try{
  await page.screenshot({path:join(args.output,'request-details.png')});record(stage);
  await page.locator('.ant-drawer-close').click();
  await until(()=>page.evaluate(()=>!document.querySelector('.ant-drawer-open')));
- await page.locator('[data-node-key="history"] [role="tab"]').click();
+ if(args.browser==='waydroid-chromium')await page.locator('[data-node-key="history"] [role="tab"]').tap();
+ else await page.locator('[data-node-key="history"] [role="tab"]').click();
  stage='history-period';await until(()=>page.evaluate(()=>!!document.querySelector('[aria-label="History period"]')));
  await page.locator('div.ant-select[aria-label="History period"] .ant-select-selector').click();
  const clickText=async text=>{await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="'+text+'"]').click();};

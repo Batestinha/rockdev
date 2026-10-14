@@ -20,6 +20,13 @@ CREATE TABLE rockdev.scanning_claim_requests (
  admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(kind,claim_id)
 );
 CREATE INDEX dgt_claim_outcomes_job ON rockdev.dgt_claim_outcomes(job_id,recorded_at DESC);
+CREATE TABLE rockdev.scanning_raw_claim_requests (
+ operation_id uuid NOT NULL,sha256 text NOT NULL,lease_until timestamptz NOT NULL,
+ job_id uuid NOT NULL REFERENCES rockdev.dgt_acquisition_jobs(id),
+ selection_id uuid REFERENCES rockdev.scanning_selections(id),
+ admitted_at timestamptz NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(operation_id,lease_until)
+);
+CREATE INDEX scanning_raw_claim_job ON rockdev.scanning_raw_claim_requests(job_id,lease_until);
 CREATE TABLE rockdev.dgt_staging_purge_leases (
  job_id uuid PRIMARY KEY REFERENCES rockdev.dgt_acquisition_jobs(id),request_id uuid NOT NULL,expires_at timestamptz NOT NULL
 );
@@ -124,13 +131,13 @@ CREATE TRIGGER dgt_claim_heartbeat_live BEFORE INSERT ON rockdev.dgt_acquisition
  FOR EACH ROW EXECUTE FUNCTION rockdev.dgt_live_claim_guard();
 
 DO $$ DECLARE relation text;role text;BEGIN
- FOREACH relation IN ARRAY ARRAY['scanning_work_retirements','dgt_claim_outcomes','dgt_acquisition_origins','scanning_claim_requests'] LOOP
+ FOREACH relation IN ARRAY ARRAY['scanning_work_retirements','dgt_claim_outcomes','dgt_acquisition_origins','scanning_claim_requests','scanning_raw_claim_requests'] LOOP
   EXECUTE format('CREATE TRIGGER immutable_row BEFORE UPDATE OR DELETE ON rockdev.%I FOR EACH ROW EXECUTE FUNCTION rockdev.reject_immutable_row_change()',relation);
   EXECUTE format('CREATE TRIGGER immutable_truncate BEFORE TRUNCATE ON rockdev.%I FOR EACH STATEMENT EXECUTE FUNCTION rockdev.reject_immutable_row_change()',relation);
  END LOOP;
  FOREACH role IN ARRAY ARRAY['rockdev_api','rockdev_operator'] LOOP
   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=role) THEN
-   EXECUTE format('GRANT SELECT,INSERT ON rockdev.scanning_work_retirements,rockdev.dgt_claim_outcomes,rockdev.dgt_acquisition_origins,rockdev.scanning_claim_requests TO %I',role);
+   EXECUTE format('GRANT SELECT,INSERT ON rockdev.scanning_work_retirements,rockdev.dgt_claim_outcomes,rockdev.dgt_acquisition_origins,rockdev.scanning_claim_requests,rockdev.scanning_raw_claim_requests TO %I',role);
    EXECUTE format('GRANT SELECT,INSERT,UPDATE ON rockdev.scanning_lifecycle_sweeps,rockdev.dgt_staging_purge_leases TO %I',role);
    EXECUTE format('GRANT EXECUTE ON FUNCTION rockdev.dgt_claim_live(uuid),rockdev.dgt_acquisition_needed(uuid,integer),rockdev.scanning_job_has_consumer(rockdev.discovery_jobs),rockdev.dgt_retired_staging_safe(uuid) TO %I',role);
   END IF;
