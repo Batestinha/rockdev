@@ -10,32 +10,32 @@ LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${SOURCE_TREE}
 
 FROM retained AS api
-COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
-COPY --from=payload --chown=62004:62004 /api/ /app/services/api/dist/
-COPY --chown=0:0 --chmod=0444 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+COPY --link --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
+COPY --link --from=payload --chown=62004:62004 /api/ /app/services/api/dist/
+COPY --link --chown=0:0 --chmod=0444 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 
 FROM retained AS map-pack-worker
-COPY --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
-COPY --from=payload --chown=62004:62004 /map-pack-worker/ /app/services/map-pack-worker/dist/
+COPY --link --from=payload --chown=62004:62004 /contracts/ /app/packages/contracts/dist/
+COPY --link --from=payload --chown=62004:62004 /map-pack-worker/ /app/services/map-pack-worker/dist/
 
 FROM retained AS operator
-COPY --from=payload /contracts/ /src/packages/contracts/dist/
-COPY --from=payload /contracts/ /app/packages/contracts/dist/
-COPY --from=payload /api/ /src/services/api/dist/
-COPY --from=payload /land-data-worker/ /src/services/land-data-worker/dist/
-COPY --from=payload /map-pack-worker/ /src/services/map-pack-worker/dist/
-COPY db/migrations/ /src/db/migrations/
-COPY services/api/src/ /src/services/api/src/
-COPY packages/contracts/src/ /src/packages/contracts/src/
-COPY scripts/ /src/scripts/
-COPY ops/production/ /src/ops/production/
-COPY --chmod=0555 scripts/build-land-context.py scripts/build-cadastral-context.py scripts/import-authority-routes.py /workspace/scripts/
+COPY --link --from=payload /contracts/ /src/packages/contracts/dist/
+COPY --link --from=payload /contracts/ /app/packages/contracts/dist/
+COPY --link --from=payload /api/ /src/services/api/dist/
+COPY --link --from=payload /land-data-worker/ /src/services/land-data-worker/dist/
+COPY --link --from=payload /map-pack-worker/ /src/services/map-pack-worker/dist/
+COPY --link db/migrations/ /src/db/migrations/
+COPY --link services/api/src/ /src/services/api/src/
+COPY --link packages/contracts/src/ /src/packages/contracts/src/
+COPY --link scripts/ /src/scripts/
+COPY --link ops/production/ /src/ops/production/
+COPY --link --chmod=0555 scripts/build-land-context.py scripts/build-cadastral-context.py scripts/import-authority-routes.py /workspace/scripts/
 
 FROM retained AS web
-COPY --chown=0:0 --chmod=0444 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --link --chown=0:0 --chmod=0444 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --link --from=web-payload --chown=0:0 / /usr/share/nginx/html/
 
 # Keep all old acquisition filenames available to existing releases and packs.
 FROM retained AS map-acquisition
-COPY --chown=0:0 --chmod=0444 ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
+COPY --link --chown=0:0 --chmod=0444 ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --link --from=route-artifacts --chown=0:0 --chmod=0444 / /usr/share/nginx/html/
