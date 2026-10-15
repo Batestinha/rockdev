@@ -101,15 +101,16 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
   faces AS MATERIALIZED(SELECT row_number() OVER() id,p.geom g,ST_PointOnSurface(p.geom) point
     FROM linework CROSS JOIN LATERAL ST_Dump(ST_Polygonize(ARRAY[linework.g])) p),
   hits AS MATERIALIZED(SELECT f.id,r.*,min(scale) OVER(PARTITION BY f.id) preferred_scale FROM faces f JOIN raw r ON r.g&&f.point AND ST_Covers(r.g,f.point)),
+  categories AS(SELECT id,min(category) category,count(DISTINCT category) categories,
+    array_agg(DISTINCT category ORDER BY category) FILTER(WHERE category<>'UNKNOWN') known FROM hits GROUP BY id),
+  rock_types AS(SELECT id,array_agg(DISTINCT type ORDER BY type) types FROM hits CROSS JOIN LATERAL unnest(rock_type_ids) type
+    WHERE $6='geology.rock-types' AND scale=preferred_scale GROUP BY id),
   classified AS MATERIALIZED(SELECT f.id,f.g,CASE
       WHEN $6='geology.rock-types' THEN array_to_string(t.types,',')
       WHEN $6='land.ownership' THEN CASE WHEN cardinality(h.known)>1 THEN 'CONFLICTING' ELSE coalesce(h.known[1],h.category) END
       WHEN $6='land.classification' AND h.categories>1 THEN 'UNKNOWN' ELSE h.category END category,
       coalesce(t.types,'{}') rock_type_ids,coalesce(cardinality(t.types)>1,false) mixed
-    FROM faces f LEFT JOIN LATERAL(SELECT min(category) category,count(DISTINCT category) categories,
-      array_agg(DISTINCT category ORDER BY category) FILTER(WHERE category<>'UNKNOWN') known FROM hits WHERE id=f.id) h ON true
-    LEFT JOIN LATERAL(SELECT array_agg(DISTINCT type ORDER BY type) types FROM hits CROSS JOIN LATERAL unnest(rock_type_ids) type
-      WHERE id=f.id AND scale=preferred_scale) t ON $6='geology.rock-types'),
+    FROM faces f LEFT JOIN categories h ON h.id=f.id LEFT JOIN rock_types t ON t.id=f.id),
   bands AS(SELECT band,40075016.686/power(2,band)/4096 tolerance FROM unnest($7::int[]) band),
   dissolved AS(SELECT category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(g)) g FROM classified GROUP BY category,rock_type_ids,mixed),
   -- Coverage simplification alone retains every tiny polygon. Snap shared
