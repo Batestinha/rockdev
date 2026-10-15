@@ -160,9 +160,10 @@ def verify_archive(archive,pmtiles):
  # that documented discrepancy, then require a fresh, complete verification.
  result=subprocess.run([pmtiles,'verify',str(archive)],capture_output=True,text=True,timeout=120)
  if result.returncode==0: return
- mismatch=re.search(r'header MinZoom=0 does not match min tile z (\d+)\b',result.stderr)
+ diagnostic=result.stdout+'\n'+result.stderr
+ mismatch=re.search(r'header MinZoom=0 does not match min tile z (\d+)\b',diagnostic)
  if not mismatch or not 0<int(mismatch[1])<=14:
-  raise ValueError('Authority archive verification failed: '+result.stderr[-2000:])
+  raise ValueError('Authority archive verification failed: '+diagnostic[-2000:])
  header_result=subprocess.run([pmtiles,'show',str(archive),'--header-json'],capture_output=True,text=True,check=True,timeout=30)
  if len(header_result.stdout)>65536: raise ValueError('Oversized PMTiles header')
  header=json.loads(header_result.stdout)

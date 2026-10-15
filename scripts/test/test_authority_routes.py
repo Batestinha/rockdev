@@ -33,7 +33,7 @@ class Routes(unittest.TestCase):
  def test_sparse_archive_header_requires_successful_reverification(self):
   with tempfile.TemporaryDirectory(prefix='rockdev-authority-fixture-') as root:
    archive=pathlib.Path(root)/'routes.pmtiles'
-   replies=[subprocess.CompletedProcess([],1,'','header MinZoom=0 does not match min tile z 2'),
+   replies=[subprocess.CompletedProcess([],1,'header MinZoom=0 does not match min tile z 2',''),
     subprocess.CompletedProcess([],0,json.dumps({'minzoom':0,'maxzoom':14,'tile_type':'mvt'}),''),
     subprocess.CompletedProcess([],0),subprocess.CompletedProcess([],0)]
    with patch.object(m.subprocess,'run',side_effect=replies) as run:

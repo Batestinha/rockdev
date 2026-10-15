@@ -112,7 +112,11 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
       WHERE id=f.id AND scale=preferred_scale) t ON $6='geology.rock-types'),
   bands AS(SELECT band,40075016.686/power(2,band)/4096 tolerance FROM unnest($7::int[]) band),
   dissolved AS(SELECT category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(g)) g FROM classified GROUP BY category,rock_type_ids,mixed),
-  simplified AS(SELECT band,category,rock_type_ids,mixed,ST_CoverageSimplify(g,tolerance,false) OVER(PARTITION BY band) g
+  -- Coverage simplification alone retains every tiny polygon. Snap shared
+  -- edges to the same global quarter-screen-pixel grid so subpixel patches
+  -- collapse consistently, including across independently built cells.
+  simplified AS(SELECT band,category,rock_type_ids,mixed,
+    ST_ReducePrecision(ST_CoverageSimplify(g,tolerance,false) OVER(PARTITION BY band),tolerance*4) g
     FROM dissolved CROSS JOIN bands),
   grouped AS(SELECT band,category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(ST_SetSRID(g,3857))) g FROM simplified
     WHERE category IS NOT NULL GROUP BY band,category,rock_type_ids,mixed),
@@ -143,11 +147,15 @@ async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSign
       continue;
     }
     if(vertices)await db.query(DISPLAY_CELL_SQL,[id,...bounds,key,OVERLAY_DETAIL_LEVELS]);
+    if(visited%64===0)console.log(JSON.stringify({event:'overlay-display-progress',key,releaseId:id,visited,pending:cells.length}));
   }
   // A complete world overview is the guaranteed fallback. Never activate a
   // release that can only answer by truncating or asking the viewer to zoom in.
   const overview=await overlayDisplayTile(db,{sourceId:'00000000-0000-5000-8000-000000000001',releaseId:id,z:0,x:0,y:0},{budget:100000},false);
-  if(!overview.bytes.length&&(await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('Display overview lost all source coverage');
+  if(!overview.bytes.length&&['land.classification','land.ownership','geology.rock-types'].includes(key)&&
+    (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('National display overview lost all source coverage');
+  if(!(await db.query('SELECT 1 FROM rockdev.overlay_display_parts WHERE release_id=$1 AND zoom_band=18 LIMIT 1',[id])).rowCount&&
+    (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('Detailed display lost all source coverage');
   if((await db.query('SELECT 1 FROM rockdev.overlay_display_parts WHERE release_id=$1 AND (NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry)) LIMIT 1',[id])).rowCount)
     throw Error('Display derivation contains invalid geometry');
 }
@@ -159,7 +167,7 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     locked=(await lock.query("SELECT pg_try_advisory_lock(hashtextextended('rockdev.land-data-acquisition',0)) locked")).rows[0]?.locked===true;
     if(!locked)return releases;
     for(const input of await inputs(pool)){
-      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
+      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionTileUnits:4,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
       try{
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");
@@ -171,7 +179,10 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
               tiles:`/v2/rockdev/overlays/${input.layer.id}/${id}/tiles/{z}/{x}/{y}.mvt`});
             await db.query('INSERT INTO rockdev.overlay_display_releases(id,layer_id,fingerprint,processing_version,descriptor,source_bindings) VALUES($1,$2,$3,1,$4,$5)',
               [id,input.layer.id,fingerprint,JSON.stringify(descriptor),JSON.stringify(input.bindings)]);
-            await stage(db,id,input,land,geology,signal);await build(db,id,input.layer.key,signal);
+            console.log(JSON.stringify({event:'overlay-display-stage',key:input.layer.key,releaseId:id}));
+            await stage(db,id,input,land,geology,signal);
+            console.log(JSON.stringify({event:'overlay-display-derive',key:input.layer.key,releaseId:id}));
+            await build(db,id,input.layer.key,signal);
             await db.query('DELETE FROM rockdev.overlay_display_build_input');
           }
           if(!(await displaySourceHealth(db,input.bindings)).allowed)throw Error('Source was revoked during display preparation');
