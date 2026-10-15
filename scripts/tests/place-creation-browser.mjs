@@ -62,14 +62,14 @@ try{
       const x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
       return x>0&&y>0&&x<innerWidth&&y<innerHeight&&(hit===e||e.contains(hit))?{x,y}:null;
     },selector);return !!point;});
-    await page.touchscreen.tap(point.x,point.y);
+    await page.locator(selector).click();
   };
   const clickText=async(text,selector='button')=>{
     await until(()=>page.evaluate(({text,selector})=>{
       document.querySelectorAll('[data-native-test-action]').forEach(e=>e.removeAttribute('data-native-test-action'));
       const e=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&e.textContent.trim()===text);
       if(!e)return false;e.setAttribute('data-native-test-action','1');e.scrollIntoView({block:'center'});return true;
-    },{text,selector}));await clickNative('[data-native-test-action="1"]');
+    },{text,selector}));await page.locator('[data-native-test-action="1"]').click();
   };
   const bodyText=()=>page.evaluate(()=>document.body.innerText);
   stage='workspace-ready';await page.goto(base+'/test/browser-workspace-discovery.html?creation=1&map=-9.15,38.75,17,0');
