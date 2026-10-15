@@ -12,6 +12,7 @@ import {PublishedGeologyService} from './published-geology-service.js';
 import {overlayDisplayTile,displaySourceHealth} from './overlay-display-service.js';
 
 type Input={layer:OverlayLayer;bindings:OverlaySourceBinding[];composite?:string};
+export const OVERLAY_DISPLAY_BUILD_LOCK='rockdev.overlay-display-build';
 async function inputs(db:DiscoveryDatabase):Promise<Input[]>{
   const normal=await overlayCatalog(db),land=await landOverlayCatalog(db),model=await landOverlayModel(db),icnf=await icnfCatalog(db);
   const result:Input[]=normal.layers.filter(l=>l.snapshotId&&['READY','STALE'].includes(l.status)).map(layer=>({layer,
@@ -164,14 +165,17 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
   const lock=await pool.connect();let locked=false;const releases:{layerId:string;releaseId:string}[]=[];
   const land=new LandContextService(pool),geology=new PublishedGeologyService(pool);
   try{
-    // The national cadastral downloader uses the same session lock.
-    locked=(await lock.query("SELECT pg_try_advisory_lock(hashtextextended('rockdev.land-data-acquisition',0)) locked")).rows[0]?.locked===true;
+    // Display derivation reads pinned immutable releases. Serialize display
+    // builders independently of network acquisition; publication permission and
+    // source freshness are checked against those bindings before activation.
+    locked=(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked',[OVERLAY_DISPLAY_BUILD_LOCK])).rows[0]?.locked===true;
     if(!locked)return releases;
     for(const input of await inputs(pool)){
       signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionTileUnits:4,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
       try{
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");
+          await db.query('SET LOCAL max_parallel_workers_per_gather=0');
           const previous=(await db.query('SELECT id FROM rockdev.overlay_display_releases WHERE fingerprint=$1',[fingerprint])).rows[0];
           const id:string=previous?.id??randomUUID();
           if(!previous){
@@ -201,6 +205,6 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     }
     return releases;
   }finally{
-    geology.close();if(locked)await lock.query("SELECT pg_advisory_unlock(hashtextextended('rockdev.land-data-acquisition',0))");lock.release();
+    geology.close();if(locked)await lock.query('SELECT pg_advisory_unlock(hashtextextended($1,0))',[OVERLAY_DISPLAY_BUILD_LOCK]);lock.release();
   }
 }

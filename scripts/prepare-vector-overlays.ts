@@ -15,6 +15,6 @@ const pool=createDatabasePool(url),controller=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort());
 try{
   const releases=await refreshOverlayDisplays(pool,AbortSignal.any([controller.signal,AbortSignal.timeout(6*60*60_000)]),{activate:action==='--activate'});
-  if(!releases.length)throw Error('No display releases prepared: source inventory empty or acquisition lane occupied');
+  if(!releases.length)throw Error('No display releases prepared: source inventory empty or another display builder is running');
   console.log(JSON.stringify({event:'vector-overlay-release',activated:action==='--activate',releases}));
 }finally{await pool.end();}
