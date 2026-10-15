@@ -98,14 +98,19 @@ try{
    if(url.origin===location.origin&&!['GET','HEAD','OPTIONS'].includes(method.toUpperCase())){
     if(url.pathname==='/api/v2/rockdev/maps/3d/starts'){
      const body=JSON.parse(init.body);if(window.__mobileStarts.length||body.provider!==provider||body.sessionId!==binding.sessionId||body.developmentSessionId!==binding.developmentSessionId)throw Error('Unexpected provider start');window.__mobileStarts.push(body.requestId);
-    }else if(!['/api/v2/rockdev/maps/3d/observations','/api/v5/rockdev/geology/context'].includes(url.pathname)){window.__mobileWrites.push(url.pathname);throw Error('Read-only browser case');}
+    // Actor labels and geology use POST to submit bounded read queries.
+    }else if(method.toUpperCase()!=='POST'||!['/api/v2/rockdev/maps/3d/observations','/api/v5/rockdev/geology/context','/api/v4/rockdev/actors/labels'].includes(url.pathname)){
+     const attempt={method:method.toUpperCase(),path:url.pathname};window.__mobileWrites.push(attempt);
+     console.log('Blocked live-case mutation: '+JSON.stringify(attempt));throw Error('Read-only browser case');}
    }return original.apply(window,arguments);
   };window.__mobileRestoreFetch=()=>{window.fetch=original;};
   document.addEventListener('load',event=>{if(event.target instanceof HTMLIFrameElement&&event.target.closest('[data-map-renderer="google-maps"]'))event.target.contentWindow.eval('('+probe+')()');},true);
  },{binding,provider:args.provider,probe:installGoogleRenderFrameProbe.toString()});
  if(!await page.evaluate(()=>document.querySelector('.rockdev-map-legend')?.open))await tapControl('.rockdev-map-legend > summary');
  if(args.provider==='google-maps'){
-  await page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');input?.closest('.ant-select')?.setAttribute('data-mobile-renderer','true');});
+  stage='development-provider-control';
+  await until(()=>page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');
+   const select=input?.closest('.ant-select');if(!select)return false;select.setAttribute('data-mobile-renderer','true');return true;}));
   await tapControl('[data-mobile-renderer] .ant-select-selector');await tapControl('.ant-select-item-option[title="Google Maps 3D"]');
  }
  // Selecting a development provider also enables 3D. Do not toggle it off.
@@ -147,19 +152,28 @@ try{
   history.pushState(null,'',url);dispatchEvent(new PopStateEvent('popstate'));
  },args.provider);
  await page.waitForTimeout(6000);await waitNativeRender();
+ // Headed desktop cases must own the foreground tab before held gestures.
+ // A background-window blur correctly cancels the application's orbit.
+ if(args.browser.startsWith('desktop'))await page.bringToFront();
  await page.evaluate(()=>{
   const {v,map}=window.__mobileDetail,element=v?v.canvas:map,w=element.ownerDocument.defaultView;
-  const t={frames:[],inputs:0,untrusted:0,armed:false};
+  const t={frames:[],inputs:0,untrusted:0,armed:false,events:[]};
   const pose=()=>v?{position:[v.camera.positionWC.x,v.camera.positionWC.y,v.camera.positionWC.z],direction:[v.camera.directionWC.x,v.camera.directionWC.y,v.camera.directionWC.z],pitch:v.camera.pitch}:
    {position:[map.cameraPosition.lng*87000,map.cameraPosition.lat*111320,map.cameraPosition.altitude],direction:[Math.sin(map.tilt*Math.PI/180)*Math.sin(map.heading*Math.PI/180),Math.sin(map.tilt*Math.PI/180)*Math.cos(map.heading*Math.PI/180),-Math.cos(map.tilt*Math.PI/180)],pitch:(map.tilt-90)*Math.PI/180,range:map.range};
+  const event=e=>{if(t.events.length<100)t.events.push({type:e.type,at:w.performance.now(),buttons:e.buttons,shift:e.shiftKey,ctrl:e.ctrlKey,
+   captured:e.pointerId===undefined?null:element.hasPointerCapture(e.pointerId),focused:w.document.hasFocus()});};
+  for(const type of ['pointerdown','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.addEventListener(type,event,true);
+  w.addEventListener('blur',event);w.addEventListener('focus',event);
   const down=e=>{if(!e.composedPath().includes(element))return;t.armed=true;t.inputs++;if(!e.isTrusted)t.untrusted++;};
   const move=e=>{if(e.buttons&&e.composedPath().includes(element)){t.inputs++;if(!e.isTrusted)t.untrusted++;}};
   element.ownerDocument.addEventListener('pointerdown',down,true);element.ownerDocument.addEventListener('pointermove',move,true);
   let running=true;const frame=()=>{if(t.armed){t.frames.push(pose());if(t.frames.length>20000)throw Error('Camera trace bound exceeded');}if(running)w.requestAnimationFrame(frame);};w.requestAnimationFrame(frame);
   window.__cliffLive={pose,box:()=>{const offset=v?{x:0,y:0}:document.querySelector('[data-map-renderer="google-maps"] iframe').getBoundingClientRect(),r=element.getBoundingClientRect();return{x:r.x+offset.x,y:r.y+offset.y,width:r.width,height:r.height};},
-   finish:()=>{running=false;element.ownerDocument.removeEventListener('pointerdown',down,true);element.ownerDocument.removeEventListener('pointermove',move,true);return t;}};
+   finish:()=>{running=false;element.ownerDocument.removeEventListener('pointerdown',down,true);element.ownerDocument.removeEventListener('pointermove',move,true);
+    for(const type of ['pointerdown','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.removeEventListener(type,event,true);
+    w.removeEventListener('blur',event);w.removeEventListener('focus',event);return t;}};
  });
- const box=await page.evaluate(()=>window.__cliffLive.box()),legs=[];
+ const box=await page.evaluate(()=>window.__cliffLive.box()),legs=[];report.gestureBox=box;
  if(args.browser.startsWith('desktop')){
   for(const modifier of args.provider==='cesium-ion'?['Control']:['Control','Shift']){
    stage='native-'+modifier.toLowerCase()+'-left-cliff-rotation';
@@ -168,7 +182,14 @@ try{
    const swings=[];
    for(const y of [.08,.92,.08,.92]){const before=await page.evaluate(()=>window.__cliffLive.pose().pitch);await page.mouse.move(box.x+box.width*.5,box.y+box.height*y,{steps:180});await page.waitForTimeout(100);swings.push((await page.evaluate(()=>window.__cliffLive.pose().pitch))-before);}
    await page.mouse.up({button:'left'});await page.keyboard.up(modifier);legs.push({modifier,swings});
-   const useful=swings.filter(n=>Math.abs(n)>.2);assert(useful.length>=3&&useful.slice(1).every((n,i)=>n*useful[i]<0),'Tilt reversal stopped responding: '+JSON.stringify(swings));
+   console.log(JSON.stringify({stage,swings}));
+   // Google Ctrl is SDK free-look: its eye stays fixed and its available
+   // pitch depends on the target. Shift is the orbit gesture whose full
+   // tilt range and immediate limit reversal we control. Both gestures
+   // still undergo the position/orientation continuity checks below.
+   if(args.provider==='cesium-ion'||modifier==='Shift'){
+    const useful=swings.filter(n=>Math.abs(n)>.2);assert(useful.length>=3&&useful.slice(1).every((n,i)=>n*useful[i]<0),'Tilt reversal stopped responding: '+JSON.stringify(swings));
+   }
   }
  }else{
   stage='native-touch-cliff-rotation';
@@ -176,7 +197,9 @@ try{
   const x=box.x+box.width*.5,radius=45;
   for(const sign of [-1,1,-1,1]){
    const before=await page.evaluate(()=>window.__cliffLive.pose().pitch);
-   for(let sweep=0;sweep<4;sweep++){
+   // Sky fallback is native free-look and has a lower tilt gain than orbit.
+   // Exercise enough complete strokes to reach both limits in either path.
+   for(let sweep=0;sweep<8;sweep++){
     const y=box.y+box.height*(sign<0?.85:.15),dy=sign*box.height*.7;
     if(webdriver)await page.touchscreen.tilt(x,y,dy,radius);
     else{
@@ -188,6 +211,8 @@ try{
    }
    legs.push({sign,delta:(await page.evaluate(()=>window.__cliffLive.pose().pitch))-before});
   }
+  const useful=legs.map(leg=>leg.delta).filter(delta=>Math.abs(delta)>.2);
+  assert(useful.length>=3&&useful.slice(1).every((delta,i)=>delta*useful[i]<0),'Touch tilt reversal stopped responding: '+JSON.stringify(legs));
  }
  await page.waitForTimeout(1000);const trace=await page.evaluate(()=>window.__cliffLive.finish());
  await writeFile(join(args.output,'camera-trace.json'),JSON.stringify(trace));
@@ -238,6 +263,7 @@ try{
  await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
 }}
 finally{
+ report.blockedWrites=await page?.evaluate(()=>window.__mobileWrites??[]).catch(()=>[]);
  report.providerStarts=granted?await page?.evaluate(()=>window.__mobileStarts?.length??null).catch(()=>null):0;
  if(granted)try{await page.evaluate(()=>window.__mobileRestoreFetch?.());await post('development-sessions/revoke',{developmentSessionId:binding.developmentSessionId});report.revoked=true;}catch{report.revoked=false;process.exitCode=1;}
  await cdp?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;

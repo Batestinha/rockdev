@@ -112,6 +112,22 @@ try{
     assert(swings.length>=3&&swings.slice(1).every((delta,i)=>delta*swings[i]<0),'Reversing at the tilt limits must continue moving the camera: '+JSON.stringify(tiltLegs));
     assert(metrics.minimumClearance>=-.1,'Camera penetrated the owned cliff: '+JSON.stringify(metrics));record(stage,metrics);
     await page.screenshot({path:join(args.output,'cliff-after-limits.png')});
+    stage='tilt-starting-on-sky-keeps-reverse-direction';
+    const beforeSky=await page.evaluate(()=>window.cliffFixture.sky());await page.waitForTimeout(200);
+    const x=box.x+box.width*.5,y=box.y+box.height*.12,dy=box.height*.72,radius=Math.min(50,box.width*.12);
+    if(!android){
+      await page.keyboard.down('Control');await page.mouse.move(x,y);await page.mouse.down({button:'left'});
+      await page.mouse.move(x,y+dy,{steps:180});await page.mouse.up({button:'left'});await page.keyboard.up('Control');
+    }else if(webdriver)await page.touchscreen.tilt(x,y,dy,radius);
+    else{
+      const points=t=>[-1,1].map((side,id)=>({id,x:x+side*radius,y:y+dy*t,radiusX:2,radiusY:2,force:1}));
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(0)});
+      for(let step=1;step<=90;step++){await touchSession.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(step/90)});await page.waitForTimeout(17);}
+      await touchSession.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    }
+    await page.waitForTimeout(250);const afterSky=(await snapshot()).pitch;
+    assert(afterSky<beforeSky-.1,'Dragging back from sky must tilt down, not push against the horizon: '+JSON.stringify({beforeSky,afterSky}));
+    record(stage,{beforeSky,afterSky});
     for(const kind of ['REGION','AREA','SECTOR']){
       stage='elevated-'+kind.toLowerCase()+'-bounds';const expected=await page.evaluate(kind=>window.cliffFixture.fit(kind),kind);
       await page.waitForTimeout(600);const view=await page.evaluate(()=>window.cliffFixture.camera());

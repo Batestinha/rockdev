@@ -34,6 +34,7 @@ const snapshot=()=>({legacy,ready:tiles.tilesLoaded,frames,stops:orbit?.stats.co
   position:Cartesian3.clone(viewer.camera.positionWC),pitch:viewer.camera.pitch,
   collision:tiles.enableCollision&&viewer.scene.screenSpaceCameraController.enableCollisionDetection,moving:motion.snapshot().moving});
 Object.assign(window,{cliffFixture:{viewer,tiles,reset,snapshot,ferrata:()=>ferrataBrowserProof(viewer),start:()=>{frames=[];recording=true;},stop:()=>{recording=false;return snapshot();},
+  sky:()=>{reset();viewer.camera.setView({orientation:{heading:0,pitch:-.002,roll:0}});viewer.scene.requestRender();return viewer.camera.pitch;},
   fit:(kind:keyof typeof MAP_PLACE_EXPANSION_ZOOMS)=>{
     recording=false;const maximum=MAP_PLACE_EXPANSION_ZOOMS[kind];
     fitSceneCoordinates(viewer,[[-9.15001,38.75001],[-9.14999,38.75003]],0,maximum);

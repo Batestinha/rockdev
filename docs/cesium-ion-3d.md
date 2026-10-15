@@ -462,7 +462,9 @@ mouse button, rotates diagonally and repeatedly moves through both tilt limits.
 Waydroid exercises native two-finger rotation and tilt. It records every camera
 frame, rejects discontinuous position/orientation changes, checks reversal,
 requires trusted input, and verifies terrain collision remains enabled and the
-camera stays outside the owned terrain. Elevated region, area and sector bounds
+camera stays outside the owned terrain. A separate stroke starts over the sky
+near the horizon and must tilt down when reversed; Cesium's free-look fallback
+must not invert the orbit gesture. Elevated region, area and sector bounds
 must also respect the configured zoom limits. Exact profiles, reverse ports and
 fixture builds are removed by the runners. A separate bounded live Sesimbra
 case checks the same gesture against real provider detail without exporting
@@ -506,8 +508,10 @@ properties; its native retargeting beside a cliff could collapse range to zero.
 The map uses the supported `minAltitude: 2` metre ground-clearance limit. Ctrl
 free-look, pan and touch retain SDK input behavior. See the
 [Google Map3DElement reference](https://developers.google.com/maps/documentation/javascript/reference/3d-map).
-The live regression covers both desktop rotation modifiers, repeated tilt limits,
-reversal, camera continuity, native touch, and nonzero range.
+The live regression covers camera continuity for both desktop modifiers,
+repeated tilt limits and reversal for Shift orbit, native touch, and nonzero
+range. Google's Ctrl free-look keeps the eye fixed; it does not share the
+orbit gesture's target or full-pitch-range contract.
 
 A via ferrata classification does not supply missing altitude. OSM way 884820422
 in the retained source is a difficult hiking path with no elevation or ferrata

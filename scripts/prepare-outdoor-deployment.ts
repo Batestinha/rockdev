@@ -9,6 +9,7 @@ import {canonicalJson,IsoDateTimeSchema,Sha256Schema,NavigationDatasetSchema,Out
   RockdevMapCatalogV5Schema,RockdevGeospatialDeploymentV6Schema} from '@topomare/rockdev-contracts';
 import {RockdevGeospatialDeploymentManifestSchema} from './publish-geospatial-map-data.js';
 import {reviseOrthophotoMosaicSources} from './lib/orthophoto-mosaic-binding.js';
+import {OSM_LABEL_POLICY_VERSION} from '../packages/contracts/src/osm-label-policy.js';
 
 const sha=(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex');
 const bytes=z.number().int().nonnegative().safe();
@@ -19,8 +20,9 @@ export const OutdoorBuildReceiptSchema=z.object({schemaVersion:z.literal(1),cont
     sourceUrl:z.string().url(),license:z.literal('ODbL-1.0'),attribution:z.string(),counts:z.record(bytes)}).strict(),
   classification:z.object({features:bytes.positive(),counts:z.record(bytes),byteSize:bytes.positive().max(12*1024**3)}).strict(),
   archive:z.object({fileName:z.string().regex(/^outdoor-[a-f0-9]{64}\.pmtiles$/u),sha256:Sha256Schema,byteSize:bytes.positive().max(4*1024**3)}).strict(),
-  minimumZoom:z.literal(6),maximumZoom:z.literal(16),featureDropping:z.literal(false),implementationSha256:Sha256Schema,
+  minimumZoom:z.union([z.literal(0),z.literal(6)]),maximumZoom:z.literal(16),featureDropping:z.literal(false),implementationSha256:Sha256Schema,
   classifierSha256:Sha256Schema,labelPointSha256:Sha256Schema,labelSchema:z.literal('topomare.rockdev.osm-labels.v1').optional(),labelReference:Sha256Schema.or(z.string().regex(/^[a-f0-9]{40}$/u)).optional(),labelPolicySha256:Sha256Schema.optional(),
+  labelPolicyVersion:z.number().int().min(1).max(OSM_LABEL_POLICY_VERSION).optional(),
   tippecanoe:z.object({version:z.literal('2.79.0'),sourceCommit:z.literal('68ab8dcc229f95b8b25877697d5e8d66783af503'),binarySha256:Sha256Schema}).strict(),
 }).strict().refine(r=>r.archive.fileName==='outdoor-'+r.archive.sha256+'.pmtiles');
 export const NavigationBuildReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.navigation-build.v1'),
@@ -47,7 +49,7 @@ export function prepareOutdoorDeployment(input:{previous:unknown;outdoorReceipt:
   const source=OutdoorVectorSourceV1Schema.parse({sourceId,sourceVersion:'outdoor-'+outdoor.archive.sha256.slice(0,32),
     kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',vectorSchema:'ROCKDEV_OUTDOOR_V1',outdoorContract:'topomare.rockdev.outdoor-vector.v1',
     ...(outdoor.labelSchema?{labelSchema:outdoor.labelSchema}:{}),
-    title:'Portugal · outdoor detail',coverage:previous.catalog.territory,defaultPriority:90,minimumZoom:6,maximumZoom:16,
+    title:'Portugal · outdoor detail',coverage:previous.catalog.territory,defaultPriority:90,minimumZoom:outdoor.minimumZoom,maximumZoom:outdoor.maximumZoom,
     osmTimestamp:outdoor.source.snapshotAt,archiveUrl:origin+'/maps/'+outdoor.archive.fileName,
     archiveSha256:outdoor.archive.sha256,archiveByteSize:outdoor.archive.byteSize,
     attribution:{text:'© OpenStreetMap contributors · original Rockdev outdoor style',url:'https://www.openstreetmap.org/copyright'},

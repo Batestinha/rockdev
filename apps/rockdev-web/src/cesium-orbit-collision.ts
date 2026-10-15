@@ -2,6 +2,7 @@ import {Cartesian3,SceneMode,type Cartographic,type Viewer} from 'cesium';
 
 type Input={eventType:number;modifier?:number}|number;
 type MovementReader=(type:number,modifier?:number)=>unknown;
+type TiltMovement={startPosition:{x:number;y:number};endPosition:{x:number;y:number}};
 
 /** Native Cesium orbiting first rotates, then lifts a colliding camera and
  * rotates its orientation around the old pivot. Beside a cliff this can move
@@ -20,6 +21,7 @@ export function attachCesiumOrbitCollision(viewer:Viewer,heightAt:(point:Cartogr
     update:(...args:unknown[])=>unknown;
     _aggregator?:{getMovement:MovementReader;getLastMovement:MovementReader;isButtonDown:(type:number,modifier?:number)=>boolean};
     _lastInertiaTiltMovement?:{inertiaEnabled:boolean};
+    _looking?:boolean;
   };
   // Keep the orbit below the horizon. Crossing the up axis can strand the
   // terrain pivot behind the camera, making reverse drags unresponsive.
@@ -39,11 +41,27 @@ export function attachCesiumOrbitCollision(viewer:Viewer,heightAt:(point:Cartogr
     const events=(Array.isArray(controller.tiltEventTypes)?controller.tiltEventTypes:[controller.tiltEventTypes]) as Input[];
     return events.some(event=>typeof event==='number'?event===type&&modifier===undefined:event?.eventType===type&&event.modifier===modifier);
   };
+  const retainTiltDirection=(value:unknown)=>{
+    if(!value||typeof value!=='object')return value;
+    const combined=value as {angleAndHeight?:TiltMovement},tilt=(combined.angleAndHeight??value) as TiltMovement;
+    if(!tilt.startPosition||!tilt.endPosition)return value;
+    // When a tilt starts on sky, Cesium changes from orbit to look3D. Those
+    // paths interpret vertical dragging in opposite directions. Read the
+    // fallback flag lazily: it is chosen inside tilt3D after reading this
+    // movement. Keep the orbit direction without changing pinch distance,
+    // horizontal rotation, or the separate free-look gesture.
+    const adapted={...tilt,get endPosition(){const end=tilt.endPosition;
+      return controller._looking?{x:end.x,y:2*tilt.startPosition.y-end.y}:end;}};
+    return combined.angleAndHeight?{...combined,angleAndHeight:adapted}:adapted;
+  };
   const movementReader=(read:MovementReader,last=false):MovementReader=>function(this:typeof aggregator,type,modifier){
     const result=read.call(this,type,modifier);
     // Other input handlers also inspect their last movement during this same
     // update. They must not clear the fact that a tilt was already handled.
-    if(updating&&result&&isTilt(type,modifier)){if(last)inertia=true;else orbit=true;}
+    if(updating&&result&&isTilt(type,modifier)){
+      if(last)inertia=true;else orbit=true;
+      return retainTiltDirection(result);
+    }
     return result;
   };
   const readMovement=movementReader(movement),readLastMovement=movementReader(lastMovement,true);
