@@ -55,7 +55,13 @@ export function attachCesiumOrbitCollision(viewer:Viewer,heightAt:(point:Cartogr
       (!Cartesian3.equalsEpsilon(position,camera.position,0,1e-7)||!Cartesian3.equalsEpsilon(direction,camera.direction,0,1e-9));
     if(updating&&(orbit||inertialOrbit)&&controller.enableInputs&&controller.enableTilt&&controller.enableCollisionDetection&&
       scene.mode===SceneMode.SCENE3D){
-      stats.heightQueries++;const current=heightAt(camera.positionCartographic),surface=current!==undefined&&Number.isFinite(current)?current:value;
+      stats.heightQueries++;const current=heightAt(camera.positionCartographic),surface=current!==undefined&&Number.isFinite(current)?current:undefined;
+      // A missing hit is not the previous camera position's surface. In
+      // particular, a coarser cliff tile can briefly raise globeHeight before
+      // the orbit moves outside that tile. Reusing that height here traps the
+      // camera below an unrelated surface and rejects every reverse drag.
+      // Keep the native no-hit behavior; later loaded geometry is checked by
+      // the next update, and non-orbit refinement keeps its normal height.
       if(surface!==undefined&&Number.isFinite(surface)&&camera.positionCartographic.height<surface+controller.minimumZoomDistance-1e-7)collided=true;
       return surface;
     }

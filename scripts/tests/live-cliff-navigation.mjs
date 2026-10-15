@@ -202,6 +202,8 @@ try{
  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
  await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=true;
 }catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated){
+ const trace=await page?.evaluate(()=>window.__cliffLive?.finish()).catch(()=>null);
+ if(trace)await writeFile(join(args.output,'failed-camera-trace.json'),JSON.stringify(trace));
  report.failureState=await page?.evaluate(()=>({online:navigator.onLine,enabled3d:document.querySelector('[role="switch"][aria-label="Enable 3D view"]')?.getAttribute('aria-checked'),cesium:window.__rockdevCesiumDiagnostics?.(),googleMounted:!!document.querySelector('[data-map-renderer="google-maps"] iframe')})).catch(()=>null);
  await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});
 }}
