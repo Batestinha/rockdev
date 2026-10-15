@@ -12,6 +12,7 @@ import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {cesiumCliffFixture} from './cesium-cliff-fixture.mjs';
 import {parkDesktopPointer} from './desktop-pointer.mjs';
+import {mobileGestureChecks} from './mobile-gesture-checks.mjs';
 process.umask(0o077);
 const args=Object.fromEntries(Array.from({length:(process.argv.length-2)/2},(_,i)=>[process.argv[2+i*2].slice(2),process.argv[3+i*2]]));
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
@@ -66,6 +67,12 @@ try{
   const snapshot=()=>page.evaluate(()=>window.cliffFixture?.snapshot());
   await until(async()=>{const s=await snapshot();return s?.ready&&!s.moving;});await page.waitForTimeout(500);
   await page.screenshot({path:join(args.output,'cliff-start.png')});record(stage);
+  if(args.gestures==='1'){
+    assert(android);await page.evaluate(()=>window.cliffFixture.gestureReset());await page.waitForTimeout(1500);
+    if(!webdriver)touchSession=await context.newCDPSession(page);
+    report.mobileGestures=await mobileGestureChecks({page,cdp:touchSession,webdriver,output:args.output});
+    report.passed=report.mobileGestures.passed;if(!report.passed)process.exitCode=1;
+  }else{
   const box=await page.evaluate(()=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};});
   stage=android?'native-two-finger-rotation-and-tilt-limits':'native-control-left-cliff-rotation-and-tilt-limits';
   await page.evaluate(()=>window.cliffFixture.start());
@@ -137,7 +144,13 @@ try{
     }
   }
   if(args.ferrata){stage='ferrata-extraction-encoding-and-rendering';record(stage,await page.evaluate(()=>window.cliffFixture.ferrata()));}
+  if(android&&args.legacy!=='1'){
+    stage='practical-mobile-gestures';await page.evaluate(()=>window.cliffFixture.gestureReset());await page.waitForTimeout(1500);
+    report.mobileGestures=await mobileGestureChecks({page,cdp:touchSession,webdriver,output:args.output});
+    assert(report.mobileGestures.passed,'Practical mobile gesture regression failed');record(stage);
+  }
   await page.evaluate(()=>window.cliffFixture.destroy());report.passed=true;
+  }
 }catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,3500);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
   await touchSession?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});

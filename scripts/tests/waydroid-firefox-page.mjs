@@ -80,6 +80,6 @@ export async function waydroidFirefox({binary,runtime,serial,proxy}){
       waitForURL:async predicate=>{const end=Date.now()+45000;while(Date.now()<end){if(predicate(new URL(await refreshUrl())))return;await pause(100);}throw Error('Browser navigation timed out');},
       screenshot:async({path})=>{await writeFile(path,Buffer.from(await command('/screenshot'),'base64'));},
       goBack:async()=>{await command('/back',{});await refreshUrl();}};
-    return {page,close,version:result.capabilities.browserVersion,profile:result.capabilities['moz:profile']};
+    return {page,close,performActions:actions=>command('/actions',{actions}),version:result.capabilities.browserVersion,profile:result.capabilities['moz:profile']};
   }catch(error){await close();throw error;}
 }

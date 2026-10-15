@@ -36,6 +36,7 @@ import {googleMapHitProjection} from './google-map-hit-projection.js';
 import {googleHitHighlight} from './google-hit-highlight.js';
 import {preserveGoogleGroundTarget} from './google-camera-anchor.js';
 import {attachGoogleOrbitInput} from './google-orbit-input.js';
+import {attachGoogleTouchInput} from './google-touch-input.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -242,6 +243,7 @@ export function GooglePlaceMap(props: Props) {
     let observer: ResizeObserver | undefined;
     let removeZoomInput:(()=>void)|undefined;
     let removeOrbitInput:(()=>void)|undefined;
+    let removeTouchInput:(()=>void)|undefined;
     const report = () => {
       const instance = map.current, element = container.current;
       if (!instance || !element || !latest.current.active || !element.clientHeight) return;
@@ -304,6 +306,7 @@ export function GooglePlaceMap(props: Props) {
         instance.addEventListener('gmp-steadychange',initialSceneReady);
         for(const event of ['pointerdown','wheel','keydown'])instance.addEventListener(event,cancelGroundTarget,{capture:true,passive:true});
         removeOrbitInput=attachGoogleOrbitInput(instance,()=>!!latest.current.active&&!latest.current.selectingScanCells);
+        removeTouchInput=attachGoogleTouchInput(instance,()=>!!latest.current.active&&!latest.current.selectingScanCells,()=>{cancelGroundTarget();touchContext.cancel();});
         // Google POI labels are for orientation. No Places requests are needed.
         instance.addEventListener("gmp-click", event => {
           if(touchContext.suppressNative())return;
@@ -328,6 +331,7 @@ export function GooglePlaceMap(props: Props) {
       clearTimeout(reportTimer); observer?.disconnect();
       removeZoomInput?.();
       removeOrbitInput?.();
+      removeTouchInput?.();
       cancelGroundTarget();
       frame.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);

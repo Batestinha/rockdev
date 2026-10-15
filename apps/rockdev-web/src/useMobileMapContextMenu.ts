@@ -27,5 +27,5 @@ export function useMobileMapContextMenu(open:(x:number,y:number)=>void,accept:(t
     if(pending.current?.id===event.pointerId)cancel();
   };
   const suppressNative=()=>{cancel();return Date.now()-openedAt.current<1000;};
-  return {onPointerDown,onPointerMove,onPointerUp:onPointerEnd,onPointerCancel:onPointerEnd,suppressNative};
+  return {onPointerDown,onPointerMove,onPointerUp:onPointerEnd,onPointerCancel:onPointerEnd,suppressNative,cancel};
 }

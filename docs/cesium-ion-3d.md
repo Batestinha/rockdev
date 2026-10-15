@@ -242,9 +242,15 @@ and trackpad deltas stay proportional with lower sensitivity; browser modifier
 shortcuts are preserved. Cesium dollies directly toward the rendered cursor
 anchor and disables zoom inertia. Google updates the supported `range` property
 directly, preserving the SDK's terrain-resolved center, altitude and orientation.
-Cesium's native pinch factor is reduced. Google pinch remains SDK-managed to
-preserve combined touch pan/rotation; the SDK has no supported sensitivity knob.
-MapLibre's zoom controls are unchanged.
+Touch zoom is proportional to finger separation, independently of the reduced
+mouse multiplier: spreading two fingers from 80 to 200 pixels moves about 1.3
+zoom levels. Both 3D engines distinguish pinch from orbit, support parallel
+two-finger drags (horizontal for heading, vertical for tilt), and retain twist
+rotation. Google uses supported direct camera properties around a stable target;
+Cesium adapts its pinned native aggregator and retains native terrain picking and
+collision. Neither adapter replaces single-finger pan or native map taps.
+Multitouch cancels long-press actions, and reversing at a tilt limit responds
+immediately. MapLibre's zoom controls are unchanged.
 
 Tile failures persist for the lifetime of a Cesium tileset. `allTilesLoaded`
 reports traversal completion and cannot clear an unresolved failure. The visible
@@ -465,19 +471,20 @@ subsequent physical input has moved it. A held physical button prevents setup.
 Live traces retain focus, capture and unexpected buttonless-motion events.
 The live Google case also checks the requested zoom after terrain resolution:
 the SDK must not leave a zero-distance camera for the first touch to repair.
-Waydroid checks native pinch and one-finger pan after repeated tilt reversals.
-The tap check then moves to loaded inland terrain: the preceding pan can leave
-the target over water without a pickable provider mesh. It observes one real SDK
-click in capture, including clicks consumed by an interactive overlay.
-Google's native two-finger handling can still correct the camera abruptly at a
-close cliff, even with the requested distance restored. The live continuity
-assertion remains strict and exposes this SDK limitation. Do not hide the
-failure by relaxing the threshold or replacing native picking with an inferred
-coordinate. An attempted gesture replacement must also preserve real map taps.
+Waydroid checks physical pinch and one-finger pan after repeated tilt reversals.
+It also checks a native tap immediately after multitouch, before a pan can repair
+stale pointer state. The final tap check moves to loaded inland terrain: the
+preceding pan can leave the target over water without a pickable provider mesh.
+It observes one real SDK click in capture, including clicks consumed by an
+interactive overlay. Google multitouch retains its starting target through
+supported direct camera updates, avoiding the native repick that could collapse
+range beside a cliff. Real pointer releases still reach the SDK; tap suppression
+ends on the next physical pointer-down. Do not replace native picking with an
+inferred coordinate or relax the camera-continuity threshold.
 
 The case starts at zoom 20.5 against an 80 m cliff, holds Ctrl with the left
 mouse button, rotates diagonally and repeatedly moves through both tilt limits.
-Waydroid exercises native two-finger rotation and tilt. It records every camera
+Waydroid exercises physical two-finger rotation and tilt. It records every camera
 frame, rejects discontinuous position/orientation changes, checks reversal,
 requires trusted input, and verifies terrain collision remains enabled and the
 camera stays outside the owned terrain. A separate stroke starts over the sky
@@ -493,6 +500,17 @@ collision-height reads. It rejects a colliding orbit increment instead of
 allowing Cesium to lift and reorient it around the old pivot. Pan, zoom and
 stationary refinement retain native collision handling. Re-run this matrix when
 upgrading Cesium; do not replace the physical gestures with camera assignments.
+
+The same matrix includes practical touch checks: horizontal, vertical and
+diagonal 80-to-200-pixel pinches must move 1–1.7 zoom levels; two consecutive
+pinches must move 2.3–3.1. Fast gestures, pinch-in, same-contact reversal,
+parallel horizontal/vertical drags, twist and immediate taps are checked too.
+Camera poses and trusted input events are retained per case. The owned fixture
+uses the production touch adapter and mouse multiplier, so it cannot silently
+test Cesium defaults that differ from the app. Run only these mobile checks with
+`npm run test:cesium-mobile-gestures -- --output /absolute/new-evidence --runtime
+/absolute/task-runtime --credentials /absolute/machine-credentials` (as one
+command). This owned-geometry suite needs no provider grant.
 
 The creation regression uses the same four real browsers and machine identity
 path, with owned HTTP responses and the production Workspace and map engines:
@@ -520,14 +538,17 @@ browser choices are desktop/Waydroid Chromium/Firefox; providers are
 `cesium-ion` and `google-maps`. This case records only camera poses and screen
 images, never provider meshes or sampled terrain heights. It revokes its grant
 and closes its own profiles after both success and failure.
+The live case includes the practical gesture checks for both Waydroid browsers;
+`--gestures 1` selects only those checks without the close-cliff sequence.
 
 Google Shift-drag keeps a stable target through supported direct camera
 properties; its native retargeting beside a cliff could collapse range to zero.
 The map uses the supported `minAltitude: 2` metre ground-clearance limit. Ctrl
-free-look, pan and touch retain SDK input behavior. See the
+free-look and single-finger pan retain SDK input behavior; multitouch uses the
+stable-target adapter described above. See the
 [Google Map3DElement reference](https://developers.google.com/maps/documentation/javascript/reference/3d-map).
 The live regression covers camera continuity for both desktop modifiers,
-repeated tilt limits and reversal for Shift orbit, native touch, and nonzero
+repeated tilt limits and reversal for Shift orbit, physical touch, and nonzero
 range. Google's Ctrl free-look keeps the eye fixed; it does not share the
 orbit gesture's target or full-pitch-range contract.
 

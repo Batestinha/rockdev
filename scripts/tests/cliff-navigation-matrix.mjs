@@ -13,11 +13,11 @@ const cases=[];let passed=false;
 try{
   await build({configFile:false,root:join(root,'apps/rockdev-web'),logLevel:'warn',define:{CESIUM_BASE_URL:JSON.stringify('/cesium/')},
     build:{target:'esnext',outDir:fixture,rollupOptions:{input:join(root,'apps/rockdev-web/test/browser-cliff-navigation.html')}}});
-  for(const browser of ['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox']){
+  for(const browser of args.gestures==='1'?['waydroid-chromium','waydroid-firefox']:['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox']){
     const output=join(args.output,browser);
     await new Promise((done,reject)=>{
       const child=spawn(process.execPath,[join(root,'scripts/tests/cliff-navigation-browser.mjs'),'--browser',browser,'--output',output,
-        '--fixture',fixture,'--runtime',args.runtime,'--credentials',args.credentials,...(args.ferrata?['--ferrata',args.ferrata]:[])],{cwd:root,env:process.env,stdio:'inherit'});
+        '--fixture',fixture,'--runtime',args.runtime,'--credentials',args.credentials,...(args.gestures==='1'?['--gestures','1']:[]),...(args.ferrata?['--ferrata',args.ferrata]:[])],{cwd:root,env:process.env,stdio:'inherit'});
       child.once('error',reject);child.once('exit',code=>code===0?done():reject(Error(browser+' failed')));
     });
     const report=JSON.parse(await readFile(join(output,'report.json'),'utf8'));assert(report.passed);cases.push({browser,report:join(output,'report.json')});

@@ -26,6 +26,7 @@ import {retainCesiumRefinementPicking} from './cesium-refinement-picking.js';
 import {attachCesiumMotionQuality} from './cesium-motion-quality.js';
 import {attachCesiumCameraSurface} from './cesium-camera-surface.js';
 import {attachCesiumOrbitCollision} from './cesium-orbit-collision.js';
+import {attachCesiumTouchInput} from './cesium-touch-input.js';
 import {observeCesiumCameraMotion} from './cesium-camera-motion.js';
 import {attachCesiumCameraAnchor} from './cesium-camera-anchor.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
@@ -136,8 +137,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         disposeListeners.push(()=>{cameraAnchor.current?.destroy();cameraAnchor.current=undefined;});
         v.scene.postProcessStages.fxaa.enabled=true;
         v.scene.screenSpaceCameraController.enableInputs=false;
-        v.scene.screenSpaceCameraController.inertiaZoom=0;
-        v.scene.screenSpaceCameraController.zoomFactor=1.25;
+        disposeListeners.push(attachCesiumTouchInput(v));
         disposeListeners.push(attach3DZoomInput(v.canvas,(delta,event)=>{
           cameraAnchor.current?.cancel();const rect=v!.canvas.getBoundingClientRect();
           zoomSceneCamera(v!,delta,camera.current,cameraSurface.current,event?new Cartesian2(event.clientX-rect.left,event.clientY-rect.top):undefined);

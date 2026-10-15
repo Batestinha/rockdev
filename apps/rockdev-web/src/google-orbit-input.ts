@@ -3,7 +3,8 @@ import type {GoogleMapElement} from './google-maps-loader.js';
 /** Google's native Shift-drag repicks its target near steep terrain, which can
  * collapse the orbit distance or teleport the camera. Keep the target chosen
  * at the start of this gesture, using the SDK's supported direct properties.
- * Ctrl free-look, ordinary pan, wheel and touch remain native. */
+ * Ctrl free-look, ordinary pan and wheel remain native. Multitouch has a
+ * separate stable-target adapter. */
 export function attachGoogleOrbitInput(map:GoogleMapElement,enabled:()=>boolean){
   type Drag={id:number;x:number;y:number;heading:number;tilt:number;range:number;center:GoogleMapElement['center']};
   let drag:Drag|undefined;

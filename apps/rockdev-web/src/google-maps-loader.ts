@@ -9,6 +9,7 @@ export interface GoogleMapElement extends HTMLElement {
   tilt: number;
   fov: number;
   mode: "HYBRID" | "SATELLITE";
+  stopCameraAnimation():void;
   flyCameraTo(options: Record<string, unknown>): void;
 }
 export interface GoogleMarkerElement extends HTMLElement {

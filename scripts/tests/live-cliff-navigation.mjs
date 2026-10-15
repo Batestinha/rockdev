@@ -13,6 +13,7 @@ import {machineCredential,loginMachine,validateLiveImageryBinding} from './live-
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {installGoogleRenderFrameProbe} from '../lib/google-render-frame-probe.mjs';
 import {parkDesktopPointer} from './desktop-pointer.mjs';
+import {mobileGestureChecks} from './mobile-gesture-checks.mjs';
 process.umask(0o077);
 const args=Object.fromEntries(Array.from({length:(process.argv.length-2)/2},(_,i)=>[process.argv[2+i*2].slice(2),process.argv[3+i*2]]));
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));assert(['cesium-ion','google-maps'].includes(args.provider));
@@ -149,6 +150,7 @@ try{
    }};
  },args.provider);
  check('native-map-ready',true);report.settled=await page.evaluate(()=>({camera:window.__mobileDetail.native(),diagnostics:window.__rockdevCesiumDiagnostics?.()}));await page.screenshot({path:join(args.output,'settled.png')});
+ if(args.gestures!=='1'){
  stage='close-cliff-camera';
  await page.evaluate(provider=>{
   const {v,map}=window.__mobileDetail;
@@ -163,6 +165,15 @@ try{
    center:{lat:m.center.lat,lng:m.center.lng,altitude:m.center.altitude},zoom:Number(new URL(location.href).searchParams.get('map')?.split(',')[2])};});
   check('terrain-resolution-keeps-requested-zoom',Math.abs(report.closeCamera.zoom-20.5)<.05&&report.closeCamera.range>1);
  }
+ }
+ if(args.gestures==='1'){
+  assert(args.browser.startsWith('waydroid'));
+  await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(2000);
+  report.mobileGestures=await mobileGestureChecks({page,cdp,webdriver,output:args.output});
+  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));
+  check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
+  report.passed=report.mobileGestures.passed;if(!report.passed)process.exitCode=1;
+ }else{
  // Headed desktop cases must own the foreground tab before held gestures.
  // A background-window blur correctly cancels the application's orbit.
  if(args.browser.startsWith('desktop'))await page.bringToFront();
@@ -271,6 +282,11 @@ try{
   await page.waitForTimeout(600);report.nativeMapTaps=await page.evaluate(()=>window.__nativeMapTaps);
   check('native-map-tap-preserved',report.nativeMapTaps.length===1);
  }
+ if(args.browser.startsWith('waydroid')){
+  stage='practical-mobile-gestures';await page.evaluate(()=>window.__mobileDetail.restore());await page.waitForTimeout(2000);
+  report.mobileGestures=await mobileGestureChecks({page,cdp,webdriver,output:args.output});
+  cameraCheck(stage,report.mobileGestures.passed);
+ }
  stage='native-via-ferrata-overlay';
  // A separate, explicitly tagged OSM way near Sesimbra (942931968). The
  // pictured difficult hiking path is not used as a ferrata fixture.
@@ -304,6 +320,7 @@ try{
  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
  await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=report.checks.every(c=>c.passed);
  if(!report.passed)process.exitCode=1;
+ }
 }catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated){
  const trace=await page?.evaluate(()=>window.__cliffLive?.finish()).catch(()=>null);
  if(trace)await writeFile(join(args.output,'failed-camera-trace.json'),JSON.stringify(trace));
