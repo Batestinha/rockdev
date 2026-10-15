@@ -13,7 +13,7 @@ assert(url&&new URL(url).hostname==='127.0.0.1'&&new URL(url).port==='55491','De
 const db=new pg.Client({connectionString:url});await db.connect();
 const checks:string[]=[];
 try{
-  await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='60s';SET LOCAL work_mem='8MB';SET LOCAL max_parallel_workers_per_gather=0");
+  await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='60s';SET LOCAL work_mem='8MB';SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off");
   await db.query(`CREATE SCHEMA IF NOT EXISTS rockdev;CREATE OR REPLACE FUNCTION rockdev.national_immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;`);
   await db.query(await readFile(new URL('../../db/migrations/313_vector_overlay_display.sql',import.meta.url),'utf8'));
   let current:string|undefined;

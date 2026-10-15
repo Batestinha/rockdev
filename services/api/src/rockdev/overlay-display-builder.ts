@@ -126,7 +126,8 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
   snapped_faces AS MATERIALIZED(SELECT row_number() OVER() id,band,p.geom g,ST_PointOnSurface(p.geom) point
     FROM snapped_edges CROSS JOIN LATERAL ST_Dump(ST_Polygonize(ARRAY[snapped_edges.g])) p),
   snapped_hits AS MATERIALIZED(SELECT DISTINCT ON(f.id) f.id,d.category,d.rock_type_ids,d.mixed
-    FROM snapped_faces f JOIN dissolved d ON d.g&&f.point AND ST_Covers(d.g,f.point) ORDER BY f.id,d.category NULLS FIRST),
+    FROM dissolved d CROSS JOIN LATERAL(SELECT id FROM snapped_faces f
+      WHERE d.g&&f.point AND ST_Covers(d.g,f.point) OFFSET 0) f ORDER BY f.id,d.category NULLS FIRST),
   relabelled AS(SELECT f.band,CASE WHEN h.id IS NOT NULL THEN h.category ELSE fallback.category END category,
       coalesce(h.rock_type_ids,fallback.rock_type_ids,'{}') rock_type_ids,coalesce(h.mixed,fallback.mixed,false) mixed,f.g
     FROM snapped_faces f LEFT JOIN snapped_hits h USING(id)
@@ -227,6 +228,9 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");
           await db.query('SET LOCAL max_parallel_workers_per_gather=0');
+          // Each bounded cell is short-lived. Recompiling this large SQL plan
+          // for every cell costs more than executing its spatial operations.
+          await db.query('SET LOCAL jit=off');
           const previous=(await db.query('SELECT id FROM rockdev.overlay_display_releases WHERE fingerprint=$1',[fingerprint])).rows[0];
           const id:string=previous?.id??randomUUID();
           if(!previous){
