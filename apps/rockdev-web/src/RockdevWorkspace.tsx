@@ -1628,7 +1628,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   </>;
   const canProposePhoto=!photoImportBusy&&creatableKinds.includes('BOULDER')&&
     (offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture('rockdev.photo.add'));
-  const mobilePropose=canCreate?<ProposalMenu mobile panelOpen={panelOpen} photoEnabled={offlineFieldEnabled}
+  const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
+  const mobilePropose=canCreate&&!hasRetainedPlaceDraft?<ProposalMenu mobile panelOpen={panelOpen} photoEnabled={offlineFieldEnabled}
     canPhoto={canProposePhoto} onChoose={chooseProposalMethod}/>:null;
   const mainViewOptions=[
     {value:'map',label:<span className="workspace-view-label"><MapIcon size={18} aria-hidden="true"/>{t('Map')}</span>},
