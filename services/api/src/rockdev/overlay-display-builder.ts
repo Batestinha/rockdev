@@ -129,12 +129,14 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
     WHERE shapes.g IS NOT NULL AND NOT ST_IsEmpty(shapes.g))
   INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,rock_type_ids,mixed,kind,geometry)
     SELECT $1,band,category,rock_type_ids,mixed,kind,g FROM pieces WHERE NOT ST_IsEmpty(g)`;
-async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
-  type Cell={west:number;south:number;east:number;north:number;depth:number};
-  const cells=(await db.query<Cell>(`WITH extent AS(SELECT ST_SetSRID(ST_Extent(geometry)::geometry,3857) g FROM rockdev.overlay_display_build_input)
+export const DISPLAY_GRID_SQL=`WITH extent AS(SELECT ST_SetSRID(ST_Extent(geometry)::geometry,3857) g FROM rockdev.overlay_display_build_input)
     SELECT ST_XMin(c.geom) west,ST_YMin(c.geom) south,ST_XMax(c.geom) east,ST_YMax(c.geom) north,0 depth
     FROM extent CROSS JOIN LATERAL ST_SquareGrid(50000,g) c
-    WHERE EXISTS(SELECT 1 FROM rockdev.overlay_display_build_input p WHERE p.geometry&&c.geom) LIMIT 8193`)).rows;
+    WHERE EXISTS(SELECT 1 FROM rockdev.overlay_display_build_input p WHERE p.geometry&&c.geom) LIMIT 8193`;
+async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
+  type Cell={west:number;south:number;east:number;north:number;depth:number};
+  await db.query('SELECT rockdev.analyze_overlay_display(true)');
+  const cells=(await db.query<Cell>(DISPLAY_GRID_SQL)).rows;
   if(cells.length>8192)throw Error('Display extent exceeds bounded build grid');
   let visited=0;const deadline=Date.now()+6*60*60_000;
   while(cells.length){
@@ -153,6 +155,7 @@ async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSign
   }
   // A complete world overview is the guaranteed fallback. Never activate a
   // release that can only answer by truncating or asking the viewer to zoom in.
+  await db.query('SELECT rockdev.analyze_overlay_display(false)');
   const overview=await overlayDisplayTile(db,{sourceId:'00000000-0000-5000-8000-000000000001',releaseId:id,z:0,x:0,y:0},{budget:100000},false);
   if(!overview.bytes.length&&['land.classification','land.ownership','geology.rock-types'].includes(key)&&
     (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('National display overview lost all source coverage');
