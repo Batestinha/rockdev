@@ -41,7 +41,7 @@ function artifactIoPacer(): (bytes: number) => Promise<void> {
 }
 
 export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5 | RockdevGeospatialDeploymentV6 | RockdevGeospatialDeploymentV7;
-export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema]);
+export const RockdevGeospatialDeploymentManifestSchema:z.ZodType<RockdevGeospatialDeploymentManifest,z.ZodTypeDef,unknown> = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema]);
 
 export async function readGeospatialDeploymentManifest(
   path: string,
