@@ -14,20 +14,18 @@ describe('navigation location display',()=>{
     followNavigationMap(map,{...state,follow:false});followNavigationMap(map,{...state,position:undefined});
     expect(easeTo).toHaveBeenCalledTimes(2);
   });
-  it('draws an uncertainty halo and a distinct position above other map objects, then updates and clears it',()=>{
+  it('preserves the route while shared location owns the position and accuracy artwork',()=>{
     let data:GeoJSON.FeatureCollection|undefined;
     const source={setData:(next:GeoJSON.FeatureCollection)=>{data=next;}},layers:unknown[][]=[];
     const map={getSource:()=>data?source:undefined,getLayer:()=>true,
       addSource:(_id:string,value:{data:GeoJSON.FeatureCollection})=>{data=value.data;},
       addLayer:(...args:unknown[])=>layers.push(args)} as unknown as Map;
-    applyNavigationMap(map,state);
-    const point=data!.features[0]!;expect(point.geometry).toEqual({type:'Point',coordinates:state.position});
-    expect(point.properties!.accuracyPixelsAtZero).toBeGreaterThan(0);
-    expect(layers[0]![0]).toMatchObject({id:'rockdev-navigation-accuracy'});
-    expect(layers.at(-1)).toHaveLength(1);
-    expect(layers.at(-1)![0]).toMatchObject({id:'rockdev-navigation-position'});
-    applyNavigationMap(map,{...state,position:[-9.2,38.5],locationStatus:'WAITING'});
-    expect(data!.features[0]!.properties!.stale).toBe(true);expect(layers).toHaveLength(4);
+    const route={geometry:[{lng:-9.1,lat:38.4},{lng:-9.11,lat:38.41}]} as NonNullable<NavigationState['route']>;
+    applyNavigationMap(map,{...state,route});
+    expect(data!.features).toHaveLength(1);expect(data!.features[0]!.geometry).toEqual({type:'LineString',coordinates:[[-9.1,38.4],[-9.11,38.41]]});
+    expect(layers.map(layer=>(layer[0] as {id:string}).id)).toEqual(['rockdev-navigation-casing','rockdev-navigation-route']);
+    applyNavigationMap(map,{...state,route,position:[-9.2,38.5],locationStatus:'WAITING'});
+    expect(data!.features).toHaveLength(1);expect(layers).toHaveLength(2);
     applyNavigationMap(map,{phase:'IDLE',pending:false,follow:false});expect(data!.features).toEqual([]);
   });
 });
