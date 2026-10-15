@@ -69,7 +69,7 @@ try{
       document.querySelectorAll('[data-native-test-action]').forEach(e=>e.removeAttribute('data-native-test-action'));
       const e=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&e.textContent.trim()===text);
       if(!e)return false;e.setAttribute('data-native-test-action','1');e.scrollIntoView({block:'center'});return true;
-    },{text,selector}));await page.locator('[data-native-test-action="1"]').click();
+    },{text,selector}));await clickNative('[data-native-test-action="1"]');
   };
   const bodyText=()=>page.evaluate(()=>document.body.innerText);
   stage='workspace-ready';await page.goto(base+'/test/browser-workspace-discovery.html?creation=1&map=-9.15,38.75,17,0');
