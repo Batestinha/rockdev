@@ -25,6 +25,18 @@ export const MAXIMUM_MANIFEST_BYTES = 8 * 1024 * 1024;
 export const ACQUISITION_RANGE_BYTES = 8 * 1024 * 1024;
 export const ACQUISITION_MAX_ATTEMPTS = 5;
 const ACQUISITION_ATTEMPT_TIMEOUT_MILLISECONDS = 120_000;
+const ARTIFACT_IO_CHUNK_BYTES = 256 * 1024;
+
+// Voluntary waits keep dirty-page writeback bounded without making the host's
+// pressure guard mistake a constantly throttled writer for a saturated disk.
+// Retain the container I/O ceiling as a backstop, above this steady rate.
+function artifactIoPacer(): (bytes: number) => Promise<void> {
+  const mibPerSecond = z.coerce.number().int().min(1).max(8).default(4)
+    .parse(process.env.ROCKDEV_MAP_PUBLISH_MIB_PER_SECOND);
+  return async bytes => {
+    await delay(Math.ceil(bytes * 1000 / (mibPerSecond * 1024 * 1024)));
+  };
+}
 
 export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5 | RockdevGeospatialDeploymentV6;
 export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema]);
@@ -57,7 +69,11 @@ async function digestFile(path: string, expectedBytes: number): Promise<string |
       throw new Error(`${path} already exists with different immutable content`);
     }
     const digest = createHash("sha256");
-    for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
+    const pace = artifactIoPacer();
+    for await (const chunk of handle.createReadStream({ autoClose: false, highWaterMark: ARTIFACT_IO_CHUNK_BYTES })) {
+      digest.update(chunk);
+      await pace(chunk.byteLength);
+    }
     return digest.digest("hex");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -146,17 +162,19 @@ async function writeFully(
   handle: Awaited<ReturnType<typeof open>>,
   bytes: Uint8Array,
   position: number,
+  pace: (bytes: number) => Promise<void>,
 ): Promise<void> {
   let offset = 0;
   while (offset < bytes.byteLength) {
     const result = await handle.write(
       bytes,
       offset,
-      bytes.byteLength - offset,
+      Math.min(ARTIFACT_IO_CHUNK_BYTES, bytes.byteLength - offset),
       position + offset,
     );
     if (result.bytesWritten < 1) throw new Error("geospatial acquisition write made no progress");
     offset += result.bytesWritten;
+    await pace(result.bytesWritten);
   }
 }
 
@@ -172,6 +190,7 @@ async function acquireArtifact(
   if (existingDigest !== undefined) {
     throw new Error(`${artifact.fileName} already exists with different immutable content`);
   }
+  const pace = artifactIoPacer();
   const temporaryPath = join(root, `.${artifact.fileName}.${crypto.randomUUID()}.partial`);
   const handle = await open(
     temporaryPath,
@@ -187,7 +206,7 @@ async function acquireArtifact(
         byteSize + ACQUISITION_RANGE_BYTES - 1,
       );
       const chunk = await readArtifactRange(artifact, byteSize, end);
-      await writeFully(handle, chunk, byteSize);
+      await writeFully(handle, chunk, byteSize, pace);
       byteSize += chunk.byteLength;
       digest.update(chunk);
     }
