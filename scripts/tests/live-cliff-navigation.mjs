@@ -31,8 +31,8 @@ async function waitNativeRender(){
 }
 async function tapControl(selector){
  if(!webdriver){await page.locator(selector).click();return;}
- // Let Android's async scroller settle before a trusted touch. WebDriver's
- // element click can otherwise hit the previous position inside the legend.
+ // Let Android's async scroller settle before native WebDriver activation.
+ // Activating during a menu transition can hit the previous control position.
  await page.evaluate(s=>document.querySelector(s)?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}),selector);
  await page.waitForTimeout(350);
  const point=await page.evaluate(s=>{const e=document.querySelector(s),r=e?.getBoundingClientRect();if(!r)return null;
@@ -43,7 +43,7 @@ async function tapControl(selector){
   for(const type of ['pointerdown','pointerup','touchstart','touchend','click'])e.addEventListener(type,event=>window.__mobileControlEvents.push({type,trusted:event.isTrusted}),{once:true});
   return {disabled:e.disabled,checked:e.getAttribute('aria-checked')};},selector);
  assert(!state.disabled,'Control must be enabled before native touch');
- await page.touchscreen.tap(point.x,point.y);
+ await page.locator(selector).click();
  await page.waitForTimeout(300);
  report.controlTaps??=[];report.controlTaps.push({selector,point,before:state,after:await page.evaluate(s=>({checked:document.querySelector(s)?.getAttribute('aria-checked'),events:window.__mobileControlEvents}),selector)});
 }
@@ -199,6 +199,36 @@ try{
  if(args.provider==='cesium-ion')check('collision-still-enabled',await page.evaluate(()=>window.__mobileDetail.v.scene.screenSpaceCameraController.enableCollisionDetection));
  else check('range-never-collapsed',f.every(v=>v.range>1));
  await page.screenshot({path:join(args.output,'cliff-after-limits.png')});
+ stage='native-via-ferrata-overlay';
+ // A separate, explicitly tagged OSM way near Sesimbra (942931968). The
+ // pictured difficult hiking path is not used as a ferrata fixture.
+ await page.evaluate(()=>{const u=new URL(location.href);u.searchParams.set('map','-9.1348285,38.43019815,18,0');history.pushState(null,'',u);dispatchEvent(new PopStateEvent('popstate'));});
+ await page.waitForTimeout(5000);await waitNativeRender();
+ const nativeFerratas=()=>page.evaluate(provider=>{
+  if(provider==='google-maps'){
+   const frame=document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow;
+   return [...(frame?.document.querySelectorAll('[aria-label^="OSM via ferrata:"]')??[])].map(e=>({label:e.getAttribute('aria-label'),color:e.strokeColor,width:e.strokeWidth}));
+  }
+  const v=window.__mobileDetail.v,lines=[];
+  for(let i=0;i<v.dataSources.length;i++)for(const e of v.dataSources.get(i).entities.values){
+   if(!e.id.startsWith('osm:')||!e.polyline||e.id.endsWith(':casing'))continue;
+   const color=e.polyline.material?.getValue(v.clock.currentTime)?.color?.toCssHexString();
+   if(color==='#a344c9')lines.push({id:e.id,color,width:e.polyline.width?.getValue(v.clock.currentTime)});
+  }return lines;
+ },args.provider);
+ await until(async()=>{const lines=await nativeFerratas();return lines.some(e=>e.color?.toLowerCase()==='#a344c9'&&e.width===3);});
+ report.ferratas=await nativeFerratas();check(stage,true);await page.screenshot({path:join(args.output,'native-via-ferrata.png')});
+ stage='open-existing-container-through-search';
+ const search='input[aria-label="Search Rockdev places, towns, beaches and points of interest"]';
+ if(!await page.locator(search).isVisible())await tapControl('button[aria-label="Open search"]');
+ await page.locator(search).fill('Praia da Califórnia e Cabo de Ares');
+ await until(()=>page.evaluate(()=>{const b=[...document.querySelectorAll('section[aria-label="Place search results"] button')].find(e=>e.textContent.trim()==='Praia da Califórnia e Cabo de Ares');if(!b)return false;b.setAttribute('data-live-container-result','true');return true;}));
+ await tapControl('[data-live-container-result]');
+ await until(()=>page.evaluate(()=>{const u=new URL(location.href),zoom=Number(u.searchParams.get('map')?.split(',')[2]);return !!u.searchParams.get('place')&&Number.isFinite(zoom)&&zoom<=14.84809+.1;}));
+ await page.waitForTimeout(1500);
+ report.container=await page.evaluate(()=>{const u=new URL(location.href);return {place:u.searchParams.get('place'),map:u.searchParams.get('map'),zoom:Number(u.searchParams.get('map')?.split(',')[2])};});
+ check('container-opening-keeps-area-zoom-limit',report.container.zoom<=14.84809+.1);
+ await page.screenshot({path:join(args.output,'opened-container.png')});
  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
  await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=true;
 }catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated){
