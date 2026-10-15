@@ -103,7 +103,7 @@ try{
   };window.__mobileRestoreFetch=()=>{window.fetch=original;};
   document.addEventListener('load',event=>{if(event.target instanceof HTMLIFrameElement&&event.target.closest('[data-map-renderer="google-maps"]'))event.target.contentWindow.eval('('+probe+')()');},true);
  },{binding,provider:args.provider,probe:installGoogleRenderFrameProbe.toString()});
- await tapControl('.rockdev-map-legend > summary');
+ if(!await page.evaluate(()=>document.querySelector('.rockdev-map-legend')?.open))await tapControl('.rockdev-map-legend > summary');
  if(args.provider==='google-maps'){
   await page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');input?.closest('.ant-select')?.setAttribute('data-mobile-renderer','true');});
   await tapControl('[data-mobile-renderer] .ant-select-selector');await tapControl('.ant-select-item-option[title="Google Maps 3D"]');
