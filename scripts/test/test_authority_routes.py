@@ -1,4 +1,6 @@
 import importlib.util,json,pathlib,unittest
+import subprocess,tempfile
+from unittest.mock import patch
 p=pathlib.Path(__file__).parents[1]/'import-authority-routes.py';s=importlib.util.spec_from_file_location('routes',p);m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 class Routes(unittest.TestCase):
  def test_projected_multipart_branches(self):
@@ -28,4 +30,18 @@ class Routes(unittest.TestCase):
   with self.assertRaises(ValueError):m.acquire('mirandela',lambda u:b'{"organization":{"name":"OSM"}}')
   with self.assertRaises(ValueError):m.gpx_links(b'<html>Unavailable</html>')
   self.assertEqual(m.gpx_links(b'<a href="/test/pr2cnt.gpx">route</a>'),['https://www.cm-cantanhede.pt/test/pr2cnt.gpx'])
+ def test_sparse_archive_header_requires_successful_reverification(self):
+  with tempfile.TemporaryDirectory(prefix='rockdev-authority-fixture-') as root:
+   archive=pathlib.Path(root)/'routes.pmtiles'
+   replies=[subprocess.CompletedProcess([],1,'','header MinZoom=0 does not match min tile z 2'),
+    subprocess.CompletedProcess([],0,json.dumps({'minzoom':0,'maxzoom':14,'tile_type':'mvt'}),''),
+    subprocess.CompletedProcess([],0),subprocess.CompletedProcess([],0)]
+   with patch.object(m.subprocess,'run',side_effect=replies) as run:
+    m.verify_archive(archive,'pmtiles')
+   self.assertEqual(json.loads((pathlib.Path(root)/'archive-header.json').read_text())['minzoom'],2)
+   self.assertEqual(run.call_args_list[-1].args[0],['pmtiles','verify',str(archive)])
+   self.assertTrue(run.call_args_list[-1].kwargs['check'])
+   for failure in ['invalid directory checksum','header MinZoom=0 does not match min tile z 15']:
+    with patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],1,'',failure)) as run,self.assertRaises(ValueError):m.verify_archive(archive,'pmtiles')
+    self.assertEqual(run.call_count,1)
 if __name__=='__main__':unittest.main()

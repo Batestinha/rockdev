@@ -154,6 +154,23 @@ def acquire(key,fetch):
  if sum(len(line) for r in routes for line in r[3]['coordinates'])>MAX_COORDINATES: raise ValueError('Snapshot coordinate budget exceeded')
  return routes,iso(published) if published else None
 
+def verify_archive(archive,pmtiles):
+ # Small municipal routes can collapse below a tile pixel at the lowest zooms.
+ # Tippecanoe still writes the requested minzoom into the header. Correct only
+ # that documented discrepancy, then require a fresh, complete verification.
+ result=subprocess.run([pmtiles,'verify',str(archive)],capture_output=True,text=True,timeout=120)
+ if result.returncode==0: return
+ mismatch=re.search(r'header MinZoom=0 does not match min tile z (\d+)\b',result.stderr)
+ if not mismatch or not 0<int(mismatch[1])<=14:
+  raise ValueError('Authority archive verification failed: '+result.stderr[-2000:])
+ header_result=subprocess.run([pmtiles,'show',str(archive),'--header-json'],capture_output=True,text=True,check=True,timeout=30)
+ if len(header_result.stdout)>65536: raise ValueError('Oversized PMTiles header')
+ header=json.loads(header_result.stdout)
+ if header.get('minzoom')!=0 or header.get('tile_type')!='mvt' or header.get('maxzoom')!=14: raise ValueError('Unexpected PMTiles header')
+ header['minzoom']=int(mismatch[1]);path=archive.with_name('archive-header.json');path.write_bytes(canonical(header))
+ subprocess.run([pmtiles,'edit',str(archive),'--header-json',str(path)],check=True,timeout=120)
+ subprocess.run([pmtiles,'verify',str(archive)],check=True,timeout=120)
+
 def build(key,root,origin,tippecanoe='tippecanoe',pmtiles='pmtiles'):
  root=pathlib.Path(root);root.mkdir(parents=True,exist_ok=False);fetch=Fetch(root)
  routes,published=acquire(key,fetch);checked=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
@@ -168,7 +185,7 @@ def build(key,root,origin,tippecanoe='tippecanoe',pmtiles='pmtiles'):
  data=root/'routes.geojsonl';data.write_bytes(b'\n'.join(canonical(f) for f in features)+b'\n')
  archive=root/'routes.pmtiles'
  subprocess.run([tippecanoe,'-o',str(archive),'-l','authority_routes','-Z0','-z14','-B0','--no-feature-limit','--no-tile-size-limit','--no-simplification-of-shared-nodes','--simplify-only-low-zooms',str(data)],check=True,timeout=1800,env={**os.environ,'TIPPECANOE_MAX_THREADS':'1'})
- subprocess.run([pmtiles,'verify',str(archive)],check=True,timeout=120)
+ verify_archive(archive,pmtiles)
  (root/'inventory.json').write_bytes(canonical({'sourceKey':key,'checkedAt':checked,'publishedAt':published,'inputs':fetch.inventory,'snapshotSha256':source_sha,'reuseTerms':TERMS[key]}))
  evidence=root/'evidence.zip'
  with zipfile.ZipFile(evidence,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
