@@ -85,6 +85,7 @@ class Acquisition:
         self.check()
         result = json.loads(packet)
         self.retain_response(url, packet)
+        self.last_page_bytes = len(packet)
         return result
 
     def retain_response(self, url, packet):
@@ -134,8 +135,13 @@ class Acquisition:
                 yield feature
             offset += len(features)
             if offset == len(features) or offset % 25000 == 0 or not more:
-                print(json.dumps(dict(event='cadastral-page-progress',phase=self.phase,features=offset,expected=expected)),flush=True)
+                print(json.dumps(dict(event='cadastral-page-progress',phase=self.phase,features=offset,expected=expected,pageLimit=limit)),flush=True)
             if not more: break
+            # An unusually large geometry must not permanently shrink all
+            # subsequent requests. Recover gradually when ample room remains;
+            # any oversized replacement still retries the same ordered offset.
+            if self.last_page_bytes <= MAX_PAGE//4:
+                limit = min(1000,limit*2)
 
     def inventory(self):
         inventory = hashlib.sha256(); count = 0

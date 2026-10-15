@@ -101,6 +101,23 @@ class CadastralBuildTests(unittest.TestCase):
             self.assertEqual(requests[0],requests[1]);self.assertEqual(requests[1],requests[2])
             self.assertEqual(sleep.call_args_list,[unittest.mock.call(1),unittest.mock.call(2)])
             self.assertEqual(manifest['featureCount'],1);self.assertEqual(fixture.pass_number,3)
+    def test_large_outlier_does_not_leave_later_small_pages_permanently_reduced(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+            work=Path(root)/'work';work.mkdir();store=Path(root)/'store';store.mkdir()
+            features=[feature('AAA%03d'%i,i*2) for i in range(12)]
+            fixture=Fixture(features);requests=[]
+            def read(url):
+                query=urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+                offset,limit=int(query['offset'][0]),int(query['limit'][0]);requests.append((offset,limit))
+                if offset==0 and limit>125:raise cadastre.OversizedPage('large geometry outlier')
+                return fixture(url)
+            acquisition=cadastre.Acquisition(work,store,read)
+            actual=list(acquisition.pages());acquisition.close_evidence()
+            self.assertEqual([f['id'] for f in actual],[f['id'] for f in features])
+            self.assertTrue(all(offset==0 for offset,_ in requests[:4]))
+            self.assertEqual(requests[3][1],125)
+            self.assertEqual(requests[-1][1],1000)
+            self.assertTrue(all(limit<=1000 for _,limit in requests))
     def test_permanent_and_exhausted_provider_failures_do_not_publish(self):
         for status,expected in [(403,1),(502,6)]:
             with self.subTest(status=status),tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
