@@ -151,7 +151,7 @@ try{
     if(path==='/api/v4/rockdev/map-preferences')return json({schemaVersion:1,actorId:'10000000-0000-4000-8000-000000000099',categories:['OUTDOORS']});
     if(path==='/api/v1/rockdev/overlays')return json({schemaVersion:1,layers:[]});
     if(path==='/api/v2/rockdev/overlays')return json({schemaVersion:2,layers:[]});
-    if(path==='/api/v2/rockdev/scanning/datasets')return json({schemaVersion:2,sources:[]});
+    if(path==='/api/v2/rockdev/scanning/datasets')return json({schemaVersion:1,layers:[]});
     if(path==='/api/v1/rockdev/icnf-overlay')return route.fulfill({status:503,json:{error:'fixture_icnf_unavailable'},headers});
     if(path==='/api/v4/rockdev/map-layers')return json({...rasterMapLayers,generatedAt:new Date().toISOString()});
     if(path.startsWith('/api/v4/rockdev/map-layer-tiles/'))return bytes(raster);

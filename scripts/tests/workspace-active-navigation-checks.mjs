@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {navigationPortugalFixture} from './navigation-portugal-fixture.mjs';
+import {nativeMapSnapshot} from './map-retention-browser-checks.mjs';
 
 export async function runActiveNavigationChecks(page,{panel,start,output,setGeolocation}){
   const fixture=await navigationPortugalFixture();
@@ -16,10 +17,10 @@ export async function runActiveNavigationChecks(page,{panel,start,output,setGeol
     const [longitude,latitude]=steps[index].maneuver.location;
     location={longitude,latitude,accuracy};await deliver();return [longitude,latitude];
   };
-  const centered=async(coordinate,precise)=>page.waitForFunction(({coordinate,precise})=>{
-    const [lng,lat,zoom]=new URL(location.href).searchParams.get('map').split(',').map(Number);
+  const centered=async(coordinate,precise)=>{await nativeMapSnapshot(page,'maplibre');return page.waitForFunction(({coordinate,precise})=>{
+    const map=window.__retentionNative.maplibre,{lng,lat}=map.getCenter(),zoom=map.getZoom();
     return Math.abs(lng-coordinate[0])<.00002&&Math.abs(lat-coordinate[1])<.00002&&(precise?zoom>=16:zoom<16);
-  },{coordinate,precise},{timeout:60000});
+  },{coordinate,precise},{timeout:60000});};
   const progress=panel.locator('p').filter({hasText:/^\d+ m · [\d.]+ km · \d+ min$/});
   const changedProgress=async previous=>page.waitForFunction(previous=>Array.from(document.querySelectorAll('.rockdev-navigation-panel p'))
     .some(p=>/^\d+ m · [\d.]+ km · \d+ min$/.test(p.textContent)&&p.textContent!==previous),previous,{timeout:60000});
@@ -31,6 +32,7 @@ export async function runActiveNavigationChecks(page,{panel,start,output,setGeol
   assert.equal(await progress.count(),0,'Approximate positions must not claim turn progress');
   assert.equal(await panel.getByText(steps[0].maneuver.instruction,{exact:true}).count(),0,'Do not show a stale first maneuver as live guidance');
   await centered(first,false);
+  await page.locator('[data-map-renderer="maplibre"] [data-rockdev-location]').waitFor({state:'visible'});
   await page.screenshot({path:join(output,'navigation-approximate-mobile.png'),timeout:60000});
   await locate(0,5);await centered(first,true);await progress.waitFor();
   const initial=await progress.innerText();
@@ -41,16 +43,17 @@ export async function runActiveNavigationChecks(page,{panel,start,output,setGeol
   await page.mouse.move(box.x+box.width*.45,box.y+box.height*.72);await page.mouse.down();
   await page.mouse.move(box.x+box.width*.7,box.y+box.height*.78,{steps:12});await page.mouse.up();
   await page.waitForFunction(next=>{
-    const [lng,lat]=new URL(location.href).searchParams.get('map').split(',').map(Number);
+    const {lng,lat}=window.__retentionNative.maplibre.getCenter();
     return Math.abs(lng-next[0])+Math.abs(lat-next[1])>.0001;
   },next,{timeout:60000});
   // The native camera settles before checking that a new fix respects panning.
   await page.waitForTimeout(700);
-  const panned=new URL(page.url()).searchParams.get('map');
+  const panned=await nativeMapSnapshot(page,'maplibre'),url=page.url();
   const moving=await locate(6,7);
   // Confirm receipt of this fix independently of rounded maneuver distances.
   await panel.getByText('Location accuracy: about 7 m',{exact:true}).waitFor();await page.waitForTimeout(700);
-  assert.equal(new URL(page.url()).searchParams.get('map'),panned,'GPS must not undo an intentional map pan');
+  assert.deepEqual((await nativeMapSnapshot(page,'maplibre')).center,panned.center,'GPS must not undo an intentional map pan');
+  assert.equal(page.url(),url,'GPS updates must not enter the URL');
   await panel.getByRole('button',{name:'Recenter',exact:true}).click();await centered(moving,true);
   await page.screenshot({path:join(output,'navigation-active-mobile.png'),timeout:60000});
   await page.evaluate(()=>{

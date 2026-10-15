@@ -506,7 +506,8 @@ test("current images require the current schema in both operator gates", () => {
     "218_photo_replacement_line_lock_privilege.sql",
     "219_live_e2e_fixture_archive_receipts.sql","226_offline_replacement_journal_v9.sql",
     "227_verified_map_pack_delivery.sql","228_geographic_grouping_policy.sql",
-    "229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql"]){
+    "229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql",
+    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql"]){
     const staged=new Map(environment);staged.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.doesNotThrow(()=>validateReleaseEnvironment(staged,{allowExample:true}));
   }
@@ -523,7 +524,8 @@ test("current images require the current schema in both operator gates", () => {
     "229_lidar_only_discovery.sql","230_arrabida_candidate_removal.sql","231_geology_data_releases.sql",
     "232_temporary_lidar_inputs.sql","233_polygon_scan_exclusions.sql","234_compact_route_label_previews.sql",
     "235_archived_drawing_presentation_revisions.sql","236_purge_outside_arrabida_lidar_history.sql",
-    "237_requeue_colliding_drawpile_metadata_revision.sql","238_route_free_map_packs.sql","239_order_manual_scanning.sql"]) {
+    "237_requeue_colliding_drawpile_metadata_revision.sql","238_route_free_map_packs.sql","239_order_manual_scanning.sql",
+    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql"]) {
     offline.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.doesNotThrow(()=>validateReleaseEnvironment(offline,{allowExample:true}));
   }

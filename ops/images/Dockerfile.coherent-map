@@ -28,6 +28,7 @@ COPY db/migrations/ /src/db/migrations/
 COPY services/api/src/ /src/services/api/src/
 COPY packages/contracts/src/ /src/packages/contracts/src/
 COPY scripts/ /src/scripts/
+COPY ops/production/ /src/ops/production/
 COPY --chmod=0555 scripts/build-land-context.py scripts/build-cadastral-context.py scripts/import-authority-routes.py /workspace/scripts/
 
 FROM retained AS web
