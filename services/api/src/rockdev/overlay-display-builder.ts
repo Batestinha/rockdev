@@ -114,45 +114,93 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
     FROM faces f LEFT JOIN categories h ON h.id=f.id LEFT JOIN rock_types t ON t.id=f.id),
   bands AS(SELECT band,40075016.686/power(2,band)/4096 tolerance FROM unnest($7::int[]) band),
   dissolved AS(SELECT category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(g)) g FROM classified GROUP BY category,rock_type_ids,mixed),
-  -- Coverage simplification alone retains every tiny polygon. Snap shared
-  -- edges to the same global quarter-screen-pixel grid so subpixel patches
-  -- collapse consistently, including across independently built cells.
-  simplified AS(SELECT band,category,rock_type_ids,mixed,
-    ST_ReducePrecision(ST_CoverageSimplify(g,tolerance,false) OVER(PARTITION BY band),tolerance*4) g
+  -- Round shared linework and polygonize it once per band. Reducing each
+  -- category independently can assign collapsed holes to different shells,
+  -- producing overlaps or a GEOS topology error even for valid input.
+  simplified AS(SELECT band,tolerance,category,rock_type_ids,mixed,
+    ST_SetSRID(ST_CoverageSimplify(g,tolerance,false) OVER(PARTITION BY band),3857) g
     FROM dissolved CROSS JOIN bands),
-  grouped AS(SELECT band,category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(ST_SetSRID(g,3857))) g FROM simplified
-    WHERE category IS NOT NULL GROUP BY band,category,rock_type_ids,mixed),
-  shapes AS(SELECT band,category,rock_type_ids,mixed,'fill' kind,g FROM grouped
+  snapped_edges AS(SELECT band,ST_UnaryUnion(ST_Collect(g)) g FROM(
+    SELECT band,ST_SnapToGrid(ST_Boundary(g),tolerance*4) g FROM simplified
+    UNION ALL SELECT band,ST_SnapToGrid(ST_Boundary(box.g),tolerance*4) FROM box CROSS JOIN bands) lines GROUP BY band),
+  snapped_faces AS MATERIALIZED(SELECT row_number() OVER() id,band,p.geom g,ST_PointOnSurface(p.geom) point
+    FROM snapped_edges CROSS JOIN LATERAL ST_Dump(ST_Polygonize(ARRAY[snapped_edges.g])) p),
+  snapped_hits AS MATERIALIZED(SELECT DISTINCT ON(f.id) f.id,d.category,d.rock_type_ids,d.mixed
+    FROM snapped_faces f JOIN dissolved d ON d.g&&f.point AND ST_Covers(d.g,f.point) ORDER BY f.id,d.category NULLS FIRST),
+  relabelled AS(SELECT f.band,CASE WHEN h.id IS NOT NULL THEN h.category ELSE fallback.category END category,
+      coalesce(h.rock_type_ids,fallback.rock_type_ids,'{}') rock_type_ids,coalesce(h.mixed,fallback.mixed,false) mixed,f.g
+    FROM snapped_faces f LEFT JOIN snapped_hits h USING(id)
+    LEFT JOIN LATERAL(SELECT d.category,d.rock_type_ids,d.mixed FROM dissolved d
+      WHERE h.id IS NULL AND d.g&&f.g AND ST_Intersects(d.g,f.g)
+      ORDER BY ST_Area(ST_Intersection(d.g,f.g)) DESC,d.category NULLS FIRST LIMIT 1) fallback ON true),
+  grouped AS MATERIALIZED(SELECT band,category,rock_type_ids,mixed,ST_UnaryUnion(ST_Collect(ST_SetSRID(g,3857))) g FROM relabelled
+    GROUP BY band,category,rock_type_ids,mixed),
+  -- Validate the whole partition, including its unpainted background. Equal
+  -- rounding grids do not by themselves guarantee that independent GEOS
+  -- precision reductions retain a coverage: holes can collapse differently.
+  coverage AS(SELECT band,sum(ST_Area(g)) area,ST_UnaryUnion(ST_Collect(g)) g FROM grouped GROUP BY band),
+  checked AS(SELECT abs(c.area-ST_Area(c.g))<=greatest(0.0001,ST_Area(expected.g)*1e-10)
+      AND ST_Area(ST_SymDifference(c.g,expected.g))<=greatest(0.0001,ST_Area(expected.g)*1e-10) valid
+    FROM coverage c JOIN bands b USING(band) CROSS JOIN box
+    CROSS JOIN LATERAL(SELECT ST_ReducePrecision(box.g,b.tolerance*4) g) expected),
+  shapes AS(SELECT band,category,rock_type_ids,mixed,'fill' kind,g FROM grouped WHERE category IS NOT NULL
     UNION ALL SELECT band,category,rock_type_ids,false,kind,ST_SimplifyPreserveTopology(ST_Intersection(geometry,box.g),tolerance)
       FROM rockdev.overlay_display_build_input,box,bands WHERE kind<>'fill' AND geometry&&box.g),
   pieces AS(SELECT band,category,rock_type_ids,mixed,kind,p.g FROM shapes CROSS JOIN LATERAL ST_Subdivide(g,256) p(g)
     WHERE shapes.g IS NOT NULL AND NOT ST_IsEmpty(shapes.g))
-  INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,rock_type_ids,mixed,kind,geometry)
-    SELECT $1,band,category,rock_type_ids,mixed,kind,g FROM pieces WHERE NOT ST_IsEmpty(g)`;
+  ,inserted AS(INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,rock_type_ids,mixed,kind,geometry)
+    SELECT $1,band,category,rock_type_ids,mixed,kind,g FROM pieces WHERE NOT ST_IsEmpty(g) RETURNING 1)
+  SELECT (SELECT count(*) FROM inserted)::int parts,coalesce(bool_and(valid),true) coverage_valid FROM checked`;
 export const DISPLAY_GRID_SQL=`WITH extent AS(SELECT ST_SetSRID(ST_Extent(geometry)::geometry,3857) g FROM rockdev.overlay_display_build_input)
     SELECT ST_XMin(c.geom) west,ST_YMin(c.geom) south,ST_XMax(c.geom) east,ST_YMax(c.geom) north,0 depth
     FROM extent CROSS JOIN LATERAL ST_SquareGrid(50000,g) c
     WHERE EXISTS(SELECT 1 FROM rockdev.overlay_display_build_input p WHERE p.geometry&&c.geom) LIMIT 8193`;
-async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
-  type Cell={west:number;south:number;east:number;north:number;depth:number};
-  await db.query('SELECT rockdev.analyze_overlay_display(true)');
-  const cells=(await db.query<Cell>(DISPLAY_GRID_SQL)).rows;
-  if(cells.length>8192)throw Error('Display extent exceeds bounded build grid');
+export type OverlayDisplayCell={west:number;south:number;east:number;north:number;depth:number};
+class DisplayCoverageError extends Error{}
+function canRefineCell(error:unknown){
+  if(error instanceof DisplayCoverageError)return true;
+  const failure=error as {code?:string;message?:string};
+  return failure?.code==='57014'||failure?.code==='XX000'&&Boolean(failure.message?.includes('GEOS')&&/TopologyException|Topology error/.test(failure.message));
+}
+/** A failed cell never discards earlier cells or publishes partial geometry.
+ * Refine only bounded geometry failures; unrelated database failures abort. */
+export async function deriveOverlayDisplayCells(db:DiscoveryDatabase,id:string,key:string,cells:OverlayDisplayCell[],signal?:AbortSignal){
   let visited=0;const deadline=Date.now()+6*60*60_000;
   while(cells.length){
     signal?.throwIfAborted();if(++visited>32768||Date.now()>deadline)throw Error('Display derivation exceeds bounded work budget');
     const cell=cells.pop()!,bounds=[cell.west,cell.south,cell.east,cell.north];
-    const vertices=(await db.query<{n:number}>(`WITH box AS(SELECT ST_MakeEnvelope($1,$2,$3,$4,3857) g)
-      SELECT coalesce(sum(ST_NPoints(ST_Intersection(geometry,box.g))),0)::int n FROM rockdev.overlay_display_build_input,box WHERE geometry&&box.g`,bounds)).rows[0]!.n;
-    if(vertices>30000){
-      if(cell.depth>=10)throw Error('Display geometry remains too dense for a safe cell');
+    const subdivide=()=>{
+      if(cell.depth>=10)throw Error('Display geometry remains unsafe at the maximum cell depth');
       const x=(cell.west+cell.east)/2,y=(cell.south+cell.north)/2,depth=cell.depth+1;
       for(const [west,east] of [[cell.west,x],[x,cell.east]])for(const [south,north] of [[cell.south,y],[y,cell.north]])cells.push({west:west!,east:east!,south:south!,north:north!,depth});
-      continue;
+    };
+    if(visited===1||visited%64===0)console.log(JSON.stringify({event:'overlay-display-progress',key,releaseId:id,visited,pending:cells.length}));
+    await db.query('SAVEPOINT overlay_display_cell');
+    try{
+      const vertices=(await db.query<{n:number}>(`WITH box AS(SELECT ST_MakeEnvelope($1,$2,$3,$4,3857) g)
+        SELECT coalesce(sum(ST_NPoints(ST_Intersection(geometry,box.g))),0)::int n FROM rockdev.overlay_display_build_input,box WHERE geometry&&box.g`,bounds)).rows[0]!.n;
+      if(vertices>30000){await db.query('RELEASE SAVEPOINT overlay_display_cell');subdivide();continue;}
+      if(vertices){
+        const result=await db.query<{coverage_valid:boolean}>(DISPLAY_CELL_SQL,[id,...bounds,key,OVERLAY_DETAIL_LEVELS]);
+        if(!result.rows[0]?.coverage_valid)throw new DisplayCoverageError('Precision reduction changed coverage or introduced overlaps');
+      }
+      await db.query('RELEASE SAVEPOINT overlay_display_cell');
+    }catch(error){
+      if(!canRefineCell(error))throw error;
+      await db.query('ROLLBACK TO SAVEPOINT overlay_display_cell');
+      await db.query('RELEASE SAVEPOINT overlay_display_cell');
+      signal?.throwIfAborted();
+      console.log(JSON.stringify({event:'overlay-display-refine',key,releaseId:id,bounds,depth:cell.depth,
+        reason:error instanceof Error?error.message.slice(0,300):'Geometry operation failed'}));
+      subdivide();
     }
-    if(vertices)await db.query(DISPLAY_CELL_SQL,[id,...bounds,key,OVERLAY_DETAIL_LEVELS]);
-    if(visited%64===0)console.log(JSON.stringify({event:'overlay-display-progress',key,releaseId:id,visited,pending:cells.length}));
   }
+}
+async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
+  await db.query('SELECT rockdev.analyze_overlay_display(true)');
+  const cells=(await db.query<OverlayDisplayCell>(DISPLAY_GRID_SQL)).rows;
+  if(cells.length>8192)throw Error('Display extent exceeds bounded build grid');
+  await deriveOverlayDisplayCells(db,id,key,cells,signal);
   // A complete world overview is the guaranteed fallback. Never activate a
   // release that can only answer by truncating or asking the viewer to zoom in.
   await db.query('SELECT rockdev.analyze_overlay_display(false)');
@@ -174,7 +222,7 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     locked=(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked',[OVERLAY_DISPLAY_BUILD_LOCK])).rows[0]?.locked===true;
     if(!locked)return releases;
     for(const input of await inputs(pool)){
-      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionTileUnits:4,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
+      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionMethod:'shared-linework-v1',precisionTileUnits:4,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
       try{
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");
