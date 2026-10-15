@@ -12,6 +12,7 @@ import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 import {machineCredential,loginMachine,validateLiveImageryBinding} from './live-map-development-session.mjs';
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {installGoogleRenderFrameProbe} from '../lib/google-render-frame-probe.mjs';
+import {parkDesktopPointer} from './desktop-pointer.mjs';
 process.umask(0o077);
 const args=Object.fromEntries(Array.from({length:(process.argv.length-2)/2},(_,i)=>[process.argv[2+i*2].slice(2),process.argv[3+i*2]]));
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));assert(['cesium-ion','google-maps'].includes(args.provider));
@@ -19,10 +20,13 @@ for(const key of ['output','runtime','credentials'])assert(resolve(args[key])===
 assert(/^[a-f0-9-]{36}$/u.test(process.env.ROCKDEV_ACCEPTANCE_RUN_ID));
 const serial='192.168.240.112:5555',origin='https://rockdev.topomare.de',proxy=process.env.ROCKDEV_DETAIL_PROXY;
 await mkdir(args.output,{mode:0o700});const runtime=join(args.runtime,'live-cliff-'+randomUUID());await mkdir(runtime,{mode:0o700});
-let browser,context,device,webdriver,page,cdp,granted=false,authenticated=false,stage='launch';
+let browser,context,device,webdriver,page,cdp,restorePointer,granted=false,authenticated=false,stage='launch';
 const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()};
 const report={browser:args.browser,provider:args.provider,checks:[],navigation:[],passed:false,binding};
 const check=(name,value)=>{assert(value,name);report.checks.push({name,passed:true});console.log(JSON.stringify({check:name,passed:true}));};
+// Collect independent camera failures without skipping the rest of a bounded
+// provider session. Any failed check still makes the case and process fail.
+const cameraCheck=(name,value)=>{report.checks.push({name,passed:!!value});console.log(JSON.stringify({check:name,passed:!!value}));};
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await page.waitForTimeout(150);}throw Error('Timed out: '+stage);}
 async function waitNativeRender(){
  if(args.provider!=='google-maps')return;
@@ -59,6 +63,7 @@ async function nativeTouch(kind,box){
  for(let i=0;i<=count;i++){
   const t=i/count,angle=.6*t,r=kind==='pinch'?30+35*t:55;
   const points=kind==='pan'?[{id:1,x:box.x-50+100*t,y:box.y+12*t}]:[-1,1].map((sign,id)=>({id:id+1,x:box.x+sign*r*Math.cos(kind==='pinch'?0:angle),y:box.y+sign*r*Math.sin(kind==='pinch'?0:angle)}));
+  if(i===0&&points.length===2){await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points.slice(0,1)});await page.waitForTimeout(35);}
   await cdp.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:points});await page.waitForTimeout(33);
  }
  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -71,6 +76,7 @@ try{
   device=(await _android.devices()).find(d=>d.serial()===serial);assert(device);context=await device.launchBrowser({pkg:'org.chromium.chrome',hasTouch:true,ignoreHTTPSErrors:!!proxy,...(proxy?{proxy:{server:proxy}}:{}),args:['--no-first-run','--disable-fre']});page=await context.newPage();cdp=await context.newCDPSession(page);
  }
  else {
+  restorePointer=await parkDesktopPointer(runtime);
   const engine=args.browser.slice(8),firefoxPort=engine==='firefox'?await unusedLoopbackPort():undefined;
   browser=await(engine==='chromium'?chromium:firefox).launch(browserLaunchOptions(engine,{headed:true,software:false,firefoxPort}));
   report.desktopHardware=await inspectBrowserRendering(browser,engine,{headed:true,software:false,firefoxPort});requireHardwareAcceptance(report.desktopHardware);
@@ -152,17 +158,27 @@ try{
   history.pushState(null,'',url);dispatchEvent(new PopStateEvent('popstate'));
  },args.provider);
  await page.waitForTimeout(6000);await waitNativeRender();
+ if(args.provider==='google-maps'){
+  report.closeCamera=await page.evaluate(()=>{const m=window.__mobileDetail.map;return {range:m.range,tilt:m.tilt,
+   center:{lat:m.center.lat,lng:m.center.lng,altitude:m.center.altitude},zoom:Number(new URL(location.href).searchParams.get('map')?.split(',')[2])};});
+  check('terrain-resolution-keeps-requested-zoom',Math.abs(report.closeCamera.zoom-20.5)<.05&&report.closeCamera.range>1);
+ }
  // Headed desktop cases must own the foreground tab before held gestures.
  // A background-window blur correctly cancels the application's orbit.
  if(args.browser.startsWith('desktop'))await page.bringToFront();
  await page.evaluate(()=>{
   const {v,map}=window.__mobileDetail,element=v?v.canvas:map,w=element.ownerDocument.defaultView;
-  const t={frames:[],inputs:0,untrusted:0,armed:false,events:[]};
+  const t={frames:[],inputs:0,untrusted:0,armed:false,held:false,events:[]};
   const pose=()=>v?{position:[v.camera.positionWC.x,v.camera.positionWC.y,v.camera.positionWC.z],direction:[v.camera.directionWC.x,v.camera.directionWC.y,v.camera.directionWC.z],pitch:v.camera.pitch}:
    {position:[map.cameraPosition.lng*87000,map.cameraPosition.lat*111320,map.cameraPosition.altitude],direction:[Math.sin(map.tilt*Math.PI/180)*Math.sin(map.heading*Math.PI/180),Math.sin(map.tilt*Math.PI/180)*Math.cos(map.heading*Math.PI/180),-Math.cos(map.tilt*Math.PI/180)],pitch:(map.tilt-90)*Math.PI/180,range:map.range};
-  const event=e=>{if(t.events.length<100)t.events.push({type:e.type,at:w.performance.now(),buttons:e.buttons,shift:e.shiftKey,ctrl:e.ctrlKey,
-   captured:e.pointerId===undefined?null:element.hasPointerCapture(e.pointerId),focused:w.document.hasFocus()});};
-  for(const type of ['pointerdown','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.addEventListener(type,event,true);
+  const event=e=>{
+   if(e.type==='pointermove'&&(!t.held||e.buttons))return;
+   if(e.type==='pointerdown')t.held=true;
+   if(e.type==='pointerup'||e.type==='pointercancel')t.held=false;
+   if(t.events.length<100)t.events.push({type:e.type,at:w.performance.now(),buttons:e.buttons,shift:e.shiftKey,ctrl:e.ctrlKey,
+    pointerId:e.pointerId,trusted:e.isTrusted,x:e.clientX,y:e.clientY,screenX:e.screenX,screenY:e.screenY,target:e.target?.tagName,
+    connected:element.isConnected,captured:e.pointerId===undefined?null:element.hasPointerCapture(e.pointerId),focused:w.document.hasFocus()});};
+  for(const type of ['pointerdown','pointermove','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.addEventListener(type,event,true);
   w.addEventListener('blur',event);w.addEventListener('focus',event);
   const down=e=>{if(!e.composedPath().includes(element))return;t.armed=true;t.inputs++;if(!e.isTrusted)t.untrusted++;};
   const move=e=>{if(e.buttons&&e.composedPath().includes(element)){t.inputs++;if(!e.isTrusted)t.untrusted++;}};
@@ -170,7 +186,7 @@ try{
   let running=true;const frame=()=>{if(t.armed){t.frames.push(pose());if(t.frames.length>20000)throw Error('Camera trace bound exceeded');}if(running)w.requestAnimationFrame(frame);};w.requestAnimationFrame(frame);
   window.__cliffLive={pose,box:()=>{const offset=v?{x:0,y:0}:document.querySelector('[data-map-renderer="google-maps"] iframe').getBoundingClientRect(),r=element.getBoundingClientRect();return{x:r.x+offset.x,y:r.y+offset.y,width:r.width,height:r.height};},
    finish:()=>{running=false;element.ownerDocument.removeEventListener('pointerdown',down,true);element.ownerDocument.removeEventListener('pointermove',move,true);
-    for(const type of ['pointerdown','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.removeEventListener(type,event,true);
+    for(const type of ['pointerdown','pointermove','pointerup','pointercancel','gotpointercapture','lostpointercapture'])element.ownerDocument.removeEventListener(type,event,true);
     w.removeEventListener('blur',event);w.removeEventListener('focus',event);return t;}};
  });
  const box=await page.evaluate(()=>window.__cliffLive.box()),legs=[];report.gestureBox=box;
@@ -204,6 +220,7 @@ try{
     if(webdriver)await page.touchscreen.tilt(x,y,dy,radius);
     else{
      const points=t=>[-1,1].map((side,id)=>({id,x:x+side*radius,y:y+dy*t,radiusX:2,radiusY:2,force:1}));
+     await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(0).slice(0,1)});await page.waitForTimeout(35);
      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(0)});
      for(let i=1;i<=90;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(i/90)});await page.waitForTimeout(17);}
      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
@@ -219,11 +236,27 @@ try{
  const f=trace.frames,steps=f.slice(1).map((b,i)=>Math.hypot(...b.position.map((n,j)=>n-f[i].position[j]))),angles=f.slice(1).map((b,i)=>Math.acos(Math.max(-1,Math.min(1,b.direction.reduce((n,v,j)=>n+v*f[i].direction[j],0))))*180/Math.PI);
  report.cliff={frames:f.length,trustedInputs:trace.inputs,untrusted:trace.untrusted,maxPositionStepMetres:Math.max(...steps),maxDirectionStepDegrees:Math.max(...angles),pitchRange:Math.max(...f.map(v=>v.pitch))-Math.min(...f.map(v=>v.pitch)),legs};
  check('trusted-cliff-input',trace.inputs>30&&trace.untrusted===0&&f.length>30);
- check('no-cliff-teleport',report.cliff.maxPositionStepMetres<8&&report.cliff.maxDirectionStepDegrees<12);
- check('tilt-range-preserved',report.cliff.pitchRange>1);
+ cameraCheck('no-cliff-teleport',report.cliff.maxPositionStepMetres<8&&report.cliff.maxDirectionStepDegrees<12);
+ cameraCheck('tilt-range-preserved',report.cliff.pitchRange>1);
  if(args.provider==='cesium-ion')check('collision-still-enabled',await page.evaluate(()=>window.__mobileDetail.v.scene.screenSpaceCameraController.enableCollisionDetection));
- else check('range-never-collapsed',f.every(v=>v.range>1));
+ else cameraCheck('range-never-collapsed',f.every(v=>v.range>1));
  await page.screenshot({path:join(args.output,'cliff-after-limits.png')});
+ if(args.provider==='google-maps'&&args.browser.startsWith('waydroid')){
+  stage='native-touch-zoom-and-pan';
+  const point={x:box.x+box.width*.5,y:box.y+box.height*.55};
+  const before=await page.evaluate(()=>window.__mobileDetail.native());
+  await nativeTouch('pinch',point);await page.waitForTimeout(600);
+  const pinched=await page.evaluate(()=>window.__mobileDetail.native());
+  check('native-pinch-preserved',pinched.range>1&&pinched.range<before.range*.95);
+  await nativeTouch('pan',point);await page.waitForTimeout(600);
+  const panned=await page.evaluate(()=>window.__mobileDetail.native());
+  check('native-one-finger-pan-preserved',Math.hypot(panned.position.x-pinched.position.x,panned.position.y-pinched.position.y)>.1);
+  report.touchNavigation={before,pinched,panned};
+  await page.evaluate(()=>{window.__nativeMapTaps=0;window.__mobileDetail.map.addEventListener('gmp-click',()=>window.__nativeMapTaps++);});
+  if(webdriver)await page.touchscreen.tap(point.x,point.y);
+  else{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,...point,radiusX:2,radiusY:2,force:1}]});await page.waitForTimeout(70);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  await page.waitForTimeout(300);check('native-map-tap-preserved',await page.evaluate(()=>window.__nativeMapTaps===1));
+ }
  stage='native-via-ferrata-overlay';
  // A separate, explicitly tagged OSM way near Sesimbra (942931968). The
  // pictured difficult hiking path is not used as a ferrata fixture.
@@ -255,7 +288,8 @@ try{
  check('container-opening-keeps-area-zoom-limit',report.container.zoom<=14.84809+.1);
  await page.screenshot({path:join(args.output,'opened-container.png')});
  check('one-provider-start',await page.evaluate(()=>window.__mobileStarts.length===1));check('no-domain-writes',await page.evaluate(()=>window.__mobileWrites.length===0));
- await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=true;
+ await page.screenshot({path:join(args.output,'after-gestures.png')});report.passed=report.checks.every(c=>c.passed);
+ if(!report.passed)process.exitCode=1;
 }catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).replace(/https?:\/\/[^\s"']+/g,'[URL]').slice(0,2000);process.exitCode=1;if(authenticated){
  const trace=await page?.evaluate(()=>window.__cliffLive?.finish()).catch(()=>null);
  if(trace)await writeFile(join(args.output,'failed-camera-trace.json'),JSON.stringify(trace));
@@ -266,7 +300,9 @@ finally{
  report.blockedWrites=await page?.evaluate(()=>window.__mobileWrites??[]).catch(()=>[]);
  report.providerStarts=granted?await page?.evaluate(()=>window.__mobileStarts?.length??null).catch(()=>null):0;
  if(granted)try{await page.evaluate(()=>window.__mobileRestoreFetch?.());await post('development-sessions/revoke',{developmentSessionId:binding.developmentSessionId});report.revoked=true;}catch{report.revoked=false;process.exitCode=1;}
- await cdp?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;
+ await cdp?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});
+ if(restorePointer)try{report.desktopPointer=await restorePointer();}catch(error){report.pointerRestoreError=String(error.message);report.passed=false;process.exitCode=1;}
+ await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;
  await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({passed:report.passed,stage:report.stage,error:report.error}));
 }
 process.exit(process.exitCode??0);

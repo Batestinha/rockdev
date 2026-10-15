@@ -457,6 +457,21 @@ The runtime supplies the pinned Playwright browsers and geckodriver. Waydroid
 must be running with task-owned Chromium installation recorded in the adjacent
 `waydroid-resources.json`; no human profile or physical phone is used.
 
+Desktop runners park the physical X11 pointer outside their browser window
+before sending trusted CDP/WebDriver input. Otherwise native hover updates can
+inject a buttonless movement into a held automated drag and release capture.
+The original pointer position is recorded and restored in `finally`, unless
+subsequent physical input has moved it. A held physical button prevents setup.
+Live traces retain focus, capture and unexpected buttonless-motion events.
+The live Google case also checks the requested zoom after terrain resolution:
+the SDK must not leave a zero-distance camera for the first touch to repair.
+Waydroid checks native pinch and one-finger pan after repeated tilt reversals.
+Google's native two-finger handling can still correct the camera abruptly at a
+close cliff, even with the requested distance restored. The live continuity
+assertion remains strict and exposes this SDK limitation. Do not hide the
+failure by relaxing the threshold or replacing native picking with an inferred
+coordinate. An attempted gesture replacement must also preserve real map taps.
+
 The case starts at zoom 20.5 against an 80 m cliff, holds Ctrl with the left
 mouse button, rotates diagonally and repeatedly moves through both tilt limits.
 Waydroid exercises native two-finger rotation and tilt. It records every camera

@@ -11,6 +11,7 @@ import {browserLaunchOptions,inspectBrowserRendering,requireHardwareAcceptance} 
 import {unusedLoopbackPort} from './firefox-graphics-probe.mjs';
 import {waydroidFirefox} from './waydroid-firefox-page.mjs';
 import {cesiumCliffFixture} from './cesium-cliff-fixture.mjs';
+import {parkDesktopPointer} from './desktop-pointer.mjs';
 process.umask(0o077);
 const args=Object.fromEntries(Array.from({length:(process.argv.length-2)/2},(_,i)=>[process.argv[2+i*2].slice(2),process.argv[3+i*2]]));
 assert(['desktop-chromium','desktop-firefox','waydroid-chromium','waydroid-firefox'].includes(args.browser));
@@ -19,9 +20,10 @@ const root=resolve(import.meta.dirname,'../..'),serial='192.168.240.112:5555',an
 await mkdir(args.output,{mode:0o700});const runtime=join(args.runtime,'cliff-'+args.browser+'-'+Date.now());await mkdir(runtime,{mode:0o700});
 const report={browser:args.browser,sourceCommit:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),checks:[],passed:false};
 const record=(name,detail)=>{report.checks.push({name,passed:true,detail});console.log(JSON.stringify({check:name,passed:true}));};
-let browser,context,device,webdriver,page,server,port,authenticated=false,stage='launch',touchSession;
+let browser,context,device,webdriver,page,server,port,authenticated=false,stage='launch',touchSession,restorePointer;
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){if(await fn())return;await page.waitForTimeout(150);}throw Error('Timed out: '+stage);}
 try{
+  if(!android)restorePointer=await parkDesktopPointer(runtime);
   if(args.browser==='waydroid-firefox'){webdriver=await waydroidFirefox({binary:join(args.runtime,'geckodriver'),runtime,serial});page=webdriver.page;}
   else if(args.browser==='waydroid-chromium'){
     const ownership=JSON.parse(await readFile(resolve(args.runtime,'../waydroid-resources.json'),'utf8'));
@@ -141,6 +143,7 @@ finally{
   await touchSession?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});
   if(port&&android)spawnSync('adb',['-s',serial,'reverse','--remove','tcp:'+port]);
   if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  if(restorePointer)try{report.desktopPointer=await restorePointer();}catch(error){report.pointerRestoreError=String(error.message);report.passed=false;process.exitCode=1;}
   await rm(runtime,{recursive:true,force:true});report.runtimeRemoved=true;await writeFile(join(args.output,'report.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
 }
 process.exit(process.exitCode??0);

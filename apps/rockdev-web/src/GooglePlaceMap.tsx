@@ -276,7 +276,8 @@ export function GooglePlaceMap(props: Props) {
     const initialSceneReady=(event:Event)=>{
       sceneIsSteady.current=(event as Event & {isSteady?:boolean}).isSteady===true;
       if(sceneIsSteady.current){setSceneReady(true);
-        if(resolvedGroundTarget.current&&map.current)preserveGoogleGroundTarget(map.current,resolvedGroundTarget.current.center);
+        if(resolvedGroundTarget.current&&map.current)preserveGoogleGroundTarget(map.current,
+          resolvedGroundTarget.current.center,googleRange(resolvedGroundTarget.current,cameraHeight()));
         finishGroundTarget();
         if(!reportedReady){reportedReady=true;latest.current.onReady?.();}}
     };
