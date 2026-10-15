@@ -18,6 +18,7 @@ import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {buildingMapFacts} from './map-annotations.js';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
+import type {ThematicFeature} from './thematic-features.js';
 import {OSM_CREDIT_HTML} from './map-credit.js';
 import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
@@ -37,6 +38,9 @@ export class CesiumSceneOverlays {
   readonly data=new CustomDataSource('RockDev workspace');
   readonly osm=new CustomDataSource('OpenStreetMap');
   readonly highlightData=new CustomDataSource('Selection highlight');
+  readonly thematic=new CustomDataSource('Dataset overlays');
+  private readonly thematicRecords=new Map<string,{signature:string;ids:string[]}>();
+  private thematicFeatures:readonly ThematicFeature[]|undefined;
   private props:WorkspaceMapProps|undefined;
   private readonly actions=new Map<string,Action>();
   private readonly osmActions=new Map<string,Action>();
@@ -58,6 +62,7 @@ export class CesiumSceneOverlays {
     this.osm.clustering.enabled=false;
     void viewer.dataSources.add(this.data);
     void viewer.dataSources.add(this.highlightData);
+    void viewer.dataSources.add(this.thematic);
     void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed){
       this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);
       this.removeIdleClustering=retainOsmLabelCollisions(viewer,this.osm);
@@ -105,7 +110,7 @@ export class CesiumSceneOverlays {
     });
   }
   private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false){
-    return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':undefined),
+    return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':source===this.thematic?'thematic':undefined),
       billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
         heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
       ...(label?{label:{text:title,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
@@ -137,6 +142,7 @@ export class CesiumSceneOverlays {
   }
   sync(props:WorkspaceMapProps,view:MapViewport,profile:Point[]=[]){
     this.props=props;
+    this.syncThematic(props.thematicFeatures);
     this.anchors.begin('workspace');
     const source=this.data;source.entities.suspendEvents();
     try{
@@ -195,15 +201,6 @@ export class CesiumSceneOverlays {
         props.geographicSelection.name,this.glyph('⌖'),40,true);
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
-      for(const f of props.thematicFeatures??[]){
-        if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph(f.label??'•',f.color),f.label?24:14);
-        else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
-          (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>this.line(source,`thematic:${f.key}:${i}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
-        }else{
-          this.area(source,'thematic:'+f.key,f.geometry,f.color,f.opacity,f.outline!==undefined?0:f.highlight?3:1.5,f.color,undefined,false,{zIndex:f.highlight?998:-30});
-          f.outline?.forEach((line,index)=>this.line(source,`thematic:${f.key}:outline:${index}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
-        }
-      }
       for(const item of orderedContainerFootprints(props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]))){
         const place=item.place,style=containerFootprintStyle(place.kind,item.active,props.containerColors);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
@@ -248,6 +245,32 @@ export class CesiumSceneOverlays {
         }
       }
     }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
+  }
+  private syncThematic(features:readonly ThematicFeature[]|undefined){
+    if(features===this.thematicFeatures)return;
+    const source=this.thematic,keep=new Set<string>();this.anchors.begin('thematic');source.entities.suspendEvents();
+    try{
+      for(const f of features??[]){
+        keep.add(f.key);
+        if(f.geometry.type==='Point')this.anchors.at(f.geometry.coordinates,'thematic');
+        const signature=JSON.stringify([f.geometry,f.outline,f.color,f.opacity,f.highlight,f.label,f.name]),previous=this.thematicRecords.get(f.key);
+        if(previous?.signature===signature)continue;
+        for(const id of previous?.ids??[])source.entities.removeById(id);
+        const start=source.entities.values.length;
+        if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph(f.label??'•',f.color),f.label?24:14);
+        else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
+          (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>this.line(source,`thematic:${f.key}:${i}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
+        }else{
+          this.area(source,'thematic:'+f.key,f.geometry,f.color,f.opacity,f.outline!==undefined?0:f.highlight?3:1.5,f.color,undefined,false,{zIndex:f.highlight?998:-30});
+          f.outline?.forEach((line,index)=>this.line(source,`thematic:${f.key}:outline:${index}`,line,f.color,f.highlight?3:1.5,false,false,f.highlight?998:-30));
+        }
+        this.thematicRecords.set(f.key,{signature,ids:source.entities.values.slice(start).map(entity=>entity.id)});
+      }
+      for(const [key,record] of this.thematicRecords)if(!keep.has(key)){
+        for(const id of record.ids)source.entities.removeById(id);this.thematicRecords.delete(key);
+      }
+      this.thematicFeatures=features;
+    }finally{source.entities.resumeEvents();this.anchors.end();}
   }
   yieldForOsm(signal:AbortSignal){return this.idle.yield(signal);}
   setRoadsVisible(visible:boolean){
@@ -335,6 +358,6 @@ export class CesiumSceneOverlays {
   refineHeights(){this.anchors.refine();}
   setActive(active:boolean){this.anchors.setActive(active);this.idle.setActive(active);}
   destroy(){this.destroyed=true;this.osmUpdate?.abort();this.removeIdleClustering?.();this.removeStaticSymbols?.();this.idle.destroy();this.osmRecords.clear();if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
-    this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);this.viewer.dataSources.remove(this.highlightData,true);}
-    this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.images.clear();}
+    this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);this.viewer.dataSources.remove(this.highlightData,true);this.viewer.dataSources.remove(this.thematic,true);}
+    this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.images.clear();this.thematicRecords.clear();this.thematicFeatures=undefined;}
 }

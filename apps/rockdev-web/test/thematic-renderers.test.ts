@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {Event as CesiumEvent,JulianDate,Color} from 'cesium';
 import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
-import {googleThematicFeatures} from '../src/google-thematic-features.js';
+import {googleThematicFeatures,GoogleThematicScene} from '../src/google-thematic-features.js';
 import {updateThematicLayers} from '../src/map-thematic-layers.js';
 import {thematicTileOutline,type ThematicFeature} from '../src/thematic-features.js';
 const outer=[[-9,38],[-8,38],[-8,39],[-9,39],[-9,38]],hole=[[-8.9,38.1],[-8.9,38.2],[-8.8,38.2],[-8.8,38.1],[-8.9,38.1]];
@@ -48,6 +48,20 @@ describe('thematic geometry across native renderers',()=>{
     expect(options).toEqual([expect.objectContaining({zIndex:-30,fillColor:'#16a08533',altitudeMode:'ground'}),expect.objectContaining({zIndex:998}),
       expect.objectContaining({strokeWidth:0}),expect.objectContaining({zIndex:-30,strokeWidth:1.5,path:[{lng:-9,lat:38},{lng:-8,lat:38}]})]);
   });
+  it('retains Google geometry and attaches a new viewport before removing the previous one',()=>{
+    const live=new Set<unknown>(),events:string[]=[];let fail=false;
+    class Polygon{path:unknown;innerPaths:unknown;constructor(_options:unknown){if(fail)throw Error('fixture failure');}
+      remove(){events.push('remove');live.delete(this);}}
+    const sdk={AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polygon3DElement:Polygon} as never;
+    const host={append:(...items:unknown[])=>{events.push('append');items.forEach(item=>live.add(item));}},scene=new GoogleThematicScene();
+    scene.sync(sdk,host,[feature],()=>{});const retained=[...live][0];events.length=0;
+    scene.sync(sdk,host,[{...feature}],()=>{});expect([...live]).toEqual([retained]);expect(events).toEqual([]);
+    fail=true;expect(()=>scene.sync(sdk,host,[{...feature,key:'next'}],()=>{})).toThrow('fixture failure');
+    expect([...live]).toEqual([retained]);fail=false;
+    scene.sync(sdk,host,[{...feature,key:'next'}],()=>{});expect(events).toEqual(['append','remove']);
+    expect(live.size).toBe(1);expect(live.has(retained)).toBe(false);
+    scene.clear();expect(live.size).toBe(0);
+  });
   it('keeps Cesium holes, layer opacity and an outline above operational objects for previews',()=>{
     vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
     const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
@@ -56,16 +70,22 @@ describe('thematic geometry across native renderers',()=>{
     const overlays=new CesiumSceneOverlays(viewer as never,()=>0);
     overlays.sync({hierarchyPlaces:[],thematicFeatures:[distanceLine,feature,{...feature,key:'preview',highlight:true},
       {...feature,key:'clipped',outline:[outer.slice(0,2)]}]} as never,{west:-10,east:-7,south:37,north:40,zoom:10});
-    expect(overlays.data.entities.getById('thematic:distance-line:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(3);
-    const polygon=overlays.data.entities.getById('thematic:area:0')!.polygon!;
+    expect(overlays.thematic.entities.getById('thematic:distance-line:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(3);
+    const polygon=overlays.thematic.entities.getById('thematic:area:0')!.polygon!;
     expect(polygon.hierarchy!.getValue(JulianDate.now()).holes).toHaveLength(1);
     expect(polygon.material!.getValue(JulianDate.now()).color).toEqual(Color.fromCssColorString('#16a085').withAlpha(.2));
     expect(polygon.zIndex!.getValue()).toBe(-30);
-    expect(overlays.data.entities.getById('thematic:preview:0')!.polygon!.zIndex!.getValue()).toBe(998);
-    expect(overlays.data.entities.getById('thematic:clipped:0:edge:0')).toBeUndefined();
-    expect(overlays.data.entities.getById('thematic:clipped:outline:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(2);
+    expect(overlays.thematic.entities.getById('thematic:preview:0')!.polygon!.zIndex!.getValue()).toBe(998);
+    expect(overlays.thematic.entities.getById('thematic:clipped:0:edge:0')).toBeUndefined();
+    expect(overlays.thematic.entities.getById('thematic:clipped:outline:0')!.polyline!.positions!.getValue(JulianDate.now())).toHaveLength(2);
+    const retained=overlays.thematic.entities.getById('thematic:area:0');
+    overlays.sync({hierarchyPlaces:[],thematicFeatures:[{...feature}]} as never,{west:-9.5,east:-7.5,south:37.5,north:39.5,zoom:11});
+    expect(overlays.thematic.entities.getById('thematic:area:0')).toBe(retained);
+    expect(overlays.thematic.entities.getById('thematic:preview:0')).toBeUndefined();
+    expect(overlays.data.entities.getById('thematic:area:0')).toBeUndefined();
     overlays.sync({hierarchyPlaces:[],thematicFeatures:[]} as never,{west:-10,east:-7,south:37,north:40,zoom:10});
-    expect(overlays.data.entities.getById('thematic:area:0')).toBeUndefined();overlays.destroy();
+    expect(overlays.thematic.entities.getById('thematic:area:0')).toBeUndefined();overlays.destroy();
+    expect(viewer.dataSources.remove).toHaveBeenCalledWith(overlays.thematic,true);
   });
   it('picks a Google point at its retained coordinate and uses the source color',()=>{
     class Marker extends EventTarget{children:unknown[]=[];append(value:unknown){this.children.push(value);}remove(){}}

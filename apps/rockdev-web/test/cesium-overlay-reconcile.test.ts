@@ -5,9 +5,10 @@ import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
 import {outdoorWayFacts,outdoorDashMask} from '@topomare/rockdev-contracts';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function setup(){
-  vi.useFakeTimers();vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
+  vi.useFakeTimers();vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{
+    hidden:false,fonts:{load:async()=>[]},createElement:()=>({getContext:()=>null})}));
   const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
-    scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
+    scene:{postUpdate:new CesiumEvent(),preRender:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
     dataSources:{add:vi.fn(async()=>{}),remove:vi.fn()},camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
   return {viewer,overlays:new CesiumSceneOverlays(viewer as never,()=>125)};
 }

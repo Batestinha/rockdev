@@ -5,11 +5,18 @@ import type {OverlayLayer,OverlayLayerState,OverlayObjectPreview} from '@topomar
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {landOverlayDefinition} from '@topomare/rockdev-contracts';
 export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point|GeoJSON.LineString|GeoJSON.MultiLineString;
+  layerId?:string;snapshotId?:string|null;
   label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
 export const THEMATIC_FEATURE_LIMIT=2000;
+export const THEMATIC_COORDINATE_LIMIT=100000;
 export type ThematicLayerStatus='LOADING'|'READY'|'EMPTY'|'ZOOM_IN'|'ERROR';
 export type ThematicLoadResult={features:ThematicFeature[];limited:boolean;statuses:Record<string,ThematicLayerStatus>};
+export function thematicCoordinateCount({geometry,outline}:Pick<ThematicFeature,'geometry'|'outline'>){
+  return (geometry.type==='Point'?1:geometry.type==='LineString'?geometry.coordinates.length:
+    geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
+    geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
+}
 export function thematicTileZoom(view:OsmViewport){return osmTiles(view,16)[0]?.z??0;}
 export function initialThematicStatuses(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport){
   const zoom=thematicTileZoom(view);
@@ -54,7 +61,7 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
       signal.throwIfAborted();
       const {layer,state,tile}=work[next++]!,url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
       try{
-      if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=100000){limited=true;limitedLayers.add(layer.id);continue;}
+        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=THEMATIC_COORDINATE_LIMIT){limited=true;limitedLayers.add(layer.id);continue;}
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
       if(response.headers.get('x-rockdev-map-detail')==='zoom-in'){limited=true;limitedLayers.add(layer.id);await response.body?.cancel();continue;}
       const reader=response.body?.getReader();if(!reader)continue;
@@ -69,13 +76,12 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
         const item=decoded.feature(index),geometry=item.toGeoJSON(tile.x,tile.y,tile.z).geometry;
         if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point'&&geometry.type!=='LineString'&&geometry.type!=='MultiLineString')continue;
         const outline=item.properties.kind==='fill'?[]:geometry.type==='Polygon'||geometry.type==='MultiPolygon'?thematicTileOutline(item.loadGeometry(),item.extent,tile):undefined;
-        const count=(geometry.type==='Point'?1:geometry.type==='LineString'?geometry.coordinates.length:geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
-          geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
-        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>100000){limited=true;limitedLayers.add(layer.id);break;}
+        const count=thematicCoordinateCount({geometry,...(outline?{outline}:{})});
+        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>THEMATIC_COORDINATE_LIMIT){limited=true;limitedLayers.add(layer.id);break;}
         const land=landOverlayDefinition(layer.key),category=String(item.properties.category??'UNKNOWN');
         const color=land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
         coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,
-          name:String(item.properties.name??layer.title),geometry,color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
+          layerId:layer.id,snapshotId:layer.snapshotId,name:String(item.properties.name??layer.title),geometry,color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
         counts.set(layer.id,(counts.get(layer.id)??0)+1);
       }
       }catch(error){signal.throwIfAborted();failedLayers.add(layer.id);}

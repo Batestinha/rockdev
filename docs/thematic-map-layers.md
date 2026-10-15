@@ -104,6 +104,17 @@ features. A busy viewport asks the user to zoom in or reduce visible layers;
 display geometry never authorizes a scan. Artificial polygon edges introduced by
 tile clipping are excluded from the displayed outlines in all three renderers.
 
+Viewport changes retain each visible layer's last complete geometry until all
+replacement tiles for that layer finish. Partial progress from another layer and
+failed requests do not blank it. Retention is bounded by the shared feature and
+coordinate budgets and by the same published snapshot; disabling a layer,
+revoking its catalogue entry, changing its edition, or crossing its minimum zoom
+removes it immediately. A complete empty response also clears previous coverage.
+Opacity updates reuse the retained geometry without another tile request.
+Google and Cesium retain unchanged thematic objects across camera updates.
+`node apps/rockdev-web/test/thematic-continuity-browser.mjs` exercises delayed
+responses, rapid zoom cancellation, failures and real MapLibre rendered pixels.
+
 The panel begins with **Objects → Stages → Characteristics**, followed by the
 always-visible **Map view** controls. **Raster layers**, **Dataset overlays**,
 **OSM details** and **Rockdev data** are sibling collapsible sections. Raster

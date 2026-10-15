@@ -1,6 +1,6 @@
 import {useMapPickInput} from './use-map-pick-input.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
-import {googleThematicFeatures} from './google-thematic-features.js';
+import {GoogleThematicScene} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {createGoogleOsmElement} from './google-osm-elements.js';
@@ -77,6 +77,8 @@ export function GooglePlaceMap(props: Props) {
   const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
   const map = useRef<GoogleMapElement | undefined>(undefined);
+  const [thematicScene]=useState(()=>new GoogleThematicScene());
+  useEffect(()=>()=>thematicScene.clear(),[thematicScene]);
   // The SDK host fills the map's border box; the wrapper's clientHeight can
   // differ. Camera conversions must use the actual native viewport.
   const cameraHeight=()=>map.current?.clientHeight||mapHost.current?.clientHeight||container.current?.clientHeight||700;
@@ -393,13 +395,11 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
 
   useEffect(()=>{
-    const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active)return;
-    let elements:HTMLElement[]=[];
-    try{elements=googleThematicFeatures(sdk,props.thematicFeatures??[],point=>{
-      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});});instance.append(...elements);}
+    const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active){thematicScene.clear();return;}
+    try{thematicScene.sync(sdk,instance,props.thematicFeatures??[],point=>{
+      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});});}
     catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
-    return()=>{for(const element of elements)element.remove();};
-  },[props.active,props.thematicFeatures,revision]);
+  },[props.active,props.thematicFeatures,revision,thematicScene]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;
