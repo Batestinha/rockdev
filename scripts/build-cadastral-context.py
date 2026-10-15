@@ -6,6 +6,7 @@ transactional consistency at the upstream API. Raw responses remain evidence.
 import datetime
 import gzip
 import hashlib
+import http.client
 import importlib.util
 import json
 import math
@@ -28,6 +29,7 @@ SHARD_TARGET = 1024**3
 EVIDENCE_TARGET = 512*1024**2
 
 class OversizedPage(ValueError): pass
+class IncompletePage(ValueError): pass
 
 class Acquisition:
     def __init__(self, work, store, read=None, target=SHARD_TARGET):
@@ -53,7 +55,7 @@ class Acquisition:
         for attempt in range(6):
             self.check()
             try: return self.fetch_once(url)
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, IncompletePage, http.client.RemoteDisconnected) as error:
                 delay = min(30, 2**attempt)
                 if isinstance(error, urllib.error.HTTPError):
                     status = error.code
@@ -61,7 +63,7 @@ class Acquisition:
                     error.close()
                     if status not in (429, 500, 502, 503, 504): raise
                     if retry_after.isdecimal(): delay = min(60, max(delay, int(retry_after)))
-                else: status = 'transport'
+                else: status = 'incomplete-response' if isinstance(error, IncompletePage) else 'transport'
                 if attempt == 5: raise
                 print(json.dumps(dict(event='cadastral-page-retry',phase=self.phase,attempt=attempt+1,status=status,delaySeconds=delay)),flush=True)
                 if time.monotonic()+delay >= self.deadline: raise ValueError('Cadastral acquisition deadline exceeded') from error
@@ -78,12 +80,20 @@ class Acquisition:
             with urllib.request.build_opener(land.NoRedirect()).open(request, timeout=60) as response:
                 expected = int(response.headers.get('Content-Length', 0))
                 if expected > MAX_PAGE: raise OversizedPage('Cadastral page exceeds bound')
-                packet = response.read(MAX_PAGE+1); self.input_bytes += len(packet)
+                try: packet = response.read(MAX_PAGE+1)
+                except http.client.IncompleteRead as error:
+                    self.input_bytes += len(error.partial); self.check()
+                    raise IncompletePage('Truncated cadastral response') from error
+                self.input_bytes += len(packet)
                 if len(packet) > MAX_PAGE: raise OversizedPage('Cadastral page exceeds bound')
-                if expected and len(packet) != expected: raise ValueError('Truncated cadastral response')
+                if expected and len(packet) != expected: raise IncompletePage('Truncated cadastral response')
         if len(packet) > MAX_PAGE: raise OversizedPage('Cadastral page exceeds bound')
         self.check()
-        result = json.loads(packet)
+        try: result = json.loads(packet)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            # A disconnected chunked response may lack Content-Length. Only a
+            # complete replacement can enter the evidence or feature inventory.
+            raise IncompletePage('Invalid or truncated cadastral JSON') from error
         self.retain_response(url, packet)
         self.last_page_bytes = len(packet)
         return result

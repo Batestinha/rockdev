@@ -126,4 +126,38 @@ class CadastralBuildTests(unittest.TestCase):
                     calls.append(url);raise cadastre.urllib.error.HTTPError(url,status,'fixture',{},None)
                 with patch.object(cadastre.time,'sleep'),self.assertRaises(cadastre.urllib.error.HTTPError):self.build(read,root)
                 self.assertEqual(len(calls),expected);self.assertFalse((Path(root)/'work'/'release.json').exists())
+    def test_truncated_transfers_retry_same_page_and_count_rejected_bytes(self):
+        packet=json.dumps(Fixture([feature('AAA001')])(cadastre.SOURCE+'/items?offset=0&limit=1000')).encode()
+        class Response:
+            def __init__(self,kind):
+                self.kind=kind;self.headers={} if kind=='json' else {'Content-Length':str(len(packet))}
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,maximum):
+                assert maximum==cadastre.MAX_PAGE+1
+                if self.kind=='exception':raise cadastre.http.client.IncompleteRead(packet[:20],len(packet)-20)
+                return packet if self.kind=='complete' else packet[:20]
+        for failure in ['length','exception','json']:
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+                work=Path(root)/'work';work.mkdir();store=Path(root)/'store';store.mkdir()
+                acquisition=cadastre.Acquisition(work,store);requests=[]
+                def open_response(request,timeout):
+                    requests.append(request.full_url)
+                    return Response(failure if len(requests)==1 else 'complete')
+                with patch.object(cadastre.urllib.request,'build_opener') as opener,patch.object(cadastre.time,'sleep'):
+                    opener.return_value.open.side_effect=open_response
+                    self.assertEqual(acquisition.inventory()[0],1)
+                acquisition.close_evidence()
+                self.assertEqual(requests,[requests[0],requests[0]])
+                self.assertEqual(acquisition.input_bytes,20+len(packet))
+                import gzip
+                evidence=store/acquisition.evidence[0]['key']
+                self.assertEqual(len(gzip.decompress(evidence.read_bytes()).splitlines()),1)
+    def test_repeated_truncated_json_is_bounded_and_never_published(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+            calls=[]
+            def read(url):calls.append(url);return b'{"type":'
+            with patch.object(cadastre.time,'sleep'),self.assertRaises(cadastre.IncompletePage):self.build(read,root)
+            self.assertEqual(len(calls),6);self.assertEqual(len(set(calls)),1)
+            self.assertFalse((Path(root)/'work'/'release.json').exists())
 if __name__=='__main__':unittest.main()
