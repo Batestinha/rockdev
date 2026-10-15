@@ -3,6 +3,14 @@ import { platformOperationId } from "../src/platform-operation.js";
 
 describe("Platform operation projection", () => {
   it.each([
+    ["GET", "/v6/rockdev/map-catalog", "rockdev.get.v6.map-catalog"],
+    ["GET", "/v2/rockdev/overlays", "rockdev.get.v2.overlays"],
+    ["GET", "/v2/rockdev/overlays/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/tiles/12/1900/1560.mvt?budget=4096", "rockdev.get.v2.overlays.by-sourceId.by-releaseId.tiles.by-z.by-x.by-y.mvt"],
+    ["GET", "/v2/rockdev/land-datasets", "rockdev.get.v2.land-datasets"],
+    ["POST", "/v2/rockdev/land-datasets/refresh", "rockdev.post.v2.land-datasets.refresh"],
+    ["POST", "/v13/rockdev/map-packs", "rockdev.post.v13.map-packs"],
+    ["GET", "/v13/rockdev/map-packs/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02", "rockdev.get.v13.map-packs.by-packId"],
+    ["GET", "/v13/rockdev/map-packs/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/file", "rockdev.get.v13.map-packs.by-packId.file"],
     ["GET", "/v2/rockdev/scanning/datasets", "rockdev.get.v2.scanning.datasets"],
     ["GET", "/v2/rockdev/scanning/datasets/features?q=Arrabida", "rockdev.get.v2.scanning.datasets.features"],
     ["POST", "/v2/rockdev/scanning/datasets/identify", "rockdev.post.v2.scanning.datasets.identify"],

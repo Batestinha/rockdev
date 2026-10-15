@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "1eeac50bd868b9fbb14a1adf2289b7875067201acc5e557cbbd2e5c43629b477",
+  "catalogueSha256": "4fe0e3e6ba776c9cb0cabec6114539e083bfa1fda230c93f58def0a6630813dd",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2494,6 +2494,64 @@
       "method": "POST",
       "routeTemplate": "/internal/v1/rockdev/dgt-claim-checkpoints",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v6.map-catalog",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/map-catalog",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.overlays",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/overlays",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.overlays.by-sourceId.by-releaseId.tiles.by-z.by-x.by-y.mvt",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/overlays/:sourceId/:releaseId/tiles/:z/:x/:y.mvt",
+      "parameterPatterns": {
+        "sourceId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "z": "[0-9]{1,2}",
+        "x": "[0-9]{1,10}",
+        "y": "[0-9]{1,10}",
+        "releaseId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.land-datasets",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/land-datasets",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v2.land-datasets.refresh",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/land-datasets/refresh",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v13.map-packs",
+      "method": "POST",
+      "routeTemplate": "/v13/rockdev/map-packs",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v13.map-packs.by-packId",
+      "method": "GET",
+      "routeTemplate": "/v13/rockdev/map-packs/:packId",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v13.map-packs.by-packId.file",
+      "method": "GET",
+      "routeTemplate": "/v13/rockdev/map-packs/:packId/file",
+      "parameterPatterns": {
+        "packId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }
