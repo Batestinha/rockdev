@@ -97,6 +97,7 @@ try{
   stage='discard-ends-coordinate-picking';await clickText('Discard draft');assert.notEqual(await cursor(),'crosshair');
   assert(!(await bodyText()).includes('A proposed place draft is retained'));assert.equal(fixture.created.size,1);record(stage);
   stage='cesium-creation';
+  if(android)await clickText('Hide panel');
   const summary=page.locator('.rockdev-map-legend > summary');
   const opened=await page.evaluate(()=>document.querySelector('.rockdev-map-legend').open);if(!opened)await summary.click();
   await page.locator('[role="switch"][aria-label="Enable 3D view"]').click();
