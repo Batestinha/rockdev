@@ -26,16 +26,24 @@ async function digest(path:string,maximum:number){const hash=createHash('sha256'
   const handle=await open(path,'r');try{const info=await handle.stat();if(!info.isFile()||info.size>maximum)throw Error('Unbounded input');
     for await(const bytes of handle.createReadStream({autoClose:false})){byteSize+=bytes.length;hash.update(bytes);}}
   finally{await handle.close();}return {sha256:hash.digest('hex'),byteSize};}
-async function* outdoorFeatures(input:string){
+async function* outdoorFeatures(input:string,boundariesOnly=false){
   let pending='',bytes=0;
+  const parse=(line:string)=>{
+    const value:unknown=JSON.parse(line);
+    // The anchor pass needs only boundaries. Every feature is still fully
+    // validated in the subsequent emission pass, without parsing the large
+    // geometry arrays of unrelated buildings and roads twice.
+    if(boundariesOnly&&!(value as {properties?:{boundary?:unknown}}|null)?.properties?.boundary)return undefined;
+    return Feature.parse(value);
+  };
   for await(const chunk of createReadStream(input,{encoding:'utf8',highWaterMark:64*1024})){
     bytes+=Buffer.byteLength(chunk);if(bytes>12*1024**3)throw Error('Outdoor input exceeds bound');
     pending+=chunk;let end:number;
     while((end=pending.indexOf('\n'))>=0){if(end>2*1024**2)throw Error('Oversized outdoor feature');
-      const line=pending.slice(0,end);pending=pending.slice(end+1);if(line.trim())yield Feature.parse(JSON.parse(line));}
+      const line=pending.slice(0,end);pending=pending.slice(end+1);if(line.trim()){const feature=parse(line);if(feature)yield feature;}}
     if(pending.length>2*1024**2)throw Error('Oversized outdoor feature');
   }
-  if(pending.trim())yield Feature.parse(JSON.parse(pending));
+  if(pending.trim()){const feature=parse(pending);if(feature)yield feature;}
 }
 function labelAnchor(g:z.infer<typeof geometry>):[number,number]|undefined{
   if(g.type==='Point')return g.coordinates;
@@ -50,8 +58,9 @@ export async function classifyOutdoorSequence(input:string,output:string,maximum
   // geometry, preserving holes; retained line-only extracts use stable member
   // identity. Store only bounded anchors, never all national geometry.
   const boundaries=new Map<string,{id:string;rank:number;point:[number,number]}>();
-  for await(const feature of outdoorFeatures(input)){
+  for await(const feature of outdoorFeatures(input,true)){
     if(!feature.properties.boundary||feature.properties['@label_suppressed'])continue;
+    if(!classifyOsmLabels(feature.properties,feature.id).some(label=>label.label_group==='names'&&label.label_class!=='address'))continue;
     const identity=osmCanonicalLabelIdentity(feature.properties,feature.id),point=labelAnchor(feature.geometry);
     if(!point)continue;
     const rank=['Polygon','MultiPolygon'].includes(feature.geometry.type)?0:feature.geometry.type==='Point'?1:2;
