@@ -16,6 +16,7 @@ const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);let url:string;
 try{const s=await h.stat();if(!s.isFile()||s.size>4096||(s.mode&0o077)!==0)throw Error('Invalid credential boundary');url=(await h.readFile('utf8')).trim();}finally{await h.close();}
 const endpoint=new URL(url);
 if(endpoint.hostname!=='database'||endpoint.pathname!=='/rockdev'||endpoint.username!=='rockdev_owner')throw Error('Dedicated Rockdev owner boundary required');
+if(process.getuid?.()===0){process.setgroups!([]);process.setgid!(62004);process.setuid!(62004);}
 let outboundHttpCalls=0;
 const blocked=()=>{outboundHttpCalls++;throw Error('Local cadastral acceptance attempted an outbound HTTP request');};
 globalThis.fetch=blocked;http.request=blocked;http.get=blocked;https.request=blocked;https.get=blocked;

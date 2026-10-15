@@ -10,6 +10,7 @@ const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);let url:stri
 try{const info=await file.stat();if(!info.isFile()||info.size>4096||(info.mode&0o077)!==0)throw Error('Invalid credential boundary');url=(await file.readFile('utf8')).trim();}finally{await file.close();}
 const endpoint=new URL(url);
 if(endpoint.pathname!=='/rockdev'||endpoint.hostname!=='database'||endpoint.username!=='rockdev_owner')throw Error('Dedicated Rockdev owner boundary required');
+if(process.getuid?.()===0){process.setgroups!([]);process.setgid!(62004);process.setuid!(62004);}
 const pool=createDatabasePool(url),controller=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort());
 try{
