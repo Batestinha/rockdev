@@ -89,4 +89,24 @@ class CadastralBuildTests(unittest.TestCase):
             a.deadline=0
             with self.assertRaisesRegex(ValueError,'deadline'):a.inventory()
             a.close_evidence()
+    def test_transient_provider_failure_retries_exact_page_without_duplicate_evidence(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+            fixture=Fixture([feature('AAA001')]);requests=[]
+            def read(url):
+                requests.append(url)
+                if len(requests)<=2:raise cadastre.urllib.error.HTTPError(url,502,'Proxy Error',{},None)
+                return fixture(url)
+            with patch.object(cadastre.time,'sleep') as sleep:
+                manifest=self.build(read,root)
+            self.assertEqual(requests[0],requests[1]);self.assertEqual(requests[1],requests[2])
+            self.assertEqual(sleep.call_args_list,[unittest.mock.call(1),unittest.mock.call(2)])
+            self.assertEqual(manifest['featureCount'],1);self.assertEqual(fixture.pass_number,3)
+    def test_permanent_and_exhausted_provider_failures_do_not_publish(self):
+        for status,expected in [(403,1),(502,6)]:
+            with self.subTest(status=status),tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+                calls=[]
+                def read(url):
+                    calls.append(url);raise cadastre.urllib.error.HTTPError(url,status,'fixture',{},None)
+                with patch.object(cadastre.time,'sleep'),self.assertRaises(cadastre.urllib.error.HTTPError):self.build(read,root)
+                self.assertEqual(len(calls),expected);self.assertFalse((Path(root)/'work'/'release.json').exists())
 if __name__=='__main__':unittest.main()

@@ -15,6 +15,7 @@ import sqlite3
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
 import uuid
 
 _spec = importlib.util.spec_from_file_location('land_builder', Path(__file__).with_name('build-land-context.py'))
@@ -34,6 +35,7 @@ class Acquisition:
         self.deadline = time.monotonic()+6*60*60
         self.input_bytes = 0
         self.evidence = []; self.shards = []; self.evidence_file = None; self.evidence_path = None
+        self.phase = 'inventory'
         self.release_id = str(uuid.uuid4())
         self.compiler_sha = hashlib.sha256(Path(__file__).read_bytes()+Path(land.__file__).read_bytes()).hexdigest()
 
@@ -45,6 +47,27 @@ class Acquisition:
             raise ValueError('Cadastral staging exceeds 48 GiB')
 
     def fetch(self, url):
+        # A national acquisition uses thousands of requests. Retry only
+        # transient transport/provider failures, without accepting an incomplete
+        # page or weakening the acquisition deadline and byte limits.
+        for attempt in range(6):
+            self.check()
+            try: return self.fetch_once(url)
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+                delay = min(30, 2**attempt)
+                if isinstance(error, urllib.error.HTTPError):
+                    status = error.code
+                    retry_after = error.headers.get('Retry-After', '') if error.headers else ''
+                    error.close()
+                    if status not in (429, 500, 502, 503, 504): raise
+                    if retry_after.isdecimal(): delay = min(60, max(delay, int(retry_after)))
+                else: status = 'transport'
+                if attempt == 5: raise
+                print(json.dumps(dict(event='cadastral-page-retry',phase=self.phase,attempt=attempt+1,status=status,delaySeconds=delay)),flush=True)
+                if time.monotonic()+delay >= self.deadline: raise ValueError('Cadastral acquisition deadline exceeded') from error
+                time.sleep(delay)
+
+    def fetch_once(self, url):
         self.check()
         if self.read:
             packet = self.read(url)
@@ -110,6 +133,8 @@ class Acquisition:
                 previous = reference
                 yield feature
             offset += len(features)
+            if offset == len(features) or offset % 25000 == 0 or not more:
+                print(json.dumps(dict(event='cadastral-page-progress',phase=self.phase,features=offset,expected=expected)),flush=True)
             if not more: break
 
     def inventory(self):
@@ -160,7 +185,9 @@ class Acquisition:
         from shapely.geometry import shape
         from shapely import make_valid, is_valid_reason
         started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        self.phase = 'inventory-before'
         before_count,before_sha = self.inventory()
+        self.phase = 'geometry'
         inventory = hashlib.sha256(); total_count = total_parts = count = part_count = 0
         db,path = self.open_shard(); bounds = [180,90,-180,-90]
         try:
@@ -192,6 +219,7 @@ class Acquisition:
             if count: self.close_shard(db,path,count,part_count,bounds,before_sha)
             else: db.close(); path.unlink()
             if (total_count,inventory.hexdigest())!=(before_count,before_sha): raise ValueError('Cadastral properties changed during acquisition')
+            self.phase = 'inventory-after'
             after=self.inventory()
             if after!=(before_count,before_sha): raise ValueError('Cadastral reference/property inventories changed')
             self.close_evidence()
