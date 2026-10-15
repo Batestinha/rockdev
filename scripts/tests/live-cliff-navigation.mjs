@@ -23,7 +23,7 @@ await mkdir(args.output,{mode:0o700});const runtime=join(args.runtime,'live-clif
 let browser,context,device,webdriver,page,cdp,restorePointer,granted=false,authenticated=false,stage='launch';
 const binding={sessionId:randomUUID(),developmentSessionId:randomUUID()};
 const report={browser:args.browser,provider:args.provider,checks:[],navigation:[],passed:false,binding};
-const check=(name,value)=>{assert(value,name);report.checks.push({name,passed:true});console.log(JSON.stringify({check:name,passed:true}));};
+const check=(name,value)=>{report.checks.push({name,passed:!!value});console.log(JSON.stringify({check:name,passed:!!value}));assert(value,name);};
 // Collect independent camera failures without skipping the rest of a bounded
 // provider session. Any failed check still makes the case and process fail.
 const cameraCheck=(name,value)=>{report.checks.push({name,passed:!!value});console.log(JSON.stringify({check:name,passed:!!value}));};
@@ -252,10 +252,24 @@ try{
   const panned=await page.evaluate(()=>window.__mobileDetail.native());
   check('native-one-finger-pan-preserved',Math.hypot(panned.position.x-pinched.position.x,panned.position.y-pinched.position.y)>.1);
   report.touchNavigation={before,pinched,panned};
-  await page.evaluate(()=>{window.__nativeMapTaps=0;window.__mobileDetail.map.addEventListener('gmp-click',()=>window.__nativeMapTaps++);});
+  // The preceding pan can leave the target over water, where the provider has
+  // no pickable mesh. Check a real tap on loaded inland geometry instead.
+  stage='native-touch-ground-picking';
+  await page.evaluate(()=>{
+   window.__mobileDetail.map.tilt=0;
+   const u=new URL(location.href);u.searchParams.set('map','-9.121,38.4345,19,0');
+   history.pushState(null,'',u);dispatchEvent(new PopStateEvent('popstate'));
+  });
+  await page.waitForTimeout(5000);await waitNativeRender();
+  await page.screenshot({path:join(args.output,'native-tap-ground-before.png')});
+  await page.evaluate(()=>{
+   window.__nativeMapTaps=[];
+   window.__mobileDetail.map.addEventListener('gmp-click',e=>window.__nativeMapTaps.push({type:e.type,target:e.target?.tagName}),{capture:true});
+  });
   if(webdriver)await page.touchscreen.tap(point.x,point.y);
   else{await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,...point,radiusX:2,radiusY:2,force:1}]});await page.waitForTimeout(70);await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
-  await page.waitForTimeout(300);check('native-map-tap-preserved',await page.evaluate(()=>window.__nativeMapTaps===1));
+  await page.waitForTimeout(600);report.nativeMapTaps=await page.evaluate(()=>window.__nativeMapTaps);
+  check('native-map-tap-preserved',report.nativeMapTaps.length===1);
  }
  stage='native-via-ferrata-overlay';
  // A separate, explicitly tagged OSM way near Sesimbra (942931968). The

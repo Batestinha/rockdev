@@ -466,6 +466,9 @@ Live traces retain focus, capture and unexpected buttonless-motion events.
 The live Google case also checks the requested zoom after terrain resolution:
 the SDK must not leave a zero-distance camera for the first touch to repair.
 Waydroid checks native pinch and one-finger pan after repeated tilt reversals.
+The tap check then moves to loaded inland terrain: the preceding pan can leave
+the target over water without a pickable provider mesh. It observes one real SDK
+click in capture, including clicks consumed by an interactive overlay.
 Google's native two-finger handling can still correct the camera abruptly at a
 close cliff, even with the requested distance restored. The live continuity
 assertion remains strict and exposes this SDK limitation. Do not hide the
