@@ -52,12 +52,24 @@ try{
   const base='http://127.0.0.1:'+port;fixture=placeCreationFixture(base,raster);
   await writeFile(join(args.output,'resources.json'),JSON.stringify({runtime,port,serial:android?serial:null}));
   if(android)assert.equal(spawnSync('adb',['-s',serial,'reverse','tcp:'+port,'tcp:'+port]).status,0);
+  const clickNative=async(selector)=>{
+    if(!webdriver){await page.locator(selector).click();return;}
+    await page.evaluate(s=>document.querySelector(s)?.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}),selector);
+    await page.waitForTimeout(350);
+    let point;
+    await until(async()=>{point=await page.evaluate(s=>{
+      const e=document.querySelector(s),r=e?.getBoundingClientRect();if(!r)return null;
+      const x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);
+      return x>0&&y>0&&x<innerWidth&&y<innerHeight&&(hit===e||e.contains(hit))?{x,y}:null;
+    },selector);return !!point;});
+    await page.touchscreen.tap(point.x,point.y);
+  };
   const clickText=async(text,selector='button')=>{
     await until(()=>page.evaluate(({text,selector})=>{
       document.querySelectorAll('[data-native-test-action]').forEach(e=>e.removeAttribute('data-native-test-action'));
       const e=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&e.textContent.trim()===text);
       if(!e)return false;e.setAttribute('data-native-test-action','1');e.scrollIntoView({block:'center'});return true;
-    },{text,selector}));await page.locator('[data-native-test-action="1"]').click();
+    },{text,selector}));await clickNative('[data-native-test-action="1"]');
   };
   const bodyText=()=>page.evaluate(()=>document.body.innerText);
   stage='workspace-ready';await page.goto(base+'/test/browser-workspace-discovery.html?creation=1&map=-9.15,38.75,17,0');
@@ -98,11 +110,11 @@ try{
   assert(!(await bodyText()).includes('A proposed place draft is retained'));assert.equal(fixture.created.size,1);record(stage);
   stage='cesium-creation';
   if(android)await clickText('Hide panel');
-  const summary=page.locator('.rockdev-map-legend > summary');
-  const opened=await page.evaluate(()=>document.querySelector('.rockdev-map-legend').open);if(!opened)await summary.click();
-  await page.locator('[role="switch"][aria-label="Enable 3D view"]').click();
+  const summary='.rockdev-map-legend > summary';
+  const opened=await page.evaluate(()=>document.querySelector('.rockdev-map-legend').open);if(!opened)await clickNative(summary);
+  await clickNative('[role="switch"][aria-label="Enable 3D view"]');
   await until(()=>page.evaluate(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready'));
-  await summary.click();await propose('Owned boulder two');await clickText('Create');
+  await clickNative(summary);await propose('Owned boulder two');await clickText('Create');
   await until(()=>Promise.resolve(fixture.created.size===2));await until(async()=>(await bodyText()).includes('Boulder saved'));
   assert.notEqual(await cursor(),'crosshair');await clickText('Open place');await page.waitForTimeout(500);
   assert(!(await bodyText()).includes('Resume photos and topos'));assert.notEqual(await cursor(),'crosshair');record(stage);
