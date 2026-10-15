@@ -13,6 +13,7 @@ import {
   RockdevGeospatialDeploymentV5Schema,
   RockdevGeospatialDeploymentV6Schema,
   RockdevGeospatialDeploymentV7Schema,
+  type RockdevGeospatialDeploymentV7,
   type RockdevGeospatialDeploymentV6,
   type RockdevGeospatialDeploymentV4,
   type RockdevGeospatialDeploymentV5,
@@ -39,7 +40,7 @@ function artifactIoPacer(): (bytes: number) => Promise<void> {
   };
 }
 
-export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5 | RockdevGeospatialDeploymentV6;
+export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5 | RockdevGeospatialDeploymentV6 | RockdevGeospatialDeploymentV7;
 export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema]);
 
 export async function readGeospatialDeploymentManifest(
