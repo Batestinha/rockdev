@@ -18,16 +18,17 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12),z.literal(13)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   navigationDatasetId:NonEmptyIdentifierSchema.optional(),
   presentation:NationalPackPresentationSchema.optional(),
   savedSectorIds:z.array(UuidSchema).max(128).optional(),
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
-  sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean().optional(),
+  sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(12), includeRouting: z.boolean().optional(),
   layerIds:z.array(z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u)).max(7),
   mapRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(), sourceSha256:Sha256Schema.optional(),
 }).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length &&
-  (r.schemaVersion===12||r.navigationDatasetId===undefined)&&
+  (r.schemaVersion>=13||r.sourceIds.length<=8)&&
+  (r.schemaVersion>=12||r.navigationDatasetId===undefined)&&
   (r.schemaVersion<7||r.layerIds.includes('lneg-geological-sheets')) &&
   (r.schemaVersion>=8 ? r.includeRouting===undefined : typeof r.includeRouting==='boolean')&&
   (r.schemaVersion>=11?Boolean(r.presentation)&&r.presentation?.localPublicationRevision===r.mapRevision:r.presentation===undefined)&&
@@ -37,15 +38,15 @@ export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema
 export const NationalMapPackFilePlanSchema = z.object({
   layerId:z.string().max(80).optional(),
   sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
-  kind: z.enum(["NAVIGATION_BUNDLE", "PMTILES", "ORTHOPHOTO_MOSAIC", "IMAGERY_PROVENANCE", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET", "GEOLOGY_USAGE",'APPROACH_NETWORK_MANIFEST','APPROACH_NETWORK_SHARD']),
-  path: z.string().regex(/^(navigation\/data\.nav|maps\/\d{1,2}\.pmtiles|imagery\/provenance\.json|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/usage\.pmtiles|geology\/[a-f0-9]{64}|approach-network\/[a-f0-9]{64}\.json)$/u),
+  kind: z.enum(["AUTHORITY_ROUTE_EVIDENCE", "NAVIGATION_BUNDLE", "PMTILES", "ORTHOPHOTO_MOSAIC", "IMAGERY_PROVENANCE", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET", "GEOLOGY_USAGE",'APPROACH_NETWORK_MANIFEST','APPROACH_NETWORK_SHARD']),
+  path: z.string().regex(/^(authority-routes\/[a-f0-9]{64}\.zip|navigation\/data\.nav|maps\/\d{1,2}\.pmtiles|imagery\/provenance\.json|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/usage\.pmtiles|geology\/[a-f0-9]{64}|approach-network\/[a-f0-9]{64}\.json)$/u),
   sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
   minimumZoom: z.number().int().min(0).max(19).nullable(),
   maximumZoom: z.number().int().min(0).max(19).nullable(),
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9","topomare.rockdev.map-pack-plan.v10","topomare.rockdev.map-pack-plan.v11","topomare.rockdev.map-pack-plan.v12"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12),z.literal(13)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7","topomare.rockdev.map-pack-plan.v8","topomare.rockdev.map-pack-plan.v9","topomare.rockdev.map-pack-plan.v10","topomare.rockdev.map-pack-plan.v11","topomare.rockdev.map-pack-plan.v12","topomare.rockdev.map-pack-plan.v13"]),
   navigationDataset:NavigationDatasetSchema.optional(),
   imagery:FrozenPackImagerySchema.optional(),
   approachNetworks:z.array(NationalPackApproachNetworkSchema).min(1).max(128).optional(),
@@ -58,18 +59,25 @@ export const NationalMapPackPlanSchema = z.object({
   const navigationFiles=p.files.filter(file=>file.kind==='NAVIGATION_BUNDLE');
   if(p.schemaVersion<12&&(p.navigationDataset!==undefined||navigationFiles.length||p.catalog.schemaVersion!==4))
     ctx.addIssue({code:'custom',message:'Outdoor catalogs and navigation bundles require pack v12'});
-  if(p.schemaVersion===12){
-    if(p.catalog.schemaVersion!==5)ctx.addIssue({code:'custom',message:'Pack v12 requires catalog v5'});
+  if(p.schemaVersion>=12){
+    if(p.catalog.schemaVersion!==(p.schemaVersion===12?5:6))ctx.addIssue({code:'custom',message:'Pack version must bind its corresponding catalog'});
     const dataset=p.navigationDataset;
     if(Boolean(dataset)!==Boolean(p.request.navigationDatasetId)||navigationFiles.length!==(dataset?1:0))ctx.addIssue({code:'custom',message:'Navigation readiness requires its complete frozen bundle'});
     if(dataset){const file=navigationFiles[0],b=p.request.bounds,c=dataset.coverage;
       if(dataset.datasetId!==p.request.navigationDatasetId||b.west<c.west||b.east>c.east||b.south<c.south||b.north>c.north||
         file?.sourceSha256!==dataset.bundle.sha256||file.sourceByteSize!==dataset.bundle.byteSize||file.path!=='navigation/data.nav'||
         file.sourceId!=='navigation:'+dataset.datasetId||file.sourceVersion!==dataset.datasetId||
-        p.catalog.schemaVersion!==5||JSON.stringify(p.catalog.navigationDatasets.find(d=>d.datasetId===dataset.datasetId))!==JSON.stringify(dataset))
+        p.catalog.schemaVersion!==5&&p.catalog.schemaVersion!==6||JSON.stringify(p.catalog.navigationDatasets.find(d=>d.datasetId===dataset.datasetId))!==JSON.stringify(dataset))
         ctx.addIssue({code:'custom',message:'Navigation bundle must match the selected coverage and catalog'});
     }
   }
+  const routeEvidence=p.files.filter(f=>f.kind==='AUTHORITY_ROUTE_EVIDENCE');
+  const routeSources=p.catalog.sources.filter(s=>s.role==='AUTHORITY_ROUTES'&&p.files.some(f=>f.sourceId===s.sourceId&&f.kind==='PMTILES'));
+  if(p.schemaVersion<13&&(routeSources.length||routeEvidence.length))ctx.addIssue({code:'custom',message:'Authority routes require pack v13'});
+  if(routeEvidence.length!==routeSources.length||routeSources.some(s=>s.role==='AUTHORITY_ROUTES'&&!routeEvidence.some(f=>
+    f.sourceId===s.sourceId+':evidence'&&f.sourceVersion===s.sourceVersion&&f.sourceSha256===s.authorityRouteSnapshot.evidence.sha256&&
+    f.sourceByteSize===s.authorityRouteSnapshot.evidence.byteSize&&f.path===`authority-routes/${s.authorityRouteSnapshot.evidence.sha256}.zip`)))
+    ctx.addIssue({code:'custom',message:'Authority routes require their exact retained evidence'});
   const provenance=p.files.filter(f=>f.kind==='IMAGERY_PROVENANCE'),mosaics=p.files.filter(f=>f.kind==='ORTHOPHOTO_MOSAIC');
   if(p.schemaVersion>=11){
     if(!p.imagery||p.imagery.localPublicationRevision!==p.request.presentation?.localPublicationRevision||
@@ -134,7 +142,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9","topomare.rockdev.map-pack.v10","topomare.rockdev.map-pack.v11","topomare.rockdev.map-pack.v12"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12),z.literal(13)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7","topomare.rockdev.map-pack.v8","topomare.rockdev.map-pack.v9","topomare.rockdev.map-pack.v10","topomare.rockdev.map-pack.v11","topomare.rockdev.map-pack.v12","topomare.rockdev.map-pack.v13"]),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -155,7 +163,7 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12)]), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7),z.literal(8),z.literal(9),z.literal(10),z.literal(11),z.literal(12),z.literal(13)]), packId: UuidSchema, requestId: UuidSchema,
   replannedFromPackId: UuidSchema.optional(),
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
@@ -207,7 +215,7 @@ export function createNationalMapPackPlan(catalog: RockdevNationalMapCatalog, in
   const files: NationalMapPackPlan["files"] = [];
   const annotations = catalog.sources.find(source => source.kind === "VECTOR_PMTILES" && source.role === "VECTOR_BASEMAP" && source.vectorSchema === "PROTOMAPS");
   if (!annotations) throw new Error("Place names and POIs are unavailable for this map download");
-  const sourceIds = [...new Set([...request.sourceIds, annotations.sourceId,...(request.schemaVersion===12?catalog.sources.filter(source=>'outdoorContract' in source&&polygonBounds(source.coverage).some(p=>boundsIntersect(p,bounds))).map(source=>source.sourceId):[])])];
+  const sourceIds = [...new Set([...request.sourceIds, annotations.sourceId,...(request.schemaVersion>=12?catalog.sources.filter(source=>('outdoorContract' in source||request.schemaVersion>=13&&source.role==='AUTHORITY_ROUTES'&&source.rights.offlineAllowed&&source.rights.redistributionAllowed)&&polygonBounds(source.coverage).some(p=>boundsIntersect(p,bounds))).map(source=>source.sourceId):[])])];
   for (const [index,sourceId] of sourceIds.entries()) {
     const source = catalog.sources.find(s => s.sourceId === sourceId);
     if (!source) throw new Error("The selected map source is unavailable");
@@ -234,6 +242,12 @@ export function createNationalMapPackPlan(catalog: RockdevNationalMapCatalog, in
         throw new Error(`${source.title} does not permit offline map downloads`);
       if (!polygonBounds(source.coverage).some(p => boundsIntersect(p,bounds))) throw new Error(`${source.title} does not cover this selection`);
       files.push({ ...common, kind: "PMTILES", sourceSha256: source.archiveSha256, sourceByteSize: source.archiveByteSize });
+      if(source.role==='AUTHORITY_ROUTES'){
+        if(request.schemaVersion<13)throw Error('Authority routes require map-pack v13');
+        const evidence=source.authorityRouteSnapshot.evidence;
+        files.push({sourceId:sourceId+':evidence',sourceVersion:source.sourceVersion,kind:'AUTHORITY_ROUTE_EVIDENCE',path:`authority-routes/${evidence.sha256}.zip`,
+          sourceSha256:evidence.sha256,sourceByteSize:evidence.byteSize,minimumZoom:null,maximumZoom:null,plannedTiles:0});
+      }
     }
   }
   if (request.schemaVersion<8 && request.includeRouting) {
@@ -293,7 +307,7 @@ export function createNationalMapPackPlan(catalog: RockdevNationalMapCatalog, in
         sourceSha256:artifact.sha256,sourceByteSize:artifact.byteSize,minimumZoom:null,maximumZoom:null,plannedTiles:0});
     }
   }
-  const navigationDataset=request.navigationDatasetId&&catalog.schemaVersion===5?catalog.navigationDatasets.find(dataset=>dataset.datasetId===request.navigationDatasetId):undefined;
+  const navigationDataset=request.navigationDatasetId&&(catalog.schemaVersion===5||catalog.schemaVersion===6)?catalog.navigationDatasets.find(dataset=>dataset.datasetId===request.navigationDatasetId):undefined;
   if(request.navigationDatasetId&&!navigationDataset)throw Error('The selected navigation area is unavailable');
   if(navigationDataset)files.push({sourceId:'navigation:'+navigationDataset.datasetId,sourceVersion:navigationDataset.datasetId,
     kind:'NAVIGATION_BUNDLE',path:'navigation/data.nav',sourceSha256:navigationDataset.bundle.sha256,sourceByteSize:navigationDataset.bundle.byteSize,

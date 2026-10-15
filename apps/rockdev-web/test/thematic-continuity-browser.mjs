@@ -15,7 +15,7 @@ import {LAND_OVERLAYS} from '@topomare/rockdev-contracts';
 const root=await mkdtemp(join(tmpdir(),'rockdev-thematic-continuity-'));
 console.log(JSON.stringify({owner:'rockdev-thematic-continuity-test',path:root,removalCondition:'finally'}));
 const snapshotId='20000000-0000-4000-8000-000000000001';
-const layer=({id,key,title},group)=>({id,key,title,group,color:'#16856f',snapshotId,status:'READY',failure:null,
+const layer=({id,key,title},group)=>({id,key,title,group,color:'#16856f',snapshotId,status:'READY',failure:null,displayReleaseId:snapshotId,sourceBindings:[],geologyRevision:null,
   selectable:false,sourceUrl:null,metadataUrl:null,attribution:'Synthetic fixture',license:'Fixture',acquiredAt:null,
   sourceDate:null,featureCount:1,tiles:`/v1/rockdev/fixture/${id}/{z}/{x}/{y}.mvt`});
 const classification=layer(LAND_OVERLAYS.classification,'PLANNING'),ownership=layer(LAND_OVERLAYS.ownership,'FORESTRY');
@@ -61,7 +61,7 @@ try{
     try{
       const url=new URL(req.url,'http://localhost'),path=url.pathname;res.setHeader('cache-control','no-store');
       if(path==='/app.js'){res.setHeader('content-type','text/javascript');res.end(bundle.outputFiles[0].contents);return;}
-      if(path==='/api/v1/rockdev/overlays'){res.setHeader('content-type','application/json');res.end(JSON.stringify({schemaVersion:1,layers:[classification,ownership]}));return;}
+      if(path==='/api/v2/rockdev/overlays'){res.setHeader('content-type','application/json');res.end(JSON.stringify({schemaVersion:2,layers}));return;}
       if(path==='/api/v1/rockdev/icnf-overlay'){res.setHeader('content-type','application/json');res.end(JSON.stringify({schemaVersion:1,processingVersion:2,layer:icnf,sources:[],expectedSources:0}));return;}
       const match=path.match(/^\/api\/v1\/rockdev\/fixture\/([^/]+)\/(\d+)\/(\d+)\/(\d+)\.mvt$/);
       if(match){const [,id,z]=match;requests.push({id,z:Number(z)});
@@ -107,19 +107,29 @@ try{
   assert(await page.evaluate(()=>window.model.features.every(f=>f.key.includes(':13:'))));
   assert.equal(await page.evaluate(()=>window.blankFrames),0);assert((await page.evaluate(()=>window.observedFrames))>0);
   await page.evaluate(()=>window.monitor=false);
+  // Legend categories take effect immediately and late tiles cannot resurrect them.
+  held=true;await page.evaluate(()=>window.zoom(14));await page.waitForTimeout(350);
+  const beforeFilter=requests.length;
+  await page.evaluate(id=>window.model.setCategories(window.model.layers.find(l=>l.id===id),[]),classification.id);
+  await page.waitForFunction(id=>window.model.features.every(f=>f.layerId!==id),classification.id);
+  assert.equal(requests.length,beforeFilter);held=false;release();await ready();
+  assert(await page.evaluate(id=>window.model.features.every(f=>f.layerId!==id),classification.id));
+  await page.evaluate(id=>window.model.setCategories(window.model.layers.find(l=>l.id===id),['1']),classification.id);
+  await page.waitForFunction(id=>window.model.features.some(f=>f.layerId===id),classification.id);
   // Toggle-off is immediate, including while a replacement request is held.
   held=true;await page.evaluate(()=>window.zoom(14));await page.waitForTimeout(350);
   await page.evaluate(id=>window.model.change({id,visible:false,opacity:.45}),ownership.id);
   await page.waitForFunction(id=>window.model.features.every(f=>f.layerId!==id),ownership.id);
   held=false;release();await page.waitForTimeout(500);
   assert(await page.evaluate(id=>window.model.features.every(f=>f.layerId!==id),ownership.id));
-  // A completed empty viewport and a minimum-zoom boundary really do clear.
+  // A complete empty response clears; coarse zooms remain renderable.
   emptyLayer=classification.id;await page.evaluate(()=>window.model.retry());
   await page.waitForFunction(id=>window.model.statuses[id]==='EMPTY',classification.id);
   assert(await page.evaluate(id=>window.model.features.every(f=>f.layerId!==id),classification.id));
-  await page.evaluate(()=>window.zoom(9));await page.waitForFunction(id=>window.model.statuses[id]==='ZOOM_IN',classification.id);
+  emptyLayer=undefined;await page.evaluate(()=>window.zoom(0));await page.waitForFunction(id=>window.model.statuses[id]==='READY',classification.id);
+  assert(await page.evaluate(id=>window.model.features.some(f=>f.layerId===id),classification.id));
   assert.deepEqual(errors,[]);
-  console.log('Thematic continuity passed: real MapLibre pixels, held tile responses, per-layer replacement, opacity without refetch, failure retention, rapid zoom cancellation, toggle-off, empty coverage and minimum zoom.');
+  console.log('Thematic continuity passed: real MapLibre pixels, held tile responses, per-layer replacement, opacity without refetch, failure retention, rapid zoom cancellation, toggle-off, empty coverage and all-zoom rendering.');
 }finally{
   held=false;release();await browser?.close();server?.closeAllConnections();
   if(server)await new Promise(resolve=>server.close(resolve));await rm(root,{recursive:true,force:true});

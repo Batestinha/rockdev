@@ -53,6 +53,11 @@ export interface TrailSegmentFacts {
 export type MapPickInput={ctrlKey?:boolean;metaKey?:boolean;pointerType?:string};
 // Shared contract: tool state remains in the workspace, not in either renderer.
 export type WorkspaceMapProps = {
+  onUserCameraGesture?:(()=>void)|undefined;
+  locationSource?:import('./map-location-service.js').MapLocationSource;
+  locationRecenterRequest?:import('./use-map-location.js').LocationRecenterRequest;
+  locationStatus?:import('./map-location-service.js').LocationStatus;
+  onLocate?:()=>void;
   navigation?:import('./navigation-controller.js').NavigationState;
   onNavigationPan?:()=>void;
   containerColors?:ContainerBoundaryColors;

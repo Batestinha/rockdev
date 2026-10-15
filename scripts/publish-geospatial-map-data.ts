@@ -12,6 +12,7 @@ import {
   RockdevGeospatialDeploymentV4Schema,
   RockdevGeospatialDeploymentV5Schema,
   RockdevGeospatialDeploymentV6Schema,
+  RockdevGeospatialDeploymentV7Schema,
   type RockdevGeospatialDeploymentV6,
   type RockdevGeospatialDeploymentV4,
   type RockdevGeospatialDeploymentV5,
@@ -39,7 +40,7 @@ function artifactIoPacer(): (bytes: number) => Promise<void> {
 }
 
 export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentV4 | RockdevGeospatialDeploymentV5 | RockdevGeospatialDeploymentV6;
-export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema]);
+export const RockdevGeospatialDeploymentManifestSchema = z.union([RockdevGeospatialDeploymentV4Schema,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema]);
 
 export async function readGeospatialDeploymentManifest(
   path: string,
@@ -247,7 +248,9 @@ async function readCurrentCatalog(root: string): Promise<RockdevNationalMapCatal
 }
 
 function catalogArtifactBinding(catalog: RockdevNationalMapCatalog, sourceId: string): unknown {
-  if(catalog.schemaVersion===5&&sourceId.startsWith('navigation:'))return catalog.navigationDatasets.find(d=>'navigation:'+d.datasetId===sourceId);
+  if((catalog.schemaVersion===5||catalog.schemaVersion===6)&&sourceId.startsWith('navigation:'))return catalog.navigationDatasets.find(d=>'navigation:'+d.datasetId===sourceId);
+  const evidence=catalog.sources.find(s=>s.role==='AUTHORITY_ROUTES'&&s.sourceId+':evidence'===sourceId);
+  if(evidence?.role==='AUTHORITY_ROUTES')return evidence.authorityRouteSnapshot.evidence;
   const graph = catalog.trailRoutingGraph;
   if (graph?.contract === "topomare.rockdev.trail-routing-graph.v2") {
     const shard = graph.shards.find((candidate) => candidate.shardId === sourceId);

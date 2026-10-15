@@ -2,16 +2,16 @@ import {describe,expect,it} from 'vitest';
 import {migrateUnderlays,readUnderlays,UNDERLAY_STORAGE_KEYS,readMapAppearance,applySavedPackBasemap,presentWorkspaceMap,TOPO_CONTOUR_SOURCE} from '../src/map-presentation.js';
 import type {WorkspaceMapProps} from '../src/workspace-map-types.js';
 describe('versioned map presentation migration',()=>{
-  it('defaults to three ordered underlays with full-opacity orthophotos only in 2D',()=>{
-    expect(migrateUnderlays([])).toEqual([{id:'lneg-rock-types',visible:false,opacity:.65},{id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1}]);
+  it('defaults to two ordered underlays with full-opacity orthophotos only in 2D',()=>{
+    expect(migrateUnderlays([])).toEqual([{id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1}]);
     expect(migrateUnderlays([],true).every(state=>!state.visible)).toBe(true);
   });
   it('merges visibility by OR and preserves the topmost enabled image opacity and position',()=>{
     const saved=[{id:'discovery-imagery',visible:false,opacity:.2},{id:'lneg-geological-sheets',visible:true,opacity:.3},
       {id:'ortofotos',visible:true,opacity:.8},{id:'lneg-rock-types',visible:false,opacity:.4}];
-    expect(migrateUnderlays(saved)).toEqual([saved[1],saved[2],saved[3]]);
+    expect(migrateUnderlays(saved)).toEqual([saved[1],saved[2]]);
     saved[0]!.visible=true;
-    expect(migrateUnderlays(saved)).toEqual([{id:'ortofotos',visible:true,opacity:.2},saved[1],saved[3]]);
+    expect(migrateUnderlays(saved)).toEqual([{id:'ortofotos',visible:true,opacity:.2},saved[1]]);
   });
   it('backs up old preferences verbatim and keeps 2D and 3D independent',()=>{
     const values=new Map<string,string>([['rockdev-map-layers-v2',JSON.stringify([{id:'discovery-imagery',visible:true,opacity:.7}])],

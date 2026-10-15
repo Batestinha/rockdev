@@ -5,11 +5,14 @@ import {useLanguage} from './language.js';
 import {memo} from 'react';
 export type TerrainTool = 'NONE' | 'ELEVATION' | 'PROFILE';
 export const MapLayerControl=memo(function MapLayerControl({viewMode,onViewModeChange,threeDUnavailableReason,threeDLoading=false,
-  budgets,onDevelopmentProvider}:{viewMode:MapViewMode;onViewModeChange:(mode:MapViewMode)=>void;
+  budgets,onDevelopmentProvider,locationEnabled,onLocationChange}:{viewMode:MapViewMode;onViewModeChange:(mode:MapViewMode)=>void;
+  locationEnabled?:boolean;onLocationChange?:(enabled:boolean)=>void;
   budgets?:readonly Map3DBudgetStatus[];onDevelopmentProvider?:(provider:Map3DProvider)=>void;
   threeDUnavailableReason?:string;threeDLoading?:boolean}) {
   const {t}=useLanguage();
   return <div className="map-layer-control">
+    {onLocationChange?<div className="map-tool-toggle"><Typography.Text>{t("Show my location")}</Typography.Text>
+      <Switch size="small" aria-label={t("Show my location")} checked={locationEnabled===true} onChange={onLocationChange}/></div>:null}
     <div className="map-tool-toggle"><Typography.Text>{t("3D view")}</Typography.Text>
       <Switch size="small" aria-label={t("Enable 3D view")} checked={viewMode!=='DGT_2D'} disabled={viewMode==='DGT_2D'&&!!threeDUnavailableReason}
         onChange={v=>onViewModeChange(v?'CESIUM_3D':'DGT_2D')}/></div>

@@ -15,7 +15,7 @@ export function readMapAppearance(storage:Pick<Storage,'getItem'>):MapAppearance
   return {twoD:{basemap:saved.twoD?.basemap==='PLAIN'?'PLAIN':'TOPOGRAPHIC',approaches:saved.twoD?.approaches!==false},
     threeD:{approaches:saved.threeD?.approaches!==false}};
 }
-export const NORMAL_UNDERLAY_IDS=['lneg-rock-types','lneg-geological-sheets','ortofotos'] as const;
+export const NORMAL_UNDERLAY_IDS=['lneg-geological-sheets','ortofotos'] as const;
 export type MapPresentation={
   basemap:MapBasemap;
   underlays:readonly MapLayerState[];
@@ -47,12 +47,12 @@ export function migrateUnderlays(input:unknown,threeD=false):MapLayerState[]{
   for(const id of NORMAL_UNDERLAY_IDS)if(!seen.has(id))next.push(id==='ortofotos'?merged:{id,visible:false,opacity:.65});
   return next;
 }
-export const UNDERLAY_STORAGE_KEYS={twoD:'rockdev-map-underlays-v3',threeD:'rockdev-map-underlays-3d-v2'} as const;
+export const UNDERLAY_STORAGE_KEYS={twoD:'rockdev-map-underlays-v4',threeD:'rockdev-map-underlays-3d-v3'} as const;
 export function readUnderlays(storage:Pick<Storage,'getItem'|'setItem'>,threeD=false):MapLayerState[]{
   const key=threeD?UNDERLAY_STORAGE_KEYS.threeD:UNDERLAY_STORAGE_KEYS.twoD;
   try{
     const current=storage.getItem(key);if(current!==null)return migrateUnderlays(JSON.parse(current),threeD);
-    const oldKeys=threeD?['rockdev-map-layers-3d-v1']:['rockdev-map-layers-v2','rockdev-map-layers-v1'];
+    const oldKeys=threeD?['rockdev-map-underlays-3d-v2','rockdev-map-layers-3d-v1']:['rockdev-map-underlays-v3','rockdev-map-layers-v2','rockdev-map-layers-v1'];
     for(const old of oldKeys){const raw=storage.getItem(old);if(raw===null)continue;
       // Preserve the original verbatim; rollback readers still own their keys.
       if(storage.getItem(key+':legacy-backup')===null)storage.setItem(key+':legacy-backup',JSON.stringify({key:old,raw}));

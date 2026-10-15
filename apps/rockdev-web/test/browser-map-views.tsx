@@ -82,7 +82,7 @@ customElements.define('test-google-polygon',FakePolygon);
 customElements.define('test-google-polygon-fallback',FakePlainPolygon);
 customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker);
 customElements.define("test-google-3d-marker",Fake3DMarker);customElements.define("test-google-pin", FakePin);
-const fakeGoogle = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, MarkerInteractiveElement:FakeMarker,Marker3DInteractiveElement: Fake3DMarker,
+const fakeGoogle = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, MarkerElement:FakeMarker, MarkerInteractiveElement:FakeMarker,Marker3DInteractiveElement: Fake3DMarker,
   Polyline3DElement:FakePolyline, Polyline3DInteractiveElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon,Polygon3DElement:FakePlainPolygon,
   AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
 const installGoogleFrame=(frame:HTMLIFrameElement)=>{const target=frame.contentWindow;if(!target)return;

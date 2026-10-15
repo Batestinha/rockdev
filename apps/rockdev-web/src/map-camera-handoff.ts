@@ -1,3 +1,5 @@
+import {locationCamera} from './map-location-artwork.js';
+import type {LocationFix} from './map-location-service.js';
 import type {MapCamera,MapCameraRequest,MapViewMode} from './map-view-policy.js';
 export type CameraReader=()=>MapCamera|undefined;
 const valid=(camera:MapCamera)=>camera.center.length===2&&[...camera.center,camera.zoom,camera.bearing].every(Number.isFinite)&&
@@ -18,6 +20,10 @@ export class MapCameraHandoff {
     this.mode=mode;this.revision++;return this.snapshot();
   }
   locate(camera:MapCamera):MapCameraRequest {if(valid(camera))this.camera=copy(camera);this.revision++;return this.snapshot();}
+  recenterLocation(fix:LocationFix,width:number,height:number,bottomInset=0):MapCameraRequest {
+    const actual=this.readers[this.mode]?.();if(actual&&valid(actual))this.camera=copy(actual);
+    return {...this.locate(locationCamera(this.camera,fix,width,height,bottomInset)),origin:'LOCATION'};
+  }
   zoomToMinimum(zoom:number):MapCameraRequest {
     const actual=this.readers[this.mode]?.();if(actual&&valid(actual))this.camera=copy(actual);
     return this.locate({...this.camera,zoom:Math.max(this.camera.zoom,zoom)});

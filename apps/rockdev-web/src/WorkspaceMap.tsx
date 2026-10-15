@@ -1,3 +1,5 @@
+import {LocateFixed,LoaderCircle} from 'lucide-react';
+import {useLanguage} from './language.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {Map3DCredentialState,Map3DProvider} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
@@ -14,14 +16,16 @@ function readCamera():MapCamera|undefined {
     return {center:[lng!,lat!],zoom:zoom!,bearing:bearing!};
 }
 export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSelectionRevision,retryRevision=0,
-  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,detailZoomRequest,...rawProps}:WorkspaceMapProps&{
+  cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,...rawProps}:WorkspaceMapProps&{
     viewMode:MapViewMode;active:boolean;cesiumSelectionRevision?:number;googleSelectionRevision?:number;retryRevision?:number;labelsEnabled:boolean;
     cesiumCredentialStates?:readonly Map3DCredentialState[];googleCredentialStates?:readonly Map3DCredentialState[];
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
-    detailZoomRequest?:{zoom:number;revision:number};
   }){
-  const props=presentWorkspaceMap(rawProps);
+  const props=presentWorkspaceMap(rawProps),{t}=useLanguage();
+  const locationControl=useRef<HTMLDivElement>(null),privateCamera=useRef(false),lastLocate=useRef<number|undefined>(undefined);
+  const navigationFollow=useRef(false);navigationFollow.current=!!props.navigation?.follow;
+  const lastPointer=useRef<{x:number;y:number}|undefined>(undefined);
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
   bridge.current??=new MapCameraHandoff(viewMode,initial.current??DEFAULT_MAP_CAMERA);
   const [shown,setShown]=useState(viewMode),[request,setRequest]=useState(()=>bridge.current!.snapshot());
@@ -34,33 +38,58 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
     // before changing hidden/active or disposing the unbilled MapLibre context.
     setRequest(bridge.current!.transition(viewMode));setShown(viewMode);
   },[viewMode,shown]);
-  const lastDetailZoom=useRef<number|undefined>(undefined);
+  useLayoutEffect(()=>{
+    const recenter=props.locationRecenterRequest;if(!active||!recenter||lastLocate.current===recenter.revision)return;
+    lastLocate.current=recenter.revision;privateCamera.current=true;clearTimeout(timer.current);
+    const root=locationControl.current?.parentElement,rect=root?.getBoundingClientRect();
+    setRequest(bridge.current!.recenterLocation(recenter.fix,rect?.width??640,rect?.height??480,props.mapBottomInset??0));
+  },[active,props.locationRecenterRequest,props.mapBottomInset]);
   useEffect(()=>{
-    if(!active||!detailZoomRequest||lastDetailZoom.current===detailZoomRequest.revision)return;
-    lastDetailZoom.current=detailZoomRequest.revision;
-    setRequest(bridge.current!.zoomToMinimum(detailZoomRequest.zoom));
-  },[active,detailZoomRequest]);
+    const root=locationControl.current?.parentElement;if(!root)return;
+    const mapTarget=(event:Event)=>event.target instanceof Element&&!!event.target.closest('[data-map-renderer]');
+    const down=(event:PointerEvent)=>{if(mapTarget(event))lastPointer.current={x:event.clientX,y:event.clientY};};
+    const move=(event:PointerEvent)=>{const p=lastPointer.current;if(p&&event.buttons&&Math.hypot(event.clientX-p.x,event.clientY-p.y)>3)privateCamera.current=false;};
+    const up=()=>{lastPointer.current=undefined;};
+    const manual=(event:Event)=>{if(mapTarget(event))privateCamera.current=false;};
+    const key=(event:KeyboardEvent)=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','+','-','='].includes(event.key))manual(event);};
+    const click=(event:MouseEvent)=>{if(event.target instanceof Element&&event.target.closest('[data-map-renderer] button'))manual(event);};
+    root.addEventListener('pointerdown',down,true);root.addEventListener('pointermove',move,true);root.addEventListener('pointerup',up,true);
+    root.addEventListener('wheel',manual,true);root.addEventListener('keydown',key,true);root.addEventListener('click',click,true);
+    return()=>{root.removeEventListener('pointerdown',down,true);root.removeEventListener('pointermove',move,true);root.removeEventListener('pointerup',up,true);
+      root.removeEventListener('wheel',manual,true);root.removeEventListener('keydown',key,true);root.removeEventListener('click',click,true);};
+  },[]);
   useEffect(()=>{
-    const pop=()=>{const camera=readCamera();if(camera)setRequest(bridge.current!.locate(camera));};
+    const pop=()=>{const camera=readCamera();privateCamera.current=false;if(camera)setRequest(bridge.current!.locate(camera));};
     window.addEventListener('popstate',pop);
     return()=>{clearTimeout(timer.current);window.removeEventListener('popstate',pop);};
   },[]);
   const publish=(mode:MapViewMode,next:MapCamera)=>{
     bridge.current!.publish(mode,request.revision,next);if(mode!==shown)return;
-    clearTimeout(timer.current);timer.current=setTimeout(()=>{
+    clearTimeout(timer.current);if(privateCamera.current||navigationFollow.current)return;timer.current=setTimeout(()=>{
+      if(privateCamera.current||navigationFollow.current)return;
       const current=bridge.current!.snapshot(),url=new URL(window.location.href);
       url.searchParams.set('map',[...current.center,current.zoom,current.bearing].map(String).join(','));
       window.history.replaceState(null,'',url);
     },250);
   };
+  const locationLabel=props.locationStatus==='LOADING'?'Finding your location…':props.locationStatus==='DENIED'?'Location permission denied':
+    props.locationStatus==='UNSUPPORTED'?'Location is not supported':props.locationStatus==='INSECURE'?'Location requires a secure connection':
+    props.locationStatus==='UNAVAILABLE'?'Location is unavailable':props.locationStatus==='STALE'?'Waiting for a fresh location':
+    props.locationStatus==='READY'?'Location active. Tap to recenter.':'Show my location';
   return <>
+    <div ref={locationControl} className="workspace-location-control" style={{bottom:Math.max(64,(props.mapBottomInset??0)+16)}} hidden={!active}>
+      <button type="button" className="workspace-location-button" aria-label={t(locationLabel)} title={t(locationLabel)}
+        aria-busy={props.locationStatus==='LOADING'} data-active={props.locationStatus==='READY'} onClick={props.onLocate}>
+        {props.locationStatus==='LOADING'?<LoaderCircle size={22} className="location-loading"/>:<LocateFixed size={22}/>}</button>
+      <span className="sr-only" role="status" aria-live="polite">{t(locationLabel)}</span>
+    </div>
     <div hidden={shown!=='DGT_2D'} data-map-renderer="maplibre">
       <PlaceMap {...props} buildingsEnabled={false} active={active&&shown==='DGT_2D'}
         {...(request.revision>0||initial.current?{cameraRequest:request}:{})}
         registerCameraReader={readers.DGT_2D} onCameraChange={next=>publish('DGT_2D',next)}/>
     </div>
     <div hidden={shown!=='CESIUM_3D'} data-map-renderer="cesium-ion">
-      <Retained3DMap {...props} provider="cesium-ion" {...(cesiumSelectionRevision?{selectionRevision:cesiumSelectionRevision}:{})}
+      <Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="cesium-ion" {...(cesiumSelectionRevision?{selectionRevision:cesiumSelectionRevision}:{})}
         {...(cesiumCredentialStates?{credentialStates:cesiumCredentialStates}:{})}
         active={active&&shown==='CESIUM_3D'} retryRevision={retryRevision} namesEnabled={labelsEnabled}
         cameraRequest={request} registerCameraReader={readers.CESIUM_3D} onCameraChange={next=>publish('CESIUM_3D',next)}
@@ -68,7 +97,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
         onFailure={message=>onFailure('cesium-ion',message)}/>
     </div>
     <div hidden={shown!=='GOOGLE_3D'} data-map-renderer="google-maps">
-      <Retained3DMap {...props} provider="google-maps" {...(googleSelectionRevision?{selectionRevision:googleSelectionRevision}:{})}
+      <Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="google-maps" {...(googleSelectionRevision?{selectionRevision:googleSelectionRevision}:{})}
         {...(googleCredentialStates?{credentialStates:googleCredentialStates}:{})}
         active={active&&shown==='GOOGLE_3D'} retryRevision={retryRevision} namesEnabled={labelsEnabled}
         cameraRequest={request} registerCameraReader={readers.GOOGLE_3D} onCameraChange={next=>publish('GOOGLE_3D',next)}

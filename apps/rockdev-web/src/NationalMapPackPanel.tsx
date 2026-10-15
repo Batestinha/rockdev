@@ -34,7 +34,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   const [error,setError]=useState<string>();const [busy,setBusy]=useState(false);const [progress,setProgress]=useState<number>();
   const [includePhotos,setIncludePhotos]=useState(false);
   const [includeNavigation,setIncludeNavigation]=useState(true);
-  const navigationArea=catalog.schemaVersion===5&&viewport?catalog.navigationDatasets.find(area=>{
+  const navigationArea=(catalog.schemaVersion===5||catalog.schemaVersion===6)&&viewport?catalog.navigationDatasets.find(area=>{
     const b=area.coverage;return viewport.west>=b.west&&viewport.east<=b.east&&viewport.south>=b.south&&viewport.north<=b.north;
   }):undefined;
   const [photoProgress,setPhotoProgress]=useState<{saved:number;total:number}>();
@@ -74,7 +74,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
         if(workspace?.schemaVersion!==14)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
       if(!mapRevision)throw Error('Wait for the map imagery publication revision before saving this area.');
-      const selection={schemaVersion:catalog.schemaVersion===5?12 as const:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
+      const selection={schemaVersion:catalog.schemaVersion===6?13 as const:catalog.schemaVersion===5?12 as const:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
         ...(includeNavigation&&navigationArea?{navigationDatasetId:navigationArea.datasetId}:{}),
         presentation:{basemap,imageryPolicy:ORTHOPHOTO_SELECTION_POLICY,localPublicationRevision:mapRevision},
         layerIds:[...new Set([...layerIds.filter(id=>id!=='ortofotos'),'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,

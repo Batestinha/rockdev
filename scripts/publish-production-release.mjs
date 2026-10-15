@@ -245,7 +245,7 @@ export function validateGeospatialAcquisitionInventory(inventory) {
       `geospatial acquisition artifact ${sourceId}`,
     );
     if (typeof sourceId !== "string" || sourceId.length < 1 || sourceId.length > 200 ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav)$/u.test(artifact.fileName ?? "") ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav|zip)$/u.test(artifact.fileName ?? "") ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
         artifact.byteSize > 64 * 1024 * 1024 * 1024) {

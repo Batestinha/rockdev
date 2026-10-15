@@ -179,7 +179,7 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
   const quantumSource=stripTypeScriptTypes(await readFile(new URL('../../services/dgt-acquisition-agent/src/quantum.ts',import.meta.url),'utf8'),{mode:'strip'})
     .replace(/^import [^\n]+;\r?$/gmu,'').replace(/^export /gmu,'');
   const {dgtQuantumMilliseconds,runDgtQuantum}=new Function('z',quantumSource+';return {dgtQuantumMilliseconds,runDgtQuantum};')(z);
-  const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", "dgtQuantumMilliseconds", "runDgtQuantum", "performance", body);
+  const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", "dgtQuantumMilliseconds", "runDgtQuantum", "performance", "PipelineIoGate", body);
 
   async function scenario({ enabled = true, runOnce = "true", failAt, signalDuring,
     workJob = "rockdev-acquisition", quantum, queuedSteps=1, refreshMilliseconds=0 } = {}) {
@@ -187,11 +187,12 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
     const listeners = new Map();
     const config = { enabled };
     const failure = new Error("bounded fixture failure");
-    let fresh = false;
+    let fresh = runOnce==='true'&&workJob==='rockdev-acquisition';
     let ticks = 0;
     let elapsed = 0;
     class Agent {
       constructor(actual) { assert.equal(actual, config); }
+      waitingForResources() { return false; }
       async initialize() { events.push("initialize"); }
       async refreshCatalog() {
         events.push("refresh");
@@ -232,19 +233,19 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
       }, log(value) {
         const result=JSON.parse(value);
         assert.equal(result.schemaVersion,'topomare.worker-result.v1');
-        assert.equal(result.outcome,'failed');
+        assert.equal(result.outcome,failAt?'failed':'progressed');
         assert.ok(!value.includes(failure.message),'worker result must not expose internal failures');
       } }, () => {
         throw new Error("one-shot or stopped entrypoint must not sleep");
-      },dgtQuantumMilliseconds,runDgtQuantum,{now:()=>elapsed});
+      },dgtQuantumMilliseconds,runDgtQuantum,{now:()=>elapsed},class { allowed(){return true;} });
     } catch (error) { rejection = error; }
     return { events, rejection, failure, exitCode:processFixture.exitCode };
   }
 
-  await t.test("enabled one-shot refreshes then claims exactly once", async () => {
+  await t.test("enabled acquisition uses its frozen catalog and claims exactly once", async () => {
     const result = await scenario();
     assert.equal(result.rejection, undefined);
-    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "claim-one", "ready", "ready"]);
+    assert.deepEqual(result.events, ["initialize", "ready", "claim-one", "ready", "ready"]);
   });
   await t.test("catalog-only light work records one snapshot without claiming acquisition", async () => {
     const result = await scenario({ workJob: "rockdev-source-refresh" });
@@ -258,7 +259,7 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
   });
   for (const failAt of ["refresh", "claim"]) {
     await t.test(`${failAt} failure remains terminal and sanitized`, async () => {
-      const result = await scenario({ failAt });
+      const result = await scenario({ failAt,workJob:failAt==='refresh'?'rockdev-source-refresh':'rockdev-acquisition' });
       assert.equal(result.rejection, undefined);
       assert.equal(result.exitCode,1);
       assert.equal(result.events.at(-1), "sanitized-error");
@@ -266,7 +267,7 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
     });
   }
   await t.test("stop during refresh does not start a queued item", async () => {
-    const result = await scenario({ signalDuring: "refresh" });
+    const result = await scenario({ signalDuring: "refresh",workJob:'rockdev-source-refresh' });
     assert.equal(result.rejection, undefined);
     assert.deepEqual(result.events, ["initialize", "ready", "refresh", "ready"]);
   });
@@ -283,7 +284,7 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
   await t.test('a scheduler admission verifies multiple inputs serially and stops when idle',async()=>{
     const result=await scenario({quantum:'780',queuedSteps:24});
     assert.equal(result.rejection,undefined);
-    assert.equal(result.events.filter(e=>e==='refresh').length,1);
+    assert.equal(result.events.filter(e=>e==='refresh').length,0);
     assert.equal(result.events.filter(e=>e==='claim-one').length,25);
   });
   await t.test('an admitted batch stops after the current file on SIGTERM',async()=>{
@@ -294,8 +295,8 @@ test("DGT bounded entrypoint uses only its scheduler allowance after refresh", a
     const result=await scenario({quantum:'780',workJob:'rockdev-source-refresh'});
     assert.equal(result.rejection,undefined);assert.equal(result.events.filter(e=>e==='claim-one').length,0);
   });
-  await t.test('catalog refresh consumes the same time allowance as acquisition',async()=>{
-    const result=await scenario({quantum:'780',refreshMilliseconds:720000});
+  await t.test('catalog refresh has a separate admission and never claims acquisition',async()=>{
+    const result=await scenario({quantum:'780',refreshMilliseconds:720000,workJob:'rockdev-source-refresh'});
     assert.equal(result.rejection,undefined);assert.equal(result.events.filter(e=>e==='claim-one').length,0);
   });
 });
@@ -809,8 +810,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
     if (sql.includes("agentImageDigest")) assert.deepEqual(parameters, [options.dgtAgentImageDigest]);
     if (sql.includes('national_map_pack_work')) {
-      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9','10'\)/u);
-      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9','10'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' IN \('5','6','7','8','9','10','11','12','13'\)/u);
+      assert.match(sql, /r\.plan->>'schemaVersion' NOT IN \('5','6','7','8','9','10','11','12','13'\)/u);
       assert.match(sql, /w\.state='READY'.*p\.expires_at>clock_timestamp\(\)/u);
       assert.match(sql, /e\.event='DELIVERY_READY'/u);
       assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);

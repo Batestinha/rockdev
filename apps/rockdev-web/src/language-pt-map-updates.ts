@@ -1,0 +1,15 @@
+export const portugueseMapUpdates:Record<string,string>={
+  'Show my location':'Mostrar a minha localização','Finding your location…':'A obter a sua localização…',
+  'Location permission denied':'Permissão de localização recusada','Location is not supported':'A localização não é suportada',
+  'Location requires a secure connection':'A localização requer uma ligação segura','Waiting for a fresh location':'À espera de uma localização atualizada',
+  'Location active. Tap to recenter.':'Localização ativa. Toque para centrar novamente.',
+  'Last downloaded':'Última transferência','Next refresh':'Próxima atualização',
+  'Official routes':'Percursos oficiais','Official route':'Percurso oficial','Official routes unavailable':'Percursos oficiais indisponíveis',
+  'Routes published by the responsible authority. Coverage is incomplete; publication does not establish current access conditions.':'Percursos publicados pela entidade responsável. A cobertura é incompleta; a publicação não confirma as condições atuais de acesso.',
+  'Publishing authority':'Entidade responsável pela publicação','Source checked':'Fonte verificada','Published update':'Atualização publicada',
+  'Homologation':'Homologação','Reported by {authority}':'Segundo {authority}','Authority source':'Fonte da entidade responsável',
+  'Reuse terms':'Condições de reutilização','Authority status: unverified':'Estatuto oficial: não verificado',
+  'No selected categories in this area.':'Não existem categorias selecionadas nesta área.',
+  'Some layers are using a simpler complete overview.':'Algumas camadas apresentam uma visão completa simplificada.',
+  'Colours show selected ownership evidence. Hidden or uncoloured areas do not establish ownership or access permission.':'As cores mostram os indícios de titularidade selecionados. As áreas ocultas ou sem cor não confirmam a titularidade nem a permissão de acesso.',
+};

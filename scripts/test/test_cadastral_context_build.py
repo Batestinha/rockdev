@@ -1,0 +1,92 @@
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+import urllib.parse
+from unittest.mock import patch
+spec=importlib.util.spec_from_file_location('cadastre',Path(__file__).parents[1]/'build-cadastral-context.py')
+cadastre=importlib.util.module_from_spec(spec);spec.loader.exec_module(cadastre)
+
+def feature(ref,x=0):
+    return dict(type='Feature',id=ref,properties=dict(nationalcadastralreference=ref,label=ref),
+        geometry=dict(type='Polygon',coordinates=[[[x,0],[x+1,0],[x+1,1],[x,1],[x,0]]]))
+
+class Fixture:
+    def __init__(self,features): self.features=features; self.requests=[]; self.pass_number=0; self.mutate=None
+    def __call__(self,url):
+        q=urllib.parse.parse_qs(urllib.parse.urlparse(url).query);offset=int(q['offset'][0]);limit=min(2,int(q['limit'][0]))
+        if offset==0:self.pass_number+=1
+        self.requests.append(q);features=copy.deepcopy(self.features[offset:offset+limit]);links=[]
+        if offset+len(features)<len(self.features):
+            links=[dict(rel='next',href=cadastre.SOURCE+'/items?offset='+str(offset+len(features)))]
+        if q.get('skipGeometry')==['true']:
+            for f in features:f['geometry']=None
+        page=dict(type='FeatureCollection',numberMatched=len(self.features),numberReturned=len(features),features=features,links=links)
+        if self.mutate:self.mutate(page,self.pass_number,offset)
+        return page
+
+class CadastralBuildTests(unittest.TestCase):
+    def build(self,fixture,root,target=1024**3):
+        work=Path(root)/'work';work.mkdir();store=Path(root)/'store';store.mkdir()
+        return cadastre.Acquisition(work,store,fixture,target).build()
+    def test_complete_inventory_shards_holes_and_source_evidence(self):
+        features=[feature('AAA%03d'%i,i*2) for i in range(5)]
+        features[0]['geometry']['coordinates'].append([[.2,.2],[.2,.4],[.4,.4],[.4,.2],[.2,.2]])
+        with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+            fixture=Fixture(features);manifest=self.build(fixture,root,target=1)
+            self.assertEqual(manifest['featureCount'],5);self.assertEqual(len(manifest['shards']),5)
+            self.assertEqual(fixture.pass_number,3);self.assertEqual(manifest['acquiredAt'],manifest['acquisitionCompletedAt'])
+            import gzip
+            from shapely import from_geojson
+            for i,shard in enumerate(manifest['shards']):
+                db=sqlite3.connect(Path(root)/'store'/shard['artifact']['key'])
+                self.assertEqual(db.execute('SELECT count(*) FROM features').fetchone()[0],1)
+                geometry=from_geojson(gzip.decompress(db.execute('SELECT geometry FROM parts').fetchone()[0]))
+                if i==0:self.assertEqual(len(geometry.interiors),1)
+                db.close()
+            self.assertTrue(manifest['sourceEvidence'])
+    def test_duplicate_truncated_count_and_pagination_fail_without_release(self):
+        mutations=[lambda p,n,o:p['features'].__setitem__(1,copy.deepcopy(p['features'][0])),
+            lambda p,n,o:p.update(numberReturned=10),lambda p,n,o:p.update(numberMatched=5+n),
+            lambda p,n,o:p.update(links=[])]
+        for mutation in mutations:
+            with self.subTest(mutation=mutation),tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+                f=Fixture([feature('AAA%03d'%i,i) for i in range(6)]);f.mutate=mutation
+                with self.assertRaises(ValueError):self.build(f,root)
+                self.assertFalse((Path(root)/'work'/'release.json').exists())
+    def test_changed_properties_between_passes_rejects_replacement(self):
+        for changed_pass in (2,3):
+            with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+                f=Fixture([feature('AAA001'),feature('AAA002',2)])
+                def mutate(page,n,offset):
+                    if n==changed_pass:page['features'][0]['properties']['label']='changed'
+                f.mutate=mutate
+                with self.assertRaisesRegex(ValueError,'changed'):self.build(f,root)
+                self.assertFalse((Path(root)/'work'/'release.json').exists())
+    def test_repair_retains_provenance_and_unrepairable_rejected(self):
+        for collapsed in (False,True):
+            with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+                f=feature('AAA001');f['geometry']['coordinates']=[[[0,0],[1,0],[2,0],[0,0]] if collapsed else [[0,0],[1,1],[0,1],[1,0],[0,0]]]
+                if collapsed:
+                    with self.assertRaises(ValueError):self.build(Fixture([f]),root)
+                else:
+                    manifest=self.build(Fixture([f]),root)
+                    db=sqlite3.connect(Path(root)/'store'/manifest['shards'][0]['artifact']['key'])
+                    props=json.loads(db.execute('SELECT properties FROM features').fetchone()[0]);db.close()
+                    self.assertEqual(props['rockdev_geometry_repair']['method'],'GEOS MakeValid linework')
+    def test_oversized_page_reduces_limit_and_deadline_interrupts(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-cadastral-fixture-') as root:
+            work=Path(root)/'work';work.mkdir();store=Path(root)/'store';store.mkdir();f=Fixture([feature('AAA001')])
+            limits=[]
+            def read(url):
+                limit=int(urllib.parse.parse_qs(urllib.parse.urlparse(url).query)['limit'][0]);limits.append(limit)
+                if limit>125:raise cadastre.OversizedPage('fixture')
+                return f(url)
+            a=cadastre.Acquisition(work,store,read);self.assertEqual(a.inventory()[0],1);self.assertEqual(limits,[1000,500,250,125])
+            a.deadline=0
+            with self.assertRaisesRegex(ValueError,'deadline'):a.inventory()
+            a.close_evidence()
+if __name__=='__main__':unittest.main()

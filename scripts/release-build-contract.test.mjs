@@ -25,7 +25,7 @@ const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-ca
   'const maps3d="/v2/rockdev/maps/3d/";fetch(maps3d+"configuration");'+
   'addEventListener("rockdev-map-3d-budget-changed",refresh);const limits=["budget_unverified","budget_limit"];'+
   'render("cesium-ion","google-maps","CESIUM_3D","GOOGLE_3D","DGT_2D");'+
-  'render("rocktypes://", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
+  'render("/v2/rockdev/overlays", "efc0df03-936b-5a52-9b8b-61c983706de3", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
   'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
 test('production rejects the retired approach editor in build inputs and image metadata',()=>{

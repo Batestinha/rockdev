@@ -2,7 +2,7 @@ import {installNavigationDataset} from './navigation-storage.js';
 import {mountOfflineGeology} from './offline-geology.js';
 import {mountFrozenMapLayers} from "./offline-map-layers.js";
 import {
-  canonicalJson,mapCatalogV4,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
+  canonicalJson,mapCatalogV4,mapCatalogV5,assertPackImageryProvenance, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, type OfflineGeologyPacket, boundsIntersect, polygonBounds, createNationalMapPackPlan,
   NationalMapPackManifestSchema, GeographicOfflineRegionSchema, type GeographicOfflineRegion,
   type NationalMapPackManifest,
   type RockdevNationalMapCatalog,
@@ -313,7 +313,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5|6|7|8|9|10|11|12; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6|7|8|9|10|11|12|13; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
   navigation?:{id:string;datasetId:string}|undefined;
 }
@@ -347,8 +347,8 @@ export async function verifyAndMountNationalMapPack(
       // Legacy bundles retain their frozen catalog, including retired sources
       // that were never selected. Compare only the maps this bundle will mount;
       // their complete source and coverage bindings must still be approved.
-      const approvedCatalog=manifest.schemaVersion<12?mapCatalogV4(catalog):catalog;
-      const legacyProjection=manifest.schemaVersion<8||(catalog.schemaVersion===5&&manifest.schemaVersion<12);
+      const approvedCatalog=manifest.schemaVersion<12?mapCatalogV4(catalog):manifest.schemaVersion===12?mapCatalogV5(catalog):catalog;
+      const legacyProjection=manifest.schemaVersion<8||((catalog.schemaVersion===5||catalog.schemaVersion===6)&&manifest.schemaVersion<12)||(catalog.schemaVersion===6&&manifest.schemaVersion===12);
       if(!legacyProjection && canonicalJson(manifest.plan.catalog)!==canonicalJson(approvedCatalog))
         throw new Error("Use the saved map data that belongs to this bundle before mounting it");
       if(legacyProjection){
@@ -413,7 +413,7 @@ export async function verifyAndMountNationalMapPack(
           canonicalJson(geology.bounds)!==canonicalJson(manifest!.plan.request.bounds)||geology.revision!==manifest!.plan.geology?.revision||
           geology.releaseId!==manifest!.plan.geology?.releaseId||geology.manifestSha256!==manifest!.plan.geology?.manifestSha256)
           throw Error('Offline geology differs from its frozen release or extent');
-      } else if(binding.kind==='GEOLOGY_ASSET'){
+      } else if(binding.kind==='GEOLOGY_ASSET'||binding.kind==='AUTHORITY_ROUTE_EVIDENCE'){
         if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw Error('Carta document differs from its retained original');
       } else if(binding.kind==="GEOGRAPHIC_SEARCH") {
         if(entry.byteSize>32*1024**2)throw new Error("Offline place search exceeds its byte bound");
@@ -443,7 +443,7 @@ export async function verifyAndMountNationalMapPack(
   }
   // Validate all bytes before publishing any source into the map protocol.
   const mapBindings=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind==='NAVIGATION_BUNDLE'||binding.kind==='IMAGERY_PROVENANCE'||binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
+    if(binding.kind==='AUTHORITY_ROUTE_EVIDENCE'||binding.kind==='NAVIGATION_BUNDLE'||binding.kind==='IMAGERY_PROVENANCE'||binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="GEOLOGY_USAGE"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES"||binding.kind==='APPROACH_NETWORK_MANIFEST'||binding.kind==='APPROACH_NETWORK_SHARD')return [];
     const source=manifest.plan.catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the source index");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`

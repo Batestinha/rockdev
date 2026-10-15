@@ -1,6 +1,6 @@
 import {checkpointAcquisition,withAcquisitionMutation} from './rockdev/scanning-work-lifecycle.js';
 import {NavigationService,NavigationError} from './rockdev/navigation-service.js';
-import {mapCatalogV4,RockdevMapCatalogV5Schema,type RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
+import {mapCatalogV4,mapCatalogV5,RockdevMapCatalogV6Schema,type RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
 import {MapPreferencesService,MapPreferencesConflict} from './rockdev/map-preferences-service.js';
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import {localizeContainerNames} from './rockdev/container-names.js';
@@ -360,11 +360,11 @@ export function createServer(input: {
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);
   const nationalCatalog=input.mapCatalog?mapCatalogV4(input.mapCatalog):undefined;
   const navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,input.mapCatalog?.territory):undefined;
-  const publicMapCatalog=nationalCatalog?RockdevMapCatalogV5Schema.parse({...nationalCatalog,
-    schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',trailRoutingGraph:undefined,
-    navigationEnabled:Boolean(navigation)||(Boolean(input.offlineNavigationEnabled)&&input.mapCatalog?.schemaVersion===5&&input.mapCatalog.navigationDatasets.length>0),
+  const publicMapCatalog=nationalCatalog?RockdevMapCatalogV6Schema.parse({...nationalCatalog,
+    schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6',trailRoutingGraph:undefined,
+    navigationEnabled:Boolean(navigation)||(Boolean(input.offlineNavigationEnabled)&&(input.mapCatalog?.schemaVersion===5||input.mapCatalog?.schemaVersion===6)&&input.mapCatalog.navigationDatasets.length>0),
     sources:input.outdoorMapEnabled?input.mapCatalog!.sources:nationalCatalog.sources,
-    navigationDatasets:input.offlineNavigationEnabled&&input.mapCatalog?.schemaVersion===5?input.mapCatalog.navigationDatasets:[],
+    navigationDatasets:input.offlineNavigationEnabled&&(input.mapCatalog?.schemaVersion===5||input.mapCatalog?.schemaVersion===6)?input.mapCatalog.navigationDatasets:[],
   }):undefined;
   const mapLayers=new MapLayerService(input.pool);
   const nationalTiles=nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
@@ -792,9 +792,13 @@ export function createServer(input: {
 
   registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
-  server.get('/v5/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+  server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);
+  }));
+  server.get('/v5/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
+    return reply.header('cache-control','private, no-store').send(mapCatalogV5(publicMapCatalog));
   }));
   server.post('/v4/rockdev/navigation/route',{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     reply.header('cache-control','private, no-store');
@@ -1123,7 +1127,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6,7,8,9,10,11,12]){
+  for(const version of [5,6,7,8,9,10,11,12,13]){
   if(version>=8)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });

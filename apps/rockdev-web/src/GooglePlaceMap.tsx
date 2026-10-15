@@ -1,3 +1,5 @@
+import {authorityRouteHit} from './map-hits.js';
+import {attachGoogleLocation} from './google-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {GoogleThematicScene} from './google-thematic-features.js';
@@ -70,22 +72,31 @@ export function GooglePlaceMap(props: Props) {
       const instance=map.current;if(!instance)return camera.current;
       const {lat,lng}=instance.center;
       if(![lat,lng,instance.range,instance.heading].every(Number.isFinite))return camera.current;
-      return {center:[lng,lat],zoom:googleZoom(lat,instance.range,cameraHeight()),bearing:instance.heading};
+      return {center:[lng,lat],zoom:googleZoom(lat,instance.range,cameraHeight()),bearing:instance.heading,tilt:instance.tilt};
     });
     return()=>props.registerCameraReader?.(undefined);
   },[props.registerCameraReader]);
   const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
   const map = useRef<GoogleMapElement | undefined>(undefined);
+  const [revision, setRevision] = useState(0);
   const [thematicScene]=useState(()=>new GoogleThematicScene());
   useEffect(()=>()=>thematicScene.clear(),[thematicScene]);
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!props.active)return;const doc=instance.ownerDocument;let start:[number,number]|undefined;
+    const down=(event:PointerEvent)=>{start=[event.clientX,event.clientY];};
+    const move=(event:PointerEvent)=>{if(start&&Math.hypot(event.clientX-start[0],event.clientY-start[1])>3){latest.current.onUserCameraGesture?.();start=undefined;}};
+    const up=()=>{start=undefined;},wheel=()=>latest.current.onUserCameraGesture?.();
+    doc.addEventListener('pointerdown',down,true);doc.addEventListener('pointermove',move,true);doc.addEventListener('pointerup',up,true);doc.addEventListener('wheel',wheel,{capture:true,passive:true});
+    return()=>{doc.removeEventListener('pointerdown',down,true);doc.removeEventListener('pointermove',move,true);doc.removeEventListener('pointerup',up,true);doc.removeEventListener('wheel',wheel,true);};
+  },[props.active,revision]);
+
   // The SDK host fills the map's border box; the wrapper's clientHeight can
   // differ. Camera conversions must use the actual native viewport.
   const cameraHeight=()=>map.current?.clientHeight||mapHost.current?.clientHeight||container.current?.clientHeight||700;
   const library = useRef<GoogleMaps3DLibrary | undefined>(undefined);
   const session = useRef<GoogleMapSession | undefined>(undefined);
   const camera = useRef<MapCamera>(DEFAULT_MAP_CAMERA);
-  const [revision, setRevision] = useState(0);
   const [sceneReady,setSceneReady]=useState(false);
   const [zoom, setZoom] = useState(11);
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
@@ -125,6 +136,7 @@ export function GooglePlaceMap(props: Props) {
     if(!p.onMapHits)return;
     const targets:MapHitTarget[]=[];
     for(const {item} of markers.current.values())if(item.hits)targets.push({geometry:{type:'Point',coordinates:item.coordinate},pointRadius:item.size/2,hits:item.hits});
+    for(const feature of p.thematicFeatures??[])if(feature.authorityRoute){const hit=authorityRouteHit(feature.authorityRoute,feature.geometry);targets.push({geometry:feature.geometry,hits:()=>[hit]});}
     for(const {hit} of osmElements.current.values())if(hit)targets.push({geometry:hit.geometry,hits:()=>[hit]});
     for(const footprint of p.containerFootprints??[])if(footprint.interactive)targets.push({geometry:footprint.place.footprint,hits:()=>[placeMapHit(footprint.place)!]});
     for(const hit of coverageHits.current)targets.push({geometry:hit.geometry,hits:()=>[hit]});
@@ -172,6 +184,9 @@ export function GooglePlaceMap(props: Props) {
     [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);
   const placesById=useMemo(()=>new Map(props.hierarchyPlaces.map(place=>[place.placeId,place])),[props.hierarchyPlaces]);
 
+  useEffect(()=>{const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active||!props.locationSource)return;
+    return attachGoogleLocation(instance,sdk,props.locationSource);
+  },[revision,props.active,props.locationSource]);
   function moveCamera(next: MapCamera) {
     const instance = map.current;
     if (!instance) return;
@@ -183,7 +198,7 @@ export function GooglePlaceMap(props: Props) {
     // has not rendered yet. Move to the requested view first, then resolve its
     // ground altitude when that scene is ready.
     instance.center={lng:next.center[0],lat:next.center[1]};
-    instance.heading=next.bearing;
+    instance.heading=next.bearing;if(next.tilt!==undefined)instance.tilt=next.tilt;
     instance.range=googleRange(next,cameraHeight());
     cameraFrame.current=requestAnimationFrame(()=>{
       cameraFrame.current=undefined;
@@ -397,7 +412,8 @@ export function GooglePlaceMap(props: Props) {
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active){thematicScene.clear();return;}
     try{thematicScene.sync(sdk,instance,props.thematicFeatures??[],point=>{
-      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});});}
+      if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});},(event,feature)=>{
+        if(feature.authorityRoute)dispatchGoogleHits(event,[authorityRouteHit(feature.authorityRoute,feature.geometry)],geometryCoordinates(feature.geometry)[0]);});}
     catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
   },[props.active,props.thematicFeatures,revision,thematicScene]);
 

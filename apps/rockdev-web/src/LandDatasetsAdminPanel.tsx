@@ -10,8 +10,8 @@ export function LandDatasetsAdminPanel({online,active}:{online:boolean;active:bo
   },[active,online,revision]);
   return <section><h4>{t('Land context datasets')}</h4>{error?<Alert type="error" message={error}/>:null}
     {data?.sources.map(s=><article key={s.key}><strong>{s.title}</strong><p>{t(s.state)}{s.release?` · ${s.release.featureCount.toLocaleString()} · ${s.release.acquiredAt.slice(0,10)}`:''}</p>
-      {s.failure?<small>{s.failure}</small>:null}<Button disabled={!online||busy||s.state==='BUILDING'||s.state==='PENDING'} onClick={()=>{
-        setBusy(true);void coordinateRequest('land-datasets/refresh',{key:s.key}).then(()=>setRevision(v=>v+1)).catch(e=>setError(String(e))).finally(()=>setBusy(false));
+      {s.nextRefreshAt?<p>{t('Next refresh')}: {new Date(s.nextRefreshAt).toLocaleString()}</p>:null}{s.failure?<small>{s.failure}</small>:null}<Button disabled={!online||busy||s.state==='BUILDING'||s.state==='PENDING'} onClick={()=>{
+        setBusy(true);void coordinateRequest('land-datasets/refresh',{key:s.key},undefined,2).then(()=>setRevision(v=>v+1)).catch(e=>setError(String(e))).finally(()=>setBusy(false));
       }}>{t(s.state==='UNCONFIGURED'?'Acquire dataset':'Refresh dataset')}</Button></article>)}
   </section>;
 }

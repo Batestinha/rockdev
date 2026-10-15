@@ -9,7 +9,7 @@ RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable
 COPY --chown=62004:62004 services/land-data-worker/dist /app/services/land-data-worker/dist
 COPY --chown=62004:62004 services/land-data-worker/package.json /app/services/land-data-worker/package.json
 COPY --chown=62004:62004 packages/contracts/dist /app/packages/contracts/dist
-COPY --chmod=0555 scripts/build-land-context.py /workspace/scripts/build-land-context.py
+COPY --chmod=0555 scripts/build-land-context.py scripts/build-cadastral-context.py /workspace/scripts/
 RUN /opt/geospatial/bin/python -c 'import pyproj,shapely; assert hasattr(shapely,"from_wkb")'
 ENTRYPOINT ["node","/app/services/land-data-worker/dist/main.js"]
 USER 62004:62004
@@ -23,8 +23,8 @@ COPY --from=retained-operator /src /src
 COPY services/land-data-worker/dist /src/services/land-data-worker/dist
 COPY services/land-data-worker/package.json /src/services/land-data-worker/package.json
 COPY packages/contracts/dist /src/packages/contracts/dist
-COPY scripts/build-land-context.py /src/scripts/build-land-context.py
-COPY db/migrations/281_coordinate_context.sql /src/db/migrations/281_coordinate_context.sql
+COPY scripts/build-land-context.py scripts/build-cadastral-context.py /src/scripts/
+COPY db/migrations /src/db/migrations
 COPY scripts/initialize-coordinate-context.ts /src/scripts/initialize-coordinate-context.ts
 COPY services/api/src /src/services/api/src
 WORKDIR /src

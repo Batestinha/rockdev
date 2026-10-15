@@ -3,12 +3,13 @@ const requireValue=(condition,message)=>{if(!condition)throw new Error(`national
 const canonical=value=>value===null||typeof value!=="object"?JSON.stringify(value):Array.isArray(value)?`[${value.map(canonical).join(",")}]`:
   `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
 export function validateNationalGeospatialDeployment(manifest,environment) {
-  const outdoor=manifest.schemaVersion===6&&manifest.contract==='topomare.rockdev.geospatial-deployment.v6';
+  const authority=manifest.schemaVersion===7&&manifest.contract==='topomare.rockdev.geospatial-deployment.v7';
+  const outdoor=authority||manifest.schemaVersion===6&&manifest.contract==='topomare.rockdev.geospatial-deployment.v6';
   const retirement=manifest.schemaVersion===5&&manifest.contract==="topomare.rockdev.geospatial-deployment.v5";
   requireValue(outdoor||retirement||(manifest.schemaVersion===4&&manifest.contract==="topomare.rockdev.geospatial-deployment.v4"),"version");
   const catalog=manifest.catalog;
   requireValue(manifest.environment==="PRODUCTION"&&manifest.usageClass==="NON_COMMERCIAL"&&manifest.publicMapOrigin==="https://rockdev.topomare.de","scope");
-  requireValue((outdoor?catalog?.schemaVersion===5&&catalog.contract==='topomare.rockdev.map-catalog.v5':catalog?.schemaVersion===4&&catalog.contract==='topomare.rockdev.map-catalog.v4')&&catalog.use==="NON_COMMERCIAL","catalog");
+  requireValue((authority?catalog?.schemaVersion===6&&catalog.contract==='topomare.rockdev.map-catalog.v6':outdoor?catalog?.schemaVersion===5&&catalog.contract==='topomare.rockdev.map-catalog.v5':catalog?.schemaVersion===4&&catalog.contract==='topomare.rockdev.map-catalog.v4')&&catalog.use==="NON_COMMERCIAL","catalog");
   requireValue(typeof manifest.previousCatalogVersion==="string"&&manifest.previousCatalogVersion!==catalog.catalogVersion,"revision");
   requireValue(Array.isArray(catalog.sources)&&catalog.sources.length<=1000&&Array.isArray(catalog.coverage)&&catalog.coverage.length<=10000,"bounded_catalog");
   requireValue(new Set(catalog.sources.map(s=>s.sourceId)).size===catalog.sources.length,"source_ids");
@@ -28,6 +29,14 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
   requireValue(artifacts.size===manifest.artifacts.length&&new Set(manifest.artifacts.map(a=>a.fileName)).size===artifacts.size&&new Set(manifest.artifacts.map(a=>a.artifactId)).size===artifacts.size,"artifact_ids");
   const bindings=catalog.sources.filter(s=>"archiveUrl" in s);
   for(const s of bindings)requireValue(s.rights?.redistributionAllowed===true,"redistribution_rights");
+  if(authority)for(const source of catalog.sources.filter(s=>s.role==='AUTHORITY_ROUTES')){
+    const snapshot=source.authorityRouteSnapshot,e=snapshot?.evidence;
+    requireValue(source.kind==='VECTOR_PMTILES'&&source.vectorSchema==='ROCKDEV_AUTHORITY_ROUTES_V1'&&source.sourceLayer==='authority_routes'&&
+      source.minimumZoom===0&&snapshot?.contract==='topomare.rockdev.authority-routes.v1'&&source.sourceId==='authority-routes-'+snapshot.sourceKey&&
+      /^[a-f0-9]{64}$/.test(snapshot.snapshotSha256)&&Number.isInteger(snapshot.featureCount)&&snapshot.featureCount>0&&snapshot.featureCount<=5000&&
+      /^[a-f0-9]{64}$/.test(e?.sha256)&&Number.isSafeInteger(e?.byteSize)&&e.byteSize>0&&e.byteSize<=256*1024**2,'authority_source');
+    bindings.push({sourceId:source.sourceId+':evidence',archiveUrl:e.url,archiveSha256:e.sha256,archiveByteSize:e.byteSize});
+  }
   if(outdoor){
     for(const source of catalog.coverage)for(const [index,archive] of source.hosted.entries()){
       requireValue(source.rights?.redistributionAllowed===true,'hosted_redistribution_rights');
@@ -63,8 +72,8 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
   if(retirement||outdoor){
     requireValue(!routing&&/^[a-f0-9]{64}$/.test(manifest.previousManifestSha256),"retirement_evidence");
     requireValue(Array.isArray(manifest.retiredArtifacts)&&(outdoor||manifest.retiredArtifacts.length>0)&&manifest.retiredArtifacts.length<=4096,"retired_graphs");
-    for(const old of manifest.retiredArtifacts)requireValue(old.fileName.endsWith('.pbf')&&/^[a-f0-9]{64}$/.test(old.sha256)&&
-      Number.isSafeInteger(old.byteSize)&&old.byteSize>0&&!artifacts.has(old.sourceId)&&
+    for(const old of manifest.retiredArtifacts)requireValue((outdoor?/\.(pbf|pmtiles|nav|zip)$/.test(old.fileName):old.fileName.endsWith('.pbf'))&&/^[a-f0-9]{64}$/.test(old.sha256)&&
+      Number.isSafeInteger(old.byteSize)&&old.byteSize>0&&(outdoor?!manifest.artifacts.some(a=>a.artifactId===old.artifactId):!artifacts.has(old.sourceId))&&
       old.acquisitionUrl===`${manifest.publicMapOrigin}/acquisition/${old.fileName}`&&
       (outdoor||manifest.changedArtifactIds.includes(old.artifactId)),"retired_graph_identity");
   }
@@ -72,7 +81,7 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
   for(const b of bindings) {
     const a=artifacts.get(b.sourceId);
     requireValue(a&&a.sha256===b.archiveSha256&&a.byteSize===b.archiveByteSize&&/^[a-f0-9]{64}$/.test(a.sha256)&&Number.isSafeInteger(a.byteSize)&&a.byteSize>0&&a.byteSize<=64*1024**3,"artifact_binding");
-    requireValue(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(pmtiles|pbf|nav)$/.test(a.fileName)&&b.archiveUrl===`${manifest.publicMapOrigin}/maps/${a.fileName}`&&a.acquisitionUrl===`${manifest.publicMapOrigin}/acquisition/${a.fileName}`,"artifact_path");
+    requireValue(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(pmtiles|pbf|nav|zip)$/.test(a.fileName)&&b.archiveUrl===`${manifest.publicMapOrigin}/maps/${a.fileName}`&&a.acquisitionUrl===`${manifest.publicMapOrigin}/acquisition/${a.fileName}`,"artifact_path");
   }
   requireValue(catalog.sources.every(s=>!s.sourceId.startsWith("arrabida-")&&!(s.role==="IMAGERY_BASEMAP"&&"archiveUrl" in s)),"retired_regional_archives");
   if(!outdoor)requireValue(catalog.coverage.every(c=>c.product!=="ORTHOPHOTO"||c.hosted.length===0),"online_orthophotos");
@@ -81,7 +90,7 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
   for(const [list,available] of [[manifest.changedCatalogIds,catalogIds],[manifest.changedArtifactIds,retirement||outdoor?new Set([...artifactIds,...manifest.retiredArtifacts.map(a=>a.artifactId)]):artifactIds]])requireValue(Array.isArray(list)&&list.length>0&&new Set(list).size===list.length&&list.every(id=>available.has(id)),"changed_ids");
   requireValue(Array.isArray(manifest.nationalDerivations)&&manifest.nationalDerivations.length>0&&manifest.nationalDerivations.length<=100,"derivations");
   for(const d of manifest.nationalDerivations) {
-    requireValue(["NATIONAL_DSM","NATIONAL_TRAILS","NATIONAL_IMAGERY","MAINLAND_TOPOGRAPHIC_DISPLAY",...(outdoor?["OUTDOOR_DISPLAY","VALHALLA_NAVIGATION"]:[])].includes(d.kind)&&createHash("sha256").update(canonical(d.receipt)).digest("hex")===d.receiptSha256,"receipt_digest");
+    requireValue(["NATIONAL_DSM","NATIONAL_TRAILS","NATIONAL_IMAGERY","MAINLAND_TOPOGRAPHIC_DISPLAY",...(outdoor?["OUTDOOR_DISPLAY","VALHALLA_NAVIGATION"]:[]),...(authority?["AUTHORITY_ROUTES"]:[])].includes(d.kind)&&createHash("sha256").update(canonical(d.receipt)).digest("hex")===d.receiptSha256,"receipt_digest");
     requireValue(Array.isArray(d.outputs)&&d.outputs.length>0&&d.outputs.every(o=>[...manifest.artifacts,...(retirement||outdoor?manifest.retiredArtifacts:[])].some(a=>a.artifactId===o.artifactId&&a.sha256===o.sha256)),"receipt_outputs");
   }
   if(outdoor){
@@ -90,5 +99,9 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
     for(const source of catalog.sources.filter(s=>s.outdoorContract))requireValue(manifest.nationalDerivations.some(d=>d.kind==='OUTDOOR_DISPLAY'&&
       d.receipt.archive?.sha256===source.archiveSha256&&d.receipt.source?.snapshotAt===source.osmTimestamp),'outdoor_receipt_binding');
   }
+  if(authority)for(const source of catalog.sources.filter(s=>s.role==='AUTHORITY_ROUTES'))requireValue(manifest.nationalDerivations.some(d=>d.kind==='AUTHORITY_ROUTES'&&
+    canonical(d.receipt.snapshot)===canonical(source.authorityRouteSnapshot)&&
+    d.outputs.some(o=>o.artifactId===artifacts.get(source.sourceId)?.artifactId&&o.sha256===source.archiveSha256)&&
+    d.outputs.some(o=>o.artifactId===artifacts.get(source.sourceId+':evidence')?.artifactId&&o.sha256===source.authorityRouteSnapshot.evidence.sha256)),'authority_receipt_binding');
   if(environment)requireValue(!["ROCKDEV_MAP_IMAGERY_FILE_NAME","ROCKDEV_MAP_GEOLOGY_FILE_NAME","ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME"].some(k=>environment.has(k)),"retired_map_environment");
 }

@@ -1,5 +1,6 @@
 import {useMapPickInput} from './use-map-pick-input.js';
 import {updateThematicLayers} from './map-thematic-layers.js';
+import {attachMapLibreLocation} from './maplibre-location-overlay.js';
 import {applyNavigationMap,followNavigationMap} from './navigation-map.js';
 import {outdoorSources,outdoorMapLayers,applyOutdoorMap,inspectOutdoorLabels,installOutdoorImages} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
@@ -630,7 +631,7 @@ export function applyTerrainSource(
 
 export function PlaceMap({
   hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,thematicFeatures=[],
-  navigation,onNavigationPan,mapCatalog, baseSourceId, overlaySourceIds,
+  navigation,onNavigationPan,locationSource,mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   onNodeSelect, selectedNodeKey, selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS, exploreNode, fanNode,
@@ -1248,6 +1249,9 @@ export function PlaceMap({
   }, [active, cameraRequest, mapRevision, mapRevealRevision]);
 
   const lastNavigationRoute=useRef<import('@stadiamaps/ferrostar').Route|undefined>(undefined);
+  useEffect(()=>{const instance=map.current;if(!instance||!loaded.current||!locationSource||!active)return;
+    return attachMapLibreLocation(instance,locationSource);
+  },[mapRevision,locationSource,active]);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!navigation)return;
     applyNavigationMap(instance,navigation);

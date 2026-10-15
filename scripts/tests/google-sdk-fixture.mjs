@@ -38,7 +38,7 @@ export function installGoogleSdkFixture(){
     if('path' in options||'innerPaths' in options)throw Error('Set polygon geometry after construction');Object.assign(this,options);}}
   for(const [name,Type] of [['map',MapElement],['marker',Marker],['pin',Pin],['line',Line],['polygon',Polygon]])
     customElements.define('fixture-google-'+name,Type);
-  const sdk={Map3DElement:MapElement,Marker3DInteractiveElement:Marker,PinElement:Pin,
+  const sdk={Map3DElement:MapElement,MarkerElement:Marker,Marker3DInteractiveElement:Marker,PinElement:Pin,
     Polyline3DElement:Line,Polyline3DInteractiveElement:Line,Polygon3DElement:Polygon,Polygon3DInteractiveElement:Polygon,
     AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND',RELATIVE_TO_GROUND:'RELATIVE_TO_GROUND'}};
   window.google={maps:{importLibrary:async()=>sdk}};

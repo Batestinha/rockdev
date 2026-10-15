@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import {ownershipCategory,combinedOwnership,incultoEstimate} from '../src/rockdev/land-context-service.js';
-import {CadastralContextService} from '../src/rockdev/cadastral-context-service.js';
+import {LegacyCadastralContextService as CadastralContextService} from '../src/rockdev/legacy-cadastral-context-service.js';
 import type {LandRecord} from '@topomare/rockdev-contracts';
 const record=(code:string,verified=true)=>({properties:{cos25v1_n4_c:code,rockdev_cos_code_verified:verified}} as unknown as LandRecord);
 const geometry={type:'Polygon',coordinates:[[[0,0],[4,0],[4,4],[0,4],[0,0]],[[1,1],[3,1],[3,3],[1,3],[1,1]]]};

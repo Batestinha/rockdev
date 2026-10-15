@@ -8,7 +8,7 @@ type Source={release:LandRelease;stale:boolean};
 type Refloa={id:string;key:string;acquired_at:Date;feature_count:number;next_refresh_at:Date|null};
 export async function landOverlayModel(db:DiscoveryDatabase){
   const rows=(await db.query(`SELECT s.key,s.state,s.next_refresh_at,r.manifest FROM rockdev.land_data_sources s
-    JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.enabled ORDER BY s.key`)).rows;
+    JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.enabled AND s.key IN ('cos2025','ifap-baldios2025') ORDER BY s.key`)).rows;
   const local=new Map<string,Source>(rows.map(r=>[r.key,{release:LandReleaseSchema.parse(r.manifest),stale:r.state!=='READY'||r.next_refresh_at<=new Date()}]));
   const refloa=(await db.query<Refloa>(`SELECT s.id,p.key,s.acquired_at,s.feature_count,p.next_refresh_at
     FROM rockdev.scanning_source_packages p JOIN rockdev.overlay_sources o ON o.source_id=p.id
@@ -79,7 +79,8 @@ export class LandOverlayService {
     const model=await landOverlayModel(db),layer=descriptor(kind,model);
     // Revalidate active source/revocation state before serving cached geometry.
     if(!layer||layer.snapshotId!==p.snapshotId)discoveryFail('overlay_object_unavailable','Land overlay release unavailable');
-    if(p.z<LAND_OVERLAYS[kind].minimumZoom)throw new LandOverlayDetailError();
+    // Compatibility for pre-v2 clients; normal maps now use immutable all-zoom display releases.
+    if(p.z<(kind==='classification'?12:10))throw new LandOverlayDetailError();
     const key=[p.sourceId,p.snapshotId,p.z,p.x,p.y].join(':'),cached=this.cache.get(key);if(cached)return cached;
     const scale=2**p.z,longitude=(x:number)=>x/scale*360-180,latitude=(y:number)=>Math.atan(Math.sinh(Math.PI*(1-2*y/scale)))*180/Math.PI;
     const source=model.local.get(kind==='classification'?'cos2025':'ifap-baldios2025');

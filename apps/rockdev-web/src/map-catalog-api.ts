@@ -10,9 +10,10 @@ import { parseServerContract } from "./server-contract.js";
 
 export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevNationalMapCatalog> {
   let response = await apiRequest(
-    "/v5/rockdev/map-catalog",
+    "/v6/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
+  if(response.status===404)response=await apiRequest("/v5/rockdev/map-catalog",signal?{signal}:undefined);
   if(response.status===404)response=await apiRequest("/v4/rockdev/map-catalog",signal?{signal}:undefined);
   if (!response.ok) throw new Error(`map data request failed (${response.status})`);
   return parseServerContract(RockdevNationalMapCatalogSchema, await response.json(), "map data");

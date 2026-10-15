@@ -1,3 +1,4 @@
+import {attachCesiumLocation} from './cesium-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {startTransition,useEffect,useRef,useState} from 'react';
 import {Cartesian2,Cartographic,KeyboardEventModifier,Cesium3DTileset,Credit,Resource,ScreenSpaceEventHandler,ScreenSpaceEventType,Viewer} from 'cesium';
@@ -76,7 +77,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const moveCamera=(next:MapCamera,pitch?:number,height?:number)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
     const exactHeight=tiles.current?.getHeight(Cartographic.fromDegrees(...next.center),v.scene);
-    camera.current=next;const placement=moveSceneCamera(v,next,pitch,exactHeight??height);cameraAnchor.current?.set(placement);
+    camera.current=next;const placement=moveSceneCamera(v,next,pitch??(next.tilt===undefined?undefined:(next.tilt-90)*Math.PI/180),exactHeight??height);cameraAnchor.current?.set(placement);
   };
   const fitCamera=(coordinates:readonly (readonly number[])[],maximumZoom=18)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
@@ -304,6 +305,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     });
     return()=>{abort.abort();v.canvas.removeEventListener('pointerdown',cancel);v.canvas.removeEventListener('wheel',cancel);};
   },[props.active,props.cameraRequest?.revision,revision]);
+  useEffect(()=>{const v=viewer.current;if(!v||v.isDestroyed()||!props.active||!props.locationSource)return;
+    return attachCesiumLocation(v,props.locationSource,point=>tiles.current?.getHeight(point,v.scene));
+  },[revision,props.active,props.locationSource]);
   useEffect(()=>{overlays.current?.setInteractionProps(props);});
   useEffect(()=>{
     if(!renderReady.current||!props.active||!overlays.current||!view)return;overlays.current.sync(props,view,profile);

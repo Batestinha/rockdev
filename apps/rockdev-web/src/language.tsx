@@ -1,3 +1,4 @@
+import {portugueseMapUpdates} from './language-pt-map-updates.js';
 import { publishPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import {portugueseInterface} from "./language-pt-interface.js";
@@ -15,6 +16,7 @@ const portuguese: Record<string, string> = {
   ...portugueseDynamicMessages,
   ...portugueseScanning,
   ...portugueseNavigation,
+  ...portugueseMapUpdates,
   ...portugueseDiscovery,
   "Retry 3D": "Tentar 3D novamente",
   "Some 3D detail could not load. Loaded detail remains visible. Retry 3D to recover missing detail.": "Não foi possível carregar alguns detalhes 3D. Os detalhes carregados continuam visíveis. Tente 3D novamente para recuperar os detalhes em falta.",

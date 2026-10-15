@@ -3,9 +3,12 @@ import Pbf from 'pbf';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import type {OverlayLayer,OverlayLayerState,OverlayObjectPreview} from '@topomare/rockdev-contracts';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
+import {rockTypeColor} from './rock-type-pattern.js';
 import {landOverlayDefinition} from '@topomare/rockdev-contracts';
 export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point|GeoJSON.LineString|GeoJSON.MultiLineString;
-  layerId?:string;snapshotId?:string|null;
+  layerId?:string;snapshotId?:string|null;displayReleaseId?:string|null;
+  authorityRoute?:import('@topomare/rockdev-contracts').AuthorityRouteProperties;lineWidth?:number;
+  category?:string;rockTypeIds?:string[];mixed?:boolean;stack?:number;
   label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
 export const THEMATIC_FEATURE_LIMIT=2000;
@@ -17,11 +20,10 @@ export function thematicCoordinateCount({geometry,outline}:Pick<ThematicFeature,
     geometry.type==='Polygon'||geometry.type==='MultiLineString'?geometry.coordinates.reduce((n,r)=>n+r.length,0):
     geometry.coordinates.reduce((n,p)=>n+p.reduce((m,r)=>m+r.length,0),0))+(outline?.reduce((n,r)=>n+r.length,0)??0);
 }
-export function thematicTileZoom(view:OsmViewport){return osmTiles(view,16)[0]?.z??0;}
+export function thematicTileZoom(view:OsmViewport){return osmTiles(view,18)[0]?.z??0;}
 export function initialThematicStatuses(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport){
-  const zoom=thematicTileZoom(view);
-  return Object.fromEntries(layers.filter(layer=>states.some(s=>s.id===layer.id&&s.visible)&&layer.tiles).map(layer=>
-    [layer.id,zoom<(landOverlayDefinition(layer.key)?.minimumZoom??0)?'ZOOM_IN':'LOADING'])) as Record<string,ThematicLayerStatus>;
+  return Object.fromEntries(layers.filter(layer=>states.some(s=>s.id===layer.id&&s.visible)&&layer.tiles)
+    .map(layer=>[layer.id,'LOADING'])) as Record<string,ThematicLayerStatus>;
 }
 /** MVT polygons close along tile edges. Those edges belong to the display
  * clipping rectangle, not the source boundary, and must not be stroked. */
@@ -44,26 +46,23 @@ export function overlayPreviewFeatures(preview:OverlayObjectPreview|undefined):T
   return [...preview.objects.flatMap((o,i)=>o.geometry?[{key:'object:'+i,name:o.name,geometry:o.geometry,color:'#e11d48',opacity:0,highlight:true}]:[]),
     ...(preview.truncated?[]:preview.cells).map(c=>({key:`preview:${c.x}:${c.y}`,name:`${c.x}, ${c.y}`,geometry:c.geometry,color:'#facc15',opacity:.05,highlight:true}))];
 }
+export function thematicPartCount(feature:Pick<ThematicFeature,'geometry'>){
+  const g=feature.geometry;return g.type==='MultiPolygon'||g.type==='MultiLineString'?g.coordinates.length:1;
+}
+export function displayIdentity(layer:OverlayLayer){return 'displayReleaseId' in layer?String(layer.displayReleaseId):layer.snapshotId;}
 export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal,
   onProgress?:(result:ThematicLoadResult)=>void):Promise<ThematicLoadResult>{
-  const features:ThematicFeature[]=[];let coordinates=0,limited=false;
-  const statuses=initialThematicStatuses(layers,states,view),counts=new Map<string,number>(),pending=new Map<string,number>();
-  const limitedLayers=new Set<string>(),failedLayers=new Set<string>();
-  const result=():ThematicLoadResult=>({features:[...features],limited,statuses:{...statuses}});
-  // One shared budget across all layers and all three map renderers.
-  const work=layers.flatMap(layer=>{const state=states.find(s=>s.id===layer.id);
-    const minimumZoom=landOverlayDefinition(layer.key)?.minimumZoom??0;
-    return state?.visible&&layer.tiles?osmTiles(view,16).filter(tile=>tile.z>=minimumZoom).map(tile=>({layer,state,tile})):[];});
-  for(const {layer} of work)pending.set(layer.id,(pending.get(layer.id)??0)+1);
-  let next=0;
-  await Promise.all(Array.from({length:Math.min(4,work.length)},async()=>{
-    while(next<work.length){
-      signal.throwIfAborted();
-      const {layer,state,tile}=work[next++]!,url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
-      try{
-        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates>=THEMATIC_COORDINATE_LIMIT){limited=true;limitedLayers.add(layer.id);continue;}
+  const active=layers.filter(layer=>layer.tiles&&states.some(s=>s.id===layer.id&&s.visible));
+  const statuses=initialThematicStatuses(layers,states,view),groups=new Map<string,ThematicFeature[]>();let limited=false,next=0;
+  const result=():ThematicLoadResult=>({features:layers.flatMap(l=>groups.get(l.id)??[]),limited,statuses:{...statuses}});
+  const tiles=osmTiles(view,18),coordinateBudget=Math.floor(THEMATIC_COORDINATE_LIMIT/Math.max(1,active.length)),partBudget=Math.floor(THEMATIC_FEATURE_LIMIT/Math.max(1,active.length));
+  async function readLayer(layer:OverlayLayer,detail:number){
+    const features:ThematicFeature[]=[];let coordinates=0,parts=0;
+    const vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
+    for(const tile of tiles){
+      signal.throwIfAborted();let url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
+      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,Math.floor(coordinateBudget/Math.max(1,tiles.length))))});
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
-      if(response.headers.get('x-rockdev-map-detail')==='zoom-in'){limited=true;limitedLayers.add(layer.id);await response.body?.cancel();continue;}
       const reader=response.body?.getReader();if(!reader)continue;
       const chunks:Uint8Array[]=[];let size=0;
       try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
@@ -76,20 +75,33 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
         const item=decoded.feature(index),geometry=item.toGeoJSON(tile.x,tile.y,tile.z).geometry;
         if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point'&&geometry.type!=='LineString'&&geometry.type!=='MultiLineString')continue;
         const outline=item.properties.kind==='fill'?[]:geometry.type==='Polygon'||geometry.type==='MultiPolygon'?thematicTileOutline(item.loadGeometry(),item.extent,tile):undefined;
-        const count=thematicCoordinateCount({geometry,...(outline?{outline}:{})});
-        if(features.length>=THEMATIC_FEATURE_LIMIT||coordinates+count>THEMATIC_COORDINATE_LIMIT){limited=true;limitedLayers.add(layer.id);break;}
+        coordinates+=thematicCoordinateCount({geometry,...(outline?{outline}:{})});parts+=thematicPartCount({geometry});
+        if(parts>partBudget||coordinates>coordinateBudget)throw Error('Complete layer needs a coarser detail');
         const land=landOverlayDefinition(layer.key),category=String(item.properties.category??'UNKNOWN');
-        const color=land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
-        coordinates+=count;features.push({key:`${layer.id}:${layer.snapshotId}:${tile.z}:${tile.x}:${tile.y}:${index}`,
-          layerId:layer.id,snapshotId:layer.snapshotId,name:String(item.properties.name??layer.title),geometry,color,opacity:state.opacity,highlight:false,...(outline?{outline}:{})});
-        counts.set(layer.id,(counts.get(layer.id)??0)+1);
+        const rockTypeIds=String(item.properties.rockTypeIds??'').split(',').filter(Boolean),mixed=item.properties.mixed===true;
+        const color=rockTypeIds.length?rockTypeColor(rockTypeIds):land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
+        features.push({key:`${layer.id}:${displayIdentity(layer)}:${detail}:${tile.z}:${tile.x}:${tile.y}:${index}`,
+          layerId:layer.id,snapshotId:layer.snapshotId,displayReleaseId:displayIdentity(layer),category,rockTypeIds,mixed,
+          stack:layer.key==='geology.rock-types'?0:layer.key==='land.classification'?1:layer.key==='land.ownership'?2:3,
+          name:String(item.properties.name??layer.title),geometry,color,opacity:states.find(s=>s.id===layer.id)!.opacity,highlight:false,...(outline?{outline}:{})});
       }
-      }catch(error){signal.throwIfAborted();failedLayers.add(layer.id);}
-      finally{
-        const left=pending.get(layer.id)!-1;pending.set(layer.id,left);
-        if(!left){statuses[layer.id]=failedLayers.has(layer.id)?'ERROR':limitedLayers.has(layer.id)?'ZOOM_IN':counts.has(layer.id)?'READY':'EMPTY';
-          if(!signal.aborted)onProgress?.(result());}
-      }
+    }
+    return features;
+  }
+  await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{
+    while(next<active.length){
+      const layer=active[next++]!,vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
+      const publish=(features:ThematicFeature[])=>{groups.set(layer.id,features);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());};
+      try{
+        const levels=vector?[0,5,8,11,14,18].filter(n=>n<=thematicTileZoom(view)):[thematicTileZoom(view)];
+        if(vector&&levels.length>1){try{publish(await readLayer(layer,0));}catch{signal.throwIfAborted();}}
+        let complete=false;
+        for(const detail of [...levels].reverse()){
+          try{publish(await readLayer(layer,detail));complete=true;break;}catch{signal.throwIfAborted();if(!vector)break;}
+        }
+        if(!complete){limited=true;if(!groups.has(layer.id))statuses[layer.id]='ERROR';}
+      }catch{signal.throwIfAborted();statuses[layer.id]='ERROR';}
+      if(!signal.aborted)onProgress?.(result());
     }
   }));
   return result();

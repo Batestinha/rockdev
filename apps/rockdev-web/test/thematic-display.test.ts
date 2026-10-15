@@ -34,12 +34,12 @@ describe('continuous thematic viewport replacement',()=>{
       statuses:{[classification.id]:'EMPTY',[ownership.id]:'LOADING'}});
     expect(result.features).toEqual([old[1]]);expect(result.statuses[classification.id]).toBe('EMPTY');
   });
-  it('immediately removes disabled, revoked, changed-edition and below-minimum-zoom geometry',()=>{
+  it('immediately removes disabled, revoked, changed-edition geometry while retaining all zoom levels',()=>{
     expect(visibleThematicFeatures(old,layers,[{...states[0]!,visible:false},states[1]!],view)).toEqual([old[1]]);
     expect(visibleThematicFeatures(old,[ownership],states,view)).toEqual([old[1]]);
     expect(visibleThematicFeatures(old,[{...classification,snapshotId:'new edition'},ownership],states,view)).toEqual([old[1]]);
-    expect(visibleThematicFeatures(old,layers,states,{...view,zoom:11})).toEqual([old[1]]);
-    expect(visibleThematicFeatures(old,layers,states,{...view,zoom:9})).toEqual([]);
+    expect(visibleThematicFeatures(old,layers,states,{...view,zoom:11})).toEqual(old);
+    expect(visibleThematicFeatures(old,layers,states,{...view,zoom:0})).toEqual(old);
   });
   it('applies opacity immediately without changing the retained geometry',()=>{
     const result=visibleThematicFeatures(old,layers,states.map(state=>({...state,opacity:.25})),view);

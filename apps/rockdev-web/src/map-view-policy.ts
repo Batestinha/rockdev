@@ -1,6 +1,6 @@
 export type MapViewMode = "DGT_2D" | "CESIUM_3D" | "GOOGLE_3D";
-export interface MapCamera { center: [number, number]; zoom: number; bearing: number }
-export interface MapCameraRequest extends MapCamera { revision: number }
+export interface MapCamera { center: [number, number]; zoom: number; bearing: number; tilt?:number }
+export interface MapCameraRequest extends MapCamera { revision: number; origin?:'LOCATION'|'USER' }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
 export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
 export const ROCKDEV_NATIONAL_BOUNDS = {west:-32.5,south:28.5,east:-5.2,north:43} as const;

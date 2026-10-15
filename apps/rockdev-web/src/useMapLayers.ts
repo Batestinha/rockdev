@@ -5,9 +5,6 @@ import {startTransition,useEffect,useMemo,useRef,useState} from 'react';
 import {MapLayerCatalogSchema,MapLayerStateSchema,MapLayerInspectionSchema,
   type MapLayerCatalog,type MapLayerState,type MapLayerInspection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {encodeRockTypeSelection} from '@topomare/rockdev-contracts';
-import {offlineRockTypeRegion,offlineRockTypeGeneration} from './offline-geology.js';
-import {inspectRockTypes} from './rock-type-protocol.js';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
 import {shareMapLayerIdentity} from './map-layer-identity.js';
 function savedLayers(threeD=false):MapLayerState[]{return readUnderlays(localStorage,threeD);}
@@ -22,17 +19,9 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(()=>savedLayers());
   const [threeDStates,setThreeDStates]=useState(()=>savedLayers(true));
   const [frozenRevision,setFrozenRevision]=useState(0);
-  const rockTypes=useRockTypeSelection(),selectionKey=encodeRockTypeSelection(rockTypes.selection);
-  const layers=useMemo(()=>{
-    // Live geology is independent of optional offline capture and sync tools.
-    const next=workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256),region=online?undefined:offlineRockTypeRegion();
-    if(!online&&!next.some(layer=>layer.id==='lneg-rock-types'))next.unshift({id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,
-      revision:'1',availability:region?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,tiles:'',legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
-      provider:{title:'LNEG mapped lithology',attribution:'© LNEG · CC BY 4.0',url:'https://ogcapi.lneg.pt/collections',note:region?'Frozen mapped units in this saved area. Zoom does not increase source accuracy.':'Open a v7 saved area to filter its frozen rock types.'}});
-    return next.map(layer=>layer.id==='lneg-rock-types'?{...layer,availability:online?layer.availability:region?'READY' as const:'UNAVAILABLE' as const,
-      delivery:'IMMUTABLE' as const,
-      tiles:`rocktypes://${online?'live':'offline'}/${selectionKey}/{z}/{x}/{y}${online?`?revision=${layer.revision}`:`?snapshot=${offlineRockTypeGeneration()}`}`}:layer);
-  },[catalog?.layers,mapCatalog,sourceSha256,online,selectionKey,frozenRevision]);
+  const rockTypes=useRockTypeSelection();
+  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256)
+    .filter(layer=>layer.id!=='lneg-rock-types'),[catalog?.layers,mapCatalog,sourceSha256,online,frozenRevision]);
   useEffect(()=>{startTransition(()=>setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id));
     return fresh.length?[...current,...fresh.map(layer=>({...defaultRasterState(layer),visible:layer.id==='discovery-imagery'}))]:current;
@@ -68,7 +57,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   useEffect(()=>{pending.current?.abort();setInspection(undefined);setInspecting(false);},[inspectLayer,sourceSha256,online]);
   const inspect=async(coordinate:[number,number])=>{const layer=layers.find(l=>l.id===inspectLayer);if(!layer)return;
     pending.current?.abort();const c=new AbortController();pending.current=c;setInspecting(true);setInspection(undefined);
-    try{const result=online?layer.id==='lneg-rock-types'?await inspectRockTypes(coordinate,layer.revision):await inspectMapLayer(layer.id,layer.revision,[coordinate],sourceSha256,c.signal):await inspectFrozenLayer(layer.id,[coordinate]);if(!c.signal.aborted){setInspection(result);setError(undefined);}}
+    try{const result=online?await inspectMapLayer(layer.id,layer.revision,[coordinate],sourceSha256,c.signal):await inspectFrozenLayer(layer.id,[coordinate]);if(!c.signal.aborted){setInspection(result);setError(undefined);}}
     catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Layer inspection unavailable');}
     finally{if(!c.signal.aborted)setInspecting(false);}};
   return {catalog,layers,states,setStates,threeDStates,setThreeDStates,error,inspection,inspecting,inspectLayer,setInspectLayer,inspect,rockTypes};

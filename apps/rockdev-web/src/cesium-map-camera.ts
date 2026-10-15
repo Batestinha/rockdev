@@ -66,7 +66,7 @@ export function viewCamera(viewer:Viewer,previous:MapCamera=DEFAULT_MAP_CAMERA,p
   const distance=Cartesian3.distance(viewer.camera.positionWC,ground),frustum=viewer.camera.frustum;
   const fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;
   const zoom=Math.log2(circumference*Math.cos(cartographic.latitude)*Math.max(1,canvas.clientHeight)/(1024*Math.max(1,distance)*Math.tan(fov/2)));
-  return {center,zoom:Math.max(0,Math.min(22,zoom)),bearing:CMath.toDegrees(viewer.camera.heading)};
+  return {center,zoom:Math.max(0,Math.min(22,zoom)),bearing:CMath.toDegrees(viewer.camera.heading),tilt:90+CMath.toDegrees(viewer.camera.pitch)};
 }
 export function moveSceneCamera(viewer:Viewer,next:MapCamera,pitch=viewer.camera.pitch,heightHint?:number){
   const frustum=viewer.camera.frustum,fov='fovy' in frustum?Number(frustum.fovy):Math.PI/3;

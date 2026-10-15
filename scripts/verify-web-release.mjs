@@ -38,8 +38,8 @@ export async function verifyWebRelease(directory,environment=process.env){
       'Web release must retain budget-gated combined 3D configuration: '+marker);
   assert.doesNotMatch(javascript,/AIza[\w-]{35}/u,
     'Web release must not embed a Google API key');
-  assert.ok(javascript.includes('rocktypes://')&&javascript.includes('rock-type-layer-status'),
-    'Web release must retain the rock-type raster renderer and its layer control');
+  assert.ok(javascript.includes('/v2/rockdev/overlays')&&javascript.includes('efc0df03-936b-5a52-9b8b-61c983706de3')&&javascript.includes('rock-type-layer-status'),
+    'Web release must retain the vector rock-type overlay and its layer control');
   assert.ok(javascript.includes('/v3/rockdev/access')&&javascript.includes('Draw approach'),
     'Web release must retain the entry-free v3 Sector approach editor');
   assert.ok(javascript.includes('/v2/rockdev/scanning/selections')&&
@@ -54,7 +54,7 @@ export async function verifyWebRelease(directory,environment=process.env){
   }
   assert.doesNotMatch(worker,/url:["']drawpile-auth\//u,'Drawpile login handoff must never be precached');
   return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
-    accessContractVersion:3,manualSelections:true,google3D:'runtime',map3DContractVersion:2,rockTypeRaster:true};
+    accessContractVersion:3,manualSelections:true,google3D:'runtime',map3DContractVersion:2,rockTypeVector:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   assert.equal(process.argv.length,3,'Pass the compiled web directory');

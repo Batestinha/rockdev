@@ -2,7 +2,7 @@ import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contract
 import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-contracts';
 import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
-export type MapHitKind='PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
+export type MapHitKind='AUTHORITY_ROUTE'|'PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
 export type MapHit={key:string;kind:MapHitKind;id:string;name:string;objectType:string;stage?:string;context?:string;
   geometry:GeoJSON.Geometry;properties?:Record<string,unknown>;activate?:()=>void};
 export type MapHitCollection={hits:MapHit[];truncated:boolean;coordinate?:[number,number];zoom?:number;contextPlaceId?:string};
@@ -21,6 +21,10 @@ export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void)
   return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidatePresentation[candidate.candidateKind].label,
     objectType:candidate.candidateKind,stage:candidateStatusPresentation[candidate.status].label,context:'Discovery',geometry:candidate.location,
     ...(activate?{activate}:{})};
+}
+export function authorityRouteHit(properties:import('@topomare/rockdev-contracts').AuthorityRouteProperties,geometry:GeoJSON.Geometry):MapHit {
+  return {key:'authority:'+properties.routeId,kind:'AUTHORITY_ROUTE',id:properties.routeId,name:properties.name,objectType:'Official route',
+    context:properties.authority,geometry,properties:{authorityRoute:properties}};
 }
 export function osmMapHit(kind:'ROAD'|'TRAIL'|'POI'|'BUILDING',id:string,geometry:GeoJSON.Geometry,properties:Record<string,unknown>,activate?:()=>void):MapHit {
   const ferrata=(kind==='ROAD'||kind==='TRAIL')&&isViaFerrata(properties);

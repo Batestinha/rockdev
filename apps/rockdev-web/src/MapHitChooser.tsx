@@ -5,7 +5,7 @@ import {useLanguage} from './language.js';
 const PAGE_SIZE=50;
 const CATEGORIES:readonly [MapHitKind,string][]=[
   ['PLACE','Rockdev places'],['CANDIDATE','Discovery candidates'],['APPROACH','Approach paths'],['PARKING','Parking'],
-  ['ROAD','OSM roads'],['TRAIL','OSM trails'],['POI','OSM points of interest'],['BUILDING','Buildings'],['SCAN_CELL','Scan coverage'],
+  ['AUTHORITY_ROUTE','Official routes'],['ROAD','OSM roads'],['TRAIL','OSM trails'],['POI','OSM points of interest'],['BUILDING','Buildings'],['SCAN_CELL','Scan coverage'],
 ];
 function HitCategory({hits,onSelect,onHighlight}:{hits:MapHit[];onSelect:(hit:MapHit)=>void;onHighlight:(hit:MapHit|undefined)=>void}){
   const {t}=useLanguage(),[page,setPage]=useState(0),pages=Math.max(1,Math.ceil(hits.length/PAGE_SIZE));

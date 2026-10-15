@@ -195,7 +195,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
-  if (![4,5,6].includes(manifest?.schemaVersion)) fail("new geospatial releases require deployment schema 4, 5 or 6");
+  if (![4,5,6,7].includes(manifest?.schemaVersion)) fail("new geospatial releases require deployment schema 4, 5, 6 or 7");
   validateGeospatialDeploymentManifest(manifest);
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
@@ -203,7 +203,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   if (entries.some((entry) => !entry.isFile()) ||
       expectedFileNames.some((fileName) =>
         typeof fileName !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav)$/u.test(fileName)) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf|nav|zip)$/u.test(fileName)) ||
       JSON.stringify(entries.map((entry) => entry.name).sort()) !==
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
@@ -424,7 +424,7 @@ async function main() {
   }
   const toolchainInventoryRead = await readStablePrivateJson(toolchainInventoryPath);
   const geospatialManifestRead = await readStablePrivateJson(geospatialManifestPath);
-  if(geospatialManifestRead.value.schemaVersion===6&&!navigationConfigPath)fail("deployment v6 requires --navigation-config bound to its graph receipt");
+  if(geospatialManifestRead.value.schemaVersion>=6&&!navigationConfigPath)fail("deployment v6 requires --navigation-config bound to its graph receipt");
   const geospatial = await validateGeospatialBuildInput(
     geospatialManifestRead,
     geospatialInputPath,
@@ -466,7 +466,7 @@ async function main() {
       buildArgs,
     }));
   }
-  if(geospatialManifestRead.value.schemaVersion===6){
+  if(geospatialManifestRead.value.schemaVersion>=6){
     if(!navigationConfigPath)fail("deployment v6 requires --navigation-config bound to its graph receipt");
     const receipt=geospatialManifestRead.value.nationalDerivations.find(item=>item.kind==="VALHALLA_NAVIGATION")?.receipt;
     if(!receipt)fail("deployment v6 omits its graph receipt");

@@ -20,10 +20,11 @@ function tile(category:string){
   },null);return p.finish().buffer as ArrayBuffer;
 }
 describe('land overlay loading at the viewed scale',()=>{
-  it('reports a coarse tile budget as needing zoom even if the camera is detailed',async()=>{
+  it('loads a complete overview without any zoom drilldown gate',async()=>{
+    request.mockImplementation(async()=>new Response(tile('STATE')));
     const overview={west:-10,east:-6,south:37,north:42,zoom:13};
     const result=await loadThematicFeatures(layers,states,overview,new AbortController().signal);
-    expect(request).not.toHaveBeenCalled();expect(Object.values(result.statuses)).toEqual(['ZOOM_IN','ZOOM_IN']);
+    expect(request).toHaveBeenCalled();expect(Object.values(result.statuses)).toEqual(['READY','READY']);expect(result.features.length).toBeGreaterThan(0);
   });
   it('renders the successful layer while another request fails and exposes that failure',async()=>{
     request.mockImplementation(async(url:string)=>url.includes(LAND_OVERLAYS.classification.id)?new Response('',{status:503}):new Response(tile('STATE')));
@@ -32,12 +33,12 @@ describe('land overlay loading at the viewed scale',()=>{
     expect(result.statuses).toEqual({[LAND_OVERLAYS.classification.id]:'ERROR',[LAND_OVERLAYS.ownership.id]:'READY'});
     expect(progress).toHaveBeenCalled();
   });
-  it('distinguishes empty ownership coverage from a dense tile requesting closer detail',async()=>{
+  it('reports complete empty responses without a special zoom-in state',async()=>{
     expect(Object.values(initialThematicStatuses(layers,states,view))).toEqual(['LOADING','LOADING']);
     request.mockImplementation(async(url:string)=>url.includes(LAND_OVERLAYS.classification.id)?
       new Response(null,{headers:{'x-rockdev-map-detail':'zoom-in'}}):new Response(null));
     const result=await loadThematicFeatures(layers,states,view,new AbortController().signal);
-    expect(result.statuses).toEqual({[LAND_OVERLAYS.classification.id]:'ZOOM_IN',[LAND_OVERLAYS.ownership.id]:'EMPTY'});
+    expect(result.statuses).toEqual({[LAND_OVERLAYS.classification.id]:'EMPTY',[LAND_OVERLAYS.ownership.id]:'EMPTY'});
   });
   it('cancels without publishing stale results after a toggle or camera change',async()=>{
     const controller=new AbortController(),progress=vi.fn();

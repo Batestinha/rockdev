@@ -89,7 +89,7 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
             canonicalJson(packet.bounds)!==canonicalJson(manifest!.plan.request.bounds)||packet.revision!==manifest!.plan.geology?.revision||
             packet.releaseId!==manifest!.plan.geology?.releaseId||packet.manifestSha256!==manifest!.plan.geology?.manifestSha256)
             throw Error('Offline geology differs from its frozen release or extent');
-        } else if(file.kind==='GEOLOGY_ASSET'){
+        } else if(file.kind==='GEOLOGY_ASSET'||file.kind==='AUTHORITY_ROUTE_EVIDENCE'){
           if(file.sha256!==file.sourceSha256||file.byteSize!==file.sourceByteSize)throw Error('Carta asset differs from its exact retained original');
         } else if(file.kind==="GEOGRAPHIC_SEARCH") {
           if(entry.size>32*1024**2)throw new Error("Offline geographic search exceeds its byte bound");

@@ -32,7 +32,7 @@ export function prepareMainlandImageryDeployment(input:{previous:unknown;build:u
   wmsQualification:unknown;expectedBuilderScriptSha256:string;generatedAt:string;deploymentId:string;environment:'STAGING'|'PRODUCTION'}){
   const previous=RockdevGeospatialDeploymentManifestSchema.parse(input.previous),build=BuildSchema.parse(input.build),qualification=QualificationSchema.parse(input.qualification),
     binding=SourceSchema.parse(input.sourceBinding),coverage=RockdevGeoJsonAreaSchema.parse(input.coverage),wms=WmsQualificationSchema.parse(input.wmsQualification);
-  if(previous.schemaVersion===6)throw Error('Use an outdoor-aware imagery publication after deployment v6');
+  if(previous.schemaVersion>=6)throw Error('Use an outdoor-aware imagery publication after deployment v6');
   IsoDateTimeSchema.parse(input.generatedAt);UuidSchema.parse(input.deploymentId);
   if(binding.builderScriptSha256!==input.expectedBuilderScriptSha256||qualification.boundarySha256!==binding.boundaryFileSha256||
     qualification.capabilitiesSha256!==binding.official.find(s=>s.name==='capabilities.xml'&&s.url===capabilitiesUrl)?.sha256||

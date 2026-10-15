@@ -7,7 +7,7 @@ const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4
 function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonConstructor|undefined):GoogleMaps3DLibrary{
   return {AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND',RELATIVE_TO_GROUND:'RELATIVE_TO_GROUND'},
     Map3DElement:class{} as never,
-    Marker3DInteractiveElement:class{} as never,PinElement:class{} as never,
+    MarkerElement:class {} as never,Marker3DInteractiveElement:class{} as never,PinElement:class{} as never,
     Polyline3DInteractiveElement:class{} as never,
     ...(interactive?{Polygon3DInteractiveElement:interactive}:{}),...(plain?{Polygon3DElement:plain}:{})};
 }

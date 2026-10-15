@@ -74,6 +74,7 @@ export function CoordinateDetailsPanel({coordinate,online,onClose,geology,onRetr
       <small>{t('Coverage is incomplete. Ownership does not establish permission to access or climb.')}</small>
       <Section title="Cadastral parcels" {...parcels} online={online}>
         {parcels.value?<>{statusLabels[parcels.value.status]?<p>{t(statusLabels[parcels.value.status]!)}</p>:null}{parcels.value.message?<small>{t(parcels.value.message)}</small>:null}
+          {parcels.value.status!=='UNAVAILABLE'?<p><small>{t('Last downloaded')}: {new Date(parcels.value.observedAt).toLocaleString()}</small></p>:null}
           {parcels.value.parcels.map(p=><article key={p.reference}><Typography.Paragraph copyable>{p.reference}</Typography.Paragraph><Properties properties={p.properties}/></article>)}
           <a href={parcels.value.viewerUrl} target="_blank" rel="noreferrer">{t('Open SNIC')}</a><p><small>{t('Parcel references identify mapped parcels; they do not identify or prove the legal owner.')}</small></p></>:null}
       </Section>

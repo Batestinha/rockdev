@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6|7|8|9|10|11|12=11;
+  private version:5|6|7|8|9|10|11|12|13=11;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -138,7 +138,7 @@ export class NationalMapPackWorker {
       JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id
       JOIN rockdev.national_map_pack_requests r ON r.id=p.pack_id
       WHERE w.state='READY' AND p.expires_at>clock_timestamp()
-        AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11','12')
+        AND r.plan->>'schemaVersion' IN ('5','6','7','8','9','10','11','12','13')
         AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e
           WHERE e.pack_id=p.pack_id AND e.event='DELIVERY_READY')
       ORDER BY p.recorded_at,p.pack_id LIMIT 1`);
@@ -150,7 +150,7 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE (r.plan->>'schemaVersion' IN ('8','9','10','11','12') OR EXISTS(
+      WHERE (r.plan->>'schemaVersion' IN ('8','9','10','11','12','13') OR EXISTS(
         SELECT 1 FROM rockdev.national_map_pack_publications p WHERE p.pack_id=r.id))
         AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
@@ -398,6 +398,15 @@ export class NationalMapPackWorker {
       await run(this.config.pmtilesExecutable,["verify",output],root);
       if(file.kind!=='ORTHOPHOTO_MOSAIC'||plan.schemaVersion<11)await this.remove(client,plan.packId,tilesPath);
       await this.remove(client,plan.packId,planPath);return true;
+    }
+    if(file.kind==='AUTHORITY_ROUTE_EVIDENCE'){
+      const source=plan.catalog.sources.find(s=>s.sourceId+':evidence'===file.sourceId);
+      if(source?.role!=='AUTHORITY_ROUTES')throw Error('Authority route evidence binding is absent');
+      const name=basename(new URL(source.authorityRouteSnapshot.evidence.url).pathname);
+      if(name!==`authority-routes-${file.sourceSha256}.zip`)throw Error('Authority evidence archive identity changed');
+      const input=join(mapRoot,name),digest=await digestNationalPackFile(input,256*1024**2,2*1024**2);
+      if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw Error('Authority evidence differs from its frozen source');
+      await admit(root,digest.byteSize);await copyFile(input,output,constants.COPYFILE_EXCL);return true;
     }
     if(file.kind==='NAVIGATION_BUNDLE'){
       const dataset=plan.navigationDataset;if(!dataset)throw Error('Navigation bundle binding is absent');

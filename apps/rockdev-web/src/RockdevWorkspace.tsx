@@ -34,6 +34,7 @@ import {WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
+import {useMapLocation} from './use-map-location.js';
 import {useThematicLayers} from './use-thematic-layers.js';
 import {ScanningDatasetsAdminPanel} from './ScanningDatasetsAdminPanel.js';
 import {OverlayLayersPanel} from './OverlayLayersPanel.js';
@@ -118,6 +119,9 @@ import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
 import { WorkspaceAttribution } from "./WorkspaceAttribution.js";
+import {OfficialRoutesLegend} from './OfficialRoutesLegend.js';
+import {AuthorityRouteDetails} from './AuthorityRouteDetails.js';
+import {useAuthorityRoutes} from './use-authority-routes.js';
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
@@ -499,8 +503,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13||
       storedOfflineWorkspace?.schemaVersion===14))
     ? storedOfflineWorkspace:undefined;
-  const navigation=useNavigation(offline.online,offline.actorId);
-  const navigationAvailable=mapCatalog?.schemaVersion===5&&mapCatalog.navigationEnabled;
+  const location=useMapLocation(active&&mainView==='map',offline.actorId);
+  const navigation=useNavigation(offline.online,offline.actorId,location.source);
+  const navigationAvailable=(mapCatalog?.schemaVersion===5||mapCatalog?.schemaVersion===6)&&mapCatalog.navigationEnabled;
   const poiPreferences=useMapPreferences(offline.actorId,offline.online);
   const offlineDrafts=useMemo(()=>offlinePlaceDrafts(offline.queue,offline.actorId),[offline.queue,offline.actorId]);
   const offlineBoulderDrafts=useMemo(()=>offlineBoulderDraftPlaces(offline.queue,offline.actorId),
@@ -526,13 +531,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
-  const geologyRevision=raster.layers.find(layer=>layer.id==='lneg-rock-types')?.revision;
   const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
-  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects);
+  const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects,{threeD:viewMode!=='DGT_2D',rockTypes:raster.rockTypes});
+  const officialRoutes=useAuthorityRoutes(mapCatalog,offline.online,active&&mainView==='map',viewport,portablePackRevision);
+  const geologyRevision=thematic.layers.find(layer=>layer.key==='geology.rock-types')?.geologyRevision??undefined;
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
-  const thematicFeatures=useMemo(()=>[...thematic.features,...overlayPreviewFeatures(objectPreview),...distanceFeatures(distancePoints),
+  const thematicFeatures=useMemo(()=>[...thematic.features,...officialRoutes.features,...overlayPreviewFeatures(objectPreview),...distanceFeatures(distancePoints),
     ...(detailsCoordinate?[{key:'coordinate-details',name:'Selected coordinates',geometry:{type:'Point' as const,coordinates:detailsCoordinate},color:'#2563eb',opacity:1,highlight:false}]:[])],
-    [thematic.features,objectPreview,distancePoints,detailsCoordinate]);
+    [thematic.features,officialRoutes.features,objectPreview,distancePoints,detailsCoordinate]);
   useEffect(()=>{if(workspace!=='discovery'||canvasTool!=='BROWSE')setPickingObjects(false);},[workspace,canvasTool]);
   useEffect(()=>{if(!detailsCoordinate)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
@@ -1166,6 +1172,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const feature=scanCoverageVisible&&discoveryProgress.coverage?.features.find(feature=>String(feature.id)===hit.id);
         return refreshMapHit(hit,feature?scanMapHit(feature):undefined);
       }
+      if(hit.kind==='AUTHORITY_ROUTE'&&!officialRoutes.features.some(f=>f.authorityRoute?.routeId===hit.id))return;
       if(hit.kind==='ROAD'&&!osm.layers.roads||hit.kind==='TRAIL'&&!osm.layers.trails||hit.kind==='POI'&&!osm.layers.pois)return;
       return hit;
     };
@@ -1176,7 +1183,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       // result. Back navigation and the original hierarchy remain available.
       if(!next)setMapHits(collectMapHits([],{...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}));}}
   },[mapHierarchyPlaces,contextPlaces,visibleDetectorCandidates,osm.layers,scanCoverageVisible,discoveryProgress.coverage,
-    mapAppearance,effectiveViewMode,accessOverlay,mapHitDetail,selectedPlaceId]);
+    mapAppearance,effectiveViewMode,accessOverlay,officialRoutes.features,mapHitDetail,selectedPlaceId]);
   const zoomToMapHits=useCallback(()=>{
     if(!mapHits)return;const bounds=mapHitBounds(mapHits.hits);if(!bounds)return;
     const [[w,s],[e,n]]=bounds;
@@ -1565,7 +1572,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     filters:{kinds:visibleVectorKinds,stages:visibleVectorStages,characteristics:characteristicFilters,archived:includeArchived}};
   const mapLegendView=<><MapBasemapControl value={mapAppearance.twoD.basemap} disabled={effectiveViewMode!=='DGT_2D'}
     onChange={basemap=>setMapAppearance(current=>({...current,twoD:{...current.twoD,basemap}}))}/>
-    <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
+    <OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/>
+    <MapLayerControl locationEnabled={location.enabled} onLocationChange={location.toggle} viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
     {...(map3DBudgets?{budgets:map3DBudgets}:{})}
     {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
     {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
@@ -1763,7 +1771,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
-                  viewMode={effectiveViewMode} active={active&&mainView==='map'}
+                  viewMode={effectiveViewMode} active={active&&mainView==='map'} locationSource={location.source}
+                  locationStatus={location.status} onLocate={location.locate} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})}
                   retryRevision={cesiumAttempt} onAdmissionChange={recordMapAdmission}
                   {...(cesiumConfiguration?.selectionRevision ? {cesiumSelectionRevision:cesiumConfiguration.selectionRevision} : {})}
                   {...(googleConfiguration?.selectionRevision ? {googleSelectionRevision:googleConfiguration.selectionRevision} : {})}
@@ -1783,7 +1792,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   thematicFeatures={thematicFeatures}
-                  {...(thematic.detailZoomRequest?{detailZoomRequest:thematic.detailZoomRequest}:{})}
                   onRasterError={setRasterTileError}
                   inspectCoordinate={measuring||pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
                     if(measuring){setDistancePoints(points=>points.length<200?[...points,coordinate]:points);return;}
@@ -1972,10 +1980,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           </>:null}
           <div hidden={workspace!=='discovery'||discoveryNavigation.view!=='scans'}><ManualScanningSelectionsPanel active={active&&workspace==='discovery'&&discoveryNavigation.view==='scans'} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             objects={{layers:thematic.scanningLayers,states:thematic.scanningStates,picking:pickingObjects,
-              geologyVisible:activeRasterStates.some(s=>s.id==='lneg-rock-types'&&s.visible&&s.opacity>0),
+              geologyVisible:thematic.states.some(s=>s.id==='efc0df03-936b-5a52-9b8b-61c983706de3'&&s.visible&&s.opacity>0),
               onEnableLayer:id=>{
-                if(id==='lneg-rock-types')setActiveRasterStates(current=>[
-                  {id,visible:true,opacity:current.find(s=>s.id===id)?.opacity||1},...current.filter(s=>s.id!==id)]);
+                if(id==='lneg-rock-types')thematic.enableScanningLayer('efc0df03-936b-5a52-9b8b-61c983706de3');
                 else thematic.enableScanningLayer(id);
               },
               ...(viewport?{zoom:viewport.zoom}:{}),
@@ -2220,6 +2227,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
         {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
           {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
+          {mapHitDetail.kind==='AUTHORITY_ROUTE'?<AuthorityRouteDetails value={mapHitDetail.properties?.authorityRoute}/>:mapHitDetail.kind==='TRAIL'||mapHitDetail.kind==='ROAD'?<Typography.Text>{t('Authority status: unverified')}</Typography.Text>:null}
           {mapHitDetail.objectType==='Via ferrata'?<Typography.Text>{mapHitDetail.properties?.via_ferrata_scale!==undefined?
             t('Via ferrata difficulty: {grade}',{grade:String(mapHitDetail.properties.via_ferrata_scale)}):t('Via ferrata difficulty not recorded')}</Typography.Text>:null}
           {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)

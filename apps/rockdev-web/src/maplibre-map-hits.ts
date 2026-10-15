@@ -2,7 +2,8 @@ import type {GeoJSONSource,Map as MapLibreMap,PointLike} from 'maplibre-gl';
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
-import {accessMapHits,candidateMapHit,collectMapHits,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
+import {AuthorityRoutePropertiesSchema} from '@topomare/rockdev-contracts';
+import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
 export type MapLibreHitContext={places:readonly RockdevPlaceV4[];footprints:readonly MapContainerFootprint[]|undefined;
   candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;access:WorkspaceAccessOverlay|undefined};
 type HitContextReader=MapLibreHitContext|(()=>MapLibreHitContext);
@@ -22,7 +23,9 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   const hits:MapHit[]=extra.flatMap(hit=>hit.kind==='PARKING'||hit.kind==='APPROACH'?(access.get(hit.key)?[access.get(hit.key)!]:[]):[hit]);
   for(const feature of features.slice(0,2000)){
     const layer=feature.layer.id,p=feature.properties??{},id=String(p.id??feature.id??'');
-    if(feature.source==='rockdev-places'||feature.source==='rockdev-overlap-fan'||feature.source==='rockdev-selected-footprint'){
+    if(feature.source==='rockdev-thematic'&&typeof p.authorityRoute==='string'&&p.authorityRoute){
+      try{const parsed=AuthorityRoutePropertiesSchema.safeParse(JSON.parse(p.authorityRoute));if(parsed.success)hits.push(authorityRouteHit(parsed.data,feature.geometry));}catch{}
+    }else if(feature.source==='rockdev-places'||feature.source==='rockdev-overlap-fan'||feature.source==='rockdev-selected-footprint'){
       const placeId=String(p.placeId??p.id??'');
       if(feature.source==='rockdev-selected-footprint'&&!context.footprints?.some(item=>item.place.placeId===placeId&&item.interactive))continue;
       const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);if(hit)hits.push(hit);

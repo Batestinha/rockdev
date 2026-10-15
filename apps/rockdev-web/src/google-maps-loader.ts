@@ -27,6 +27,7 @@ export type GooglePolygonConstructor = new (options?: Record<string, unknown>) =
 export interface GoogleMaps3DLibrary {
   AltitudeMode: { CLAMP_TO_GROUND: string; RELATIVE_TO_GROUND: string };
   Map3DElement: new (options: Record<string, unknown>) => GoogleMapElement;
+  MarkerElement:new(options:Record<string,unknown>)=>GoogleMarkerElement;
   Marker3DInteractiveElement: new (options: Record<string, unknown>) => GoogleMarkerElement;
   Polyline3DElement?: new (options: Record<string, unknown>) => HTMLElement;
   Polyline3DInteractiveElement: new (options: Record<string, unknown>) => HTMLElement;
@@ -63,6 +64,7 @@ export function loadGoogleMaps3D(apiKey: string, frame:Window=window): Promise<G
       void Promise.all([maps.importLibrary("maps3d"), maps.importLibrary("marker")]).then(([threeD, marker]) => {
         if (typeof threeD.Map3DElement !== "function" ||
           typeof threeD.Marker3DInteractiveElement !== "function" ||
+          typeof threeD.MarkerElement !== "function" ||
           typeof threeD.Polyline3DInteractiveElement !== "function" ||
           typeof marker.PinElement !== "function") throw new GoogleMapsError("Google 3D is unavailable in this browser.",'BROWSER_UNSUPPORTED');
         const altitudeMode = threeD.AltitudeMode as GoogleMaps3DLibrary["AltitudeMode"] | undefined;
@@ -70,7 +72,7 @@ export function loadGoogleMaps3D(apiKey: string, frame:Window=window): Promise<G
           throw new GoogleMapsError("Google 3D altitude modes are unavailable.",'BROWSER_UNSUPPORTED');
         }
         resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement,
-          Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
+          Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,MarkerElement:threeD.MarkerElement,
           Polygon3DElement:threeD.Polygon3DElement, Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement,
           Polyline3DElement:threeD.Polyline3DElement,
           Polyline3DInteractiveElement:threeD.Polyline3DInteractiveElement,
