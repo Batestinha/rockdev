@@ -42,6 +42,29 @@ async function inputs(db:DiscoveryDatabase):Promise<Input[]>{
   return result;
 }
 type Raw={geometry:unknown;category:string;types:string[];scale:number};
+export const ICNF_DISPLAY_STAGE_SQL=`WITH batch AS MATERIALIZED(
+  SELECT part,kind,geometry FROM rockdev.icnf_overlay_parts
+  WHERE release_id=$1 AND zoom_band=16 AND kind=$2 AND part>$3::bigint ORDER BY part LIMIT 2048),
+  inserted AS(INSERT INTO rockdev.overlay_display_build_input
+    SELECT 'DEFAULT','{}',0,kind,geometry FROM batch RETURNING 1)
+  SELECT (SELECT count(*)::int FROM inserted) count,max(part)::text last FROM batch`;
+/** Copy the immutable composite through its release/band/kind/part index.
+ * National composites exceed the short per-statement budget as one INSERT. */
+export async function stageIcnfDisplayParts(db:DiscoveryDatabase,sourceReleaseId:string,signal?:AbortSignal){
+  let copied=0;const deadline=Date.now()+30*60_000;
+  for(const kind of ['fill','boundary','point']){
+    let cursor='-2147483649';
+    while(true){
+      signal?.throwIfAborted();if(Date.now()>deadline)throw Error('ICNF display staging exceeds bounded work budget');
+      const batch=(await db.query<{count:number;last:string|null}>(ICNF_DISPLAY_STAGE_SQL,[sourceReleaseId,kind,cursor])).rows[0]!;
+      if(!batch.count)break;
+      if(!batch.last||BigInt(batch.last)<=BigInt(cursor))throw Error('ICNF display staging cursor did not advance');
+      cursor=batch.last;copied+=batch.count;
+    }
+    console.log(JSON.stringify({event:'overlay-display-staged',sourceReleaseId,kind,copied}));
+  }
+  return copied;
+}
 async function stage(db:DiscoveryDatabase,id:string,input:Input,land:LandContextService,geology:PublishedGeologyService,signal?:AbortSignal){
   await db.query("SELECT set_config('rockdev.display_build',$1,true)",[id]);
   const insert=async(batch:Raw[])=>{
@@ -51,7 +74,7 @@ async function stage(db:DiscoveryDatabase,id:string,input:Input,land:LandContext
       ST_Subdivide(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(geometry),4326),3857),256) p(g) WHERE NOT ST_IsEmpty(g)`,[JSON.stringify(batch)]);
   };
   if(input.composite){
-    await db.query(`INSERT INTO rockdev.overlay_display_build_input SELECT 'DEFAULT','{}',0,kind,geometry FROM rockdev.icnf_overlay_parts WHERE release_id=$1 AND zoom_band=16`,[input.composite]);
+    await stageIcnfDisplayParts(db,input.composite,signal);
   }else for(const binding of input.bindings){
     signal?.throwIfAborted();
     if(binding.kind==='GEOLOGY'){
