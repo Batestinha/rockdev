@@ -39,7 +39,8 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
       const lines=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates;
       for(const line of lines){const element=new (f.authorityRoute?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
         path:line.map(p=>({lng:p[0],lat:p[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,
-        strokeColor:f.color,strokeWidth:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:-30+(f.stack??0)});
+        strokeColor:f.color,strokeWidth:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:(f.stack??0),
+        ...(f.authorityRoute?{outerColor:'#b8b2a7',outerWidth:.4}:{})});
         if(f.authorityRoute)element.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(element);}
       if(f.authorityRoute&&f.label&&lines[0]?.length){const p=lines[0][Math.floor(lines[0].length/2)]!;
         const label=new sdk.Marker3DInteractiveElement({position:{lng:p[0],lat:p[1]},altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:f.label,drawsWhenOccluded:true});
@@ -48,11 +49,11 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
     }else{
       for(const rings of f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates){
         const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(f.color,f.opacity),strokeColor:f.color,
-          strokeWidth:f.outline!==undefined?0:f.highlight?3:1.5,zIndex:f.highlight?998:-30+(f.stack??0),interactive:false});elements.push(polygon.element);
+          strokeWidth:f.outline!==undefined?0:f.highlight?3:1.5,zIndex:f.highlight?998:(f.stack??0),interactive:false});elements.push(polygon.element);
       }
       for(const line of f.outline??[])elements.push(new (sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
         path:line.map(p=>({lng:p[0],lat:p[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,
-        strokeColor:f.color,strokeWidth:f.highlight?3:1.5,zIndex:f.highlight?998:-30+(f.stack??0)}));
+        strokeColor:f.color,strokeWidth:f.highlight?3:1.5,zIndex:f.highlight?998:(f.stack??0)}));
     }
   }}catch(error){for(const element of elements)element.remove();throw error;}
   return elements;

@@ -58,7 +58,11 @@ export function createGoogleCoveragePolygon(
       failure = caught;
     }
   }
-  throw failure instanceof Error ? failure : new Error("Google 3D polygons are unavailable");
+  // SDK errors originate in the isolated map frame and do not share Error's
+  // prototype with the application. Preserve their useful diagnostic message.
+  throw failure instanceof Error ? failure : new Error(
+    failure && typeof failure === 'object' && 'message' in failure && typeof failure.message === 'string'
+      ? failure.message : "Google 3D polygons are unavailable", {cause:failure});
 }
 
 /** Decorative casing has no interactive SDK element and never contributes a hit. */

@@ -26,7 +26,7 @@ export interface OsmSceneFeature {
   geometry:GeoJSON.LineString|GeoJSON.Point|GeoJSON.Polygon;
   properties:Record<string,unknown>;
 }
-export interface OsmScenePreferences {roads?:boolean;pois:boolean;names:boolean;buildings:boolean;poiCategories?:readonly string[]}
+export interface OsmScenePreferences {roads?:boolean;trails?:boolean;viaFerratas?:boolean;pois:boolean;names:boolean;buildings:boolean;poiCategories?:readonly string[]}
 export async function loadOsmFeatures(catalog:RockdevMapCatalog,view:OsmViewport,overlayIds:readonly string[],pois:boolean,signal:AbortSignal):Promise<{features:OsmFeature[];limited:boolean}> {
   const result=await loadOsmSceneFeatures(catalog,view,overlayIds,{pois,names:false,buildings:false},signal);
   return {limited:result.limited,features:result.features.flatMap(f=>f.geometry.type==='Polygon'?[]:[{...f,geometry:f.geometry}])};
@@ -78,13 +78,16 @@ export async function loadOsmSceneFeatures(catalog:RockdevMapCatalog,view:OsmVie
             // Pre-ferrata display archives stored these ways as roads. Their
             // effective kind must follow the trail toggle before budgeting.
             const kind=sourceKind==='ROAD'&&'outdoorContract' in source&&isViaFerrata(p)?'TRAIL':sourceKind;
+            const ferrata=isViaFerrata(p),trailsEnabled=preferences.trails??overlayIds.includes(source.sourceId),ferratasEnabled=preferences.viaFerratas??overlayIds.includes(source.sourceId);
+            if(kind==='TRAIL'&&!(ferrata?ferratasEnabled:trailsEnabled))continue;
+            if((kind==='LABEL'||kind==='POI')&&(ferrata&&!ferratasEnabled||!ferrata&&p.label_group==='trails'&&!trailsEnabled))continue;
             if('outdoorContract' in source&&((kind==='ROAD'&&!preferences.roads)||
               (kind==='TRAIL'&&!overlayIds.includes(source.sourceId))))continue;
             if((kind!=='LABEL'&&kind!=='POI')&&(features.length>=1800||totalCoordinates>=100000)){limited=true;break;}
             const label=name==='label_points'||name==='label_lines';
             if(label&&'outdoorContract' in source&&!hasCanonicalGeographicLabels(source)&&osmGeographicMaximumZoom(p)<24&&sources.some(s=>!('outdoorContract' in s)&&s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS'))continue;
             if((kind==='LABEL'||kind==='POI')&&(view.zoom>=osmGeographicMaximumZoom(p)||!osmHistoricalLabelUsable(p,name==='label_lines')))continue;
-            if(label&&!osmLabelVisible(p,view.zoom,{names:preferences.names,pois:preferences.pois,roads:!!preferences.roads,trails:overlayIds.includes(source.sourceId),poiCategories:preferences.poiCategories??DEFAULT_POI_CATEGORIES}))continue;
+            if(label&&!osmLabelVisible(p,view.zoom,{names:preferences.names,pois:preferences.pois,roads:ferrata?ferratasEnabled:!!preferences.roads,trails:ferrata?ferratasEnabled:trailsEnabled,poiCategories:preferences.poiCategories??DEFAULT_POI_CATEGORIES}))continue;
             if('outdoorContract' in source&&(kind==='ROAD'||kind==='TRAIL')&&outdoorWayMinimumZoom(p)>view.zoom)continue;
             if(kind==='ROAD'&&((!p.highway&&!isOsmRoad(p))||Number(p.min_zoom??0)>view.zoom))continue;
             if(kind==='LABEL'&&!label&&(!preferences.names||!osmLabelText(p)||Number(p.min_zoom??0)>view.zoom))continue;

@@ -25,6 +25,8 @@ export function poiCategory(kind:string){
 export function poiCategoryVisible(kind:string,categories:readonly string[],properties:Record<string,unknown>={}){return categories.includes(outdoorPoiCategory(kind,properties));}
 export interface MapAnnotationPreferences {
   roadsEnabled?: boolean;
+  trailsEnabled?: boolean;
+  viaFerratasEnabled?: boolean;
   namesEnabled: boolean; poisEnabled: boolean; poiCategories: readonly string[]; buildingsEnabled: boolean;
 }
 export const DEFAULT_MAP_ANNOTATIONS: MapAnnotationPreferences = {

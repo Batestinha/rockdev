@@ -25,7 +25,7 @@ import type {
   MapHierarchyExpansion,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
-import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1,OUTDOOR_LAND_COLORS } from "@topomare/rockdev-contracts";
+import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1,OUTDOOR_LAND_COLORS,viaFerrataExpression } from "@topomare/rockdev-contracts";
 import maplibregl, {
   type GeoJSONSource,
   type LngLatBoundsLike,
@@ -318,9 +318,11 @@ export function catalogStyle(
           'text-font':[MAP_FONT],'text-size':10,'text-max-angle':25},
         paint:{'text-color':'#795a3f','text-halo-color':'#fffbea','text-halo-width':1.2}});
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
+      const paths=['case',viaFerrataExpression(),annotations.viaFerratasEnabled??selectedOverlays.has(overlay.sourceId),annotations.trailsEnabled??selectedOverlays.has(overlay.sourceId)];
       layers.push(
         {
           id: `${prefix}casing`, type: "line", source, layout,
+          filter:paths,
           "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
           paint: {
             "line-color": ["case",
@@ -332,6 +334,7 @@ export function catalogStyle(
         },
         {
           id: `${prefix}trails`, type: "line", source, layout,
+          filter:paths,
           "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
           paint: {
             "line-color": ["match", ["get", "trailClass"],
@@ -355,7 +358,7 @@ export function catalogStyle(
         {
           id: `${prefix}labels`, type: "symbol", source,
           "source-layer": overlay.sourceLayer, minzoom: 15,
-          filter: ["has", "name"],
+          filter: ['all',["has", "name"],paths],
           layout: {
             ...layout,
             "symbol-placement": "line",
@@ -641,7 +644,9 @@ export function PlaceMap({
   geometryDraft, geometryFrame, approachDraft,accessOverlay,accessFitRevision=0,
   onDetectorCandidateSelect, onCandidateGroupSelect, candidateGroupExplore, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
-  namesEnabled = true, roadsEnabled = false, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
+  namesEnabled = true, roadsEnabled = false,
+  trailsEnabled = overlaySourceIds.some(id=>mapCatalog?.sources.some(s=>s.sourceId===id&&(s.role==='TRAIL_OVERLAY'||'outdoorContract' in s))),
+  viaFerratasEnabled = trailsEnabled, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, registerCameraReader, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
@@ -687,7 +692,7 @@ export function PlaceMap({
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
   const geographicMarker = useRef<Marker | undefined>(undefined);
   const geographicCentered = useRef<string | undefined>(undefined);
-  const annotations = { namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled };
+  const annotations = { namesEnabled, roadsEnabled, trailsEnabled, viaFerratasEnabled, poisEnabled, poiCategories, buildingsEnabled };
   const annotationsRef = useRef(annotations);
   const hillshadeRef = useRef(hillshadeEnabled);
   const buildingSelectRef = useRef(onBuildingSelect);
@@ -1269,9 +1274,17 @@ export function PlaceMap({
     const instance = map.current;
     if (instance && loaded.current) applyMapAnnotations(instance, mapCatalog,
       { namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled });
-    if(instance&&loaded.current)applyOutdoorMap(instance,mapCatalog,{namesEnabled,roadsEnabled,poisEnabled,poiCategories,buildingsEnabled},
+    if(instance&&loaded.current)applyOutdoorMap(instance,mapCatalog,{namesEnabled,roadsEnabled,trailsEnabled,viaFerratasEnabled,poisEnabled,poiCategories,buildingsEnabled},
       outdoorSources(mapCatalog).some(source=>overlaySourceIds.includes(source.sourceId)),hillshadeEnabled);
-  }, [mapCatalog, mapRevision, namesEnabled, roadsEnabled, poisEnabled, poiCategories, buildingsEnabled,overlaySourceIds,hillshadeEnabled]);
+    if(instance&&loaded.current&&mapCatalog)for(const source of mapCatalog.sources){
+      if(source.kind!=='VECTOR_TRAILS_PMTILES'||source.role!=='TRAIL_OVERLAY')continue;
+      const paths=['case',viaFerrataExpression(),viaFerratasEnabled,trailsEnabled];
+      for(const suffix of ['casing','trails','labels']){
+        const id=overlayLayerPrefix(source.sourceId)+suffix;
+        if(instance.getLayer(id))instance.setFilter(id,outsideOutdoorFilter(mapCatalog,suffix==='labels'?['all',['has','name'],paths]:paths));
+      }
+    }
+  }, [mapCatalog, mapRevision, namesEnabled, roadsEnabled, trailsEnabled, viaFerratasEnabled, poisEnabled, poiCategories, buildingsEnabled,overlaySourceIds,hillshadeEnabled]);
 
   useEffect(() => {
     const instance = map.current;

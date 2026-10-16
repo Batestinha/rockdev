@@ -17,7 +17,7 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
     const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
     const element=new (options.onHit?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement))({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
       altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:style.color,strokeWidth:style.width,
-      outerColor:'casing' in style?style.casing:OSM_ROAD_CASING,outerWidth:Math.min(.5,1/style.width),zIndex:0});
+      outerColor:'casing' in style?style.casing:OSM_ROAD_CASING,outerWidth:Math.min(.5,1/style.width),zIndex:10});
     if(options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
     element.setAttribute('aria-label',`OSM road: ${name||String(p.ref??'Road')}`);return element;
   }
@@ -25,7 +25,7 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
     const trail={...outdoorWayFacts(p),label:String(p.highway??p.trailClass??'Path')};
     const element=new sdk.Polyline3DInteractiveElement({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
       altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:trail.color,strokeWidth:trail.width,
-      outerColor:trail.casing,outerWidth:0.4,zIndex:0});
+      outerColor:trail.casing,outerWidth:0.4,zIndex:10});
     element.setAttribute('aria-label',`OSM ${trail.viaFerrata?'via ferrata':'trail'}: ${name||trail.label}`);
     element.addEventListener('gmp-click',event=>{event.stopPropagation();if(options.onHit)options.onHit(event);else options.onTrail(p);});return element;
   }

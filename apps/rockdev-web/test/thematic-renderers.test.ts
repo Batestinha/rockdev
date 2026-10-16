@@ -38,15 +38,16 @@ describe('thematic geometry across native renderers',()=>{
   });
   it('gives Google both inner rings and ground ordering without turning area fills into click blockers',()=>{
     const options:Record<string,unknown>[]=[];
-    class Polygon{path:unknown;innerPaths:unknown;constructor(value:Record<string,unknown>){options.push(value);}remove(){}}
+    class Polygon{path:unknown;innerPaths:unknown;constructor(value:Record<string,unknown>){
+      if(Number(value.zIndex)<0)throw Error('Live Google SDK rejects negative zIndex');options.push(value);}remove(){}}
     const elements=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polygon3DElement:Polygon,Polyline3DElement:Polygon} as never,
       [feature,{...feature,key:'preview',highlight:true},{...feature,key:'clipped',outline:[outer.slice(0,2)]}],()=>{});
     expect((elements[0] as unknown as Polygon).innerPaths).toHaveLength(1);
     expect((elements[0] as unknown as Polygon).path).toHaveLength(5);
     googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DElement:Polygon} as never,[distanceLine],()=>{});
     expect(options.pop()).toMatchObject({strokeWidth:3,path:[{lng:-9,lat:38},{lng:-8,lat:38},{lng:-8,lat:39}]});
-    expect(options).toEqual([expect.objectContaining({zIndex:-30,fillColor:'#16a08533',altitudeMode:'ground'}),expect.objectContaining({zIndex:998}),
-      expect.objectContaining({strokeWidth:0}),expect.objectContaining({zIndex:-30,strokeWidth:1.5,path:[{lng:-9,lat:38},{lng:-8,lat:38}]})]);
+    expect(options).toEqual([expect.objectContaining({zIndex:0,fillColor:'#16a08533',altitudeMode:'ground'}),expect.objectContaining({zIndex:998}),
+      expect.objectContaining({strokeWidth:0}),expect.objectContaining({zIndex:0,strokeWidth:1.5,path:[{lng:-9,lat:38},{lng:-8,lat:38}]})]);
   });
   it('retains Google geometry and attaches a new viewport before removing the previous one',()=>{
     const live=new Set<unknown>(),events:string[]=[];let fail=false;

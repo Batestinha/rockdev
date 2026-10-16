@@ -1,7 +1,7 @@
 import {rockPatternCanvas,rockPatternId} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
-import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask} from '@topomare/rockdev-contracts';
+import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   ImageMaterialProperty,LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   type Cartographic,type Entity,type Viewer} from 'cesium';
@@ -261,7 +261,11 @@ export class CesiumSceneOverlays {
         const start=source.entities.values.length;
         if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph(f.label??'•',f.color),f.label?24:14);
         else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
-          (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>this.line(source,`thematic:${f.key}:${i}`,line,f.color,f.lineWidth??(f.highlight?3:1.5),false,false,f.highlight?998:-30+(f.stack??0)));
+          (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>{
+            const width=f.lineWidth??(f.highlight?3:1.5),order=f.highlight?998:-30+(f.stack??0);
+            if(f.authorityRoute)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_WAY_COLORS.unknown,width+1.4,false,false,order);
+            this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,f.authorityRoute?OUTDOOR_VISIBILITY.unknown:false,false,order+(f.authorityRoute?1:0));
+          });
         }else{
           let material:ImageMaterialProperty|undefined;
           if(f.mixed&&f.rockTypeIds?.length){const key=rockPatternId(f.rockTypeIds);let canvas=this.images.get(key);

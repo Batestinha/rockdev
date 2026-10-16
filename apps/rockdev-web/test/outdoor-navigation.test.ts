@@ -14,6 +14,18 @@ function memoryStorage():Storage{const data=new Map<string,string>();return {get
 const actor='11111111-1111-4111-8111-111111111111';
 afterEach(()=>vi.restoreAllMocks());
 describe('outdoor display semantics',()=>{
+  it('toggles ferratas independently from ordinary trails in current and historical road layers',()=>{
+    const catalog={sources:[{kind:'VECTOR_PMTILES',role:'VECTOR_BASEMAP',sourceId:'outdoor',outdoorContract:'topomare.rockdev.outdoor-vector.v1'}]} as unknown as RockdevMapCatalog;
+    for(const [trailsEnabled,viaFerratasEnabled] of [[false,true],[true,false]]){
+      const layers=outdoorMapLayers(catalog,{...DEFAULT_MAP_ANNOTATIONS,trailsEnabled:trailsEnabled!,viaFerratasEnabled:viaFerratasEnabled!},true,false);
+      const ways=layers.filter(l=>/:(roads|trails)(-via-ferrata)?$/.test(l.id));
+      const visible=(properties:Record<string,string>)=>ways.filter(l=>l.layout?.visibility==='visible'&&'filter' in l&&featureFilter(l.filter).filter({zoom:15},{type:2,properties}));
+      expect(visible({highway:'via_ferrata'}).length>0).toBe(viaFerratasEnabled);
+      expect(visible({highway:'path',via_ferrata_scale:'2+'}).length>0).toBe(viaFerratasEnabled);
+      expect(visible({highway:'path',sac_scale:'demanding_mountain_hiking'}).some(l=>l.id.endsWith(':trails'))).toBe(trailsEnabled);
+      expect(visible({highway:'path',assisted_trail:'yes'}).some(l=>l.id.endsWith('-via-ferrata'))).toBe(false);
+    }
+  });
   it('declutters minor ways at overview zooms while preserving rated hiking and larger roads',()=>{
     expect(outdoorWayMinimumZoom({highway:'primary'})).toBe(6);
     expect(outdoorWayMinimumZoom({highway:'track'})).toBe(11);
@@ -65,10 +77,11 @@ describe('outdoor display semantics',()=>{
     }
     expect(outdoorPoiCategory('pharmacy',{amenity:'pharmacy',shop:'chemist'})).toBe('FACILITIES');
   });
-  it('keeps paved paths and unknown attributes, and never exposes MTB or route-network decoration',()=>{
+  it('keeps paved paths and source route metadata without assigning authority status',()=>{
     const paved=classifyOutdoorFeature({highway:'path',surface:'asphalt','mtb:scale':'4',network:'lwn',ref:'PR 1'},'LineString');
     expect(paved[0]?.layer).toBe('trails');expect(paved[0]?.properties).not.toHaveProperty('mtb:scale');
-    expect(paved[0]?.properties).not.toHaveProperty('network');
+    expect(paved[0]?.properties.network).toBe('lwn');
+    expect(paved[0]?.properties).not.toHaveProperty('authorityRoute');
     expect(outdoorWayFacts(paved[0]!.properties)).toMatchObject({surface:'paved',difficulty:null,visibility:'unknown',restricted:false});
     expect(outdoorWayFacts({highway:'footway'})).toMatchObject({surface:'unknown',track:null,difficulty:null});
   });

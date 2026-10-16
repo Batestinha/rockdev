@@ -11,7 +11,10 @@ export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|Geo
   category?:string;rockTypeIds?:string[];mixed?:boolean;stack?:number;
   label?:string;
   color:string;opacity:number;highlight:boolean;outline?:GeoJSON.Position[][]};
-export const THEMATIC_FEATURE_LIMIT=2000;
+// A categorical land-cover tile contains many small polygon islands. Counting
+// every island against the former 2,000-part cap forced regional views onto
+// the world overview even while their coordinate budget was mostly unused.
+export const THEMATIC_FEATURE_LIMIT=8000;
 export const THEMATIC_COORDINATE_LIMIT=100000;
 export type ThematicLayerStatus='LOADING'|'READY'|'EMPTY'|'ZOOM_IN'|'ERROR';
 export type ThematicLoadResult={features:ThematicFeature[];limited:boolean;statuses:Record<string,ThematicLayerStatus>};
@@ -53,16 +56,23 @@ export function displayIdentity(layer:OverlayLayer){return 'displayReleaseId' in
 export async function loadThematicFeatures(layers:readonly OverlayLayer[],states:readonly OverlayLayerState[],view:OsmViewport,signal:AbortSignal,
   onProgress?:(result:ThematicLoadResult)=>void):Promise<ThematicLoadResult>{
   const active=layers.filter(layer=>layer.tiles&&states.some(s=>s.id===layer.id&&s.visible));
-  const statuses=initialThematicStatuses(layers,states,view),groups=new Map<string,ThematicFeature[]>();let limited=false,next=0;
+  const statuses=initialThematicStatuses(layers,states,view),groups=new Map<string,ThematicFeature[]>(),details=new Map<string,number>();let limited=false,next=0;
   const result=():ThematicLoadResult=>({features:layers.flatMap(l=>groups.get(l.id)??[]),limited,statuses:{...statuses}});
   const tiles=osmTiles(view,18),coordinateBudget=Math.floor(THEMATIC_COORDINATE_LIMIT/Math.max(1,active.length)),partBudget=Math.floor(THEMATIC_FEATURE_LIMIT/Math.max(1,active.length));
-  async function readLayer(layer:OverlayLayer,detail:number){
+  async function readLayer(layer:OverlayLayer,detail:number,maxCoordinates=coordinateBudget,maxParts=partBudget){
     const features:ThematicFeature[]=[];let coordinates=0,parts=0;
     const vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
     for(const tile of tiles){
       signal.throwIfAborted();let url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
-      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,Math.floor(coordinateBudget/Math.max(1,tiles.length))))});
+      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,Math.floor(maxCoordinates/Math.max(1,tiles.length))))});
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
+      const returnedDetail=response.headers.get('x-rockdev-map-detail');
+      if(vector&&returnedDetail!==null&&/^\d+$/.test(returnedDetail)&&Number(returnedDetail)<detail){
+        await response.body?.cancel();
+        // Select one complete detail for the viewport. Mixing the server's
+        // per-tile fallbacks paints adjacent squares at unrelated scales.
+        throw Error('Complete layer needs a coarser detail');
+      }
       const reader=response.body?.getReader();if(!reader)continue;
       const chunks:Uint8Array[]=[];let size=0;
       try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
@@ -76,7 +86,7 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
         if(geometry.type!=='Polygon'&&geometry.type!=='MultiPolygon'&&geometry.type!=='Point'&&geometry.type!=='LineString'&&geometry.type!=='MultiLineString')continue;
         const outline=item.properties.kind==='fill'?[]:geometry.type==='Polygon'||geometry.type==='MultiPolygon'?thematicTileOutline(item.loadGeometry(),item.extent,tile):undefined;
         coordinates+=thematicCoordinateCount({geometry,...(outline?{outline}:{})});parts+=thematicPartCount({geometry});
-        if(parts>partBudget||coordinates>coordinateBudget)throw Error('Complete layer needs a coarser detail');
+        if(parts>maxParts||coordinates>maxCoordinates)throw Error('Complete layer needs a coarser detail');
         const land=landOverlayDefinition(layer.key),category=String(item.properties.category??'UNKNOWN');
         const rockTypeIds=String(item.properties.rockTypeIds??'').split(',').filter(Boolean),mixed=item.properties.mixed===true;
         const color=rockTypeIds.length?rockTypeColor(rockTypeIds):land?((land.colors as Record<string,string>)[category]??land.colors.UNKNOWN):layer.color;
@@ -91,18 +101,35 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
   await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{
     while(next<active.length){
       const layer=active[next++]!,vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
-      const publish=(features:ThematicFeature[])=>{groups.set(layer.id,features);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());};
+      const publish=(features:ThematicFeature[],detail:number)=>{groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());};
       try{
         const levels=vector?[0,5,8,11,14,18].filter(n=>n<=thematicTileZoom(view)):[thematicTileZoom(view)];
-        if(vector&&levels.length>1){try{publish(await readLayer(layer,0));}catch{signal.throwIfAborted();}}
+        if(vector&&levels.length>1){try{publish(await readLayer(layer,5),5);}catch{signal.throwIfAborted();}}
         let complete=false;
         for(const detail of [...levels].reverse()){
-          try{publish(await readLayer(layer,detail));complete=true;break;}catch{signal.throwIfAborted();if(!vector)break;}
+          try{publish(await readLayer(layer,detail),detail);complete=true;break;}catch{signal.throwIfAborted();if(!vector)break;}
         }
         if(!complete){limited=true;if(!groups.has(layer.id))statuses[layer.id]='ERROR';}
       }catch{signal.throwIfAborted();statuses[layer.id]='ERROR';}
       if(!signal.aborted)onProgress?.(result());
     }
   }));
+  // Empty or inexpensive layers must not permanently reserve an equal share
+  // of the display allowance. Reuse spare capacity without raising the total
+  // coordinate/part bounds or replacing a complete layer with a partial one.
+  if(active.length>1)for(const layer of active){
+    if(!layer.tiles!.startsWith('/v2/rockdev/overlays/'))continue;
+    const others=[...groups].filter(([id])=>id!==layer.id).flatMap(([,features])=>features);
+    const maxCoordinates=THEMATIC_COORDINATE_LIMIT-others.reduce((n,f)=>n+thematicCoordinateCount(f),0);
+    const maxParts=THEMATIC_FEATURE_LIMIT-others.reduce((n,f)=>n+thematicPartCount(f),0);
+    if(maxCoordinates<=coordinateBudget||maxParts<=partBudget)continue;
+    const levels=[0,5,8,11,14,18].filter(n=>n<=thematicTileZoom(view)&&n>(details.get(layer.id)??-1)).reverse();
+    for(const detail of levels){
+      try{
+        const features=await readLayer(layer,detail,maxCoordinates,maxParts);
+        groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());break;
+      }catch{signal.throwIfAborted();}
+    }
+  }
   return result();
 }

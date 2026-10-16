@@ -10,6 +10,8 @@ import {hasOsmLabels,hasCanonicalGeographicLabels,inspectOsmLabels} from './osm-
 import {MAKI_PATHS,OSM_AMENITY_SYMBOLS,OSM_LABEL_FONT,OSM_LABEL_ITALIC_FONT} from '@topomare/rockdev-contracts';
 export {outdoorSources} from './outdoor-sources.js';
 export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnotationPreferences,trails:boolean,topographic:boolean):LayerSpecification[]{
+  const ferratas=preferences.viaFerratasEnabled??trails;
+  trails=preferences.trailsEnabled??trails;
   const layers:Record<string,unknown>[]=[];
   for(const source of outdoorSources(catalog)){
     const expanded=hasOsmLabels(source);
@@ -45,10 +47,10 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     // layouts use the trail control, independently of road visibility.
     for(const sourceKind of ['roads','trails'])for(const ferrata of [false,true]){
       const kind=sourceKind+(ferrata?'-via-ferrata':'');
-      const enabled=ferrata||sourceKind==='trails'?trails:Boolean(preferences.roadsEnabled);
+      const enabled=ferrata?ferratas:sourceKind==='trails'?trails:Boolean(preferences.roadsEnabled);
       const tagged=ferrata?viaFerrataExpression():['!',viaFerrataExpression()];
       const way=['all',line,tagged,['>=',['zoom'],outdoorWayZoomExpression()]];
-      const width=ferrata?OUTDOOR_VIA_FERRATA.width:mapWayWidth(['get','highway']);
+      const width=mapWayWidth(ferrata?['literal','path']:['get','highway']);
       const restricted=['any',...['access','foot'].map(key=>['in',['coalesce',['get',key],''],['literal',['private','no']]])];
       layer(kind+'-surface','line',sourceKind,{'line-color':['case',restricted,OUTDOOR_WAY_COLORS.restricted,['in',['get','surface'],['literal',OUTDOOR_PAVED_SURFACES]],OUTDOOR_WAY_COLORS.paved,['in',['get','surface'],['literal',OUTDOOR_UNPAVED_SURFACES]],OUTDOOR_WAY_COLORS.unpaved,OUTDOOR_WAY_COLORS.unknown],
         'line-width':mapWayWidth(['get','highway'],true),'line-dasharray':['match',['get','tracktype'],'grade1',['literal',[1,0]],'grade2',['literal',[8,1]],'grade3',['literal',[5,1]],'grade4',['literal',[3,2]],'grade5',['literal',[1,2]],['literal',[1,0]]]},visible(enabled),way,ferrata||sourceKind==='trails'?10:6);
@@ -67,7 +69,7 @@ export function outdoorMapLayers(catalog:RockdevMapCatalog,preferences:MapAnnota
     const group=['get','label_group'],text=['get','label_text'];
     const controls=['all',['<=',['get','display_min_zoom'],['zoom']],['<',['zoom'],['min',['get','display_max_zoom'],osmGeographicMaximumZoomExpression()]],
       ...(geographicFallback?[['==',osmGeographicMaximumZoomExpression(),24]]:[]),
-      ['any',['!=',group,'roads'],Boolean(preferences.roadsEnabled)],['any',['!=',group,'trails'],trails],
+      ['case',viaFerrataExpression(),ferratas,['all',['any',['!=',group,'roads'],Boolean(preferences.roadsEnabled)],['any',['!=',group,'trails'],trails]]],
       ['any',['!=',group,'pois'],['all',preferences.poisEnabled,poiCategoryFilter(preferences.poiCategories)]]];
     for(const sourceLayer of ['label_points','label_lines']){
       const placement=sourceLayer==='label_lines'?'line':'point';

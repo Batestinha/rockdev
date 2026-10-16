@@ -17,6 +17,6 @@ export function useAuthorityRoutes(catalog:RockdevMapCatalog|undefined,online:bo
   },[active,enabled,sources,tileKey]);
   const strong=(view?.zoom??0)>=10,labels=(view?.zoom??0)>=12;
   const features=useMemo(()=>active&&enabled?retained.filter(f=>sources.some(s=>s.sourceId===f.authorityRoute?.sourceId&&s.authorityRouteSnapshot.snapshotSha256===f.authorityRoute.snapshotSha256))
-    .map(f=>({...f,lineWidth:strong?6:2.5,...(labels?{label:f.authorityRoute?.reference||f.name}:{}),opacity:strong?.85:.65})):[],[retained,sources,active,enabled,strong,labels]);
+    .map(f=>({...f,lineWidth:strong?2.5:1.5,...(labels?{label:f.authorityRoute?.reference||f.name}:{}),opacity:strong?.85:.65})):[],[retained,sources,active,enabled,strong,labels]);
   return {enabled,error,features,sources,toggle:(value:boolean)=>{setEnabled(value);try{localStorage.setItem(KEY,String(value));}catch{}}};
 }

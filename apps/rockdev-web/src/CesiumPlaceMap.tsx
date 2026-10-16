@@ -366,13 +366,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     const abort=new AbortController();setOsmMessage(undefined);
     void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{pois:props.poisEnabled!==false,
       roads:!!props.roadsEnabled,
+      ...(props.trailsEnabled===undefined?{}:{trails:props.trailsEnabled}),...(props.viaFerratasEnabled===undefined?{}:{viaFerratas:props.viaFerratasEnabled}),
       names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal,
       ()=>overlays.current?.yieldForOsm(abort.signal)??Promise.resolve())
       .then(async result=>{if(!abort.signal.aborted){await overlays.current?.syncOsm(result.features,latest.current,abort.signal);
         if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');}})
       .catch(()=>{if(!abort.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
     return()=>abort.abort();
-  },[props.active,props.mapCatalog,view,osmSignature,props.namesEnabled,props.roadsEnabled,props.poisEnabled,props.buildingsEnabled,revision]);
+  },[props.active,props.mapCatalog,view,osmSignature,props.namesEnabled,props.roadsEnabled,props.trailsEnabled,props.viaFerratasEnabled,props.poisEnabled,props.buildingsEnabled,revision]);
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;

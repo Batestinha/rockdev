@@ -26,6 +26,7 @@ export interface MapLegendControls {
   namesEnabled:boolean;onNamesEnabled:(visible:boolean)=>void;
   roadsEnabled?:boolean;roadsAvailable?:boolean;onRoadsEnabled?:(visible:boolean)=>void;
   trailsEnabled:boolean;trailsAvailable:boolean;onTrailsEnabled:(visible:boolean)=>void;
+  viaFerratasEnabled?:boolean;onViaFerratasEnabled?:(visible:boolean)=>void;officialRoutes?:ReactNode;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
@@ -77,6 +78,8 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
           <div className="map-tool-toggle"><Typography.Text>{t('OSM labels')}</Typography.Text><Switch aria-label={t('Show OSM labels')} checked={controls.namesEnabled} onChange={controls.onNamesEnabled}/></div>
           {controls.roadsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM roads')}</Typography.Text><Switch aria-label={t("Show OSM roads")} checked={!!controls.roadsEnabled} disabled={!controls.roadsAvailable} onChange={visible=>controls.onRoadsEnabled?.(visible)}/></div>:null}
           {controls.trailsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM trails')}</Typography.Text><Switch aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>:null}
+          {controls.trailsAvailable&&controls.onViaFerratasEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Via ferrata')}</Typography.Text><Switch aria-label={t('Show via ferratas')} checked={controls.viaFerratasEnabled===true} onChange={controls.onViaFerratasEnabled}/></div>:null}
+          {controls.officialRoutes}
           {controls.poisAvailable?<div className="map-tool-toggle"><Typography.Text>{t('OSM points of interest')}</Typography.Text><Switch aria-label={t('Show OSM points of interest')} checked={controls.poisEnabled} disabled={!controls.poisAvailable} onChange={controls.onPoisEnabled}/></div>:null}
           {controls.poisAvailable&&controls.onPoiCategoryChange?<div aria-label={t('POI categories')}>{POI_CATEGORIES.map(category=><label className="legend-filter-row legend-poi-category" key={category.value}>
             <Checkbox aria-label={t(category.label)} checked={controls.poiCategories?.includes(category.value)??false} onChange={event=>controls.onPoiCategoryChange?.(category.value,event.target.checked)}/><span>{t(category.label)}</span></label>)}</div>:null}

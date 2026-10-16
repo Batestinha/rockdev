@@ -24,10 +24,11 @@ const view={west:-1,east:1,south:-1,north:1,zoom:17};
 beforeEach(()=>{vi.clearAllMocks();getZxy.mockResolvedValue({data:roadTile()});});
 describe('independent OSM roads across renderers',()=>{
   it('migrates old saved preferences without losing trails or POIs',()=>{
-    expect(parseOsmLayerPreferences('{"trails":false,"pois":true}')).toEqual({roads:false,trails:false,pois:true});
-    expect(parseOsmLayerPreferences('{"roads":true,"trails":false,"pois":false}')).toEqual({roads:true,trails:false,pois:false});
-    expect(parseOsmLayerPreferences('bad')).toEqual({roads:true,trails:true,pois:true});
-    expect(parseOsmLayerPreferences('null')).toEqual({roads:true,trails:true,pois:true});
+    expect(parseOsmLayerPreferences('{"trails":false,"pois":true}')).toEqual({names:true,roads:false,trails:false,viaFerratas:false,pois:true});
+    expect(parseOsmLayerPreferences('{"roads":true,"trails":false,"pois":false}')).toEqual({names:true,roads:true,trails:false,viaFerratas:false,pois:false});
+    expect(parseOsmLayerPreferences('bad')).toEqual({names:true,roads:true,trails:true,viaFerratas:true,pois:true});
+    expect(parseOsmLayerPreferences('null')).toEqual({names:true,roads:true,trails:true,viaFerratas:true,pois:true});
+    expect(parseOsmLayerPreferences('{"trails":false,"viaFerratas":true}')).toMatchObject({trails:false,viaFerratas:true});
   });
   it('classifies only actual roads, without enabling paths, rail or ferry lines',()=>{
     for(const kind of ['highway','major_road','minor_road'])expect(isOsmRoad({kind})).toBe(true);

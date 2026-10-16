@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createGoogleCoveragePolygon, googleCoverageFillColor, googleCoveragePath,createGoogleContainerPolygons } from "../src/google-coverage-polygons.js";
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor } from "../src/google-maps-loader.js";
 import {googleHitHighlight} from '../src/google-hit-highlight.js';
+import {runInNewContext} from 'node:vm';
 
 const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4]];
 function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonConstructor|undefined):GoogleMaps3DLibrary{
@@ -13,6 +14,12 @@ function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonC
 }
 
 describe('Google 3D scan coverage polygons',()=>{
+  it('keeps the native SDK error when it comes from the isolated frame',()=>{
+    const error=runInNewContext('new Error("zIndex cannot be negative")');
+    class Rejected{constructor(){throw error;}}
+    expect(()=>createGoogleCoveragePolygon(sdk(undefined,Rejected as unknown as GooglePolygonConstructor),[ring],
+      {fillColor:'#12345640',strokeColor:'#123456',strokeWidth:0,zIndex:-30})).toThrow('zIndex cannot be negative');
+  });
   it('uses configured colors for both Google container strokes and translucent fills',()=>{
     const calls:Record<string,unknown>[]=[];
     class Polygon {path:unknown;constructor(options:Record<string,unknown>){calls.push(options);}}

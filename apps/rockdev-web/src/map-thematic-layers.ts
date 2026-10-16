@@ -1,6 +1,8 @@
 import type {Map as MapLibreMap,GeoJSONSource} from 'maplibre-gl';
 import {rockPatternPixels,rockPatternId} from './rock-type-pattern.js';
 import type {ThematicFeature} from './thematic-features.js';
+import {OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
+import {mapWayWidth} from './map-way-paint.js';
 const patterns=new WeakMap<MapLibreMap,Set<string>>();
 export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicFeature[]){
   const owned=patterns.get(map)??new Set<string>(),needed=new Set<string>();
@@ -21,8 +23,14 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   if(!map.getLayer(id+'-mixed'))map.addLayer({id:id+'-mixed',type:'fill',source:id,filter:['all',['==',['geometry-type'],'Polygon'],['==',['get','mixed'],true]],
     paint:{'fill-pattern':['get','pattern'],'fill-opacity':['get','opacity']}},id+'-fill');
   if(!map.getLayer(id+'-line'))map.addLayer({id:id+'-line',type:'line',source:id,filter:['all',['==',['get','highlight'],false],
+    ['==',['get','authorityRoute'],''],
     ['any',['==',['geometry-type'],'LineString'],['all',['==',['geometry-type'],'Polygon'],['==',['get','separateOutline'],false]]]],
     layout:{'line-sort-key':['get','stack']},paint:{'line-color':['get','color'],'line-width':['get','lineWidth'],'line-opacity':['case',['!=',['get','authorityRoute'],''],['get','opacity'],.85]}},before);
+  const routeFilter:import('maplibre-gl').ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['!=',['get','authorityRoute'],'']];
+  if(!map.getLayer(id+'-route-casing'))map.addLayer({id:id+'-route-casing',type:'line',source:id,filter:routeFilter,
+    paint:{'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(['literal','path'],true),'line-opacity':['get','opacity']}},before);
+  if(!map.getLayer(id+'-route-line'))map.addLayer({id:id+'-route-line',type:'line',source:id,filter:routeFilter,
+    paint:{'line-color':['get','color'],'line-width':mapWayWidth(['literal','path']),'line-opacity':['get','opacity'],'line-dasharray':[...OUTDOOR_VISIBILITY.unknown]}},before);
   if(!map.getLayer(id+'-points'))map.addLayer({id:id+'-points',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],
     paint:{'circle-color':['get','color'],'circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':1}},before);
   if(!map.getLayer(id+'-labels'))map.addLayer({id:id+'-labels',type:'symbol',source:id,filter:['all',['==',['geometry-type'],'Point'],['!=',['get','label'],'']],layout:{'text-field':['get','label'],'text-size':12,'text-allow-overlap':true,'text-offset':[0,-1.2]},paint:{'text-color':'#ffffff','text-halo-color':'#881337','text-halo-width':2}});

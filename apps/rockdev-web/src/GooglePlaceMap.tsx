@@ -382,6 +382,7 @@ export function GooglePlaceMap(props: Props) {
     if(!sceneReady||!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
     void loadOsmSceneFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],{
       roads:!!props.roadsEnabled,
+      ...(props.trailsEnabled===undefined?{}:{trails:props.trailsEnabled}),...(props.viaFerratasEnabled===undefined?{}:{viaFerratas:props.viaFerratasEnabled}),
       pois:props.poisEnabled!==false,names:props.labelsEnabled,buildings:!!props.buildingsEnabled,
       ...(props.poiCategories?{poiCategories:props.poiCategories}:{}),
     },c.signal).then(async result=>{
@@ -407,7 +408,7 @@ export function GooglePlaceMap(props: Props) {
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
     }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load in this 3D view. Use 2D for the complete layer.');});
     return ()=>c.abort();
-  },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
+  },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.trailsEnabled,props.viaFerratasEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active){thematicScene.clear();return;}

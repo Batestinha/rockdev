@@ -1173,7 +1173,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         return refreshMapHit(hit,feature?scanMapHit(feature):undefined);
       }
       if(hit.kind==='AUTHORITY_ROUTE'&&!officialRoutes.features.some(f=>f.authorityRoute?.routeId===hit.id))return;
-      if(hit.kind==='ROAD'&&!osm.layers.roads||hit.kind==='TRAIL'&&!osm.layers.trails||hit.kind==='POI'&&!osm.layers.pois)return;
+      if(hit.kind==='ROAD'&&!osm.layers.roads||hit.kind==='TRAIL'&&!(hit.objectType==='Via ferrata'?osm.layers.viaFerratas:osm.layers.trails)||hit.kind==='POI'&&!osm.layers.pois)return;
       return hit;
     };
     setMapHits(current=>current?reconcileMapHitCollection(current,resolve):current);
@@ -1225,7 +1225,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const visibleRasters=raster.layers.filter(layer=>activeRasterStates.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
   const mapAttributions=workspaceMapAttributions(displayMapCatalog,mapAppearance.twoD.basemap,effectiveViewMode==='DGT_2D',
-    !!(osm.layers.trails&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
+    !!((osm.layers.trails||osm.layers.viaFerratas)&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
   mapAttributions.push(...thematic.layers.filter(l=>thematic.states.some(s=>s.id===l.id&&s.visible)).flatMap(l=>l.sourceUrl?[{text:l.attribution,url:l.sourceUrl}]:[]));
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: t(statePresentation[value].label) })),
@@ -1567,12 +1567,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback,effectiveProviderPreference]);
   const inspectRasterLayer=useCallback((id:string)=>{setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);},[raster.setInspectLayer]);
   const presentation:MapPresentation={basemap:mapAppearance.twoD.basemap,underlays:activeRasterStates,
-    overlays:{roads:osm.layers.roads,trails:osm.layers.trails,pois:osm.layers.pois,
+    overlays:{roads:osm.layers.roads,trails:osm.layers.trails,viaFerratas:osm.layers.viaFerratas,pois:osm.layers.pois,
       approaches:(effectiveViewMode==='DGT_2D'?mapAppearance.twoD:mapAppearance.threeD).approaches,scanCoverage:scanCoverageVisible},
     filters:{kinds:visibleVectorKinds,stages:visibleVectorStages,characteristics:characteristicFilters,archived:includeArchived}};
   const mapLegendView=<><MapBasemapControl value={mapAppearance.twoD.basemap} disabled={effectiveViewMode!=='DGT_2D'}
     onChange={basemap=>setMapAppearance(current=>({...current,twoD:{...current.twoD,basemap}}))}/>
-    <OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/>
     <MapLayerControl locationEnabled={location.enabled} onLocationChange={location.toggle} viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
     {...(map3DBudgets?{budgets:map3DBudgets}:{})}
     {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
@@ -1809,7 +1808,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onNodeSelect={selectMapNode}
                   {...(exploreNode?{exploreNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
-                  overlaySourceIds={osm.layers.trails?osmTrails:[]}
+                  overlaySourceIds={osm.layers.trails||osm.layers.viaFerratas?osmTrails:[]}
+                  trailsEnabled={osm.layers.trails} viaFerratasEnabled={osm.layers.viaFerratas}
                   roadsEnabled={osm.layers.roads}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
                   terrainEnabled={false}
@@ -1858,6 +1858,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     namesEnabled:osm.layers.names,onNamesEnabled:names=>osm.setLayers(current=>({...current,names})),
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
+                    viaFerratasEnabled:osm.layers.viaFerratas,onViaFerratasEnabled:viaFerratas=>osm.setLayers(current=>({...current,viaFerratas})),
+                    officialRoutes:<OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/>,
                     roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
@@ -1911,7 +1913,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
             </Tag>
             <RockdevOfflinePanel {...(mapCatalog?{mapCatalog}:{})} activeSourceIds={mapCatalog && mapCatalog.schemaVersion>=4?
-            workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails,mapAppearance.twoD.basemap):[]}
+            workspaceOfflineSourceIds(mapCatalog,visibleRasters,osm.layers.trails||osm.layers.viaFerratas,mapAppearance.twoD.basemap):[]}
             basemap={mapAppearance.twoD.basemap}
             layerIds={visibleRasters.filter(layer=>layer.id!=='lneg-rock-types'&&layer.offlineAllowed&&layer.availability==='READY').map(layer=>layer.id)}
             layers={raster.layers}

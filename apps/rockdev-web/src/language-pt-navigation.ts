@@ -40,6 +40,7 @@ export const portugueseNavigation:Record<string,string>={
   'POI categories':'Categorias de pontos de interesse','Outdoor map key':'Legenda do mapa de natureza',
   'Unrated path':'Caminho sem dificuldade indicada','Trail visibility: {value}':'Visibilidade do trilho: {value}',
   'Via ferrata':'Via ferrata','Via ferrata difficulty: {grade}':'Dificuldade da via ferrata: {grade}',
+  'Show via ferratas':'Mostrar vias ferratas',
   'Via ferrata difficulty not recorded':'Dificuldade da via ferrata não indicada',
   'clear':'nítido','faint':'pouco visível','unknown':'desconhecida',
   'T1 · Hiking':'T1 · Caminhada','T2 · Mountain hiking':'T2 · Caminhada de montanha',

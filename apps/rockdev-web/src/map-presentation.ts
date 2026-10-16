@@ -19,7 +19,7 @@ export const NORMAL_UNDERLAY_IDS=['lneg-geological-sheets','ortofotos'] as const
 export type MapPresentation={
   basemap:MapBasemap;
   underlays:readonly MapLayerState[];
-  overlays:{roads:boolean;trails:boolean;pois:boolean;approaches:boolean;scanCoverage:boolean};
+  overlays:{roads:boolean;trails:boolean;viaFerratas?:boolean;pois:boolean;approaches:boolean;scanCoverage:boolean};
   filters:{kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];characteristics:CharacteristicFilterQueryV2;archived:boolean};
 };
 /** One presentation interpretation at the adapter boundary. Individual native
@@ -28,8 +28,9 @@ export function presentWorkspaceMap(props:WorkspaceMapProps):WorkspaceMapProps {
   const presentation=props.presentation;if(!presentation)return props;
   const {accessOverlay,...rest}=props;
   const overlays=props.mapCatalog?.sources.filter(source=>
-    presentation.overlays.trails&&(source.role==='TRAIL_OVERLAY'||'outdoorContract' in source)||presentation.basemap==='TOPOGRAPHIC'&&source.sourceId===TOPO_CONTOUR_SOURCE).map(source=>source.sourceId)??[];
+    (presentation.overlays.trails||presentation.overlays.viaFerratas)&&(source.role==='TRAIL_OVERLAY'||'outdoorContract' in source)||presentation.basemap==='TOPOGRAPHIC'&&source.sourceId===TOPO_CONTOUR_SOURCE).map(source=>source.sourceId)??[];
   return {...rest,rasterStates:presentation.underlays,roadsEnabled:presentation.overlays.roads,poisEnabled:presentation.overlays.pois,
+    trailsEnabled:presentation.overlays.trails,viaFerratasEnabled:presentation.overlays.viaFerratas??presentation.overlays.trails,
     showScanCoverage:presentation.overlays.scanCoverage,hillshadeEnabled:presentation.basemap==='TOPOGRAPHIC'&&!presentation.underlays.some(layer=>layer.visible&&layer.opacity>=1),overlaySourceIds:overlays,
     ...(accessOverlay&&(presentation.overlays.approaches||props.approachDraft)?{accessOverlay}:{})};
 }

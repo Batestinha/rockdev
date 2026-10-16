@@ -320,6 +320,12 @@ detailed available LNEG coverage before applying category filters; LNEG cartas
 and orthophotos remain raster underlays. Land classification and ownership have
 persisted category checkboxes and All/None actions in their legends.
 
+The browser uses one complete detail band for each layer across the viewport;
+it does not join tiles that fell back to different bands. Regional land-cover
+islands share an 8,000-part / 100,000-coordinate allowance, and layers can reuse
+capacity left by empty or inexpensive layers. Google uses nonnegative native
+drawing orders, with ordinary paths above the thematic fills.
+
 Prepare displays with `scripts/prepare-vector-overlays.ts --prepare` in the
 operator image. Retain the resulting layer/release IDs and qualify their actual
 tiles. Promote that exact inventory with
@@ -349,6 +355,10 @@ snapshots. Older v4/v5 catalog clients remain supported. Official routes default
 to enabled; publishing authority, evidence date and explicitly reported
 homologation remain separate from ordinary mapped paths and current access.
 Publication uses explicit import/release operations, not a recurring importer.
+Official routes and via ferratas sit beside the OSM trail controls. Via ferratas
+have their own persisted switch; old preferences inherit the previous trail
+setting. Both use trail-scale strokes while retaining their teal/purple identity
+and preserving difficulty, visibility and restriction markings.
 
 The shared location service supplies MapLibre, Cesium, Google 3D and navigation.
 The location button centers once; subsequent fixes update the marker until an

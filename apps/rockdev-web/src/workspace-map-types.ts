@@ -132,6 +132,8 @@ export type WorkspaceMapProps = {
   }) => void;
   namesEnabled?: boolean;
   roadsEnabled?: boolean;
+  trailsEnabled?: boolean;
+  viaFerratasEnabled?: boolean;
   poisEnabled?: boolean;
   poiCategories?: readonly string[];
   buildingsEnabled?: boolean;

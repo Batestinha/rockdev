@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import Pbf from 'pbf';
 import {LAND_OVERLAYS,type OverlayLayer} from '@topomare/rockdev-contracts';
-import {initialThematicStatuses,loadThematicFeatures} from '../src/thematic-features.js';
+import {initialThematicStatuses,loadThematicFeatures,thematicCoordinateCount,THEMATIC_COORDINATE_LIMIT,THEMATIC_FEATURE_LIMIT} from '../src/thematic-features.js';
 const {request}=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock('@topomare/rockdev-web-ui',()=>({apiRequest:request}));
 afterEach(()=>vi.resetAllMocks());
@@ -10,16 +10,43 @@ const layers:OverlayLayer[]=Object.values(LAND_OVERLAYS).map(l=>({...l,snapshotI
   license:'Synthetic fixture',attribution:'Test',sourceUrl:null,metadataUrl:null,acquiredAt:null,sourceDate:null}));
 const states=layers.map(l=>({id:l.id,visible:true,opacity:.45}));
 const view={west:-9.091,east:-9.089,south:38.439,north:38.441,zoom:13};
-function tile(category:string){
+function tile(category:string,count=1){
   const p=new Pbf();p.writeMessage(3,(_,l)=>{
     l.writeStringField(1,'objects');l.writeVarintField(5,4096);l.writeVarintField(15,2);
     l.writeStringField(3,'category');l.writeStringField(3,'kind');
     for(const value of [category,'fill'])l.writeMessage(4,(_,v)=>v.writeStringField(1,value),null);
-    l.writeMessage(2,(_,f)=>{f.writeVarintField(1,1);f.writePackedVarint(2,[0,0,1,1]);f.writeVarintField(3,3);
-      f.writePackedVarint(4,[9,1024,1024,26,6144,0,0,6144,6143,0,15]);},null);
+    for(let i=0;i<count;i++)l.writeMessage(2,(_,f)=>{f.writeVarintField(1,i+1);f.writePackedVarint(2,[0,0,1,1]);f.writeVarintField(3,3);
+      const x=(i%80)*40+10,y=Math.floor(i/80)*40+10;
+      f.writePackedVarint(4,[9,x*2,y*2,26,40,0,0,40,39,0,15]);},null);
   },null);return p.finish().buffer as ArrayBuffer;
 }
 describe('land overlay loading at the viewed scale',()=>{
+  it('uses spare capacity from empty layers to retain regional land-cover islands',async()=>{
+    const vector=layers.map(l=>({...l,tiles:`/v2/rockdev/overlays/${l.id}/{z}/{x}/{y}.mvt`}));
+    const dense=tile('2',6000),coarse=tile('2'),regional={west:-8.99,east:-8.98,south:38.74,north:38.75,zoom:9};
+    request.mockImplementation(async(url:string)=>{
+      const requested=Number(new URL(url,'https://fixture.test').searchParams.get('detail'));
+      if(url.includes(LAND_OVERLAYS.ownership.id))return new Response(null,{headers:{'x-rockdev-map-detail':String(requested)}});
+      const detail=Math.min(5,requested);
+      return new Response(detail===5?dense:coarse,{headers:{'x-rockdev-map-detail':String(detail)}});
+    });
+    const result=await loadThematicFeatures(vector,states,regional,new AbortController().signal);
+    expect(result.features).toHaveLength(6000);
+    expect(result.features.every(f=>f.key.includes(':edition:5:'))).toBe(true);
+    expect(result.features.length).toBeLessThanOrEqual(THEMATIC_FEATURE_LIMIT);
+    expect(result.features.reduce((n,f)=>n+thematicCoordinateCount(f),0)).toBeLessThanOrEqual(THEMATIC_COORDINATE_LIMIT);
+  });
+  it('never joins neighboring tiles from different fallback detail levels',async()=>{
+    const vector=[{...layers[0]!,tiles:`/v2/rockdev/overlays/${layers[0]!.id}/{z}/{x}/{y}.mvt`}];
+    request.mockImplementation(async(url:string)=>{
+      const parsed=new URL(url,'https://fixture.test'),requested=Number(parsed.searchParams.get('detail'));
+      const x=Number(parsed.pathname.split('/').at(-2));
+      return new Response(tile('2'),{headers:{'x-rockdev-map-detail':String(x%2?0:requested)}});
+    });
+    const result=await loadThematicFeatures(vector,[states[0]!],{west:-1,east:1,south:38.74,north:38.75,zoom:9},new AbortController().signal);
+    expect(result.features.length).toBeGreaterThan(1);
+    expect(result.features.every(f=>f.key.includes(':edition:0:'))).toBe(true);
+  });
   it('loads a complete overview without any zoom drilldown gate',async()=>{
     request.mockImplementation(async()=>new Response(tile('STATE')));
     const overview={west:-10,east:-6,south:37,north:42,zoom:13};
