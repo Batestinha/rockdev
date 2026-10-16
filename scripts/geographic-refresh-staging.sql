@@ -2,6 +2,12 @@
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE SCHEMA rockdev;
+-- Match the deployed normalization contract from migration 084.
+CREATE FUNCTION rockdev.normalize_search_text(input text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE SET search_path=pg_catalog AS $$
+  SELECT trim(regexp_replace(regexp_replace(regexp_replace(lower(normalize(input,NFKD)),
+    U&'[\0300-\036f]', '', 'g'), '[^[:alnum:]]+', ' ', 'g'), '\s+', ' ', 'g'))
+$$;
 CREATE TABLE rockdev.geographic_search_snapshots (
   snapshot_id text PRIMARY KEY CHECK(length(snapshot_id) BETWEEN 1 AND 255),
   source_url text NOT NULL, source_sha256 text NOT NULL CHECK(source_sha256 ~ '^[a-f0-9]{64}$'),
