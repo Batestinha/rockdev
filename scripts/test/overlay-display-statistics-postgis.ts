@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {DISPLAY_GRID_SQL} from '../../services/api/src/rockdev/overlay-display-builder.js';
+import {DISPLAY_TILE_SQL} from '../../services/api/src/rockdev/overlay-display-service.js';
 
 const url=process.env.ROCKDEV_DISPLAY_FIXTURE_DATABASE_URL;
 assert(url&&new URL(url).hostname==='127.0.0.1'&&new URL(url).port==='55491','Dedicated local fixture required');
@@ -37,7 +38,14 @@ try{
   assert((await db.query("SELECT reltuples FROM pg_class WHERE oid='rockdev.overlay_display_staging'::regclass")).rows[0].reltuples>=45000);
   await db.query(`INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,kind,geometry)
     SELECT $1,18,category,kind,geometry FROM rockdev.overlay_display_build_input`,[id]);
+  await db.query(`INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,kind,geometry)
+    VALUES($1,0,'1','fill',ST_MakeEnvelope(0,0,500000,100000,3857))`,[id]);
   await db.query('SELECT rockdev.analyze_overlay_display(false)');
   assert((await db.query("SELECT reltuples FROM pg_class WHERE oid='rockdev.overlay_display_parts'::regclass")).rows[0].reltuples>=45000);
-  console.log(JSON.stringify({passed:true,features:50000,cells:grid.length,checks:['complete grid after bulk load','selective spatial index','restricted API statistics operation','output statistics before validation']}));
+  const overview=(await db.query('EXPLAIN(FORMAT JSON,ANALYZE,BUFFERS) '+DISPLAY_TILE_SQL,[id,0,0,0,0,100000])).rows[0]['QUERY PLAN'][0].Plan;
+  assert(nodes(overview).some(p=>p['Index Name']==='overlay_display_parts_pkey'),'World tiles select the requested release and detail level');
+  assert(!nodes(overview).some(p=>p['Index Name']==='overlay_display_parts_spatial'),'World tiles do not scan spatial entries for every detail level');
+  const tile=(await db.query<{parts:number;vertices:number;tile:Buffer}>(DISPLAY_TILE_SQL,[id,0,0,0,0,100000])).rows[0]!;
+  assert.equal(tile.parts,1);assert(tile.tile.length>0);assert(tile.vertices<=100000);
+  console.log(JSON.stringify({passed:true,features:50000,cells:grid.length,checks:['complete grid after bulk load','selective spatial index','restricted API statistics operation','output statistics before validation','world overview uses release/detail index','complete nonempty overview']}));
 }finally{await db.query('ROLLBACK');await db.end();}

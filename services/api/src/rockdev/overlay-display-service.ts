@@ -35,7 +35,9 @@ export async function overlayDisplayCatalog(db:DiscoveryDatabase){
 }
 const Tile=z.object({sourceId:z.string().uuid(),releaseId:z.string().uuid(),z:z.coerce.number().int().min(0).max(18),
   x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
-export const DISPLAY_TILE_SQL=`WITH box AS(SELECT ST_TileEnvelope($2,$3,$4) g),
+// Expose the tile bounds to the planner. A materialized box hides its extent,
+// making a world tile scan every detail level through the spatial index.
+export const DISPLAY_TILE_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g),
   input AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts,box
     WHERE release_id=$1 AND zoom_band=$5 AND geometry&&box.g LIMIT 30001),
   clipped AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,ST_Intersection(geometry,box.g) g FROM input,box WHERE (SELECT count(*) FROM input)<=30000),
