@@ -197,6 +197,30 @@ export async function deriveOverlayDisplayCells(db:DiscoveryDatabase,id:string,k
     }
   }
 }
+/** National derivations can contain millions of parts. Validate every part
+ * using the release/band/part index; an unbounded ST_IsValid scan can exceed
+ * the per-statement deadline after all the geometry has already been built. */
+export const DISPLAY_VALIDATION_SQL=`WITH batch AS MATERIALIZED(
+  SELECT part,geometry FROM rockdev.overlay_display_parts
+  WHERE release_id=$1 AND zoom_band=$2 AND part>$3::bigint ORDER BY part LIMIT 4096)
+  SELECT count(*)::int count,max(part)::text last,
+    coalesce(bool_and(ST_IsValid(geometry) AND NOT ST_IsEmpty(geometry)),true) valid FROM batch`;
+export async function validateOverlayDisplayGeometry(db:DiscoveryDatabase,id:string,signal?:AbortSignal){
+  let checked=0;const deadline=Date.now()+30*60_000;
+  for(const band of OVERLAY_DETAIL_LEVELS){
+    let cursor='0';
+    while(true){
+      signal?.throwIfAborted();if(Date.now()>deadline)throw Error('Display validation exceeds bounded work budget');
+      const batch=(await db.query<{count:number;last:string|null;valid:boolean}>(DISPLAY_VALIDATION_SQL,[id,band,cursor])).rows[0]!;
+      if(!batch.valid)throw Error('Display derivation contains invalid or empty geometry');
+      if(!batch.count)break;
+      if(!batch.last||BigInt(batch.last)<=BigInt(cursor))throw Error('Display validation cursor did not advance');
+      cursor=batch.last;checked+=batch.count;
+    }
+    console.log(JSON.stringify({event:'overlay-display-validated',releaseId:id,band,checked}));
+  }
+  return checked;
+}
 async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
   await db.query('SELECT rockdev.analyze_overlay_display(true)');
   const cells=(await db.query<OverlayDisplayCell>(DISPLAY_GRID_SQL)).rows;
@@ -210,8 +234,7 @@ async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSign
     (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('National display overview lost all source coverage');
   if(!(await db.query('SELECT 1 FROM rockdev.overlay_display_parts WHERE release_id=$1 AND zoom_band=18 LIMIT 1',[id])).rowCount&&
     (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('Detailed display lost all source coverage');
-  if((await db.query('SELECT 1 FROM rockdev.overlay_display_parts WHERE release_id=$1 AND (NOT ST_IsValid(geometry) OR ST_IsEmpty(geometry)) LIMIT 1',[id])).rowCount)
-    throw Error('Display derivation contains invalid geometry');
+  await validateOverlayDisplayGeometry(db,id,signal);
 }
 export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSignal,options:{activate?:boolean}={}){
   const lock=await pool.connect();let locked=false;const releases:{layerId:string;releaseId:string}[]=[];
@@ -243,7 +266,11 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
             await stage(db,id,input,land,geology,signal);
             console.log(JSON.stringify({event:'overlay-display-derive',key:input.layer.key,releaseId:id}));
             await build(db,id,input.layer.key,signal);
+            // Removal of the complete, already bounded input is a bulk write.
+            // It need not share the short geometry-cell statement deadline.
+            await db.query("SET LOCAL statement_timeout='10min'");
             await db.query('DELETE FROM rockdev.overlay_display_build_input');
+            await db.query("SET LOCAL statement_timeout='60s'");
           }
           if(!(await displaySourceHealth(db,input.bindings)).allowed)throw Error('Source was revoked during display preparation');
           signal?.throwIfAborted();
