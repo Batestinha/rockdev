@@ -326,6 +326,16 @@ islands share an 8,000-part / 100,000-coordinate allowance, and layers can reuse
 capacity left by empty or inexpensive layers. Google uses nonnegative native
 drawing orders, with ordinary paths above the thematic fills.
 
+Land classification overviews use area-based region merging followed by shared
+boundary simplification. Small regions merge through their longest shared edge;
+source gaps, unknown classes and processing-cell boundaries are protected. The
+national overview is reduced hierarchically, with an intermediate kept only in
+transaction staging. No coarse coordinate grid is imposed on the published
+overview. Fine source-bound bands can be reused when immutable source bindings
+match, avoiding another national source read for a display-only correction.
+Tiles share the remaining viewport allowance instead of reserving equal amounts
+for dense land and empty sea tiles. The total display limits stay unchanged.
+
 Prepare displays with `scripts/prepare-vector-overlays.ts --prepare` in the
 operator image. Retain the resulting layer/release IDs and qualify their actual
 tiles. Promote that exact inventory with
@@ -337,6 +347,9 @@ immutable descriptor identity, shares the display-builder lock, and changes all
 activation pointers in one transaction. It never derives or substitutes newer
 releases during activation. Enable `ROCKDEV_VECTOR_OVERLAYS_ENABLED=true` only
 after qualification. Preparation and cadastral acquisition use independent locks.
+Use `--layer=land.classification` after `--prepare` to prepare just that layer;
+unavailable requested layers fail explicitly. Existing published data remains
+active until the qualified inventory is promoted.
 
 The third land dataset, `dgt-cadastro`, mirrors the complete published mainland
 cadastral collection into indexed SQLite shards. Acquisitions compare ordered

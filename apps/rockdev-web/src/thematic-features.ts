@@ -64,7 +64,11 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
     const vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
     for(const tile of tiles){
       signal.throwIfAborted();let url=layer.tiles!.replace('{z}',String(tile.z)).replace('{x}',String(tile.x)).replace('{y}',String(tile.y));
-      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,Math.floor(maxCoordinates/Math.max(1,tiles.length))))});
+      // Coastal/empty tiles do not need an equal reservation. Give each tile
+      // the remaining layer allowance; the decoded total below still enforces
+      // the same global bound. Otherwise one dense tile can force a complete
+      // viewport onto the national overview while most capacity is unused.
+      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,maxCoordinates-coordinates))});
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
       const returnedDetail=response.headers.get('x-rockdev-map-detail');
       if(vector&&returnedDetail!==null&&/^\d+$/.test(returnedDetail)&&Number(returnedDetail)<detail){

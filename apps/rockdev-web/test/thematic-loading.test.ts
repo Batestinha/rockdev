@@ -65,6 +65,22 @@ describe('land overlay loading at the viewed scale',()=>{
     expect(result.features.length).toBeGreaterThan(1);
     expect(result.features.every(f=>f.key.includes(':edition:0:'))).toBe(true);
   });
+  it('lets a dense land tile use capacity left by empty neighboring tiles',async()=>{
+    const vector=[{...layers[0]!,tiles:`/v2/rockdev/overlays/${layers[0]!.id}/{z}/{x}/{y}.mvt`}];
+    let densePath:string|undefined;const dense=tile('2',6000),needed=30000;
+    request.mockImplementation(async(url:string)=>{
+      const parsed=new URL(url,'https://fixture.test'),detail=Number(parsed.searchParams.get('detail')),budget=Number(parsed.searchParams.get('budget'));
+      densePath??=parsed.pathname;
+      if(parsed.pathname!==densePath)return new Response(null,{headers:{'x-rockdev-map-detail':String(detail)}});
+      return budget>=needed?new Response(dense,{headers:{'x-rockdev-map-detail':String(detail)}}):
+        new Response(tile('2'),{headers:{'x-rockdev-map-detail':'0'}});
+    });
+    const result=await loadThematicFeatures(vector,[states[0]!],{west:-1,east:1,south:38.74,north:38.75,zoom:9},new AbortController().signal);
+    expect(request.mock.calls.length).toBeGreaterThan(3);
+    expect(result.features).toHaveLength(6000);expect(result.features.every(f=>f.key.includes(':edition:8:'))).toBe(true);
+    expect(result.features.reduce((n,f)=>n+thematicCoordinateCount(f),0)).toBe(needed);
+    expect(request.mock.calls.every(([url])=>Number(new URL(url,'https://fixture.test').searchParams.get('budget'))<=THEMATIC_COORDINATE_LIMIT)).toBe(true);
+  });
   it('loads a complete overview without any zoom drilldown gate',async()=>{
     request.mockImplementation(async()=>new Response(tile('STATE')));
     const overview={west:-10,east:-6,south:37,north:42,zoom:13};

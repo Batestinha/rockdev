@@ -10,6 +10,7 @@ import {LandContextService,OWNERSHIP_SOURCE_VALUES} from './land-context-service
 import {icnfCatalog} from './icnf-overlay-service.js';
 import {PublishedGeologyService} from './published-geology-service.js';
 import {overlayDisplayTile,displaySourceHealth} from './overlay-display-service.js';
+import {buildNaturalLandOverviews} from './land-display-generalization.js';
 
 type Input={layer:OverlayLayer;bindings:OverlaySourceBinding[];composite?:string};
 export const OVERLAY_DISPLAY_BUILD_LOCK='rockdev.overlay-display-build';
@@ -198,7 +199,7 @@ function canRefineCell(error:unknown){
 }
 /** A failed cell never discards earlier cells or publishes partial geometry.
  * Refine only bounded geometry failures; unrelated database failures abort. */
-export async function deriveOverlayDisplayCells(db:DiscoveryDatabase,id:string,key:string,cells:OverlayDisplayCell[],signal?:AbortSignal){
+export async function deriveOverlayDisplayCells(db:DiscoveryDatabase,id:string,key:string,cells:OverlayDisplayCell[],signal?:AbortSignal,levels:readonly number[]=OVERLAY_DETAIL_LEVELS){
   let visited=0;const deadline=Date.now()+6*60*60_000;
   while(cells.length){
     signal?.throwIfAborted();if(++visited>32768||Date.now()>deadline)throw Error('Display derivation exceeds bounded work budget');
@@ -215,7 +216,7 @@ export async function deriveOverlayDisplayCells(db:DiscoveryDatabase,id:string,k
         SELECT coalesce(sum(ST_NPoints(ST_Intersection(geometry,box.g))),0)::int n FROM rockdev.overlay_display_build_input,box WHERE geometry&&box.g`,bounds)).rows[0]!.n;
       if(vertices>30000){await db.query('RELEASE SAVEPOINT overlay_display_cell');subdivide();continue;}
       if(vertices){
-        const result=await db.query<{coverage_valid:boolean}>(DISPLAY_CELL_SQL,[id,...bounds,key,OVERLAY_DETAIL_LEVELS]);
+        const result=await db.query<{coverage_valid:boolean}>(DISPLAY_CELL_SQL,[id,...bounds,key,levels]);
         if(!result.rows[0]?.coverage_valid)throw new DisplayCoverageError('Precision reduction changed coverage or introduced overlaps');
       }
       await db.query('RELEASE SAVEPOINT overlay_display_cell');
@@ -254,22 +255,56 @@ export async function validateOverlayDisplayGeometry(db:DiscoveryDatabase,id:str
   }
   return checked;
 }
-async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal){
-  await db.query('SELECT rockdev.analyze_overlay_display(true)');
-  const cells=(await db.query<OverlayDisplayCell>(DISPLAY_GRID_SQL)).rows;
-  if(cells.length>8192)throw Error('Display extent exceeds bounded build grid');
-  await deriveOverlayDisplayCells(db,id,key,cells,signal);
+async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSignal,seeded=false){
+  const hasInput=seeded||Boolean((await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount);
+  if(!seeded){
+    await db.query('SELECT rockdev.analyze_overlay_display(true)');
+    const cells=(await db.query<OverlayDisplayCell>(DISPLAY_GRID_SQL)).rows;
+    if(cells.length>8192)throw Error('Display extent exceeds bounded build grid');
+    await deriveOverlayDisplayCells(db,id,key,cells,signal,key==='land.classification'?[11,14,18]:OVERLAY_DETAIL_LEVELS);
+  }
+  if(key==='land.classification')await buildNaturalLandOverviews(db,id,signal);
   // A complete world overview is the guaranteed fallback. Never activate a
   // release that can only answer by truncating or asking the viewer to zoom in.
   await db.query('SELECT rockdev.analyze_overlay_display(false)');
   const overview=await overlayDisplayTile(db,{sourceId:'00000000-0000-5000-8000-000000000001',releaseId:id,z:0,x:0,y:0},{budget:100000},false);
   if(!overview.bytes.length&&['land.classification','land.ownership','geology.rock-types'].includes(key)&&
-    (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('National display overview lost all source coverage');
+    hasInput)throw Error('National display overview lost all source coverage');
   if(!(await db.query('SELECT 1 FROM rockdev.overlay_display_parts WHERE release_id=$1 AND zoom_band=18 LIMIT 1',[id])).rowCount&&
-    (await db.query('SELECT 1 FROM rockdev.overlay_display_build_input LIMIT 1')).rowCount)throw Error('Detailed display lost all source coverage');
+    hasInput)throw Error('Detailed display lost all source coverage');
   await validateOverlayDisplayGeometry(db,id,signal);
 }
-export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSignal,options:{activate?:boolean}={}){
+/** Reuse a qualified fine coverage only when its complete immutable source
+ * bindings agree. This avoids rereading/reindexing the national SQLite source
+ * when correcting display generalization; future source editions still stage
+ * and classify their own geometry through the usual acquisition boundary. */
+export async function seedClassificationDetail(db:DiscoveryDatabase,id:string,input:{layer:Pick<OverlayLayer,'id'>;bindings:OverlaySourceBinding[]},signal?:AbortSignal){
+  const previous=(await db.query<{id:string}>(`SELECT r.id FROM rockdev.overlay_display_activation a
+    JOIN rockdev.overlay_display_releases r ON r.id=a.release_id WHERE a.layer_id=$1 AND r.source_bindings=$2::jsonb
+    AND NOT EXISTS(SELECT 1 FROM unnest(ARRAY[11,14,18]) band WHERE NOT EXISTS(
+      SELECT 1 FROM rockdev.overlay_display_parts p WHERE p.release_id=r.id AND p.zoom_band=band))`,
+    [input.layer.id,JSON.stringify(input.bindings)])).rows[0];
+  if(!previous)return false;
+  for(const band of [11,14,18]){
+    let cursor='0';
+    while(true){
+      signal?.throwIfAborted();
+      const result=(await db.query<{last:string|null;count:number}>(`WITH batch AS MATERIALIZED(
+        SELECT part,category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts
+        WHERE release_id=$1 AND zoom_band=$2 AND part>$3::bigint ORDER BY part LIMIT 4096),
+        inserted AS(INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,rock_type_ids,mixed,kind,geometry)
+          SELECT $4,$2,category,rock_type_ids,mixed,kind,geometry FROM batch RETURNING 1)
+        SELECT max(part)::text last,(SELECT count(*)::int FROM inserted) count FROM batch`,[previous.id,band,cursor,id])).rows[0]!;
+      if(!result.count)break;
+      if(!result.last||BigInt(result.last)<=BigInt(cursor))throw Error('Fine display seed cursor did not advance');
+      cursor=result.last;
+    }
+    console.log(JSON.stringify({event:'land-display-detail-reused',releaseId:id,sourceDisplayReleaseId:previous.id,band}));
+  }
+  return true;
+}
+
+export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSignal,options:{activate?:boolean;layerKeys?:readonly string[]}={}){
   const lock=await pool.connect();let locked=false;const releases:{layerId:string;releaseId:string}[]=[];
   const land=new LandContextService(pool),geology=new PublishedGeologyService(pool);
   try{
@@ -278,8 +313,12 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     // source freshness are checked against those bindings before activation.
     locked=(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked',[OVERLAY_DISPLAY_BUILD_LOCK])).rows[0]?.locked===true;
     if(!locked)return releases;
-    for(const input of await inputs(pool)){
-      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionMethod:'shared-linework-v1',precisionTileUnits:4,
+    const available=await inputs(pool);
+    if(options.layerKeys?.some(key=>!available.some(input=>input.layer.key===key)))throw Error('Requested display layer is unavailable');
+    for(const input of available.filter(input=>!options.layerKeys||options.layerKeys.includes(input.layer.key))){
+      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,
+        ...(input.layer.key==='land.classification'?{precisionMethod:'area-merged-coverage-v1',minimumRegionTileUnits:4,protectedCellBoundaries:true}:
+          {precisionMethod:'shared-linework-v1',precisionTileUnits:4}),
         ...(input.composite?{linearPrecisionMethod:'merged-grid-v1'}:{}),key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
       try{
         const id=await discoveryTransaction(pool,async db=>{
@@ -297,9 +336,10 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
             await db.query('INSERT INTO rockdev.overlay_display_releases(id,layer_id,fingerprint,processing_version,descriptor,source_bindings) VALUES($1,$2,$3,1,$4,$5)',
               [id,input.layer.id,fingerprint,JSON.stringify(descriptor),JSON.stringify(input.bindings)]);
             console.log(JSON.stringify({event:'overlay-display-stage',key:input.layer.key,releaseId:id}));
-            await stage(db,id,input,land,geology,signal);
+            const seeded=input.layer.key==='land.classification'&&await seedClassificationDetail(db,id,input,signal);
+            if(!seeded)await stage(db,id,input,land,geology,signal);
             console.log(JSON.stringify({event:'overlay-display-derive',key:input.layer.key,releaseId:id}));
-            await build(db,id,input.layer.key,signal);
+            await build(db,id,input.layer.key,signal,seeded);
             // Removal of the complete, already bounded input is a bulk write.
             // It need not share the short geometry-cell statement deadline.
             await db.query("SET LOCAL statement_timeout='10min'");
