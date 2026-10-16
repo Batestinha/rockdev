@@ -8,6 +8,22 @@ import type {DatabasePool} from '../database.js';
 import type {PoolClient} from 'pg';
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
 
+type SnapEvidence=Pick<ApproachFollowSection,'coordinates'|'steps'|'connectors'>;
+// Browser engines can differ in the last bits of trigonometric calculations.
+// Keep topology, vertex counts, exact endpoints and connector structure strict;
+// allow only microscopic numerical noise in computed positions/fractions.
+export function sameApproachSnapEvidence(expected:SnapEvidence,actual:SnapEvidence){
+  const coordinate=(a:ApproachCoordinate,b:ApproachCoordinate)=>Math.abs(a[0]-b[0])<=1e-10&&Math.abs(a[1]-b[1])<=1e-10;
+  const coordinates=(a:ApproachCoordinate[],b:ApproachCoordinate[])=>a.length===b.length&&a.every((p,i)=>coordinate(p,b[i]!));
+  const exact=(a:ApproachCoordinate|undefined,b:ApproachCoordinate|undefined)=>Boolean(a&&b&&a[0]===b[0]&&a[1]===b[1]);
+  return exact(expected.coordinates[0],actual.coordinates[0])&&exact(expected.coordinates.at(-1),actual.coordinates.at(-1))&&
+    coordinates(expected.coordinates,actual.coordinates)&&expected.steps.length===actual.steps.length&&
+    expected.steps.every((step,i)=>{const other=actual.steps[i]!;return step.edgeId===other.edgeId&&
+      Math.abs(step.fromFraction-other.fromFraction)<=1e-12&&Math.abs(step.toFraction-other.toFraction)<=1e-12;})&&
+    expected.connectors.length===actual.connectors.length&&expected.connectors.every((connector,i)=>{
+      const other=actual.connectors[i]!;return connector.mode===other.mode&&coordinates(connector.coordinates,other.coordinates);});
+}
+
 export class ApproachNetworkService{
   constructor(private readonly pool:DatabasePool,private readonly mapStoreRoot:string){
     if(!isAbsolute(mapStoreRoot))throw Error('Approach network needs an absolute immutable map-store root');
@@ -43,8 +59,7 @@ export class ApproachNetworkService{
   }
   async validate(section:ApproachFollowSection){
     const expected=await this.snap(section.network,section.anchors,section.radiusMetres);
-    if(canonicalJson(expected.coordinates)!==canonicalJson(section.coordinates)||canonicalJson(expected.steps)!==canonicalJson(section.steps)||
-      canonicalJson(expected.connectors)!==canonicalJson(section.connectors))throw Error('Follow section does not match the pinned pedestrian network and anchor evidence');
+    if(!sameApproachSnapEvidence(expected,section))throw Error('Preview and commit the Follow section again before saving; its path differs from the saved trail network.');
   }
   async freezePack(bounds:{west:number;south:number;east:number;north:number},sectorIds:string[],client:PoolClient):Promise<NationalPackApproachNetwork[]>{
     const current=await this.current(client);

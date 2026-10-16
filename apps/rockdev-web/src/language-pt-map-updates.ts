@@ -1,4 +1,5 @@
 export const portugueseMapUpdates:Record<string,string>={
+  'Preview and commit the Follow section again before saving; its path differs from the saved trail network.':'Volte a pré-visualizar e a confirmar a secção que segue os caminhos antes de guardar; o percurso difere da rede de caminhos guardada.',
   'Show my location':'Mostrar a minha localização','Finding your location…':'A obter a sua localização…',
   'Location permission denied':'Permissão de localização recusada','Location is not supported':'A localização não é suportada',
   'Location requires a secure connection':'A localização requer uma ligação segura','Waiting for a fresh location':'À espera de uma localização atualizada',

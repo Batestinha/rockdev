@@ -30,7 +30,7 @@ import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {WorkspaceApproachMapContext,type WorkspaceAccessOverlay,type WorkspaceAccessPathChoice} from './workspace-approach-map.js';
 import {loadSharedPlaceAccess} from './shared-access-api.js';
 import {approachJournalDraftsV3} from './offline-approach-drafts-v3.js';
-import {WorkspacePanel} from './WorkspacePanel.js';
+import {PlaceDetailContent,WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
@@ -2250,7 +2250,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <Alert type="info" showIcon message={t("Saved on this device")}
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
-          <Space direction="vertical" size="middle" className="site-detail-stack">
+          <PlaceDetailContent>
             {selectedPlace.kind!=='BOULDER'&&visibleSelectedChildren.length?<>
               <Typography.Text type="secondary">{t("{count} immediate child places",{count:visibleSelectedChildren.length})}</Typography.Text>
               {visibleSelectedChildren.map(child=><Button key={child.placeId} type="link" onClick={()=>selectMapPlace(child.placeId)}>
@@ -2342,7 +2342,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
               />
             ) : null}
-          </Space>
+          </PlaceDetailContent>
         ) : null}
       </WorkspacePanel>
 

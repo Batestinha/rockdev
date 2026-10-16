@@ -4,6 +4,9 @@ import {createRoot} from 'react-dom/client';
 import {Button,ConfigProvider,theme} from 'antd';
 import maplibregl from 'maplibre-gl';
 import type {ApproachCoordinate,ApproachSection} from '@topomare/rockdev-contracts';
+import {snapApproach} from '@topomare/rockdev-contracts';
+import {PlaceDetailContent} from '../src/WorkspacePanel.js';
+import type {ApproachDrawingHistory} from '../src/approach-drawing.js';
 import {PlaceMap} from '../src/PlaceMap.js';
 import {ApproachMap} from '../src/ApproachMap.js';
 import {ApproachDrawingEditor} from '../src/ApproachDrawingEditor.js';
@@ -17,7 +20,9 @@ import '../src/styles.css';
 const center:ApproachCoordinate=[-9.09,38.44];
 const fixture={map:undefined as maplibregl.Map|undefined,maps:0,errors:[] as string[],saved:[] as ApproachSection[][],
   point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
+  history:undefined as ApproachDrawingHistory|undefined,visibleChildren:0,snap:snapApproach,
   overlaySector:'sector-a',activate:(_active:boolean)=>{},handoff:(_camera:MapCamera)=>{}};
+const rememberHistory=(history:ApproachDrawingHistory)=>{fixture.history=history;};
 Object.assign(window,{accessFixture:fixture});
 const addControl=maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl=function(...args){
@@ -26,6 +31,7 @@ maplibregl.Map.prototype.addControl=function(...args){
 };
 function Fixture(){
   const [active,setActive]=useState(true),[camera,setCamera]=useState({center,zoom:17,bearing:0,revision:1});
+  const [visibleChildren,setVisibleChildren]=useState(0);fixture.visibleChildren=visibleChildren;
   fixture.activate=setActive;fixture.handoff=value=>setCamera(previous=>({...value,revision:previous.revision+1}));
   const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'path'>();
   const [point,setPoint]=useState<ApproachCoordinate>(),[saved,setSaved]=useState<ApproachSection[]>([]),[sector,setSector]=useState<'a'|'b'|'none'>('a'),
@@ -48,10 +54,13 @@ function Fixture(){
     <div className="fixture-map" hidden={!active}><PlaceMap active={active} hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} coordinatePicking={Boolean(mapEditing)} online={false} onSelect={()=>undefined}
       cameraRequest={camera} onCoordinatePick={(lng,lat)=>mapEditing?.onCoordinatePick(lng,lat)}
+      onViewportChange={viewport=>setVisibleChildren(Math.floor(viewport.zoom)%3)}
       {...(accessOverlay?{accessOverlay,accessFitRevision:fitRevision}:{})}
       {...(mapEditing?.approachDraft?{approachDraft:mapEditing.approachDraft}:{})}
       {...(mapEditing?.geometryFrame?{geometryFrame:mapEditing.geometryFrame}:{})}/></div>
-    <aside><WorkspaceApproachMapContext.Provider value={setMapEditing}>
+    <aside><PlaceDetailContent>
+      {visibleChildren?<>Visible places{Array.from({length:visibleChildren},(_,i)=><span key={i}>Place {i+1}</span>)}</>:null}
+      <WorkspaceApproachMapContext.Provider value={setMapEditing}>
       {!tool?<><Button onClick={()=>{setPoint(undefined);setTool('parking');}}>Add parking</Button>
         <Button onClick={()=>setTool('path')}>Draw approach</Button>
         <Button onClick={()=>setFitRevision(value=>value+1)}>Show all access</Button>
@@ -62,10 +71,10 @@ function Fixture(){
         <output aria-label="Selected coordinate">{JSON.stringify(point)}</output>
       </ApproachEditorSurface>:null}
       {tool==='path'?<ApproachEditorSurface open title="Draw a complete Sector approach" onCancel={cancel} footer={null}>
-        <ApproachDrawingEditor online={false} network={null} start={center} initialSections={saved}
+        <ApproachDrawingEditor online={false} network={null} start={center} initialSections={saved} onHistory={rememberHistory}
           onSave={async sections=>{fixture.saved.push(sections);setSaved(sections);cancel();}}/>
       </ApproachEditorSurface>:null}
-    </WorkspaceApproachMapContext.Provider></aside>
+    </WorkspaceApproachMapContext.Provider></PlaceDetailContent></aside>
   </main></ConfigProvider>;
 }
 const style=document.createElement('style');style.textContent=`

@@ -70,6 +70,14 @@ try{
       assert.equal(await page.locator('[data-approach-vertex]').count(),0);checks.push('Parking placement uses the existing map and cancel removes its handles');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();const panel=page.getByRole('region',{name:'Draw a complete Sector approach',exact:true});
       await panel.waitFor();await singleMap();const initialArrival=await click(30,30);await page.getByRole('button',{name:'Path anchor 2',exact:true}).waitFor();
+      const drawingBeforeZoom=await page.evaluate(()=>window.accessFixture.history);
+      for(const zoom of [18,16,17]){
+        await page.evaluate(zoom=>window.accessFixture.map.jumpTo({zoom}),zoom);
+        await page.waitForFunction(zoom=>window.accessFixture.visibleChildren===Math.floor(zoom)%3,zoom);
+        assert.deepEqual(await page.evaluate(()=>window.accessFixture.history),drawingBeforeZoom);
+        assert(await panel.isVisible());assert((await state()).editing);
+      }
+      checks.push('Zoom and changing visible child places preserve the drawing and undo history');
       await panel.getByRole('button',{name:'Undo',exact:true}).click();await page.getByRole('button',{name:'Path anchor 2',exact:true}).waitFor({state:'hidden'});
       await panel.getByRole('button',{name:'Redo',exact:true}).click();await page.getByRole('button',{name:'Path anchor 2',exact:true}).press('ArrowRight');
       await panel.getByRole('button',{name:'Commit section',exact:true}).click();

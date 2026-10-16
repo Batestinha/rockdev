@@ -4,6 +4,12 @@ import {createPortal} from 'react-dom';
 import {Button,Typography} from 'antd';
 import {X} from 'lucide-react';
 
+/** Keep editor identity independent of the number of visible child places.
+ * Space flattens fragments and keys unkeyed children by the flattened index. */
+export function PlaceDetailContent({children}:{children:ReactNode}){
+  return <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:16}}>{children}</div>;
+}
+
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
 export function WorkspacePanel({open,title,summary,onClose,onBack,compact=false,className='',historyKey,children}:{
   open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;compact?:boolean;className?:string;historyKey?:string;children:ReactNode;
