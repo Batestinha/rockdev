@@ -4,12 +4,13 @@ export const OUTDOOR_DIFFICULTIES=[
   {tag:'hiking',grade:1,color:'#d5ad16',label:'T1 · Hiking'},
   {tag:'mountain_hiking',grade:2,color:'#2676c8',label:'T2 · Mountain hiking'},
   {tag:'demanding_mountain_hiking',grade:3,color:'#d44138',label:'T3 · Demanding mountain hiking'},
-  {tag:'alpine_hiking',grade:4,color:'#242424',label:'T4 · Alpine hiking'},
-  {tag:'demanding_alpine_hiking',grade:5,color:'#242424',label:'T5 · Demanding alpine hiking'},
+  {tag:'alpine_hiking',grade:4,color:'#ed7b1a',label:'T4 · Alpine hiking'},
+  {tag:'demanding_alpine_hiking',grade:5,color:'#c02672',label:'T5 · Demanding alpine hiking'},
   {tag:'difficult_alpine_hiking',grade:6,color:'#242424',label:'T6 · Difficult alpine hiking'},
 ] as const;
 export const OUTDOOR_NEUTRAL='#826a50';
 export const OUTDOOR_VIA_FERRATA={color:'#a344c9',width:3,label:'Via ferrata'} as const;
+export const OUTDOOR_OFFICIAL_ROUTE={color:'#0d9488',label:'Official routes'} as const;
 const ferrataGrades=Array.from({length:7},(_,grade)=>[String(grade),grade+'+',grade+'-']).flat();
 /** Fixed protection alone also occurs on hiking paths. Only explicit ferrata
  * tagging identifies a ferrata; relation membership can include approach paths. */

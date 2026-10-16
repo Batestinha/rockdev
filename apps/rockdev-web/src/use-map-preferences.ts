@@ -15,7 +15,7 @@ export function useMapPreferences(actorId:string|undefined,online:boolean){
       if(!online||running||abort.signal.aborted)return;running=true;
       try{
         for(const command of queue.pending()){
-          const response=await apiRequest('/v4/rockdev/map-preferences',{method:'PATCH',body:JSON.stringify(command),signal:abort.signal});
+          const response=await apiRequest('/v4/rockdev/map-preferences',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(command),signal:abort.signal});
           if(!response.ok)throw Error(`Map preference synchronization failed (${response.status})`);
           const value=await response.json();abort.signal.throwIfAborted();queue.accept(value,command.mutationId);
         }

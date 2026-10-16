@@ -18,9 +18,9 @@ describe('native Google outdoor display',()=>{
     expect(result.options).toMatchObject({strokeColor:style.color,strokeWidth:style.width,outerColor:style.casing,altitudeMode:'CLAMP_TO_GROUND'});
     expect(result.options).not.toHaveProperty('strokeDasharray');result.dispatchEvent(new Event('gmp-click'));expect(onTrail).toHaveBeenCalledWith(p);
   });
-  it('uses the shared colored pictogram and respects disabled names',()=>{
+  it('suppresses named POI labels when names are disabled',()=>{
     const result=createGoogleOsmElement(sdk as never,{key:'spring',kind:'POI',geometry:{type:'Point',coordinates:[-9,39]},properties:{kind:'spring',name:'Nascente'}},
-      {names:false,onTrail:vi.fn(),onBuilding:vi.fn()}) as unknown as Element;
-    expect(result.options.label).toBe('');expect(decodeURIComponent(String(result.children[0]!.options.glyphSrc))).toContain('#36734b');
+      {names:false,onTrail:vi.fn(),onBuilding:vi.fn()});
+    expect(result).toBeUndefined();
   });
 });

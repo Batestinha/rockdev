@@ -13,6 +13,7 @@ import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
+import {OfficialRouteSwatch} from './OfficialRoutesLegend.js';
 
 export interface MapLegendControls {
   poiCategories?:readonly string[];onPoiCategoryChange?:(category:RockdevPoiCategory,enabled:boolean)=>void;preferenceError?:string|undefined;
@@ -122,6 +123,7 @@ function OutdoorMapKey(){
             </details>
             {[...OUTDOOR_DIFFICULTIES,{tag:'unknown',label:'Unrated path',color:OUTDOOR_NEUTRAL}].map(item=><span className="legend-row" key={item.tag}><span className="legend-line" style={{borderColor:item.color}}/>{t(item.label)}</span>)}
             <span className="legend-row"><span className="legend-line" style={{borderColor:OUTDOOR_VIA_FERRATA.color}}/>{t(OUTDOOR_VIA_FERRATA.label)}</span>
+            <span className="legend-row"><OfficialRouteSwatch/>{t('Official routes')}</span>
             {Object.entries(OUTDOOR_VISIBILITY).map(([name,dash])=><span className="legend-row" key={name}><svg width="34" height="12" aria-hidden="true"><path d="M0 6H34" stroke={OUTDOOR_NEUTRAL} strokeWidth="2" strokeDasharray={dash.join(' ')}/></svg>{t('Trail visibility: {value}',{value:t(name)})}</span>)}
             <p>{t('Width indicates road or path scale. The outer pattern shows track quality; the centre pattern shows trail visibility. Missing tags remain unknown.')}</p>
             <p>{t('Brown contours show elevations in metres. Restrictions and difficulty colours describe mapped tags; they do not guarantee access or route suitability.')}</p>

@@ -1,11 +1,11 @@
-import {AuthorityRoutePropertiesSchema,boundsIntersect,polygonBounds,type AuthorityRouteSource,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {AuthorityRoutePropertiesSchema,boundsIntersect,polygonBounds,OUTDOOR_OFFICIAL_ROUTE,type AuthorityRouteSource,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
 import {portableMapSourceAvailable} from './portable-map-registry.js';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {thematicCoordinateCount,type ThematicFeature} from './thematic-features.js';
-export const OFFICIAL_ROUTE_COLOR='#0d9488';
+export const OFFICIAL_ROUTE_COLOR=OUTDOOR_OFFICIAL_ROUTE.color;
 export function authorityRouteSources(catalog:RockdevMapCatalog|undefined,online:boolean){
   return (catalog?.sources??[]).filter((s):s is AuthorityRouteSource=>s.role==='AUTHORITY_ROUTES'&&
     (online||portableMapSourceAvailable(s.sourceId,s.sourceVersion)===true));
