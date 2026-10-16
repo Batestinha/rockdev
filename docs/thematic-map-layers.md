@@ -307,3 +307,51 @@ then verifies terrestrial containment and real ICNF/COS/ownership tiles. Activat
 the qualified application and prepared composite together. `--verify` checks the
 selected result. Old processing-version-1 tile URLs are rejected by the new API.
 Migration 282 is append-only; source snapshots and earlier releases are retained.
+
+## Vector displays, local cadastre, routes and location (migrations 312–315)
+
+The v2 overlay catalog replaces the land-layer zoom thresholds and drilldown
+described above. ICNF, land classification, land ownership and rock types use
+immutable vector display releases at every zoom, with detail bands 0, 5, 8, 11,
+14 and 18. Tile budgets select a complete coarser derivation instead of truncating
+features. Shared boundaries remain matched when simplified and rounded. Source
+geometry and attributes remain available for inspection. Rock types use the most
+detailed available LNEG coverage before applying category filters; LNEG cartas
+and orthophotos remain raster underlays. Land classification and ownership have
+persisted category checkboxes and All/None actions in their legends.
+
+Prepare displays with `scripts/prepare-vector-overlays.ts --prepare` in the
+operator image. Retain the resulting layer/release IDs and qualify their actual
+tiles. Promote that exact inventory with
+`scripts/activate-qualified-vector-overlays.ts /input/qualified.json` using a
+read-only inventory mount and the dedicated `ROCKDEV_DATABASE_URL_FILE`. The
+inventory is a bounded JSON array containing `layerId` and `releaseId`; additional
+qualification metadata is ignored. Promotion checks source permission and
+immutable descriptor identity, shares the display-builder lock, and changes all
+activation pointers in one transaction. It never derives or substitutes newer
+releases during activation. Enable `ROCKDEV_VECTOR_OVERLAYS_ENABLED=true` only
+after qualification. Preparation and cadastral acquisition use independent locks.
+
+The third land dataset, `dgt-cadastro`, mirrors the complete published mainland
+cadastral collection into indexed SQLite shards. Acquisitions compare ordered
+reference/property inventories before, during and after geometry retrieval;
+their timestamps describe an acquisition interval, not a transactional upstream
+snapshot. Refresh is every 30 days, with manual refresh and the existing daily
+failure retry. A failed refresh preserves the last complete release. With
+`ROCKDEV_CADASTRAL_MODE=local`, coordinate lookups never call DGT and report the
+snapshot's download time. Overdue or failed-refresh snapshots are STALE; absent
+usable snapshots are UNAVAILABLE. The `prepare` mode supports deployment while
+the first national acquisition is still pending. Cadastral map overlays and
+browser offline cadastral packs are outside this change.
+
+Catalog v6 and deployment manifest v7 carry independent authority-route PMTiles
+snapshots. Older v4/v5 catalog clients remain supported. Official routes default
+to enabled; publishing authority, evidence date and explicitly reported
+homologation remain separate from ordinary mapped paths and current access.
+Publication uses explicit import/release operations, not a recurring importer.
+
+The shared location service supplies MapLibre, Cesium, Google 3D and navigation.
+The location button centers once; subsequent fixes update the marker until an
+explicit recenter tap. Location and compass readings stay in memory. The
+session-only legend switch stops standalone positioning, while navigation keeps
+its own consumer and explicit follow behavior.
