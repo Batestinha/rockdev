@@ -105,7 +105,8 @@ export const LAND_PARTITION_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope
   linework AS(SELECT ST_UnaryUnion(ST_Collect(g)) g FROM(SELECT ST_Boundary(g) g FROM raw WHERE NOT ST_IsEmpty(g)
     UNION ALL SELECT ST_Boundary(g) FROM box) lines),
   faces AS MATERIALIZED(SELECT row_number() OVER()::int id,p.geom g,ST_PointOnSurface(p.geom) point
-    FROM linework CROSS JOIN LATERAL ST_Dump(ST_Polygonize(ARRAY[linework.g])) p)
+    FROM linework CROSS JOIN LATERAL ST_Dump(ST_Polygonize(ARRAY[linework.g])) p
+    WHERE ST_Area(p.geom)>0)
   SELECT f.id,hit.category,ST_Area(f.g) area,ST_Intersects(f.g,ST_Boundary(box.g)) protected,ST_AsGeoJSON(f.g,15)::json geometry
     FROM faces f CROSS JOIN box LEFT JOIN LATERAL(SELECT category FROM rockdev.overlay_display_parts p
       WHERE p.release_id=$1 AND p.zoom_band=$2 AND p.kind='fill' AND p.geometry&&f.point AND ST_Covers(p.geometry,f.point)

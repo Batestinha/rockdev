@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
-import {buildNaturalLandOverviews,deriveNaturalLandBand} from '../../services/api/src/rockdev/land-display-generalization.js';
+import {buildNaturalLandOverviews,deriveNaturalLandBand,LAND_PARTITION_SQL} from '../../services/api/src/rockdev/land-display-generalization.js';
 import {overlayDisplayTile} from '../../services/api/src/rockdev/overlay-display-service.js';
 import {seedClassificationDetail} from '../../services/api/src/rockdev/overlay-display-builder.js';
 const url=process.env.ROCKDEV_DISPLAY_FIXTURE_DATABASE_URL;
@@ -66,5 +66,16 @@ try{
     UNION ALL (SELECT zoom_band,category,ST_AsEWKB(geometry) FROM rockdev.overlay_display_parts WHERE release_id=$2
     EXCEPT ALL SELECT zoom_band,category,ST_AsEWKB(geometry) FROM rockdev.overlay_display_parts WHERE release_id=$1 AND zoom_band IN(11,14,18))) difference`,[nation,copy])).rows[0].n,0);
   checks.push('fine geometry reuse rejects incomplete bands and different source bindings','fine bands copy exactly without changing geometry');
+  const zero=randomUUID(),collinear=JSON.parse(await readFile(new URL('fixtures/land-display-zero-area.json',import.meta.url),'utf8'));
+  await db.query("INSERT INTO rockdev.overlay_display_releases VALUES($1,$1,$2,1,'{}','[]',clock_timestamp())",[zero,zero.replaceAll('-','').repeat(2)]);
+  for(const feature of collinear.features)await db.query(`INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,kind,geometry)
+    VALUES($1,11,$2,'fill',ST_SetSRID(ST_GeomFromGeoJSON($3),3857))`,[zero,feature.category,JSON.stringify(feature.geometry)]);
+  const raw=(await db.query(LAND_PARTITION_SQL.replace('WHERE ST_Area(p.geom)>0',''),[zero,11,...collinear.bounds])).rows;
+  assert(raw.some(f=>f.area===0),'The retained source fixture must reproduce the degenerate partition');
+  const [zw,zs,ze,zn]=collinear.bounds;
+  await deriveNaturalLandBand(db,zero,11,8,[{west:zw,south:zs,east:ze,north:zn,depth:0}]);
+  const clean=(await db.query(`SELECT count(*)::int n,bool_and(ST_IsValid(geometry) AND ST_Area(geometry)>0) valid
+    FROM rockdev.overlay_display_parts WHERE release_id=$1 AND zoom_band=8`,[zero])).rows[0];
+  assert(clean.n>0&&clean.valid);checks.push('zero-area polygonization debris is discarded while the complete coverage remains valid');
   console.log(JSON.stringify({passed:true,checks,rows,gridVertices}));
 }finally{await db.query('ROLLBACK');await db.end();}
