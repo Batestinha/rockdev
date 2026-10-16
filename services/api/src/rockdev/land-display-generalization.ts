@@ -178,6 +178,10 @@ export async function buildNaturalLandOverviews(db:DiscoveryDatabase,id:string,s
   // Fine classified geometry is immutable now; the original acquisition
   // staging is no longer needed. Reuse its scoped work area for level 2 only.
   await db.query("SET LOCAL statement_timeout='10min'");await db.query('DELETE FROM rockdev.overlay_display_build_input');
+  // Copied fine bands are uncommitted, so autovacuum cannot refresh their
+  // statistics. Without this the planner can scan an entire national band for
+  // each cell instead of using the spatial index.
+  await db.query('SELECT rockdev.analyze_overlay_display(false)');
   await db.query("SET LOCAL statement_timeout='60s'");
   const extent=(await db.query<{west:number;south:number;east:number;north:number}>(`SELECT floor(ST_XMin(g)/50000)*50000 west,
     floor(ST_YMin(g)/50000)*50000 south,(floor(ST_XMax(g)/50000)+1)*50000 east,(floor(ST_YMax(g)/50000)+1)*50000 north
@@ -186,9 +190,8 @@ export async function buildNaturalLandOverviews(db:DiscoveryDatabase,id:string,s
   for(const [inputBand,band] of [[11,8],[8,5],[5,2],[2,0]]){
     const cells:Cell[]=band===0?[{...extent,depth:0}]:(await db.query<Cell>(`WITH extent AS(SELECT ST_MakeEnvelope($1,$2,$3,$4,3857) g)
       SELECT ST_XMin(c.geom) west,ST_YMin(c.geom) south,ST_XMax(c.geom) east,ST_YMax(c.geom) north,0 depth
-      FROM extent CROSS JOIN LATERAL ST_SquareGrid($7,g) c
-      WHERE EXISTS(SELECT 1 FROM rockdev.overlay_display_parts p WHERE p.release_id=$5 AND p.zoom_band=$6 AND p.geometry&&c.geom) LIMIT 8193`,
-      [extent.west,extent.south,extent.east,extent.north,id,inputBand,band===2?200000:50000])).rows;
+      FROM extent CROSS JOIN LATERAL ST_SquareGrid($5,g) c LIMIT 8193`,
+      [extent.west,extent.south,extent.east,extent.north,band===2?200000:50000])).rows;
     if(cells.length>8192)throw Error('Land extent exceeds bounded build grid');
     await db.query(band!<=2?"SET LOCAL statement_timeout='3min'":"SET LOCAL statement_timeout='60s'");
     await deriveNaturalLandBand(db,id,inputBand!,band!,cells,signal);
