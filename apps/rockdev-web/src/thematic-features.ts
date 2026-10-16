@@ -101,17 +101,15 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
   await Promise.all(Array.from({length:Math.min(4,active.length)},async()=>{
     while(next<active.length){
       const layer=active[next++]!,vector=layer.tiles!.startsWith('/v2/rockdev/overlays/');
-      const publish=(features:ThematicFeature[],detail:number)=>{groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());};
+      const stage=(features:ThematicFeature[],detail:number)=>{groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';};
       try{
         const levels=vector?[0,5,8,11,14,18].filter(n=>n<=thematicTileZoom(view)):[thematicTileZoom(view)];
-        if(vector&&levels.length>1){try{publish(await readLayer(layer,5),5);}catch{signal.throwIfAborted();}}
         let complete=false;
         for(const detail of [...levels].reverse()){
-          try{publish(await readLayer(layer,detail),detail);complete=true;break;}catch{signal.throwIfAborted();if(!vector)break;}
+          try{stage(await readLayer(layer,detail),detail);complete=true;break;}catch{signal.throwIfAborted();if(!vector)break;}
         }
         if(!complete){limited=true;if(!groups.has(layer.id))statuses[layer.id]='ERROR';}
       }catch{signal.throwIfAborted();statuses[layer.id]='ERROR';}
-      if(!signal.aborted)onProgress?.(result());
     }
   }));
   // Empty or inexpensive layers must not permanently reserve an equal share
@@ -127,9 +125,12 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
     for(const detail of levels){
       try{
         const features=await readLayer(layer,detail,maxCoordinates,maxParts);
-        groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';onProgress?.(result());break;
+        groups.set(layer.id,features);details.set(layer.id,detail);statuses[layer.id]=features.length?'READY':'EMPTY';break;
       }catch{signal.throwIfAborted();}
     }
   }
-  return result();
+  // Keep the displayed viewport while choosing the replacement's final detail.
+  // Publishing a coarse preview, or the initial per-layer budget allocation,
+  // briefly replaces detailed polygons with grid cells on every zoom change.
+  signal.throwIfAborted();const completed=result();onProgress?.(completed);return completed;
 }

@@ -21,6 +21,22 @@ function tile(category:string,count=1){
   },null);return p.finish().buffer as ArrayBuffer;
 }
 describe('land overlay loading at the viewed scale',()=>{
+  it('retains the displayed detail until a zoom replacement is ready',async()=>{
+    const vector=[{...layers[0]!,tiles:`/v2/rockdev/overlays/${layers[0]!.id}/{z}/{x}/{y}.mvt`}];
+    let release!:()=>void;const delayed=new Promise<void>(resolve=>{release=resolve;});
+    request.mockImplementation(async(url:string)=>{
+      const detail=Number(new URL(url,'https://fixture.test').searchParams.get('detail'));
+      if(detail===11)await delayed;
+      return new Response(tile('2'),{headers:{'x-rockdev-map-detail':String(detail)}});
+    });
+    const progress=vi.fn(),loading=loadThematicFeatures(vector,[states[0]!],view,new AbortController().signal,progress);
+    await vi.waitFor(()=>expect(request.mock.calls.some(([url])=>new URL(url,'https://fixture.test').searchParams.get('detail')==='11')).toBe(true));
+    expect(progress).not.toHaveBeenCalled();
+    expect(request.mock.calls.every(([url])=>new URL(url,'https://fixture.test').searchParams.get('detail')==='11')).toBe(true);
+    release();const result=await loading;
+    expect(result.features.length).toBeGreaterThan(0);expect(progress).toHaveBeenCalledOnce();
+    expect(progress.mock.calls[0]![0].features.every((f:{key:string})=>f.key.includes(':edition:11:'))).toBe(true);
+  });
   it('uses spare capacity from empty layers to retain regional land-cover islands',async()=>{
     const vector=layers.map(l=>({...l,tiles:`/v2/rockdev/overlays/${l.id}/{z}/{x}/{y}.mvt`}));
     const dense=tile('2',6000),coarse=tile('2'),regional={west:-8.99,east:-8.98,south:38.74,north:38.75,zoom:9};
@@ -30,11 +46,13 @@ describe('land overlay loading at the viewed scale',()=>{
       const detail=Math.min(5,requested);
       return new Response(detail===5?dense:coarse,{headers:{'x-rockdev-map-detail':String(detail)}});
     });
-    const result=await loadThematicFeatures(vector,states,regional,new AbortController().signal);
+    const progress=vi.fn(),result=await loadThematicFeatures(vector,states,regional,new AbortController().signal,progress);
     expect(result.features).toHaveLength(6000);
     expect(result.features.every(f=>f.key.includes(':edition:5:'))).toBe(true);
     expect(result.features.length).toBeLessThanOrEqual(THEMATIC_FEATURE_LIMIT);
     expect(result.features.reduce((n,f)=>n+thematicCoordinateCount(f),0)).toBeLessThanOrEqual(THEMATIC_COORDINATE_LIMIT);
+    expect(progress).toHaveBeenCalledOnce();
+    expect(progress.mock.calls[0]![0].features).toBe(result.features);
   });
   it('never joins neighboring tiles from different fallback detail levels',async()=>{
     const vector=[{...layers[0]!,tiles:`/v2/rockdev/overlays/${layers[0]!.id}/{z}/{x}/{y}.mvt`}];
