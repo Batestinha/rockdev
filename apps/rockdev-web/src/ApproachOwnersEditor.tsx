@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Select,Space,Typography} from 'antd';
 import {approachLength,joinApproachCoordinates,type ApproachRecordV3,type ApproachSection,type ApproachOwnerContextV3Schema,
   type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputV3Schema,
-  type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+  type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {loadUnifiedBrowse} from './place-api.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
@@ -17,7 +17,7 @@ type Path=z.infer<typeof ApproachPathInputV3Schema>;
 type Context=z.infer<typeof ApproachOwnerContextV3Schema>;
 const ownerKey=(owner:Owner)=>`${owner.sectorId}:${owner.pathId}`;
 
-export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14;
+export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
   const {t,tm}=useLanguage();
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
@@ -47,7 +47,7 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
 }
 
 export function ApproachOwnersEditor({open,approach,contexts,online,workspace,catalog,network,radius,onRadiusSave,onSubmit,onClose}:{
-  open:boolean;approach:ApproachRecordV3;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14;
+  open:boolean;approach:ApproachRecordV3;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;
   catalog?:RockdevMapCatalog;network:z.infer<typeof ApproachNetworkBindingSchema>|null;radius:number;
   onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperationV11)=>Promise<unknown>;onClose:()=>void;
 }) {

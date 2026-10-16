@@ -1,3 +1,4 @@
+import {authoredTrailHit} from './trail-map.js';
 import {rockPatternCanvas,rockPatternId} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
@@ -255,7 +256,7 @@ export class CesiumSceneOverlays {
       for(const f of features??[]){
         keep.add(f.key);
         if(f.geometry.type==='Point')this.anchors.at(f.geometry.coordinates,'thematic');
-        const signature=JSON.stringify([f.geometry,f.outline,f.color,f.opacity,f.highlight,f.label,f.name,f.rockTypeIds,f.mixed,f.stack,f.lineWidth,f.authorityRoute]),previous=this.thematicRecords.get(f.key);
+        const signature=JSON.stringify([f.geometry,f.outline,f.color,f.opacity,f.highlight,f.label,f.name,f.rockTypeIds,f.mixed,f.stack,f.lineWidth,f.authorityRoute,f.authoredTrail]),previous=this.thematicRecords.get(f.key);
         if(previous?.signature===signature)continue;
         for(const id of previous?.ids??[]){source.entities.removeById(id);this.thematicActions.delete(id);}
         const start=source.entities.values.length;
@@ -263,8 +264,8 @@ export class CesiumSceneOverlays {
         else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
           (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>{
             const width=f.lineWidth??(f.highlight?3:1.5),order=f.highlight?998:-30+(f.stack??0);
-            if(f.authorityRoute)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_WAY_COLORS.unknown,width+1.4,false,false,order);
-            this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,f.authorityRoute?OUTDOOR_VISIBILITY.unknown:false,false,order+(f.authorityRoute?1:0));
+            if(f.authorityRoute||f.authoredTrail)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_WAY_COLORS.unknown,width+1.4,false,false,order);
+            this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,(f.authorityRoute||f.authoredTrail)?OUTDOOR_VISIBILITY.unknown:false,false,order+((f.authorityRoute||f.authoredTrail)?1:0));
           });
         }else{
           let material:ImageMaterialProperty|undefined;
@@ -274,12 +275,12 @@ export class CesiumSceneOverlays {
           this.area(source,'thematic:'+f.key,f.geometry,f.color,f.opacity,f.outline!==undefined?0:f.highlight?3:1.5,f.color,undefined,false,{zIndex:f.highlight?998:-30+(f.stack??0)},material);
           f.outline?.forEach((line,index)=>this.line(source,`thematic:${f.key}:outline:${index}`,line,f.color,f.lineWidth??(f.highlight?3:1.5),false,false,f.highlight?998:-30+(f.stack??0)));
         }
-        if(f.authorityRoute&&f.label&&(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString')){
+        if((f.authorityRoute||f.authoredTrail)&&f.label&&(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString')){
           const line=f.geometry.type==='LineString'?f.geometry.coordinates:f.geometry.coordinates[0]!;
           this.marker(source,'thematic:'+f.key+':label',line[Math.floor(line.length/2)]!,f.label,this.glyph('·',f.color),8,true);
         }
         const ids=source.entities.values.slice(start).map(entity=>entity.id);
-        if(f.authorityRoute){const hit=authorityRouteHit(f.authorityRoute,f.geometry);
+        if(f.authorityRoute||f.authoredTrail){const hit=f.authoredTrail?authoredTrailHit(f.authoredTrail,f.geometry):authorityRouteHit(f.authorityRoute!,f.geometry);
           for(const id of ids)this.thematicActions.set(id,{priority:80,hits:()=>[hit],run:()=>this.props?.onMapHits?.(collectMapHits([hit]))});}
         this.thematicRecords.set(f.key,{signature,ids});
       }

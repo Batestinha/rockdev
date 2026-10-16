@@ -49,7 +49,7 @@ export function RockdevOfflineQueue() {
         const first=entry.batch.operations[0];
         const target=first&&"recordId" in first?first.recordId:undefined;
         const place=offline.snapshot?.workspace.placeHierarchy.places.find(item=>item.placeId===target);
-        const title=place?.name??(first&&"kind" in first&&first.kind==="BOULDER_CREATE"?
+        const title=entry.batch.schemaVersion===12?(first&&'name' in first?first.name:t('Rockdev trails')):place?.name??(first&&"kind" in first&&first.kind==="BOULDER_CREATE"?
           first.name:target?t("Record {id}",{id:target.slice(0,8)}):t("Retained field batch"));
         const results=entry.receipt&&"results" in entry.receipt?entry.receipt.results:[];
         const needsReview=results.some(result=>["STALE","REVOKED","REJECTED"].includes(result.status));
@@ -61,7 +61,8 @@ export function RockdevOfflineQueue() {
           label: <Space wrap><Typography.Text>{title}</Typography.Text><Tag color={needsReview?"orange":label==="Saved in Rockdev"?"green":"blue"}>{t(label)}</Tag>
           <Typography.Text type="secondary">{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</Typography.Text></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
+            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
+            {entry.batch.schemaVersion===12?<Typography.Paragraph>{t('Open Rockdev trails to inspect or review these saved changes.')}</Typography.Paragraph>:null}
             {entry.receipt&&"results" in entry.receipt?entry.receipt.results.filter(result=>
               ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={"mutationId" in result?result.mutationId:result.operationId}
               type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`}
@@ -97,7 +98,7 @@ export function RockdevOfflineQueue() {
               { key: "attempts", label: t("Submission attempts"), children: `${entry.attempts}${entry.earlierAttemptsUnknown ? t(" recorded; earlier attempts unknown") : ""}` },
               { key: "last", label: t("Last attempt"), children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString(dateLocale) : t("None recorded") },
               { key: "retry", label: t("Retry"), children: t(terminal ? "Review result above" :
-                entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11?"Retired batch":"Waiting for a connection or field lease") },
+                entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12?"Retired batch":"Waiting for a connection or field lease") },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
             {entry.receipt&&"failureCode" in entry.receipt&&entry.receipt.failureCode?

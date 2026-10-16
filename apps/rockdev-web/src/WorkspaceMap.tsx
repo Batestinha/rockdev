@@ -22,7 +22,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
   }){
-  const props=presentWorkspaceMap(rawProps),{t}=useLanguage();
+  const props=presentWorkspaceMap({...rawProps,...(rawProps.trailDraft?{approachDraft:rawProps.trailDraft}:{})}),{t}=useLanguage();
   const locationControl=useRef<HTMLDivElement>(null),privateCamera=useRef(false),lastLocate=useRef<number|undefined>(undefined);
   const navigationFollow=useRef(false);navigationFollow.current=!!props.navigation?.follow;
   const lastPointer=useRef<{x:number;y:number}|undefined>(undefined);

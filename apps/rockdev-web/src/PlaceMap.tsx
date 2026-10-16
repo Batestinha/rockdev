@@ -1141,7 +1141,7 @@ export function PlaceMap({
       const button=document.createElement('button');button.type='button';button.dataset.approachVertex='true';button.className='approach-map-vertex';
       button.title=vertex.label;button.setAttribute('aria-label',vertex.label);button.textContent=vertex.drag?'•':'◉';
       const marker=new maplibregl.Marker({element:button,draggable:Boolean(vertex.drag)}).setLngLat(vertex.coordinate).addTo(instance);handles.push(marker);
-      button.addEventListener('click',event=>event.stopPropagation());
+      button.addEventListener('click',event=>{event.stopPropagation();if(vertex.drag)approachDraft?.onSelectVertex?.(vertex.drag.vertex);});
       const drag=vertex.drag;
       if(drag){marker.on('dragend',()=>{const p=marker.getLngLat();approachDrag.current?.(drag.section,drag.vertex,[p.lng,p.lat]);});
         button.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key))return;

@@ -36,7 +36,7 @@ export function attachCesiumEditHandles(viewer:Viewer,host:HTMLElement,props:Wor
       const rect=viewer.canvas.getBoundingClientRect(),next=pickSceneCoordinate(viewer,new Cartesian2(event.clientX-rect.left,event.clientY-rect.top));
       finish();if(next)vertex.move?.(next);else onUnavailable();
     }};
-    button.onpointercancel=finish;button.onclick=event=>event.stopPropagation();
+    button.onpointercancel=finish;button.onclick=event=>{event.stopPropagation();if('drag' in vertex&&vertex.drag)props.approachDraft?.onSelectVertex?.(vertex.drag.vertex);};
     button.onkeydown=event=>{
       if(event.key==='Escape'){finish();event.stopPropagation();return;}
       if(!vertex.move||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key))return;

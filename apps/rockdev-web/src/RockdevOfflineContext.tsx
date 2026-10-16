@@ -1,3 +1,7 @@
+import {RockdevOfflineSyncBatchV12Schema,RockdevOfflineTrailOperationSchema,OfflineTrailSelectionSchema,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
+import {submitOfflineSyncBatchV12} from './offline-api.js';
+import {projectTrailOperation,trailJournalRecords} from './offline-trails.js';
+import type {TrailDraft} from './trail-drawing.js';
 import {
   type RockdevPlaceMediaResponse,type RockdevOfflineObjectManifestV1,
   type RockdevOfflineFieldOperationV8,
@@ -80,6 +84,11 @@ interface RockdevOfflineController {
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueOperations(operations:RockdevOfflineOperationV10[],objects?:Array<{manifest:RockdevOfflineObjectManifestV1;bytes:Uint8Array}>):Promise<RockdevQueuedOfflineBatch>;
+  canCaptureTrail():boolean;
+  queueTrailOperations(operations:RockdevOfflineTrailOperation[],recovery?:{batchId:string;operationId:string;revisionKey:string}):Promise<RockdevQueuedOfflineBatch>;
+  saveTrailsOffline(ids:readonly string[]):Promise<void>;
+  readTrailDraft():Promise<TrailDraft|undefined>;
+  saveTrailDraft(draft:TrailDraft|undefined):Promise<void>;
   queueAccessOperations(operations:RockdevOfflineApproachOperationV11[]):Promise<RockdevQueuedOfflineBatch>;
   queueFieldOperation(operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>;
   queueBoulderDraft(operation:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>;
@@ -137,7 +146,7 @@ export function RockdevOfflineProvider({
     let active=true;
     const refresh=async()=>{
       const store=storeRef.current;
-      if(!offlineFieldEnabled||!unlocked||!store||!snapshot?.permit||snapshot.deviceRevokedAt){setPermitClaims(undefined);return;}
+      if(!unlocked||!store||!snapshot?.permit||snapshot.deviceRevokedAt){setPermitClaims(undefined);return;}
       try{
         const claims=await readVerifiedRockdevOfflinePermit(snapshot.permit,session.user.id,await store.currentDeviceId());
         if(active&&storeRef.current===store)setPermitClaims(claims);
@@ -146,6 +155,9 @@ export function RockdevOfflineProvider({
     void refresh();const timer=window.setInterval(()=>void refresh(),30_000);
     return()=>{active=false;clearInterval(timer);};
   },[session.user.id,snapshot?.permit,snapshot?.deviceRevokedAt,unlocked]);
+  const canCaptureTrail=useCallback(()=>unlocked&&!snapshot?.deviceRevokedAt&&Boolean(permitClaims&&
+    permitClaims.sub===session.user.id&&permitClaims.exp>Math.floor(Date.now()/1000)&&permitClaims.permissions.includes('rockdev.curate')),
+    [permitClaims,session.user.id,snapshot?.deviceRevokedAt,unlocked]);
   const canCapture=useCallback((permission:string)=>offlineFieldEnabled&&unlocked&&!snapshot?.deviceRevokedAt&&
     Boolean(permitClaims&&permitClaims.sub===session.user.id&&permitClaims.exp>Math.floor(Date.now()/1000)&&
       permitClaims.permissions.includes(permission as typeof permitClaims.permissions[number])),
@@ -155,7 +167,7 @@ export function RockdevOfflineProvider({
     const store = storeRef.current;
     const entries = store ? await store.queueEntries() : [];
     if (storeRef.current === store) setQueue(entries.filter(entry=>
-      (entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11)||
+      (entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12)||
         entry.batch.accountId===session.user.id));
   }, [session.user.id]);
 
@@ -198,7 +210,7 @@ export function RockdevOfflineProvider({
     if (!store) return;
     const next=await store.updateSnapshot(current=>{
       if(current.identity.id!==session.user.id)throw new Error("This offline workspace belongs to another Topomare account");
-      if((workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14)&&
+      if((workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14||workspace.schemaVersion===15)&&
         workspace.snapshot.accountId!==session.user.id)
         throw new Error("This snapshot belongs to another Topomare account");
       if(Date.parse(current.workspace.generatedAt)>Date.parse(workspace.generatedAt))return current;
@@ -214,9 +226,9 @@ export function RockdevOfflineProvider({
     setPersistence(storagePersistence);
     // Fetch the current Platform-granted workspace before persisting a device key. A failed
     // Platform/API request must never leave behind a configured-but-empty vault.
-    const workspace = await loadOfflineWorkspace(undefined,sharedApproachesEnabled?14:offlineFieldEnabled);
+    const workspace = await loadOfflineWorkspace(undefined,15);
     const deviceId=crypto.randomUUID();
-    const permit=offlineFieldEnabled?await enrollRockdevOfflineDevice(deviceId):undefined;
+    const permit=await enrollRockdevOfflineDevice(deviceId);
     if(permit)await verifyRockdevOfflinePermit(permit,session.user.id,deviceId);
     const initial:RockdevOfflineSnapshot={identity:session.user,workspace,mediaByPlace:{},
       cachedAt:new Date().toISOString(),...(permit?{permit}:{})};
@@ -287,18 +299,19 @@ export function RockdevOfflineProvider({
   const cacheWorkspace = useCallback(async () => {
     if (!storeRef.current || !navigator.onLine) return;
     const store=storeRef.current;
-    const [workspace,permit]=await Promise.all([loadOfflineWorkspace(undefined,sharedApproachesEnabled?14:offlineFieldEnabled),offlineFieldEnabled
-      ?store.currentDeviceId().then(async deviceId=>{
+    const saved=await store.loadSnapshot();
+    const ids=saved?.workspace.schemaVersion===15?saved.workspace.trails.selectedIds:[];
+    const [workspace,permit]=await Promise.all([loadOfflineWorkspace(undefined,15,ids),store.currentDeviceId().then(async deviceId=>{
         const issued=await enrollRockdevOfflineDevice(deviceId);
         await verifyRockdevOfflinePermit(issued,session.user.id,deviceId);
         return issued;
-      }):Promise.resolve(undefined)]);
+      })]);
     if(storeRef.current!==store)return;
     await saveSnapshot(workspace,permit);
   }, [saveSnapshot, session.user.id]);
 
   useEffect(()=>{
-    if(!offlineFieldEnabled||!unlocked||!online||!snapshot||permitRenewalInProgress.current)return;
+    if(!unlocked||!online||!snapshot||permitRenewalInProgress.current)return;
     const renew=()=>{
       if(!offlinePermitRenewalDue(snapshot.permit)||permitRenewalInProgress.current)return;
       permitRenewalInProgress.current=true;
@@ -468,10 +481,53 @@ export function RockdevOfflineProvider({
     return retained;
   },[queue,refreshPending,session.user.id,snapshot]);
 
+  const readTrailDraft=useCallback(async()=>storeRef.current?.readTrailDraft(session.user.id),[session.user.id]);
+  const saveTrailDraft=useCallback(async(draft:TrailDraft|undefined)=>{
+    const store=storeRef.current;if(!store)throw Error('Unlock offline storage to retain this drawing.');
+    await store.saveTrailDraft(session.user.id,draft);
+  },[session.user.id]);
+  const saveTrailsOffline=useCallback(async(ids:readonly string[])=>{
+    const store=storeRef.current;if(!store||!navigator.onLine)throw Error('Connect and unlock offline storage to download trails.');
+    const current=await store.loadSnapshot();if(current?.identity.id!==session.user.id)throw Error('This saved workspace belongs to another account.');
+    const selected=OfflineTrailSelectionSchema.parse([...new Set([...(current.workspace.schemaVersion===15?current.workspace.trails.selectedIds:[]),...ids])]);
+    const next=await loadOfflineWorkspace(undefined,15,selected);
+    if(storeRef.current!==store)throw Error('The saved workspace was locked during the download.');
+    await saveSnapshot(next);setStatus('Trails saved for offline use.');
+  },[saveSnapshot,session.user.id]);
+  const queueTrailOperations=useCallback(async(inputs:RockdevOfflineTrailOperation[],recovery?:{batchId:string;operationId:string;revisionKey:string})=>{
+    const store=storeRef.current;if(!store)throw Error('Unlock offline storage to save trail changes.');
+    const current=await store.loadSnapshot();
+    if(!current||current.identity.id!==session.user.id||current.deviceRevokedAt||!current.permit)
+      throw Error('Refresh this account’s offline workspace before saving trail changes.');
+    const persistent=await requestRockdevOfflinePersistence();setPersistence(persistent);
+    if(persistent!=='PERSISTENT')throw Error('Persistent browser storage is required for offline trail changes.');
+    const deviceId=await store.currentDeviceId(),identity=await store.nextBatchIdentity(),entries=await store.queueEntries();
+    await verifyRockdevOfflinePermit(current.permit,session.user.id,deviceId,'rockdev.curate');
+    const projected=new Map(trailJournalRecords(current.workspace.schemaVersion===15?current.workspace.trails.records:[],entries,session.user.id)
+      .map(item=>[item.record.trailId,item]));
+    const operations=inputs.map(input=>{
+      const operation=RockdevOfflineTrailOperationSchema.parse(input),previous=projected.get(operation.trailId);
+      if(previous?.status==='REVIEW'&&(!recovery||recovery.batchId!==previous.batchId||recovery.operationId!==previous.operation?.operationId))throw Error('Review the earlier trail conflict before adding more offline changes.');
+      if(!recovery&&operation.kind!=='TRAIL_CREATE'&&(!previous||previous.record.revision!==operation.expectedRevision))
+        throw Error('Save this trail for offline use before editing it.');
+      const dependencies=!recovery&&previous?.status==='LOCAL'&&previous.batchId&&previous.operation?
+        [{batchId:previous.batchId,operationId:previous.operation.operationId}]:[];
+      const next={...operation,journalDependencies:dependencies,...(!recovery&&previous?.status==='LOCAL'&&!previous.batchId&&previous.operation?{dependsOn:[previous.operation.operationId]}:{})};
+      projected.set(operation.trailId,{record:projectTrailOperation(session.user.id,next),status:'LOCAL',operation:next});
+      return next;
+    });
+    const batch=RockdevOfflineSyncBatchV12Schema.parse({schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',
+      batchId:crypto.randomUUID(),deviceId,createdAt:new Date().toISOString(),operations});
+    if(storeRef.current!==store)throw Error('Offline storage was locked while saving.');
+    const retained={...batch,accountId:session.user.id,submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:identity.sequence,...(recovery?{recoveryOf:recovery}:{})};
+    if(recovery&&(!navigator.onLine||inputs.length!==1||!entries.some(entry=>entry.batch.batchId===recovery.batchId&&entry.batch.schemaVersion===12&&entry.batch.accountId===session.user.id&&entry.batch.operations.some(op=>op.operationId===recovery.operationId&&op.trailId===inputs[0]!.trailId))))throw Error('Compare the original trail conflict while connected before recovering it.');
+    await store.enqueue(retained);await refreshPending();setStatus('Trail changes saved on this device.');return retained;
+  },[refreshPending,session.user.id]);
+
   const queueAccessOperations=useCallback(async(inputs:RockdevOfflineApproachOperationV11[]):Promise<RockdevQueuedOfflineBatch>=>{
     if(!offlineFieldEnabled||!sharedApproachesEnabled)throw new Error('Entry-free offline approach capture is not yet enabled.');
     const store=storeRef.current,current=snapshot;
-    if(!store||!current||current.identity.id!==session.user.id||current.workspace.schemaVersion!==14)
+    if(!store||!current||current.identity.id!==session.user.id||current.workspace.schemaVersion!==14&&current.workspace.schemaVersion!==15)
       throw new Error("Unlock this account's current entry-free saved workspace first.");
     if(current.deviceRevokedAt)throw new Error('This offline device has been revoked. Saved drafts remain on this device.');
     const persistence=await requestRockdevOfflinePersistence();setPersistence(persistence);
@@ -525,7 +581,7 @@ export function RockdevOfflineProvider({
       if(storeRef.current!==store)throw new Error("Offline workspace changed during recovery");
       const latest=await store.loadSnapshot();
       if(!latest||latest.identity.id!==session.user.id||(latest.workspace.schemaVersion!==11&&latest.workspace.schemaVersion!==12&&
-        latest.workspace.schemaVersion!==13&&latest.workspace.schemaVersion!==14))
+        latest.workspace.schemaVersion!==13&&(latest.workspace.schemaVersion!==14&&latest.workspace.schemaVersion!==15)))
         throw new Error("Refresh the current field workspace before recovering this draft");
       const revision=latest.workspace.fieldRevisions.find(field=>field.recordKind===original.recordKind&&
         field.recordId===original.recordId&&field.fieldKey===original.fieldKey);
@@ -572,7 +628,7 @@ export function RockdevOfflineProvider({
     if(storeRef.current!==store)throw new Error("Offline workspace changed during recovery");
     const latest=await store.loadSnapshot();
     if(!latest||latest.identity.id!==session.user.id||(latest.workspace.schemaVersion!==11&&latest.workspace.schemaVersion!==12&&
-      latest.workspace.schemaVersion!==13&&latest.workspace.schemaVersion!==14))
+      latest.workspace.schemaVersion!==13&&(latest.workspace.schemaVersion!==14&&latest.workspace.schemaVersion!==15)))
       throw new Error("Refresh the current field workspace before recovering this draft");
     const revision=latest.workspace.fieldRevisions.find(field=>field.recordKind===original.recordKind&&
       field.recordId===original.recordId&&field.fieldKey===original.fieldKey);
@@ -653,7 +709,7 @@ export function RockdevOfflineProvider({
     if(!store||!online)throw Error('Unlock this account’s workspace and reconnect before recovering a draft.');
     if(await requestRockdevOfflinePersistence()!=='PERSISTENT')throw Error('Persistent browser storage is required before retaining a recovery.');
     const latest=await store.loadSnapshot(),entries=await store.queueEntries();
-    if(storeRef.current!==store||latest?.identity.id!==session.user.id||latest.workspace.schemaVersion!==14||latest.deviceRevokedAt)
+    if(storeRef.current!==store||latest?.identity.id!==session.user.id||(latest.workspace.schemaVersion!==14&&latest.workspace.schemaVersion!==15)||latest.deviceRevokedAt)
       throw Error('Refresh this account’s current entry-free workspace before recovery.');
     const compared=prepareOfflineApproachRecoveryV3(batchId,operationId,latest.workspace,entries,selectedOwners);
     if(compared.revisionKey!==revisionKey)throw Error('The workspace or dependencies changed. Refresh and compare the draft again.');
@@ -709,6 +765,15 @@ export function RockdevOfflineProvider({
       }
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
+        if(batch.schemaVersion===12){
+          if(batch.accountId!==session.user.id){failed=true;setStatus('Switch to the original trail account before syncing.');continue;}
+          try{await store.markBatchSubmissionAttempted(batch.batchId);
+            const response=await submitOfflineSyncBatchV12(batch,abort.signal);await store.recordBatchReceipt(batch.batchId,response);
+            applied ||= response.results.some(result=>result.status==='APPLIED');
+          }catch(error){failed=true;const message=error instanceof Error?error.message:'Trail synchronization failed';
+            await store.recordBatchError(batch.batchId,message);setStatus(message);}
+          continue;
+        }
         if(batch.schemaVersion===9||batch.schemaVersion===10||batch.schemaVersion===11){
           if(batch.accountId!==session.user.id){failed=true;setStatus("A saved batch belongs to another account; switch back before syncing it.");continue;}
           try{await store.markBatchSubmissionAttempted(batch.batchId);
@@ -753,7 +818,11 @@ export function RockdevOfflineProvider({
         setStatus('An attempted batch from a retired field project needs administrator reconciliation. Its evidence remains saved.');
       }
       if (storeRef.current === store) {
-        if(applied)await saveSnapshot(await loadOfflineWorkspace(undefined,sharedApproachesEnabled?14:offlineFieldEnabled));
+        if(applied){const latest=await store.loadSnapshot();
+          const selected=latest?.workspace.schemaVersion===15?latest.workspace.trails.selectedIds:[];
+          const entries=await store.queueEntries(),created=entries.flatMap(entry=>entry.batch.schemaVersion===12&&entry.receipt&&
+            'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===12?entry.receipt.results.flatMap(result=>result.trailMutation?[result.trailMutation.record.trailId]:[]):[]);
+          await saveSnapshot(await loadOfflineWorkspace(undefined,15,[...new Set([...selected,...created])].slice(0,500)));}
         await refreshPending();
         if (!failed) {
           const remaining = (await store.pendingBatches()).length;
@@ -803,7 +872,7 @@ export function RockdevOfflineProvider({
   },[session.user.id]);
 
   const value = useMemo<RockdevOfflineController>(() => ({
-    rememberApproachSnapRadius,
+    canCaptureTrail,queueTrailOperations,saveTrailsOffline,readTrailDraft,saveTrailDraft,rememberApproachSnapRadius,
     actorId:session.user.id,
     supported,
     checkingSupport,
@@ -833,7 +902,7 @@ export function RockdevOfflineProvider({
     recoverApproachDraft,
     sync,
     setMobileDataAllowed,
-  }), [cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
+  }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 

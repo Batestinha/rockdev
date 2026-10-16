@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Descriptions,Modal,Space,Table,Typography} from 'antd';
 import {isRockdevOfflineApproachOperation,type ApproachRecordV3,type RockdevOfflineApproachContextV3,
-  type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14} from '@topomare/rockdev-contracts';
+  type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import type {RockdevOfflineQueueEntry} from './offline-storage.js';
 import {prepareOfflineApproachRecoveryV3,type LegacyApproachOwnerSelection} from './offline-approach-recovery-v3.js';
@@ -14,7 +14,7 @@ function affected(access:RockdevOfflineApproachContextV3,op:RockdevOfflineApproa
   const parking='parkingId' in op?op.parkingId:undefined;return access.approaches.filter(a=>a.parkingId===parking);
 }
 
-function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContextV3;op:RockdevOfflineApproachOperationV11;w:RockdevOfflineWorkspaceManifestV14}){
+function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContextV3;op:RockdevOfflineApproachOperationV11;w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15}){
   const {t}=useLanguage(),name=(id:string)=>w.placeHierarchy.places.find(p=>p.placeId===id)?.name??id;
   const records=affected(access,op);
   const parkingId='parkingId' in op?op.parkingId:undefined,endpoint=access.parkings.find(p=>p.parkingId===parkingId);
@@ -47,14 +47,14 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
 
 export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:string;operationId:string;onClose:()=>void}){
   const offline=useRockdevOffline(),{t}=useLanguage(),latest=useRef(offline);latest.current=offline;
-  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV14;entries:RockdevOfflineQueueEntry[]}>();
+  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;entries:RockdevOfflineQueueEntry[]}>();
   const [loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[ack,setAck]=useState(false);
   const [selected,setSelected]=useState<string[]>(),generation=useRef(0),ownerKey=(owner:LegacyApproachOwnerSelection)=>`${owner.sectorId}:${owner.pathId}`;
   const load=async()=>{
     const current=++generation.current;setLoading(true);setError(undefined);setAck(false);setFrozen(undefined);
     try{await latest.current.cacheWorkspace();const w=await latest.current.readSavedWorkspace();
       if(current!==generation.current)return;
-      if(w?.schemaVersion!==14)throw Error('Save the current entry-free approach workspace before comparing this draft.');
+      if((w?.schemaVersion!==14&&w?.schemaVersion!==15))throw Error('Save the current entry-free approach workspace before comparing this draft.');
       const entries=latest.current.queue,source=entries.find(e=>e.batch.batchId===batchId);
       const op=source?.batch.schemaVersion===10?source.batch.operations.find(o=>o.operationId===operationId):undefined;
       const approach=op?.kind==='APPROACH_SEGMENT'?w.access.approaches.find(value=>value.approachId===op.approachId):undefined;

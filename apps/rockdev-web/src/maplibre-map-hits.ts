@@ -1,3 +1,4 @@
+import {authoredTrailHit,TrailMapInfoSchema} from './trail-map.js';
 import type {GeoJSONSource,Map as MapLibreMap,PointLike} from 'maplibre-gl';
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
@@ -23,7 +24,9 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   const hits:MapHit[]=extra.flatMap(hit=>hit.kind==='PARKING'||hit.kind==='APPROACH'?(access.get(hit.key)?[access.get(hit.key)!]:[]):[hit]);
   for(const feature of features.slice(0,2000)){
     const layer=feature.layer.id,p=feature.properties??{},id=String(p.id??feature.id??'');
-    if(feature.source==='rockdev-thematic'&&typeof p.authorityRoute==='string'&&p.authorityRoute){
+    if(feature.source==='rockdev-thematic'&&typeof p.authoredTrail==='string'&&p.authoredTrail){
+      try{const info=TrailMapInfoSchema.safeParse(JSON.parse(p.authoredTrail));if(info.success)hits.push(authoredTrailHit(info.data,feature.geometry));}catch{}
+    }else if(feature.source==='rockdev-thematic'&&typeof p.authorityRoute==='string'&&p.authorityRoute){
       try{const parsed=AuthorityRoutePropertiesSchema.safeParse(JSON.parse(p.authorityRoute));if(parsed.success)hits.push(authorityRouteHit(parsed.data,feature.geometry));}catch{}
     }else if(feature.source==='rockdev-places'||feature.source==='rockdev-overlap-fan'||feature.source==='rockdev-selected-footprint'){
       const placeId=String(p.placeId??p.id??'');

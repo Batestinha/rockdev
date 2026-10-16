@@ -21,7 +21,7 @@ import {
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const modalEnvironment = { [DRAWPILE_MODAL_BUILD_KEY]: "true",[SHARED_APPROACHES_BUILD_KEY]:'true' };
-const modalJavascript = 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
+const modalJavascript = 'function dispatch(kind){switch(kind){case"APPROACH_CREATE":return {path:"/approaches",method:"POST"};}};'+ 'render("drawpile-workflow-modal", "drawpile-workflow-canvas");'+
   'const maps3d="/v2/rockdev/maps/3d/";fetch(maps3d+"configuration");'+
   'addEventListener("rockdev-map-3d-budget-changed",refresh);const limits=["budget_unverified","budget_limit"];'+
   'render("cesium-ion","google-maps","CESIUM_3D","GOOGLE_3D","DGT_2D");'+
@@ -63,6 +63,7 @@ test("compiled web releases reject development mode and missing offline shell re
   const directory = await mkdtemp(resolve(tmpdir(), "rockdev-web-release-"));
   try {
     await mkdir(resolve(directory, "assets"));
+    await writeFile(resolve(directory,"rockdev-build.json"),JSON.stringify({schemaVersion:1,sharedApproaches:true,authoredTrails:true}));
     await mkdir(resolve(directory,'drawpile-auth'));
     for(const name of ['index.html','handoff.js','style.css'])await writeFile(resolve(directory,'drawpile-auth',name),
       await readFile(resolve(repositoryRoot,'vendor/drawpile/release/drawpile-auth',name)));
@@ -76,8 +77,10 @@ test("compiled web releases reject development mode and missing offline shell re
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).sharedApproaches,true);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).accessContractVersion,3);
     assert.equal((await verifyWebRelease(directory,modalEnvironment)).manualSelections,true);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('case"APPROACH_CREATE"','case"DISABLED"'));
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/approach mutation dispatch/u);
     await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace('/v3/rockdev/access','/v2/rockdev/access'));
-    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/entry-free v3 Sector approach editor/u);
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/approach mutation dispatch/u);
     for(const marker of ['/v2/rockdev/scanning/selections','/v2/rockdev/scanning/sources']){
       await writeFile(entry,'navigator.serviceWorker.register("/sw.js");'+modalJavascript.replace(marker,''));
       await assert.rejects(verifyWebRelease(directory,modalEnvironment),/persistent manual selections and modular source packages/u);

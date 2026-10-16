@@ -1,0 +1,34 @@
+import {apiRequest} from '@topomare/rockdev-web-ui';
+import {TrailListSchema,TrailRecordSchema,TrailMutationResponseSchema,trailOperationRequest,UuidSchema,
+  type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
+
+export class TrailRequestError extends Error{constructor(message:string,readonly status:number,readonly current?:TrailRecord){super(message);}}
+async function json(response:Response,maximum=9*1024**2){
+  const reader=response.body?.getReader();if(!reader)throw Error('The trail response is empty.');
+  const decoder=new TextDecoder('utf-8',{fatal:true});let value='',bytes=0;
+  try{for(;;){const part=await reader.read();if(part.done)break;bytes+=part.value.length;if(bytes>maximum)throw Error('The trail response exceeds its size limit.');
+    value+=decoder.decode(part.value,{stream:true});}value+=decoder.decode();}
+  finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}return JSON.parse(value) as unknown;
+}
+async function request(path:string,init:RequestInit={}){
+  const response=await apiRequest(path,{...init,cache:'no-store',redirect:'error',signal:init.signal?
+    AbortSignal.any([init.signal,AbortSignal.timeout(30_000)]):AbortSignal.timeout(30_000)});
+  const value=await json(response);
+  if(!response.ok){const body=value as {message?:unknown;current?:unknown},current=TrailRecordSchema.safeParse(body.current);
+    throw new TrailRequestError(typeof body.message==='string'?body.message:`Trail request failed (${response.status}).`,response.status,current.success?current.data:undefined);}
+  return value;
+}
+export async function loadTrailPage(query:{bbox?:readonly number[];search?:string;cursor?:string},signal?:AbortSignal){
+  const parameters=new URLSearchParams({limit:'100'});
+  if(query.bbox)parameters.set('bbox',query.bbox.join(','));if(query.search)parameters.set('search',query.search);
+  if(query.cursor)parameters.set('cursor',query.cursor);
+  return TrailListSchema.parse(await request('/v1/rockdev/trails?'+parameters,signal?{signal}:{}));
+}
+export async function loadTrail(id:string,signal?:AbortSignal){const record=TrailRecordSchema.parse(await request('/v1/rockdev/trails/'+UuidSchema.parse(id),signal?{signal}:{}));
+  if(record.trailId!==id)throw Error('This trail response belongs to another record.');return record;}
+export async function saveTrail(operation:RockdevOfflineTrailOperation){
+  const method=operation.kind==='TRAIL_CREATE'?'POST':operation.kind==='TRAIL_UPDATE'?'PATCH':'DELETE';
+  const result=TrailMutationResponseSchema.parse(await request('/v1/rockdev/trails'+(method==='POST'?'':'/'+operation.trailId),
+    {method,headers:{'content-type':'application/json'},body:JSON.stringify(trailOperationRequest(operation))}));
+  if(result.mutationId!==operation.operationId||result.record.trailId!==operation.trailId)throw Error('The save receipt does not match this trail.');return result;
+}

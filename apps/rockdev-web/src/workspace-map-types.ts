@@ -115,6 +115,7 @@ export type WorkspaceMapProps = {
   markerPlacementEnabled?: boolean;
   draftMarker?: [number, number];
   geometryDraft?: PlaceGeometryDraft;
+  trailDraft?:import('./map-line-draft.js').MapLineDraft;
   approachDraft?:WorkspaceApproachDraft;
   accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};

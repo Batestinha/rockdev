@@ -2,7 +2,7 @@ import {
   RockdevOfflineApproachOperationV11Schema,canonicalJson,isRockdevOfflineApproachOperation,
   isRockdevOfflineApproachOperationV11,type ApproachCoordinate,type ApproachRecordV3,type ApproachSection,
   type RockdevOfflineApproachContextV3,type RockdevOfflineApproachOperation,
-  type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14,
+  type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15,
 } from '@topomare/rockdev-contracts';
 import {approachJournalDraftsV3,projectApproachOperationV3} from './offline-approach-drafts-v3.js';
 import type {RockdevOfflineQueueEntry} from './offline-storage.js';
@@ -148,7 +148,7 @@ function rebaseLegacyOperation(original:RockdevOfflineApproachOperation,access:R
 
 /** Build a user-reviewed v11 operation from one retained v10 operation. The
  * v10 bytes and any receipt stay untouched; the link stores their digest. */
-export function prepareOfflineApproachRecoveryV3(batchId:string,operationId:string,w:RockdevOfflineWorkspaceManifestV14,
+export function prepareOfflineApproachRecoveryV3(batchId:string,operationId:string,w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15,
   entries:readonly RockdevOfflineQueueEntry[],selectedOwners?:readonly LegacyApproachOwnerSelection[]){
   const source=entries.find(entry=>entry.batch.batchId===batchId);
   if(source?.batch.schemaVersion!==10||source.batch.accountId!==w.snapshot.accountId)

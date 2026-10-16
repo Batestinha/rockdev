@@ -1,3 +1,4 @@
+import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,type RockdevOfflineSyncBatchV12} from '@topomare/rockdev-contracts';
 import {
   RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
   RockdevOfflineWorkspaceManifestV14Schema,canonicalJson,
@@ -25,15 +26,15 @@ async function responseError(response: Response): Promise<Error> {
   }
 }
 
-export async function loadOfflineWorkspace(projectId?: string,current:boolean|13|14=false) {
+export async function loadOfflineWorkspace(projectId?: string,current:boolean|13|14|15=false,trailIds:readonly string[]=[]) {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("projectId", projectId);
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-  const response = await apiRequest(`/${current===14?'v14':current===13?'v13':current?"v12":"v8"}/rockdev/offline/workspace${suffix}`);
+  const response = await apiRequest(`/${current===15?'v15':current===14?'v14':current===13?'v13':current?"v12":"v8"}/rockdev/offline/workspace${suffix}`,...(current===15?[{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({trailIds})}]:[]));
   if (!response.ok) throw await responseError(response);
   const body=await response.json();
   if(!current)return parseServerContract(RockdevOfflineWorkspaceManifestV11Schema,body,"offline workspace");
-  const workspace=current===14?parseServerContract(RockdevOfflineWorkspaceManifestV14Schema,body,'offline workspace v14'):
+  const workspace=current===15?parseServerContract(RockdevOfflineWorkspaceManifestV15Schema,body,'offline workspace v15'):current===14?parseServerContract(RockdevOfflineWorkspaceManifestV14Schema,body,'offline workspace v14'):
     current===13?parseServerContract(RockdevOfflineWorkspaceManifestV13Schema,body,'offline workspace v13'):
     parseServerContract(RockdevOfflineWorkspaceManifestV12Schema,body,"offline workspace v12");
   const {snapshot,...state}=workspace;
@@ -78,4 +79,13 @@ export async function submitOfflineSyncBatchV11(batch:RockdevOfflineSyncBatchV11
     headers:{'content-type':'application/json'},body:JSON.stringify(input),...(signal?{signal}:{})});
   if(!response.ok)throw await responseError(response);
   return parseServerContract(RockdevOfflineSyncReceiptV11Schema,await response.json(),'offline sync v11');
+}
+
+export async function submitOfflineSyncBatchV12(batch:RockdevOfflineSyncBatchV12,signal?:AbortSignal){
+  const input=RockdevOfflineSyncBatchV12Schema.parse({schemaVersion:batch.schemaVersion,contract:batch.contract,batchId:batch.batchId,
+    deviceId:batch.deviceId,createdAt:batch.createdAt,operations:batch.operations});
+  const response=await apiRequest('/v12/rockdev/offline/batches',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify(input),...(signal?{signal}:{} )});
+  if(!response.ok)throw await responseError(response);
+  return parseServerContract(RockdevOfflineSyncReceiptV12Schema,await response.json(),'trail sync v12');
 }

@@ -11,9 +11,8 @@ export type ApproachMapState={
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
   endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;
 };
-export type ApproachMapVertex={id:string;coordinate:ApproachCoordinate;label:string;drag?:{section:number;vertex:number}};
-export type WorkspaceApproachDraft={data:GeoJSON.FeatureCollection;vertices:ApproachMapVertex[];
-  onDrag:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void};
+export type ApproachMapVertex=import('./map-line-draft.js').MapLineVertex;
+export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
 export type WorkspaceAccessPathChoice={approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
 export type WorkspaceAccessOverlay={
   sectorId:string;

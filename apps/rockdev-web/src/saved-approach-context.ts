@@ -4,8 +4,8 @@ export function verifySavedApproachContext(manifest:NationalMapPackManifest,acto
   if(manifest.schemaVersion<9)return;
   const sectors=manifest.plan.savedSectorContext!.sectorIds;if(!sectors.length)return;
   if((manifest.schemaVersion===9&&workspace?.schemaVersion!==13)||
-    (manifest.schemaVersion>=10&&workspace?.schemaVersion!==14)||
-    (workspace?.schemaVersion!==13&&workspace?.schemaVersion!==14)||workspace.snapshot.accountId!==actorId)
+    (manifest.schemaVersion>=10&&(workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15))||
+    (workspace?.schemaVersion!==13&&(workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15))||workspace.snapshot.accountId!==actorId)
     throw new Error('Refresh and unlock this account’s saved workspace before installing its Sector approaches.');
   const hierarchy=new Set(workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>p.placeId));
   if(sectors.some(id=>!hierarchy.has(id)))throw new Error('Save all selected Sectors and their approach context first.');

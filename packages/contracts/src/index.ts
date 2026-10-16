@@ -133,3 +133,5 @@ export * from './rockdev-cadastral.js';
 export * from './rockdev-overlay-display.js';
 
 export * from './rockdev-authority-routes.js';
+export * from './rockdev-trails.js';
+export * from './rockdev-offline-trails.js';

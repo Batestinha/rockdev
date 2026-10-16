@@ -1,3 +1,5 @@
+import {RockdevOfflineWorkspaceManifestV15Schema} from '@topomare/rockdev-contracts';
+import type {RockdevTrailService} from './trail-service.js';
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
@@ -238,6 +240,13 @@ export class RockdevOfflineFieldService {
         stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+
+  async nationalWorkspaceManifestV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]){
+    const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV14(actorUserId,approaches);
+    const state={...base,schemaVersion:15 as const,contract:'topomare.rockdev.offline.v15' as const,trails:await trails.snapshot(trailIds)};
+    return RockdevOfflineWorkspaceManifestV15Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
+      stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
   }
 
   async nationalWorkspaceManifestV14(actorUserId:string,approaches:RockdevSharedApproachServiceV3):Promise<RockdevOfflineWorkspaceManifestV14>{

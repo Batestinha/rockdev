@@ -1,3 +1,4 @@
+import {authoredTrailsFixture,runAuthoredTrailsChecks} from './authored-trails-browser-checks.mjs';
 // Diagnostic full production UI with owned geometry and synthetic API data.
 // Every external request is intercepted; no account, token or paid admission.
 import assert from 'node:assert/strict';
@@ -40,6 +41,7 @@ const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
 const headed=process.env.ROCKDEV_TEST_HEADED==='1'||!retention;
 const navigationTesting=retention&&process.env.ROCKDEV_TEST_NAVIGATION==='1';
 const navigationRoute=navigationTesting?await navigationPortugalFixture():undefined;
+const trailTesting=retention&&process.env.ROCKDEV_TEST_AUTHORED_TRAILS==='1',trailFixture=trailTesting?authoredTrailsFixture():undefined;
 const legendTesting=retention&&process.env.ROCKDEV_TEST_OUTDOOR_LEGEND==='1';
 const locationTesting=retention&&process.env.ROCKDEV_TEST_LOCATION==='1';
 const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
@@ -93,6 +95,7 @@ try{
   registerFirefoxPointer(page,port);page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
   await page.addInitScript(()=>{localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'dark'}));});
   if(locationTesting)await page.addInitScript(installLocationFixture);
+  if(trailTesting)await page.addInitScript(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>localStorage.getItem('trail-test-offline')!=='true'});navigator.storage.persist=async()=>true;navigator.storage.persisted=async()=>true;});
   if(retention&&!providerTesting)await page.addInitScript(binding=>sessionStorage.setItem('rockdev-map-development-session',JSON.stringify(binding)),binding);
   await context.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
@@ -123,9 +126,11 @@ try{
     }
     if(!path.startsWith('/api/')&&!path.startsWith('/platform-api/'))return route.continue();
     requests[path]=(requests[path]??0)+1;
+    if(trailFixture&&await trailFixture.route(route,headers))return;
+    if(!trailTesting&&path==='/api/v1/rockdev/trails')return json({records:[],nextCursor:null});
     if(path==='/platform-api/v1/auth/session')return json({authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic full workspace'}});
     if(path==='/api/health/live')return json({ok:true});
-    if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:fixtureAdmin,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
+    if(path==='/api/v5/rockdev/workspace-bootstrap')return json({...bootstrap,capabilities:{...bootstrap.capabilities,canAdmin:fixtureAdmin,canCurate:trailTesting,canEditAccess:trailTesting,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}});
     if(path==='/api/v6/rockdev/map-catalog')return route.fulfill({status:404,headers});
     if(path==='/api/v5/rockdev/map-catalog'&&legendTesting)return json({...catalog,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',
       sources:[...catalog.sources.filter(s=>s.sourceId==='ortofotos'),{...catalog.sources.find(s=>s.kind==='VECTOR_PMTILES'),
@@ -205,7 +210,9 @@ try{
   const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor({timeout:60000});
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   if(retention){
-    if(locationTesting){
+    if(trailTesting){
+      await runAuthoredTrailsChecks(page,{functional,output,fixture:trailFixture});
+    }else if(locationTesting){
       await runWorkspaceLocationChecks(page,{functional,output,counts:()=>({...startCounts})});
     }else if(legendTesting){
       await runOutdoorLegendChecks(page,{functional,visualChecks,output});
@@ -236,7 +243,8 @@ try{
         await page.evaluate(()=>window.dispatchEvent(new Event('rockdev-map-3d-budget-changed')));await response;await page.waitForTimeout(500);
       }});
     }
-    assert.equal(starts,navigationTesting||legendTesting?0:2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
+    const trail3D=trailTesting&&process.env.ROCKDEV_TEST_AUTHORED_TRAILS_3D==='1';
+    assert.equal(starts,navigationTesting||legendTesting||(trailTesting&&!trail3D)?0:2);assert.equal(rootHttpRequests,0);assert.deepEqual(unknown,[]);assert.deepEqual(errors,[]);
     await page.screenshot({path:join(output,'workspace.png')});
   }else{
   await page.getByRole('switch',{name:'Enable 3D view',exact:true}).click();

@@ -1,0 +1,48 @@
+import {describe,it,expect} from 'vitest';
+import {createTrailRecord,TrailCreateRequestSchema,RockdevOfflineSyncBatchV12Schema,trailOperationRequest} from '@topomare/rockdev-contracts';
+import {newTrailDraft,trailAdd,trailMove,trailRemove,trailUndo,trailRedo,changeTrailDrawing,trailDrawingCoordinates} from '../src/trail-drawing.js';
+import {trailJournalRecords,projectTrailOperation} from '../src/offline-trails.js';
+import {authoredTrailFeatures,authoredTrailHit} from '../src/trail-map.js';
+import {googleUnsupportedReason} from '../src/map-renderer-policy.js';
+import type {RockdevOfflineQueueEntry} from '../src/offline-storage.js';
+const actor=crypto.randomUUID(),id=crypto.randomUUID(),at='2026-10-16T12:00:00.000Z';
+const fields={name:'Ridge loop',notes:'Drawn independently',difficulty:'T5' as const,geometry:{type:'LineString' as const,coordinates:[[-9,38],[-8.99,38.01],[-9.01,38.01],[-9,38]] as [number,number][]}};
+const record=createTrailRecord(actor,id,fields,at);
+describe('independent free-drawn trails',()=>{
+ it('retains loops and crossings, rejects network evidence and invalid geometry',()=>{
+  const request={...fields,trailId:id,mutationId:crypto.randomUUID(),observedAt:at};
+  expect(TrailCreateRequestSchema.parse(request).geometry).toEqual(fields.geometry);
+  expect(TrailCreateRequestSchema.safeParse({...request,networkRevision:'osm'}).success).toBe(false);
+  expect(TrailCreateRequestSchema.safeParse({...request,geometry:{type:'LineString',coordinates:[[0,0],[0,0]]}}).success).toBe(false);
+  expect(TrailCreateRequestSchema.safeParse({...request,geometry:{type:'LineString',coordinates:[[0,0],[NaN,2]]}}).success).toBe(false);
+ });
+ it('moves either endpoint, inserts points, and restores a closed loop with undo/redo',()=>{
+  const draft=newTrailDraft(record);expect(draft.history.present.closed).toBe(true);
+  const moved=trailMove(draft.history,0,[-9.02,38]);
+  expect(trailDrawingCoordinates(moved.present)[0]).toEqual([-9.02,38]);
+  expect(trailDrawingCoordinates(moved.present).at(-1)).toEqual([-9.02,38]);
+  expect(trailUndo(moved).present).toEqual(draft.history.present);
+  expect(trailRedo(trailUndo(moved)).present).toEqual(moved.present);
+  const opened=changeTrailDrawing(moved,d=>{d.closed=false;});
+  const end=trailMove(opened,2,[-8.9,38.02]);expect(trailDrawingCoordinates(end.present).at(-1)).toEqual([-8.9,38.02]);
+  const reduced=trailRemove(draft.history,2);expect(reduced.present.closed).toBe(false);
+  expect(trailAdd(newTrailDraft().history,[-9,38]).present.coordinates).toHaveLength(1);
+ });
+ it('keeps original offline base, chain and complete full-resolution geometry',()=>{
+  const op={kind:'TRAIL_UPDATE' as const,operationId:crypto.randomUUID(),observedAt:at,trailId:id,expectedRevision:1,base:record,...fields,name:'Edited ridge'};
+  const batch=RockdevOfflineSyncBatchV12Schema.parse({schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:crypto.randomUUID(),deviceId:crypto.randomUUID(),createdAt:at,operations:[op]});
+  expect(trailOperationRequest(op)).not.toHaveProperty('base');
+  expect(RockdevOfflineSyncBatchV12Schema.safeParse({...batch,operations:[{...op,base:{...record,revision:2}}]}).success).toBe(false);
+  const entry={batch:{...batch,accountId:actor,sequence:1,submissionState:'NEVER_ATTEMPTED',objects:[]},submissionState:'NEVER_ATTEMPTED',attempts:0} as RockdevOfflineQueueEntry;
+  const local=trailJournalRecords([record],[entry],actor)[0]!;expect(local.status).toBe('LOCAL');expect(local.record.name).toBe('Edited ridge');expect(local.record.revision).toBe(2);
+  expect(trailJournalRecords([record],[entry],crypto.randomUUID())[0]!.record).toEqual(record);
+  const projected=projectTrailOperation(actor,op);expect(projected.geometry).toEqual(record.geometry);
+  const before=JSON.stringify(projected);authoredTrailFeatures([projected],5);expect(JSON.stringify(projected)).toBe(before);
+ });
+ it('selects an authored trail with its own identity and falls back only for editing in Google',()=>{
+  const rendered=authoredTrailFeatures([record],17).features[0]!;expect(rendered.authoredTrail?.trailId).toBe(id);
+  expect(authoredTrailHit(rendered.authoredTrail!,rendered.geometry).kind).toBe('AUTHORED_TRAIL');
+  expect(googleUnsupportedReason({})).toBeUndefined();
+  expect(googleUnsupportedReason({trailDraft:{data:{type:'FeatureCollection',features:[]},vertices:[],onDrag:()=>undefined}})).toMatch(/MapLibre/);
+ });
+});

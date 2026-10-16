@@ -24,7 +24,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline();
   const [savedSectorIds,setSavedSectorIds]=useState<string[]>([]);
-  const savedSectors=offline.unlocked&&offline.snapshot?.workspace.schemaVersion===14?
+  const savedSectors=offline.unlocked&&(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15)?
     offline.snapshot.workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR'):[];
   const statusKey=`rockdev-area-request:${actorId}`;
   const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus|undefined>(()=>{
@@ -72,7 +72,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     try {
       const {west,south,east,north}=viewport;
       if(sharedApproachesEnabled&&savedSectorIds.length){await onSaveWorkspace?.();const workspace=await offline.readSavedWorkspace();
-        if(workspace?.schemaVersion!==14)throw new Error('Unlock and refresh saved places before including Sector approaches.');}
+        if((workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15))throw new Error('Unlock and refresh saved places before including Sector approaches.');}
       if(!mapRevision)throw Error('Wait for the map imagery publication revision before saving this area.');
       const selection={schemaVersion:catalog.schemaVersion===6?13 as const:catalog.schemaVersion===5?12 as const:11 as const,savedSectorIds:sharedApproachesEnabled?savedSectorIds:[],
         ...(includeNavigation&&navigationArea?{navigationDatasetId:navigationArea.datasetId}:{}),

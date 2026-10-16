@@ -1,3 +1,4 @@
+import {authoredTrailHit} from './trail-map.js';
 import {authorityRouteHit} from './map-hits.js';
 import {attachGoogleLocation} from './google-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
@@ -140,6 +141,7 @@ export function GooglePlaceMap(props: Props) {
     for(const {hit} of osmElements.current.values())if(hit)targets.push({geometry:hit.geometry,hits:()=>[hit]});
     for(const footprint of p.containerFootprints??[])if(footprint.interactive)targets.push({geometry:footprint.place.footprint,hits:()=>[placeMapHit(footprint.place)!]});
     for(const hit of coverageHits.current)targets.push({geometry:hit.geometry,hits:()=>[hit]});
+    for(const feature of p.thematicFeatures??[])if(feature.authoredTrail){const hit=authoredTrailHit(feature.authoredTrail,feature.geometry);targets.push({geometry:feature.geometry,hits:()=>[hit]});}
     if(p.accessOverlay)for(const hit of accessMapHits(p.accessOverlay))targets.push({geometry:hit.geometry,hits:()=>[hit]});
     p.onMapHits(collectSpatialMapHits(targets,coordinate,googleMapHitProjection(instance,container.current?.clientHeight||700),extra,Math.min(22,Math.ceil(camera.current.zoom)+2)));
   }
@@ -414,7 +416,8 @@ export function GooglePlaceMap(props: Props) {
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active){thematicScene.clear();return;}
     try{thematicScene.sync(sdk,instance,props.thematicFeatures??[],point=>{
       if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});},(event,feature)=>{
-        if(feature.authorityRoute)dispatchGoogleHits(event,[authorityRouteHit(feature.authorityRoute,feature.geometry)],geometryCoordinates(feature.geometry)[0]);});}
+        if(feature.authoredTrail)dispatchGoogleHits(event,[authoredTrailHit(feature.authoredTrail,feature.geometry)],geometryCoordinates(feature.geometry)[0]);
+        else if(feature.authorityRoute)dispatchGoogleHits(event,[authorityRouteHit(feature.authorityRoute,feature.geometry)],geometryCoordinates(feature.geometry)[0]);});}
     catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
   },[props.active,props.thematicFeatures,revision,thematicScene]);
 

@@ -44,7 +44,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     [membershipOpen,setMembershipOpen]=useState(false),[parkingContext,setParkingContext]=useState<z.infer<typeof RockdevParkingContextV3Schema>>(),
     [pointLoading,setPointLoading]=useState(false);
   const [pathFilters,setPathFilters]=useState<Partial<Record<'APPROACH_DISTANCE'|'APPROACH_STEEPNESS'|'APPROACH_SAFETY',CharacteristicStars[]>>>({});
-  const workspace=offline.snapshot?.workspace,saved=workspace?.schemaVersion===14?workspace:undefined;
+  const workspace=offline.snapshot?.workspace,saved=(workspace?.schemaVersion===14||workspace?.schemaVersion===15)?workspace:undefined;
   const drafts=useMemo(()=>saved?approachJournalDraftsV3(saved.access,offline.queue,offline.actorId):undefined,[saved,offline.queue,offline.actorId]);
   const relatedDrafts=drafts?.retained.filter(({operation})=>operation.kind==='APPROACH_CREATE'?
     operation.owners.some(owner=>owner.sectorId===place.placeId):'approachId' in operation?

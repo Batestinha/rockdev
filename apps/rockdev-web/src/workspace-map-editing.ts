@@ -6,5 +6,6 @@ export interface WorkspaceMapEditing {
   geometryDraft?:PlaceGeometryDraft;
   geometryFrame?:{key:number;coordinates:BoundaryCoordinate[]};
   marker?:[number,number];
+  trailDraft?:import('./map-line-draft.js').MapLineDraft;
   approachDraft?:WorkspaceApproachDraft;
 }

@@ -1,3 +1,5 @@
+import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,createTrailRecord,trailFields} from '@topomare/rockdev-contracts';
+import {newTrailDraft} from '../src/trail-drawing.js';
 import {createHash} from "node:crypto";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { readFileSync } from "node:fs";
@@ -650,4 +652,27 @@ describe("current offline HTTP transport", () => {
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspace), { status: 200 }));
     expect(await loadOfflineWorkspace()).toEqual(workspace);
   });
+});
+
+describe('encrypted trail drafts and journals',()=>{
+ it('retains trail drawings across lock and reload, checks account binding, and preserves earlier approach journals',async()=>{
+  const store=await createStore(),{snapshot:_snapshot,...old}=workspaceV14();
+  const trail=createTrailRecord(id,crypto.randomUUID(),{name:'Local ridge',notes:'',difficulty:'T4',geometry:{type:'LineString',coordinates:[[-9,38],[-8.9,38.1]]}},timestamp);
+  const state={...old,schemaVersion:15,contract:'topomare.rockdev.offline.v15',trails:{selectedIds:[trail.trailId],records:[trail]}};
+  const workspace=RockdevOfflineWorkspaceManifestV15Schema.parse({...state,snapshot:{snapshotId:crypto.randomUUID(),accountId:id,stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+  await store.saveSnapshot({identity:{id,displayName:'Trail tester'},cachedAt:timestamp,mediaByPlace:{},workspace});
+  const draft=newTrailDraft(trail);draft.name='Unfinished ridge';await store.saveTrailDraft(id,draft);
+  await expect(store.readTrailDraft(crypto.randomUUID())).rejects.toThrow();
+  const earlier={...approachBatchV11(),accountId:id,sequence:1,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};await store.enqueue(earlier);
+  const operation={kind:'TRAIL_UPDATE' as const,operationId:crypto.randomUUID(),observedAt:timestamp,trailId:trail.trailId,expectedRevision:1,base:trail,...trailFields(trail),name:'Edited ridge'};
+  const batch={...RockdevOfflineSyncBatchV12Schema.parse({schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[operation]}),accountId:id,sequence:2,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};
+  await store.enqueue(batch);await store.markBatchSubmissionAttempted(batch.batchId);
+  const record={...trail,name:'Edited ridge',revision:2};
+  await expect(store.recordBatchReceipt(batch.batchId,{schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:batch.batchId,stage:'COMMITTED',replayed:false,acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:trail.trailId,trailMutation:{mutationId:operation.operationId,record:{...record,trailId:crypto.randomUUID()}}}]})).rejects.toThrow();
+  await store.recordBatchReceipt(batch.batchId,{schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:batch.batchId,stage:'COMMITTED',replayed:false,acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:trail.trailId,trailMutation:{mutationId:operation.operationId,record}}]});
+  store.close();const reopened=await RockdevEncryptedOfflineStore.unlock('123456');stores.push(reopened);
+  expect(await reopened.readTrailDraft(id)).toEqual(draft);expect((await reopened.loadSnapshot())?.workspace).toEqual(workspace);
+  expect((await reopened.queueEntries())[0]!.batch).toEqual(earlier);expect((await reopened.pendingBatches()).map(batch=>batch.schemaVersion)).toEqual([11]);
+
+ });
 });

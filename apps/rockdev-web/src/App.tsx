@@ -84,10 +84,7 @@ export function App() {
     <AuthGate anonymousExtra={<LanguageSelector/>} labels={{checking:t("Checking access…"),signInTitle:t("Sign in to Topomare"),
       signInDescription:t("Your account determines which applications and records are available."),
       signIn:t("Sign in"),sessionError:t("Could not check your session")}}
-      offlineFallback={import.meta.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED === "true"
-      ? <OfflineRockdevHome/> : <Result status="warning" title={t("Connection required")}
-      subTitle={t("Rockdev needs a connection to verify your access. Protected field drafts remain on this device.")}
-      extra={<><Button type="primary" onClick={()=>window.location.reload()}>{t("Retry connection")}</Button><div><LanguageSelector/></div></>}/> }>
+      offlineFallback={<OfflineRockdevHome/>}>
       {(session) =>
         handoff ? (
           <DrawpileAuthPage session={session} />

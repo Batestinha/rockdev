@@ -14,7 +14,7 @@ export class GoogleThematicScene {
     const keep=new Set(features.map(feature=>feature.key)),prepared=new Map<string,{signature:string;elements:HTMLElement[]}>();
     try{
       for(const feature of features){
-        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute]);
+        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute,feature.authoredTrail]);
         if(this.records.get(feature.key)?.signature===signature)continue;
         prepared.set(feature.key,{signature,elements:googleThematicFeatures(sdk,[feature],point=>this.inspect(point),(event,f)=>this.route?.(event,f))});
       }
@@ -37,12 +37,12 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
       marker.addEventListener('gmp-click',event=>{event.stopPropagation();inspect(coordinate);});elements.push(marker);
     }else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
       const lines=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates;
-      for(const line of lines){const element=new (f.authorityRoute?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
+      for(const line of lines){const element=new ((f.authorityRoute||f.authoredTrail)?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
         path:line.map(p=>({lng:p[0],lat:p[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,
         strokeColor:f.color,strokeWidth:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:(f.stack??0),
-        ...(f.authorityRoute?{outerColor:'#b8b2a7',outerWidth:.4}:{})});
-        if(f.authorityRoute)element.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(element);}
-      if(f.authorityRoute&&f.label&&lines[0]?.length){const p=lines[0][Math.floor(lines[0].length/2)]!;
+        ...((f.authorityRoute||f.authoredTrail)?{outerColor:'#b8b2a7',outerWidth:.4}:{})});
+        if(f.authorityRoute||f.authoredTrail)element.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(element);}
+      if((f.authorityRoute||f.authoredTrail)&&f.label&&lines[0]?.length){const p=lines[0][Math.floor(lines[0].length/2)]!;
         const label=new sdk.Marker3DInteractiveElement({position:{lng:p[0],lat:p[1]},altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:f.label,drawsWhenOccluded:true});
         label.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(label);}
 

@@ -22,6 +22,10 @@ export async function verifyWebRelease(directory,environment=process.env){
   const entries=[...html.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[A-Za-z0-9_.-]+\.js)"/gu)];
   assert.equal(entries.length,1,'Release must contain one compiled application entry');
   const entry=entries[0][1],javascript=await boundedText(resolve(root,'.'+entry),33_554_432);
+  const capabilities=JSON.parse(await boundedText(resolve(root,'rockdev-build.json'),4096));
+  assert.equal(capabilities.sharedApproaches,true,'Compiled frontend disabled shared approaches');
+  assert.equal(capabilities.authoredTrails,true,'Compiled frontend omitted authored trails');
+
   assert.ok(!javascript.includes('jsxDEV')&&!javascript.includes('/src/apps/rockdev-web/src/'),
     'Web release was compiled in development mode; offline application setup may be missing');
   assert.match(javascript,/serviceWorker\.register\(["']\/sw\.js["']/u,
@@ -40,6 +44,7 @@ export async function verifyWebRelease(directory,environment=process.env){
     'Web release must not embed a Google API key');
   assert.ok(javascript.includes('/v2/rockdev/overlays')&&javascript.includes('efc0df03-936b-5a52-9b8b-61c983706de3')&&javascript.includes('rock-type-layer-status'),
     'Web release must retain the vector rock-type overlay and its layer control');
+  assert.ok(javascript.includes('/v3/rockdev/access')&&/case["']APPROACH_CREATE["']:\s*return\s*\{/u.test(javascript),'Compiled frontend must retain approach mutation dispatch');
   assert.ok(javascript.includes('/v3/rockdev/access')&&javascript.includes('Draw approach'),
     'Web release must retain the entry-free v3 Sector approach editor');
   assert.ok(javascript.includes('/v2/rockdev/scanning/selections')&&

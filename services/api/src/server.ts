@@ -1,3 +1,6 @@
+import {RockdevTrailService} from './rockdev/trail-service.js';
+import {RockdevOfflineTrailSync} from './rockdev/offline-trail-sync.js';
+import {RockdevTrailError,OfflineTrailSelectionSchema} from '@topomare/rockdev-contracts';
 import {checkpointAcquisition,withAcquisitionMutation} from './rockdev/scanning-work-lifecycle.js';
 import {NavigationService,NavigationError} from './rockdev/navigation-service.js';
 import {mapCatalogV4,mapCatalogV5,RockdevMapCatalogV6Schema,type RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
@@ -352,6 +355,8 @@ export function createServer(input: {
   const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data');
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
+  const authoredTrails=new RockdevTrailService(input.pool);
+  const offlineTrailSync=new RockdevOfflineTrailSync(input.pool,input.access,authoredTrails);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
   const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool, input.dgtAgentImageDigest);
@@ -540,6 +545,8 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if(error instanceof RockdevTrailError)return reply.code(error.code==='trail_not_found'?404:error.code==='trail_limit'?413:409)
+      .send({error:error.code,message:error.message,...(error.current?{current:error.current}:{})});
     if(error instanceof RockdevOfflineSyncV9Error||error instanceof RockdevOfflineSyncV10Error||error instanceof RockdevOfflineSyncV11Error)
       return reply.code(error.code==="batch_not_found"?404:409)
       .send({error:error.code,message:error.message});
@@ -1939,6 +1946,32 @@ export function createServer(input: {
       try{return await offline.nationalWorkspaceManifestV13(actor.topomareUserId,sharedApproaches);}
       catch(error){return domainError(error,reply);}
     }));
+  server.get('/v1/rockdev/trails',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    try{return await authoredTrails.list(request.query);}catch(error){return domainError(error,reply);}}));
+  server.get('/v1/rockdev/trails/:trailId',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
+    try{return await authoredTrails.get(trailId);}catch(error){return domainError(error,reply);}}));
+  server.post('/v1/rockdev/trails',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    try{return reply.code(201).send(await authoredTrails.create(actor.topomareUserId,request.body));}catch(error){return domainError(error,reply);}}));
+  server.patch('/v1/rockdev/trails/:trailId',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
+    try{return await authoredTrails.update(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.delete('/v1/rockdev/trails/:trailId',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
+    try{return await authoredTrails.retire(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.post('/v15/rockdev/offline/workspace',{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+    const {trailIds}=z.object({trailIds:OfflineTrailSelectionSchema}).strict().parse(request.body);
+    try{return await offline.nationalWorkspaceManifestV15(actor.topomareUserId,sharedApproachesV3,authoredTrails,trailIds);}
+    catch(error){return domainError(error,reply);}}));
+  server.post('/v12/rockdev/offline/batches',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+    try{return await offlineTrailSync.submit(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.get('/v12/rockdev/offline/batches/:batchId',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+    const {batchId}=z.object({batchId:UuidSchema}).strict().parse(request.params);
+    try{return await offlineTrailSync.status(actor.topomareUserId,batchId)??reply.code(404).send({error:'batch_not_found'});}
+    catch(error){return domainError(error,reply);}}));
   server.get('/v14/rockdev/offline/workspace',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       if(input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v11_disabled'});

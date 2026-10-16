@@ -13,8 +13,13 @@ export const ROCKDEV_OFFLINE_ASSET_GLOBS = [
 ] as const;
 export const ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES = 33_554_432;
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode,command }) => {
   const environment = loadEnv(mode, process.cwd(), "");
+  if(command==='build'&&mode==='production'){
+    for(const key of ['VITE_ROCKDEV_SHARED_APPROACHES_ENABLED','VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED'])
+      if(environment[key]!=='true')throw new Error(`${key} must be true while compiling the production frontend`);
+  }
+
   const rockdevTarget = environment.ROCKDEV_DEV_API_PROXY_TARGET ?? "http://127.0.0.1:3300";
   const platformTarget =
     environment.ROCKDEV_DEV_PLATFORM_PROXY_TARGET ?? "http://127.0.0.1:3200";
@@ -23,6 +28,11 @@ export default defineConfig(({ mode }) => {
     worker:{format:'es'},
     plugins: [
       react(),
+      {name:'rockdev-build-capabilities',generateBundle(){
+        this.emitFile({type:'asset',fileName:'rockdev-build.json',source:JSON.stringify({schemaVersion:1,
+          sharedApproaches:environment.VITE_ROCKDEV_SHARED_APPROACHES_ENABLED==='true',
+          offlineField:environment.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true',authoredTrails:true})});
+      }},
       navigationRuntimePlugin(),
       {name:'cesium-static-runtime',
         configureServer(server){

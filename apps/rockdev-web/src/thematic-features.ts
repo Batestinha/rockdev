@@ -7,6 +7,7 @@ import {rockTypeColor} from './rock-type-pattern.js';
 import {landOverlayDefinition} from '@topomare/rockdev-contracts';
 export type ThematicFeature={key:string;name:string;geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon|GeoJSON.Point|GeoJSON.LineString|GeoJSON.MultiLineString;
   layerId?:string;snapshotId?:string|null;displayReleaseId?:string|null;
+  authoredTrail?:import('./trail-map.js').TrailMapInfo;
   authorityRoute?:import('@topomare/rockdev-contracts').AuthorityRouteProperties;lineWidth?:number;
   category?:string;rockTypeIds?:string[];mixed?:boolean;stack?:number;
   label?:string;

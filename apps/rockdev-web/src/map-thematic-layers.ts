@@ -9,7 +9,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   for(const f of features)if(f.mixed&&f.rockTypeIds?.length){const key=rockPatternId(f.rockTypeIds);needed.add(key);if(!map.hasImage(key))map.addImage(key,rockPatternPixels(f.rockTypeIds));owned.add(key);}
   for(const key of owned)if(!needed.has(key)){if(map.hasImage(key))map.removeImage(key);owned.delete(key);}patterns.set(map,owned);
   const id='rockdev-thematic',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:features.flatMap(f=>{
-    const properties={authorityRoute:f.authorityRoute?JSON.stringify(f.authorityRoute):'',lineWidth:f.lineWidth??1.5,label:f.label??'',color:f.color,opacity:f.opacity,highlight:f.highlight,separateOutline:f.outline!==undefined,mixed:!!f.mixed,pattern:f.mixed&&f.rockTypeIds?.length?rockPatternId(f.rockTypeIds):'',stack:f.stack??10};
+    const properties={interactiveRoute:!!(f.authorityRoute||f.authoredTrail),authoredTrail:f.authoredTrail?JSON.stringify(f.authoredTrail):'',authorityRoute:f.authorityRoute?JSON.stringify(f.authorityRoute):'',lineWidth:f.lineWidth??1.5,label:f.label??'',color:f.color,opacity:f.opacity,highlight:f.highlight,separateOutline:f.outline!==undefined,mixed:!!f.mixed,pattern:f.mixed&&f.rockTypeIds?.length?rockPatternId(f.rockTypeIds):'',stack:f.stack??10};
     const items:GeoJSON.Feature[]=[{type:'Feature',id:f.key,geometry:f.geometry,properties}];
     if(f.outline?.length)items.push({type:'Feature',id:f.key+':outline',geometry:{type:'MultiLineString',coordinates:f.outline},properties});
     return items;
@@ -23,10 +23,10 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
   if(!map.getLayer(id+'-mixed'))map.addLayer({id:id+'-mixed',type:'fill',source:id,filter:['all',['==',['geometry-type'],'Polygon'],['==',['get','mixed'],true]],
     paint:{'fill-pattern':['get','pattern'],'fill-opacity':['get','opacity']}},id+'-fill');
   if(!map.getLayer(id+'-line'))map.addLayer({id:id+'-line',type:'line',source:id,filter:['all',['==',['get','highlight'],false],
-    ['==',['get','authorityRoute'],''],
+    ['==',['get','interactiveRoute'],false],
     ['any',['==',['geometry-type'],'LineString'],['all',['==',['geometry-type'],'Polygon'],['==',['get','separateOutline'],false]]]],
-    layout:{'line-sort-key':['get','stack']},paint:{'line-color':['get','color'],'line-width':['get','lineWidth'],'line-opacity':['case',['!=',['get','authorityRoute'],''],['get','opacity'],.85]}},before);
-  const routeFilter:import('maplibre-gl').ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['!=',['get','authorityRoute'],'']];
+    layout:{'line-sort-key':['get','stack']},paint:{'line-color':['get','color'],'line-width':['get','lineWidth'],'line-opacity':['case',['==',['get','interactiveRoute'],true],['get','opacity'],.85]}},before);
+  const routeFilter:import('maplibre-gl').ExpressionSpecification=['all',['==',['geometry-type'],'LineString'],['==',['get','interactiveRoute'],true]];
   if(!map.getLayer(id+'-route-casing'))map.addLayer({id:id+'-route-casing',type:'line',source:id,filter:routeFilter,
     paint:{'line-color':OUTDOOR_WAY_COLORS.unknown,'line-width':mapWayWidth(['literal','path'],true),'line-opacity':['get','opacity']}},before);
   if(!map.getLayer(id+'-route-line'))map.addLayer({id:id+'-route-line',type:'line',source:id,filter:routeFilter,
@@ -35,7 +35,7 @@ export function updateThematicLayers(map:MapLibreMap,features:readonly ThematicF
     paint:{'circle-color':['get','color'],'circle-radius':5,'circle-stroke-color':'#ffffff','circle-stroke-width':1}},before);
   if(!map.getLayer(id+'-labels'))map.addLayer({id:id+'-labels',type:'symbol',source:id,filter:['all',['==',['geometry-type'],'Point'],['!=',['get','label'],'']],layout:{'text-field':['get','label'],'text-size':12,'text-allow-overlap':true,'text-offset':[0,-1.2]},paint:{'text-color':'#ffffff','text-halo-color':'#881337','text-halo-width':2}});
   if(!map.getLayer(id+'-route-labels'))map.addLayer({id:id+'-route-labels',type:'symbol',source:id,minzoom:12,
-    filter:['all',['==',['geometry-type'],'LineString'],['!=',['get','authorityRoute'],''],['!=',['get','label'],'']],
+    filter:['all',['==',['geometry-type'],'LineString'],['==',['get','interactiveRoute'],true],['!=',['get','label'],'']],
     layout:{'symbol-placement':'line','text-field':['get','label'],'text-size':12},paint:{'text-color':'#0f766e','text-halo-color':'#ffffff','text-halo-width':2}});
   if(!map.getLayer(id+'-highlight'))map.addLayer({id:id+'-highlight',type:'line',source:id,filter:['==',['get','highlight'],true],
     paint:{'line-color':['get','color'],'line-width':3}});
