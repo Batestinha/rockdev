@@ -4,12 +4,16 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {datasetRefreshStatus,requestDatasetCheck} from '../../services/api/src/rockdev/dataset-refresh-service.js';
 import type {DatabasePool} from '../../services/api/src/database.js';
+import {requestLandRefresh} from '../../services/api/src/rockdev/land-context-service.js';
 const connectionString=process.env.ROCKDEV_REFRESH_FIXTURE_URL;
 if(!connectionString)throw Error('Dedicated refresh fixture required');
 const url=new URL(connectionString);
 if(url.hostname!=='rockdev-refresh-fixture'||url.pathname!=='/rockdev'||url.username!=='rockdev_owner'||url.password)throw Error('Only the isolated trust-auth fixture is allowed');
 const pool=new pg.Pool({connectionString,max:4,options:'-c role=rockdev_api'}) as DatabasePool,actor=randomUUID(),requestId=randomUUID();
 try{
+  // A fresh fixture starts with unconfigured land sources. Configure through
+  // the same API operation as an installation, before testing unified refresh.
+  await requestLandRefresh(pool,{key:'cos2025'},actor,2);
   const before=await datasetRefreshStatus(pool);
   assert(before.sources.some(s=>s.key==='osm-portugal'&&s.intervalDays===7));
   assert(before.sources.some(s=>s.key==='geology'&&s.intervalDays===90));
