@@ -167,9 +167,19 @@ export const DISPLAY_CELL_SQL=`WITH box AS MATERIALIZED(SELECT ST_MakeEnvelope($
       AND ST_Area(ST_SymDifference(c.g,expected.g))<=greatest(0.0001,ST_Area(expected.g)*1e-10) valid
     FROM coverage c JOIN bands b USING(band) CROSS JOIN box
     CROSS JOIN LATERAL(SELECT ST_ReducePrecision(box.g,b.tolerance*4) g) expected),
+  -- The composite's exact water-clipped boundaries contain millions of tiny
+  -- fragments. Simplifying each fragment separately cannot generalize their
+  -- endpoints. Node and merge the complete cell linework on each display grid.
+  composite_lines AS MATERIALIZED(SELECT category,rock_type_ids,kind,ST_Intersection(geometry,box.g) g
+    FROM rockdev.overlay_display_build_input,box WHERE $6='icnf.composite' AND kind<>'fill' AND geometry&&box.g),
+  composite_networks AS(SELECT band,tolerance,category,rock_type_ids,kind,
+    ST_UnaryUnion(ST_Collect(ST_SnapToGrid(g,tolerance*4))) g
+    FROM composite_lines CROSS JOIN bands GROUP BY band,tolerance,category,rock_type_ids,kind),
   shapes AS(SELECT band,category,rock_type_ids,mixed,'fill' kind,g FROM grouped WHERE category IS NOT NULL
     UNION ALL SELECT band,category,rock_type_ids,false,kind,ST_SimplifyPreserveTopology(ST_Intersection(geometry,box.g),tolerance)
-      FROM rockdev.overlay_display_build_input,box,bands WHERE kind<>'fill' AND geometry&&box.g),
+      FROM rockdev.overlay_display_build_input,box,bands WHERE $6<>'icnf.composite' AND kind<>'fill' AND geometry&&box.g
+    UNION ALL SELECT band,category,rock_type_ids,false,kind,CASE WHEN kind='point' THEN g
+      ELSE ST_SimplifyPreserveTopology(ST_LineMerge(ST_CollectionExtract(g,2)),tolerance) END FROM composite_networks),
   pieces AS(SELECT band,category,rock_type_ids,mixed,kind,p.g FROM shapes CROSS JOIN LATERAL ST_Subdivide(g,256) p(g)
     WHERE shapes.g IS NOT NULL AND NOT ST_IsEmpty(shapes.g))
   ,inserted AS(INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,rock_type_ids,mixed,kind,geometry)
@@ -269,7 +279,8 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
     locked=(await lock.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) locked',[OVERLAY_DISPLAY_BUILD_LOCK])).rows[0]?.locked===true;
     if(!locked)return releases;
     for(const input of await inputs(pool)){
-      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionMethod:'shared-linework-v1',precisionTileUnits:4,key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
+      signal?.throwIfAborted();const fingerprint=discoveryDigest({processingVersion:1,precisionMethod:'shared-linework-v1',precisionTileUnits:4,
+        ...(input.composite?{linearPrecisionMethod:'merged-grid-v1'}:{}),key:input.layer.key,snapshot:input.layer.snapshotId,bindings:input.bindings});
       try{
         const id=await discoveryTransaction(pool,async db=>{
           await db.query("SET LOCAL statement_timeout='60s'");await db.query("SET LOCAL work_mem='8MB'");
