@@ -1,8 +1,8 @@
 import {DatabaseSync} from 'node:sqlite';
 import {gunzipSync} from 'node:zlib';
 import {z} from 'zod';
-import {ALL_LAND_SOURCES,LAND_SOURCES,LandReleaseSchema,LandDatasetStatusV2Schema,LandSourceKeyV2Schema,LandContextRequestSchema,LandContextResponseSchema,LandDatasetStatusSchema,
-  LandSourceKeySchema,RockdevGeoJsonAreaSchema,geologyContains,type LandRecord,type OwnershipCategory,type LandRelease} from '@topomare/rockdev-contracts';
+import {legacyLandRelease,ALL_LAND_SOURCES,LAND_SOURCES,LandVectorReleaseSchema,LandDatasetStatusV2Schema,LandSourceKeyV2Schema,LandContextRequestSchema,LandContextResponseSchema,LandDatasetStatusSchema,
+  LandSourceKeySchema,RockdevGeoJsonAreaSchema,geologyContains,type LandRecord,type OwnershipCategory,type LandVectorRelease} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
 
@@ -17,7 +17,7 @@ export function ownershipCategory(raw:unknown):OwnershipCategory {
   return OWNERSHIP_SOURCE_VALUES[normalize(raw)]??'UNKNOWN';
 }
 export function incultoEstimate(records:readonly LandRecord[]):'LIKELY'|'NOT_INDICATED'|'UNCERTAIN'{
-  const codes=new Set(records.map(r=>r.properties.cos25v1_n4_c));
+  const codes=new Set(records.map(r=>r.properties.rockdev_cos_n4_c??r.properties.cos25v1_n4_c));
   if(codes.size!==1)return 'UNCERTAIN';
   const code=[...codes][0];
   if(code==='6.1.1.1')return 'LIKELY';
@@ -33,7 +33,7 @@ export function combinedOwnership(values:readonly OwnershipCategory[]):Ownership
 const Geometry=RockdevGeoJsonAreaSchema;
 export class LandSnapshot {
   readonly db:DatabaseSync;
-  constructor(path:string,readonly release:LandRelease){
+  constructor(path:string,readonly release:LandVectorRelease){
     this.db=new DatabaseSync(path,{readOnly:true});
     try{
       this.db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-2048');
@@ -57,7 +57,7 @@ export class LandSnapshot {
       if(bytes>12*1024**2)throw new LandOverlayDetailError();
       const id=String(row.feature_id);
       if(!properties.has(id)){const value=JSON.parse(String(metadata.get(id)?.properties));
-        properties.set(id,this.release.sourceKey==='ifap-baldios2025'?'COMMUNAL':String(value.cos25v1_n1_c??'UNKNOWN'));}
+        properties.set(id,this.release.sourceKey==='ifap-baldios2025'?'COMMUNAL':String(value.rockdev_cos_n1_c??value.cos25v1_n1_c??'UNKNOWN'));}
       result.push({geometry:JSON.parse(packet.toString('utf8')),category:properties.get(id)!});
     }
     return result;
@@ -83,7 +83,7 @@ export class LandContextService {
   private verified=new Set<string>();
   private verifying=new Map<string,Promise<void>>();
   constructor(private pool:DatabasePool,private store=new DiscoveryArtifactStore()){}
-  async snapshot(release:LandRelease){
+  async snapshot(release:LandVectorRelease){
     const digest=release.artifact.sha256;
     if(!this.verified.has(digest)){
       let pending=this.verifying.get(digest);
@@ -99,7 +99,7 @@ export class LandContextService {
       JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.key=$1 AND s.enabled`,[key])).rows[0];
     if(!row)return {status:'UNAVAILABLE' as const,records:[],message:'Dataset has not been acquired.'};
     try{
-      const release=LandReleaseSchema.parse(row.manifest);
+      const release=LandVectorReleaseSchema.parse(row.manifest);
       const snapshot=await this.snapshot(release);
       try{const records=snapshot.forPoint(coordinate),stale=row.state!=='READY'||row.next_refresh_at<=new Date();
         return {status:stale?'STALE' as const:records.length?'READY' as const:'NO_MATCH' as const,records,
@@ -132,17 +132,18 @@ export class LandContextService {
 export class LandOverlayDetailError extends Error {
   constructor(){super('Zoom in to see all land polygons.');}
 }
-export async function landDatasetStatus(pool:DatabasePool,version:1|2=1){
+export async function landDatasetStatus(pool:Pick<DatabasePool,'query'>,version:1|2=1){
   const rows=(await pool.query('SELECT s.*,r.manifest FROM rockdev.land_data_sources s LEFT JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.key=ANY($1)',[version===1?LAND_SOURCES.map(s=>s.key):ALL_LAND_SOURCES.map(s=>s.key)])).rows;
   return (version===1?LandDatasetStatusSchema:LandDatasetStatusV2Schema).parse({schemaVersion:version,sources:(version===1?LAND_SOURCES:ALL_LAND_SOURCES).map(s=>{
-    const r=rows.find(r=>r.key===s.key);return {key:s.key,title:s.title,edition:s.edition,enabled:r?.enabled??false,
+    const r=rows.find(r=>r.key===s.key);return {key:s.key,title:s.title,edition:r?.manifest?.edition??s.edition,enabled:r?.enabled??false,
       state:!r?'UNCONFIGURED':r.state==='READY'&&r.next_refresh_at<=new Date()?'STALE':r.state,
-      failure:r?.failure??null,release:r?.manifest??null,nextRefreshAt:r?.next_refresh_at?.toISOString()??null};})});
+      failure:r?.failure??null,release:r?.manifest?.schemaVersion===3?legacyLandRelease(LandVectorReleaseSchema.parse(r.manifest)):r?.manifest??null,nextRefreshAt:r?.next_refresh_at?.toISOString()??null};})});
 }
-export async function requestLandRefresh(pool:DatabasePool,raw:unknown,actor:string,version:1|2=1){
+export async function requestLandRefresh(pool:Pick<DatabasePool,'query'>,raw:unknown,actor:string,version:1|2=1){
   const {key}=z.object({key:version===1?LandSourceKeySchema:LandSourceKeyV2Schema}).strict().parse(raw);
   await pool.query(`INSERT INTO rockdev.land_data_sources(key,state,requested_by) VALUES($1,'PENDING',$2)
     ON CONFLICT(key) DO UPDATE SET state=CASE WHEN rockdev.land_data_sources.state='BUILDING' THEN 'BUILDING' ELSE 'PENDING' END,
-      enabled=true,requested_at=clock_timestamp(),requested_by=$2,failure=NULL`,[key,actor]);
+      enabled=true,requested_at=clock_timestamp(),requested_by=$2,failure=NULL,
+      refresh_deferred_reason=NULL,refresh_deferred_until=NULL`,[key,actor]);
   return landDatasetStatus(pool,version);
 }

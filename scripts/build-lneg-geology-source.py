@@ -277,10 +277,24 @@ def acquire(directory):
     db.close()
     print(json.dumps({'sourceComplete': True, 'units': sum(item['unitCount'] for item in inventory)}), flush=True)
 
+def normalized_fingerprint(directory):
+    verify_source(directory)
+    db = sqlite3.connect('file:'+str(directory/'geology.staging.sqlite')+'?mode=ro',uri=True)
+    digest = hashlib.sha256(); count = 0
+    try:
+        for (packet,) in db.execute('SELECT packet FROM units ORDER BY collection_id,feature_id'):
+            raw = gzip.decompress(packet)
+            if len(raw)>MAX_FEATURE: raise ValueError('Geology feature exceeds fingerprint bound')
+            digest.update(raw); digest.update(b'\n'); count += 1
+    finally: db.close()
+    result = dict(fingerprint=digest.hexdigest(),sourcePublishedAt=None,evidence=dict(collections=COLLECTIONS,features=count))
+    atomic(directory/'check.json',canonical(result)); return result
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('directory', type=Path)
     parser.add_argument('--verify', action='store_true')
+    parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     if not args.directory.is_absolute():
         parser.error('Use an absolute build directory')
@@ -288,3 +302,4 @@ if __name__ == '__main__':
         print(json.dumps(verify_source(args.directory)), flush=True)
     else:
         acquire(args.directory)
+        if args.check: print(json.dumps(normalized_fingerprint(args.directory)),flush=True)

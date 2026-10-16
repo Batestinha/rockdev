@@ -136,7 +136,7 @@ async function* featureLines(path: string, receipt: GeographicImportReceipt): As
   if (digest.digest("hex") !== receipt.featureSha256) throw new Error("Geographic feature digest differs from its immutable receipt");
 }
 
-export async function importGeographicSearch(pool: pg.Pool, featuresPath: string, rawReceipt: unknown) {
+export async function importGeographicSearch(pool: pg.Pool, featuresPath: string, rawReceipt: unknown,options:{activate?:boolean}={}) {
   const receipt = Receipt.parse(rawReceipt);
   if(receipt.contract!==`topomare.rockdev.osm-geographic-extraction.v${receipt.schemaVersion}`)
     throw Error('Geographic extraction version and contract disagree');
@@ -263,9 +263,9 @@ export async function importGeographicSearch(pool: pg.Pool, featuresPath: string
         FROM rockdev.geographic_import_entries WHERE snapshot_id=$1`, [snapshotId]);
       await client.query(`INSERT INTO rockdev.discovery_exclusion_features(snapshot_id,feature_id,kind,geometry,properties)
         SELECT snapshot_id,feature_id,kind,geometry,properties FROM rockdev.geographic_import_exclusions WHERE snapshot_id=$1`, [snapshotId]);
-      await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
-      await client.query(`UPDATE rockdev.geographic_search_snapshots SET active=true,entry_count=$2,coverage=$3::jsonb WHERE snapshot_id=$1`,
-        [snapshotId, count, JSON.stringify({ territories: snapshot.territories, counts: byTerritory, receipt, classifierSha256, state: "READY" })]);
+      if(options.activate!==false)await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
+      await client.query(`UPDATE rockdev.geographic_search_snapshots SET active=$4,entry_count=$2,coverage=$3::jsonb WHERE snapshot_id=$1`,
+        [snapshotId, count, JSON.stringify({ territories: snapshot.territories, counts: byTerritory, receipt, classifierSha256, state: "READY" }),options.activate!==false]);
       if(receipt.schemaVersion===6)await client.query(`INSERT INTO rockdev.discovery_water_snapshots(snapshot_id,source_sha256,receipt,territories)
         VALUES($1,$2,$3,$4)`,[snapshotId,receipt.sourceSha256,JSON.stringify(receipt),snapshot.territories]);
       await client.query("DELETE FROM rockdev.geographic_import_entries WHERE snapshot_id=$1", [snapshotId]);
@@ -286,7 +286,7 @@ async function main() {
   const connectionString = process.env.ROCKDEV_GEOGRAPHIC_DATABASE_URL;
   if (!connectionString) throw new Error("Set ROCKDEV_GEOGRAPHIC_DATABASE_URL for the owned Rockdev database");
   const pool = new pg.Pool({ connectionString, max: 1, statement_timeout: 600_000 });
-  try { console.log(JSON.stringify(await importGeographicSearch(pool, source, JSON.parse(await readFile(receiptPath, "utf8"))))); }
+  try { console.log(JSON.stringify(await importGeographicSearch(pool, source, JSON.parse(await readFile(receiptPath, "utf8")),{activate:!args.includes('--prepare')}))); }
   finally { await pool.end(); }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) void main().catch(error => { console.error(error instanceof Error ? error.message : "Geographic import failed"); process.exitCode = 1; });

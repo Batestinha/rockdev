@@ -56,12 +56,15 @@ def digest_file(path):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--input",type=Path,required=True);parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument('--node-index',type=Path)
     args=parser.parse_args()
-    if args.input.is_symlink() or not args.input.is_file() or args.input.stat().st_size>512*1024*1024:parser.error("invalid bounded PBF")
+    if args.input.is_symlink() or not args.input.is_file() or args.input.stat().st_size>1024*1024*1024:parser.error("invalid bounded PBF")
     args.output.mkdir(mode=0o700) # No append/reuse of incomplete inputs.
     handler=Highways(args.output)
-    try:handler.apply_file(str(args.input),locations=True,idx="flex_mem")
-    finally:handler.close()
+    try:handler.apply_file(str(args.input),locations=True,idx=f'sparse_file_array,{args.node_index}' if args.node_index else 'flex_mem')
+    finally:
+        handler.close()
+        if args.node_index: args.node_index.unlink(missing_ok=True)
     with osmium.io.Reader(str(args.input)) as reader:timestamp=reader.header().get("osmosis_replication_timestamp")
     shards=[{**entry,"sha256":digest_file(args.output/entry["fileName"])} for key,entry in sorted(handler.shards.items())]
     receipt={"schemaVersion":2,"containsOriginalNodes":True,"inputSha256":digest_file(args.input),"inputByteSize":args.input.stat().st_size,"sourceSnapshot":timestamp,

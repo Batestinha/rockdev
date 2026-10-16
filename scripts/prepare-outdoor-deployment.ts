@@ -6,7 +6,7 @@ import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {z} from 'zod';
 import {canonicalJson,IsoDateTimeSchema,Sha256Schema,NavigationDatasetSchema,OutdoorVectorSourceV1Schema,
-  RockdevMapCatalogV5Schema,RockdevGeospatialDeploymentV6Schema} from '@topomare/rockdev-contracts';
+  RockdevMapCatalogV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevMapCatalogV6Schema,RockdevGeospatialDeploymentV7Schema} from '@topomare/rockdev-contracts';
 import {RockdevGeospatialDeploymentManifestSchema} from './publish-geospatial-map-data.js';
 import {reviseOrthophotoMosaicSources} from './lib/orthophoto-mosaic-binding.js';
 import {OSM_LABEL_POLICY_VERSION} from '../packages/contracts/src/osm-label-policy.js';
@@ -33,16 +33,18 @@ export function prepareOutdoorDeployment(input:{previous:unknown;outdoorReceipt:
   generatedAt:string;deploymentId:string;environment:'STAGING'|'PRODUCTION'}){
   const previous=RockdevGeospatialDeploymentManifestSchema.parse(input.previous);
 
-  const retainedNavigation=previous.nationalDerivations.find(d=>d.kind==='VALHALLA_NAVIGATION')?.receipt;
+  const activeDatasets='navigationDatasets' in previous.catalog?previous.catalog.navigationDatasets:[];
+  const retainedNavigation=[...previous.nationalDerivations].reverse().find(d=>d.kind==='VALHALLA_NAVIGATION'&&
+    activeDatasets?.some(dataset=>canonicalJson(d.receipt.dataset??null)===canonicalJson(dataset)))?.receipt;
   const outdoor=OutdoorBuildReceiptSchema.parse(input.outdoorReceipt),navigation=NavigationBuildReceiptSchema.parse(input.navigationReceipt??retainedNavigation);
   if(outdoor.source.sourceSha256!==navigation.osmSha256||outdoor.source.snapshotAt!==navigation.dataset.osmTimestamp)
     throw Error('Display and routing receipts must identify the reviewed OSM snapshot separately');
   const origin=previous.publicMapOrigin,sourceId='portugal-outdoor-detail',navigationId='navigation:'+navigation.dataset.datasetId;
   const replacing=previous.catalog.sources.some(s=>s.sourceId===sourceId);
-  if(replacing&&previous.schemaVersion!==6)throw Error('Existing outdoor data needs a compatible deployment reader');
-  if(replacing&&(!('navigationDatasets' in previous.catalog)||!previous.catalog.navigationDatasets?.some(dataset=>canonicalJson(dataset)===canonicalJson(navigation.dataset))))throw Error('Display-only updates must preserve the exact navigation dataset');
+  if(replacing&&previous.schemaVersion<6)throw Error('Existing outdoor data needs a compatible deployment reader');
+  const replacingNavigation=!activeDatasets?.some(dataset=>canonicalJson(dataset)===canonicalJson(navigation.dataset));
   const displayArtifactId=replacing?`${sourceId}:${outdoor.archive.sha256}`:sourceId;
-  const artifacts=[{artifactId:displayArtifactId,sourceId,...outdoor.archive,acquisitionUrl:origin+'/acquisition/'+outdoor.archive.fileName},...(!replacing?[
+  const artifacts=[{artifactId:displayArtifactId,sourceId,...outdoor.archive,acquisitionUrl:origin+'/acquisition/'+outdoor.archive.fileName},...(replacingNavigation?[
     {artifactId:navigationId,sourceId:navigationId,fileName:'navigation-'+navigation.dataset.bundle.sha256+'.nav',
       sha256:navigation.dataset.bundle.sha256,byteSize:navigation.dataset.bundle.byteSize,
       acquisitionUrl:origin+'/acquisition/navigation-'+navigation.dataset.bundle.sha256+'.nav'}]:[])];
@@ -58,18 +60,22 @@ export function prepareOutdoorDeployment(input:{previous:unknown;outdoorReceipt:
       basisSha256:sha(canonicalJson({sourceSha256:outdoor.source.sourceSha256,license:'ODbL-1.0',purpose:'DISPLAY'})),useRestrictions:[]}});
   const catalogVersion='outdoor-nav-'+sha(canonicalJson({previous:previous.catalog.catalogVersion,
     outdoor:sha(canonicalJson(outdoor)),navigation:sha(canonicalJson(navigation))})).slice(0,32);
-  const catalog=RockdevMapCatalogV5Schema.parse({...previous.catalog,schemaVersion:5,contract:'topomare.rockdev.map-catalog.v5',
-    catalogVersion,generatedAt:input.generatedAt,trailRoutingGraph:undefined,navigationEnabled:true,navigationDatasets:replacing&&'navigationDatasets' in previous.catalog?previous.catalog.navigationDatasets:[navigation.dataset],
+  const current=previous.schemaVersion===7;
+  const catalog=(current?RockdevMapCatalogV6Schema:RockdevMapCatalogV5Schema).parse({...previous.catalog,
+    schemaVersion:current?6:5,contract:current?'topomare.rockdev.map-catalog.v6':'topomare.rockdev.map-catalog.v5',
+    catalogVersion,generatedAt:input.generatedAt,trailRoutingGraph:undefined,navigationEnabled:true,navigationDatasets:[navigation.dataset],
     sources:[...reviseOrthophotoMosaicSources(previous.catalog,catalogVersion).filter(item=>item.sourceId!==sourceId),source]});
-  return RockdevGeospatialDeploymentV6Schema.parse({...previous,schemaVersion:6,contract:'topomare.rockdev.geospatial-deployment.v6',
+  const retired=(item:{sourceId:string})=>item.sourceId===sourceId||replacingNavigation&&activeDatasets?.some(dataset=>item.sourceId==='navigation:'+dataset.datasetId);
+  return (current?RockdevGeospatialDeploymentV7Schema:RockdevGeospatialDeploymentV6Schema).parse({...previous,
+    schemaVersion:current?7:6,contract:current?'topomare.rockdev.geospatial-deployment.v7':'topomare.rockdev.geospatial-deployment.v6',
     deploymentId:input.deploymentId,generatedAt:input.generatedAt,environment:input.environment,
     previousCatalogVersion:previous.catalog.catalogVersion,previousManifestSha256:sha(canonicalJson(previous)),catalog,
-    retiredArtifacts:[...('retiredArtifacts' in previous?previous.retiredArtifacts:[]),...previous.artifacts.filter(item=>item.sourceId===sourceId)],artifacts:[...previous.artifacts.filter(item=>item.sourceId!==sourceId),...artifacts],
-    changedArtifactIds:artifacts.map(a=>a.artifactId),changedCatalogIds:[sourceId,...(replacing?[]:[navigationId]),
+    retiredArtifacts:[...('retiredArtifacts' in previous?previous.retiredArtifacts:[]),...previous.artifacts.filter(retired)],artifacts:[...previous.artifacts.filter(item=>!retired(item)),...artifacts],
+    changedArtifactIds:artifacts.map(a=>a.artifactId),changedCatalogIds:[sourceId,...(replacingNavigation?[navigationId]:[]),
       ...previous.catalog.sources.filter(s=>s.kind==='XYZ_RASTER'&&'mosaic' in s&&s.mosaic).map(s=>s.sourceId)],
     nationalDerivations:[...previous.nationalDerivations,
       {kind:'OUTDOOR_DISPLAY',receiptSha256:sha(canonicalJson(outdoor)),receipt:outdoor,outputs:[{artifactId:displayArtifactId,sha256:outdoor.archive.sha256}]},
-      ...(!replacing?[{kind:'VALHALLA_NAVIGATION',receiptSha256:sha(canonicalJson(navigation)),receipt:navigation,outputs:[{artifactId:navigationId,sha256:navigation.dataset.bundle.sha256}]}]:[])]});
+      ...(replacingNavigation?[{kind:'VALHALLA_NAVIGATION',receiptSha256:sha(canonicalJson(navigation)),receipt:navigation,outputs:[{artifactId:navigationId,sha256:navigation.dataset.bundle.sha256}]}]:[])]});
 }
 
 async function bounded(path:string,maximum:number){
@@ -95,14 +101,14 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     throw Error('usage: prepare-outdoor-deployment.ts [/previous.json /outdoor-artifacts /navigation-artifacts /new-manifest.json] or [--display-only /previous.json /outdoor-artifacts /new-manifest.json]');
   const previous=RockdevGeospatialDeploymentManifestSchema.parse(JSON.parse((await bounded(previousPath,8*1024**2)).toString()));
   const outdoor=OutdoorBuildReceiptSchema.parse(JSON.parse((await bounded(join(outdoorRoot,'outdoor-receipt.json'),1024**2)).toString()));
-  const navigation=NavigationBuildReceiptSchema.parse(navigationRoot?JSON.parse((await bounded(join(navigationRoot,'navigation-receipt.json'),2*1024**2)).toString()):previous.nationalDerivations.find(d=>d.kind==='VALHALLA_NAVIGATION')?.receipt);
+  const navigation=navigationRoot?NavigationBuildReceiptSchema.parse(JSON.parse((await bounded(join(navigationRoot,'navigation-receipt.json'),2*1024**2)).toString())):undefined;
   for(const [expected,path] of [[outdoor.implementationSha256,'./build-outdoor-display.ts'],[outdoor.classifierSha256,'../packages/contracts/src/outdoor-features.ts'],
-    [outdoor.labelPointSha256,'./lib/outdoor-label-point.ts'],...(outdoor.labelPolicySha256?[[outdoor.labelPolicySha256,'../packages/contracts/src/osm-label-policy.ts'] as const]:[]),...(!displayOnly?[[navigation.implementationSha256,'./build-navigation-bundle.ts'] as const]:[])] as const)
+    [outdoor.labelPointSha256,'./lib/outdoor-label-point.ts'],...(outdoor.labelPolicySha256?[[outdoor.labelPolicySha256,'../packages/contracts/src/osm-label-policy.ts'] as const]:[]),...(navigation?[[navigation.implementationSha256,'./build-navigation-bundle.ts'] as const]:[])] as const)
     if(expected!==sha(await readFile(new URL(path,import.meta.url))))throw Error('Build receipt differs from the reviewed implementation: '+path);
   await verifyArchive(outdoorRoot,outdoor.archive.fileName,outdoor.archive.byteSize,outdoor.archive.sha256);
-  if(navigationRoot)await verifyArchive(navigationRoot,'navigation-'+navigation.dataset.bundle.sha256+'.nav',navigation.dataset.bundle.byteSize,navigation.dataset.bundle.sha256);
+  if(navigationRoot&&navigation)await verifyArchive(navigationRoot,'navigation-'+navigation.dataset.bundle.sha256+'.nav',navigation.dataset.bundle.byteSize,navigation.dataset.bundle.sha256);
   const manifest=prepareOutdoorDeployment({previous,outdoorReceipt:outdoor,
-    navigationReceipt:navigation,generatedAt:new Date().toISOString(),deploymentId:randomUUID(),environment:'PRODUCTION'});
+    ...(navigation?{navigationReceipt:navigation}:{}),generatedAt:new Date().toISOString(),deploymentId:randomUUID(),environment:'PRODUCTION'});
   if(resolve(output)!==output)throw Error('Absolute immutable output path required');
   const file=await open(output,'wx',0o600);try{await file.writeFile(canonicalJson(manifest)+'\n');await file.sync();}finally{await file.close();}
   console.log(JSON.stringify({manifest:output,catalogVersion:manifest.catalog.catalogVersion,activated:false}));

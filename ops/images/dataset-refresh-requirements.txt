@@ -1,0 +1,2 @@
+# Official PyPI manylinux x86_64 wheel for the retained Python 3.14 runtime.
+osmium==4.3.1 --hash=sha256:ad0caea456c56b058305967f3bb3037517e0e1357aea5106cefa5b2be660d759

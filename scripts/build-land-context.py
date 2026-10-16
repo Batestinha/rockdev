@@ -98,10 +98,17 @@ def parts(geometry, depth=0):
     boxes = [box(w,s,(w+e)/2,n),box((w+e)/2,s,e,n)] if e-w > n-s else [box(w,s,e,(s+n)/2),box(w,(s+n)/2,e,n)]
     for clip in boxes: yield from parts(geometry.intersection(clip), depth+1)
 
-def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
+def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha, descriptor=None):
     from pyproj import Transformer
     from shapely import transform
     expected_table, source_srs, allowed_layers = SOURCE_LAYERS[key]
+    cos_prefix = 'cos25v1'
+    if descriptor and key == 'cos2025':
+        edition = re.fullmatch(r'COS(20\d{2})v([1-9]\d?)-S2',descriptor['edition'])
+        if not edition: raise ValueError('Unsupported COS edition')
+        expected_table = 'cos'+edition[1]+'v'+edition[2]
+        allowed_layers = {expected_table, *(f'v_{expected_table}_n{n}' for n in range(1,5))}
+        cos_prefix = 'cos'+edition[1][2:]+'v'+edition[2]
     transformer = Transformer.from_crs(source_srs,4326,always_xy=True,allow_ballpark=False)
     source = sqlite3.connect('file:'+str(gpkg)+'?mode=ro', uri=True)
     source.execute('PRAGMA query_only=ON'); source.execute('PRAGMA trusted_schema=OFF')
@@ -118,7 +125,7 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
     columns = [row[1] for row in source.execute('PRAGMA table_info('+quote(table)+')')]
     identity = 'ID' if key == 'cos2025' else 'BAL_ID'
     if identity not in columns: raise ValueError('Stable source identity missing')
-    if key == 'cos2025' and any('cos25v1_n'+str(n)+'_'+suffix not in columns for n in range(1,5) for suffix in ['c','l']):
+    if key == 'cos2025' and any(cos_prefix+'_n'+str(n)+'_'+suffix not in columns for n in range(1,5) for suffix in ['c','l']):
         raise ValueError('Official COS hierarchy fields missing')
     expected = source.execute('SELECT count(*) FROM '+quote(table)).fetchone()[0]
     if not 0 < expected <= 5000000: raise ValueError('Unexpected source inventory size')
@@ -137,8 +144,11 @@ def build(gpkg, output, key, release_id, source_sha, acquired_at, compiler_sha):
             feature_id = values[identity]
             if feature_id is None or not str(feature_id).strip(): raise ValueError('Empty feature identity')
             if key == 'cos2025':
-                codes = [str(values.get('cos25v1_n'+str(n)+'_c','')) for n in range(1,5)]
-                labels = [values.get('cos25v1_n'+str(n)+'_l') for n in range(1,5)]
+                codes = [str(values.get(cos_prefix+'_n'+str(n)+'_c','')) for n in range(1,5)]
+                labels = [values.get(cos_prefix+'_n'+str(n)+'_l') for n in range(1,5)]
+                for n in range(1,5):
+                    values[f'rockdev_cos_n{n}_c'] = codes[n-1]
+                    values[f'rockdev_cos_n{n}_l'] = labels[n-1]
                 # Recognition is tied to official source fields and their complete
                 # hierarchy, never a guess from the appearance of the land.
                 values['rockdev_cos_code_verified'] = bool(re.fullmatch(r'[1-9](\.[1-9]){3}',codes[3]) and
@@ -194,8 +204,26 @@ def retain(path, root, media_type):
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument('source',choices=SOURCES); parser.add_argument('work',type=Path); parser.add_argument('store',type=Path)
+    parser.add_argument('--descriptor',type=Path); parser.add_argument('--input',type=Path); parser.add_argument('--sha256')
     args = parser.parse_args(); args.work.mkdir(mode=0o700,parents=True,exist_ok=False)
-    edition,url = SOURCES[args.source]; original = args.work/'original'; download(url,original)
+    descriptor = None
+    edition,url = SOURCES[args.source]
+    if args.descriptor:
+        if args.descriptor.stat().st_size > 16384: raise ValueError('Oversized source descriptor')
+        descriptor = json.loads(args.descriptor.read_bytes()); edition,url = descriptor['edition'],descriptor['url']
+        if descriptor.get('schemaVersion') != 1 or descriptor.get('storageKey') != args.source: raise ValueError('Source descriptor identity changed')
+        cos = re.fullmatch(r'COS(20\d{2})v([1-9]\d?)-S2',edition)
+        expected = f'https://geo2.dgterritorio.gov.pt/cos/S2/COS{cos[1]}/{edition}-gpkg.zip' if cos else None
+        if args.source == 'cos2025':
+            if descriptor.get('datasetKey') != 'cos' or descriptor.get('crs') != 'EPSG:3763' or url != expected: raise ValueError('Unapproved COS edition URL')
+        elif descriptor.get('datasetKey') != 'ifap-baldios' or descriptor.get('crs') != 'EPSG:4326' or not re.fullmatch(r'20\d{2}',edition) or url != f'https://www.ifap.pt/isip/ows/resources/{edition}/Baldios.gpkg':
+            raise ValueError('Unapproved IFAP edition URL')
+    original = args.work/'original'
+    if args.input:
+        if not descriptor or not re.fullmatch(r'[a-f0-9]{64}',args.sha256 or '') or args.input.is_symlink() or not 0 < args.input.stat().st_size <= MAX_DOWNLOAD or digest(args.input) != args.sha256:
+            raise ValueError('Checked original download changed')
+        os.link(args.input,original)
+    else: download(url,original)
     source_sha = digest(original); acquired_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     gpkg = original
     if args.source == 'cos2025':
@@ -213,11 +241,12 @@ def main():
                     out.write(chunk)
                 if total != candidates[0].file_size: raise ValueError('Incomplete GeoPackage extraction')
     release_id = str(uuid.uuid4()); compiler_sha = digest(__file__); output = args.work/'land.sqlite'
-    count,part_count = build(gpkg,output,args.source,release_id,source_sha,acquired_at,compiler_sha)
+    count,part_count = build(gpkg,output,args.source,release_id,source_sha,acquired_at,compiler_sha,descriptor)
     manifest = dict(schemaVersion=1,id=release_id,sourceKey=args.source,edition=edition,sourceUrl=url,sourceCrs='EPSG:'+str(SOURCE_LAYERS[args.source][1]),
                     acquiredAt=acquired_at,compilerSha256=compiler_sha,featureCount=count,partCount=part_count,
                     artifact=retain(output,args.store,'application/vnd.sqlite3'),
                     sourceEvidence=retain(original,args.store,'application/zip' if args.source=='cos2025' else 'application/geopackage+sqlite3'))
+    if descriptor: manifest.update(schemaVersion=3,datasetKey=descriptor['datasetKey'],sourceDescriptor=descriptor)
     (args.work/'release.json').write_bytes(canonical(manifest))
     print(json.dumps({'complete':True,'features':count,'parts':part_count}),flush=True)
 

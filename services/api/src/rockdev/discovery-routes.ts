@@ -1,4 +1,5 @@
 import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
+import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
 import {LandContextService,LandOverlayDetailError,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
 import {LandOverlayService,isLandOverlay,landOverlayCatalog} from './land-overlay-service.js';
 import {overlayDisplayCatalog,overlayDisplayTile} from './overlay-display-service.js';
@@ -87,6 +88,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
   route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',retiredScanningPlan);
   route('get','/v2/rockdev/scanning/sources','rockdev.admin',async()=>listScanningSources(pool));
+  route('get','/v1/rockdev/dataset-refresh','rockdev.admin',async(_request,reply)=>{reply.header('cache-control','private, no-store');return datasetRefreshStatus(pool);});
+  route('post','/v1/rockdev/dataset-refresh/:key/check','rockdev.admin',async(request,_reply,actor)=>
+    requestDatasetCheck(pool,z.object({key:z.string()}).strict().parse(request.params).key,request.body,actor.topomareUserId),8192);
   const landContext=new LandContextService(pool),cadastre=process.env.ROCKDEV_CADASTRAL_MODE==='prepare'?new LegacyCadastralContextService():new CadastralContextService(pool);
   const landOverlays=new LandOverlayService(landContext);
   route('get','/v1/rockdev/icnf-overlay','rockdev.view',async(_request,reply)=>{

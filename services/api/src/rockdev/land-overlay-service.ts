@@ -1,15 +1,15 @@
 import {z} from 'zod';
-import {LAND_OVERLAYS,LAND_SOURCES,LandReleaseSchema,OverlayLayerSchema,type LandRelease,type OverlayLayer} from '@topomare/rockdev-contracts';
+import {LAND_OVERLAYS,LAND_SOURCES,LandVectorReleaseSchema,OverlayLayerSchema,type LandVectorRelease,type OverlayLayer} from '@topomare/rockdev-contracts';
 import {LandContextService,LandOverlayDetailError,OWNERSHIP_SOURCE_VALUES} from './land-context-service.js';
 import {discoveryUuid,discoveryFail,type DiscoveryDatabase} from './discovery-support.js';
 
 type Kind=keyof typeof LAND_OVERLAYS;
-type Source={release:LandRelease;stale:boolean};
+type Source={release:LandVectorRelease;stale:boolean};
 type Refloa={id:string;key:string;acquired_at:Date;feature_count:number;next_refresh_at:Date|null};
 export async function landOverlayModel(db:DiscoveryDatabase){
   const rows=(await db.query(`SELECT s.key,s.state,s.next_refresh_at,r.manifest FROM rockdev.land_data_sources s
     JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.enabled AND s.key IN ('cos2025','ifap-baldios2025') ORDER BY s.key`)).rows;
-  const local=new Map<string,Source>(rows.map(r=>[r.key,{release:LandReleaseSchema.parse(r.manifest),stale:r.state!=='READY'||r.next_refresh_at<=new Date()}]));
+  const local=new Map<string,Source>(rows.map(r=>[r.key,{release:LandVectorReleaseSchema.parse(r.manifest),stale:r.state!=='READY'||r.next_refresh_at<=new Date()}]));
   const refloa=(await db.query<Refloa>(`SELECT s.id,p.key,s.acquired_at,s.feature_count,p.next_refresh_at
     FROM rockdev.scanning_source_packages p JOIN rockdev.overlay_sources o ON o.source_id=p.id
     JOIN rockdev.scanning_source_snapshots s ON s.id=p.active_snapshot_id

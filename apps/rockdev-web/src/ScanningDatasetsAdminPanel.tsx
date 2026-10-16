@@ -1,4 +1,5 @@
 import {LandDatasetsAdminPanel} from './LandDatasetsAdminPanel.js';
+import {DatasetRefreshAdminPanel} from './DatasetRefreshAdminPanel.js';
 import {overlayRequest} from './overlay-api.js';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input,InputNumber,Select,Space,Switch,Typography} from 'antd';
@@ -58,6 +59,7 @@ export function ScanningDatasetsAdminPanel({online,active,onChanged}:{online:boo
   });
   const disabled=!online||busy;
   return <section className="scanning-datasets-admin" aria-label={t('Dataset administration')}>
+      <DatasetRefreshAdminPanel online={online} active={active}/>
       <LandDatasetsAdminPanel online={online} active={active}/>
       {sources&&sources.sources.filter(source=>source.key.startsWith('icnf.')).length<18?
         <Button disabled={disabled} onClick={()=>void run(()=>overlayRequest('/install-icnf',{}))}>{t('Set up ICNF layers')}</Button>:null}

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {describe,expect,it} from 'vitest';
-import {canonicalJson,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,
+import {canonicalJson,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema,
   mapCatalogV4,RockdevMapCatalogV4Schema} from '@topomare/rockdev-contracts';
 import {prepareOutdoorDeployment} from '../prepare-outdoor-deployment.js';
 import {navigationDatasetFixture} from '../tests/navigation-dataset-fixture.js';
@@ -27,6 +27,23 @@ function input(){
     deploymentId:'10000000-0000-4000-8000-000000000010',environment:'STAGING' as const};
 }
 describe('outdoor and routing publication',()=>{
+  it('replaces a current v7 map and router together while retaining previous offline artifacts',()=>{
+    const first=prepareOutdoorDeployment(input());
+    const current=RockdevGeospatialDeploymentV7Schema.parse({...first,schemaVersion:7,contract:'topomare.rockdev.geospatial-deployment.v7',
+      catalog:{...first.catalog,schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6'}});
+    const nextInput=input(),timestamp='2026-10-16T20:21:06Z';
+    nextInput.outdoorReceipt.source.sourceSha256='1'.repeat(64);nextInput.outdoorReceipt.source.snapshotAt=timestamp;
+    nextInput.outdoorReceipt.archive={fileName:'outdoor-'+'2'.repeat(64)+'.pmtiles',sha256:'2'.repeat(64),byteSize:100};
+    nextInput.navigationReceipt.osmSha256='1'.repeat(64);
+    Object.assign(nextInput.navigationReceipt.dataset,{datasetId:'valhalla-refreshed',osmTimestamp:timestamp,
+      baseUrl:'https://rockdev.topomare.de/navigation/'+'3'.repeat(64),bundle:{...nextInput.navigationReceipt.dataset.bundle,sha256:'3'.repeat(64),url:'https://rockdev.topomare.de/maps/navigation-'+'3'.repeat(64)+'.nav'}});
+    const refreshed=prepareOutdoorDeployment({...nextInput,previous:current});
+    expect(refreshed.schemaVersion).toBe(7);expect(refreshed.catalog.schemaVersion).toBe(6);
+    expect(refreshed.catalog.navigationDatasets[0]!.osmTimestamp).toBe(timestamp);
+    expect(refreshed.retiredArtifacts.map(a=>a.fileName)).toContain(current.artifacts.find(a=>a.fileName.endsWith('.nav'))!.fileName);
+    expect(refreshed.nationalDerivations.filter(d=>d.kind==='VALHALLA_NAVIGATION')).toHaveLength(2);
+    expect(refreshed.previousManifestSha256).toBe(sha(current));
+  });
   it('preserves retired graphs and analytical data while binding separate display and navigation outputs',()=>{
     const next=prepareOutdoorDeployment(input());
     expect(next.schemaVersion).toBe(6);expect(next.catalog.schemaVersion).toBe(5);

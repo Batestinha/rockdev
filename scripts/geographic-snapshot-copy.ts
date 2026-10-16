@@ -13,12 +13,12 @@ import { canonicalJson, GeographicSearchSnapshotSchema } from "@topomare/rockdev
 const MAXIMUM_FILE = 8 * 1024 ** 3, MAXIMUM_PAYLOAD = 32 * 1024 ** 3;
 const Sha = z.string().regex(/^[a-f0-9]{64}$/u), Count = z.number().int().nonnegative().max(20_000_000);
 const TerritoryCounts = z.object({ MAINLAND: Count.min(100), MADEIRA: Count.min(100), AZORES: Count.min(100) }).strict();
-const ExclusionCounts = z.object({ BUILDING: Count, PAVED_AREA: Count, ROAD_SURFACE: Count, ARTIFICIAL_STRUCTURE: Count }).strict();
-const Extraction = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.osm-geographic-extraction.v5"),
+const ExclusionCounts = z.object({ BUILDING: Count, PAVED_AREA: Count, ROAD_SURFACE: Count, ARTIFICIAL_STRUCTURE: Count,SETTLEMENT:Count.optional(),WATER:Count.optional() }).strict();
+const Extraction = z.object({ schemaVersion:z.union([z.literal(5),z.literal(6)]),contract:z.enum(['topomare.rockdev.osm-geographic-extraction.v5','topomare.rockdev.osm-geographic-extraction.v6']),
   sourceUrl: z.string().url(), sourceSha256: Sha, sourceByteSize: z.number().int().positive().max(1024 ** 3),
   snapshotAt: z.string().datetime(), license: z.literal("ODbL-1.0"), attribution: z.string().max(500),
   featureSha256: Sha, featureByteSize: z.number().int().positive().max(12 * 1024 ** 3),
-  counts: z.object({ points: Count, lines: Count, areas: Count, invalidGeometry: Count, oversizedGeometry: Count }).strict(),
+  counts: z.object({ points: Count, lines: Count, areas: Count, invalidGeometry: Count, oversizedGeometry: Count,waterAreas:Count.optional(),invalidWaterGeometry:Count.optional() }).strict(),
   implementationSha256: Sha,
 }).strict();
 const Coverage = z.object({ state: z.literal("READY"),
@@ -39,8 +39,8 @@ const Source = z.object({ snapshot: GeographicSearchSnapshotSchema, coverage: Co
 const FileBinding = z.object({ fileName: z.string().regex(/^[a-z][a-z0-9.-]{0,99}\.copy\.gz$/u),
   sha256: Sha, byteSize: z.number().int().positive().max(MAXIMUM_FILE), payloadSha256: Sha,
   payloadByteSize: z.number().int().nonnegative().max(MAXIMUM_PAYLOAD) }).strict();
-export const GeographicCopyReceiptSchema = z.object({ schemaVersion: z.literal(1),
-  contract: z.literal("topomare.rockdev.geographic-copy.v1"), format: z.literal("POSTGRES_COPY_TEXT_UTF8_GZIP"),
+export const GeographicCopyReceiptSchema = z.object({ schemaVersion:z.union([z.literal(1),z.literal(2)]),
+  contract:z.enum(['topomare.rockdev.geographic-copy.v1','topomare.rockdev.geographic-copy.v2']),format: z.literal("POSTGRES_COPY_TEXT_UTF8_GZIP"),
   columnContract: z.literal("GEOGRAPHIC_ENTRIES_13_EXCLUSIONS_5_EWKB_NDR_V1"), source: Source,
   exportedAt: z.string().datetime(), postgresVersion: z.string().regex(/^\d+(?:\.\d+)*$/u),
   postgisVersion: z.string().min(1).max(120), implementationSha256: Sha,
@@ -48,6 +48,10 @@ export const GeographicCopyReceiptSchema = z.object({ schemaVersion: z.literal(1
   files: z.object({ entries: FileBinding, exclusions: FileBinding }).strict(),
 }).strict().superRefine((value, ctx) => {
   if (value.files.entries.fileName === value.files.exclusions.fileName) ctx.addIssue({ code: "custom", message: "Geographic COPY files must be distinct" });
+  const receipt=value.source.coverage.receipt;
+  if(value.contract!==`topomare.rockdev.geographic-copy.v${value.schemaVersion}`||receipt.contract!==`topomare.rockdev.osm-geographic-extraction.v${receipt.schemaVersion}`||
+    receipt.schemaVersion===6&&(value.schemaVersion!==2||receipt.counts.invalidWaterGeometry!==0||receipt.counts.waterAreas!==(value.exclusionCounts.WATER??0)))
+    ctx.addIssue({code:'custom',message:'Water inventory differs from its complete extraction evidence'});
 });
 export type GeographicCopyReceipt = z.infer<typeof GeographicCopyReceiptSchema>;
 
@@ -135,7 +139,8 @@ export async function exportGeographicSnapshot(pool: pg.Pool, snapshotId: string
       } finally { destination.destroy(); await file.close(); await unlink(temporary).catch(() => undefined); }
     }
     await client.query("COMMIT");
-    const receipt = GeographicCopyReceiptSchema.parse({ schemaVersion: 1, contract: "topomare.rockdev.geographic-copy.v1",
+    const version=source.coverage.receipt.schemaVersion===6?2:1;
+    const receipt = GeographicCopyReceiptSchema.parse({ schemaVersion:version, contract:`topomare.rockdev.geographic-copy.v${version}`,
       format: "POSTGRES_COPY_TEXT_UTF8_GZIP", columnContract: "GEOGRAPHIC_ENTRIES_13_EXCLUSIONS_5_EWKB_NDR_V1", source,
       exportedAt: new Date().toISOString(), postgresVersion: versions.postgres, postgisVersion: versions.postgis,
       implementationSha256: Sha.parse(implementationSha256), exclusionCounts: counts.exclusions, files });
@@ -170,7 +175,7 @@ async function verifyCopyFile(path: string, binding: z.infer<typeof FileBinding>
 }
 
 /** Restore one exact classified snapshot. All writes remain private until validation and atomic activation. */
-export async function installGeographicSnapshot(pool: pg.Pool, inputDirectory: string, raw: unknown) {
+export async function installGeographicSnapshot(pool: pg.Pool, inputDirectory: string, raw: unknown,options:{activate?:boolean}={}) {
   const receipt = GeographicCopyReceiptSchema.parse(raw); await directory(inputDirectory);
   const id = receipt.source.snapshot.snapshotId, client = await pool.connect();
   try {
@@ -178,7 +183,7 @@ export async function installGeographicSnapshot(pool: pg.Pool, inputDirectory: s
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:geographic-import',0))");
     const exists = await client.query("SELECT active FROM rockdev.geographic_search_snapshots WHERE snapshot_id=$1", [id]);
     if (exists.rowCount) {
-      const existing = await sourceRow(client, id, true);
+      const existing = await sourceRow(client, id, options.activate!==false);
       if (canonicalJson(existing) !== canonicalJson(receipt.source)) throw new Error("Existing geographic identity binds different source metadata");
       for (const kind of kinds) {
         await verifyCopyFile(join(inputDirectory, receipt.files[kind].fileName), receipt.files[kind], discard());
@@ -211,8 +216,12 @@ export async function installGeographicSnapshot(pool: pg.Pool, inputDirectory: s
       JSON.stringify(source.coverage),source.entryCount,source.createdAt]);
     await client.query(`INSERT INTO rockdev.geographic_search_entries (${ENTRY_COLUMNS}) SELECT ${ENTRY_COLUMNS} FROM geographic_copy_entries;
       INSERT INTO rockdev.discovery_exclusion_features (${EXCLUSION_COLUMNS}) SELECT ${EXCLUSION_COLUMNS} FROM geographic_copy_exclusions`);
-    await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
-    await client.query("UPDATE rockdev.geographic_search_snapshots SET active=true WHERE snapshot_id=$1", [id]);
+    if(receipt.source.coverage.receipt.schemaVersion===6)await client.query(`INSERT INTO rockdev.discovery_water_snapshots(snapshot_id,source_sha256,receipt,territories)
+      VALUES($1,$2,$3,$4)`,[id,snapshot.sourceSha256,canonicalJson(receipt.source.coverage.receipt),snapshot.territories]);
+    if(options.activate!==false){
+      await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
+      await client.query("UPDATE rockdev.geographic_search_snapshots SET active=true WHERE snapshot_id=$1", [id]);
+    }
     await client.query("COMMIT"); return { snapshotId: id, replayed: false };
   } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
   finally { client.release(); }

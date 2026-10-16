@@ -135,3 +135,5 @@ export * from './rockdev-overlay-display.js';
 export * from './rockdev-authority-routes.js';
 export * from './rockdev-trails.js';
 export * from './rockdev-offline-trails.js';
+export * from './rockdev-dataset-refresh.js';
+export * from './rockdev-land-editions.js';

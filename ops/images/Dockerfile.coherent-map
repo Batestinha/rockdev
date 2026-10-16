@@ -19,6 +19,9 @@ COPY --link --from=payload --chown=62004:62004 /contracts/ /app/packages/contrac
 COPY --link --from=payload --chown=62004:62004 /map-pack-worker/ /app/services/map-pack-worker/dist/
 
 FROM retained AS operator
+COPY --link ops/images/dataset-refresh-requirements.txt /opt/rockdev-refresh/requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /opt/rockdev-refresh/requirements.txt
+COPY --link --from=refresh-payload /valhalla_wasm.wasm /opt/rockdev-refresh/valhalla_wasm.wasm
 COPY --link --from=payload /contracts/ /src/packages/contracts/dist/
 COPY --link --from=payload /contracts/ /app/packages/contracts/dist/
 COPY --link --from=payload /api/ /src/services/api/dist/

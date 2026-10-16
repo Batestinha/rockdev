@@ -1,11 +1,12 @@
 import pg from 'pg';
 import {spawn} from 'node:child_process';
 import {constants,createReadStream} from 'node:fs';
-import {open,realpath,mkdir,rm,statfs,lstat} from 'node:fs/promises';
+import {open,realpath,mkdir,rm,statfs,lstat,writeFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {join,isAbsolute,resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {ALL_LAND_SOURCES,LandReleaseV2Schema,type DiscoveryArtifact} from '@topomare/rockdev-contracts';
+import {ALL_LAND_SOURCES,LandCurrentReleaseSchema,canonicalJson,type DiscoveryArtifact,type LandSourceDescriptor} from '@topomare/rockdev-contracts';
+import {checkLandEdition,downloadLandEdition} from './source-discovery.js';
 
 const credential=process.env.ROCKDEV_LAND_DATABASE_URL_FILE??process.env.ROCKDEV_LAND_DATABASE_PASSWORD_FILE,root=process.env.ROCKDEV_DISCOVERY_DATA_ROOT;
 if(!credential||!isAbsolute(credential)||!root||!isAbsolute(root))throw Error('Private Rockdev credential and owned artifact root required');
@@ -36,14 +37,16 @@ async function pass(){
     await lock.query('BEGIN');
     try{
       const row=(await lock.query<{key:string}>(`SELECT key FROM rockdev.land_data_sources WHERE enabled AND
+        ($1::text IS NULL OR key=$1) AND (refresh_deferred_until IS NULL OR refresh_deferred_until<=clock_timestamp()) AND
         (state='PENDING' OR state='BUILDING' AND claim_until<clock_timestamp() OR state IN ('READY','FAILED') AND next_refresh_at<=clock_timestamp())
-        ORDER BY requested_at,key FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+        ORDER BY requested_at,key FOR UPDATE SKIP LOCKED LIMIT 1`,[process.env.ROCKDEV_LAND_SOURCE_KEY??null])).rows[0];
       if(row){key=row.key;await lock.query(`UPDATE rockdev.land_data_sources SET state='BUILDING',claim_token=$2,
-        claim_until=clock_timestamp()+interval '10 minutes',attempt_started_at=clock_timestamp(),reserved_bytes=$3 WHERE key=$1`,[key,token,(key==='dgt-cadastro'?48:4)*1024**3]);}
+        claim_until=clock_timestamp()+interval '10 minutes',attempt_started_at=clock_timestamp(),reserved_bytes=$3,
+        refresh_deferred_reason=NULL,refresh_deferred_until=NULL WHERE key=$1`,[key,token,(key==='dgt-cadastro'?48:4)*1024**3]);}
       await lock.query('COMMIT');
     }catch(error){await lock.query('ROLLBACK');throw error;}
     if(!key)return false;
-    const work=join(workRoot,token),attempt=new AbortController(),deadline=key==='dgt-cadastro'?6*60*60_000:35*60_000;
+    const work=join(workRoot,token),download=work+'.source',descriptorPath=work+'.descriptor.json',attempt=new AbortController(),deadline=key==='dgt-cadastro'?6*60*60_000:35*60_000;
     const signal=AbortSignal.any([controller.signal,attempt.signal,AbortSignal.timeout(deadline)]);
     console.log(JSON.stringify({event:'land-build-start',key,token,work,owner:'rockdev-land-data-worker',removalCondition:'attempt completion'}));
     let child:ReturnType<typeof spawn>|undefined,renewing=false;
@@ -54,13 +57,35 @@ async function pass(){
         AND state='BUILDING' AND claim_until>clock_timestamp() AND attempt_started_at+($3::bigint*interval '1 millisecond')>clock_timestamp()`,[key,token,deadline])
         .then(r=>{if(!r.rowCount)attempt.abort(Error('Land acquisition lease lost'));}).catch(e=>attempt.abort(e)).finally(()=>{renewing=false;});
     },60_000);
+    let descriptor:LandSourceDescriptor|undefined,fingerprint:string|undefined;
     try{
       const allowance=(key==='dgt-cadastro'?48:4)*1024**3;
       const reserved=(await pool.query('SELECT coalesce(sum(reserved_bytes),0)::text bytes FROM rockdev.land_data_sources WHERE claim_token<>$1 AND claim_until>clock_timestamp()',[token])).rows[0];
       const space=await statfs(store);
       if(space.bavail*space.bsize<allowance+8*1024**3+Number(reserved?.bytes??0))throw Error('Land build needs its growth allowance plus 8 GiB free and other active reservations');
+      if(key!=='dgt-cadastro'){
+        descriptor=await checkLandEdition(key,signal);
+        const previous=(await lock.query(`SELECT s.source_descriptor,s.source_fingerprint,r.manifest FROM rockdev.land_data_sources s
+          LEFT JOIN rockdev.land_data_releases r ON r.id=s.active_release_id WHERE s.key=$1`,[key])).rows[0];
+        // Discover first, then compare the full official download. Weak or absent
+        // HTTP validators cannot hide an in-place correction to an edition.
+        const original=await downloadLandEdition(descriptor,download,signal);fingerprint=original.sha256;
+        if(previous?.manifest?.sourceEvidence?.sha256===fingerprint&&previous.manifest.edition===descriptor.edition){
+          await lock.query('BEGIN');
+          try{
+            const owned=await lock.query(`UPDATE rockdev.land_data_sources SET state='READY',failure=NULL,claim_token=NULL,claim_until=NULL,
+              reserved_bytes=0,last_checked_at=clock_timestamp(),source_descriptor=$3,source_fingerprint=$4,
+              next_refresh_at=clock_timestamp()+interval '30 days' WHERE key=$1 AND claim_token=$2 AND claim_until>clock_timestamp() AND enabled RETURNING key`,[key,token,canonicalJson(descriptor),fingerprint]);
+            if(!owned.rowCount)throw Error('Land acquisition lease lost');
+            await lock.query(`INSERT INTO rockdev.land_data_checks(id,source_key,outcome,descriptor,fingerprint) VALUES($1,$2,'UNCHANGED',$3,$4)`,[randomUUID(),key,canonicalJson(descriptor),fingerprint]);
+            await lock.query('COMMIT');
+          }catch(error){await lock.query('ROLLBACK');throw error;}
+          console.log(JSON.stringify({event:'land-source-unchanged',key,edition:descriptor.edition}));return true;
+        }
+        await writeFile(descriptorPath,canonicalJson(descriptor),{flag:'wx',mode:0o600});
+      }
       await new Promise<void>((done,fail)=>{
-        const args=key==='dgt-cadastro'?['/workspace/scripts/build-cadastral-context.py',work,store]:['/workspace/scripts/build-land-context.py',key!,work,store];
+        const args=key==='dgt-cadastro'?['/workspace/scripts/build-cadastral-context.py',work,store]:['/workspace/scripts/build-land-context.py',key!,work,store,'--descriptor',descriptorPath,'--input',download,'--sha256',fingerprint!];
         child=spawn(process.env.ROCKDEV_LAND_PYTHON??'/opt/geospatial/bin/python',args,
           {stdio:['ignore','inherit','inherit'],signal,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1',OMP_NUM_THREADS:'1',PROJ_NETWORK:'OFF'}});
         child.once('error',fail);child.once('exit',(code)=>code===0?done():fail(Error('Land acquisition or geometry validation failed')));
@@ -68,8 +93,9 @@ async function pass(){
       signal.throwIfAborted();
       const raw=await open(join(work,'release.json'),constants.O_RDONLY|constants.O_NOFOLLOW);let bytes:Buffer;
       try{if((await raw.stat()).size>256*1024)throw Error('Manifest exceeds bound');bytes=await raw.readFile();}finally{await raw.close();}
-      const release=LandReleaseV2Schema.parse(JSON.parse(bytes.toString('utf8'))),source=ALL_LAND_SOURCES.find(s=>s.key===key);
-      if(!source||release.sourceKey!==key||release.sourceUrl!==source.url||release.edition!==source.edition||release.sourceCrs!==source.crs)throw Error('Source edition differs from registered manifest');
+      const release=LandCurrentReleaseSchema.parse(JSON.parse(bytes.toString('utf8'))),source=ALL_LAND_SOURCES.find(s=>s.key===key);
+      if(!source||release.sourceKey!==key||release.sourceUrl!==(descriptor?.url??source.url)||release.edition!==(descriptor?.edition??source.edition)||release.sourceCrs!==source.crs||
+        descriptor&&(release.schemaVersion!==3||canonicalJson(release.sourceDescriptor)!==canonicalJson(descriptor)||release.sourceEvidence.sha256!==fingerprint))throw Error('Source edition differs from registered manifest');
       const shards=release.schemaVersion===2?release.shards:[{artifact:release.artifact,featureCount:release.featureCount,partCount:release.partCount}];
       for(const artifact of release.schemaVersion===2?release.sourceEvidence:[release.sourceEvidence])await verify(artifact,signal);
       let previousReference:string|undefined;
@@ -107,13 +133,17 @@ async function pass(){
         const owned=await lock.query('SELECT 1 FROM rockdev.land_data_sources WHERE key=$1 AND claim_token=$2 AND claim_until>clock_timestamp() AND enabled FOR UPDATE',[key,token]);
         if(!owned.rowCount)throw Error('Source acquisition lease expired');
         await lock.query('INSERT INTO rockdev.land_data_releases(id,source_key,manifest) VALUES($1,$2,$3)',[release.id,key,JSON.stringify(release)]);
+        await lock.query(`INSERT INTO rockdev.land_data_checks(id,source_key,outcome,descriptor,fingerprint) VALUES($1,$2,'CHANGED',$3,$4)`,[randomUUID(),key,descriptor?canonicalJson(descriptor):null,fingerprint??null]);
         await lock.query(`UPDATE rockdev.land_data_sources SET active_release_id=$3,state='READY',failure=NULL,claim_token=NULL,claim_until=NULL,
-          reserved_bytes=0,next_refresh_at=clock_timestamp()+interval '30 days' WHERE key=$1 AND claim_token=$2`,[key,token,release.id]);
+          reserved_bytes=0,last_checked_at=clock_timestamp(),source_descriptor=$4,source_fingerprint=$5,
+          next_refresh_at=clock_timestamp()+interval '30 days' WHERE key=$1 AND claim_token=$2`,[key,token,release.id,descriptor?canonicalJson(descriptor):null,fingerprint??null]);
         await lock.query('COMMIT');console.log(JSON.stringify({event:'land-release-active',key,releaseId:release.id,features:release.featureCount,artifacts:shards.map(s=>s.artifact)}));
       }catch(error){await lock.query('ROLLBACK');throw error;}
     }catch(error){
       await pool.query(`UPDATE rockdev.land_data_sources SET state='FAILED',failure=$3,claim_token=NULL,claim_until=NULL,reserved_bytes=0,
         next_refresh_at=clock_timestamp()+interval '1 day' WHERE key=$1 AND claim_token=$2`,[key,token,error instanceof Error?error.message.slice(0,1000):'Land build failed']);
+      await pool.query(`INSERT INTO rockdev.land_data_checks(id,source_key,outcome,descriptor,fingerprint,failure) VALUES($1,$2,'FAILED',$3,$4,$5)`,
+        [randomUUID(),key,descriptor?canonicalJson(descriptor):null,fingerprint??null,error instanceof Error?error.message.slice(0,1000):'Land build failed']);
       console.error(JSON.stringify({event:'land-build-failed',key,token,message:error instanceof Error?error.message:'Failed'}));
     }finally{
       clearInterval(heartbeat);
@@ -122,6 +152,7 @@ async function pass(){
         const force=setTimeout(()=>child?.kill('SIGKILL'),30_000);await stopped;clearTimeout(force);
       }
       await rm(work,{recursive:true,force:true});console.log(JSON.stringify({event:'land-build-cleanup',work,removed:true}));
+      await rm(download,{force:true});await rm(descriptorPath,{force:true});
     }
     return true;
   }finally{

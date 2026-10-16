@@ -1,0 +1,22 @@
+# Immutable data publication on the currently signed runtime. Old archives stay
+# addressable for pinned maps and rollback. This file contains no source mounts.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS retained
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} \
+      de.topomare.source.tree=${SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${SOURCE_TREE}
+
+FROM retained AS map-acquisition
+COPY --link --chown=0:0 --chmod=0444 archives/ /usr/share/nginx/html/
+
+FROM retained AS navigation
+COPY --link --chown=62004:62004 native/config.json native/graph-receipt.json /graph/
+COPY --link --chown=62004:62004 native/tiles/ /graph/tiles/
+USER 62004:62004
+ENTRYPOINT []
+CMD ["valhalla_service", "/graph/config.json", "2"]
+
+FROM retained AS geology-operator
+COPY --link --chown=62004:62004 geology/ /opt/rockdev-geology/

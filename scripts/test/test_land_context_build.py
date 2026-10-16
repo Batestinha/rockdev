@@ -23,6 +23,22 @@ def package(path, records):
     db.commit();db.close()
 
 class LandBuildTests(unittest.TestCase):
+    def test_new_cos_edition_keeps_official_fields_and_stable_hierarchy(self):
+        with tempfile.TemporaryDirectory(prefix='rockdev-cos-edition-fixture-') as root:
+            root=Path(root);source=root/'source.gpkg';out=root/'context.sqlite'
+            db=sqlite3.connect(source)
+            fields=[f'cos26v2_n{n}_{s}' for n in range(1,5) for s in ['c','l']]
+            db.executescript("CREATE TABLE gpkg_geometry_columns(table_name TEXT,column_name TEXT,srs_id INTEGER,geometry_type_name TEXT); INSERT INTO gpkg_geometry_columns VALUES('cos2026v2','geom',3763,'MULTIPOLYGON'); CREATE TABLE gpkg_spatial_ref_sys(srs_id INTEGER,organization TEXT,organization_coordsys_id INTEGER); INSERT INTO gpkg_spatial_ref_sys VALUES(3763,'EPSG',3763);")
+            db.execute('CREATE TABLE cos2026v2(ID INTEGER PRIMARY KEY,geom BLOB,'+','.join(f+' TEXT' for f in fields)+')')
+            blob=b'GP'+bytes([0,1])+struct.pack('<i',3763)+to_wkb(MultiPolygon([Polygon([(0,0),(100,0),(100,100),(0,100)])]))
+            values=[v for n in range(1,5) for v in ['.'.join(['2']*n),'Official '+str(n)]]
+            db.execute('INSERT INTO cos2026v2 VALUES('+','.join(['?']*10)+')',[7,blob,*values]);db.commit();db.close()
+            self.assertEqual(land.build(source,out,'cos2025','fixture','a'*64,'2026-10-16T00:00:00Z','b'*64,{'edition':'COS2026v2-S2'}),(1,1))
+            with sqlite3.connect(out) as db:
+                properties=json.loads(db.execute('SELECT properties FROM features').fetchone()[0])
+            self.assertEqual(properties['cos26v2_n4_c'],'2.2.2.2')
+            self.assertEqual(properties['rockdev_cos_n4_c'],'2.2.2.2')
+            self.assertTrue(properties['rockdev_cos_code_verified'])
     def test_inventory_original_attributes_and_holes(self):
         with tempfile.TemporaryDirectory(prefix='rockdev-land-fixture-') as root:
             root=Path(root);source=root/'source.gpkg';out=root/'context.sqlite'

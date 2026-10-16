@@ -86,7 +86,7 @@ export async function configureScanningSource(pool:DatabasePool,actor:string,raw
   });
 }
 
-export async function requestScanningSourceRefresh(pool:DatabasePool,actor:string,raw:unknown){
+export async function requestScanningSourceRefresh(pool:DatabasePool,actor:string,raw:unknown,client?:import('pg').PoolClient){
   const request=ScanningSourceRefreshRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
   return discoveryTransaction(pool,async db=>{
     await queueLock(db);const prior=await retained(db,request.requestId,sha);if(prior)return prior;
@@ -100,7 +100,7 @@ export async function requestScanningSourceRefresh(pool:DatabasePool,actor:strin
       VALUES($1,$2,'PENDING',$3,clock_timestamp(),$4)`,[request.requestId,request.sourceId,request.reason,actor]);
     const response={snapshotId:request.requestId,sourceId:request.sourceId,state:'PENDING'};
     await record(db,request.requestId,null,actor,'SOURCE_REFRESH_REQUEST',sha,response);return response;
-  });
+  },client);
 }
 
 /** Scheduler creates bounded, claimable attempts. Adapter workers remain

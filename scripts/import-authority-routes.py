@@ -172,9 +172,30 @@ def verify_archive(archive,pmtiles):
  subprocess.run([pmtiles,'edit',str(archive),'--header-json',str(path)],check=True,timeout=120)
  subprocess.run([pmtiles,'verify',str(archive)],check=True,timeout=120)
 
-def build(key,root,origin,tippecanoe='tippecanoe',pmtiles='pmtiles'):
+def check(key,root):
  root=pathlib.Path(root);root.mkdir(parents=True,exist_ok=False);fetch=Fetch(root)
- routes,published=acquire(key,fetch);checked=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+ routes,published=acquire(key,fetch)
+ normalized=canonical({'sourceKey':key,'routes':sorted(routes),'publishedAt':published,'reuseTerms':TERMS[key]})
+ (root/'normalized-routes.json').write_bytes(normalized)
+ result={'fingerprint':sha(normalized),'sourcePublishedAt':published,'evidence':{'sourceKey':key,'inputs':fetch.inventory,'featureCount':len(routes)}}
+ (root/'check.json').write_bytes(canonical(result));return result
+
+def build(key,root,origin,tippecanoe='tippecanoe',pmtiles='pmtiles',from_check=False):
+ root=pathlib.Path(root)
+ if from_check:
+  if (root/'check.json').stat().st_size>1024**2 or (root/'normalized-routes.json').stat().st_size>MAX_TOTAL: raise ValueError('Checked routes exceed bound')
+  result=json.loads((root/'check.json').read_bytes());normalized=(root/'normalized-routes.json').read_bytes()
+  if sha(normalized)!=result['fingerprint']: raise ValueError('Checked routes changed')
+  retained=json.loads(normalized)
+  if retained['sourceKey']!=key or retained['reuseTerms']!=TERMS[key]: raise ValueError('Checked source differs')
+  routes,published=retained['routes'],retained['publishedAt'];fetch=Fetch(root);fetch.inventory=result['evidence']['inputs']
+  for entry in fetch.inventory:
+   if not re.fullmatch(r'input-\d{4}\.bin',entry['fileName']): raise ValueError('Unsafe checked input name')
+   raw=(root/entry['fileName']).read_bytes()
+   if len(raw)>MAX_RESPONSE or sha(raw)!=entry['sha256']: raise ValueError('Checked source evidence changed')
+ else:
+  root.mkdir(parents=True,exist_ok=False);fetch=Fetch(root);routes,published=acquire(key,fetch)
+ checked=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
  source_sha=sha(canonical(fetch.inventory));source_id='authority-routes-'+key
  attribution=f'{AUTHORITIES[key]} · {EVIDENCE[key]} · {checked[:10]}'
  features=[]
@@ -210,7 +231,8 @@ def build(key,root,origin,tippecanoe='tippecanoe',pmtiles='pmtiles'):
  return receipt
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('--source',required=True,choices=list(AUTHORITIES));parser.add_argument('--output',required=True);parser.add_argument('--public-origin',required=True)
- parser.add_argument('--tippecanoe',default='tippecanoe');parser.add_argument('--pmtiles',default='pmtiles');args=parser.parse_args()
+ parser.add_argument('--tippecanoe',default='tippecanoe');parser.add_argument('--pmtiles',default='pmtiles')
+ mode=parser.add_mutually_exclusive_group();mode.add_argument('--check-only',action='store_true');mode.add_argument('--from-check',action='store_true');args=parser.parse_args()
  origin=urllib.parse.urlsplit(args.public_origin)
  if origin.scheme!='https' or origin.username or origin.password or origin.query or origin.fragment or origin.path not in ('','/'): raise ValueError('HTTPS public origin required')
- print(json.dumps(build(args.source,args.output,args.public_origin.rstrip('/'),args.tippecanoe,args.pmtiles),ensure_ascii=False))
+ print(json.dumps(check(args.source,args.output) if args.check_only else build(args.source,args.output,args.public_origin.rstrip('/'),args.tippecanoe,args.pmtiles,args.from_check),ensure_ascii=False))

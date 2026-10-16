@@ -12,6 +12,21 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  'Dataset refresh schedules':'Atualização dos conjuntos de dados',
+  'Checks look for new source data. Published dates describe the source; imported dates describe the version available in Rockdev.':'As verificações procuram novos dados de origem. A data de publicação refere-se à origem; a data de importação refere-se à versão disponível em Rockdev.',
+  'Dataset':'Conjunto de dados',
+  'Check interval':'Intervalo de verificação',
+  'Every {count} days':'A cada {count} dias',
+  'Manual upload':'Carregamento manual',
+  'Source published':'Publicação na origem',
+  'Last checked':'Última verificação',
+  'Last imported':'Última importação',
+  'Next check':'Próxima verificação',
+  'Check now':'Verificar agora',
+  'Ready to publish':'Pronto para publicar',
+  'Waiting for resources':'A aguardar recursos',
+  'Could not load dataset refresh status':'Não foi possível consultar as atualizações',
+  'Could not queue dataset check':'Não foi possível agendar a verificação',
   ...portugueseInterface,
   ...portugueseDynamicMessages,
   ...portugueseScanning,

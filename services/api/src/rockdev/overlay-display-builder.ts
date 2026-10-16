@@ -91,7 +91,7 @@ async function stage(db:DiscoveryDatabase,id:string,input:Input,land:LandContext
       },binding.revision);
     }else if(binding.kind==='LAND'){
       const row=(await db.query('SELECT manifest FROM rockdev.land_data_releases WHERE id=$1',[binding.releaseId])).rows[0];
-      const {LandReleaseSchema}=await import('@topomare/rockdev-contracts');const snapshot=await land.snapshot(LandReleaseSchema.parse(row.manifest));
+      const {LandVectorReleaseSchema}=await import('@topomare/rockdev-contracts');const snapshot=await land.snapshot(LandVectorReleaseSchema.parse(row.manifest));
       try{let batch:Raw[]=[],size=0;
         for(const row of snapshot.db.prepare('SELECT p.geometry,f.properties FROM parts p JOIN features f ON f.feature_id=p.feature_id ORDER BY p.id').iterate()){
           const bytes=gunzipSync(row.geometry as Uint8Array,{maxOutputLength:1024**2}),properties=JSON.parse(String(row.properties));
