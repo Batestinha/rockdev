@@ -3,8 +3,8 @@ import type {MapLocationSource,LocationFix} from './map-location-service.js';
 import {locationArtwork,locationCircle,googleLocationHeading} from './map-location-artwork.js';
 import {createGoogleCoveragePolygon} from './google-coverage-polygons.js';
 export function attachGoogleLocation(map:GoogleMapElement,sdk:GoogleMaps3DLibrary,source:MapLocationSource){
-  const artwork=locationArtwork(map.ownerDocument),marker=new sdk.MarkerElement({position:{lat:0,lng:0},altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,anchorLeft:'-50%',anchorTop:'-50%',zIndex:1002});
-  marker.style.pointerEvents='none';marker.append(artwork.root);map.append(marker);
+  const artwork=locationArtwork(map.ownerDocument),marker=new sdk.MarkerElement({position:{lat:0,lng:0},altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,anchorLeft:'-50%',anchorTop:'-50%'});
+  marker.style.pointerEvents='none';marker.style.zIndex='1002';marker.append(artwork.root);map.append(marker);
   let lastFix:LocationFix|undefined,halo:ReturnType<typeof createGoogleCoveragePolygon>|undefined;
   const update=()=>{
     const snapshot=source.getSnapshot(),fix=snapshot.fix;
