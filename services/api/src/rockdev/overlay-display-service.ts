@@ -37,9 +37,15 @@ const Tile=z.object({sourceId:z.string().uuid(),releaseId:z.string().uuid(),z:z.
   x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
 // Expose the tile bounds to the planner. A materialized box hides its extent,
 // making a world tile scan every detail level through the spatial index.
+// At coarse detail, scan that band's index first. OFFSET 0 keeps the broad
+// spatial predicate from scanning millions of entries in unrelated bands.
+// Detailed views retain the spatial path for their small bounding boxes.
 export const DISPLAY_TILE_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelope($2,$3,$4) g),
-  input AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts,box
-    WHERE release_id=$1 AND zoom_band=$5 AND geometry&&box.g LIMIT 30001),
+  input AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,geometry FROM
+    (SELECT category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts
+      WHERE release_id=$1 AND zoom_band=$5 OFFSET 0) band,box WHERE $5<=5 AND geometry&&box.g
+    UNION ALL SELECT category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts,box
+      WHERE $5>5 AND release_id=$1 AND zoom_band=$5 AND geometry&&box.g LIMIT 30001),
   clipped AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,ST_Intersection(geometry,box.g) g FROM input,box WHERE (SELECT count(*) FROM input)<=30000),
   input_budget AS(SELECT coalesce(sum(ST_NPoints(g)),0)::int vertices FROM clipped),
   grouped AS(SELECT category,rock_type_ids,mixed,kind,ST_UnaryUnion(ST_Collect(g)) g FROM clipped

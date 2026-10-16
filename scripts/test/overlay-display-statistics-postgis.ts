@@ -47,5 +47,10 @@ try{
   assert(!nodes(overview).some(p=>p['Index Name']==='overlay_display_parts_spatial'),'World tiles do not scan spatial entries for every detail level');
   const tile=(await db.query<{parts:number;vertices:number;tile:Buffer}>(DISPLAY_TILE_SQL,[id,0,0,0,0,100000])).rows[0]!;
   assert.equal(tile.parts,1);assert(tile.tile.length>0);assert(tile.vertices<=100000);
-  console.log(JSON.stringify({passed:true,features:50000,cells:grid.length,checks:['complete grid after bulk load','selective spatial index','restricted API statistics operation','output statistics before validation','world overview uses release/detail index','complete nonempty overview']}));
+  const detailArgs=[id,18,131137,131006,18,100000];
+  const detailPlan=(await db.query('EXPLAIN(FORMAT JSON,ANALYZE,BUFFERS) '+DISPLAY_TILE_SQL,detailArgs)).rows[0]['QUERY PLAN'][0].Plan;
+  assert(nodes(detailPlan).some(p=>p['Index Name']==='overlay_display_parts_spatial'),'Detailed tiles retain the selective spatial index');
+  const detail=(await db.query<{parts:number;vertices:number;tile:Buffer}>(DISPLAY_TILE_SQL,detailArgs)).rows[0]!;
+  assert.equal(detail.parts,1);assert(detail.tile.length>0);assert(detail.vertices<=100000);
+  console.log(JSON.stringify({passed:true,features:50000,cells:grid.length,checks:['complete grid after bulk load','selective spatial index','restricted API statistics operation','output statistics before validation','world overview uses release/detail index','complete nonempty overview','detailed tile uses spatial index']}));
 }finally{await db.query('ROLLBACK');await db.end();}
