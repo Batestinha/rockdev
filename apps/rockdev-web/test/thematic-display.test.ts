@@ -47,9 +47,10 @@ describe('continuous thematic viewport replacement',()=>{
     expect(old[0]!.opacity).toBe(1);
   });
   it('does not double the shared feature budget when one layer finishes first',()=>{
-    const retained={...previous,features:[...Array.from({length:1000},(_,i)=>feature(classification,'old-c:'+i)),
-      ...Array.from({length:1000},(_,i)=>feature(ownership,'old-o:'+i))]};
-    const result=updateThematicDisplay(retained,layers,states,view,{features:Array.from({length:1500},(_,i)=>feature(classification,'new:'+i)),
+    const half=THEMATIC_FEATURE_LIMIT/2;
+    const retained={...previous,features:[...Array.from({length:half},(_,i)=>feature(classification,'old-c:'+i)),
+      ...Array.from({length:half},(_,i)=>feature(ownership,'old-o:'+i))]};
+    const result=updateThematicDisplay(retained,layers,states,view,{features:Array.from({length:half*1.5},(_,i)=>feature(classification,'new:'+i)),
       limited:false,statuses:{[classification.id]:'READY',[ownership.id]:'LOADING'}});
     expect(result.features.length).toBe(THEMATIC_FEATURE_LIMIT);expect(result.features).toBe(retained.features);
     expect(result.limited).toBe(true);expect(result.statuses[classification.id]).toBe('ZOOM_IN');
@@ -63,10 +64,11 @@ describe('continuous thematic viewport replacement',()=>{
     expect(result.features).toEqual([dense,other]);expect(result.limited).toBe(true);
   });
   it('swaps completed siblings together when a shrinking layer makes room for a growing one',()=>{
-    const retained={...previous,features:[...Array.from({length:500},(_,i)=>feature(classification,'old-c:'+i)),
-      ...Array.from({length:1500},(_,i)=>feature(ownership,'old-o:'+i))]};
-    const next=[...Array.from({length:1500},(_,i)=>feature(classification,'new-c:'+i)),
-      ...Array.from({length:500},(_,i)=>feature(ownership,'new-o:'+i))];
+    const quarter=THEMATIC_FEATURE_LIMIT/4;
+    const retained={...previous,features:[...Array.from({length:quarter},(_,i)=>feature(classification,'old-c:'+i)),
+      ...Array.from({length:quarter*3},(_,i)=>feature(ownership,'old-o:'+i))]};
+    const next=[...Array.from({length:quarter*3},(_,i)=>feature(classification,'new-c:'+i)),
+      ...Array.from({length:quarter},(_,i)=>feature(ownership,'new-o:'+i))];
     const result=updateThematicDisplay(retained,layers,states,view,{features:next,limited:false,statuses:previous.statuses});
     expect(result.features).toEqual(next);expect(result.limited).toBe(false);
     expect(Object.values(result.statuses)).toEqual(['READY','READY']);
