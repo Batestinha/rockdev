@@ -50,7 +50,7 @@ describe.skipIf(!url)('reviewed place publishing on PostgreSQL',()=>{
   }));
 
   it('does not republish a Busted place as positive climbing geography',async()=>fixture(async(c,db)=>{
-    const id=await place(c);await c.query("UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED' WHERE id=$1",[id]);
+    const id=await place(c);await c.query("UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[id]);
     const revision=Number((await c.query('SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1',[id])).rows[0].aggregate_revision);
     await expect(new ReviewedFactsService(db,boundary).prepare(actor,id,{mutationId:randomUUID(),expectedAggregateRevision:revision})).rejects.toMatchObject({code:'retired_place_requires_withdrawal'});
   }));
