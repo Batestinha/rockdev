@@ -1,4 +1,13 @@
 export const portugueseSpatialScanner:Record<string,string>={
+  'Nearby source information':'Informação de origem nas proximidades',
+  'Source information in a 2 km scouting window. A sector reference does not locate its individual boulders or establish a field boundary.':'Informação de origem numa janela de prospeção de 2 km. Uma referência de setor não localiza os blocos individuais nem estabelece o limite do campo.',
+  'Source context unavailable; scanning can continue':'O contexto de origem está indisponível; a análise pode continuar',
+  'Source context is incomplete; no presence conclusions are drawn.':'O contexto de origem está incompleto; não se tiram conclusões sobre a presença de blocos.',
+  'No source context in this window. This does not mean boulders are absent.':'Não há contexto de origem nesta janela. Isto não significa que não existam blocos.',
+  'Recorded climbing place':'Local de escalada registado','Recorded boulder position':'Posição de bloco registada','Bouldering area reference':'Referência de área de blocos',
+  'Access context':'Contexto de acesso','Climbing context':'Contexto de escalada','Recorded location uncertainty':'Incerteza registada da localização',
+  'Recorded boundary':'Limite registado','Extent unknown':'Limite desconhecido','Recorded boulders without individual positions':'Blocos registados sem posições individuais',
+  'Locate source reference':'Localizar a referência de origem','Showing the first 20 source references':'A mostrar as primeiras 20 referências de origem',
   'Reviewed facts for RockDB':'Informação revista para RockDB',
   'Share this place once. Later reviewed changes are sent automatically. Working edits remain here until reviewed.':'Partilhe este local uma vez. As alterações revistas serão enviadas automaticamente. As edições de trabalho ficam aqui até serem revistas.',
   'Shared':'Partilhado','Not shared':'Não partilhado','Changes need review':'Alterações por rever',

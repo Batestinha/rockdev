@@ -1,3 +1,4 @@
+import {CatalogScoutingContextPanel} from './CatalogScoutingContextPanel.js';
 import {detectorLabels} from './ScannerDetectorsPanel.js';
 import {PointCloudEvidence} from './PointCloudEvidence.js';
 import {useLanguage} from './language.js';
@@ -89,6 +90,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
       </Space>},{key:"evidence",label:t("Detection evidence"),children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId}{t(" · score ")}{e.score.toFixed(2)}<br/>
         <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR' ? t("Locate this LiDAR detection") : t("Inspect source image")}</Button></Typography.Paragraph>)}]}/>
+      <CatalogScoutingContextPanel candidate={candidate} online={online} onLocate={onInspect}/>
       <CandidatePlaceReview key={candidate.objectId} candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
         canAddPhoto={canAddPhoto}
         {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}
