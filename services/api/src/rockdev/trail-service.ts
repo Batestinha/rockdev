@@ -1,3 +1,5 @@
+import {retainPathSections} from './path-section-service.js';
+import type {ApproachNetworkService} from './approach-network-service.js';
 import {createHash} from 'node:crypto';
 import * as C from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
@@ -7,7 +9,7 @@ import type {z} from 'zod';
 const digest=(value:unknown)=>createHash('sha256').update(C.canonicalJson(value)).digest('hex');
 type Action='CREATE'|'UPDATE'|'RETIRE';
 export class RockdevTrailService{
-  constructor(private readonly pool:DatabasePool){}
+  constructor(private readonly pool:DatabasePool,private readonly network?:ApproachNetworkService){}
   async get(trailId:string,client:Pick<PoolClient,'query'>=this.pool){
     C.UuidSchema.parse(trailId);
     const row=(await client.query<{payload:unknown}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1',[trailId])).rows[0];
@@ -51,7 +53,14 @@ export class RockdevTrailService{
         FROM rockdev.authored_trail_mutations WHERE actor_user_id=$1 AND mutation_id=$2`,[actor,request.mutationId])).rows[0];
       if(prior){if(prior.request_sha256!==sha)throw new C.RockdevTrailError('idempotency_conflict','This save identity belongs to different trail changes.');
         if(!transaction)await client.query('COMMIT');return C.TrailMutationResponseSchema.parse(prior.response_payload);}
+      // Approach sections can materialize the same trail. Both writers take
+      // this lock before any path or trail row lock, avoiding opposite order.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:path-authoring',0))");
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:trail-record:${trailId}`]);
+      const sections='sections' in request?request.sections:undefined;
+      if(sections){const geometry='geometry' in request?request.geometry:undefined;
+        if(!geometry||C.canonicalJson(C.joinApproachCoordinates(sections.map(s=>s.coordinates)))!==C.canonicalJson(geometry.coordinates))throw Error('Trail sections must match its complete geometry.');
+        for(const section of sections)if(section.mode==='FOLLOW'){if(!this.network)throw Error('Mapped path validation is unavailable.');await this.network.validate(section);}}
       const at=new Date().toISOString();let record:C.TrailRecord;
       if(action==='CREATE'){
         const existing=(await client.query<{payload:unknown}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1',[trailId])).rows[0];
@@ -62,9 +71,15 @@ export class RockdevTrailService{
           [trailId,JSON.stringify(record.geometry),C.canonicalJson(record)]);
       }else{const current=await this.get(trailId,client),input=C.TrailRetireRequestSchema.parse({mutationId:request.mutationId,
           observedAt:request.observedAt,expectedRevision:'expectedRevision' in request?request.expectedRevision:0});
-        record=C.updateTrailRecord(current,actor,input.expectedRevision,action==='RETIRE'?null:C.TrailUpdateRequestSchema.parse(request),at);
+        const patch=action==='RETIRE'?null:C.TrailUpdateRequestSchema.parse(request);
+        if(patch&&current.sections&&!patch.sections){
+          if(C.canonicalJson(patch.geometry)!==C.canonicalJson(current.geometry))throw new C.RockdevTrailError('revision_conflict','Update RockDev before editing this shared path. Its section and source evidence must be preserved.',current);
+          patch.sections=current.sections;
+        }
+        record=C.updateTrailRecord(current,actor,input.expectedRevision,patch?{...patch,name:patch.name===undefined?current.name:patch.name}:null,at);
         await client.query(`UPDATE rockdev.authored_trails SET revision=$2,geometry=ST_SetSRID(ST_GeomFromGeoJSON($3),4326),payload=$4::jsonb,retired_at=$5 WHERE id=$1`,
           [trailId,record.revision,JSON.stringify(record.geometry),C.canonicalJson(record),record.retiredAt]);}
+      if(record.sections)await retainPathSections(client,actor,request.mutationId,record.sections,{kind:'TRAIL',id:trailId,revision:record.revision});
       const response=C.TrailMutationResponseSchema.parse({mutationId:request.mutationId,record});
       await client.query(`INSERT INTO rockdev.authored_trail_revisions(trail_id,revision,actor_user_id,mutation_id,payload,payload_sha256)
         VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[trailId,record.revision,actor,request.mutationId,C.canonicalJson(record),digest(record)]);

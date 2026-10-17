@@ -141,3 +141,39 @@ The release builds server, native, replay, and browser targets from the complete
 Drawpile 2.3.0 source tree plus Rockdev-owned integration code. Automated source, protocol,
 integration, export, and restore checks are the repository acceptance boundary. Optional physical
 client and browser exercises may be run for deployment confidence but do not gate the source tree.
+
+## Paths and OpenStreetMap contributions
+
+Approaches and independent trails use the same editor. Following mapped paths,
+drawing, and selecting a continuous GPS/GPX segment create ordered sections;
+changing tools includes the current section, and Save includes active points.
+Trail and approach names are nullable. “Unnamed trail” and “Unnamed approach”
+are display labels, never canonical names or OSM tags.
+
+An approach remains an itinerary made of mapped and newly recorded sections.
+New physical or unverified sections become reusable trail records in the same
+transaction. Off-path movement stays in the itinerary without becoming a trail.
+References pin section revisions and optional traversal fractions. Updating a
+section does not silently move another approach. Source ancestry is immutable.
+
+The current transports are trails v2, shared access v4, offline workspace v16,
+and trail sync v13. Domain/receipt envelopes retain their existing versions:
+queued mutation IDs, bytes, hashes and receipts must never be rewritten. Old
+read/edit transports return an explicit upgrade response when new path data
+cannot be represented. Historical sync requests remain replayable.
+
+OSM candidates have a separate review and publication lifecycle from Catalog.
+They retain field evidence, edition-specific source permissions, exact proposed
+changes, upstream versions, review hashes, changeset receipts and linked OSM
+identities. A review cannot approve Google-derived geometry or silently remove
+its ancestry. Unknown source permissions require an explicit curator decision.
+Raw tracks remain in the account-bound encrypted browser vault; only selected
+continuous geometry is shared, with pauses and gaps preserved.
+
+The first contribution editor supports paths, surveyed access points and
+verified climbing points. It creates features with explicitly chosen existing
+node junctions and updates existing feature tags while preserving geometry,
+relations and unrelated tags. Splitting existing ways, inserting junctions into
+their interiors, and geometry replacement require a full OSM editor. Lost upload
+acknowledgements require exact changeset reconciliation and are never retried
+as new uploads. Each publisher connects their own OSM account through Platform.

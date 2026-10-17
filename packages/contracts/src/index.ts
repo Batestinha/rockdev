@@ -144,3 +144,7 @@ export * from './reviewed-publication.js';
 export * from './catalog-scouting-context.js';
 export * from './scanner-detectors.js';
 export * from './scanner-benchmark.js';
+
+export * from './path-name.js';
+export * from './path-evidence.js';
+export * from './osm-contributions.js';

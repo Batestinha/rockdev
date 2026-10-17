@@ -1,3 +1,4 @@
+import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -23,8 +24,8 @@ import {characteristicStarOptions} from './TopoProblemDetails.js';
 
 type Owner=z.infer<typeof SectorApproachV3Schema>;
 type Alternative={approach:ApproachRecordV3;owner:Owner;path:ApproachPathRecordV3};
-type EditPath={approach:ApproachRecordV3;segmentId:string;selectedOwners:{sectorId:string;pathId:string}[];history?:ApproachDrawingHistory};
-type NewPath={approachId:string;pathId:string;segmentId:string;name:string;parkingId?:string;history?:ApproachDrawingHistory};
+type EditPath=Extract<ApproachEditorDraft,{kind:'EDIT'}>['value'];
+type NewPath=Extract<ApproachEditorDraft,{kind:'NEW'}>['value'];
 type PointEdit={id:string;name:string;coordinate?:ApproachCoordinate;notes:string;revision?:number};
 const associationKey=(value:{approachId:string;pathId:string})=>`${value.approachId}:${value.pathId}`;
 const ownerKey=(value:{sectorId:string;pathId:string})=>`${value.sectorId}:${value.pathId}`;
@@ -37,6 +38,17 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   const [server,setServer]=useState<RockdevAccessPlaceResponseV3|undefined>(initialAccess),[catalog,setCatalog]=useState<RockdevMapCatalog>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
   const [newPath,setNewPath]=useState<NewPath>(),[editing,setEditing]=useState<EditPath>(),[point,setPoint]=useState<PointEdit>();
+  const [retainedReady,setRetainedReady]=useState<string>(),draftWrites=useRef(Promise.resolve());
+  const currentDraft=useRef<ApproachEditorDraft|undefined>(undefined);currentDraft.current=editing?{kind:'EDIT',value:editing}:newPath?{kind:'NEW',value:newPath}:undefined;
+  const retainedPlace=useRef(place.placeId);
+  useEffect(()=>{if(retainedPlace.current!==place.placeId){retainedPlace.current=place.placeId;currentDraft.current=undefined;setNewPath(undefined);setEditing(undefined);setOpenDrawing(false);}
+    if(!offline.unlocked)return;let cancelled=false;setRetainedReady(undefined);
+    void offline.readApproachDraft(place.placeId).then(value=>{if(cancelled)return;if(value&&!currentDraft.current){if(value.kind==='NEW')setNewPath(value.value);else setEditing(value.value);setNotice('An unfinished approach drawing is saved on this device.');}setRetainedReady(place.placeId);}).catch(e=>setError(String(e)));
+    return()=>{cancelled=true;};
+  },[offline.unlocked,place.placeId,offline.readApproachDraft]);
+  useEffect(()=>{if(!offline.unlocked||retainedReady!==place.placeId)return;const value=currentDraft.current;
+    draftWrites.current=draftWrites.current.then(()=>offline.saveApproachDraft(place.placeId,value)).catch(e=>setError(String(e)));
+  },[newPath,editing,retainedReady,offline.unlocked,place.placeId,offline.saveApproachDraft]);
   const [openDrawing,setOpenDrawing]=useState(false),[openPoint,setOpenPoint]=useState(false),[rankOpen,setRankOpen]=useState(false),
     [tiers,setTiers]=useState<Record<string,number|null>>({});
   const [details,setDetails]=useState<{approachId:string;pathId:string;name:string;notes:string;steepness?:CharacteristicStars;safety?:CharacteristicStars}>();
@@ -91,7 +103,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       await submit({...common(),kind:'APPROACH_SEGMENT',approachId:editing.approach.approachId,segmentId:segment.segmentId,
         expectedSegmentRevision:segment.revision,selectedOwners:editing.selectedOwners,ownerContext:contexts.filter(context=>
           context.approachId===editing.approach.approachId&&editing.selectedOwners.some(owner=>ownerKey(owner)===ownerKey(context))),sections});
-    }else if(newPath){if(!newPath.name.trim()||!newPath.parkingId)throw Error('Name the approach and choose parking.');
+    }else if(newPath){if(!newPath.parkingId)throw Error('Choose the parking where the approach starts.');
       await submit({...common(),kind:'APPROACH_CREATE',approachId:newPath.approachId,name:newPath.name,parkingId:newPath.parkingId,
         segments:[{segmentId:newPath.segmentId,sections}],paths:[{pathId:newPath.pathId,segmentIds:[newPath.segmentId],notes:'',characteristics:[]}],
         owners:[{sectorId:place.placeId,pathId:newPath.pathId}]});}
@@ -130,6 +142,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     {!openDrawing&&!openPoint&&!membershipOpen?<><Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t('Refresh access')}</Button>
       <Button disabled={!parkings.length&&!alternatives.length} onClick={onShowAllAccess}>{t('Show all access')}</Button>
       {editable&&place.kind==='SECTOR'?<><Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t('Add parking')}</Button>
+        {newPath||editing?<Button onClick={()=>setOpenDrawing(true)}>{t('Resume approach drawing')}</Button>:null}
         <Button type="primary" disabled={!parkings.length} onClick={()=>{setEditing(undefined);setNewPath(value=>value??{approachId:crypto.randomUUID(),pathId:crypto.randomUUID(),segmentId:crypto.randomUUID(),name:''});setOpenDrawing(true);}}>{t('Draw approach')}</Button>
         <Button disabled={!alternatives.length} onClick={()=>{setTiers(Object.fromEntries(alternatives.map(item=>[associationKey(item.owner),item.owner.preferenceTier])));setRankOpen(true);}}>{t('Order preferences')}</Button></>:null}
     </Space>
@@ -146,7 +159,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}<Select mode="multiple" style={{minWidth:170}}
         placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</Space>:null}
     {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
-    {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name}<Tag>{t('Path {value1}',{value1:item.path.pathId.slice(0,8)})}</Tag>
+    {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}<Tag>{t('Path {value1}',{value1:item.path.pathId.slice(0,8)})}</Tag>
       {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}<Tag>{item.owner.preferenceTier===null?t('Unranked'):t('Tier {value1}',{value1:item.owner.preferenceTier})}</Tag></Space>}>
       <Space wrap><Typography.Text>{t('{value1} metres',{value1:Math.round(item.path.distanceMetres)})}</Typography.Text>
         <Tag>{t('Distance: {value1}',{value1:approachDistanceCharacteristic(item.path.distanceMetres).stars})}</Tag>
@@ -156,7 +169,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       <Space wrap><Button icon={<ArrowDownToLine size={14}/>} onClick={()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}}}>{t('Export GPX')}</Button>
         <Button icon={<Share2 size={14}/>} onClick={()=>attempt(async()=>shareApproachFile(fileFor(item)))}>{t('Share walking path')}</Button>
         {editable?<><Button icon={<Pencil size={14}/>} onClick={()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}}>{t('Edit geometry')}</Button>
-          <Button onClick={()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name,notes:item.path.notes,
+          <Button onClick={()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')?{steepness:item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')?{safety:item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')!.value.stars}:{})})}>{t('Edit details')}</Button>
           <Button onClick={()=>{setMembership(item.approach);setMembershipOpen(true);}}>{t('Edit Sector/path associations')}</Button>
@@ -179,7 +192,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           editing.approach.paths.find(path=>path.pathId===owner.pathId)!.segmentIds.includes(editing.segmentId)).map(owner=>({value:ownerKey(owner),
             label:`${workspace?.placeHierarchy.places.find(value=>value.placeId===owner.sectorId)?.name??`Sector ${owner.sectorId.slice(0,8)}`} · ${owner.pathId.slice(0,8)}`}))}
           onChange={selected=>setEditing(value=>value?{...value,selectedOwners:value.approach.owners.filter(owner=>selected.includes(ownerKey(owner))).map(({sectorId,pathId})=>({sectorId,pathId}))}:value)}/>
-      </>:newPath?<Space direction="vertical" style={{width:'100%'}}><label>{t('Approach name')}<Input value={newPath.name} maxLength={240} onChange={event=>setNewPath(value=>value?{...value,name:event.target.value}:value)}/></label>
+      </>:newPath?<Space direction="vertical" style={{width:'100%'}}><label>{t('Approach name (optional)')}<Input value={newPath.name} maxLength={240} onChange={event=>setNewPath(value=>value?{...value,name:event.target.value}:value)}/></label>
         <Select aria-label={t('Parking')} placeholder={t('Choose parking')} value={newPath.parkingId??null} options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))}
           onChange={parkingId=>setNewPath(value=>{if(!value)return value;const {history:_history,...rest}=value;return {...rest,parkingId};})}/></Space>:null}
       {openDrawing&&start?<ApproachDrawingEditor key={`${editing?.segmentId??newPath?.segmentId}:${newPath?.parkingId??''}`} {...(mapCatalog?{catalog:mapCatalog}:{})}
@@ -204,7 +217,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         expectedRevision:preferenceRevision,preferences:alternatives.map(item=>({approachId:item.approach.approachId,pathId:item.path.pathId,
           tier:tiers[associationKey(item.owner)]??null}))});setRankOpen(false);})}>
       <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave blank for an unranked alternative.')}</Typography.Paragraph>
-      {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{item.approach.name} · {item.path.pathId.slice(0,8)}
+      {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{item.approach.name||t('Unnamed approach')} · {item.path.pathId.slice(0,8)}
         <InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={tiers[associationKey(item.owner)]??null} placeholder={t('Unranked')}
           onChange={tier=>setTiers(current=>({...current,[associationKey(item.owner)]:tier}))}/></label>)}
     </Modal>
@@ -218,7 +231,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         ownerContext:contexts.filter(context=>context.approachId===approach.approachId&&context.pathId===path.pathId&&context.sectorId===place.placeId),
         notes:{expectedRevision:path.notesRevision,value:details.notes},characteristics:{expectedRevision:path.characteristicsRevision,
           expectedGeometryRevision:path.geometryRevision,value}});setDetails(undefined);})}>
-      {details?<Space direction="vertical" style={{width:'100%'}}><label>{t('Shared approach name')}<Input maxLength={240} value={details.name} onChange={event=>setDetails(value=>value?{...value,name:event.target.value}:value)}/></label>
+      {details?<Space direction="vertical" style={{width:'100%'}}><label>{t('Approach name (optional)')}<Input maxLength={240} value={details.name} onChange={event=>setDetails(value=>value?{...value,name:event.target.value}:value)}/></label>
         <label>{t('Sector path notes')}<Input.TextArea maxLength={10000} value={details.notes} onChange={event=>setDetails(value=>value?{...value,notes:event.target.value}:value)}/></label>
         <label>{t('Steepness')}<Select allowClear value={details.steepness??null} options={characteristicStarOptions('APPROACH_STEEPNESS')} onChange={steepness=>setDetails(value=>value?{...value,steepness}:value)}/></label>
         <label>{t('Safety')}<Select allowClear value={details.safety??null} options={characteristicStarOptions('APPROACH_SAFETY')} onChange={safety=>setDetails(value=>value?{...value,safety}:value)}/></label>

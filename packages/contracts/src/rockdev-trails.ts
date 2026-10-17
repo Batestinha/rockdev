@@ -1,6 +1,7 @@
 import {z} from 'zod';
+import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
-import {approachLength} from './approach-network.js';
+import {ApproachSectionSchema,approachLength} from './approach-network.js';
 
 export const MAXIMUM_TRAIL_VERTICES=16_384;
 export const TrailCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
@@ -9,17 +10,17 @@ export const TrailDifficultySchema=z.enum(['T1','T2','T3','T4','T5','T6']);
 export const TrailGeometrySchema=z.object({type:z.literal('LineString'),coordinates:z.array(TrailCoordinateSchema)
   .min(2).max(MAXIMUM_TRAIL_VERTICES)}).strict().refine(geometry=>geometry.coordinates.some(point=>
     point[0]!==geometry.coordinates[0]![0]||point[1]!==geometry.coordinates[0]![1]),'Draw a trail with at least two different points.');
-export const TrailFieldsSchema=z.object({name:z.string().trim().min(1).max(240),notes:z.string().max(10_000),
-  difficulty:TrailDifficultySchema.nullable(),geometry:TrailGeometrySchema}).strict();
+export const TrailFieldsSchema=z.object({name:OptionalPathNameSchema,notes:z.string().max(10_000),
+  sections:z.array(ApproachSectionSchema).min(1).max(128).optional(),difficulty:TrailDifficultySchema.nullable(),geometry:TrailGeometrySchema}).strict();
 export type TrailFields=z.infer<typeof TrailFieldsSchema>;
-export function trailFields(value:TrailFields):TrailFields{const {name,notes,difficulty,geometry}=value;return {name,notes,difficulty,geometry};}
+export function trailFields(value:TrailFields):TrailFields{const {name,notes,difficulty,geometry,sections}=value;return {name,notes,difficulty,geometry,...(sections?{sections}:{})};}
 export const TrailRecordSchema=TrailFieldsSchema.extend({trailId:UuidSchema,revision:z.number().int().positive().safe(),
   distanceMetres:z.number().finite().positive(),createdBy:UuidSchema,updatedBy:UuidSchema,createdAt:IsoDateTimeSchema,
   updatedAt:IsoDateTimeSchema,retiredAt:IsoDateTimeSchema.nullable()}).strict();
 export type TrailRecord=z.infer<typeof TrailRecordSchema>;
 const Mutation={mutationId:UuidSchema,observedAt:IsoDateTimeSchema};
 export const TrailCreateRequestSchema=TrailFieldsSchema.extend({...Mutation,trailId:UuidSchema}).strict();
-export const TrailUpdateRequestSchema=TrailFieldsSchema.extend({...Mutation,expectedRevision:z.number().int().positive().safe()}).strict();
+export const TrailUpdateRequestSchema=TrailFieldsSchema.extend({name:PatchPathNameSchema,...Mutation,expectedRevision:z.number().int().positive().safe()}).strict();
 export const TrailRetireRequestSchema=z.object({...Mutation,expectedRevision:z.number().int().positive().safe()}).strict();
 export const TrailMutationResponseSchema=z.object({mutationId:UuidSchema,record:TrailRecordSchema}).strict();
 export type TrailMutationResponse=z.infer<typeof TrailMutationResponseSchema>;

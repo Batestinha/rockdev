@@ -81,7 +81,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}};
   const unchanged=JSON.stringify([...owners].sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))))===
     JSON.stringify(active.map(({sectorId,pathId})=>({sectorId,pathId})).sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))));
-  return <ApproachEditorSurface open={open} title={t('Sector/path associations · {value1}',{value1:approach.name})} width="min(1100px, 96vw)"
+  return <ApproachEditorSurface open={open} title={t('Sector/path associations · {value1}',{value1:approach.name??t('Unnamed approach')})} width="min(1100px, 96vw)"
     onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okText={t('Save associations')} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
       {error?<Alert type="error" showIcon message={tm(error)}/>:null}

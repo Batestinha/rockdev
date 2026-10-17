@@ -1,3 +1,4 @@
+import {retainPathSections} from './path-section-service.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {
@@ -446,6 +447,7 @@ export class RockdevSharedApproachServiceV3{
       retired_at=$5,retirement_reason=$6 WHERE id=$1`,[record.approachId,record.parkingId,revision,canonicalJson(record),record.retiredAt??null,reason??null]);
     else await client.query(`INSERT INTO rockdev.shared_approaches(id,parking_id,payload,created_by,access_schema_version)
       VALUES($1,$2,$3::jsonb,$4,3)`,[record.approachId,record.parkingId,canonicalJson(record),actor]);
+    await retainPathSections(client,actor,mutation.mutationId,record.segments.flatMap(s=>s.sections),{kind:'APPROACH',id:record.approachId,revision});
     const active=new Set(record.retiredAt?[]:record.owners.map(owner=>associationKey(owner.sectorId,owner.pathId)));
     const existing=(await client.query<{sector_id:string;path_id:string}>(`SELECT sector_id,path_id FROM rockdev.shared_approach_owners
       WHERE approach_id=$1 AND retired_at IS NULL FOR UPDATE`,[record.approachId])).rows;

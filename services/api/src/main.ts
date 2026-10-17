@@ -1,3 +1,5 @@
+import {HttpPlatformOsm} from './platform-osm.js';
+import {osmOrigin} from './rockdev/osm-client.js';
 import {startPublicScoutingContextCache} from './rockdev/catalog-scouting-cache.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {HttpReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
@@ -101,6 +103,8 @@ const mapCatalog = config.mapCatalogFile
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const server = createServer({
+  platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
+  osm:{origin:osmOrigin(process.env.ROCKDEV_OSM_ORIGIN??'https://www.openstreetmap.org'),publishingEnabled:process.env.ROCKDEV_OSM_PUBLISH_ENABLED==='true'},
   catalogScoutingContext:new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),
   ...(reviewedFactBoundary?{reviewedFactBoundary}:{}),
   pool,

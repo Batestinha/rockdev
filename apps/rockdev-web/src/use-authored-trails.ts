@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {TrailFieldsSchema,trailFields,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
+import {TrailFieldsSchema,trailFields,joinApproachCoordinates,type ApproachSection,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {loadTrail,loadTrailPage,saveTrail,TrailRequestError} from './trail-api.js';
 import {newTrailDraft,trailDrawingCoordinates,TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
@@ -14,7 +14,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
   const [open,setOpen]=useState(false),[editing,setEditing]=useState(false),[draft,setDraft]=useState<TrailDraft>(),[selectedId,setSelectedId]=useState<string>();
   const [records,setRecords]=useState<TrailRecord[]>([]),[searchRecords,setSearchRecords]=useState<TrailRecord[]>([]),[search,setSearch]=useState('');
   const [selectedRecord,setSelectedRecord]=useState<TrailRecord>(),[revision,refresh]=useState(0),[busy,setBusy]=useState(false);
-  const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[limited,setLimited]=useState(false),[searchLimited,setSearchLimited]=useState(false);
+  const [loadError,setLoadError]=useState<string>(),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[limited,setLimited]=useState(false),[searchLimited,setSearchLimited]=useState(false);
   const [conflict,setConflict]=useState<{current:TrailRecord;item?:TrailJournalItem}>(),[draftSaved,setDraftSaved]=useState(false);
   const draftRef=useRef(draft);draftRef.current=draft;
   const write=useRef(Promise.resolve()),generation=useRef(0),retry=useRef<{signature:string;operation:RockdevOfflineTrailOperation}|undefined>(undefined),inspectGeneration=useRef(0);
@@ -51,8 +51,8 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
         const result=await loadTrailPage({bbox,...(cursor?{cursor}:{})},abort.signal);next.push(...result.records);
         cursor=result.nextCursor??undefined;if(!cursor)break;
       }
-      abort.signal.throwIfAborted();setRecords(next);setLimited(!!cursor);
-    })().catch(cause=>{if(!abort.signal.aborted)setError(cause instanceof Error?cause.message:'Trails could not load.');});},200);
+      abort.signal.throwIfAborted();setRecords(next);setLoadError(undefined);setLimited(!!cursor);
+    })().catch(cause=>{if(!abort.signal.aborted)setLoadError(cause instanceof Error?cause.message:'Trails could not load.');});},200);
     return()=>{clearTimeout(timer);abort.abort();};
   },[active,enabled,offline.online,viewKey,revision]);
   useEffect(()=>{
@@ -68,7 +68,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
       if(!current.has(record.trailId)||current.get(record.trailId)!.revision<=record.revision)current.set(record.trailId,record);
     return trailJournalRecords([...current.values()],offline.queue,actor);
   },[saved,records,searchRecords,selectedRecord,offline.online,offline.queue,actor]);
-  const visibleItems=useMemo(()=>items.filter(item=>(!item.record.retiredAt||item.status==='REVIEW')&&(!search.trim()||item.record.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))),[items,search]);
+  const visibleItems=useMemo(()=>items.filter(item=>(!item.record.retiredAt||item.status==='REVIEW')&&(!search.trim()||(item.record.name??'').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))),[items,search]);
   const rendered=useMemo(()=>authoredTrailFeatures(enabled?items.filter(item=>!item.record.retiredAt).map(item=>item.record):[],viewport?.zoom??12),[enabled,items,viewport?.zoom]);
   const selected=items.find(item=>item.record.trailId===selectedId);
   const toggle=useCallback((value:boolean)=>{setEnabled(value);try{localStorage.setItem(key,String(value));}catch{}},[key]);
@@ -96,10 +96,10 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
       setNotice('Trail saved.');if(offline.unlocked)void offline.saveTrailsOffline([result.record.trailId]).catch(()=>setNotice('Trail saved. Download it again to refresh the offline copy.'));}
     setSelectedId(operation.trailId);refresh(value=>value+1);
   };
-  const save=async(recovery?:{batchId:string;operationId:string;revisionKey:string})=>{
+  const save=async(recovery?:{batchId:string;operationId:string;revisionKey:string},sections?:ApproachSection[])=>{
     if(!draft)return;setBusy(true);setError(undefined);
     try{const fields=TrailFieldsSchema.parse({name:draft.name,notes:draft.notes,difficulty:draft.difficulty,
-        geometry:{type:'LineString',coordinates:trailDrawingCoordinates(draft.history.present)}});
+        ...(sections?{sections}:{}),geometry:{type:'LineString',coordinates:sections?joinApproachCoordinates(sections.map(s=>s.coordinates)):trailDrawingCoordinates(draft.history.present)}});
       const signature=JSON.stringify([draft.trailId,draft.base?.revision,fields,recovery]);
       const operation=retry.current?.signature===signature?retry.current.operation:(!draft.base?
         {kind:'TRAIL_CREATE' as const,...fields,trailId:draft.trailId,operationId:crypto.randomUUID(),observedAt:new Date().toISOString()}:
@@ -142,9 +142,9 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
       catch(cause){setError(cause instanceof Error?cause.message:String(cause));return previous;}});
   };
   return {enabled,toggle,open,setOpen,editing,setEditing,draft,changeDraft,draftSaved,selected,inspect,begin,edit,review,
-    busy,error,notice,search,setSearch,items:visibleItems,limited:limited||rendered.limited,searchLimited,
+    busy,error,loadError,notice,search,setSearch,items:visibleItems,limited:limited||rendered.limited,searchLimited,
     features:rendered.features,conflict,acceptCurrentBase,
-    save:async()=>{await save(recovery);},discard:async()=>{try{await clearDraft();setRecovery(undefined);}catch(cause){setError(String(cause));}},
+    saveSections:async(sections:ApproachSection[])=>{await save(recovery,sections);},save:async()=>{await save(recovery);},discard:async()=>{try{await clearDraft();setRecovery(undefined);}catch(cause){setError(String(cause));}},
     saveAsNew:async()=>{if(!draft)return;try{await clearDraft();const {base:_base,...fields}=draft;setDraft({...fields,trailId:crypto.randomUUID()});setEditing(true);setRecovery(undefined);}catch(cause){setError(String(cause));}},
     retire,download:async(ids:readonly string[])=>{setBusy(true);try{await offline.saveTrailsOffline(ids);setNotice('Trails saved for offline use.');}
       catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}},

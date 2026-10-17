@@ -1,3 +1,4 @@
+import {PathAuthoringContext} from './path-authoring-context.js';
 import {ScannerDetectorsPanel} from './ScannerDetectorsPanel.js';
 import {candidateMatchesRecordKind} from './map-vector-filter.js';
 import {CoordinateDetailsPanel} from './CoordinateDetailsPanel.js';
@@ -540,6 +541,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects,{threeD:viewMode!=='DGT_2D',rockTypes:raster.rockTypes});
   const authoredTrails=useAuthoredTrails(active&&mainView==='map',viewport);
   const canEditTrails=offline.online?bootstrap?.capabilities.canCurate===true:authoredTrails.canCapture;
+  useEffect(()=>{if(window.location.pathname==='/osm-callback')authoredTrails.setOpen(true);},[]);
   const officialRoutes=useAuthorityRoutes(mapCatalog,offline.online,active&&mainView==='map',viewport,portablePackRevision);
   const geologyRevision=thematic.layers.find(layer=>layer.key==='geology.rock-types')?.geologyRevision??undefined;
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
@@ -982,7 +984,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>
       value.sectorId===sectorId&&!value.retiredAt)){
       const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
-      const choice={approachId:approach.approachId,pathId:path.pathId,name:approach.name,preferred:owner.preferred,
+      const choice={approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred:owner.preferred,
         preferenceTier:owner.preferenceTier};
       for(const segmentId of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
         const coordinates=joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),signature=JSON.stringify(coordinates),retained=lines.get(signature);
@@ -1239,6 +1241,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[effectiveViewMode,activeRasterStates,raster.setThreeDStates,raster.setStates]);
   const visibleRasters=raster.layers.filter(layer=>activeRasterStates.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom));
+  const pathSource:import('@topomare/rockdev-contracts').PathSource={sourceId:effectiveViewMode!=='DGT_2D'?'google-photorealistic':('map-display:'+mapAppearance.twoD.basemap).slice(0,240),
+    edition:effectiveViewMode!=='DGT_2D'?'current':String(mapCatalog?.catalogVersion??'unknown').slice(0,240),kind:'IMAGERY',permission:effectiveViewMode!=='DGT_2D'?'BLOCKED':'UNKNOWN',recordedAt:new Date().toISOString()};
+  const pathSources:import('@topomare/rockdev-contracts').PathSource[]=[pathSource,...visibleRasters.flatMap(layer=>layer.sources.map(source=>({sourceId:source.sourceId,
+    edition:source.sourceSha256,kind:'IMAGERY' as const,permission:'UNKNOWN' as const,permissionReference:source.license,recordedAt:new Date().toISOString()})))].slice(0,32);
   const mapAttributions=workspaceMapAttributions(displayMapCatalog,mapAppearance.twoD.basemap,effectiveViewMode==='DGT_2D',
     !!((osm.layers.trails||osm.layers.viaFerratas)&&osmTrails.length||osmPoisAvailable&&(osm.layers.roads||osm.layers.pois)),visibleRasters);
   mapAttributions.push(...thematic.layers.filter(l=>thematic.states.some(s=>s.id===l.id&&s.visible)).flatMap(l=>l.sourceUrl?[{text:l.attribution,url:l.sourceUrl}]:[]));
@@ -2239,8 +2245,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </aside>
       </div>
 
+      <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
         onOpenOffline={()=>{setOfflinePanelOpen(true);openPanelFull();}}/>
+      </PathAuthoringContext.Provider>
       <WorkspacePanel title={t('Choose an object')} open={!offlinePanelOpen&&!!mapHits&&mainView==='map'}
         compact={compactLayout&&sheetDetent==='peek'} onBack={backMapSelection} onClose={closeMapSelection}>
         {mapHits?<MapHitChooser collection={mapHits} onSelect={selectMapHit} onHighlight={setHighlightedHit} onZoom={zoomToMapHits}/>:null}
@@ -2330,12 +2338,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained. Use Busted to record that this object is absent.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} />
             ) : null}
             </>:null}
-            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<WorkspaceApproachMapContext.Provider value={setAccessMap}>
+            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source}}><WorkspaceApproachMapContext.Provider value={setAccessMap}>
               <RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace}
               online={offline.online} canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
               {...(selectedSectorAccess?{sharedAccess:selectedSectorAccess}:{})} onSharedAccess={setSelectedSectorAccess}
               onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}/>
-            </WorkspaceApproachMapContext.Provider>:null}
+            </WorkspaceApproachMapContext.Provider></PathAuthoringContext.Provider>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
