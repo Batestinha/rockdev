@@ -137,3 +137,10 @@ export * from './rockdev-trails.js';
 export * from './rockdev-offline-trails.js';
 export * from './rockdev-dataset-refresh.js';
 export * from './rockdev-land-editions.js';
+
+export * from './shared-rockdb/spatial-observations.js';
+export * from './shared-rockdb/canonical-facts-json.js';
+export * from './reviewed-publication.js';
+export * from './catalog-scouting-context.js';
+export * from './scanner-detectors.js';
+export * from './scanner-benchmark.js';

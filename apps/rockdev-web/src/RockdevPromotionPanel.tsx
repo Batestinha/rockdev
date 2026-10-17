@@ -1,3 +1,4 @@
+import {ReviewedFactsPanel} from './ReviewedFactsPanel.js';
 import {useLanguage} from './language.js';
 import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevCurrentPlacePromotionSnapshot, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Tag, Typography } from "antd";
@@ -8,7 +9,7 @@ import { loadPromotionHistory,loadPromotionReadiness,createPromotionSnapshot, lo
 import {sharedApproachesEnabled} from './combined-features.js';
 import {PromotionMediaPreview} from './PromotionMediaPreview.js';
 
-export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewConfigurationError }: {
+function LegacyPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewConfigurationError }: {
   place: RockdevPlaceV4;
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
@@ -145,4 +146,10 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         </Space>} /> : null}
     </Space>
   </Card>;
+}
+
+export function RockdevPromotionPanel(props:Parameters<typeof LegacyPromotionPanel>[0]){
+  return <Space direction="vertical" style={{width:'100%'}}><ReviewedFactsPanel place={props.place}/>
+    <Collapse items={[{key:'legacy',label:'Previous catalog publications and topo transfers',children:<LegacyPromotionPanel {...props}/>}]} />
+  </Space>;
 }

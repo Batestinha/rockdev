@@ -62,9 +62,9 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     )`);
   const terrainScanPending = discoveryEnabled && await exists(`SELECT 1 FROM rockdev.discovery_jobs j
     JOIN rockdev.national_processing_control p USING(territory)
-    WHERE j.kind='SCAN' AND rockdev.scanning_job_allowed(j)
+    WHERE (j.kind='SCAN' OR (j.kind='EVALUATE' AND j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1')) AND rockdev.scanning_job_allowed(j)
       AND ((j.state='RUNNING' AND j.lease_until>clock_timestamp()) OR
-        (NOT p.paused AND (j.territory<>'MAINLAND' OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j))
+        ((NOT p.paused OR j.kind='EVALUATE') AND (j.kind='EVALUATE' OR j.territory<>'MAINLAND' OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j))
           AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())))`);
   const detectorClass = async (manual) => discoveryEnabled && await exists(`SELECT 1
@@ -72,7 +72,8 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     WHERE (rockdev.scanning_job_allowed(j) OR (j.kind='REGISTER_SOURCE' AND j.state='QUEUED'
         AND rockdev.scanning_job_selected(j) AND NOT EXISTS (
           SELECT 1 FROM rockdev.discovery_registration_input_preparations prepared WHERE prepared.job_id=j.id)))
-      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
+      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))
       AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND rockdev.discovery_manual_job(j) IS ${manual ? "TRUE" : "FALSE"}`);

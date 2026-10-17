@@ -1,3 +1,4 @@
+import {detectorLabels} from './ScannerDetectorsPanel.js';
 import {PointCloudEvidence} from './PointCloudEvidence.js';
 import {useLanguage} from './language.js';
 import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
@@ -48,6 +49,13 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <Tag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
+      {candidate.detectionEvidence?<Alert type={candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'info':'success'}
+        message={t(candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'Environment prospect':'Observed climbing geometry')}
+        description={<Space direction="vertical"><span>{candidate.detectionEvidence.detectors.map(d=>t(detectorLabels[d])).join(' · ')}</span>
+          <span>{t(candidate.detectionEvidence.sourceSupport.extent==='PARTIAL'?'Partial surface extent':candidate.detectionEvidence.sourceSupport.extent==='INFERRED'?'Inferred area extent':'Observed surface extent')} · {t(candidate.detectionEvidence.evaluation.landing==='MEASURED'?'Landing geometry measured':'Landing unresolved')} · {t('Access unknown')}</span>
+          <span>{t('Geometry evidence score')} {candidate.detectionEvidence.evaluation.geometryConfidence.toFixed(2)} · {t('Climbing suitability needs field review')}</span>
+          {candidate.sourceFace?<span>{t('The source cliff and the receiving area are separate geometries.')}</span>:null}
+        </Space>}/>:null}
       {candidate.scannerRevision?<Typography.Text>{t('Scanner revision')}: {t(candidate.scannerRevision.label)} · {candidate.scannerRevision.id.slice(0,12)}</Typography.Text>:null}
       {candidate.scannerRevision&&!candidate.scannerRevision.current&&!candidate.superseded?<Alert type="warning" message={t('Older scanner result. Prefer a current scan before creating a place.')}/>:null}
       {candidate.superseded?<Alert type="info" message={t('Superseded by newer scan evidence. This historical detection is read-only.')}/>:null}
@@ -63,7 +71,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron slope") : t("Base slope")}</th><td>{t("{value1} mean · {value2} p90", {value1: metric(candidate.metrics.baseMeanSlopeDegrees,"°"), value2: metric(candidate.metrics.baseP90SlopeDegrees,"°")})}</td></tr>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron step") : t("Base step")}</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
-      {candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">{t("{value1} predictions require an exposed height of 2–10 m. The measured value and its uncertainty are shown above.", {value1: candidate.candidateKind==="BOULDER" ? t("Boulder") : t("Short-cliff")})}</Typography.Text>:<Typography.Text type="secondary">{t("Source cliff over 20 m: rockfall search locations require a measured source cliff height strictly above 20 m. The source cliff height is not the height of a detected boulder. Record individual boulders separately when found.")}</Typography.Text>}
+      {candidate.detectionEvidence?<Typography.Text type="secondary">{t(candidate.detectionEvidence.scope==='AREA'?'Individual boulders and their heights remain unverified in this scouting area.':'Visible geometry generates this candidate; unresolved faces or landings remain unknown.')}</Typography.Text>:candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">{t("{value1} predictions require an exposed height of 2–10 m. The measured value and its uncertainty are shown above.", {value1: candidate.candidateKind==="BOULDER" ? t("Boulder") : t("Short-cliff")})}</Typography.Text>:<Typography.Text type="secondary">{t("Source cliff over 20 m: rockfall search locations require a measured source cliff height strictly above 20 m. The source cliff height is not the height of a detected boulder. Record individual boulders separately when found.")}</Typography.Text>}
       {candidate.measurementStatus?<Typography.Paragraph type="secondary">
         {t(candidate.measurementStatus.height==='LOWER_BOUND'?'Height is a lower bound from the observed face; the cliff may extend farther.':'Height is an estimate from local point relief.')}<br/>
         {t('Base measurements do not determine whether a rock is detected.')}

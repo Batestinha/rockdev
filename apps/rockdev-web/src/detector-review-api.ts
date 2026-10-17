@@ -33,7 +33,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
   const seenCursors=new Set<string>();
   while(candidates.size<5000) {
     signal?.throwIfAborted();const query=new URLSearchParams({west:String(input.west),south:String(input.south),east:String(input.east),north:String(input.north),
-      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'8'});
+      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'9'});
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
     if(input.scannerRevisions)query.set('scannerRevisions',input.scannerRevisions.length?input.scannerRevisions.join(','):'none');
     if(input.currentRevision)query.set('currentRevision',input.currentRevision);
@@ -72,7 +72,7 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
   }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=8`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=9`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {

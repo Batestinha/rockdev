@@ -353,7 +353,7 @@ export class DiscoveryWorker {
     }
     const work=DiscoveryWorkSchema.parse(claimed);
     if((work.kind==="SCAN"&&(!work.payload.terrain||work.payload.imagery||work.payload.models?.visual))||
-      ((work.kind==="TRAIN"||work.kind==="EVALUATE")&&work.payload.snapshot.modality!=="LIDAR")||
+      ((work.kind==="TRAIN"||work.kind==="EVALUATE")&&"snapshot" in work.payload&&work.payload.snapshot.modality!=="LIDAR")||
       (work.kind==="PUBLISH_MAP_LAYERS"&&work.payload.modality!=="LIDAR"))
       throw new Error("Image scanner is retired; only LiDAR work is supported");
     if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
@@ -381,6 +381,7 @@ export class DiscoveryWorker {
       await this.stage('STARTING');
       let receipt:unknown;
       if(work.kind==="SCAN")receipt=await this.scan(work,directory,controller.signal,started);
+      else if(work.kind==="EVALUATE"&&"scan" in work.payload)receipt=await this.scan({...work,kind:"SCAN",payload:work.payload.scan},directory,controller.signal,started);
       else if(work.kind==='REFRESH_PRIORITIES') {
         let result:ReturnType<typeof DiscoveryPriorityBatchSchema.parse>;
         do {

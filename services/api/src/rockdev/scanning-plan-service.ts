@@ -2,14 +2,16 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {
   ScanningPlanStatusSchema,ScanningCellPreviewSchema,ScanningPlanSchema,ScanningPlanPreviewRequestSchema,ScanningPlanApplyRequestSchema,ScanPolicyMaskSchema,
-  scanningLeaves,DiscoveryModelArtifactSchema, type ScanningPlan,type ScanPolicyMask,type ScanningStage,
+  scanningLeaves,DiscoveryModelArtifactSchema,ScannerDetectorSelectionV1Schema, type ScanningPlan,type ScanPolicyMask,type ScanningStage,
 } from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {discoveryScanConfiguration,discoveryPointPolicy} from './discovery-scan-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
+import {activeDetectorSelection} from './scanner-detector-service.js';
 
 const InputSchema=z.object({
+  detectors:ScannerDetectorSelectionV1Schema.optional(),
   engine:z.enum(['LEGACY','POINT_CLOUD_V1']).optional(),waterSnapshotId:z.string().nullable().optional(),
   geologySnapshotIds:z.array(z.string()).max(32),settlementSnapshotId:z.string().nullable(),mainlandBoundaryId:z.string().uuid(),
   geologyRankingSnapshotIds:z.array(z.string()).max(32).optional(),
@@ -79,7 +81,8 @@ export async function captureScanningInputs(db:DiscoveryDatabase,modalities:Scan
     const revision=(await db.query<{generation:string;scanner:string}>("SELECT nextval('rockdev.discovery_result_generation') generation,rockdev.discovery_current_scanner_revision() scanner")).rows[0]!;
     if(!revision.scanner)discoveryFail('scanner_revision_required','Activate a retained scanner revision before preparing scans');
     const generation=Number(revision.generation);
-    return {...inputs,models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',pointPolicy:discoveryPointPolicy,engine:'POINT_CLOUD_V1',coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision.scanner}};
+    const detectors=await activeDetectorSelection(db);
+    return {...inputs,...(detectors?{detectors}:{}),models:{LIDAR:{},VISUAL:{}},modelRevisions:{LIDAR:'point-cloud-v1',VISUAL:'retired'},configuration:{...inputs.configuration,policyVersion:'point-cloud-v1',pointPolicy:detectors?.policy??discoveryPointPolicy,engine:'POINT_CLOUD_V1',coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision.scanner}};
   }
   return inputs;
 }

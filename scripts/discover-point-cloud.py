@@ -251,8 +251,12 @@ def component_indices(coordinates, radius=1.0):
     return [order[cuts[i]:cuts[i + 1]] for i in range(count) if cuts[i + 1] - cuts[i] >= 12]
 
 
-def detect(points, owner, configuration, excluded, to_geo, diagnostics=None):
+def detect(points, owner, configuration, excluded, to_geo, diagnostics=None, selection=None):
     counters = diagnostics if diagnostics is not None else Counter()
+    if selection is not None:
+        from climbing_feature_detection import detect_candidates as detect_features
+        return detect_features(points, owner, configuration, excluded, to_geo,
+            neighbourhood_features, robust_base, component_indices, counters, selection)
     return detect_candidates(points, owner, configuration, excluded, to_geo,
         neighbourhood_features, robust_base, component_indices, counters)
 
@@ -342,6 +346,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
         return {"status": "CHECKPOINT", "resourceWait": bool(str(pause)), "checkpoint": str(checkpoint), "resources": {"peakRssMiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024}}
     try:
         for x, y in windows[completed:]:
+            window_started = time.monotonic()
             progress(directory,'GEOMETRY',completed,len(windows))
             if should_yield(started + max(0, time_budget-60)):
                 save_checkpoint()
@@ -358,7 +363,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
             assessed = assessed_coverage(points, owner, excluded)
             if assessed is not None:
                 coverage_parts.append(assessed)
-            for candidate, excerpt in detect(points, owner, work["configuration"], excluded, to_geo, diagnostics):
+            for candidate, excerpt in detect(points, owner, work["configuration"], excluded, to_geo, diagnostics, work.get("detectors")):
                 if len(candidates) >= 1000:
                     raise ValueError("CANDIDATE_BOUND: subdivide dense candidate coverage")
                 candidates.append(candidate)
@@ -376,6 +381,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
                         used += len(blob)
                     elif blob is not None:
                         candidate_points[key] = (None, original, count)
+            diagnostics['maximumWindowMilliseconds'] = max(diagnostics['maximumWindowMilliseconds'], round((time.monotonic()-window_started)*1000))
             completed += 1
             if completed % 8 == 0:
                 save_checkpoint()
@@ -409,14 +415,18 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
             "sourceSha256s": sorted({a["sha256"] for a in assets}), "meanPointSpacingMetres": source["resolutionMetres"],
             "windowsCompleted": len(windows), "windowsTotal": len(windows), "coverage": coverage}
         write_json(directory / "point-measurement.json", measurement)
-        statistics = {"complete": True, "windowsCompleted": len(windows), "windowsTotal": len(windows),
-            "policyMaskSha256": mask["sha256"], "pointPolicy": POLICY, "totalCorePoints": total_core,
+        algorithm = None
+        if work.get('detectors'):
+            from climbing_feature_detection import algorithm_sha256
+            algorithm = algorithm_sha256()
+        statistics = {**({'algorithmSha256': algorithm, 'shadow': work['detectors'].get('shadow', False)} if algorithm else {}), "complete": True, "windowsCompleted": len(windows), "windowsTotal": len(windows),
+            "policyMaskSha256": mask["sha256"], "pointPolicy": work.get("detectors", {}).get("policy", POLICY), "totalCorePoints": total_core,
             "eligibleCorePoints": eligible_core, "excludedCorePoints": excluded_core,
             "minimumBoulderHeightMetres": 2, "maximumBoulderHeightMetres": 10,
             "minimumLowCliffHeightMetres": 2, "maximumLowCliffHeightMetres": 10,
-            "apronMinimumSourceHeightExclusiveMetres": 20, "apronPolicy": "point-source-face-v2",
+            "apronMinimumSourceHeightExclusiveMetres": 20, "apronPolicy": "connected-receiving-terrain-v1" if work.get("detectors") else "point-source-face-v2",
             "diagnosticsVersion": "point-stage-counts-v2", **{f"diagnostic_{k}":v for k,v in diagnostics.items()},
-            "excerptBytes": used, "omittedExcerpts": len(omitted), "scoreMeaning": "RANKING_NOT_PROBABILITY"}
+            "maximumWindowSeconds": diagnostics["maximumWindowMilliseconds"]/1000, "excerptBytes": used, "omittedExcerpts": len(omitted), "scoreMeaning": "RANKING_NOT_PROBABILITY"}
         result = {"schemaVersion": 1, "contract": "topomare.rockdev.discovery-native-run.v1", "modality": "LIDAR", "engine": ENGINE,
             "sourceEvidence": {"sourceId": source["sourceId"], "sourceSha256": preparation["sourceManifestSha256"], "format": "LAS_LAZ",
                 "crs": crs, "resolutionMetres": source["resolutionMetres"], "metricBounds": [w-CONTEXT,s-CONTEXT,e+CONTEXT,n+CONTEXT], "coreBounds": [w,s,e,n]},

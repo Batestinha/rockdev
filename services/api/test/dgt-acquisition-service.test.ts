@@ -137,13 +137,14 @@ describe("DGT catalog mainland review", () => {
 
 describe("DGT acquisition queue", () => {
   it("materializes acquisition eligibility before reading preview and network queues", async () => {
-    const query = vi.fn().mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ pending: false }] });
+    const query = vi.fn().mockResolvedValue({ rows: [], rowCount: 0 });
     const service = new RockdevDgtAcquisitionService({ query } as never);
 
     await expect(service.nextPreviewRequest()).resolves.toBeUndefined();
     await expect(service.networkWorkPending()).resolves.toBe(false);
-    for (const [sql] of query.mock.calls) {
+    const eligibilityQueries=query.mock.calls.filter(([sql])=>String(sql).includes("eligible_ids AS MATERIALIZED"));
+    expect(eligibilityQueries).toHaveLength(2);
+    for (const [sql] of eligibilityQueries) {
       expect(String(sql)).toContain("automatic_frontier AS MATERIALIZED");
       expect(String(sql)).toContain("eligible_ids AS MATERIALIZED");
       expect(String(sql)).not.toContain("NOT rockdev.scanning_acquisition_allowed");
@@ -155,8 +156,8 @@ describe("DGT acquisition queue", () => {
       if (sql === "BEGIN" || sql === "COMMIT" || sql.includes("pg_advisory_xact_lock") || sql === 'SELECT singleton FROM rockdev.scanning_control FOR UPDATE') {
         return Promise.resolve({ rows: [] });
       }
-      if (sql.includes("WHERE latest.state IN")) return Promise.resolve({ rows: [] });
-      if (sql.includes("WHERE job.id = coalesce")) {
+      if (sql.includes("WHERE latest.state IN") || sql.includes("WITH batches AS MATERIALIZED") || sql.includes("dgt_claim_live(id)")) return Promise.resolve({ rows: [], rowCount: 0 });
+      if (sql.includes("WHERE job.id=ANY")) {
         expect(sql).toContain("progress.completed_item_count");
         expect(sql).toContain("progress.actual_bytes");
         expect(sql).not.toMatch(/coalesce\(progress\.(?:completed_item_count|actual_bytes),\s*0\)/iu);

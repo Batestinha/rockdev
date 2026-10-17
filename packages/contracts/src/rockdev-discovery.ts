@@ -1,3 +1,4 @@
+import {ScannerDetectionEvidenceV1Schema} from './scanner-detectors.js';
 import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import {ImageryOverviewPayloadSchema,ImageryOverviewReceiptSchema} from './rockdev-imagery-overviews.js';
 import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
@@ -14,7 +15,7 @@ import {
   DiscoveryTrainingReceiptSchema,
 } from "./rockdev-discovery-learning.js";
 
-export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"]);
+export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
 export const DiscoveryPointMeasurementStatusSchema=z.object({
@@ -33,6 +34,7 @@ export const DiscoveryNativeCandidateSchema = z.object({
   stableKey: z.string().min(1).max(255), kind: DiscoveryKindSchema, location: GeoJsonPointSchema,
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
   metrics: DiscoveryMetricsSchema, score: z.number().min(0).max(1),
+  detectionEvidence:ScannerDetectionEvidenceV1Schema.optional(),
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   pointEvidence:z.record(z.number().finite()).optional(),
   reasonCodes: z.array(z.string().min(1).max(120)).max(64), reviewFlags: z.array(z.string().min(1).max(120)).max(64),
@@ -138,13 +140,16 @@ export const DiscoveryAcquisitionStartSchema=z.object({boundaryId:UuidSchema,con
 export const DiscoveryPriorityReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.priority-evaluation.v1'),
   status:z.enum(['CHECKPOINT','COMPLETED']),revision:z.number().int().positive(),evaluated:z.number().int().nonnegative(),total:z.number().int().nonnegative(),
   imageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),resources:DiscoveryResourceUsageSchema}).strict();
+export const ScannerShadowEvaluationPayloadV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdev.scanner-shadow-evaluation.v1'),
+  benchmarkId:UuidSchema,caseId:z.string().min(1).max(240),scan:DiscoveryScanPayloadSchema}).strict()
+  .refine(v=>v.scan.detectors?.shadow===true,'Evaluation must explicitly isolate unqualified detectors from discovery results');
 export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
   z.object({...workBase,kind:z.literal('PUBLISH_IMAGERY_OVERVIEW'),payload:ImageryOverviewPayloadSchema}).strict(),
   z.object({...workBase,kind:z.literal("REFRESH_PRIORITIES"),payload:z.object({revision:z.number().int().positive()}).strict()}).strict(),
   z.object({ ...workBase, kind: z.literal("PUBLISH_MAP_LAYERS"), payload: MapPublicationPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("TRAIN"), payload: DiscoveryTrainingPayloadSchema }).strict(),
-  z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: DiscoveryEvaluationPayloadSchema }).strict(),
+  z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: z.union([DiscoveryEvaluationPayloadSchema,ScannerShadowEvaluationPayloadV1Schema]) }).strict(),
   z.object({ ...workBase, kind: z.literal("REGISTER_SOURCE"), payload: DiscoverySourceWorkPayloadSchema }).strict(),
 ]);
 export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
@@ -165,6 +170,7 @@ export type DiscoveryScannerHistory=z.infer<typeof DiscoveryScannerHistorySchema
 export const DiscoveryMapMarkerSchema = z.object({
   candidateId: UuidSchema, objectId: UuidSchema, location: GeoJsonPointSchema, candidateKind: DiscoveryKindSchema,
   scannerRevision:DiscoveryScannerRevisionSchema.optional(),superseded:z.boolean().optional(),
+  detectionEvidence:ScannerDetectionEvidenceV1Schema.optional(),
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
   modalities: z.array(DiscoveryModalitySchema).min(1).max(2), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),

@@ -30,6 +30,9 @@ const pinned=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
     (j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'imagery'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR
      j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))
+ OR EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='EVALUATE' AND j.state IN('QUEUED','RUNNING')
+   AND j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1'
+   AND j.payload#>'{scan,terrain,source,assets}' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))
  OR EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacement_requests r JOIN rockdev.discovery_jobs j ON j.id=r.job_id
    WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_polygon_replacements p WHERE p.job_id=r.job_id)
      AND j.payload->'terrain'->'source'->'assets' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)))

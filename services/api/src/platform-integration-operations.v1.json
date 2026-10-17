@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "6a48d1d434e48eb0caf83683e135c15d47b17b69af13baef736cb0e5ffe52549",
+  "catalogueSha256": "04c58246b879a94506e89494bb027b72c098b68e1a3f26b1092fcd9e3713e123",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2566,6 +2566,66 @@
       "parameterPatterns": {
         "key": "[A-Za-z][A-Za-z0-9.-]{0,119}"
       }
+    },
+    {
+      "id": "rockdev.get.v1.rockdev.places.by-placeId.reviewed-facts",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/places/:placeId/reviewed-facts",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.rockdev.places.by-placeId.reviewed-facts.prepare",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/places/:placeId/reviewed-facts/prepare",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.rockdev.reviewed-facts.by-snapshotId.approve",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/reviewed-facts/:snapshotId/approve",
+      "parameterPatterns": {
+        "snapshotId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.catalog-scouting-context",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/catalog-scouting-context",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.scanner-detectors",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/scanner-detectors",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.scanner-benchmarks",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/scanner-benchmarks",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.scanner-detectors.evaluations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/scanner-detectors/evaluations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.scanner-detectors.qualifications",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/scanner-detectors/qualifications",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.scanner-detectors.activation",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/scanner-detectors/activation",
+      "parameterPatterns": {}
     }
   ]
 }

@@ -1,3 +1,7 @@
+import {startPublicScoutingContextCache} from './rockdev/catalog-scouting-cache.js';
+import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
+import {HttpReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
+import {ReviewedFactsService,startReviewedFactsWorker} from './rockdev/reviewed-facts-service.js';
 import { startActivityProvider } from "./activity-provider-runtime.js";
 import { readRockdevActivity } from "./activity-provider.js";
 import {startScanningMaintenance} from './rockdev/scanning-maintenance.js';
@@ -95,7 +99,10 @@ const drawpileExternalAuth = config.drawpileExternalAuth
 const mapCatalog = config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
+const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const server = createServer({
+  catalogScoutingContext:new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),
+  ...(reviewedFactBoundary?{reviewedFactBoundary}:{}),
   pool,
   access,
   actorLabels,
@@ -126,6 +133,8 @@ const server = createServer({
   ...(config.dgtAgentImageDigest ? { dgtAgentImageDigest: config.dgtAgentImageDigest } : {}),
 });
 
+const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
+const stopReviewedFactsWorker=startReviewedFactsWorker(new ReviewedFactsService(pool,reviewedFactBoundary),error=>server.log.error({err:error},'Reviewed fact delivery retained for retry'));
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const stopScanningSourceMaintenance=startScanningSourceMaintenance(pool,error=>server.log.error({err:error},'Scanning source refresh scheduling failed; active snapshot retained'));
 const stopManagedCatalogWorker=startManagedCatalogWorker(
@@ -140,6 +149,8 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
     )
   : async () => undefined;
 const shutdown = async (): Promise<void> => {
+  await stopPublicScoutingContext();
+  await stopReviewedFactsWorker();
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();
   await stopManagedCatalogWorker();

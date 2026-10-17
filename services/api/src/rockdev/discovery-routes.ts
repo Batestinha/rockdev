@@ -204,29 +204,35 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
     // Negotiate the expanded response on the existing independently authorized
     // read operation, just as place details negotiate their detail contract.
-    const {detailContract,...query}=z.object({detailContract:z.literal('8').optional()}).passthrough().parse(request.query);
-    const page=await service.map(query,signal);if(detailContract==='8')return page;
-    return {...page,candidates:page.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
+    const {detailContract,...query}=z.object({detailContract:z.enum(['8','9']).optional()}).passthrough().parse(request.query);
+    const page=await service.map(query,signal);if(detailContract==='9')return page;
+    const compatible={...page,candidates:page.candidates.filter(c=>!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(c.candidateKind)).map(({detectionEvidence:_e,...c})=>c)};
+    if(detailContract==='8')return compatible;
+    return {...compatible,candidates:compatible.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
   }));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>{
     const query=z.union([
       z.object({detail:z.literal('point-excerpt'),sha256:Sha256Schema}).strict(),
-      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.literal('8').optional()}).strict(),
+      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.enum(['8','9']).optional()}).strict(),
     ]).parse(request.query);
     reply.header('cache-control','private, no-store');
     if('detail' in query)return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
-    const candidate=await service.candidate(Id.parse(request.params).id,query.detailContract==='8');
+    const candidate=await service.candidate(Id.parse(request.params).id,['8','9'].includes(query.detailContract??''));
     if(!candidate)return reply.code(404).send({error:'candidate_missing'});
-    if(query.detailContract==='8')return candidate;
+    if(query.detailContract==='9')return candidate;
+    if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
+    const {detectionEvidence:_e,...previous}=candidate;
+    if(query.detailContract==='8')return previous;
     // Cached clients retain their strict v6 response until they load the new UI.
-    const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;
+    const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=previous;
     if(query.includeFeedback==='true')return compatible;
     const {rockfallFeedback:_,...legacy}=compatible;return legacy;
   });
   route('get','/v7/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
     const candidate=await service.candidate(Id.parse(request.params).id,true);
     if(!candidate)return reply.code(404).send({error:'candidate_missing'});
-    const {scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
+    if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
+    const {detectionEvidence:_e,scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
   });
   route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
     const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);

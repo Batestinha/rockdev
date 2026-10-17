@@ -898,7 +898,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     const candidateKinds=visibleVectorKinds.filter((kind):kind is DiscoveryMapMarker["candidateKind"]=>
-      kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="CLIFF_TO_APRON");
+      kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="CLIFF_TO_APRON"||kind==="CLIMBING_FEATURE"||kind==="SCOUTING_AREA");
     if(candidateKinds.length===0||visibleVectorStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
@@ -1169,7 +1169,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
       (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
-      (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'}
+      (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area',CLIMBING_FEATURE:'Climbing feature',SCOUTING_AREA:'Bouldering scouting area'}
         [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
         [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query]);
   useEffect(()=>{
@@ -2127,9 +2127,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       label: t(kind[0] + kind.slice(1).toLocaleLowerCase()),
                     }))} />
                   </Form.Item>
-                  {createKind==="BOULDER"?<Form.Item name="featureKind" label={t("Physical feature")} initialValue="BOULDER">
-                    <Select options={[{value:"BOULDER",label:t("Boulder")},{value:"LOW_CLIFF",label:t("Short cliff")}]}/>
-                  </Form.Item>:null}
                   <Form.Item name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
                     <Input autoFocus placeholder={t("Automatic from type and coordinates")} />
                   </Form.Item>
@@ -2307,7 +2304,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 </div>:<strong>{selectedPlace.name}</strong>}
                 <Space wrap>
                   <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</Tag>
-                  <Tag>{t(selectedPlace.kind==='BOULDER'?(selectedPlace.featureKind==='LOW_CLIFF'?'Short cliff':'Boulder'):selectedPlace.kind)}</Tag>
+                  <Tag>{t(selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>
                   <Tag>{t(selectedPlace.source==='DIRECT'?'Web entry':selectedPlace.source==='MERGIN'?'Mergin synchronized':'Detector created')}</Tag>
                 </Space>
                 <Typography.Text>{t('Coordinates')}: {selectedPlace.kind==='BOULDER'

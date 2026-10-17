@@ -130,6 +130,7 @@ services:
       ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
       ROCKDEV_ROCKDB_ORIGIN: ${ROCKDEV_ROCKDB_ORIGIN:?set RockDB origin}
       ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/rockdb-evidence-token
+      ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE: /run/secrets/reviewed-delivery-token
       ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090
       ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
       ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/media-control-token
@@ -166,6 +167,9 @@ services:
       - <<: *node-secret
         source: platform_client_secret
         target: platform-client-secret
+      - <<: *node-secret
+        source: reviewed_delivery_token
+        target: reviewed-delivery-token
       - <<: *node-secret
         source: rockdb_evidence_token
         target: rockdb-evidence-token
@@ -1417,6 +1421,8 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/detector-import-token"
   geospatial_deployment_manifest:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/geospatial-deployment-manifest"
+  reviewed_delivery_token:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/reviewed-delivery-token"
   rockdb_evidence_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/rockdb-evidence-token"
   drawpile_export_producer_token:

@@ -24,6 +24,8 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
 };
 
 export const candidatePresentation = {
+  CLIMBING_FEATURE: {label:"Climbing feature",observedLabel:"Boulder",color:"#1766b4",group:"DIRECT"},
+  SCOUTING_AREA: {label:"Bouldering scouting area",observedLabel:"Search area",color:"#007b82",group:"LOCATION"},
   BOULDER: { label: "Boulder candidate", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
   CLIFF_TO_APRON: { label: "Cliff · possible rockfall area", observedLabel: "Cliff · possible rockfall area", color: "#007b82", group: "LOCATION" },
   LOW_CLIFF: { label: "Short cliff", observedLabel: "Short cliff (2–10 m)", color: "#7046a8", group: "DIRECT" },
@@ -34,13 +36,13 @@ export const candidateGroupPresentation = {
     label: "Direct boulder detection",
     heightLabel: "2–10 m exposed height",
     description: "Shape or image evidence identifies a possible boulder or short cliff. Check its review status and supporting evidence.",
-    kinds: ["BOULDER", "LOW_CLIFF"],
+    kinds: ["BOULDER", "LOW_CLIFF", "CLIMBING_FEATURE"],
   },
   LOCATION: {
     label: "Plausible location to find boulders",
     heightLabel: "Source cliff over 20 m",
     description: "A source cliff over 20 m high indicates a possible rockfall source. Its base and any accumulation area are assessed separately; this does not establish that an individual boulder is present.",
-    kinds: ["CLIFF_TO_APRON"],
+    kinds: ["CLIFF_TO_APRON", "SCOUTING_AREA"],
   },
 } as const;
 

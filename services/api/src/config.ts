@@ -50,6 +50,7 @@ const EnvironmentSchema = z
     ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
     ROCKDEV_ROCKDB_ORIGIN: RockdbApiBaseUrlSchema,
     ROCKDEV_ROCKDB_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(10_000),
+    ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: z.string().min(1),
     ROCKDEV_CATALOG_EVIDENCE_TTL_MS: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
     ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema.optional(),
@@ -109,6 +110,7 @@ export interface ApiConfig {
   };
   rockdb: { origin: string; timeoutMs: number };
   catalogEvidence: { token: string; ttlMs: number };
+  reviewedDeliveryToken?:string;
   mediaGateway?: { controlOrigin: string; publicOrigin: string; token: string; timeoutMs: number };
   drawpileExportSource?: {
     producerToken: string;
@@ -234,6 +236,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS: environment.ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS,
     ROCKDEV_ROCKDB_ORIGIN: environment.ROCKDEV_ROCKDB_ORIGIN,
     ROCKDEV_ROCKDB_TIMEOUT_MS: environment.ROCKDEV_ROCKDB_TIMEOUT_MS,
+    ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE: environment.ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE,
     ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: environment.ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE,
     ROCKDEV_CATALOG_EVIDENCE_TTL_MS: environment.ROCKDEV_CATALOG_EVIDENCE_TTL_MS,
     ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: environment.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
@@ -343,6 +346,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
     validateProductionDatabaseUrl(databaseUrl);
   }
+  const reviewedDeliveryToken=parsed.ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE
+    ?OpaqueServiceTokenSchema.parse(await readSecret(parsed.ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE,'reviewed RockDB delivery')):undefined;
+  if(reviewedDeliveryToken&&[platformClientSecret,evidenceToken].includes(reviewedDeliveryToken))throw new Error('reviewed delivery requires its own credential');
   OpaqueServiceTokenSchema.parse(evidenceToken);
   if (platformClientSecret === evidenceToken) throw new Error("provider credentials must be distinct");
   const mediaToken = parsed.ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
@@ -410,6 +416,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     },
     rockdb: { origin: parsed.ROCKDEV_ROCKDB_ORIGIN, timeoutMs: parsed.ROCKDEV_ROCKDB_TIMEOUT_MS },
     catalogEvidence: { token: evidenceToken, ttlMs: parsed.ROCKDEV_CATALOG_EVIDENCE_TTL_MS },
+    ...(reviewedDeliveryToken?{reviewedDeliveryToken}:{}),
     ...(parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST ? {dgtAgentImageDigest: parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST} : {}),
     featureFlags: {
       spatialEpoch: parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED,

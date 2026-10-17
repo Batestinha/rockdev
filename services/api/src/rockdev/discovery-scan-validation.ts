@@ -1,3 +1,4 @@
+import {SCANNER_MODULAR_POLICY} from '@topomare/rockdev-contracts';
 import type { DiscoveryScanPayload, DiscoveryScanReceiptSchema } from "@topomare/rockdev-contracts";
 import type { z } from "zod";
 import { discoveryFail } from "./discovery-support.js";
@@ -123,6 +124,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
 
 function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
   const preparation=payload.terrain,measurement=receipt.pointMeasurement;
+  const modular=payload.detectors;
   const independent=payload.configuration.pointPolicy===discoveryPointPolicy;
   if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||
     payload.models?.lidar||payload.models?.visual||payload.imagery||receipt.noData?.length||receipt.scenes?.length||receipt.measurements?.length||
@@ -139,7 +141,7 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
   const sameBounds=(bounds:readonly number[]|undefined)=>bounds?.length===4&&bounds.every((v,i)=>v===p.cell.bounds[i]);
   if(run.sourceEvidence.sourceId!==p.source.sourceId||run.sourceEvidence.sourceSha256!==p.sourceManifestSha256||run.sourceEvidence.crs!==p.source.nativeCrs||
     !sameBounds(run.sourceEvidence.coreBounds)||m.sourceId!==p.source.sourceId||m.sourceSha256!==p.sourceManifestSha256||m.crs!==p.source.nativeCrs||!sameBounds(m.coreBounds)||
-    m.maskSha256!==p.scanPolicyMask!.sha256||run.statistics.policyMaskSha256!==m.maskSha256||run.statistics.pointPolicy!==(independent?discoveryPointPolicy:'supported-surfaces-v1')||
+    m.maskSha256!==p.scanPolicyMask!.sha256||run.statistics.policyMaskSha256!==m.maskSha256||run.statistics.pointPolicy!==(modular?SCANNER_MODULAR_POLICY:independent?discoveryPointPolicy:'supported-surfaces-v1')||
     run.statistics.complete!==true||run.statistics.windowsCompleted!==m.windowsCompleted||run.statistics.windowsTotal!==m.windowsTotal||
     run.statistics.eligibleCorePoints!==m.eligibleCorePoints||run.statistics.totalCorePoints!==m.totalCorePoints||run.statistics.excludedCorePoints!==m.excludedCorePoints||m.eligibleCorePoints+m.excludedCorePoints>m.totalCorePoints||m.meanPointSpacingMetres!==p.source.resolutionMetres||!retained(measurement!.artifact)||measurement!.artifact.byteSize>5*1024**2||
     measurement!.artifact.mediaType!=='application/json'||receipt.artifacts.some(a=>a.mediaType==='image/tiff'))
@@ -152,14 +154,27 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     discoveryFail('point_coverage_support','Assessed coverage requires observed eligible points');
   const [w,s,e,n]=p.cell.bounds,h=p.cell.haloMetres;
   const expectedWindows=(Math.ceil(e/64)-Math.floor(w/64))*(Math.ceil(n/64)-Math.floor(s/64));
-  if(m.windowsTotal!==expectedWindows||run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!==(independent?'point-source-face-v2':'point-connected-gentle-base-v1'))
+  const legacyPolicyMismatch=!modular&&(run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||
+    run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||
+    run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!==(independent?'point-source-face-v2':'point-connected-gentle-base-v1'));
+  if(m.windowsTotal!==expectedWindows||legacyPolicyMismatch)
     discoveryFail('point_configuration_binding','Point run differs from its issued windows or eligibility policy');
+  if(modular&&(run.statistics.algorithmSha256!==modular.algorithmSha256||run.statistics.shadow!==modular.shadow||run.statistics.apronPolicy!=='connected-receiving-terrain-v1'))discoveryFail('detector_algorithm_binding','Detector evaluation differs from its issued implementation');
   const expected=[...new Set(p.source.assets.filter(a=>a.metricBounds[0]<e+h&&a.metricBounds[2]>w-h&&a.metricBounds[1]<n+h&&a.metricBounds[3]>s-h).map(a=>a.sha256))].sort();
   if(JSON.stringify(expected)!==JSON.stringify([...m.sourceSha256s].sort()))discoveryFail('point_source_assets','Point-cloud coverage must account for every admitted source file');
   const keys=new Set(run.candidates.map(c=>c.stableKey)),accounted=new Set<string>();
   if(keys.size!==run.candidates.length)discoveryFail('point_candidate_identity','Duplicate point candidate identity');
   for(const candidate of run.candidates){
     const height=candidate.metrics.heightMetres;
+    if(modular){
+      const evidence=candidate.detectionEvidence;
+      if(!evidence||!candidate.pointEvidence||!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.kind)||
+        (candidate.kind==='SCOUTING_AREA')!==(evidence.scope==='AREA')||evidence.detectors.some(d=>evidence.qualification[d]!==modular.qualification[d])||
+        (candidate.pointEvidence.surfacePoints??0)<1||evidence.evaluation.landing==='MEASURED'&&!candidate.base)
+        discoveryFail('detector_evidence_binding','Every proposal must retain its own detector evidence and qualification');
+      continue;
+    }
+    if(candidate.detectionEvidence)discoveryFail('detector_policy_binding','Expanded detector evidence requires the issued modular policy');
     if(!candidate.pointEvidence||height===null||(candidate.kind==='CLIFF_TO_APRON'?height<=20:height<2||height>10))
       discoveryFail('point_candidate_support','Candidates must retain point support and the requested height range');
     if(independent&&(!candidate.measurementStatus||candidate.metrics.faceSlopeDegrees===null||candidate.metrics.faceSlopeDegrees<45||

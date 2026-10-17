@@ -1,3 +1,4 @@
+import {portugueseSpatialScanner} from './language-pt-spatial-scanner.js';
 import {portugueseMapUpdates} from './language-pt-map-updates.js';
 import { publishPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
@@ -33,6 +34,7 @@ const portuguese: Record<string, string> = {
   ...portugueseNavigation,
   ...portugueseMapUpdates,
   ...portugueseDiscovery,
+  ...portugueseSpatialScanner,
   "Retry 3D": "Tentar 3D novamente",
   "Some 3D detail could not load. Loaded detail remains visible. Retry 3D to recover missing detail.": "Não foi possível carregar alguns detalhes 3D. Os detalhes carregados continuam visíveis. Tente 3D novamente para recuperar os detalhes em falta.",
   "Some 3D tiles could not be authorized. Loaded detail remains visible.": "Não foi possível autorizar alguns mosaicos 3D. Os detalhes carregados continuam visíveis.",

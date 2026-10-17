@@ -32,7 +32,7 @@ export interface MapLegendControls {
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
-const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
+const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',CLIMBING_FEATURE:'Climbing feature',SCOUTING_AREA:'Bouldering scouting area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
 function toggle<T extends string>(values:readonly T[],value:T,checked:boolean):T[]{return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);}
 export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,credits,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{

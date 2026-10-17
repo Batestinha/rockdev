@@ -164,6 +164,9 @@ export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:stri
     WHERE a.id=$1 ON CONFLICT DO NOTHING`,[cellId]);
 }
 export async function freezeJobPriority(db:DiscoveryDatabase,jobId:string) {
+  await db.query(`INSERT INTO rockdev.catalog_scouting_job_context(job_id,decision)
+    SELECT id,rockdev.catalog_scouting_job_priority(j) FROM rockdev.discovery_jobs j
+    WHERE id=$1 AND kind='SCAN' ON CONFLICT DO NOTHING`,[jobId]);
   if((await db.query('SELECT 1 WHERE rockdev.scanning_manual_only()')).rowCount){
     await db.query(`INSERT INTO rockdev.scanning_selection_admissions(selection_id,batch_id,selection_revision,job_id,decision)
       SELECT link.selection_id,link.batch_id,link.selection_revision,j.id,

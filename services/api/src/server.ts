@@ -1,3 +1,7 @@
+import {ScannerDetectorService} from './rockdev/scanner-detector-service.js';
+import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
+import {ReviewedFactsService,ReviewedFactsError} from './rockdev/reviewed-facts-service.js';
+import type {ReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
 import {RockdevTrailService} from './rockdev/trail-service.js';
 import {RockdevOfflineTrailSync} from './rockdev/offline-trail-sync.js';
 import {RockdevTrailError,OfflineTrailSelectionSchema} from '@topomare/rockdev-contracts';
@@ -289,6 +293,8 @@ export function createServer(input: {
   catalogProposals: RockdevCatalogProposalSubmitter;
   managedCatalog?: ManagedCatalogBoundary;
   catalogEvidenceToken: string;
+  reviewedFactBoundary?:ReviewedFactBoundary;
+  catalogScoutingContext?:CatalogScoutingContextService;
   catalogEvidenceTtlMs?: number;
   rockdevMediaGateway?: RockdevMediaGateway;
   drawpileExternalAuth?: DrawpileExternalAuthService;
@@ -413,6 +419,8 @@ export function createServer(input: {
   const managedCatalog = input.managedCatalog
     ? new RockdevManagedCatalogService(input.pool, input.managedCatalog)
     : undefined;
+  const scannerDetectors=new ScannerDetectorService(input.pool);
+  const reviewedFacts=new ReviewedFactsService(input.pool,input.reviewedFactBoundary);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const catalogBindings=new RockdevCatalogBindingService(input.pool,input.access,input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
@@ -544,6 +552,7 @@ export function createServer(input: {
   };
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
+    if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
     if(error instanceof RockdevTrailError)return reply.code(error.code==='trail_not_found'?404:error.code==='trail_limit'?413:409)
       .send({error:error.code,message:error.message,...(error.current?{current:error.current}:{})});
@@ -1203,6 +1212,55 @@ export function createServer(input: {
     reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   server.all("/v1/rockdev/mergin-browser-session",retiredMerginBrowserHandoff);
   server.all("/internal/v1/rockdev/mergin-browser-session/consume",retiredMerginBrowserHandoff);
+
+
+  server.get('/v1/rockdev/scanner-detectors',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    try{return await scannerDetectors.status();}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/scanner-benchmarks',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    reply.header('cache-control','private, no-store');
+    if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+    try{return await scannerDetectors.benchmark(actor.topomareUserId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/scanner-detectors/evaluations',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    try{return await scannerDetectors.evaluate(actor.topomareUserId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/scanner-detectors/qualifications',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    reply.header('cache-control','private, no-store');
+    if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+    try{return await scannerDetectors.qualify(actor.topomareUserId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/scanner-detectors/activation',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
+    reply.header('cache-control','private, no-store');
+    if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+    try{return await scannerDetectors.activate(actor.topomareUserId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.get('/v1/rockdev/catalog-scouting-context',async(request,reply)=>authorized(request,reply,'rockdev.view',async(_actor,credential)=>{
+    reply.header('cache-control','private, no-store');
+    if(!input.catalogScoutingContext)return reply.code(503).send({error:'catalog_context_not_configured'});
+    try{return await input.catalogScoutingContext.read(request.query,rockdbCredential(credential));}
+    catch(error){if(error instanceof z.ZodError)throw error;return reply.code(503).send({error:'catalog_context_unavailable'});}
+  }));
+  server.get('/v1/rockdev/places/:placeId/reviewed-facts',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    try{return await reviewedFacts.status(z.object({placeId:UuidSchema}).parse(request.params).placeId);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/places/:placeId/reviewed-facts/prepare',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    reply.header('cache-control','private, no-store');
+    if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+    try{return await reviewedFacts.prepare(actor.topomareUserId,z.object({placeId:UuidSchema}).parse(request.params).placeId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/v1/rockdev/reviewed-facts/:snapshotId/approve',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    reply.header('cache-control','private, no-store');
+    if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+    try{return await reviewedFacts.approve(actor.topomareUserId,z.object({snapshotId:UuidSchema}).parse(request.params).snapshotId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  server.post('/internal/v1/reviewed-facts/seal',{bodyLimit:8192,onRequest:async(request,reply)=>{
+    reply.header('cache-control','no-store');
+    if(request.headers.cookie||!tokenMatches(request.headers.authorization,input.catalogEvidenceToken))
+      return reply.code(401).send({error:'service_authentication_required'});
+  }},async(request,reply)=>{try{return await reviewedFacts.proof(request.body);}catch(e){return domainError(e,reply);}});
 
   server.post("/internal/v1/catalog-evidence/:proposalId", {
     onRequest: async (request, reply) => {

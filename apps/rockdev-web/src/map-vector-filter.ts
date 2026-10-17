@@ -8,6 +8,8 @@ export const mapVectorKinds = [
   "BOULDER",
   "LOW_CLIFF",
   "CLIFF_TO_APRON",
+  "CLIMBING_FEATURE",
+  "SCOUTING_AREA",
   "SECTOR",
   "AREA",
   "REGION",
@@ -49,7 +51,7 @@ export function filterMapCandidates(
   stages: readonly MapVectorStage[],
 ): DiscoveryMapMarker[] {
   const candidateKinds = new Set(kinds.filter((kind): kind is DiscoveryMapMarker["candidateKind"] =>
-    kind === "BOULDER" || kind === "LOW_CLIFF" || kind === "CLIFF_TO_APRON"));
+    kind === "BOULDER" || kind === "LOW_CLIFF" || kind === "CLIFF_TO_APRON" || kind === "CLIMBING_FEATURE" || kind === "SCOUTING_AREA"));
   const selectedStages = new Set<DiscoveryMapMarker["status"]>(stages);
   return candidates.filter((candidate) =>
     candidateKinds.has(candidate.candidateKind) && selectedStages.has(candidate.status));

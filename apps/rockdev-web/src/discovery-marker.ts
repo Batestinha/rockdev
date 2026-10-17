@@ -4,6 +4,8 @@ import { candidatePresentation, candidateStatusPresentation } from "./presentati
 // Shared vector geometry for the actual map image and the legend. These do not
 // depend on font glyph coverage or use review color to represent object kind.
 export const discoveryMarkerPaths = {
+  CLIMBING_FEATURE: {outline:"M8 29 L5 17 L12 6 L23 4 L31 15 L29 29 L17 33 Z",detail:"M13 10 L10 18 L16 27 M22 10 L26 17 L23 25"},
+  SCOUTING_AREA: {outline:"M5 8 L17 4 L33 10 L30 30 L17 34 L4 26 Z",detail:"M12 14 L18 10 L25 15 L23 23 L16 26 L11 21 Z"},
   BOULDER: { outline: "M8 29 L5 17 L12 6 L23 4 L31 15 L29 29 L17 33 Z",
     detail: "M13 10 L10 18 L16 27 M22 10 L26 17 L23 25" },
   CLIFF_TO_APRON: { outline: "M5 5 L18 5 L18 19 L33 29 L33 33 L5 33 Z",

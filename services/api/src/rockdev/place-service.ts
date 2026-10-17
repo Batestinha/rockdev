@@ -435,7 +435,7 @@ export class RockdevPlaceService {
         entries.push(...saved.rows.slice(0,input.limit).map(row=>row.entry));
         if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
       }
-      const candidateNames={BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'} as const;
+      const candidateNames={CLIMBING_FEATURE:'Potential climbing feature',SCOUTING_AREA:'Potential scouting area',BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'} as const;
       const candidateNameMatches=Object.entries(candidateNames).some(([kind,name])=>(!input.kind||input.kind===kind)
         &&normalizeSearchText(name).includes(input.q))&&tideFilter===undefined;
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
@@ -1105,7 +1105,7 @@ export class RockdevPlaceService {
   private async createPointRegion(
     actorUserId: string,
     input: Extract<RockdevPointPlaceProposalRequest, { kind: "REGION" | "SEARCH_AREA" }>,
-    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED",
+    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED", nativeFootprint?:unknown,
   ): Promise<RockdevPlaceMutationResponse> {
     // Keep the existing immutable action binding so accepted point requests still replay.
     const request = { kind:input.kind, mutationId: input.mutationId, name: input.name, location: input.location };
@@ -1114,7 +1114,7 @@ export class RockdevPlaceService {
     const basis = {
       kind: "MARKER_PROPOSAL",
       request,
-      footprintRadiusMetres: POINT_PROPOSAL_RADIUS_METRES,
+      ...(nativeFootprint?{scannerProspectFootprint:nativeFootprint}:{footprintRadiusMetres:POINT_PROPOSAL_RADIUS_METRES}),
       ...(initialLifecycle!=="POTENTIAL_UNVISITED"?{initialLifecycle}:{}),
     };
     const requestSha256 = this.digest(basis);
@@ -1149,10 +1149,10 @@ export class RockdevPlaceService {
         ) VALUES (
           $1, $8::rockdev.place_kind, NULL, 0, $2, $7::rockdev.place_lifecycle,
           ST_SetSRID(ST_Point($3, $4), 4326)::geometry(Point,4326),
-          ST_Buffer(
+          CASE WHEN $9::text IS NULL THEN ST_Buffer(
             ST_SetSRID(ST_Point($3, $4), 4326)::geography,
             $5::double precision
-          )::geometry(Polygon,4326),
+          )::geometry(Polygon,4326) ELSE ST_SetSRID(ST_GeomFromGeoJSON($9),4326)::geometry(Polygon,4326) END,
           'PROVISIONAL', 'DIRECT', $6
         )
         RETURNING ${this.containerReturning()}
@@ -1162,7 +1162,7 @@ export class RockdevPlaceService {
         request.location.coordinates[0],
         request.location.coordinates[1],
         POINT_PROPOSAL_RADIUS_METRES,
-        actorUserId, initialLifecycle, request.kind,
+        actorUserId, initialLifecycle, request.kind,nativeFootprint?JSON.stringify(nativeFootprint):null,
       ]);
       const row = inserted.rows[0];
       if (!row) throw new RockdevPlaceError("place_not_found", "point Region was not created");
@@ -1562,8 +1562,8 @@ export class RockdevPlaceService {
       if((await client.query<{superseded:boolean}>('SELECT rockdev.discovery_candidate_is_superseded($1) superseded',[candidateId])).rows[0]!.superseded)
         throw new RockdevPlaceError('revision_conflict','This candidate has been superseded. Inspect its history or use the current result.');
       await client.query("SELECT set_config('rockdev.scanner_revisions',jsonb_build_array(revision_id)::text,true),set_config('rockdev.scanner_history','true',true),set_config('rockdev.scanner_candidate',$1::uuid::text,true) FROM rockdev.discovery_candidates c JOIN rockdev.discovery_scan_revision_bindings r ON r.job_id=c.job_id WHERE c.id=$1",[candidateId]);
-      const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number}>(
-        `SELECT kind,ST_AsGeoJSON(location)::jsonb location,coalesce(revision,0)::int revision
+      const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number;footprint:unknown}>(
+        `SELECT kind,ST_AsGeoJSON(location)::jsonb location,ST_AsGeoJSON(footprint)::jsonb footprint,coalesce(revision,0)::int revision
          FROM rockdev.discovery_effective_candidate_read(ARRAY[$1::uuid])`,[identity.object_id])).rows[0];
       if(!candidate||candidate.revision!==request.expectedObservationRevision)throw new RockdevPlaceError("revision_conflict","Candidate evidence changed. Reload before reviewing it.");
       const oldLink=await client.query(`SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=$1
@@ -1571,10 +1571,10 @@ export class RockdevPlaceService {
         UNION ALL SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE object_id=$1`,[identity.object_id]);
       if(oldLink.rowCount)throw new RockdevPlaceError("revision_conflict","This object already has a development place.");
       const name=request.name,mutationId=request.requestId,location=candidate.location;
-      if(candidate.kind==='CLIFF_TO_APRON'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(request.lifecycle))throw new RockdevPlaceError('invalid_place_kind','Search areas can only be Potential or Busted');
-      const result=candidate.kind!=='CLIFF_TO_APRON'
-        ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',featureKind:candidate.kind as 'BOULDER'|'LOW_CLIFF',parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
-        :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle);
+      if(['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.kind)&&!['POTENTIAL_UNVISITED','BUSTED'].includes(request.lifecycle))throw new RockdevPlaceError('invalid_place_kind','Search areas can only be Potential or Busted');
+      const result=!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.kind)
+        ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',featureKind:'BOULDER',parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
+        :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle,candidate.kind==='SCOUTING_AREA'?candidate.footprint:undefined);
       result.place.management.deletion={status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']};
       await client.query(`INSERT INTO rockdev.discovery_place_reviews(object_id,candidate_id,place_id,place_kind,request_id,request_sha256,actor_user_id,reason,response_snapshot)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[identity.object_id,candidateId,result.place.placeId,result.place.kind,request.requestId,sha,actorUserId,request.reason??"",JSON.stringify(result.place)]);

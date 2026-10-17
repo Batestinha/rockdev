@@ -9,7 +9,7 @@ credentials, browser sessions, and grants. RockDB owns canonical Catalog state.
 - Never add IAM, Keycloak, Hub, Gallery/Piwigo, WABP, Rockingest, or canonical Catalog runtime.
 - Never read another repository's database or introduce a shared database credential.
 - Treat Platform user UUIDs as opaque subjects; do not recreate local user/grant tables.
-- Submit Catalog proposals only through the versioned RockDB HTTP boundary.
+- Submit reviewed facts and retained Catalog proposals only through the versioned RockDB HTTP boundary. Rockdev owns human review of its working facts; RockDB stores accepted revisions without another source-curation gate.
 - Keep the evidence and source provider contracts strict, request-bound, and independently
   authenticated.
 

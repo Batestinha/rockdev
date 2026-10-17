@@ -24,11 +24,11 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     <Alert type="success" message={t("Place stage: {value1}", {value1: lifecyclePresentation[(savedPlace?.lifecycle??candidate.status) as RockdevPlaceLifecycle]?.label??'Saved'})}
       description={t("This candidate is now a development place. Add photos and topos here or return later.")}
       action={<Button onClick={()=>onOpen?.(savedId)}>{t("Open place")}</Button>}/>
-    {candidate.candidateKind!=='CLIFF_TO_APRON'?<RockdevMediaPanel placeId={savedId} compact
+    {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<RockdevMediaPanel placeId={savedId} compact
       {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>:null}
   </section>;
   if(candidate.superseded)return null;
-  const blockedPhotos=pendingPhotos(draft).length>0&&(stage==='BUSTED'||candidate.candidateKind==='CLIFF_TO_APRON');
+  const blockedPhotos=pendingPhotos(draft).length>0&&(stage==='BUSTED'||['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind));
   const save=async()=>{
     if(saving.current||blockedPhotos)return;
     saving.current=true;setBusy(true);setError(undefined);
@@ -43,17 +43,17 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   };
   return <section aria-label={t("Review candidate into place")} className="candidate-place-review">
     <Typography.Title level={5}>{t("Review into a development place")}</Typography.Title>
-    <Typography.Paragraph>{t("Choose its place stage. It will leave the machine candidate layer and appear in Places with its scan evidence attached.")}{candidate.candidateKind==='CLIFF_TO_APRON' ? t(" This will be saved as a search area. It identifies a place to look for boulders.") : null}</Typography.Paragraph>
+    <Typography.Paragraph>{t("Choose its place stage. It will leave the machine candidate layer and appear in Places with its scan evidence attached.")}{['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind) ? t(" This will be saved as a search area. It identifies a place to look for boulders.") : null}</Typography.Paragraph>
     <Space direction="vertical" className="site-detail-stack">
       <label>{t("Place name")}<Input aria-label={t("Reviewed place name")} value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
       <label>{t("Place stage")}<Select aria-label={t("Reviewed place stage")} className="site-detail-stack" value={stage} disabled={busy} onChange={setStage}
-        options={Object.entries(lifecyclePresentation).filter(([value])=>candidate.candidateKind!=="CLIFF_TO_APRON"||["POTENTIAL_UNVISITED","BUSTED"].includes(value)).map(([value,item])=>({value,label:item.label,disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
-      {candidate.candidateKind!=='CLIFF_TO_APRON'?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
+        options={Object.entries(lifecyclePresentation).filter(([value])=>!["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind)||["POTENTIAL_UNVISITED","BUSTED"].includes(value)).map(([value,item])=>({value,label:item.label,disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
+      {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
       {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
       <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>{t("Save")}</Button>
       {!canReview?<Typography.Text type="secondary">{t("Place creation permission is required to review candidates.")}</Typography.Text>:null}
-      <Typography.Text type="secondary">{candidate.candidateKind==="CLIFF_TO_APRON" ? t("A search area does not assert that an individual boulder exists.") : t("Potential, Early and Advanced record that this object exists. Busted records that it is absent.")}</Typography.Text>
+      <Typography.Text type="secondary">{["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind) ? t("A search area does not assert that an individual boulder exists.") : t("Potential, Early and Advanced record that this object exists. Busted records that it is absent.")}</Typography.Text>
     </Space>
   </section>;
 }

@@ -238,11 +238,13 @@ export type RockdevPlaceV4 = z.infer<typeof RockdevPlaceV4Schema>;
 export const ROCKDEV_PLACES_V5_CONTRACT = "topomare.rockdev.places.v5" as const;
 export const RockdevPlaceV5Schema = z.union([
   RockdevPlaceV4Schema.options[0].innerType().extend({
+    footprint:RockdevGeoJsonPolygonSchema,
     characteristics: z.array(CharacteristicReadValueSchema).max(32),
   }).superRefine((place, context) => {
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
     if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
     if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
+    if(place.kind!=="SEARCH_AREA"&&place.footprint.coordinates.length!==1)context.addIssue({code:"custom",message:"Only prospect areas may preserve source exclusion holes"});
     if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
     if (place.kind !== "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
   }),

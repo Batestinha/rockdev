@@ -1,3 +1,4 @@
+import {ScannerDetectorSelectionV1Schema} from './scanner-detectors.js';
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { GeomorphicContextKindSchema } from "./rockdev-geology.js";
@@ -62,6 +63,7 @@ export const DiscoveryModelArtifactSchema = DiscoveryArtifactSchema.extend({
 }).strict();
 export type DiscoveryModelArtifact = z.infer<typeof DiscoveryModelArtifactSchema>;
 export const DiscoveryScanPayloadSchema = z.object({
+  detectors:ScannerDetectorSelectionV1Schema.optional(),
   preferredEvidenceKeys:z.array(z.string().min(1).max(255)).max(1000).optional(),
   terrain: DiscoveryRasterPreparationSchema.optional(), imagery: DiscoveryRasterPreparationSchema.optional(),
   configuration: z.record(z.union([z.number().finite(),z.boolean(),z.string().max(200)])).default({}),
@@ -69,6 +71,7 @@ export const DiscoveryScanPayloadSchema = z.object({
 }).strict().superRefine((value,ctx)=>{
   if(!value.terrain&&!value.imagery)ctx.addIssue({code:'custom',message:'scan needs an independently usable source'});
   const preparation=value.terrain;
+  if(value.detectors&&(value.configuration.engine!=='POINT_CLOUD_V1'||value.configuration.pointPolicy!==value.detectors.policy))ctx.addIssue({code:'custom',message:'Modular detectors require the native point engine and the matching issued policy'});
   if(value.configuration.engine==='POINT_CLOUD_V1'||preparation?.source.format==='LAS_LAZ'){
     if(preparation?.source.format!=='LAS_LAZ'||!preparation.source.pointCloud||preparation.scanPolicyMask?.version!=='mandatory-exclusion-v2'||
       value.configuration.engine!=='POINT_CLOUD_V1'||value.models?.lidar||value.models?.visual||value.imagery)

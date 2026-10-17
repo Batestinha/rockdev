@@ -1,3 +1,5 @@
+import {ScannerShadowEvaluationPayloadV1Schema} from '@topomare/rockdev-contracts';
+import {activeDetectorSelection,assertDetectorQualifications} from './scanner-detector-service.js';
 import {registerReadyPointCells,type IncrementalSourceBinding} from './incremental-source-service.js';
 import {pendingPhysicalPlaceMatches} from './discovery-place-matching.js';
 import {reconcilePhysicalPlaceMatches} from './physical-place-stage.js';
@@ -98,6 +100,7 @@ export class DiscoveryService {
         const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha,
           scanPolicyMask};
         const pointCloud=source.format==='LAS_LAZ';
+        const detectors=pointCloud?(planned&&!humanFind?planned.inputs.detectors:await activeDetectorSelection(c)):undefined;
         const preferred=pointCloud?(await c.query<{stable_key:string}>(`SELECT DISTINCT candidate.stable_key FROM rockdev.discovery_candidates candidate
           WHERE candidate.engine='POINT_CLOUD_V1' AND candidate.location && ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,$5),4326)
             AND (NOT candidate.excluded OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews r WHERE r.object_id=candidate.object_id)
@@ -113,12 +116,13 @@ export class DiscoveryService {
           const generation=Number((await c.query<{generation:string}>('SELECT generation FROM rockdev.discovery_registration_generations WHERE request_sha256=$1',[key])).rows[0]!.generation);
           standaloneConfiguration={coverageVersion:'native-point-coverage-v1',resultGeneration:generation,scannerRevision:revision!};
         }
-        const payload={terrain:preparation,...(preferred?{preferredEvidenceKeys:preferred}:{}),
+        const payload={terrain:preparation,...(detectors?{detectors}:{}),...(preferred?{preferredEvidenceKeys:preferred}:{}),
           configuration:{...(planned?.inputs.configuration??scanConfiguration),...standaloneConfiguration,preserveScenes:registration.priority>=50,
             modelRevision:planned?(planned.inputs.modelRevisions?.[registration.modality]??discoveryDigest(planned.inputs.models[registration.modality])):modelRevision,
-            ...(pointCloud?{engine:'POINT_CLOUD_V1',pointPolicy:discoveryPointPolicy,policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
+            ...(pointCloud?{engine:'POINT_CLOUD_V1',pointPolicy:detectors?.policy??discoveryPointPolicy,policyVersion:'point-cloud-v1',modelRevision:'point-cloud-v1'}:{}),
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
           models:pointCloud?{}:planned?planned.inputs.models.LIDAR:(models.lidar?{lidar:models.lidar}:{})};
+        await assertDetectorQualifications(c,payload);
         const workSha=discoveryDigest({kind:"SCAN",payload});
         const canonical=pointCloud?(await c.query<{identity:string}>('SELECT rockdev.discovery_raw_scan_identity($1) identity',[JSON.stringify(payload)])).rows[0]!.identity:null;
         if(canonical)await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['native-scan:'+canonical]);
@@ -164,7 +168,7 @@ export class DiscoveryService {
         j.kind='PUBLISH_IMAGERY_OVERVIEW' AND rockdev.imagery_overview_parent_valid(j.payload))
       AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
       AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
-      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))) pending`)).rows[0]!.pending)return true;
+      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))) pending`)).rows[0]!.pending)return true;
     if(await pendingPhysicalPlaceMatches(this.pool)||await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;
@@ -210,7 +214,7 @@ export class DiscoveryService {
             ($2='background' AND NOT rockdev.discovery_manual_job(j)))
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
           AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
-            WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))
+            WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))
         ORDER BY rockdev.discovery_manual_job(j) DESC,
           (j.kind IN ('TRAIN','EVALUATE')) DESC,
           (j.kind='REFRESH_PRIORITIES') DESC,
@@ -222,11 +226,12 @@ export class DiscoveryService {
             +floor(extract(epoch FROM clock_timestamp()-coalesce((SELECT s.queued_at FROM rockdev.discovery_jobs s
               WHERE j.kind='PUBLISH_MAP_LAYERS' AND s.id=(j.payload->>'scanJobId')::uuid),j.queued_at))/3600) END DESC,
           coalesce((rockdev.discovery_geographic_job_order(j)->>'distance')::float,0),
+          (rockdev.catalog_scouting_job_priority(j)->>'score')::int DESC,
           rockdev.discovery_finish_rank(j,$1) DESC,
           j.queued_at,j.id
         FOR UPDATE OF j SKIP LOCKED LIMIT 1`,[this.worker.imageDigest??null,serviceClass,supportsImageryOverviews])).rows[0];
       if(!row)return;
-      if((row.kind==="TRAIN"||row.kind==="EVALUATE")&&await this.learning.isStale((row.payload as {snapshot:unknown}).snapshot,c)) {
+      if((row.kind==="TRAIN"||row.kind==="EVALUATE")&&"snapshot" in row.payload&&await this.learning.isStale((row.payload as {snapshot:unknown}).snapshot,c)) {
         await c.query("UPDATE rockdev.discovery_jobs SET state='CANCELLED',failure_code='stale_training_evidence',lease_id=NULL,lease_until=NULL WHERE id=$1",[row.id]);return;
       }
       if(row.checkpoint&&this.worker.imageDigest) {
@@ -266,7 +271,7 @@ export class DiscoveryService {
       AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id)
       AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
       AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
-        WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
+        WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
     return result.rowCount===1;
   }
   async failed(jobId:string,leaseId:string,code:string) {
@@ -290,6 +295,8 @@ export class DiscoveryService {
         discoveryFail("scanner_retired","Image scanning has been retired");
       if(job.state!=="RUNNING"||job.lease_id!==request.leaseId||!job.lease_until||job.lease_until.getTime()<=Date.now())discoveryFail("lease_lost","work lease is no longer active");
       if(job.kind==="SCAN") {
+        if((job.payload as DiscoveryScanPayload).detectors?.shadow)discoveryFail("shadow_publication_forbidden","Unqualified evaluations cannot publish discovery results");
+        await assertDetectorQualifications(c,job.payload as DiscoveryScanPayload);
         const configuration=(job.payload as DiscoveryScanPayload).configuration;
         if(configuration.humanFindBoulderId&&!((await c.query(`SELECT 1 FROM rockdev.boulders
           WHERE id=$1 AND geometry_revision=$2 AND tombstoned_at IS NULL`,[configuration.humanFindBoulderId,configuration.humanFindGeometryRevision])).rowCount))
@@ -299,10 +306,10 @@ export class DiscoveryService {
       if(!["PUBLISH_MAP_LAYERS","PUBLISH_IMAGERY_OVERVIEW","REFRESH_PRIORITIES"].includes(job.kind)&&(completed||request.receipt.status==="NO_DATA")) {
         const paused=await c.query(`SELECT 1 FROM rockdev.national_processing_control p WHERE p.territory=(SELECT territory FROM rockdev.discovery_jobs WHERE id=$1) AND p.paused AND $2 NOT IN ('TRAIN','EVALUATE')
           UNION ALL SELECT 1 FROM rockdev.discovery_learning_control l WHERE $2 IN ('TRAIN','EVALUATE') AND l.modality=$3 AND l.paused LIMIT 1`,
-          [job.id,job.kind,"snapshot" in job.payload?job.payload.snapshot.modality:null]);
+          [job.id,job.kind,"snapshot" in job.payload?job.payload.snapshot.modality:"scan" in job.payload?"LIDAR":null]);
         if(paused.rowCount)discoveryFail("lease_lost","processing was paused before publication; retained work can resume later");
       }
-      const expected=job.kind==='PUBLISH_IMAGERY_OVERVIEW'?'topomare.rockdev.imagery-overview.v1':job.kind==="REFRESH_PRIORITIES"?"topomare.rockdev.priority-evaluation.v1":job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?"topomare.rockdev.discovery-evaluation-receipt.v1":"topomare.rockdev.discovery-source-receipt.v1";
+      const expected=job.kind==='PUBLISH_IMAGERY_OVERVIEW'?'topomare.rockdev.imagery-overview.v1':job.kind==="REFRESH_PRIORITIES"?"topomare.rockdev.priority-evaluation.v1":job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?("scan" in job.payload?"topomare.rockdev.discovery-scan-receipt.v1":"topomare.rockdev.discovery-evaluation-receipt.v1"):"topomare.rockdev.discovery-source-receipt.v1";
       if(request.receipt.contract!==expected)discoveryFail("receipt_kind","receipt belongs to a different work kind");
       if(request.receipt.resources.cpuThreads!==1||request.receipt.resources.peakRssMiB>1792||request.receipt.resources.wallSeconds>1200)discoveryFail("resource_budget","receipt exceeded its worker resource budget");
       await c.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,$4,$5)`,
@@ -421,6 +428,16 @@ export class DiscoveryService {
         await publishImageryOverview(c,job.id,ImageryOverviewPayloadSchema.parse(job.payload),request.receipt);
       } else if(job.kind==="PUBLISH_MAP_LAYERS") {
         await publishMapProducts(c,job.id,MapPublicationPayloadSchema.parse(job.payload),request.receipt);
+      } else if(job.kind==='EVALUATE'&&'scan' in job.payload){
+        const issued=ScannerShadowEvaluationPayloadV1Schema.parse(job.payload),receipt=DiscoveryScanReceiptSchema.parse(request.receipt);
+        validateDiscoveryScanReceipt(issued.scan,receipt);
+        for(const artifact of [...receipt.artifacts,...(receipt.checkpoint?[receipt.checkpoint]:[])])await this.learning.artifacts.verify(artifact);
+        if(receipt.pointMeasurement){
+          const retained=JSON.parse(await readFile(await this.learning.artifacts.path(receipt.pointMeasurement.artifact),'utf8'));
+          if(discoveryDigest(retained)!==discoveryDigest(receipt.pointMeasurement.evidence))discoveryFail('point_measurement_artifact','Shadow coverage differs from its retained artifact');
+        }
+        // Evaluation receipts retain predictions for held-out matching only.
+        // They never create candidates, observed coverage or community labels.
       } else await this.learning.publish(c,job.kind,job.payload,request.receipt,receiptId);
       const checkpoint="checkpoint" in request.receipt?request.receipt.checkpoint:undefined;
       const noData=request.receipt.status==="NO_DATA";
@@ -557,7 +574,7 @@ export class DiscoveryService {
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))]]):{rows:[]};
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
-      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{})}));
+      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{})}));
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
     }),signal);
@@ -583,7 +600,7 @@ export class DiscoveryService {
       (SELECT e->>'reason' FROM jsonb_array_elements(r.receipt->'omittedPointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) omission
       FROM rockdev.discovery_candidates c JOIN rockdev.discovery_receipts r ON r.job_id=c.job_id
       WHERE c.id=$1 AND r.receipt->>'status'='COMPLETED' LIMIT 1`,[row.id])).rows[0]:undefined;
-    return DiscoveryCandidateSchema.parse({candidateId:id,scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(row.payload.measurementStatus?{measurementStatus:row.payload.measurementStatus}:{}),...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
+    return DiscoveryCandidateSchema.parse({candidateId:id,...(row.payload.detectionEvidence?{detectionEvidence:row.payload.detectionEvidence}:{}),scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(row.payload.measurementStatus?{measurementStatus:row.payload.measurementStatus}:{}),...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
       ...(row.payload.scanFreshness?{scanFreshness:row.payload.scanFreshness}:{}),
       ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
       status:row.place_lifecycle??"UNREVIEWED",reviewedPlaceId:row.reviewed_place_id??null,
