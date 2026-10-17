@@ -117,3 +117,5 @@ Applied database migrations, accepted identities and retired records remain
 retained.
 
 Blank approach and parking names receive a retained sector label and per-kind number; blank trail names use the nearest active Gazetteer locality within 50 km. Numbers are allocated transactionally, survive name clearing, and are never recycled. Existing explicit names and immutable receipts are preserved. Offline parking drafts display “Parking pending sync” until the server allocates their final name. Generated names are RockDev labels only; OSM `name` still requires separately verified real-world name evidence. Approach and parking labels render in MapLibre, Cesium and Google 3D.
+
+Retiring a trail removes its sections from nearby join choices only when no live trail or approach still uses them. Historical heads and immutable revisions remain readable; unowned OSM imports remain reusable.

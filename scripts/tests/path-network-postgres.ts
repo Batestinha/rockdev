@@ -128,5 +128,20 @@ try{
  await pool.query('INSERT INTO rockdev.osm_change_bundles(id,origin,revision,payload) VALUES($1,$2,1,$3::jsonb)',[pending.id,pending.origin,C.canonicalJson(pending)]);
  const leftNow=await network.get(left.metadata.segmentId),children=C.splitPathSection(leftNow,1,randomUUID());await network.edit(actor,children);
  await assert.rejects(bundles.propose(actor,{mutationId:randomUUID(),sections:children.upserts.map(s=>({segmentId:s.metadata.segmentId,revision:1}))}),/uncertain contribution/);
+ // Retiring a trail must not orphan a live approach or leave a retired-only
+ // physical section offered for new joins. Immutable geometry remains readable.
+ const probeId=randomUUID(),probeApproach=randomUUID(),probePath=randomUUID(),probeComponent=randomUUID();
+ const probeSection:C.ApproachSection={mode:'FREE',coordinates,path:{...metadata,segmentId:probeId},topology:C.defaultPathTopology(probeId,coordinates)};
+ await trails.create(actor,{...common(),trailId:probeId,name:'Shared retirement fixture',notes:'',difficulty:null,geometry:{type:'LineString',coordinates},sections:[probeSection]});
+ await approaches.create(actor,{...common(),approachId:probeApproach,name:'Retirement sharing fixture',parkingId:null,
+  segments:[{segmentId:probeComponent,sections:[probeSection]}],paths:[{pathId:probePath,segmentIds:[probeComponent],notes:'',characteristics:[]}],owners:[{sectorId:sector,pathId:probePath}]});
+ await trails.retire(actor,probeId,{...common(),expectedRevision:1});
+ assert((await network.list()).sections.some(section=>section.metadata.segmentId===probeId));
+ const probeAccess=await approaches.forPlace(actor,sector);
+ await approaches.retire(actor,probeApproach,{...common(),expectedIdentityRevision:1,expectedMembershipRevision:1,
+  reason:'Synthetic fixture complete',ownerContext:probeAccess.ownerContext.filter(owner=>owner.approachId===probeApproach)});
+ assert(!(await network.list()).sections.some(section=>section.metadata.segmentId===probeId));
+ assert.equal((await network.get(probeId)).metadata.segmentId,probeId);
+ assert.equal((await pool.query('SELECT count(*) FROM rockdev.authored_trail_revisions WHERE trail_id=$1',[probeId])).rows[0].count,'2');
  console.log(JSON.stringify({passed:true,checks:['automatic sector and locality names, concurrent counters, name clearing, exact retries and API role permissions','sector endpoint required','parking optional then attachable','split propagates to trail and approach atomically','section grades retained','notes and identity preserved','invalid endpoint edit rolls back every owner','bundle lost acknowledgement reconciles two ways and one shared junction without replay','promotion requires active successful refresh and preserves newer local changes','arbitrary interior junction propagates to saved approach while retaining endpoints']}));
 }finally{await pool.end();}

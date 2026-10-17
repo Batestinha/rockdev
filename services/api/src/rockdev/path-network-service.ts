@@ -129,8 +129,17 @@ export class PathNetworkService{
  constructor(private pool:DatabasePool,private osm:OsmClient){}
  async get(id:string){const record=await pathNetworkHead(this.pool,id);if(!record)throw Error('Shared path not found');return {...record.record,children:record.children};}
  async list(raw:unknown={}){
+  // Keep unowned imports and sections with a current live owner available.
+  // Retired-only sections retain their history but leave nearby join choices.
   const q=C.PathNetworkQuerySchema.parse(raw),b=q.bbox??[null,null,null,null];
-  const rows=(await this.pool.query<{payload:unknown}>(`SELECT payload FROM rockdev.path_network_sections WHERE superseded_by='{}'
+  const rows=(await this.pool.query<{payload:unknown}>(`SELECT payload FROM rockdev.path_network_sections network WHERE superseded_by='{}'
+   AND (NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses used WHERE used.segment_id=network.segment_id)
+    OR EXISTS(SELECT 1 FROM rockdev.path_segment_uses used
+     LEFT JOIN rockdev.authored_trails trail ON used.owner_kind='TRAIL' AND trail.id=used.owner_id
+      AND trail.revision=used.owner_revision AND trail.retired_at IS NULL
+     LEFT JOIN rockdev.shared_approaches approach ON used.owner_kind='APPROACH' AND approach.id=used.owner_id
+      AND approach.record_revision=used.owner_revision AND approach.retired_at IS NULL
+     WHERE used.segment_id=network.segment_id AND (trail.id IS NOT NULL OR approach.id IS NOT NULL)))
    AND ($1::uuid IS NULL OR segment_id>$1) AND ($2::text IS NULL OR strpos(lower(coalesce(payload->'metadata'->'attributes'->>'realName',payload->'metadata'->'attributes'->'tags'->>'name','')),lower($2))>0)
    AND ($3::float8 IS NULL OR ST_Intersects(geometry,ST_MakeEnvelope($3,$4,$5,$6,4326))) ORDER BY segment_id LIMIT $7`,[q.cursor??null,q.search??null,...b,q.limit+1])).rows;
   const values=rows.map(r=>C.PathNetworkSectionSchema.parse(r.payload));return {sections:values.slice(0,q.limit),nextCursor:values.length>q.limit?values[q.limit-1]!.metadata.segmentId:null};
