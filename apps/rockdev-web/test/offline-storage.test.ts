@@ -663,6 +663,9 @@ describe('encrypted trail drafts and journals',()=>{
   await store.saveSnapshot({identity:{id,displayName:'Trail tester'},cachedAt:timestamp,mediaByPlace:{},workspace});
   const draft=newTrailDraft(trail);draft.name='Unfinished ridge';await store.saveTrailDraft(id,draft);
   await expect(store.readTrailDraft(crypto.randomUUID())).rejects.toThrow();
+  const placeId=crypto.randomUUID(),approachDraft={kind:'NEW' as const,value:{approachId:crypto.randomUUID(),pathId:crypto.randomUUID(),segmentId:crypto.randomUUID(),name:''}};
+  await store.saveApproachDraft(id,placeId,approachDraft);
+  await expect(store.readApproachDraft(crypto.randomUUID(),placeId)).rejects.toThrow();
   const earlier={...approachBatchV11(),accountId:id,sequence:1,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};await store.enqueue(earlier);
   const operation={kind:'TRAIL_UPDATE' as const,operationId:crypto.randomUUID(),observedAt:timestamp,trailId:trail.trailId,expectedRevision:1,base:trail,...trailFields(trail),name:'Edited ridge'};
   const batch={...RockdevOfflineSyncBatchV12Schema.parse({schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:crypto.randomUUID(),deviceId:id,createdAt:timestamp,operations:[operation]}),accountId:id,sequence:2,submissionState:'NEVER_ATTEMPTED' as const,objects:[]};
@@ -671,6 +674,9 @@ describe('encrypted trail drafts and journals',()=>{
   await expect(store.recordBatchReceipt(batch.batchId,{schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:batch.batchId,stage:'COMMITTED',replayed:false,acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:trail.trailId,trailMutation:{mutationId:operation.operationId,record:{...record,trailId:crypto.randomUUID()}}}]})).rejects.toThrow();
   await store.recordBatchReceipt(batch.batchId,{schemaVersion:12,contract:'topomare.rockdev.offline-sync.v12',batchId:batch.batchId,stage:'COMMITTED',replayed:false,acceptedAt:timestamp,results:[{operationId:operation.operationId,status:'APPLIED',recordId:trail.trailId,trailMutation:{mutationId:operation.operationId,record}}]});
   store.close();const reopened=await RockdevEncryptedOfflineStore.unlock('123456');stores.push(reopened);
+  expect(await reopened.readApproachDraft(id,placeId)).toEqual(approachDraft);
+  expect(await reopened.readApproachDraft(id,crypto.randomUUID())).toBeUndefined();
+  await reopened.saveApproachDraft(id,placeId,undefined);expect(await reopened.readApproachDraft(id,placeId)).toBeUndefined();
   expect(await reopened.readTrailDraft(id)).toEqual(draft);expect((await reopened.loadSnapshot())?.workspace).toEqual(workspace);
   expect((await reopened.queueEntries())[0]!.batch).toEqual(earlier);expect((await reopened.pendingBatches()).map(batch=>batch.schemaVersion)).toEqual([11]);
 

@@ -667,3 +667,24 @@ respect the pipeline I/O gate. Use the real-browser lifecycle fixture against a
 disposable PostGIS database, then verify production activity and unchanged pause
 state through the documented machine-E2E path. Do not resume scanning to test this
 release.
+# OSM commissioning
+
+Keep `ROCKDEV_OSM_PUBLISH_ENABLED=false` until Platform has a registered public
+OAuth application with PKCE, callback `https://rockdev.topomare.de/osm-callback`,
+and scopes `read_prefs write_api`. Configure Platform's `TOPOMARE_OSM_CLIENT_ID`,
+`TOPOMARE_OSM_REDIRECT_URI`, and `TOPOMARE_OSM_ORIGIN`; use the same origin for
+`ROCKDEV_OSM_ORIGIN`. The supported origins are `https://www.openstreetmap.org`
+and the isolated `https://master.apis.dev.openstreetmap.org` test service.
+Accounts and client registrations are separate on each service.
+
+Assign the Platform `osm_curator` role only to designated human curators.
+No migration grants it to existing users. Curators connect their own accounts
+in RockDev; tokens are encrypted by Platform and never returned to the browser.
+Test OAuth, review, upload and lost-acknowledgement recovery on the test service
+before enabling production uploads. Each live upload still requires explicit
+approval of its exact changes and confirmation under the connected account.
+The callback must remain no-store/no-referrer with query logging disabled.
+
+Reference contracts: [OSM API](https://wiki.openstreetmap.org/wiki/API_v0.6),
+[OAuth](https://wiki.openstreetmap.org/wiki/OAuth), and
+[climbing tags](https://wiki.openstreetmap.org/wiki/Key:climbing).

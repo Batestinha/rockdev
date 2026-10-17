@@ -6,7 +6,7 @@ export const TrailMapInfoSchema=TrailRecordSchema.pick({trailId:true,name:true,r
 export type TrailMapInfo=z.infer<typeof TrailMapInfoSchema>;
 export const trailColor=(difficulty:TrailRecord['difficulty'])=>OUTDOOR_DIFFICULTIES.find(d=>`T${d.grade}`===difficulty)?.color??OUTDOOR_NEUTRAL;
 export function authoredTrailHit(info:TrailMapInfo,geometry:GeoJSON.Geometry):MapHit{
-  return {key:'rockdev-trail:'+info.trailId,kind:'AUTHORED_TRAIL',id:info.trailId,name:info.name,objectType:'Rockdev trail',
+  return {key:'rockdev-trail:'+info.trailId,kind:'AUTHORED_TRAIL',id:info.trailId,name:info.name??'Unnamed trail',objectType:'Rockdev trail',
     context:'Drawn in Rockdev',geometry,properties:{difficulty:info.difficulty??'Unknown',revision:info.revision}};
 }
 // Simplify display coordinates only. Stored and editable lines remain exact;
@@ -30,9 +30,9 @@ export function authoredTrailFeatures(records:readonly TrailRecord[],zoom:number
   const features:ThematicFeature[]=[];let vertices=0,limited=false;
   for(const record of records){if(record.retiredAt)continue;const coordinates=simplifyTrail(record.geometry.coordinates,zoom);
     if(vertices+coordinates.length>100_000){limited=true;continue;}vertices+=coordinates.length;
-    features.push({key:'rockdev-trail:'+record.trailId,name:record.name,geometry:{type:'LineString',coordinates},
-      authoredTrail:TrailMapInfoSchema.parse({trailId:record.trailId,name:record.name,revision:record.revision,difficulty:record.difficulty}),color:trailColor(record.difficulty),lineWidth:3,opacity:1,highlight:false,stack:32,
-      ...(zoom>=15?{label:record.name}:{})});
+    features.push({key:'rockdev-trail:'+record.trailId,name:record.name??'Unnamed trail',geometry:{type:'LineString',coordinates},
+      authoredTrail:TrailMapInfoSchema.parse({trailId:record.trailId,name:record.name??'Unnamed trail',revision:record.revision,difficulty:record.difficulty}),color:trailColor(record.difficulty),lineWidth:3,opacity:1,highlight:false,stack:32,
+      ...(zoom>=15?{label:record.name??'Unnamed trail'}:{})});
   }
   return {features,limited};
 }

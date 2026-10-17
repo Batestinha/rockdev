@@ -21,19 +21,19 @@ async function request(path:string,init:RequestInit={}){
 }
 export async function loadSharedPlaceAccess(placeId:string,signal?:AbortSignal,input:unknown={characteristicFilters:[]}){
   UuidSchema.parse(placeId);const query=ApproachQueryV3Schema.parse(input),parameters=new URLSearchParams({characteristicFilters:JSON.stringify(query.characteristicFilters)});
-  const value=RockdevAccessPlaceResponseV3Schema.parse(await boundedJson(await request(`/v3/rockdev/places/${encodeURIComponent(placeId)}/access?${parameters}`,
+  const value=RockdevAccessPlaceResponseV3Schema.parse(await boundedJson(await request(`/v4/rockdev/places/${encodeURIComponent(placeId)}/access?${parameters}`,
     signal?{signal}:{}),16*1024**2));
   if(value.placeId!==placeId)throw Error('Approach response belongs to a different place.');return value;
 }
 export async function loadSharedParkingContext(id:string,signal?:AbortSignal){
   UuidSchema.parse(id);
   const response=RockdevParkingContextV3Schema.parse(await boundedJson(await request(
-    `/v3/rockdev/access/parkings/${id}/context`,signal?{signal}:{}),131072));
+    `/v4/rockdev/access/parkings/${id}/context`,signal?{signal}:{}),131072));
   if(response.parkingId!==id)throw Error('Shared parking context belongs to a different point.');
   return response;
 }
 export function approachOperationEndpoint(op:RockdevOfflineApproachOperationV11):{path:string;method:'POST'|'PATCH'|'DELETE'}{
-  const root='/v3/rockdev/access',id=(value:string)=>encodeURIComponent(UuidSchema.parse(value));
+  const root='/v4/rockdev/access',id=(value:string)=>encodeURIComponent(UuidSchema.parse(value));
   switch(op.kind){
     case 'APPROACH_CREATE':return {path:`${root}/approaches`,method:'POST'};
     case 'APPROACH_IDENTITY':return {path:`${root}/approaches/${id(op.approachId)}`,method:'PATCH'};
@@ -56,6 +56,6 @@ export async function submitSharedApproachOperation(input:RockdevOfflineApproach
 export async function saveApproachSnapRadius(radiusMetres:number){
   z.number().finite().min(1).max(100).parse(radiusMetres);
   const result=z.object({snapRadiusMetres:z.number().finite().min(1).max(100)}).strict().parse(await boundedJson(
-    await request('/v3/rockdev/access/snap-radius',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({radiusMetres})}),4096));
+    await request('/v4/rockdev/access/snap-radius',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({radiusMetres})}),4096));
   if(result.snapRadiusMetres!==radiusMetres)throw Error('Snapping radius response differs from the selected value.');return result.snapRadiusMetres;
 }

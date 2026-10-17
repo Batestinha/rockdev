@@ -4,6 +4,7 @@
 .cesium-edit-handles { pointer-events: none; z-index: 3; }
 .cesium-edit-handle { position: absolute; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; border: 2px solid #7c3aed; border-radius: 50%; background: white; color: #7c3aed; width: 24px; height: 24px; cursor: grab; }
 .cesium-edit-handle:focus-visible { outline: 3px solid #facc15; outline-offset: 2px; }
+.cesium-trail-preview { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .cesium-map-navigation { position: absolute; top: 10px; left: 10px; z-index: 4; background: white; border-radius: 4px; box-shadow: 0 0 0 2px #0002; }
 .cesium-map-navigation button { display: block; width: 32px; height: 32px; border: 0; background: transparent; color: #172b36; cursor: pointer; }
 .cesium-map-navigation button + button { border-top: 1px solid #ddd; }

@@ -3,7 +3,7 @@ import type {RockdevOfflineQueueEntry} from './offline-storage.js';
 
 export function projectTrailOperation(actor:string,operation:RockdevOfflineTrailOperation):TrailRecord{
   return operation.kind==='TRAIL_CREATE'?createTrailRecord(actor,operation.trailId,operation,operation.observedAt):
-    updateTrailRecord(operation.base,actor,operation.expectedRevision,operation.kind==='TRAIL_RETIRE'?null:trailFields(operation),operation.observedAt);
+    updateTrailRecord(operation.base,actor,operation.expectedRevision,operation.kind==='TRAIL_RETIRE'?null:trailFields({...operation,name:operation.name===undefined?operation.base.name:operation.name}),operation.observedAt);
 }
 export type TrailJournalItem={record:TrailRecord;status:'SYNCED'|'LOCAL'|'REVIEW';operation?:RockdevOfflineTrailOperation;batchId?:string;current?:TrailRecord};
 export function trailJournalRecords(records:readonly TrailRecord[],entries:readonly RockdevOfflineQueueEntry[],actor:string):TrailJournalItem[]{

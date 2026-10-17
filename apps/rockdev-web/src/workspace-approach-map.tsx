@@ -9,7 +9,7 @@ import {useLanguage} from './language.js';
 export type ApproachMapState={
   center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
-  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;
+  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
 };
 export type ApproachMapVertex=import('./map-line-draft.js').MapLineVertex;
 export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
@@ -26,19 +26,19 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   const features:GeoJSON.Feature[]=[],vertices:ApproachMapVertex[]=[];
   const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE')=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode},geometry:{type:'LineString',coordinates}});};
   state.drawing?.sections.forEach(section=>line('section',section.coordinates,section.mode));
-  if(state.drawing)line('anchors',state.drawing.anchors);
+  if(state.drawing&&state.free)line('anchors',state.drawing.anchors);
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode);
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});
   if(state.radiusMetres)for(const anchor of state.drawing?.anchors??[])features.push({type:'Feature',properties:{kind:'radius'},geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,state.radiusMetres)]}});
   for(const endpoint of state.endpoints??[])vertices.push({id:endpoint.id,label:endpoint.name,coordinate:endpoint.coordinate});
   state.drawing?.sections.forEach((section,sectionIndex)=>section.coordinates.forEach((coordinate,vertex)=>{
-    if(!state.readOnly&&section.mode==='FREE'&&vertex>0&&(vertex<section.coordinates.length-1||
+    if(!state.readOnly&&section.mode==='FREE'&&!section.traversal&&(vertex>0||state.freeStart&&sectionIndex===0)&&(vertex<section.coordinates.length-1||
       state.freeFinalEndpoint&&sectionIndex===state.drawing!.sections.length-1&&vertex===section.coordinates.length-1))
-      vertices.push({id:`section:${sectionIndex}:${vertex}`,coordinate,label:`Free vertex ${vertex+1}: drag or use arrow keys`,drag:{section:sectionIndex,vertex}});
+      vertices.push({id:`section:${sectionIndex}:${vertex}`,coordinate,text:String(vertex+1),label:`Path point ${vertex+1}: drag or use arrow keys`,drag:{section:sectionIndex,vertex}});
   }));
-  state.drawing?.anchors.forEach((coordinate,vertex)=>vertices.push({id:`anchor:${vertex}`,coordinate,label:`Path anchor ${vertex+1}`,
-    ...(!state.readOnly&&state.free&&vertex>0?{drag:{section:-1,vertex}}:{})}));
+  state.drawing?.anchors.forEach((coordinate,vertex)=>{if(vertex>1&&vertex===state.drawing!.anchors.length-1&&coordinate[0]===state.drawing!.anchors[0]![0]&&coordinate[1]===state.drawing!.anchors[0]![1])return;vertices.push({id:`anchor:${vertex}`,coordinate,text:String(vertex+1),label:`Path point ${vertex+1}`,
+    ...(!state.readOnly&&state.free&&(vertex>0||state.freeStart&&!state.drawing?.sections.length)?{drag:{section:-1,vertex}}:{})});});
   return {data:{type:'FeatureCollection',features},vertices};
 }
 

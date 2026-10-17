@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "04c58246b879a94506e89494bb027b72c098b68e1a3f26b1092fcd9e3713e123",
+  "catalogueSha256": "bbd7d9fee464900d8012cf700898d9c9d319437cd4a8b385436a262805952c56",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -2626,6 +2626,371 @@
       "method": "POST",
       "routeTemplate": "/v1/rockdev/scanner-detectors/activation",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.delete.v1.osm.account",
+      "method": "DELETE",
+      "routeTemplate": "/v1/rockdev/osm/account",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.delete.v1.trails.by-trailId",
+      "method": "DELETE",
+      "routeTemplate": "/v1/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.osm.account",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/osm/account",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.osm.candidates",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/osm/candidates",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.osm.capabilities",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/osm/capabilities",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.path-segments",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/path-segments",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.path-segments.by-id",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/path-segments/:id",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.trails",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/trails",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.trails.by-trailId",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v12.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v12/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v1.trails.by-trailId",
+      "method": "PATCH",
+      "routeTemplate": "/v1/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.callback",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/callback",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates.by-id.approve",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/approve",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates.by-id.prepare",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/prepare",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates.by-id.publish",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/publish",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates.by-id.reconcile",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/reconcile",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.candidates.by-id.request-changes",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/request-changes",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.osm.connect",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/connect",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.osm.sources",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/osm/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.path-segments.by-id.evidence",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/path-segments/:id/evidence",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.trails",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/trails",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v12.offline.batches",
+      "method": "POST",
+      "routeTemplate": "/v12/rockdev/offline/batches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v15.offline.workspace",
+      "method": "POST",
+      "routeTemplate": "/v15/rockdev/offline/workspace",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v4.places.by-placeId.access",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/places/:placeId/access",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v4.access.network",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/access/network",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v4.access.networks.by-releaseId.manifest",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/access/networks/:releaseId/manifest",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.get.v4.access.networks.by-releaseId.shards.by-shardId",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/access/networks/:releaseId/shards/:shardId",
+      "parameterPatterns": {
+        "releaseId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}",
+        "shardId": "[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}"
+      }
+    },
+    {
+      "id": "rockdev.post.v4.access.snap",
+      "method": "POST",
+      "routeTemplate": "/v4/rockdev/access/snap",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v4.access.snap-radius",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/snap-radius",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v4.access.approaches",
+      "method": "POST",
+      "routeTemplate": "/v4/rockdev/access/approaches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v4.access.approaches.by-approachId",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v4.access.approaches.by-approachId.segments.by-segmentId",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/approaches/:approachId/segments/:segmentId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "segmentId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v4.access.approaches.by-approachId.paths.by-pathId",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/approaches/:approachId/paths/:pathId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "pathId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v4.access.approaches.by-approachId.owners",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/approaches/:approachId/owners",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v4.access.approaches.by-approachId",
+      "method": "DELETE",
+      "routeTemplate": "/v4/rockdev/access/approaches/:approachId",
+      "parameterPatterns": {
+        "approachId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.patch.v4.access.sectors.by-sectorId.preferences",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/sectors/:sectorId/preferences",
+      "parameterPatterns": {
+        "sectorId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v4.access.parkings",
+      "method": "POST",
+      "routeTemplate": "/v4/rockdev/access/parkings",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v4.access.parkings.by-parkingId",
+      "method": "PATCH",
+      "routeTemplate": "/v4/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v4.access.parkings.by-parkingId",
+      "method": "DELETE",
+      "routeTemplate": "/v4/rockdev/access/parkings/:parkingId",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v4.access.parkings.by-parkingId.context",
+      "method": "GET",
+      "routeTemplate": "/v4/rockdev/access/parkings/:parkingId/context",
+      "parameterPatterns": {
+        "parkingId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v2.trails",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/trails",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v2.trails.by-trailId",
+      "method": "GET",
+      "routeTemplate": "/v2/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v2.trails",
+      "method": "POST",
+      "routeTemplate": "/v2/rockdev/trails",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.patch.v2.trails.by-trailId",
+      "method": "PATCH",
+      "routeTemplate": "/v2/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.delete.v2.trails.by-trailId",
+      "method": "DELETE",
+      "routeTemplate": "/v2/rockdev/trails/:trailId",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v16.offline.workspace",
+      "method": "POST",
+      "routeTemplate": "/v16/rockdev/offline/workspace",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v13.offline.batches",
+      "method": "POST",
+      "routeTemplate": "/v13/rockdev/offline/batches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v13.offline.batches.by-batchId",
+      "method": "GET",
+      "routeTemplate": "/v13/rockdev/offline/batches/:batchId",
+      "parameterPatterns": {
+        "batchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.osm.sources",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/osm/sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.osm.candidates.by-id.upstream",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/osm/candidates/:id/upstream",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }

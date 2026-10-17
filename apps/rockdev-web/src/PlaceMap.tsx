@@ -1140,7 +1140,8 @@ export function PlaceMap({
     const handles:Marker[]=[];
     for(const vertex of approachDraft?.vertices??[]){
       const button=document.createElement('button');button.type='button';button.dataset.approachVertex='true';button.className='approach-map-vertex';
-      button.title=vertex.label;button.setAttribute('aria-label',vertex.label);button.textContent=vertex.drag?'•':'◉';
+      button.title=vertex.label;button.setAttribute('aria-label',vertex.label);button.textContent=vertex.text??(vertex.drag?'•':'◉');
+      if(vertex.text){button.classList.add('trail-map-point');button.classList.toggle('is-selected',!!vertex.selected);}
       const marker=new maplibregl.Marker({element:button,draggable:Boolean(vertex.drag)}).setLngLat(vertex.coordinate).addTo(instance);handles.push(marker);
       button.addEventListener('click',event=>{event.stopPropagation();if(vertex.drag)approachDraft?.onSelectVertex?.(vertex.drag.vertex);});
       const drag=vertex.drag;

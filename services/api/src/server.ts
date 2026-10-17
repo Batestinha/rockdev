@@ -1,4 +1,9 @@
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
+import {legacyPathTransport,needsPathEditorUpgrade,pathUpgradeResponse} from './rockdev/path-protocol.js';
+import {OsmContributionService} from './rockdev/osm-contribution-service.js';
+import {OsmClient} from './rockdev/osm-client.js';
+import {OsmLeaseSchema,osmAuthorization,type PlatformOsm} from './platform-osm.js';
+import {OsmFeatureSchema} from '@topomare/rockdev-contracts';
 import {ScannerDetectorService} from './rockdev/scanner-detector-service.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {ReviewedFactsService,ReviewedFactsError} from './rockdev/reviewed-facts-service.js';
@@ -291,6 +296,8 @@ export function createServer(input: {
   access: AccessService;
   actorLabels?: HttpPlatformActorLabels;
   providerAccounts?: PlatformProviderAccounts;
+  platformOsm?:PlatformOsm;
+  osm?:{origin:string;publishingEnabled:boolean};
   catalogProposals: RockdevCatalogProposalSubmitter;
   managedCatalog?: ManagedCatalogBoundary;
   catalogEvidenceToken: string;
@@ -324,6 +331,15 @@ export function createServer(input: {
   };
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
+  server.addHook('preValidation',async(request,reply)=>{
+    if(legacyPathTransport(request.url.split('?')[0]!)&&needsPathEditorUpgrade(request.body))return reply.code(426).send(pathUpgradeResponse);
+  });
+  server.addHook('preSerialization',async(request,reply,payload)=>{
+    if(reply.statusCode<400&&legacyPathTransport(request.url.split('?')[0]!)&&needsPathEditorUpgrade(payload)){
+      reply.code(426);return pathUpgradeResponse;
+    }
+    return payload;
+  });
   if (input.observeRoute) server.addHook("onRoute", input.observeRoute);
   server.addHook('preSerialization',async(request,reply,payload)=>{
     const language=request.headers['x-rockdev-name-language'];
@@ -362,7 +378,8 @@ export function createServer(input: {
   const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data');
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
-  const authoredTrails=new RockdevTrailService(input.pool);
+  const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);
+  const authoredTrails=new RockdevTrailService(input.pool,approachNetwork);
   const offlineTrailSync=new RockdevOfflineTrailSync(input.pool,input.access,authoredTrails);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
@@ -2006,32 +2023,89 @@ export function createServer(input: {
       try{return await offline.nationalWorkspaceManifestV13(actor.topomareUserId,sharedApproaches);}
       catch(error){return domainError(error,reply);}
     }));
-  server.get('/v1/rockdev/trails',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+  const osmId=(request:{params:unknown})=>z.object({id:UuidSchema}).strict().parse(request.params).id;
+  const osmAction=(work:()=>Promise<unknown>,reply:import('fastify').FastifyReply)=>work().catch(e=>reply.code(e instanceof z.ZodError?400:409).send({error:'osm_action_failed',message:e instanceof Error?e.message:'OSM contribution could not be completed.'}));
+  server.get('/v1/rockdev/path-segments',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segments(),reply)));
+  server.get('/v1/rockdev/path-segments/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segment(osmId(request)),reply)));
+  server.post('/v1/rockdev/path-segments/:id/evidence',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>osmContributions.evidence(actor.topomareUserId,osmId(request),request.body),reply)));
+  server.get('/v1/rockdev/osm/capabilities',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    const [review,publish]=await Promise.all(['rockdev.osm.review','rockdev.osm.publish'].map(permissionKey=>input.access.check({userId:actor.topomareUserId,applicationKey:'rockdev',permissionKey})));
+    return {canReview:review?.allowed===true,canPublish:publish?.allowed===true,publishingEnabled:osmContributions.publishingEnabled,origin:osmContributions.client.origin};
+  }));
+  server.get('/v1/rockdev/osm/candidates',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.list(),reply)));
+  server.post('/v1/rockdev/osm/candidates',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(async()=>{
+    const body=z.discriminatedUnion('kind',[z.object({kind:z.literal('PATH'),segmentId:UuidSchema,revision:z.number().int().positive()}).strict(),
+      z.object({kind:z.literal('POINT'),feature:OsmFeatureSchema}).strict()]).parse(request.body);
+    if(body.kind==='PATH')return osmContributions.proposeSegment(actor.topomareUserId,body.segmentId,body.revision);
+    if(body.feature.preset==='PATH'||!body.feature.featureKey.startsWith('point:'))throw Error('Choose a surveyed point feature.');
+    return osmContributions.propose(actor.topomareUserId,{...body.feature,metadata:{...body.feature.metadata,evidence:{...body.feature.metadata.evidence,observerUserId:actor.topomareUserId}}});
+  },reply)));
+  server.post('/v1/rockdev/osm/candidates/:id/prepare',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>osmContributions.prepare(actor.topomareUserId,osmId(request),request.body),reply)));
+  server.post('/v1/rockdev/osm/candidates/:id/approve',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+    const body=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
+    return osmContributions.approve(actor.topomareUserId,osmId(request),body.expectedRevision,body.approvalSha256);
+  },reply)));
+  server.post('/v1/rockdev/osm/candidates/:id/request-changes',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+    const body=z.object({expectedRevision:z.number().int().positive(),message:z.string().max(2000)}).strict().parse(request.body);
+    return osmContributions.requestChanges(actor.topomareUserId,osmId(request),body.expectedRevision,body.message);
+  },reply)));
+  for(const action of ['publish','reconcile'] as const)server.post('/v1/rockdev/osm/candidates/:id/'+action,async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(actor,credential)=>osmAction(async()=>{
+    if(!input.platformOsm)throw Error('OSM account service is not configured.');
+    const body=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body),id=osmId(request);
+    const lease=OsmLeaseSchema.parse(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:body.approvalSha256}));
+    return osmContributions[action](actor.topomareUserId,id,body.expectedRevision,body.approvalSha256,lease);
+  },reply)));
+  for(const [method,path,action] of [['GET','/account','status'],['POST','/connect','start'],['POST','/callback','finish'],['DELETE','/account','disconnect']] as const)
+    server.route({method,url:'/v1/rockdev/osm'+path,handler:async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(_actor,credential)=>osmAction(async()=>{
+      if(!input.platformOsm)throw Error('OSM account service is not configured.');
+      return input.platformOsm.call(action,osmAuthorization(method,request.url.split('?')[0]!,credential),request.body??{});
+    },reply))});
+  server.get('/v1/rockdev/osm/candidates/:id/upstream',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.upstream(osmId(request)),reply)));
+  server.get('/v1/rockdev/osm/sources',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    return (await input.pool.query(`SELECT DISTINCT ON(source_id,edition) source_id AS "sourceId",edition,revision::int,permission,permission_reference AS "permissionReference" FROM rockdev.osm_sources ORDER BY source_id,edition,revision DESC LIMIT 256`)).rows;
+  }));
+  server.post('/v1/rockdev/osm/sources',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(async()=>{
+    const body=z.object({sourceId:z.string().min(1).max(240),edition:z.string().min(1).max(240),expectedRevision:z.number().int().nonnegative(),permission:z.enum(['ALLOWED','UNKNOWN','BLOCKED']),permissionReference:z.string().trim().min(10).max(2000)}).strict().parse(request.body);
+    if(/google/i.test(body.sourceId)&&body.permission!=='BLOCKED')throw Error('Google sources cannot be approved for OSM.');
+    const db=await input.pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['osm-source:'+body.sourceId+':'+body.edition]);
+      const current=(await db.query<{revision:string}>('SELECT revision::text FROM rockdev.osm_sources WHERE source_id=$1 AND edition=$2 ORDER BY revision DESC LIMIT 1',[body.sourceId,body.edition])).rows[0];
+      if(Number(current?.revision??0)!==body.expectedRevision)throw Error('This source review changed. Refresh before saving.');
+      await db.query('INSERT INTO rockdev.osm_sources(source_id,edition,revision,permission,permission_reference,actor_user_id) VALUES($1,$2,$3,$4,$5,$6)',[body.sourceId,body.edition,body.expectedRevision+1,body.permission,body.permissionReference,actor.topomareUserId]);await db.query('COMMIT');return {revision:body.expectedRevision+1};
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  },reply)));
+
+  for(const trailVersion of [1,2]){
+  server.get(`/v${trailVersion}/rockdev/trails`,async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     try{return await authoredTrails.list(request.query);}catch(error){return domainError(error,reply);}}));
-  server.get('/v1/rockdev/trails/:trailId',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+  server.get(`/v${trailVersion}/rockdev/trails/:trailId`,async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.get(trailId);}catch(error){return domainError(error,reply);}}));
-  server.post('/v1/rockdev/trails',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+  server.post(`/v${trailVersion}/rockdev/trails`,{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     try{return reply.code(201).send(await authoredTrails.create(actor.topomareUserId,request.body));}catch(error){return domainError(error,reply);}}));
-  server.patch('/v1/rockdev/trails/:trailId',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+  server.patch(`/v${trailVersion}/rockdev/trails/:trailId`,{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.update(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
-  server.delete('/v1/rockdev/trails/:trailId',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+  server.delete(`/v${trailVersion}/rockdev/trails/:trailId`,async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.retire(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
-  server.post('/v15/rockdev/offline/workspace',{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+  }
+  for(const workspaceVersion of [15,16]){
+  server.post(`/v${workspaceVersion}/rockdev/offline/workspace`,{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
     const {trailIds}=z.object({trailIds:OfflineTrailSelectionSchema}).strict().parse(request.body);
     try{return await offline.nationalWorkspaceManifestV15(actor.topomareUserId,sharedApproachesV3,authoredTrails,trailIds);}
     catch(error){return domainError(error,reply);}}));
-  server.post('/v12/rockdev/offline/batches',{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+  }
+  for(const trailSyncVersion of [12,13]){
+  server.post(`/v${trailSyncVersion}/rockdev/offline/batches`,{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
     try{return await offlineTrailSync.submit(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}}));
-  server.get('/v12/rockdev/offline/batches/:batchId',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+  server.get(`/v${trailSyncVersion}/rockdev/offline/batches/:batchId`,async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
     const {batchId}=z.object({batchId:UuidSchema}).strict().parse(request.params);
     try{return await offlineTrailSync.status(actor.topomareUserId,batchId)??reply.code(404).send({error:'batch_not_found'});}
     catch(error){return domainError(error,reply);}}));
+  }
   server.get('/v14/rockdev/offline/workspace',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       if(input.featureFlags?.offlineSyncV10!==true)return reply.code(503).send({error:'offline_sync_v11_disabled'});
@@ -2358,62 +2432,65 @@ export function createServer(input: {
       catch(error){ return domainError(error,reply); }
     }));
 
-  server.get('/v3/rockdev/places/:placeId/access',async(request,reply)=>
+  for(const accessVersion of [3,4]){
+  server.get(`/v${accessVersion}/rockdev/places/:placeId/access`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.forPlace(actor.topomareUserId,placeId,request.query);}catch(e){return domainError(e,reply);}
     }));
-  server.get('/v3/rockdev/access/network',async(request,reply)=>
+  server.get(`/v${accessVersion}/rockdev/access/network`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{try{return {network:await approachNetwork.current()};}catch(e){return domainError(e,reply);}}));
   const NetworkIdV3=z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,239}$/u);
-  server.get('/v3/rockdev/access/networks/:releaseId/manifest',async(request,reply)=>
+  server.get(`/v${accessVersion}/rockdev/access/networks/:releaseId/manifest`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{const {releaseId}=z.object({releaseId:NetworkIdV3}).strict().parse(request.params);
       try{const result=await approachNetwork.manifest(releaseId);return reply.header('etag',`"${result.sha256}"`)
         .type('application/json').send(canonicalJson(result.manifest));}catch(e){return domainError(e,reply);}}));
-  server.get('/v3/rockdev/access/networks/:releaseId/shards/:shardId',async(request,reply)=>
+  server.get(`/v${accessVersion}/rockdev/access/networks/:releaseId/shards/:shardId`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{const {releaseId,shardId}=z.object({releaseId:NetworkIdV3,shardId:NetworkIdV3}).strict().parse(request.params);
       try{const {manifest}=await approachNetwork.manifest(releaseId),result=await approachNetwork.shard(manifest,shardId);
         return reply.header('etag',`"${result.sha256}"`).type('application/json').send(result.bytes);}catch(e){return domainError(e,reply);}}));
-  server.post('/v3/rockdev/access/snap',{bodyLimit:65536},async(request,reply)=>
+  server.post(`/v${accessVersion}/rockdev/access/snap`,{bodyLimit:65536},async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{const value=z.object({network:ApproachNetworkBindingSchema,
       anchors:z.array(ApproachCoordinateSchema).min(2).max(128),radiusMetres:ApproachSnapRadiusSchema}).strict().parse(request.body);
       try{return await approachNetwork.snap(value.network,value.anchors,value.radiusMetres);}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/snap-radius',async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/snap-radius`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{const value=z.object({radiusMetres:ApproachSnapRadiusSchema}).strict().parse(request.body);
       try{return await sharedApproachesV3.radius(actor.topomareUserId,value.radiusMetres);}catch(e){return domainError(e,reply);}}));
-  server.post('/v3/rockdev/access/approaches',{bodyLimit:2_097_152},async(request,reply)=>
+  server.post(`/v${accessVersion}/rockdev/access/approaches`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{try{return reply.code(201).send(await sharedApproachesV3.create(
       actor.topomareUserId,ApproachCreateRequestV3Schema.parse(request.body)));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/approaches/:approachId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/approaches/:approachId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {approachId}=z.object({approachId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.identity(actor.topomareUserId,approachId,ApproachIdentityPatchV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/approaches/:approachId/segments/:segmentId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/approaches/:approachId/segments/:segmentId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {approachId,segmentId}=z.object({approachId:UuidSchema,segmentId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.segment(actor.topomareUserId,approachId,segmentId,ApproachSegmentPatchV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/approaches/:approachId/paths/:pathId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/approaches/:approachId/paths/:pathId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {approachId,pathId}=z.object({approachId:UuidSchema,pathId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.path(actor.topomareUserId,approachId,pathId,ApproachPathPatchV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/approaches/:approachId/owners',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/approaches/:approachId/owners`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {approachId}=z.object({approachId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.owners(actor.topomareUserId,approachId,ApproachMembershipPatchV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.delete('/v3/rockdev/access/approaches/:approachId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.delete(`/v${accessVersion}/rockdev/access/approaches/:approachId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {approachId}=z.object({approachId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.retire(actor.topomareUserId,approachId,ApproachRetireV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/sectors/:sectorId/preferences',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/sectors/:sectorId/preferences`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {sectorId}=z.object({sectorId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.preferences(actor.topomareUserId,sectorId,SectorApproachPreferencesV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.get('/v3/rockdev/access/parkings/:parkingId/context',async(request,reply)=>
+  server.get(`/v${accessVersion}/rockdev/access/parkings/:parkingId/context`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async()=>{const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.parkingContext(parkingId);}catch(e){return domainError(e,reply);}}));
-  server.post('/v3/rockdev/access/parkings',{bodyLimit:2_097_152},async(request,reply)=>
+  server.post(`/v${accessVersion}/rockdev/access/parkings`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{try{return reply.code(201).send(await sharedApproachesV3.createParking(
       actor.topomareUserId,RockdevParkingCreateRequestV3Schema.parse(request.body)));}catch(e){return domainError(e,reply);}}));
-  server.patch('/v3/rockdev/access/parkings/:parkingId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.patch(`/v${accessVersion}/rockdev/access/parkings/:parkingId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.updateParking(actor.topomareUserId,parkingId,RockdevParkingUpdateRequestV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
-  server.delete('/v3/rockdev/access/parkings/:parkingId',{bodyLimit:2_097_152},async(request,reply)=>
+  server.delete(`/v${accessVersion}/rockdev/access/parkings/:parkingId`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.retireParking(actor.topomareUserId,parkingId,RockdevParkingRetireRequestV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
+
+  }
 
   server.get('/v2/rockdev/places/:placeId/access',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{

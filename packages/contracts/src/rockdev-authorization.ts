@@ -16,6 +16,8 @@ export const RockdevPermissionKeySchema = z.enum([
   "rockdev.location.create",
   "rockdev.location.transition",
   "rockdev.curate",
+  "rockdev.osm.review",
+  "rockdev.osm.publish",
   "rockdev.boulder.add",
   "rockdev.photo.add",
   "rockdev.photo.delete-own-unfrozen",

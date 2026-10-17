@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {ApproachDrawingHistorySchema,approachDrawingHistory} from './approach-drawing.js';
 import {MAXIMUM_TRAIL_VERTICES,TrailCoordinateSchema,TrailDifficultySchema,TrailRecordSchema,UuidSchema,
   type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
 
@@ -8,14 +9,14 @@ export type TrailDrawing=z.infer<typeof TrailDrawingSchema>;
 export const TrailHistorySchema=z.object({past:z.array(TrailDrawingSchema).max(50),present:TrailDrawingSchema,future:z.array(TrailDrawingSchema).max(50)}).strict();
 export type TrailHistory=z.infer<typeof TrailHistorySchema>;
 export const TrailDraftSchema=z.object({trailId:UuidSchema,base:TrailRecordSchema.optional(),name:z.string().max(240),notes:z.string().max(10_000),
-  difficulty:TrailDifficultySchema.nullable(),history:TrailHistorySchema}).strict().refine(value=>
+  pathHistory:ApproachDrawingHistorySchema.optional(),difficulty:TrailDifficultySchema.nullable(),history:TrailHistorySchema}).strict().refine(value=>
     new TextEncoder().encode(JSON.stringify(value)).length<=4_194_304,'This drawing exceeds the saved draft limit.');
 export type TrailDraft=z.infer<typeof TrailDraftSchema>;
 const same=(a:TrailCoordinate,b:TrailCoordinate)=>a[0]===b[0]&&a[1]===b[1];
 export function newTrailDraft(record?:TrailRecord):TrailDraft{
   const points=structuredClone(record?.geometry.coordinates??[]),closed=points.length>2&&same(points[0]!,points.at(-1)!);
   return {trailId:record?.trailId??crypto.randomUUID(),...(record?{base:record}:{}),name:record?.name??'',notes:record?.notes??'',
-    difficulty:record?.difficulty??null,history:{past:[],present:{coordinates:closed?points.slice(0,-1):points,closed},future:[]}};
+    ...(record?.sections?{pathHistory:approachDrawingHistory(undefined,record.sections)}:{}),difficulty:record?.difficulty??null,history:{past:[],present:{coordinates:closed?points.slice(0,-1):points,closed},future:[]}};
 }
 export function trailDrawingCoordinates(drawing:TrailDrawing):TrailCoordinate[]{
   return drawing.closed&&drawing.coordinates.length>=3?[...drawing.coordinates,drawing.coordinates[0]!]:drawing.coordinates;

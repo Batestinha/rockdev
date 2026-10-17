@@ -31,10 +31,10 @@ export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId
   const waypoint=(position:ApproachCoordinate,name:string)=>`  <wpt ${attrs(position)}><name>${xml(name)}</name></wpt>`;
   const text=['<?xml version="1.0" encoding="UTF-8"?>',
     '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="RockDev">',
-    `  <metadata><name>${xml(a.name)}</name></metadata>`,waypoint(p.location.coordinates,p.name),waypoint(arrival,`${a.name} arrival`),
-    `  <trk><name>${xml(a.name)}</name>${path.notes?`<desc>${xml(path.notes)}</desc>`:''}<type>walking</type><trkseg>`,
+    `  <metadata><name>${xml(a.name??'')}</name></metadata>`,waypoint(p.location.coordinates,p.name),waypoint(arrival,`${a.name??'Approach'} arrival`),
+    `  <trk><name>${xml(a.name??'')}</name>${path.notes?`<desc>${xml(path.notes)}</desc>`:''}<type>walking</type><trkseg>`,
     ...path.coordinates.map(position=>`    <trkpt ${attrs(position)}/>`),'  </trkseg></trk>','</gpx>',''].join('\n');
-  const name=a.name.normalize('NFKD').replace(/\p{Mark}/gu,'').replace(/[^a-zA-Z0-9_-]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,100)||'approach';
+  const name=(a.name??'approach').normalize('NFKD').replace(/\p{Mark}/gu,'').replace(/[^a-zA-Z0-9_-]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,100)||'approach';
   return new File([text],`${name}-${sectorId.slice(0,8)}-${pathId.slice(0,8)}.gpx`,{type:'application/gpx+xml'});
 }
 export function parkingDrivingLinks(coordinate:ApproachCoordinate){

@@ -1,3 +1,5 @@
+import type {ApproachEditorDraft} from './approach-editor-draft.js';
+import type {PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineSyncBatchV12Schema,RockdevOfflineTrailOperationSchema,OfflineTrailSelectionSchema,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {submitOfflineSyncBatchV12} from './offline-api.js';
 import {projectTrailOperation,trailJournalRecords} from './offline-trails.js';
@@ -87,6 +89,10 @@ interface RockdevOfflineController {
   canCaptureTrail():boolean;
   queueTrailOperations(operations:RockdevOfflineTrailOperation[],recovery?:{batchId:string;operationId:string;revisionKey:string}):Promise<RockdevQueuedOfflineBatch>;
   saveTrailsOffline(ids:readonly string[]):Promise<void>;
+  readPathTracks():Promise<PathTrack[]>;
+  savePathTrack(track:PathTrack):Promise<void>;
+  readApproachDraft(placeId:string):Promise<ApproachEditorDraft|undefined>;
+  saveApproachDraft(placeId:string,draft:ApproachEditorDraft|undefined):Promise<void>;
   readTrailDraft():Promise<TrailDraft|undefined>;
   saveTrailDraft(draft:TrailDraft|undefined):Promise<void>;
   queueAccessOperations(operations:RockdevOfflineApproachOperationV11[]):Promise<RockdevQueuedOfflineBatch>;
@@ -481,6 +487,13 @@ export function RockdevOfflineProvider({
     return retained;
   },[queue,refreshPending,session.user.id,snapshot]);
 
+  const readPathTracks=useCallback(async()=>storeRef.current?.readPathTracks(session.user.id)??[],[session.user.id]);
+  const savePathTrack=useCallback(async(track:PathTrack)=>{const store=storeRef.current;if(!store)throw Error('Unlock offline storage to retain recorded tracks.');await store.savePathTrack(session.user.id,track);},[session.user.id]);
+  const readApproachDraft=useCallback(async(placeId:string)=>storeRef.current?.readApproachDraft(session.user.id,placeId),[session.user.id]);
+  const saveApproachDraft=useCallback(async(placeId:string,draft:ApproachEditorDraft|undefined)=>{
+    const store=storeRef.current;if(!store)throw Error('Unlock offline storage to retain this drawing.');
+    await store.saveApproachDraft(session.user.id,placeId,draft);
+  },[session.user.id]);
   const readTrailDraft=useCallback(async()=>storeRef.current?.readTrailDraft(session.user.id),[session.user.id]);
   const saveTrailDraft=useCallback(async(draft:TrailDraft|undefined)=>{
     const store=storeRef.current;if(!store)throw Error('Unlock offline storage to retain this drawing.');
@@ -872,7 +885,7 @@ export function RockdevOfflineProvider({
   },[session.user.id]);
 
   const value = useMemo<RockdevOfflineController>(() => ({
-    canCaptureTrail,queueTrailOperations,saveTrailsOffline,readTrailDraft,saveTrailDraft,rememberApproachSnapRadius,
+    canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,rememberApproachSnapRadius,
     actorId:session.user.id,
     supported,
     checkingSupport,
@@ -902,7 +915,7 @@ export function RockdevOfflineProvider({
     recoverApproachDraft,
     sync,
     setMobileDataAllowed,
-  }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
+  }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 

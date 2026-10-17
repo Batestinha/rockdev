@@ -146,3 +146,6 @@ export * from './scanner-detectors.js';
 export * from './scanner-benchmark.js';
 
 export * from './shared-rockdb/rockdev-catalog-projection.js';
+export * from './path-name.js';
+export * from './path-evidence.js';
+export * from './osm-contributions.js';

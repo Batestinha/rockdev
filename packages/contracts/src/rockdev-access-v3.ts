@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {ApproachCoordinateSchema,ApproachNetworkBindingSchema,ApproachSectionSchema,approachLength,joinApproachCoordinates} from './approach-network.js';
 import {CharacteristicFilterQuerySchema,approachDistanceCharacteristic} from './characteristics.js';
@@ -25,7 +26,7 @@ export type ApproachPathRecordV3=z.infer<typeof ApproachPathRecordV3Schema>;
 export const SectorApproachV3Schema=z.object({sectorId:UuidSchema,approachId:UuidSchema,pathId:UuidSchema,
   membershipRevision:Revision,preferenceTier:z.number().int().positive().safe().nullable(),
   preferenceRevision:Revision,preferred:z.boolean(),retiredAt:IsoDateTimeSchema.optional()}).strict();
-export const ApproachRecordV3Schema=z.object({approachId:UuidSchema,name:Name,parkingId:UuidSchema,
+export const ApproachRecordV3Schema=z.object({approachId:UuidSchema,name:OptionalPathNameSchema,parkingId:UuidSchema,
   identityRevision:Revision,membershipRevision:Revision,segments:z.array(ApproachSegmentRecordSchema).min(1).max(2048),
   paths:z.array(ApproachPathRecordV3Schema).min(1).max(128),owners:z.array(SectorApproachV3Schema).min(1).max(4096),
   retiredAt:IsoDateTimeSchema.optional()}).strict().superRefine((a,ctx)=>{
@@ -56,7 +57,7 @@ export const RockdevParkingCreateRequestV3Schema=RockdevParkingCreateRequestSche
 export const RockdevParkingUpdateRequestV3Schema=RockdevParkingUpdateRequestSchema.innerType().extend({ownerContext:Contexts}).strict()
   .refine(p=>new Set(p.placeIds).size===p.placeIds.length,'Parking place references must be unique');
 export const RockdevParkingRetireRequestV3Schema=RockdevAccessRetireRequestSchema.extend({ownerContext:Contexts}).strict();
-export const ApproachCreateRequestV3Schema=z.object({...Common,approachId:UuidSchema,name:Name,parkingId:UuidSchema,
+export const ApproachCreateRequestV3Schema=z.object({...Common,approachId:UuidSchema,name:OptionalPathNameSchema,parkingId:UuidSchema,
   legacyRoute:z.object({routeId:UuidSchema,expectedRevision:Revision}).strict().optional(),
   segments:z.array(ApproachSegmentInputSchema).min(1).max(2048),paths:z.array(ApproachPathInputV3Schema).min(1).max(128),
   owners:Associations}).strict().superRefine((a,ctx)=>{
@@ -68,7 +69,7 @@ export const ApproachCreateRequestV3Schema=z.object({...Common,approachId:UuidSc
       ctx.addIssue({code:'custom',message:'Historical reassignment retains its approach identity and requires one explicit Sector/path association'});
   });
 export const ApproachIdentityPatchV3Schema=z.object({...Common,expectedIdentityRevision:Revision,
-  name:Name.optional(),parkingId:UuidSchema.optional(),ownerContext:Contexts}).strict()
+  name:PatchPathNameSchema,parkingId:UuidSchema.optional(),ownerContext:Contexts}).strict()
   .refine(p=>p.name!==undefined||p.parkingId!==undefined,'Choose an identity field to change');
 export const ApproachSegmentPatchV3Schema=z.object({...Common,expectedSegmentRevision:Revision,selectedOwners:Associations,
   sections:z.array(ApproachSectionSchema).min(1).max(128),ownerContext:Contexts}).strict();

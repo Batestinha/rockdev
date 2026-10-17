@@ -1,3 +1,5 @@
+import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
+import {PathTrackSchema,type PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineSyncReceiptV12} from '@topomare/rockdev-contracts';
 import {TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
 import { z } from "zod";
@@ -435,6 +437,27 @@ export class RockdevEncryptedOfflineStore {
 
   close(): void {
     this.database.close();
+  }
+
+  async savePathTrack(accountId:string,input:PathTrack){
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const track=PathTrackSchema.parse(input);await this.putEncrypted(`path-track:${accountId}:${track.trackId}`,track);
+  }
+  async readPathTracks(accountId:string):Promise<PathTrack[]>{
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const prefix=`path-track:${accountId}:`,transaction=this.database.transaction('records','readonly'),done=transactionPromise(transaction);
+    const records=await requestPromise(transaction.objectStore('records').getAll(IDBKeyRange.bound(prefix,prefix+'\uffff'),100)) as EncryptedRecord[];
+    await done;return Promise.all(records.map(async r=>{const track=PathTrackSchema.parse(await this.decryptRecord(r));return track.status==='RECORDING'?{...track,status:'PAUSED' as const}:track;}));
+  }
+
+  async readApproachDraft(accountId:string,placeId:string):Promise<ApproachEditorDraft|undefined>{
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const record=await this.getRecord('approach-draft:'+accountId+':'+placeId);if(!record)return;
+    const value=await this.decryptRecord(record);return value===null?undefined:ApproachEditorDraftSchema.parse(value);
+  }
+  async saveApproachDraft(accountId:string,placeId:string,draft:ApproachEditorDraft|undefined){
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    await this.putEncrypted('approach-draft:'+accountId+':'+placeId,draft?ApproachEditorDraftSchema.parse(draft):null);
   }
 
   async readTrailDraft(accountId:string):Promise<TrailDraft|undefined>{
