@@ -23,8 +23,9 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
   useEffect(()=>{setRecords([]);setSearchRecords([]);setSelectedRecord(undefined);setSelectedId(undefined);setDraft(undefined);setOpen(false);setEditing(false);
     try{setEnabled(localStorage.getItem(key)!=='false');}catch{setEnabled(true);}generation.current++;},[actor,key]);
   useEffect(()=>{
-    if(!offline.unlocked)return;let live=true;
-    void offline.readTrailDraft().then(value=>{if(live&&value)setDraft(current=>current??value);}).catch(cause=>{if(live)setError(String(cause));});
+    // A delayed unlock read must not resurrect a drawing discarded meanwhile.
+    if(!offline.unlocked)return;let live=true;const request=generation.current;
+    void offline.readTrailDraft().then(value=>{if(live&&request===generation.current&&value)setDraft(current=>current??value);}).catch(cause=>{if(live&&request===generation.current)setError(String(cause));});
     return()=>{live=false;};
   },[offline.unlocked,offline.readTrailDraft]);
   useEffect(()=>{
@@ -33,6 +34,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
     const timer=setTimeout(()=>{write.current=write.current.catch(()=>undefined).then(async()=>{
       if(request!==generation.current)return;
       const previous=await offline.readTrailDraft();
+      if(request!==generation.current)return;
       if(previous&&previous.trailId!==captured.trailId)throw Error('Another drawing is retained on this device. Finish or discard it before replacing it.');
       await offline.saveTrailDraft(captured);if(request===generation.current&&draftRef.current===captured)setDraftSaved(true);
     }).catch(cause=>{if(request===generation.current)setError(cause instanceof Error?cause.message:String(cause));});},250);
@@ -84,9 +86,10 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
     setDraft(value=>value??newTrailDraft(item.record));setEditing(true);setOpen(true);setConflict(undefined);setError(undefined);
   };
   const clearDraft=async()=>{
-    const id=draftRef.current?.trailId;generation.current++;setDraft(undefined);setEditing(false);setConflict(undefined);setRecovery(undefined);retry.current=undefined;
-    if(offline.unlocked){await write.current.catch(()=>undefined);const retained=await offline.readTrailDraft();
-      if(retained?.trailId===id)await offline.saveTrailDraft(undefined);}
+    const id=draftRef.current?.trailId,request=++generation.current;setDraft(undefined);setEditing(false);setConflict(undefined);setRecovery(undefined);retry.current=undefined;
+    if(offline.unlocked){write.current=write.current.catch(()=>undefined).then(async()=>{const retained=await offline.readTrailDraft();
+      if(retained?.trailId===id)await offline.saveTrailDraft(undefined);});await write.current;}
+    if(request===generation.current)setDraft(current=>current?.trailId===id?undefined:current);
   };
   const execute=async(operation:RockdevOfflineTrailOperation,recovery?:{batchId:string;operationId:string;revisionKey:string})=>{
     const pending=items.find(item=>item.record.trailId===operation.trailId&&item.status!=='SYNCED');

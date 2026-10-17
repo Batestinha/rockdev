@@ -227,8 +227,13 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();
  const confirm=page.getByRole('dialog');await confirm.waitFor();await confirm.getByRole('button',{name:'Keep drawing',exact:true}).click();await confirm.waitFor({state:'hidden'});
  assert(await panel.getByRole('button',{name:'Save trail',exact:true}).isVisible());
- await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();await confirm.getByRole('button',{name:'Discard drawing',exact:true}).click();
+ await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();await confirm.getByRole('button',{name:'Discard drawing',exact:true}).click();await confirm.waitFor({state:'hidden'});
  await page.waitForTimeout(500);await page.screenshot({path:join(output,'discard-after-confirm.png')});await page.evaluate(()=>window.__trailDiscardClicks).then(events=>import('node:fs/promises').then(fs=>fs.writeFile(join(output,'discard-clicks.json'),JSON.stringify(events)+'\n')));
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
- functional.push('Discard opens the confirmation, cancellation retains the drawing, confirmation removes the encrypted draft');
+ await page.reload({waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();
+ await page.getByRole('button',{name:'Offline & Sync',exact:true}).first().click();await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
+ await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Approach Paths & Trails',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
+ await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
+ functional.push('Discard cancellation retains the drawing; confirmation deletes the encrypted draft across reload and PIN unlock');
 }
