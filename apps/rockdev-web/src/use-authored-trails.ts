@@ -86,10 +86,12 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
     setDraft(value=>value??newTrailDraft(item.record));setEditing(true);setOpen(true);setConflict(undefined);setError(undefined);
   };
   const clearDraft=async()=>{
-    const id=draftRef.current?.trailId,request=++generation.current;setDraft(undefined);setEditing(false);setConflict(undefined);setRecovery(undefined);retry.current=undefined;
+    const id=draftRef.current?.trailId,request=++generation.current;
     if(offline.unlocked){write.current=write.current.catch(()=>undefined).then(async()=>{const retained=await offline.readTrailDraft();
       if(retained?.trailId===id)await offline.saveTrailDraft(undefined);});await write.current;}
-    if(request===generation.current)setDraft(current=>current?.trailId===id?undefined:current);
+    // Keep the drawing visible until its encrypted deletion is committed. A
+    // reload after the UI clears must not interrupt the pending tombstone.
+    if(request===generation.current){setDraft(current=>current?.trailId===id?undefined:current);setEditing(false);setConflict(undefined);setRecovery(undefined);retry.current=undefined;}
   };
   const execute=async(operation:RockdevOfflineTrailOperation,recovery?:{batchId:string;operationId:string;revisionKey:string})=>{
     const pending=items.find(item=>item.record.trailId===operation.trailId&&item.status!=='SYNCED');

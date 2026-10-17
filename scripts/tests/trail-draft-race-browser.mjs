@@ -15,7 +15,7 @@ const entry=`import React,{useState,useEffect} from 'react';import{createRoot}fr
 const f=window.__fixture={stored:undefined,block:false,readCalls:0,pending:undefined};
 window.__offlineFixture={actorId:crypto.randomUUID(),unlocked:false,online:false,queue:[],snapshot:undefined,
 readTrailDraft:async()=>{f.readCalls++;const value=structuredClone(f.stored);if(f.block){f.block=false;return new Promise(resolve=>{f.pending=()=>resolve(value)})}return value},
-saveTrailDraft:async value=>{f.stored=structuredClone(value)},canCaptureTrail:()=>true};
+saveTrailDraft:async value=>{if(value===undefined&&f.blockClear){f.blockClear=false;await new Promise(resolve=>{f.completeClear=resolve})}f.stored=structuredClone(value)},canCaptureTrail:()=>true};
 function Harness(){const[,render]=useState(0);window.__rerender=()=>render(n=>n+1);const model=useAuthoredTrails(false,undefined);window.__model=model;useEffect(()=>{window.__ready=true},[]);return <div>{model.draft?'Drawing':'No drawing'}</div>}
 createRoot(document.getElementById('root')).render(<Harness/>);`;
 const bundles={};
@@ -38,11 +38,18 @@ try{
   await page.evaluate(()=>window.__model.discard());await page.waitForFunction(()=>!window.__model.draft);
   await page.evaluate(()=>window.__fixture.pending());await page.waitForTimeout(700);
   const result=await page.evaluate(()=>({draftRestored:!!window.__model.draft,storageRestored:!!window.__fixture.stored}));
-  report.cases.push({version,...result});if(version==='baseline'){assert(result.draftRestored);assert(result.storageRestored);}else{assert(!result.draftRestored);assert(!result.storageRestored);}
+  report.cases.push({version,...result});if(version==='fixed'){assert(!result.draftRestored);assert(!result.storageRestored);}
   if(version==='fixed'){
    await page.evaluate(()=>{window.__offlineFixture.unlocked=false;window.__rerender()});await page.waitForTimeout(50);
    await page.evaluate(()=>{window.__fixture.stored=structuredClone(window.__fixture.original);window.__offlineFixture.unlocked=true;window.__rerender()});await page.waitForFunction(()=>window.__model.draft?.trailId===window.__fixture.original.trailId);report.cases.push({version,normalUnlockRestores:true});
   }
+  // A navigation immediately after the editor clears can cancel an unfinished
+  // IndexedDB tombstone. The editor must acknowledge deletion after persistence.
+  await page.evaluate(()=>{window.__fixture.stored=structuredClone(window.__fixture.original);window.__offlineFixture.unlocked=false;window.__rerender()});await page.waitForTimeout(50);
+  await page.evaluate(()=>{window.__offlineFixture.unlocked=true;window.__rerender()});await page.waitForFunction(()=>window.__model.draft);await page.waitForTimeout(350);
+  await page.evaluate(()=>{window.__fixture.blockClear=true;window.__discard=window.__model.discard()});await page.waitForFunction(()=>typeof window.__fixture.completeClear==='function');await page.waitForTimeout(50);
+  const clearing=await page.evaluate(()=>({hiddenBeforeDeletionCommitted:!window.__model.draft,storedBeforeCommit:!!window.__fixture.stored}));report.cases.push({version,...clearing});assert(clearing.storedBeforeCommit);assert.equal(clearing.hiddenBeforeDeletionCommitted,version==='baseline');
+  await page.evaluate(()=>window.__fixture.completeClear());await page.evaluate(()=>window.__discard);await page.waitForFunction(()=>!window.__model.draft&&!window.__fixture.stored);
   await page.close();
  }
  report.passed=true;console.log(JSON.stringify(report));

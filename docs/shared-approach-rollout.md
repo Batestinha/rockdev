@@ -121,3 +121,5 @@ Blank approach and parking names receive a retained sector label and per-kind nu
 Retiring a trail removes its sections from nearby join choices only when no live trail or approach still uses them. Historical heads and immutable revisions remain readable; unowned OSM imports remain reusable.
 
 Draft restoration is fenced by the current edit generation. Discard invalidates pending restore/autosave reads and queues the encrypted tombstone after pending writes. Run `node scripts/tests/trail-draft-race-browser.mjs ABSOLUTE_OUTPUT_DIRECTORY` for the delayed-read browser regression; the compiled workspace test also reloads and unlocks after discard.
+
+Discard also waits for the encrypted tombstone to commit before removing the drawing from the UI. Immediate reload after the editor clears must retain that deletion; a slow storage write must keep the drawing and confirmation visible until completion.
