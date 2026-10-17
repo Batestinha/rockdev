@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type {
-  RockdevPermissionKey,
+import {
+  RockdevPermissionKeySchema,
+  type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
 import {
   PlatformRockdevAuthorizationError,
@@ -78,10 +79,11 @@ export class AccessService {
     ) {
       return { allowed: false, reason: "DEFAULT_DENY", matchingGrantIds: [] };
     }
-    const permission = RockdevPermissionKeyValue(input.permissionKey);
-    if (!permission) {
+    const parsedPermission = RockdevPermissionKeySchema.safeParse(input.permissionKey);
+    if (!parsedPermission.success) {
       return { allowed: false, reason: "DEFAULT_DENY", matchingGrantIds: [] };
     }
+    const permission = parsedPermission.data;
     // A batch may contain several writes after one view authorization. Recheck
     // each operation so a grant revoked during the batch stops the next write.
     let decision = options?.fresh ? undefined : context.decisions.get(permission);
@@ -128,20 +130,4 @@ export class AccessService {
       };
     }
   }
-}
-
-function RockdevPermissionKeyValue(value: string): RockdevPermissionKey | undefined {
-  const values: RockdevPermissionKey[] = [
-    "rockdev.view",
-    "rockdev.location.create",
-    "rockdev.location.transition",
-    "rockdev.curate",
-    "rockdev.boulder.add",
-    "rockdev.photo.add",
-    "rockdev.photo.delete-own-unfrozen",
-    "rockdev.topo.draw",
-    "rockdev.admin",
-    "rockdev.dgt.worker",
-  ];
-  return values.find((candidate) => candidate === value);
 }
