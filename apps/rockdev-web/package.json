@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ant-design/v5-patch-for-react-19": "1.0.3",
     "@mapbox/vector-tile": "2.0.5",
     "@stadiamaps/ferrostar": "0.57.0",
     "@topomare/rockdev-contracts": "0.1.0",

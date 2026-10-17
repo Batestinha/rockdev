@@ -1,3 +1,4 @@
+import '@ant-design/v5-patch-for-react-19';
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
 import { theme as antTheme } from "antd";
 import { initializePreferences } from "./workspace-preferences.js";
