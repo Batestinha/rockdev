@@ -177,11 +177,12 @@ export class ReviewedFactsService {
     UuidSchema.parse(placeId);const client=await this.pool.connect();
     try{
       const place=await this.place(client,placeId);
-      const row=(await client.query(`SELECT d.*,a.approved_at,o.attempts,o.last_error,o.receipt,o.delivered_at
+      const row=(await client.query(`SELECT d.*,a.approved_at,o.attempts,o.last_error,o.receipt,o.delivered_at,
+          EXISTS(SELECT 1 FROM rockdev.reviewed_fact_heads h WHERE h.place_id=s.place_id AND h.fact->>'operation'='upsert') active_facts
         FROM rockdev.reviewed_place_shares s JOIN rockdev.reviewed_fact_drafts d ON d.id=s.last_snapshot_id
         JOIN rockdev.reviewed_fact_approvals a ON a.snapshot_id=d.id JOIN rockdev.reviewed_fact_outbox o ON o.snapshot_id=d.id
         WHERE s.place_id=$1`,[placeId])).rows[0];
-      return ReviewedPlaceStatusV1Schema.parse({schemaVersion:1,contract:'rockdev.reviewed-place-status.v1',placeId,shared:Boolean(row),
+      return ReviewedPlaceStatusV1Schema.parse({schemaVersion:1,contract:'rockdev.reviewed-place-status.v1',placeId,shared:Boolean(row?.active_facts),
         reviewedAt:row?new Date(row.approved_at).toISOString():null,reviewedRevision:row?Number(row.place_revision):null,
         changedSinceReview:row?reviewedFactDigest(place)!==row.snapshot_sha256:false,
         delivery:!row?'UNSHARED':row.delivered_at?'DELIVERED':row.attempts?'RETRYING':'PENDING',lastError:row?.last_error??null,receipt:row?.receipt??null});

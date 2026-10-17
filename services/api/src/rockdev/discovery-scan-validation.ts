@@ -159,6 +159,8 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!==(independent?'point-source-face-v2':'point-connected-gentle-base-v1'));
   if(m.windowsTotal!==expectedWindows||legacyPolicyMismatch)
     discoveryFail('point_configuration_binding','Point run differs from its issued windows or eligibility policy');
+  if(modular&&!modular.shadow&&(!Number.isFinite(run.statistics.maximumWindowSeconds)||Number(run.statistics.maximumWindowSeconds)<0||Number(run.statistics.maximumWindowSeconds)>90||receipt.resources.peakRssMiB>1280))
+    discoveryFail('detector_resource_budget','The combined active detector set exceeds its qualified native processing budget');
   if(modular&&(run.statistics.algorithmSha256!==modular.algorithmSha256||run.statistics.shadow!==modular.shadow||run.statistics.apronPolicy!=='connected-receiving-terrain-v1'))discoveryFail('detector_algorithm_binding','Detector evaluation differs from its issued implementation');
   const expected=[...new Set(p.source.assets.filter(a=>a.metricBounds[0]<e+h&&a.metricBounds[2]>w-h&&a.metricBounds[1]<n+h&&a.metricBounds[3]>s-h).map(a=>a.sha256))].sort();
   if(JSON.stringify(expected)!==JSON.stringify([...m.sourceSha256s].sort()))discoveryFail('point_source_assets','Point-cloud coverage must account for every admitted source file');

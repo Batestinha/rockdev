@@ -16,11 +16,16 @@ function fixture(){
   const receipt=DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-scan-receipt.v1',status:'COMPLETED',imageDigest:`sha256:${sha}`,resources:{cpuThreads:1,wallSeconds:2,peakRssMiB:100},artifacts:[artifact],
     pointMeasurement:{artifact,evidence:{contract:'topomare.rockdev.point-cloud-measurement.v1',sourceId:'fixture',sourceSha256:sha,crs:'EPSG:3763',coreBounds:bounds,maskSha256:mask,totalCorePoints:100,eligibleCorePoints:100,excludedCorePoints:0,sourceSha256s:[sha],meanPointSpacingMetres:.5,windowsCompleted:64,windowsTotal:64}},
     omittedPointExcerpts:[{stableKey:'cap',reason:'INSUFFICIENT_POINTS'}],runs:[{schemaVersion:1,contract:'topomare.rockdev.discovery-native-run.v1',engine:'POINT_CLOUD_V1',modality:'LIDAR',sourceEvidence:{sourceId:'fixture',sourceSha256:sha,crs:'EPSG:3763',resolutionMetres:.5,format:'LAS_LAZ',coreBounds:bounds,metricBounds:bounds},candidates:[candidate],
-      statistics:{policyMaskSha256:mask,pointPolicy:SCANNER_MODULAR_POLICY,complete:true,windowsCompleted:64,windowsTotal:64,eligibleCorePoints:100,totalCorePoints:100,excludedCorePoints:0,algorithmSha256:algorithm,shadow:false,apronPolicy:'connected-receiving-terrain-v1'}}]});
+      statistics:{maximumWindowSeconds:1,policyMaskSha256:mask,pointPolicy:SCANNER_MODULAR_POLICY,complete:true,windowsCompleted:64,windowsTotal:64,eligibleCorePoints:100,totalCorePoints:100,excludedCorePoints:0,algorithmSha256:algorithm,shadow:false,apronPolicy:'connected-receiving-terrain-v1'}}]});
   return {payload,receipt};
 }
 describe('modular native receipt boundary',()=>{
   it('retains cap-only and tall observed geometry with unknown faces and landings',()=>{const {payload,receipt}=fixture();expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();});
+  it('holds the combined active set to its resource budget while retaining over-budget shadow evidence',()=>{
+    const {payload,receipt}=fixture();receipt.runs[0]!.statistics.maximumWindowSeconds=91;
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:'detector_resource_budget'}));
+    payload.detectors!.shadow=true;receipt.runs[0]!.statistics.shadow=true;expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
+  });
   it('rejects another implementation, qualification, source, missing excerpt accounting and scope substitution',()=>{
     for(const mutate of [(r:ReturnType<typeof fixture>['receipt'])=>{r.runs[0]!.statistics.algorithmSha256=sha;},
       (r:ReturnType<typeof fixture>['receipt'])=>{r.runs[0]!.candidates[0]!.detectionEvidence!.qualification.ISOLATED_RELIEF=sha;},
