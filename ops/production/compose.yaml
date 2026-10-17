@@ -130,6 +130,7 @@ services:
       ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
       ROCKDEV_ROCKDB_ORIGIN: ${ROCKDEV_ROCKDB_ORIGIN:?set RockDB origin}
       ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/rockdb-evidence-token
+      ROCKDEV_PROJECTION_TOKEN_FILE: /run/secrets/rockdb-projection-token
       ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE: /run/secrets/reviewed-delivery-token
       ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090
       ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
@@ -172,6 +173,9 @@ services:
       - <<: *node-secret
         source: reviewed_delivery_token
         target: reviewed-delivery-token
+      - <<: *node-secret
+        source: rockdb_projection_token
+        target: rockdb-projection-token
       - <<: *node-secret
         source: rockdb_evidence_token
         target: rockdb-evidence-token
@@ -1405,6 +1409,8 @@ volumes:
     name: topomare-rockdev-drawpile-exports-v1
 
 secrets:
+  rockdb_projection_token:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/rockdb-projection-token"
   postgres_password:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/postgres-password"
   api_database_url:
