@@ -36,12 +36,15 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
     for(const record of [state.base,state.conflict])if(record)features.push({type:'Feature',geometry:record.geometry,properties:{kind:'candidate'}});
     onMapChange({coordinatePicking:true,onCoordinatePick:(lng,lat)=>{
       const {model:m,vertex:index,insert:inserting}=current.current;if(!m.draft)return;
-      m.changeDraft(d=>({...d,history:inserting?trailInsert(d.history,index+1,[lng,lat]):trailAdd(d.history,[lng,lat])}));setInsert(false);
+      const selected=Math.min(index,m.draft.history.present.coordinates.length-1);
+      m.changeDraft(d=>({...d,history:inserting?trailInsert(d.history,selected+1,[lng,lat]):trailAdd(d.history,[lng,lat])}));
+      setVertex(inserting?selected+1:m.draft.history.present.coordinates.length);setInsert(false);
     },trailDraft:{data:{type:'FeatureCollection',features},vertices:state.drawing.coordinates.map((coordinate,index)=>({id:`trail:${index}`,coordinate,
-      label:t('Trail vertex {number}: drag or use arrow keys',{number:index+1}),drag:{section:0,vertex:index}})),
+      label:t('Trail vertex {number}: drag or use arrow keys',{number:index+1}),text:String(index+1),
+      selected:index===Math.min(vertex,state.drawing!.coordinates.length-1),drag:{section:0,vertex:index}})),
       onSelectVertex:setVertex,onDrag:(_section,index,coordinate)=>{const m=current.current.model;if(m.draft)m.changeDraft(d=>({...d,history:trailMove(d.history,index,coordinate)}));}},
       ...(frame?{geometryFrame:frame}:{})});
-  },[editing,state,frame,onMapChange,t,model.open,visible]);
+  },[editing,state,frame,onMapChange,t,model.open,visible,vertex]);
   useEffect(()=>()=>onMapChange(undefined),[onMapChange]);
   const locate=(record?:TrailRecord)=>{const coordinates=record?.geometry.coordinates??(draft?trailDrawingCoordinates(draft.history.present):[]);
     if(coordinates.length)setFrame({key:Date.now(),coordinates});};
@@ -53,7 +56,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
       {model.error?<Alert type="error" message={tm(model.error)}/>:null}
       {model.notice?<Alert type="info" role="status" message={tm(model.notice)}/>:null}
       {editing&&draft?<>
-        <Typography.Text>{t('Click the map to add points. Drag any vertex to adjust the trail.')}</Typography.Text>
+        <Typography.Text>{t('Click points along the trail in order. Each new point joins the previous one automatically.')}</Typography.Text>
+        <Typography.Text type="secondary">{t('Drag a numbered point to adjust the trail. Use Close loop only to connect the last point back to point 1.')}</Typography.Text>
         <label>{t('Trail name')}<Input aria-label={t('Trail name')} maxLength={240} value={draft.name} onChange={event=>model.changeDraft(d=>({...d,name:event.target.value}))}/></label>
         <label>{t('Difficulty')}<Select aria-label={t('Trail difficulty')} style={{width:'100%'}} allowClear value={draft.difficulty??undefined}
           placeholder={t('Difficulty unknown')} onChange={value=>model.changeDraft(d=>({...d,difficulty:value??null}))}
@@ -66,12 +70,12 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
           <Button disabled={!draft.history.present.coordinates.length} onClick={()=>locate()}>{t('Locate trail')}</Button></Space>
         {draft.history.present.coordinates.length?<Space wrap>
           <Select aria-label={t('Selected trail vertex')} value={Math.min(vertex,draft.history.present.coordinates.length-1)} style={{minWidth:145}}
-            onChange={setVertex} options={draft.history.present.coordinates.map((_point,index)=>({value:index,label:t('Vertex {number}',{number:index+1})}))}/>
-          <Button onClick={()=>{setVertex(Math.min(vertex,draft.history.present.coordinates.length-1));setInsert(value=>!value);}} type={insert?'primary':'default'}>{t('Insert after vertex')}</Button>
-          <Button icon={<Trash2 size={14}/>} onClick={()=>model.changeDraft(d=>({...d,history:trailRemove(d.history,Math.min(vertex,d.history.present.coordinates.length-1))}))}>{t('Remove vertex')}</Button>
+            onChange={setVertex} options={draft.history.present.coordinates.map((_point,index)=>({value:index,label:t('Point {number}',{number:index+1})}))}/>
+          <Button onClick={()=>{setVertex(Math.min(vertex,draft.history.present.coordinates.length-1));setInsert(value=>!value);}} type={insert?'primary':'default'}>{t(insert?'Cancel insert':'Insert after point {number}',{number:Math.min(vertex,draft.history.present.coordinates.length-1)+1})}</Button>
+          <Button icon={<Trash2 size={14}/>} onClick={()=>model.changeDraft(d=>({...d,history:trailRemove(d.history,Math.min(vertex,d.history.present.coordinates.length-1))}))}>{t('Remove point')}</Button>
         </Space>:null}
-        {insert?<Typography.Text role="status">{t('Click the map to insert a point after the selected vertex.')}</Typography.Text>:null}
-        <Typography.Text>{Math.round(approachLength(trailDrawingCoordinates(draft.history.present)))} m · {draft.history.present.coordinates.length} {t('vertices')}</Typography.Text>
+        {insert?<Typography.Text role="status">{t('Click the map to insert a point after point {number}.',{number:Math.min(vertex,draft.history.present.coordinates.length-1)+1})}</Typography.Text>:null}
+        <Typography.Text>{Math.round(approachLength(trailDrawingCoordinates(draft.history.present)))} m · {draft.history.present.coordinates.length} {t('points')}</Typography.Text>
         <Tag>{t(model.draftSaved?'Draft saved on this device':'Draft')}</Tag>
         {!model.unlocked?<Alert type="info" message={t('Unlock offline storage to retain unfinished drawings on this device.')}
           action={<Button onClick={onOpenOffline}>{t('Offline & Sync')}</Button>}/>:null}
@@ -83,6 +87,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
           <Space wrap><Button disabled={!!model.conflict.current.retiredAt||!model.online} onClick={model.acceptCurrentBase}>{t('Use current revision for my drawing')}</Button>
             <Button onClick={()=>attempt(model.saveAsNew)}>{t('Save as a new trail')}</Button></Space>
         </Card>:null}
+        {!draft.name.trim()?<Typography.Text role="status">{t('Enter a trail name to enable Save trail.')}</Typography.Text>:
+          draft.history.present.coordinates.length<2?<Typography.Text role="status">{t('Add at least two points to enable Save trail.')}</Typography.Text>:null}
         <Space wrap><Button type="primary" disabled={!canEdit||!draft.name.trim()||draft.history.present.coordinates.length<2||!!model.conflict} loading={model.busy}
           onClick={()=>attempt(model.save)}>{t(model.online?'Save trail':'Save on this device')}</Button>
           <Button onClick={()=>model.setEditing(false)}>{t('Close drawing')}</Button>
