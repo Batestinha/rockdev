@@ -26,7 +26,7 @@ The reviewer approves the exact payload with current Platform authority. Editing
 any included information after preview invalidates it. Sharing a place establishes
 a durable identity; subsequent **explicitly reviewed** revisions are delivered
 automatically, in order, with idempotent retry. Ordinary working edits do not
-publish. Removal and withdrawal produce immutable retractions. Source visibility
+publish. Removal and withdrawal produce immutable retractions. Busted or archived places cannot be shared as positive climbing geography; previously shared claims require reviewed withdrawal. Coordinates with an unknown role remain context and do not raise scouting priority. Source visibility
 is enforced before feed filtering or counts. Historical facts and their citations
 remain distinguishable from current heads.
 

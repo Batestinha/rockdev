@@ -38,11 +38,11 @@ export class ReviewedFactsService {
   private async place(client:PoolClient,id:string):Promise<PlaceSnapshot>{
     const result=(await client.query(`SELECT id,lower(kind::text) AS kind,parent_id,name,aggregate_revision,geometry_revision,
       ST_AsGeoJSON(label_point)::jsonb AS location,CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END AS extent,
-      'AREA_REFERENCE'::text AS position_source,false AS scanner_derived,tombstoned_at IS NOT NULL AS retired
+      'AREA_REFERENCE'::text AS position_source,false AS scanner_derived,(tombstoned_at IS NOT NULL OR lifecycle::text IN ('BUSTED','ARCHIVED')) AS retired
       FROM rockdev.development_place_containers WHERE id=$1 AND NOT rockdev.product_place_is_quarantined(id,NULL)
       UNION ALL SELECT id,'boulder',parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
       position_source::text,(originating_candidate_id IS NOT NULL OR position_source='DETECTOR' OR creation_origin='DETECTOR' OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=b.id)),
-      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL) FROM rockdev.boulders b
+      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED') IN ('BUSTED','ARCHIVED')) FROM rockdev.boulders b
       WHERE id=$1 AND place_epoch=2 AND NOT rockdev.product_place_is_quarantined(NULL,id)`,[id])).rows[0];
     if(!result)fail('place_not_found',404);
     const characteristics=(await client.query(`SELECT key,value_schema_version AS "valueSchemaVersion",payload,source,

@@ -1,4 +1,5 @@
 export const portugueseSpatialScanner:Record<string,string>={
+  'This place is Busted. Withdraw any facts previously shared.':'Este local está marcado como inexistente. Retire a informação anteriormente partilhada.',
   'Nearby source information':'Informação de origem nas proximidades',
   'Source information in a 2 km scouting window. A sector reference does not locate its individual boulders or establish a field boundary.':'Informação de origem numa janela de prospeção de 2 km. Uma referência de setor não localiza os blocos individuais nem estabelece o limite do campo.',
   'Source context unavailable; scanning can continue':'O contexto de origem está indisponível; a análise pode continuar',

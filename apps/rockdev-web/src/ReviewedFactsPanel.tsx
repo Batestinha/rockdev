@@ -32,13 +32,14 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
   return <Card size="small" title={t('Reviewed facts for RockDB')}><Space direction="vertical" style={{width:'100%'}}>
     <Typography.Paragraph>{t('Share this place once. Later reviewed changes are sent automatically. Working edits remain here until reviewed.')}</Typography.Paragraph>
     {error?<Alert type="error" message={error}/>:null}
+    {place.lifecycle==='BUSTED'?<Alert type="info" message={t('This place is Busted. Withdraw any facts previously shared.')}/>:null}
     {status?<Space wrap><Tag>{t(status.shared?'Shared':'Not shared')}</Tag><Tag>{t(status.delivery.toLowerCase())}</Tag>
       {status.changedSinceReview?<Tag color="orange">{t('Changes need review')}</Tag>:null}</Space>:null}
     {status?.lastError?<Alert type="warning" message={t('Delivery is retained for retry')} description={status.lastError}/>:null}
     <Space wrap><Select aria-label={t('Shared fact visibility')} value={visibility} disabled={busy} onChange={v=>{setVisibility(v);setDraft(undefined);setChecked(false);}}
       options={['PRIVATE','MEMBERS','PUBLIC'].map(v=>({value:v,label:t(v.toLowerCase())}))}/>
       {status?.shared?<Checkbox checked={withdraw} disabled={busy} onChange={e=>{setWithdraw(e.target.checked);setDraft(undefined);setChecked(false);}}>{t('Withdraw shared facts')}</Checkbox>:null}
-      <Button loading={busy} onClick={()=>void prepare()} disabled={withdraw&&!reason.trim()}>{t('Prepare facts for review')}</Button></Space>
+      <Button loading={busy} onClick={()=>void prepare()} disabled={withdraw&&!reason.trim()||place.lifecycle==='BUSTED'&&!withdraw}>{t('Prepare facts for review')}</Button></Space>
     {withdraw?<Input.TextArea aria-label={t('Withdrawal reason')} value={reason} onChange={e=>{setReason(e.target.value);setDraft(undefined);setChecked(false);}} maxLength={2000}/>:null}
     {draft?<><Typography.Paragraph>{t('Only the following revisions will be shared. Unknown location accuracy stays unknown.')}</Typography.Paragraph>
       {draft.payload.facts.map(f=>{const location=f.field==='spatial_observation'&&f.operation==='upsert'?SourceSpatialObservationV1Schema.parse(f.value):null;

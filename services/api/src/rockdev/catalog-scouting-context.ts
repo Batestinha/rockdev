@@ -29,8 +29,9 @@ export function scoutingContext(facts:ContextFact[]):CatalogScoutingEvidenceV1[]
       const location=parsed.data,role=location.role;
       const access=['parking','entrance','trailhead','approach'].includes(role);
       const feature=row.fact.subjectKind==='boulder'&&role==='subject_position';
+      const areaReference=['area_reference','boundary'].includes(role)||(role==='subject_position'&&['place','region','area','sector'].includes(row.fact.subjectKind));
       result.push({reference:{sourceSystem:row.sourceSystem,sourceId:row.sourceId,observationId:row.fact.observationId,revisionId:row.fact.revisionId},
-        name:typeof name==='string'?name:null,kind:access?'ACCESS_CONTEXT':feature?'FEATURE_POSITION':bouldering||count?'BOULDER_AREA':'CLIMBING_CONTEXT',
+        name:typeof name==='string'?name:null,kind:access?'ACCESS_CONTEXT':feature?'FEATURE_POSITION':areaReference&&(bouldering||count)?'BOULDER_AREA':'CLIMBING_CONTEXT',
         location,unlocatedBoulderCount:count,independentOfScanner:rows.every(r=>!r.fact.derivation.scannerDerived&&r.fact.derivation.origin!=='CATALOG'),
         // Reviewed source presence is useful prospecting evidence. It is not an
         // exhaustively surveyed object footprint or a negative sample.

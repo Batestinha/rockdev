@@ -49,6 +49,11 @@ describe.skipIf(!url)('reviewed place publishing on PostgreSQL',()=>{
     await expect(service.approve(actor,draft.snapshotId,{expectedPayloadSha256:draft.payloadSha256,authorization:claim(draft)})).rejects.toMatchObject({code:'place_changed_since_review'});
   }));
 
+  it('does not republish a Busted place as positive climbing geography',async()=>fixture(async(c,db)=>{
+    const id=await place(c);await c.query("UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED' WHERE id=$1",[id]);
+    const revision=Number((await c.query('SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1',[id])).rows[0].aggregate_revision);
+    await expect(new ReviewedFactsService(db,boundary).prepare(actor,id,{mutationId:randomUUID(),expectedAggregateRevision:revision})).rejects.toMatchObject({code:'retired_place_requires_withdrawal'});
+  }));
   it('shares useful unfinished place geography once, then sends later reviewed changes automatically',async()=>fixture(async(c,db)=>{
     const id=await place(c),service=new ReviewedFactsService(db,boundary),request={mutationId:randomUUID(),expectedAggregateRevision:1,visibility:'PRIVATE'};
     const draft=await service.prepare(actor,id,request);expect(await service.prepare(actor,id,request)).toEqual(draft);
@@ -89,5 +94,7 @@ describe.skipIf(!url)('reviewed place publishing on PostgreSQL',()=>{
     expect((await service.status(id)).delivery).toBe('DELIVERED');
     const withdrawn=await service.prepare(actor,id,{mutationId:randomUUID(),expectedAggregateRevision:1,withdraw:true,reason:'Human review withdrew these claims'});
     expect(withdrawn.payload.facts.every(f=>f.operation==='retract'&&f.value===null&&f.derivation.scannerDerived)).toBe(true);
+    await service.approve(actor,withdrawn.snapshotId,{authorization:claim(withdrawn),expectedPayloadSha256:withdrawn.payloadSha256});
+    expect((await service.status(id)).shared).toBe(false);
   }));
 });
