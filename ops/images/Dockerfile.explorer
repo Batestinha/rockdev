@@ -1,0 +1,9 @@
+# The retained API and web runtimes are near OverlayFS's layer limit. Apply the
+# source-bound compiled payload and package metadata as one filesystem layer.
+# The inventory records every payload path, hash, source commit and tree.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS runtime
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE}
+COPY --from=payload --chown=0:0 / /
