@@ -8,7 +8,7 @@ const percent=(value:number)=>`${(value*100).toFixed(1)}%`;
 const label=(value:string)=>value.toLowerCase().replaceAll("_"," ").replaceAll(":"," · ");
 export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
   const {t,tm}=useLanguage();
-  const humanKind=(kind:string)=>kind==='BOULDER'?t("Boulders"):t("Short cliffs");
+  const humanKind=(kind:string)=>kind==='BOULDER'?t("Boulder class · earlier scanner"):t("Short-cliff class · earlier scanner");
   const [history,setHistory]=useState<DiscoveryLearningHistory>(),[error,setError]=useState<string>();
   useEffect(()=>{
     const controller=new AbortController();
@@ -21,7 +21,7 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
   },[revision]);
   return <Space direction="vertical" style={{width:"100%"}}>
     {error?<Alert type="warning" message={tm(error)}/>:null}
-    {history&&!history.evaluations.length&&!history.pointEvaluations.length?<Typography.Paragraph type="secondary">{t("No held-out evaluations yet. Models activate only after enough reviewed examples pass the quality checks.")}</Typography.Paragraph>:null}
+    {history&&!history.evaluations.length&&!history.pointEvaluations.length?<Typography.Paragraph type="secondary">{t("No earlier scanner evaluations have been retained.")}</Typography.Paragraph>:null}
     <Collapse items={(history?.pointEvaluations??[]).map(e=>({key:e.sha256,label:<Space wrap>{humanKind(e.kind)} · {new Date(e.createdAt).toLocaleString()}<Tag>{e.active?t("Active ranking"):e.invalidated?t("Inactive ranking"):e.accepted?t("Quality gate passed"):t("Not promoted")}</Tag></Space>,children:<Space direction="vertical">
       <Typography.Text>{t("Point-cloud community ranking. AUC compares ordering at explicitly recorded locations; unreviewed areas remain unknown.")}</Typography.Text>
       {Object.entries(e.metrics).map(([partition,m])=><Typography.Text key={partition}>{partition}: AUC {m.auc?.toFixed(3)??'—'} · {t("Previous")} {m.baselineAuc?.toFixed(3)??'—'} · {m.positives} / {m.negatives} · {m.areas} {t("Geographic areas")}</Typography.Text>)}
@@ -44,7 +44,7 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
       </Space>}))}/>
     {history?.activations.length?<Collapse items={[{key:"activations",label:t("Model activation and rollback history"),children:<Space direction="vertical">
       {history.activations.map(a=><Typography.Paragraph key={a.id}>{new Date(a.createdAt).toLocaleString()} · {a.modality} · {label(a.reason)}
-        <br/><Typography.Text code copyable={Boolean(a.modelSha256)}>{a.modelSha256??"Bootstrap detector active"}</Typography.Text></Typography.Paragraph>)}
+        <br/><Typography.Text code copyable={Boolean(a.modelSha256)}>{a.modelSha256??t('Earlier scanner geometry')}</Typography.Text></Typography.Paragraph>)}
     </Space>}]}/>:null}
   </Space>;
 }

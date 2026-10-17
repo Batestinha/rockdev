@@ -6,7 +6,7 @@ import {useLanguage} from './language.js';
 const states:Record<string,string>={CURRENT:'Current',DUE:'Due',QUEUED:'Queued',CHECKING:'Checking',BUILDING:'Building',READY:'Ready to publish',PUBLISHING:'Publishing',FAILED:'Failed',DEFERRED:'Waiting for resources',DISABLED:'Disabled',MANUAL:'Manual upload'};
 
 export function DatasetRefreshAdminPanel({online,active}:{online:boolean;active:boolean}){
-  const {t}=useLanguage(),[sources,setSources]=useState<DatasetRefreshSource[]>([]),[error,setError]=useState<string>(),[busy,setBusy]=useState<string>();
+  const {t,tm}=useLanguage(),[sources,setSources]=useState<DatasetRefreshSource[]>([]),[error,setError]=useState<string>(),[busy,setBusy]=useState<string>();
   const [revision,setRevision]=useState(0);
   useEffect(()=>{if(!online||!active)return;const controller=new AbortController();let loading=false;
     const load=async()=>{if(loading)return;loading=true;try{
@@ -18,7 +18,7 @@ export function DatasetRefreshAdminPanel({online,active}:{online:boolean;active:
   const date=(value:string|null)=>value?new Date(value).toLocaleString():t('Unknown');
   return <section aria-label={t('Dataset refresh schedules')}><h4>{t('Dataset refresh schedules')}</h4>
     <p>{t('Checks look for new source data. Published dates describe the source; imported dates describe the version available in Rockdev.')}</p>
-    {error?<Alert type="error" message={t(error)}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}
     <Table<DatasetRefreshSource> rowKey="key" dataSource={sources} pagination={false} size="small" scroll={{x:950}} columns={[
       {title:t('Dataset'),dataIndex:'title'},
       {title:t('Check interval'),render:(_,s)=>s.intervalDays?t('Every {count} days',{count:s.intervalDays}):t('Manual upload')},

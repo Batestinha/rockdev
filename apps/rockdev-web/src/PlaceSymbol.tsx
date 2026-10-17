@@ -2,8 +2,8 @@ import type {RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPhysicalKind} from '@
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
 import {lifecyclePresentation,placeKindPresentation} from './presentation-registry.js';
 
-export function PlaceSymbol({kind,lifecycle,featureKind='BOULDER',size=32}:{kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;featureKind?:RockdevPhysicalKind;size?:number}) {
-  if(kind==='BOULDER'||kind==='SEARCH_AREA')return <DiscoveryCandidateSymbol kind={kind==='SEARCH_AREA'?'CLIFF_TO_APRON':featureKind} status={lifecycle} size={size}/>;
+export function PlaceSymbol({kind,lifecycle,size=32}:{kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;featureKind?:RockdevPhysicalKind;size?:number}) {
+  if(kind==='BOULDER'||kind==='SEARCH_AREA')return <DiscoveryCandidateSymbol kind={kind==='SEARCH_AREA'?'SCOUTING_AREA':'BOULDER'} status={lifecycle} size={size}/>;
   const stage=lifecyclePresentation[lifecycle];
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">
     <circle cx="19" cy="19" r="15" fill="#315c3a" stroke="white" strokeWidth="2"/>

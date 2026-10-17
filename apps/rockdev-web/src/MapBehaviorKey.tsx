@@ -8,7 +8,7 @@ export function MapBehaviorKey(){
       {Object.values(candidateGroupPresentation).map(group=><div className="legend-candidate-group" role="group" aria-label={t(group.label)} key={group.label}>
         <Typography.Text className="legend-heading">{t(group.label)}</Typography.Text>
         {group.kinds.map(kind=><span className="legend-row" key={kind}>{t(candidatePresentation[kind].label)}</span>)}
-        <Typography.Text type="secondary">{t(group.heightLabel)}</Typography.Text>
+        <Typography.Text type="secondary">{t(group.description)}</Typography.Text>
       </div>)}
     </details>
     <details><summary>{t('Container marker behavior')}</summary>

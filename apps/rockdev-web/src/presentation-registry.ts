@@ -20,28 +20,26 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
   AREA: { label: "Area", badge: "A" },
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
-  SEARCH_AREA: { label: "Search area", badge: "⌕" },
+  SEARCH_AREA: { label: "Scouting area", badge: "⌕" },
 };
 
 export const candidatePresentation = {
   CLIMBING_FEATURE: {label:"Climbing feature",observedLabel:"Boulder",color:"#1766b4",group:"DIRECT"},
-  SCOUTING_AREA: {label:"Bouldering scouting area",observedLabel:"Search area",color:"#007b82",group:"LOCATION"},
-  BOULDER: { label: "Boulder candidate", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
-  CLIFF_TO_APRON: { label: "Cliff · possible rockfall area", observedLabel: "Cliff · possible rockfall area", color: "#007b82", group: "LOCATION" },
-  LOW_CLIFF: { label: "Short cliff", observedLabel: "Short cliff (2–10 m)", color: "#7046a8", group: "DIRECT" },
+  SCOUTING_AREA: {label:"Bouldering scouting area",observedLabel:"Scouting area",color:"#007b82",group:"LOCATION"},
+  BOULDER: { label: "Boulder candidate · earlier scanner", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
+  CLIFF_TO_APRON: { label: "Rockfall prospect · earlier scanner", observedLabel: "Scouting area", color: "#007b82", group: "LOCATION" },
+  LOW_CLIFF: { label: "Climbing feature · earlier scanner", observedLabel: "Boulder", color: "#7046a8", group: "DIRECT" },
 } as const;
 
 export const candidateGroupPresentation = {
   DIRECT: {
-    label: "Direct boulder detection",
-    heightLabel: "2–10 m exposed height",
-    description: "Shape or image evidence identifies a possible boulder or short cliff. Check its review status and supporting evidence.",
+    label: "Climbing-feature candidates",
+    description: "Observed geometry suggests a climbing opportunity. Height, faces and landings are evaluated separately; unresolved measurements remain unknown.",
     kinds: ["BOULDER", "LOW_CLIFF", "CLIMBING_FEATURE"],
   },
   LOCATION: {
-    label: "Plausible location to find boulders",
-    heightLabel: "Source cliff over 20 m",
-    description: "A source cliff over 20 m high indicates a possible rockfall source. Its base and any accumulation area are assessed separately; this does not establish that an individual boulder is present.",
+    label: "Bouldering scouting areas",
+    description: "Rock clusters or rock-forming environments suggest an area to explore. Individual boulders, their positions and climbing suitability still need field review.",
     kinds: ["CLIFF_TO_APRON", "SCOUTING_AREA"],
   },
 } as const;

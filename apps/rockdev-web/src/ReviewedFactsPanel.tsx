@@ -4,9 +4,12 @@ import {apiRequest,platformRequest} from '@topomare/rockdev-web-ui';
 import {ReviewedPlaceDraftV1Schema,ReviewedPlaceStatusV1Schema,RockdevDeliveryAuthorizationV1Schema,
   SourceSpatialObservationV1Schema,type RockdevPlaceV4,type ReviewedPlaceDraftV1,type ReviewedPlaceStatusV1} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
+const factLabels:Record<string,string>={name:'Name',climbing_discipline:'Climbing discipline',subject_relation:'Parent place',spatial_observation:'Recorded location',climbing_problem:'Climbing problem',protected_source_reference:'Protected topo reference',access_context:'Access information'};
+const deliveryLabels={UNSHARED:'Not shared',PENDING:'Queued for RockDB',DELIVERED:'Received by RockDB',RETRYING:'Waiting for retry'} as const;
+function problemSummary(value:unknown):string{const p=value as Record<string,unknown>;return [p.name,p.gradeValue,p.description].filter(v=>typeof v==='string'&&v.trim()).join(' · ');}
 async function json(response:Response){if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error??`Request failed (${response.status})`);}return response.json();}
 export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
-  const {t}=useLanguage(),[status,setStatus]=useState<ReviewedPlaceStatusV1>(),[draft,setDraft]=useState<ReviewedPlaceDraftV1>();
+  const {t,tm,dateLocale}=useLanguage(),[status,setStatus]=useState<ReviewedPlaceStatusV1>(),[draft,setDraft]=useState<ReviewedPlaceDraftV1>();
   const [visibility,setVisibility]=useState<'PUBLIC'|'MEMBERS'|'PRIVATE'>('PRIVATE'),[withdraw,setWithdraw]=useState(false),[reason,setReason]=useState('');
   const [checked,setChecked]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
   useEffect(()=>{let active=true;setDraft(undefined);setChecked(false);setStatus(undefined);setError(undefined);setWithdraw(false);setReason('');
@@ -31,10 +34,11 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
   });
   return <Card size="small" title={t('Reviewed facts for RockDB')}><Space direction="vertical" style={{width:'100%'}}>
     <Typography.Paragraph>{t('Share this place once. Later reviewed changes are sent automatically. Working edits remain here until reviewed.')}</Typography.Paragraph>
-    {error?<Alert type="error" message={error}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}
     {place.lifecycle==='BUSTED'?<Alert type="info" message={t('This place is Busted. Withdraw any facts previously shared.')}/>:null}
-    {status?<Space wrap><Tag>{t(status.shared?'Shared':'Not shared')}</Tag><Tag>{t(status.delivery.toLowerCase())}</Tag>
+    {status?<Space wrap><Tag>{t(status.shared?'Shared':'Not shared')}</Tag>{status.delivery!=='UNSHARED'?<Tag>{t(deliveryLabels[status.delivery])}</Tag>:null}
       {status.changedSinceReview?<Tag color="orange">{t('Changes need review')}</Tag>:null}</Space>:null}
+    {status?.receipt?<Typography.Paragraph type="secondary">{t('RockDB received {count} fact revisions at {time}.',{count:status.receipt.revisionIds.length,time:new Date(status.receipt.receivedAt).toLocaleString(dateLocale)})}</Typography.Paragraph>:null}
     {status?.lastError?<Alert type="warning" message={t('Delivery is retained for retry')} description={status.lastError}/>:null}
     <Space wrap><Select aria-label={t('Shared fact visibility')} value={visibility} disabled={busy} onChange={v=>{setVisibility(v);setDraft(undefined);setChecked(false);}}
       options={['PRIVATE','MEMBERS','PUBLIC'].map(v=>({value:v,label:t(v.toLowerCase())}))}/>
@@ -43,9 +47,9 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
     {withdraw?<Input.TextArea aria-label={t('Withdrawal reason')} value={reason} onChange={e=>{setReason(e.target.value);setDraft(undefined);setChecked(false);}} maxLength={2000}/>:null}
     {draft?<><Typography.Paragraph>{t('Only the following revisions will be shared. Unknown location accuracy stays unknown.')}</Typography.Paragraph>
       {draft.payload.facts.map(f=>{const location=f.field==='spatial_observation'&&f.operation==='upsert'?SourceSpatialObservationV1Schema.parse(f.value):null;
-        return <div key={f.revisionId}><strong>{t(f.field.replaceAll('_',' '))}</strong> · {t(f.operation==='retract'?'withdraw':'update')} · {t(f.visibility.toLowerCase())}
+        return <div key={f.revisionId}><strong>{t(factLabels[f.field]??f.field.replaceAll('_',' '))}</strong> · {t(f.operation==='retract'?'withdraw':'update')} · {t(f.visibility.toLowerCase())}
           {location?<p>{t(location.role.replaceAll('_',' '))}: {location.normalized?.geometry.type==='Point'?`${location.normalized.geometry.coordinates[1]}, ${location.normalized.geometry.coordinates[0]}`:t('Recorded geometry')} · {t('Accuracy unknown')}{location.extent?` · ${t('Curated extent')}`:''}</p>:null}
-          <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?t('Bouldering'):f.field==='climbing_problem'?Object.values(f.value as Record<string,unknown>).filter(v=>typeof v==='string').join(' · '):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
+          <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?t('Bouldering'):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
           <Typography.Text type="secondary">{f.derivation.scannerDerived?t('Includes scanner-derived evidence'):t('Reviewed place information')} · {t('Place version')} {draft.placeRevision}</Typography.Text>
         </div>;})}
       <Checkbox checked={checked} onChange={e=>setChecked(e.target.checked)} disabled={busy}>{t('I reviewed these facts, their locations and visibility')}</Checkbox>

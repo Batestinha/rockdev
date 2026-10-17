@@ -7,7 +7,7 @@ import {PlaceSymbol} from './PlaceSymbol.js';
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
 import {scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
-import {mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {mapVectorKinds,mapVectorKindGroups,toggleMapVectorGroup,mapVectorStages,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
@@ -32,7 +32,6 @@ export interface MapLegendControls {
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
-const vectorLabels:Record<MapVectorKind,string>={BOULDER:'Boulder',LOW_CLIFF:'Short cliff',CLIFF_TO_APRON:'Rockfall area',CLIMBING_FEATURE:'Climbing feature',SCOUTING_AREA:'Bouldering scouting area',SECTOR:'Sector',AREA:'Area',REGION:'Region'};
 function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
 function toggle<T extends string>(values:readonly T[],value:T,checked:boolean):T[]{return checked?[...new Set([...values,value])]:values.filter(item=>item!==value);}
 export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,credits,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
@@ -53,10 +52,12 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
   const selectedStages=controls?.vectorStages??mapVectorStages,onKindsChange=controls?.onVectorKindsChange,onStagesChange=controls?.onVectorStagesChange;
   const objectFilters=useMemo(()=>onKindsChange?<>
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onKindsChange([...mapVectorKinds])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onKindsChange([])}>{t('None')}</Button></div>
-    <div className="legend-vector-filters">{mapVectorKinds.map(kind=><label className="legend-filter-row" key={kind}>
-      <Checkbox aria-label={t('Show {kind} objects',{kind:t(vectorLabels[kind])})} checked={selectedKinds.includes(kind)} onChange={event=>onKindsChange(toggle(selectedKinds,kind,event.target.checked))}/>
-      {vectorSymbol(kind)}<span>{t(vectorLabels[kind])}{kind in containerColors?<i className="legend-container-boundary" aria-hidden="true"
-        data-container-boundary={kind} style={{borderColor:containerColors[kind as keyof ContainerBoundaryColors]}}/>:null}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t,containerColors]);
+    <div className="legend-vector-filters">{mapVectorKindGroups.map(group=><label className="legend-filter-row" key={group.id}>
+      <Checkbox aria-label={t('Show {kind} objects',{kind:t(group.label)})} checked={group.kinds.every(kind=>selectedKinds.includes(kind))}
+        indeterminate={group.kinds.some(kind=>selectedKinds.includes(kind))&&!group.kinds.every(kind=>selectedKinds.includes(kind))}
+        onChange={event=>onKindsChange(toggleMapVectorGroup(selectedKinds,group.kinds,event.target.checked))}/>
+      {vectorSymbol(group.id)}<span>{t(group.label)}{group.id in containerColors?<i className="legend-container-boundary" aria-hidden="true"
+        data-container-boundary={group.id} style={{borderColor:containerColors[group.id as keyof ContainerBoundaryColors]}}/>:null}</span></label>)}</div></>:null,[onKindsChange,selectedKinds,t,containerColors]);
   const stageFilters=useMemo(()=>onStagesChange?<>
     <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>onStagesChange([...mapVectorStages])}>{t('All')}</Button><Button type="link" size="small" onClick={()=>onStagesChange([])}>{t('None')}</Button></div>
     <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
@@ -97,7 +98,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>
           <p>{t('Shape and main colour identify the object. The small badge shows its review or lifecycle stage.')}</p>
-          {selectedKinds.map(kind=><span className="legend-row" key={kind}>{vectorSymbol(kind)}{t(vectorLabels[kind])}</span>)}
+          {mapVectorKindGroups.filter(group=>group.kinds.some(kind=>selectedKinds.includes(kind))).map(group=><span className="legend-row" key={group.id}>{vectorSymbol(group.id)}{t(group.label)}</span>)}
           {(candidates?Object.values(candidateStatusPresentation):Object.values(lifecyclePresentation)).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}
           <MapBehaviorKey/></section>:null}
         {rasters.map(layer=><section key={layer.id}><Typography.Text strong>{layer.title}</Typography.Text>{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</section>)}

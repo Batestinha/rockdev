@@ -28,8 +28,8 @@ export function DiscoveryCandidateChoices({ choice, candidates, onZoom, onSelect
       <button type="button" aria-label={t("Inspect {value1} {value2}", {value1: candidatePresentation[candidate.candidateKind].label, value2: index + 1})}
         onClick={() => onSelect(candidate.candidateId)}>
         <DiscoveryCandidateSymbol kind={candidate.candidateKind} status={candidate.status}/>
-        <span><strong>{candidatePresentation[candidate.candidateKind].label}</strong>
-          <small>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</small>
+        <span><strong>{t(candidatePresentation[candidate.candidateKind].label)}</strong>
+          <small>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</small>
           <small>{t("{value1} · Rank {value2}", {value1: candidateStatusPresentation[candidate.status].label, value2: candidate.score.toFixed(2)})}</small>
           <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
       </button>

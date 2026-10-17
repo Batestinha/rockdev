@@ -48,7 +48,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF" ? t("Short cliff") : placeKindPresentation[place.kind].label}</Tag><Typography.Text strong>{place.name}</Typography.Text>
+          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong>{place.name}</Typography.Text>
           <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });

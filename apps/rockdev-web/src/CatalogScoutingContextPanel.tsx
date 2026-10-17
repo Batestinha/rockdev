@@ -4,7 +4,7 @@ import {apiRequest} from '@topomare/rockdev-web-ui';
 import {CatalogScoutingContextV1Schema,type DiscoveryCandidate} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
 export function CatalogScoutingContextPanel({candidate,online,onLocate}:{candidate:DiscoveryCandidate;online:boolean;onLocate?:((coordinate:[number,number])=>void)|undefined}){
-  const {t}=useLanguage(),[open,setOpen]=useState(false),[result,setResult]=useState<ReturnType<typeof CatalogScoutingContextV1Schema.parse>>(),[error,setError]=useState<string>();
+  const {t,tm}=useLanguage(),[open,setOpen]=useState(false),[result,setResult]=useState<ReturnType<typeof CatalogScoutingContextV1Schema.parse>>(),[error,setError]=useState<string>();
   const [longitude,latitude]=candidate.location.coordinates;
   useEffect(()=>{setResult(undefined);setError(undefined);if(!open||!online)return;const controller=new AbortController();
     // Operational query window only: it never becomes a source field extent or
@@ -19,7 +19,7 @@ export function CatalogScoutingContextPanel({candidate,online,onLocate}:{candida
   return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>{t('Nearby source information')}</summary>
     {open?<Space direction="vertical" style={{width:'100%'}}>
       <Typography.Paragraph>{t('Source information in a 2 km scouting window. A sector reference does not locate its individual boulders or establish a field boundary.')}</Typography.Paragraph>
-      {error?<Alert type="info" message={t(error)}/>:null}
+      {error?<Alert type="info" message={tm(error)}/>:null}
       {result&&!result.complete?<Alert type="info" message={t('Source context is incomplete; no presence conclusions are drawn.')}/>:null}
       {result?.complete&&!result.items.length?<Typography.Text>{t('No source context in this window. This does not mean boulders are absent.')}</Typography.Text>:null}
       {result?.items.slice(0,20).map(item=><div key={`${item.reference.sourceSystem}/${item.reference.sourceId}/${item.reference.observationId}`}>

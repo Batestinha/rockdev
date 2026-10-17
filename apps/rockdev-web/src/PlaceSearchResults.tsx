@@ -91,7 +91,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         renderItem={({ place }) => <List.Item key={place.placeId}>
           <List.Item.Meta title={<Button type="link" onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button>}
             description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || t("Region")}</Typography.Text>
-              <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label)}</Tag>
+              <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <Tag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</Tag>
                 {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><CharacteristicTags values={place.characteristics}/></Space>}/>
         </List.Item>}/>

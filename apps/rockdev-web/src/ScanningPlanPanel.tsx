@@ -1,4 +1,3 @@
-import {ScannerDetectorsPanel} from './ScannerDetectorsPanel.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {z} from 'zod';
@@ -222,8 +221,8 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
         <Button onClick={()=>onLocate(draft.origin)}>{t("Locate center")}</Button>
       </Space>
       <small>{t("The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.")}</small>
-      <Typography.Text>{t("Scanner: LiDAR terrain")}</Typography.Text>
-      <ScannerDetectorsPanel online={online} canAdmin={canAdmin}/>
+      <Typography.Text>{t("Scanner: DGT LiDAR point clouds")}</Typography.Text>
+      <Typography.Text type="secondary">{t('Detector readiness and field qualification are shown in the Discovery overview.')}</Typography.Text>
       <Space wrap><Button disabled={draft.stages.length>=48} onClick={()=>add('STAGE')}>{t("Add stage")}</Button><Button disabled={draft.stages.length>=48} onClick={()=>add('GROUP')}>{t("Add group")}</Button>
         <Button onClick={()=>file.current?.click()}>{t("Import GeoJSON area")}</Button><input ref={file} type="file" accept=".geojson,.json" hidden onChange={e=>{const selected=e.target.files?.[0];if(selected)void importArea(selected);e.target.value='';}}/>
       </Space></div>:null}</details>:null}

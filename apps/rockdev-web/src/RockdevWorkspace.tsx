@@ -1,3 +1,5 @@
+import {ScannerDetectorsPanel} from './ScannerDetectorsPanel.js';
+import {candidateMatchesRecordKind} from './map-vector-filter.js';
 import {CoordinateDetailsPanel} from './CoordinateDetailsPanel.js';
 import {DistanceMeasurePanel} from './DistanceMeasurePanel.js';
 import {distanceFeatures,type MapCoordinate} from './map-distance.js';
@@ -1167,11 +1169,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
-      (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
+      candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
-      (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area',CLIMBING_FEATURE:'Climbing feature',SCOUTING_AREA:'Bouldering scouting area'}
-        [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
-        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query]);
+      (!query||t(candidatePresentation[candidate.candidateKind].label).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
+        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,t]);
   useEffect(()=>{
     const places=new Map(mapHierarchyPlaces.map(place=>[place.placeId,place]));
     const candidates=new Map(visibleDetectorCandidates.map(candidate=>[candidate.candidateId,candidate]));
@@ -1706,8 +1707,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {t("Filters")}{inventoryKind||inventoryLifecycle||includeArchived||includeBusted||characteristicFilters.length?' •':''}</Button>
         <div id="workspace-filters" className="workspace-command-filters" data-open={filtersOpen}>
         <Select allowClear aria-label={t("Filter record type")} placeholder={t("All types")} value={inventoryKind??null} style={{width:170}}
-          onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']
-            .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
+          onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CANDIDATE',...(['LOW_CLIFF','CLIFF_TO_APRON'].includes(inventoryKind??'')?[inventoryKind!]:[])]
+            .map(value=>({value,label:t(value==='SEARCH_AREA'?'Scouting area':value==='LOW_CLIFF'?'Climbing feature · earlier scanner':value==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':value.toLowerCase().replaceAll('_',' '))}))}/>
         <Select allowClear aria-label={t("Filter stage")} placeholder={t("All stages")} value={inventoryLifecycle??null} style={{width:185}}
           onChange={changeInventoryLifecycle} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED']
             .map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}/>
@@ -1976,7 +1977,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'providers',label:t('Provider accounts'),children:<ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>},
             {key:'datasets',label:t('Datasets'),children:<ScanningDatasetsAdminPanel online={offline.online} active={workspace==='administration'&&panelOpen&&adminSections.includes('datasets')} onChanged={thematic.refresh}/>},
             {key:'acquisition',label:t('Source acquisition'),children:<DgtAcquisitionPanel/>},
-            {key:'discovery',label:t('Discovery processing & learning'),children:<><NationalDetectorAdminPanel/><DetectorReviewPanel embedded online={offline.online} {...(detectorStatus?{status:detectorStatus}:{})}/></>},
+            {key:'discovery',label:t('Discovery detectors and qualification'),children:<><NationalDetectorAdminPanel online={offline.online}/><DetectorReviewPanel embedded online={offline.online} {...(detectorStatus?{status:detectorStatus}:{})}/></>},
             {key:'map-behavior',label:t('Map behavior'),children:<><MapBehaviorKey/>
               <MapProviderPanel preference={effectiveProviderPreference} onPreference={changeProviderPreference} viewMode={effectiveViewMode}
                 onOpen={()=>{setMainView('map');changeMapViewMode('CESIUM_3D');}}
@@ -1988,6 +1989,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {workspace==='discovery'?<>
             <DiscoveryNavigation view={discoveryNavigation.view} onView={view=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);discoveryNavigation.navigate(view);}}/>
             {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('Discovery overview')}>
+              <ScannerDetectorsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>
               <Typography.Title level={4}>{t('This map view')}</Typography.Title>
               <p role="status">{t('{count} candidates in this view',{count:visibleDetectorCandidates.length.toLocaleString(dateLocale)})}</p>
               <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No survey coverage here':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
@@ -2399,7 +2401,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
-            canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind==='CLIFF_TO_APRON'||bootstrap?.capabilities.canAddBoulder===true)}
+            canReview={bootstrap?.capabilities.canCreate===true&&(['CLIFF_TO_APRON','SCOUTING_AREA'].includes(selectedDetectorCandidate.candidateKind)||bootstrap?.capabilities.canAddBoulder===true)}
             canTransition={bootstrap?.capabilities.canTransition===true}
             canAddPhoto={bootstrap?.capabilities.canAddPhoto===true}
             {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}

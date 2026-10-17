@@ -44,3 +44,25 @@ describe("map vector filters",()=>{
     expect(filterMapCandidates(candidates,["CLIFF_TO_APRON"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
   });
 });
+
+import {mapVectorKindGroups,toggleMapVectorGroup,candidateMatchesRecordKind} from '../src/map-vector-filter.js';
+describe('current scanner object controls',()=>{
+  it('groups stored kinds without losing historical results or duplicating a filter',()=>{
+    expect(mapVectorKindGroups.flatMap(group=>group.kinds).sort()).toEqual([...mapVectorKinds].sort());
+    const boulders=mapVectorKindGroups.find(group=>group.id==='BOULDER')!;
+    const enabled=toggleMapVectorGroup(['SECTOR','LOW_CLIFF'],boulders.kinds,true);
+    expect(enabled).toEqual(['SECTOR','LOW_CLIFF','BOULDER']);
+    expect(toggleMapVectorGroup(enabled,boulders.kinds,false)).toEqual(['SECTOR']);
+    const areas=mapVectorKindGroups.find(group=>group.id==='SCOUTING_AREA')!;
+    const candidates=[candidate('old','CLIFF_TO_APRON','UNREVIEWED'),candidate('new','SCOUTING_AREA','UNREVIEWED')];
+    expect(filterMapCandidates(candidates,toggleMapVectorGroup([],areas.kinds,true),defaultMapVectorStages)).toHaveLength(2);
+  });
+  it('finds current and earlier prospects through the same record workflow',()=>{
+    for(const kind of ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'] as const)expect(candidateMatchesRecordKind(kind,'BOULDER')).toBe(true);
+    for(const kind of ['CLIFF_TO_APRON','SCOUTING_AREA'] as const)expect(candidateMatchesRecordKind(kind,'SEARCH_AREA')).toBe(true);
+    expect(candidateMatchesRecordKind('SCOUTING_AREA','BOULDER')).toBe(false);
+    expect(candidateMatchesRecordKind('CLIMBING_FEATURE','SEARCH_AREA')).toBe(false);
+    expect(candidateMatchesRecordKind('SCOUTING_AREA','SECTOR')).toBe(false);
+    expect(candidateMatchesRecordKind('SCOUTING_AREA','CANDIDATE')).toBe(true);
+  });
+});

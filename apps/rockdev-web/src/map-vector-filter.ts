@@ -16,6 +16,25 @@ export const mapVectorKinds = [
 ] as const;
 export type MapVectorKind = (typeof mapVectorKinds)[number];
 
+// Present one control per current concept while retaining every stored kind.
+export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
+  {id:'BOULDER',label:'Boulders',kinds:['BOULDER','LOW_CLIFF']},
+  {id:'CLIMBING_FEATURE',label:'Climbing-feature candidates',kinds:['CLIMBING_FEATURE']},
+  {id:'SCOUTING_AREA',label:'Scouting areas',kinds:['SCOUTING_AREA','CLIFF_TO_APRON']},
+  {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
+  {id:'AREA',label:'Area',kinds:['AREA']},
+  {id:'REGION',label:'Region',kinds:['REGION']},
+];
+export function toggleMapVectorGroup(selected:readonly MapVectorKind[],members:readonly MapVectorKind[],enabled:boolean):MapVectorKind[]{
+  return enabled?[...new Set([...selected,...members])]:selected.filter(kind=>!members.includes(kind));
+}
+export function candidateMatchesRecordKind(candidate:DiscoveryMapMarker['candidateKind'],kind:string|undefined):boolean{
+  if(!kind||kind==='CANDIDATE')return true;
+  if(kind==='BOULDER')return ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'].includes(candidate);
+  if(kind==='SEARCH_AREA')return ['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate);
+  return candidate===kind;
+}
+
 export const mapVectorStages = [
   "UNREVIEWED",
   "POTENTIAL_UNVISITED",

@@ -1,3 +1,4 @@
+import {ScannerDetectorsPanel} from './ScannerDetectorsPanel.js';
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Alert,Button,Card,Collapse,Input,Space,Table,Tag,Typography} from "antd";
@@ -10,7 +11,7 @@ import {DiscoveryFeedbackSettings} from './DiscoveryFeedbackSettings.js';
 const Acquisitions=z.object({plans:z.array(z.object({planId:z.string().uuid(),createdAt:z.string(),cells:z.number().int(),completed:z.number().int(),
   unavailable:z.number().int(),active:z.number().int(),failed:z.number().int()}).strict()).max(10)}).strict();
 const human=(value:string)=>value.toLowerCase().replaceAll("_"," ");
-export function NationalDetectorAdminPanel() {
+export function NationalDetectorAdminPanel({online=true}:{online?:boolean}) {
   const {t,tm}=useLanguage();
   const [status,setStatus]=useState<DiscoveryStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0),[query,setQuery]=useState("");
   const [acquisitions,setAcquisitions]=useState<ReturnType<typeof Acquisitions.parse>>();
@@ -22,11 +23,13 @@ export function NationalDetectorAdminPanel() {
   };void load();const timer=setInterval(()=>void load(),30000);return()=>{c.abort();clearInterval(timer);};},[revision]);
   const action=async(path:string,body:unknown)=>{setBusy(true);try{await discoveryPost(`/v5/rockdev/detector/${path}`,body);setRevision(n=>n+1);}
     catch(e){setError(e instanceof Error?e.message:"Discovery action failed");}finally{setBusy(false);}};
-  return <Card title={t("Boulder discovery")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
+  return <Card title={t("LiDAR discovery and qualification")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
-      <Typography.Paragraph>{t("Point-cloud detection identifies possible boulders and short cliffs 2–10 m high, and source cliffs over 20 m high. Base slope is a separate measurement and never a detection requirement. A source cliff suggests possible rockfall; an individual boulder or accumulation area still needs its own evidence.")}</Typography.Paragraph>
+      <ScannerDetectorsPanel online={online} canAdmin/>
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status} {...(evidence?{evidence}:{})}/>:null}
+      <details><summary>{t('Earlier scanner learning and feedback')}</summary>
+      <Typography.Paragraph>{t('These controls apply to the earlier scanner and its community ranking. They do not qualify or enable the six climbing-feature and environment detectors.')}</Typography.Paragraph>
       {status?.learning.filter(item=>item.modality==='LIDAR').map(item=><Card key={item.modality} size="small" title={item.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}>
         <Space direction="vertical" style={{width:"100%"}}>
           {evidence?<Table size="small" pagination={false} rowKey={row=>`${row.kind}:${row.partition}`}
@@ -39,18 +42,19 @@ export function NationalDetectorAdminPanel() {
           <Typography.Text type="secondary">{t("{value1} changed examples since {value2}. {value3} training/evaluation jobs pending.", {value1: item.changedExamples, value2: item.lastTrainingAt ? new Date(item.lastTrainingAt).toLocaleString() : t("the first snapshot"), value3: item.pendingJobs})}</Typography.Text>
           {item.learningMode==='POINT_COMMUNITY'?<Typography.Paragraph>{tm(item.message)}</Typography.Paragraph>:null}
           <Space wrap>
-            <Button disabled={busy} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused ? t("Resume automatic learning") : t("Pause automatic learning")}</Button>
-            <Button disabled={busy||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>{t("Roll back and pause")}</Button></Space>
+            <Button disabled={busy||!online} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused ? t("Resume automatic learning") : t("Pause automatic learning")}</Button>
+            <Button disabled={busy||!online||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>{t("Roll back and pause")}</Button></Space>
           <Typography.Text type="secondary">{item.learningMode==='POINT_COMMUNITY'?t("Point-cloud ranking learns from normal use. Promotion needs 10 positive and 10 negative decisions across at least two separate evaluation areas per partition, with ranking AUC at least 0.75 and improved by 0.01. These partial labels do not establish area precision or recall."):t("Activation requires at least 100 positive and 50 negative held-out objects from 5 areas per class, 85% recall, 60% precision at reviewed locations, correct rejection of 80% of busted objects, improved F2 and no recall regression. Human corrections invalidate affected models.")}</Typography.Text>
           {item.activeModel?<Typography.Text code copyable>{item.activeModel}</Typography.Text>:null}
         </Space>
       </Card>)}
-      <DiscoveryFeedbackSettings/>
+      <DiscoveryFeedbackSettings online={online}/>
       <DiscoveryLearningHistoryPanel revision={revision}/>
+      </details>
       {acquisitions?.plans.map(p=><Card key={p.planId} size="small" title={t("Native source acquisition")}>
         <Typography.Paragraph>{t("{value1} of {value2} areas acquired · {value3} active · {value4} without source coverage · {value5} awaiting retry", {value1: p.completed, value2: p.cells, value3: p.active, value4: p.unavailable, value5: p.failed})}</Typography.Paragraph>
-        <Typography.Text type="secondary">{t("Use National coverage in Work to pause or prioritize a territory. Scanning acquires native LiDAR terrain data.")}</Typography.Text>
-        {p.failed>0?<Button disabled={busy} onClick={()=>void action("acquisition/retry",{planId:p.planId})}>{t("Retry failed areas")}</Button>:null}
+        <Typography.Text type="secondary">{t("Manage queued areas in Discovery → Scans. Use Activity to inspect source acquisition and retries.")}</Typography.Text>
+        {p.failed>0?<Button disabled={busy||!online} onClick={()=>void action("acquisition/retry",{planId:p.planId})}>{t("Retry failed areas")}</Button>:null}
       </Card>)}
       <Collapse style={{width:"100%"}} items={[{key:"sources",label:t("Analysis sources ({value1})", {value1: status?.sources.length??0}),children:<Space direction="vertical">
         {status?.sources.filter(source=>source.modality==='LIDAR').map((source,i)=><Typography.Text key={`${source.sourceId}:${i}`}>{t("{value1} · {value2} · {value3} · {value4} m", {value1: source.sourceId, value2: source.modality, value3: source.territory, value4: source.resolutionMetres})}</Typography.Text>)}

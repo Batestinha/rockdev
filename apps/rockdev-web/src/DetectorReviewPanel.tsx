@@ -23,10 +23,13 @@ export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{statu
   return <Space direction="vertical" size="small" style={{width:"100%"}}>
     <Typography.Text>{t("{value1} discovery candidates · {value2} completed jobs · {value3} queued", {value1: status.candidateCount.toLocaleString(), value2: status.completed.toLocaleString(), value3: status.queued.toLocaleString()})}</Typography.Text>
     {status.failed?<Alert type="warning" message={t("{value1} jobs awaiting retry", {value1: status.failed})}/>:null}
+    <details><summary>{t('Earlier scanner ranking status')}</summary>
+    <Typography.Paragraph>{t('Community ranking is separate from independent field qualification of the six detectors.')}</Typography.Paragraph>
     {status.learning.filter(item=>item.modality==='LIDAR').map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR" ? t("LiDAR learning") : t("Visual learning")}</Typography.Text>{" "}
-      <Tag color={l.activeModel?"green":"default"}>{l.paused ? t("Paused") : l.activeModel ? t("Trained model active") : t("Initial detector")}</Tag>
+      <Tag color={l.activeModel?"green":"default"}>{l.paused ? t("Paused") : l.activeModel ? t("Earlier ranking active") : t("Earlier scanner geometry")}</Tag>
       <Typography.Paragraph type="secondary">{t("{value1} positives · {value2} negatives · {value3} training areas. {value4}", {value1: l.positives, value2: l.negatives, value3: l.trainingAreas, value4: l.message})}</Typography.Paragraph></div>)}
     {heldOut!==undefined?<Typography.Text type="secondary">{t("{value1} held-out labels validate or test the model; they do not advance TRAIN activation limits.",{value1:heldOut.toLocaleString()})}</Typography.Text>:null}
+    </details>
     <Typography.Text type="secondary">{t("Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.")}</Typography.Text>
   </Space>;
 }
@@ -50,6 +53,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <Tag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
+      {!candidate.detectionEvidence? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
       {candidate.detectionEvidence?<Alert type={candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'info':'success'}
         message={t(candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'Environment prospect':'Observed climbing geometry')}
         description={<Space direction="vertical"><span>{candidate.detectionEvidence.detectors.map(d=>t(detectorLabels[d])).join(' · ')}</span>
@@ -72,7 +76,8 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron slope") : t("Base slope")}</th><td>{t("{value1} mean · {value2} p90", {value1: metric(candidate.metrics.baseMeanSlopeDegrees,"°"), value2: metric(candidate.metrics.baseP90SlopeDegrees,"°")})}</td></tr>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron step") : t("Base step")}</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
-      {candidate.detectionEvidence?<Typography.Text type="secondary">{t(candidate.detectionEvidence.scope==='AREA'?'Individual boulders and their heights remain unverified in this scouting area.':'Visible geometry generates this candidate; unresolved faces or landings remain unknown.')}</Typography.Text>:candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">{t("{value1} predictions require an exposed height of 2–10 m. The measured value and its uncertainty are shown above.", {value1: candidate.candidateKind==="BOULDER" ? t("Boulder") : t("Short-cliff")})}</Typography.Text>:<Typography.Text type="secondary">{t("Source cliff over 20 m: rockfall search locations require a measured source cliff height strictly above 20 m. The source cliff height is not the height of a detected boulder. Record individual boulders separately when found.")}</Typography.Text>}
+      {candidate.detectionEvidence?<Typography.Text type="secondary">{t(candidate.detectionEvidence.scope==='AREA'?'Individual boulders and their heights remain unverified in this scouting area.':'Visible geometry generates this candidate; unresolved faces or landings remain unknown.')}</Typography.Text>:<details><summary>{t('Earlier scanner height rules')}</summary><Typography.Paragraph>{t(candidate.candidateKind==='CLIFF_TO_APRON'?'This earlier result used a source cliff over 20 m as a rockfall lead. That source height is not a boulder height, and a receiving area still needs its own evidence.':'This earlier result used a 2–10 m exposed-height filter. The new detectors evaluate height without this fixed boulder or cliff classification.')}</Typography.Paragraph></details>}
+
       {candidate.measurementStatus?<Typography.Paragraph type="secondary">
         {t(candidate.measurementStatus.height==='LOWER_BOUND'?'Height is a lower bound from the observed face; the cliff may extend farther.':'Height is an estimate from local point relief.')}<br/>
         {t('Base measurements do not determine whether a rock is detected.')}
@@ -80,7 +85,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       </Typography.Paragraph>:null}
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED") ? t("Unverified imagery lead") : t("Prediction requires review or is excluded")}
-        description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}
+        description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(reason=>t(discoveryReviewReason(reason))).join(" · ")}/>:null}
       {candidate.pointEvidence?<Collapse items={[{key:"points",label:t("Raw point-cloud evidence"),children:<PointCloudEvidence candidate={candidate}/>}]} />:null}
       <Collapse items={[{key:"geology",label:t("Geology · {value1}", {value1: candidate.geologicalDecision==="REJECT"?"unsuitable context veto":"no veto"}),children:<Space direction="vertical">
         <Typography.Text>{t("Rock types: {value1}", {value1: candidate.geology.lithologies.map(l=>human(l.id)).join(", ")||"Unknown"})}</Typography.Text>
