@@ -1,3 +1,10 @@
+## RockDB exploration
+
+Places at `DEVELOPMENT_ADVANCED` synchronize automatically to RockDB, together
+with necessary parents, climbing details, media and access context. RockDB has
+no acceptance or sharing step. Earlier proposal and reviewed-share contracts
+remain historical compatibility APIs.
+
 # Rockdev
 
 Rockdev is Topomare's development workspace: map and hierarchy UI, sites and boulders, Mergin

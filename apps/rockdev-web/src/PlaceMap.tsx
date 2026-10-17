@@ -1,3 +1,4 @@
+import {createMapRenderer} from '@topomare/maps-2d';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {updateThematicLayers} from './map-thematic-layers.js';
 import {attachMapLibreLocation} from './maplibre-location-overlay.js';
@@ -775,7 +776,7 @@ export function PlaceMap({
     const terrainActive = terrainActiveRef.current;
     const handoff = cameraRequest && cameraRequest.revision !== handoffRevision.current ? cameraRequest : undefined;
     const initialView = handoff ? {...handoff,pitch:0} : viewState.current;
-    const instance = new maplibregl.Map({
+    const instance = createMapRenderer({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
       center: initialView.center, zoom: initialView.zoom,

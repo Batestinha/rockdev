@@ -135,7 +135,7 @@ import {
   type TerrainMeasurement,
   type TrailSegmentFacts,
 } from "./PlaceMap.js";
-import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
+import { AutomaticRockDBPanel } from "./AutomaticRockDBPanel.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevAccessPanel } from "./RockdevAccessPanel.js";
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
@@ -2348,9 +2348,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </Space>}]}/>
             </>:null}
             {placeTab==='rockdb'&&(!offline.online||!bootstrap?.capabilities.canCurate)?<Alert type="info" message={t(!offline.online?'Connect to review and submit to RockDB':'RockDB review requires a curator')}/>:null}
-            {placeTab==="rockdb" && offline.online && bootstrap?.capabilities.canCurate ? <RockdevPromotionPanel key={selectedPlace.placeId} place={selectedPlace}
-              {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
-              {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})} /> : null}
+            {placeTab==="rockdb" && offline.online ? <AutomaticRockDBPanel key={selectedPlace.placeId} place={selectedPlace}/> : null}
             {placeTab==="media" && (selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER") ? (
               <RockdevMediaPanel
                 key={selectedPlace.placeId}

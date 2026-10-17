@@ -1,0 +1,141 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {RockdevCatalogProjectionV1Schema,ProjectionNodeV1Schema,ProjectionReceiptV1Schema,ApproachRecordV3Schema,canonicalFactsJson,
+  type ProjectionNodeV1,type RockdevCatalogProjectionV1} from '@topomare/rockdev-contracts';
+import type {PoolClient} from 'pg';
+import type {DatabasePool} from '../database.js';
+const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(v)).digest('hex');
+type Place={id:string;parent_id:string|null;kind:string;name:string;lifecycle:string;geometry:unknown;extent:unknown;aggregate_revision:string;updated_at:Date;source:string;scanner_derived:boolean;retired:boolean};
+
+/** A root's closure includes ancestors, never arbitrary siblings or unfinished descendants. */
+export function eligibleClosures(places:readonly Place[]):Map<string,Set<string>>{
+  const byId=new Map(places.map(p=>[p.id,p])),members=new Map<string,Set<string>>();
+  for(const root of places.filter(p=>p.lifecycle==='DEVELOPMENT_ADVANCED'&&!p.retired)){
+    const chain:string[]=[];let node:Place|undefined=root,valid=true;
+    while(node){if(node.retired||chain.includes(node.id)||chain.length>33){valid=false;break;}
+      chain.push(node.id);if(node.parent_id&&!byId.has(node.parent_id)){valid=false;break;}node=node.parent_id?byId.get(node.parent_id):undefined;}
+    if(valid)for(const id of chain){const roots=members.get(id)??new Set<string>();roots.add(root.id);members.set(id,roots);}
+  }
+  return members;
+}
+async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
+  const places=(await client.query<Place>(`WITH RECURSIVE seeds AS (
+    SELECT id,parent_id,kind::text,name,lifecycle::text,ST_AsGeoJSON(label_point)::jsonb geometry,
+      CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END extent,
+      aggregate_revision,updated_at,source_kind::text source,false scanner_derived,
+      (tombstoned_at IS NOT NULL OR lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(id,NULL)) retired
+    FROM rockdev.development_place_containers WHERE lifecycle='DEVELOPMENT_ADVANCED'
+    UNION ALL SELECT id,parent_place_id,'BOULDER',name,standalone_lifecycle::text,ST_AsGeoJSON(location)::jsonb,NULL,
+      aggregate_revision,updated_at,source_kind::text,(creation_origin='DETECTOR' OR position_source='DETECTOR' OR originating_candidate_id IS NOT NULL),
+      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR rockdev.product_place_is_quarantined(NULL,id))
+    FROM rockdev.boulders WHERE place_epoch=2 AND standalone_lifecycle='DEVELOPMENT_ADVANCED'
+  ), closure AS (
+    SELECT * FROM seeds UNION
+    SELECT p.id,p.parent_id,p.kind::text,p.name,p.lifecycle::text,ST_AsGeoJSON(p.label_point)::jsonb,
+      CASE WHEN p.footprint_mode='CURATED' THEN ST_AsGeoJSON(p.footprint)::jsonb END,
+      p.aggregate_revision,p.updated_at,p.source_kind::text,false,
+      (p.tombstoned_at IS NOT NULL OR p.lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(p.id,NULL))
+    FROM rockdev.development_place_containers p JOIN closure child ON child.parent_id=p.id
+  ) SELECT * FROM closure ORDER BY id LIMIT 10001`)).rows;
+  if(places.length>10000)throw new Error('projection_place_limit_exceeded');
+  const members=eligibleClosures(places),nodes=new Map<string,ProjectionNodeV1>();
+  for(const p of places){const roots=members.get(p.id);if(!roots)continue;
+    nodes.set(p.id,ProjectionNodeV1Schema.parse({id:p.id,parentId:p.parent_id,kind:p.kind,name:p.name,description:'',lifecycle:p.lifecycle,
+      rootIds:[...roots].sort(),context:!roots.has(p.id),geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
+      updatedAt:p.updated_at.toISOString(),details:{},media:[],provenance:{source:p.source,scannerDerived:p.scanner_derived}}));}
+  const ids=[...nodes.keys()];if(!ids.length)return [];
+  const characteristics=(await client.query(`SELECT coalesce(container_place_id,boulder_id) subject_id,key,payload FROM rockdev.subject_characteristics
+    WHERE status='ACTIVE' AND (container_place_id=ANY($1::uuid[]) OR boulder_id=ANY($1::uuid[])) ORDER BY key`,[ids])).rows;
+  for(const c of characteristics)nodes.get(c.subject_id)!.details[c.key]=c.payload;
+  const photos=(await client.query(`SELECT s.id submission_id,s.boulder_id,s.captured_at,s.source_kind,p.id,p.deleted_at,
+      b.sha256,b.byte_size,b.mime_type,b.purged_at,p.publication_state
+    FROM rockdev.photo_submissions s LEFT JOIN rockdev.protected_photos p ON p.submission_id=s.id
+      LEFT JOIN rockdev.media_blobs b ON b.id=p.blob_id
+    WHERE s.boulder_id=ANY($1::uuid[]) AND s.archived_at IS NULL AND (p.id IS NULL OR (p.deleted_at IS NULL AND p.publication_state='ACTIVE'))
+    ORDER BY s.id LIMIT 10001`,[ids])).rows;
+  if(photos.length>10000)throw new Error('projection_media_limit_exceeded');
+  for(const p of photos){const ready=p.sha256&&!p.purged_at&&Number(p.byte_size)<=64*1024*1024;
+    nodes.get(p.boulder_id)!.media.push({id:p.id??p.submission_id,kind:'PHOTO',sha256:ready?p.sha256:null,byteSize:ready?Number(p.byte_size):null,
+      mimeType:ready?p.mime_type:null,status:ready?'READY':'PENDING',revisionId:null,attribution:`Rockdev · ${p.source_kind} · ${new Date(p.captured_at).toISOString().slice(0,10)}`});}
+  const drawings=(await client.query(`SELECT d.id,d.photo_id,s.boulder_id,r.id revision_id,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size
+    FROM rockdev.drawing_documents d JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
+    LEFT JOIN rockdev.drawing_revisions r ON r.id=d.latest_verified_revision_id AND r.verified
+    WHERE s.boulder_id=ANY($1::uuid[]) AND s.archived_at IS NULL AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
+      AND d.archived_at IS NULL AND d.state<>'ARCHIVED' ORDER BY d.id LIMIT 10001`,[ids])).rows;
+  if(drawings.length>10000)throw new Error('projection_topo_limit_exceeded');
+  for(const d of drawings){const ready=d.sha256&&Number(d.byte_size)<=64*1024*1024;
+    nodes.get(d.boulder_id)!.media.push({id:d.id,kind:'TOPO',sha256:ready?d.sha256:null,byteSize:ready?Number(d.byte_size):null,
+      mimeType:ready?'image/png':null,status:ready?'READY':'PENDING',revisionId:ready?d.revision_id:null,attribution:'Rockdev · verified drawing revision'});}
+  const lines=(await client.query(`SELECT id,drawing_document_id,problem_name,stable_code,grade_system,grade_value,description,metadata_revision,lifecycle_revision
+    FROM rockdev.topo_lines WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY id LIMIT 10001`,[drawings.map(d=>d.id)])).rows;
+  if(lines.length>10000)throw new Error('projection_problem_limit_exceeded');
+  for(const l of lines){const d=drawings.find(d=>d.id===l.drawing_document_id)!,parent=nodes.get(d.boulder_id)!;
+    nodes.set(l.id,{id:l.id,parentId:parent.id,kind:'PROBLEM',name:l.problem_name||l.stable_code,description:l.description??'',lifecycle:null,
+      rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Math.max(Number(l.metadata_revision),Number(l.lifecycle_revision)),
+      updatedAt:parent.updatedAt,details:{gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
+  const approaches=(await client.query(`SELECT a.id,a.payload,a.updated_at FROM rockdev.shared_approaches a
+    WHERE a.retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners o WHERE o.approach_id=a.id
+      AND o.sector_id=ANY($1::uuid[]) AND o.retired_at IS NULL) ORDER BY a.id LIMIT 10001`,[ids])).rows;
+  if(approaches.length>10000)throw new Error('projection_approach_limit_exceeded');
+  const parkingRoots=new Map<string,Set<string>>();
+  for(const row of approaches){const a=ApproachRecordV3Schema.parse(row.payload);
+    for(const path of a.paths.filter(p=>!p.retiredAt)){const owners=a.owners.filter(o=>!o.retiredAt&&o.pathId===path.pathId&&members.has(o.sectorId));
+      const roots=[...new Set(owners.flatMap(o=>[...members.get(o.sectorId)!]))].sort();if(!roots.length)continue;
+      const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);
+      nodes.set(path.pathId,{id:path.pathId,parentId:null,kind:'APPROACH',name:a.name,description:path.notes,lifecycle:null,rootIds:roots,context:true,
+        geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
+        updatedAt:row.updated_at.toISOString(),details:{approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
+          characteristics:path.characteristics,preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
+    }
+  }
+  const parkings=(await client.query(`SELECT p.id,p.name,p.notes,p.capacity,p.provenance,p.aggregate_revision,p.updated_at,
+      ST_AsGeoJSON(p.location)::jsonb geometry,array(SELECT place_id FROM rockdev.access_parking_place_links WHERE parking_id=p.id) links
+    FROM rockdev.access_parkings p WHERE p.tombstoned_at IS NULL AND (p.id=ANY($2::uuid[]) OR EXISTS(
+      SELECT 1 FROM rockdev.access_parking_place_links l WHERE l.parking_id=p.id AND l.place_id=ANY($1::uuid[]))) ORDER BY p.id LIMIT 10001`,[ids,[...parkingRoots.keys()]])).rows;
+  if(parkings.length>10000)throw new Error('projection_parking_limit_exceeded');
+  for(const p of parkings){const roots=parkingRoots.get(p.id)??new Set<string>();for(const id of p.links)for(const root of members.get(id)??[])roots.add(root);
+    nodes.set(p.id,{id:p.id,parentId:null,kind:'PARKING',name:p.name,description:p.notes??'',lifecycle:null,rootIds:[...roots].sort(),context:true,geometry:p.geometry,
+      extent:null,revision:Number(p.aggregate_revision),updatedAt:p.updated_at.toISOString(),details:{capacity:p.capacity,provenance:p.provenance},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});}
+  return [...nodes.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+export class CatalogProjectionProducer {
+  constructor(private readonly pool:DatabasePool,private readonly origin:string,private readonly token:string){}
+  async capture(){const client=await this.pool.connect();try{
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');await client.query("SET LOCAL statement_timeout='30s'");
+    if(!(await client.query("SELECT pg_try_advisory_xact_lock(hashtext('rockdev.catalog-projection.capture')) locked")).rows[0].locked){await client.query('ROLLBACK');return;}
+    const state=(await client.query('SELECT * FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
+    if(state.generation===state.captured_generation&&state.last_captured_at&&Date.now()-new Date(state.last_captured_at).getTime()<300000){await client.query('COMMIT');return;}
+    const nodes=await captureNodes(client),contentHash=digest(nodes);
+    if(contentHash!==state.last_content_sha256){
+      const latest=(await client.query('SELECT revision,sha256 FROM rockdev.catalog_projection_snapshots ORDER BY revision DESC LIMIT 1')).rows[0];
+      const sourceId=(await client.query('SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton')).rows[0].source_id;
+      const payload=RockdevCatalogProjectionV1Schema.parse({schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),
+        revision:latest?Number(latest.revision)+1:1,previousSha256:latest?.sha256??null,createdAt:new Date().toISOString(),nodes});
+      const serialized=JSON.stringify(payload);if(Buffer.byteLength(serialized)>30*1024*1024)throw new Error('projection_byte_limit_exceeded');
+      await client.query('INSERT INTO rockdev.catalog_projection_snapshots(revision,snapshot_id,payload,sha256) VALUES($1,$2,$3::jsonb,$4)',[payload.revision,payload.snapshotId,serialized,digest(payload)]);
+      await client.query('INSERT INTO rockdev.catalog_projection_outbox(revision) VALUES($1)',[payload.revision]);
+    }
+    await client.query('UPDATE rockdev.catalog_projection_state SET captured_generation=$1,last_content_sha256=$2,last_captured_at=clock_timestamp() WHERE singleton',[state.generation,contentHash]);
+    await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}}
+  async deliver(){const client=await this.pool.connect();try{
+    await client.query('BEGIN');
+    if(!(await client.query("SELECT pg_try_advisory_xact_lock(hashtext('rockdev.catalog-projection.deliver')) locked")).rows[0].locked){await client.query('ROLLBACK');return;}
+    const row=(await client.query(`SELECT s.payload,s.sha256,o.revision,o.next_attempt_at FROM rockdev.catalog_projection_outbox o JOIN rockdev.catalog_projection_snapshots s USING(revision)
+      WHERE delivered_at IS NULL ORDER BY o.revision LIMIT 1 FOR UPDATE OF o`)).rows[0];
+    if(row&&new Date(row.next_attempt_at).getTime()<=Date.now())try{
+      const p=RockdevCatalogProjectionV1Schema.parse(row.payload);
+      const response=await fetch(new URL('/api/v1/rockdev-projections',this.origin),{method:'POST',headers:{authorization:`Bearer ${this.token}`,'content-type':'application/json'},
+        body:JSON.stringify(p),redirect:'error',signal:AbortSignal.timeout(60000)});
+      if(!response.ok){await response.body?.cancel();throw new Error(`projection_delivery_http_${response.status}`);}
+      const receipt=ProjectionReceiptV1Schema.parse(await response.json());
+      if(receipt.sha256!==row.sha256||receipt.snapshotId!==p.snapshotId||receipt.sourceId!==p.sourceId||receipt.revision!==p.revision||receipt.nodeCount!==p.nodes.length)throw new Error('projection_receipt_mismatch');
+      await client.query('UPDATE rockdev.catalog_projection_outbox SET delivered_at=clock_timestamp(),receipt=$2,last_error=NULL WHERE revision=$1',[row.revision,JSON.stringify(receipt)]);
+    }catch(e){await client.query(`UPDATE rockdev.catalog_projection_outbox SET attempts=attempts+1,last_error=$2,
+      next_attempt_at=clock_timestamp()+make_interval(secs=>least(3600,5*power(2,least(attempts,9)))::int) WHERE revision=$1`,[row.revision,e instanceof Error?e.message.slice(0,200):'delivery_failed']);}
+    await client.query('COMMIT');
+  }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}}
+}
+export function startCatalogProjection(producer:CatalogProjectionProducer,onError:(e:unknown)=>void){
+  let pending:Promise<void>|undefined;const run=()=>{if(!pending)pending=(async()=>{await producer.capture();await producer.deliver();})().catch(onError).finally(()=>{pending=undefined;});};
+  const timer=setInterval(run,15000);timer.unref();run();return async()=>{clearInterval(timer);await pending;};
+}

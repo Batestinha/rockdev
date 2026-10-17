@@ -1,3 +1,4 @@
+import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
 import {startPublicScoutingContextCache} from './rockdev/catalog-scouting-cache.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {HttpReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
@@ -134,6 +135,7 @@ const server = createServer({
 });
 
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
+const stopCatalogProjection=config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
 const stopReviewedFactsWorker=startReviewedFactsWorker(new ReviewedFactsService(pool,reviewedFactBoundary),error=>server.log.error({err:error},'Reviewed fact delivery retained for retry'));
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const stopScanningSourceMaintenance=startScanningSourceMaintenance(pool,error=>server.log.error({err:error},'Scanning source refresh scheduling failed; active snapshot retained'));
@@ -150,6 +152,7 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
   : async () => undefined;
 const shutdown = async (): Promise<void> => {
   await stopPublicScoutingContext();
+  await stopCatalogProjection();
   await stopReviewedFactsWorker();
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();

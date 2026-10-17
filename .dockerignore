@@ -12,3 +12,4 @@
 tmp
 storage
 ops/development/secrets
+.task-*

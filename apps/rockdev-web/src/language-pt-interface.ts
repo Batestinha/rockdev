@@ -1,5 +1,9 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  'This advanced place is included in RockDB automatically.':'Este local em desenvolvimento avançado é incluído automaticamente em RockDB.',
+  'Advanced places appear in RockDB automatically.':'Os locais em desenvolvimento avançado aparecem automaticamente em RockDB.',
+  'Names, positions, climbing details, photos and access information stay synchronized. Parent places provide context. No separate acceptance or sharing step is required.':'Os nomes, posições, detalhes de escalada, fotografias e acessos são sincronizados. Os locais superiores dão contexto. Não é necessário um passo separado de aceitação ou partilha.',
+  'Open RockDB':'Abrir RockDB',
   "Stored files become scan inputs independently. A cell can scan when all files covering it and its surrounding area are ready.": "Os ficheiros guardados ficam disponíveis individualmente. Uma célula pode ser analisada quando todos os ficheiros da célula e da área envolvente estiverem prontos.",
   "Downloads follow the next cells in the scan queue. Currently {value2} processing jobs are pending.": "Os descarregamentos seguem as próximas células da fila. Há {value2} tarefas de processamento pendentes.",
   "Register file metadata": "Registar metadados dos ficheiros",

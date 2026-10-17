@@ -1,0 +1,87 @@
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {constants} from 'node:fs';
+import {open} from 'node:fs/promises';
+import {basename,join} from 'node:path';
+import {PMTiles} from 'pmtiles';
+import {z} from 'zod';
+import type {FastifyInstance,FastifyRequest} from 'fastify';
+import type {RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
+import type {DatabasePool} from '../database.js';
+import type {NationalTileService} from './national-tile-service.js';
+import type {MapLayerService} from './map-layer-service.js';
+import type {RockdevMediaGateway} from './photo-service.js';
+const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
+const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
+const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
+export function registerExplorerProvider(input:{server:FastifyInstance;pool:DatabasePool;token:string;catalog?:RockdevNationalMapCatalog;
+  archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;media?:RockdevMediaGateway}){
+  const base='/v1/providers/rockdb-explorer',archives=new Map<string,PMTiles>();
+  const authenticate=async(request:FastifyRequest)=>{
+    const actual=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${input.token}`);
+    if(request.headers.cookie||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Object.assign(new Error('provider_authentication_required'),{statusCode:401});
+  };
+  const opts={onRequest:authenticate};
+  const allowed=()=>input.catalog?.sources.filter(s=>s.rights.viewAllowed&&('archiveUrl' in s||s.sourceId==='ortofotos'))??[];
+  input.server.get(base+'/manifest',opts,async(_request,reply)=>{
+    if(!input.catalog)return reply.code(503).send({error:'map_provider_unavailable'});
+    const geology=await input.layers.lneg.layer();
+    return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',
+      revision:input.catalog.catalogVersion,sources:[...allowed().map(s=>({id:s.sourceId,title:s.title,
+        revision:'archiveSha256' in s?s.archiveSha256:s.sourceVersion,
+        kind:s.kind==='RASTER_DEM_PMTILES'?'dem':s.kind.startsWith('VECTOR')?'vector':'raster',role:s.role,
+        minzoom:s.minimumZoom,maxzoom:s.maximumZoom,tileSize:'tileSize' in s?s.tileSize:256,
+        encoding:'encoding' in s?s.encoding:undefined,sourceLayer:'sourceLayer' in s?s.sourceLayer:undefined,
+        attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights})),
+        ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:geology.revision,
+          kind:'raster',role:'GEOLOGY_OVERLAY',minzoom:geology.minimumZoom,maxzoom:geology.maximumZoom,tileSize:256,
+          attribution:geology.provider?.attribution??'© LNEG',coverage:geology.footprint,offlineAllowed:geology.offlineAllowed}]:[])]});
+  });
+  input.server.get(base+'/tiles/:id/:revision/:z/:x/:y',opts,async(request,reply)=>{
+    const p=tileParams.parse(request.params);if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:'invalid_tile'});
+    let bytes:Buffer|undefined,type='image/png';
+    if(p.id==='lneg-geological-sheets')bytes=await input.layers.lneg.tile(p.revision,p.z,p.x,p.y);
+    else{const source=allowed().find(s=>s.sourceId===p.id&&('archiveSha256' in s?s.archiveSha256:s.sourceVersion)===p.revision);
+      if(!source)return reply.code(404).send({error:'map_revision_unavailable'});
+      if(p.z<source.minimumZoom||p.z>source.maximumZoom)return reply.code(204).send();
+      if('archiveUrl' in source&&'archiveByteSize' in source&&'archiveSha256' in source){
+        if(!input.archiveRoot)return reply.code(503).send({error:'map_archive_unavailable'});
+        const file=basename(new URL(source.archiveUrl).pathname);if(!/^[A-Za-z0-9][A-Za-z0-9._-]*\.pmtiles$/u.test(file))throw new Error('invalid_map_archive');
+        let archive=archives.get(source.archiveSha256);
+        if(!archive){const path=join(input.archiveRoot,file),size=source.archiveByteSize,sha=source.archiveSha256;
+          archive=new PMTiles({getKey:()=>sha,getBytes:async(offset,length)=>{
+            if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>8*1024*1024||offset+length>size)throw new Error('invalid_map_range');
+            const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const stat=await h.stat();if(!stat.isFile()||stat.size!==size)throw new Error('map_archive_size_mismatch');
+              const data=Buffer.alloc(length);if((await h.read(data,0,length,offset)).bytesRead!==length)throw new Error('short_map_read');return {data:data.buffer};}finally{await h.close();}
+          }});archives.set(sha,archive);}
+        const tile=await archive.getZxy(p.z,p.x,p.y);if(tile)bytes=Buffer.from(tile.data);
+        if(source.kind.startsWith('VECTOR'))type='application/x-protobuf';
+      }else if(source.sourceId==='ortofotos'&&input.tiles){const tile=await input.tiles.browserTile(source.sourceId,source.sourceVersion,p.z,p.x,p.y);
+        if(!tile.complete)return reply.code(503).header('retry-after','60').send({error:'imagery_temporarily_incomplete'});bytes=tile.bytes;}
+    }
+    if(!bytes)return reply.code(204).send();
+    return reply.type(type).header('cache-control','private, max-age=86400').header('x-content-sha256',createHash('sha256').update(bytes).digest('hex')).send(bytes);
+  });
+  input.server.get(base+'/media/:sha256',opts,async(request,reply)=>{
+    const sha=Hash.parse((request.params as {sha256:string}).sha256);
+    // Proof is an immutable automatic snapshot, never a human approval stamp.
+    const proof=(await input.pool.query(`SELECT media FROM rockdev.catalog_projection_snapshots s,
+      LATERAL jsonb_array_elements(s.payload->'nodes') node,LATERAL jsonb_array_elements(node->'media') media
+      WHERE media->>'sha256'=$1 AND media->>'status'='READY' ORDER BY s.revision DESC LIMIT 1`,[sha])).rows[0]?.media;
+    if(!proof||!input.media)return reply.code(404).send({error:'projection_media_unavailable'});
+    const row=proof.kind==='PHOTO'?(await input.pool.query(`SELECT p.id photo_id,b.object_key,b.sha256,b.byte_size,b.mime_type FROM rockdev.protected_photos p
+      JOIN rockdev.media_blobs b ON b.id=p.blob_id WHERE p.id=$1 AND b.sha256=$2 AND p.deleted_at IS NULL AND b.purged_at IS NULL`,[proof.id,sha])).rows[0]:
+      (await input.pool.query(`SELECT d.photo_id,r.id revision_id,r.rendered_object_key object_key,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size,'image/png' mime_type
+        FROM rockdev.drawing_revisions r JOIN rockdev.drawing_documents d ON d.id=r.drawing_document_id
+        JOIN rockdev.protected_photos p ON p.id=d.photo_id WHERE r.id=$1 AND r.rendered_png_sha256=$2 AND r.verified AND p.deleted_at IS NULL`,[proof.revisionId,sha])).rows[0];
+    if(!row||Number(row.byte_size)!==proof.byteSize)return reply.code(404).send({error:'projection_media_unavailable'});
+    const auth=row.revision_id&&input.media.authorizeComposite?await input.media.authorizeComposite({photoId:row.photo_id,revisionId:row.revision_id,objectKey:row.object_key,sha256:sha}):
+      await input.media.authorizeRead({photoId:row.photo_id,objectKey:row.object_key,sha256:sha});
+    const response=await fetch(auth.url,{redirect:'error',signal:AbortSignal.timeout(60000)});
+    if(!response.ok||!response.body)throw new Error('projection_media_read_failed');
+    const reader=response.body.getReader(),parts:Buffer[]=[];let length=0;
+    try{for(;;){const chunk=await reader.read();if(chunk.done)break;length+=chunk.value.byteLength;if(length>proof.byteSize)throw new Error('projection_media_size_mismatch');parts.push(Buffer.from(chunk.value));}}
+    finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+    const bytes=Buffer.concat(parts);if(length!==proof.byteSize||createHash('sha256').update(bytes).digest('hex')!==sha)throw new Error('projection_media_hash_mismatch');
+    return reply.type(row.mime_type).header('content-length',length).header('x-content-sha256',sha).header('cache-control','no-store').send(bytes);
+  });
+}

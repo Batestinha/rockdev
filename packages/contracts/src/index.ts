@@ -144,3 +144,5 @@ export * from './reviewed-publication.js';
 export * from './catalog-scouting-context.js';
 export * from './scanner-detectors.js';
 export * from './scanner-benchmark.js';
+
+export * from './shared-rockdb/rockdev-catalog-projection.js';

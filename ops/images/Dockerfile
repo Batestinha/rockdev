@@ -93,6 +93,7 @@ COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/map-delivery/package.json packages/map-delivery/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY packages/maps-2d/package.json packages/maps-2d/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
 COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json

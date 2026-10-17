@@ -17,7 +17,7 @@
     "antd": "^5.29.3",
     "cesium": "1.146.0",
     "lucide-react": "^1.21.0",
-    "maplibre-gl": "^5.19.0",
+    "maplibre-gl": "5.19.0",
     "pbf": "4.0.1",
     "pmtiles": "^4.4.0",
     "polygon-clipping": "0.15.7",
@@ -30,7 +30,8 @@
     "topojson-simplify": "3.0.3",
     "vite-plugin-pwa": "^1.2.0",
     "workbox-precaching": "7.4.1",
-    "workbox-routing": "7.4.1"
+    "workbox-routing": "7.4.1",
+    "@topomare/maps-2d": "1.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
