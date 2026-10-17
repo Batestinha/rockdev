@@ -133,7 +133,7 @@ const equalSecretGroups = [
 ];
 const distinctSecretGroups = [
   ["platform_client_secret", "mergin_command_intake_client_secret",
-    "rockdb_evidence_token", "drawpile_export_producer_token",
+    "rockdb_evidence_token", "rockdb_projection_token", "drawpile_export_producer_token",
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
