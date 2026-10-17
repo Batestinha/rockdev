@@ -222,12 +222,13 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  assert.deepEqual(branch.coordinates.at(-1),joined.coordinates[joined.topology.nodeIds.indexOf(newNode)]);
  functional.push('A branch joins between existing trail vertices using a shared junction identity and exact coordinates');
  await page.screenshot({path:join(output,'interior-junction-saved.png')});
- checkpoint('discard-drawing');await openTrails();await nativeMapSnapshot(page,'maplibre');
+ checkpoint('discard-drawing');await page.evaluate(()=>{window.__trailDiscardClicks=[];document.addEventListener('click',event=>window.__trailDiscardClicks.push({text:event.target?.closest('button')?.textContent,x:event.clientX,y:event.clientY,time:Date.now()}),true);});await openTrails();await nativeMapSnapshot(page,'maplibre');
  await add([-9.15,38.75]);await add([-9.149,38.7504]);await page.getByText('Draft saved on this device',{exact:true}).waitFor();
  await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();
- const confirm=page.getByRole('dialog');await confirm.waitFor();await confirm.getByRole('button',{name:'Keep drawing',exact:true}).click();
+ const confirm=page.getByRole('dialog');await confirm.waitFor();await confirm.getByRole('button',{name:'Keep drawing',exact:true}).click();await confirm.waitFor({state:'hidden'});
  assert(await panel.getByRole('button',{name:'Save trail',exact:true}).isVisible());
  await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();await confirm.getByRole('button',{name:'Discard drawing',exact:true}).click();
+ await page.waitForTimeout(500);await page.screenshot({path:join(output,'discard-after-confirm.png')});await page.evaluate(()=>window.__trailDiscardClicks).then(events=>import('node:fs/promises').then(fs=>fs.writeFile(join(output,'discard-clicks.json'),JSON.stringify(events)+'\n')));
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  functional.push('Discard opens the confirmation, cancellation retains the drawing, confirmation removes the encrypted draft');
 }
