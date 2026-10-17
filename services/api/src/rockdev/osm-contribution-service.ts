@@ -43,21 +43,25 @@ export class OsmContributionService{
   issues.push(...C.pathReadiness({...feature.metadata,sources:feature.metadata.sources.map(s=>({...s,permission:registry.some(r=>r.sourceId===s.sourceId&&r.edition===s.edition)?'ALLOWED':s.permission}))})
     .filter(i=>feature.preset==='PATH'||(!i.includes('physical path')&&!i.includes('path type'))));if(feature.preset!=='PATH'&&feature.metadata.classification!=='PHYSICAL_PATH')issues.push('Verify the existing physical feature on the ground.');return [...new Set(issues)];}
 
- async list(){return (await this.pool.query<{payload:unknown}>('SELECT payload FROM rockdev.osm_candidates ORDER BY updated_at DESC LIMIT 100')).rows.map(r=>C.OsmCandidateSchema.parse(r.payload));}
- async get(id:string,db:Pick<PoolClient,'query'>=this.pool,lock=false){C.UuidSchema.parse(id);const row=(await db.query<{payload:unknown}>(`SELECT payload FROM rockdev.osm_candidates WHERE id=$1${lock?' FOR UPDATE':''}`,[id])).rows[0];if(!row)throw Error('Contribution not found.');return C.OsmCandidateSchema.parse(row.payload);}
+ private scopedKey(featureKey:string){return this.client.origin+'\n'+featureKey;}
+ private assertOrigin(item:C.OsmCandidate){if(item.origin!==this.client.origin)throw Error('This contribution belongs to a different OSM server. Switch back to that server to continue.');}
+ async list(){return (await this.pool.query<{payload:unknown}>("SELECT payload FROM rockdev.osm_candidates WHERE COALESCE(payload->>'origin','https://www.openstreetmap.org')=$1 ORDER BY updated_at DESC LIMIT 100",[this.client.origin])).rows.map(r=>{const item=C.OsmCandidateSchema.parse(r.payload);this.assertOrigin(item);return item;});}
+ async get(id:string,db:Pick<PoolClient,'query'>=this.pool,lock=false){C.UuidSchema.parse(id);const row=(await db.query<{payload:unknown}>(`SELECT payload FROM rockdev.osm_candidates WHERE id=$1${lock?' FOR UPDATE':''}`,[id])).rows[0];if(!row)throw Error('Contribution not found.');const item=C.OsmCandidateSchema.parse(row.payload);this.assertOrigin(item);return item;}
  private async save(db:Pick<PoolClient,'query'>,actor:string,action:string,value:C.OsmCandidate){const item=C.OsmCandidateSchema.parse(value);
+  this.assertOrigin(item);
   await db.query(`INSERT INTO rockdev.osm_candidates(id,feature_key,revision,payload,state,approval_sha256,changeset_id) VALUES($1,$2,$3,$4::jsonb,$5,$6,$7)
-   ON CONFLICT(id) DO UPDATE SET revision=$3,payload=$4::jsonb,state=$5,approval_sha256=$6,changeset_id=$7,updated_at=clock_timestamp()`,
-   [item.id,item.feature.featureKey,item.revision,C.canonicalJson(item),item.state,item.review?.approvalSha256??null,item.changesetId??null]);
+   ON CONFLICT(id) DO UPDATE SET feature_key=$2,revision=$3,payload=$4::jsonb,state=$5,approval_sha256=$6,changeset_id=$7,updated_at=clock_timestamp()`,
+   [item.id,this.scopedKey(item.feature.featureKey),item.revision,C.canonicalJson(item),item.state,item.review?.approvalSha256??null,item.changesetId??null]);
   await db.query(`INSERT INTO rockdev.osm_candidate_events(candidate_id,actor_user_id,action,payload) VALUES($1,$2,$3,$4::jsonb)`,[item.id,actor,action,C.canonicalJson(item)]);return item;
  }
  async proposeSegment(actor:string,id:string,revision:number){const record=await this.segment(id,revision);return this.propose(actor,{featureKey:'path:'+id,revision,preset:'PATH',coordinates:record.coordinates,metadata:record.metadata});}
  async propose(actor:string,raw:unknown){const feature=C.OsmFeatureSchema.parse(raw),issues=await this.issues(feature),db=await this.pool.connect();
-  try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['rockdev:osm:'+feature.featureKey]);
-   const row=(await db.query<{payload:C.OsmCandidate}>('SELECT payload FROM rockdev.osm_candidates WHERE feature_key=$1 FOR UPDATE',[feature.featureKey])).rows[0];
+  try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['rockdev:osm:'+this.scopedKey(feature.featureKey)]);
+   const row=(await db.query<{payload:C.OsmCandidate}>("SELECT payload FROM rockdev.osm_candidates WHERE feature_key=$1 OR (feature_key=$2 AND NOT (payload ? 'origin') AND $3='https://www.openstreetmap.org') FOR UPDATE",[this.scopedKey(feature.featureKey),feature.featureKey,this.client.origin])).rows[0];
+   if(row){row.payload=C.OsmCandidateSchema.parse(row.payload);this.assertOrigin(row.payload);}
    if(row&&['PUBLISHING','UNCERTAIN'].includes(row.payload.state))throw Error('Reconcile this contribution before preparing another upstream change.');
    if(row&&C.canonicalJson(row.payload.feature)===C.canonicalJson(feature)){await db.query('COMMIT');return row.payload;}
-   const value=await this.save(db,actor,'proposed',{id:row?.payload.id??randomUUID(),revision:(row?.payload.revision??0)+1,feature,issues,...(row?.payload.publishedObject?{publishedObject:row.payload.publishedObject}:{}),state:issues.length?'NEEDS_EVIDENCE':'READY'});
+   const value=await this.save(db,actor,'proposed',{id:row?.payload.id??randomUUID(),origin:this.client.origin,revision:(row?.payload.revision??0)+1,feature,issues,...(row?.payload.publishedObject?{publishedObject:row.payload.publishedObject}:{}),state:issues.length?'NEEDS_EVIDENCE':'READY'});
    await db.query('COMMIT');return value;
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
  }
@@ -66,7 +70,7 @@ export class OsmContributionService{
   if(current.publishedObject&&(input.target?.type!==current.publishedObject.type||input.target.id!==current.publishedObject.id))throw Error('This feature is already linked to OSM. Select its existing OSM object to avoid a duplicate.');
   await this.assertCurrent(current.feature);const issues=await this.issues(current.feature);if(issues.length)throw Error(issues.join(' '));
   const sourceRegistry=await this.sourceRegistry(current.feature.metadata),baseline=await this.client.snapshot(current.feature,input),diffXml=C.buildOsmDiff(current.feature,input,baseline);
-  const binding={feature:current.feature,input,baseline,sourceRegistry,diffXml},review={...binding,approvalSha256:pathDigest(binding),fetchedAt:new Date().toISOString()};
+  const binding={origin:this.client.origin,feature:current.feature,input,baseline,sourceRegistry,diffXml},review={...binding,approvalSha256:pathDigest(binding),fetchedAt:new Date().toISOString()};
   return this.mutate(actor,id,input.expectedRevision,'review-prepared',v=>({...v,state:'READY',issues:[],review}));
  }
  async approve(actor:string,id:string,revision:number,sha:string){return this.mutate(actor,id,revision,'approved',async v=>{
@@ -105,7 +109,7 @@ export class OsmContributionService{
   const type=v.feature.preset==='PATH'?'way' as const:'node' as const,target=v.review?.input.target;
   const match=mapping.find(m=>m.type===type&&(target?m.oldId===target.id:m.oldId<0));
   if(!match||!v.changesetId)throw Error('The upload has no unique feature identity. Reconcile its outcome.');
-  return {type,id:match.id,version:match.version,changesetId:v.changesetId};
+  return {origin:this.client.origin,type,id:match.id,version:match.version,changesetId:v.changesetId};
  }
  async upstream(id:string){const value=await this.get(id),binding=value.publishedObject;if(!binding)throw Error('This contribution has not been linked to OSM.');
   const result=z.object({elements:z.array(C.OsmElementSchema).max(1)}).parse(JSON.parse(await this.client.request(`/api/0.6/${binding.type}/${binding.id}.json`))),current=result.elements[0];

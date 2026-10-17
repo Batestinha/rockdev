@@ -55,7 +55,7 @@ try{
  candidate=await osm.publish(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease());assert.equal(candidate.state,'UNCERTAIN');assert.equal(uploads,1);
  await assert.rejects(osm.publish(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease()),/Approve/);assert.equal(uploads,1);
  candidate=await osm.reconcile(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease());assert.equal(candidate.state,'PUBLISHED');assert.equal(uploads,1);
- assert.deepEqual(candidate.publishedObject,{type:'way',id:103,version:1,changesetId:'789'});
+ assert.deepEqual(candidate.publishedObject,{origin:'https://master.apis.dev.openstreetmap.org',type:'way',id:103,version:1,changesetId:'789'});
  await assert.rejects(osm.approve(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256),/fresh review/);
  assert.equal((await osm.get(candidate.id)).state,'PUBLISHED');assert.equal(uploads,1);
  assert.equal((await pool.query('SELECT count(*) FROM rockdev.osm_candidate_events WHERE candidate_id=$1',[candidate.id])).rows[0].count,'7');

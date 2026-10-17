@@ -1,7 +1,7 @@
 import {DOMParser} from '@xmldom/xmldom';
 import {z} from 'zod';
-import {OsmElementSchema,type OsmElement,type OsmFeature,type OsmReviewInput,osmXmlEscape} from '@topomare/rockdev-contracts';
-export function osmOrigin(value:string){return z.enum(['https://www.openstreetmap.org','https://master.apis.dev.openstreetmap.org']).parse(value);}
+import {OsmElementSchema,OsmOriginSchema,type OsmOrigin,type OsmElement,type OsmFeature,type OsmReviewInput,osmXmlEscape} from '@topomare/rockdev-contracts';
+export function osmOrigin(value:string){return OsmOriginSchema.parse(value);}
 export function parseOsmXml(value:string){
  if(value.length>4_000_000||/<!DOCTYPE|<!ENTITY/iu.test(value))throw Error('Unsupported OpenStreetMap XML.');
  return new DOMParser({onError:()=>{throw Error('OpenStreetMap returned invalid XML.');}}).parseFromString(value,'application/xml');
@@ -20,7 +20,7 @@ export function diffResult(value:string,expected:string){const doc=parseOsmXml(v
 }
 export class OsmApiError extends Error{constructor(readonly status:number){super(`OpenStreetMap request failed (${status}).`);}}
 export class OsmClient{
- readonly origin:string;
+ readonly origin:OsmOrigin;
  constructor(origin:string,private fetcher:typeof fetch=fetch){this.origin=osmOrigin(origin);}
  async request(path:string,method='GET',body?:string,token?:string):Promise<string>{
   if(!path.startsWith('/api/0.6/'))throw Error('Invalid OSM API path.');

@@ -4,6 +4,9 @@ import {PathSectionMetadataSchema} from './path-evidence.js';
 const Id=z.number().int().positive().safe(),Revision=Id;
 const Tags=z.record(z.string().min(1).max(255),z.string().max(255)).refine(v=>Object.keys(v).length<=100,'Too many tags');
 const Coordinate=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
+export const OsmOriginSchema=z.enum(['https://www.openstreetmap.org','https://master.apis.dev.openstreetmap.org']);
+export type OsmOrigin=z.infer<typeof OsmOriginSchema>;
+const RetainedOrigin=OsmOriginSchema.default('https://www.openstreetmap.org');
 export const OsmElementSchema=z.discriminatedUnion('type',[
  z.object({type:z.literal('node'),id:Id,version:Revision,lat:z.number().finite(),lon:z.number().finite(),tags:Tags.optional()}),
  z.object({type:z.literal('way'),id:Id,version:Revision,nodes:z.array(Id).min(2).max(2000),tags:Tags.optional()}),
@@ -22,14 +25,14 @@ export const OsmReviewInputSchema=z.object({expectedRevision:Revision,comment:z.
  tagChanges:z.record(z.string().min(1).max(255),z.string().max(255).nullable()).refine(v=>Object.keys(v).length<=30,'Review at most 30 tag edits'),
 }).strict();
 export type OsmReviewInput=z.infer<typeof OsmReviewInputSchema>;
-export const OsmReviewSchema=z.object({input:OsmReviewInputSchema,baseline:z.array(OsmElementSchema).max(10000),
+export const OsmReviewSchema=z.object({origin:RetainedOrigin,input:OsmReviewInputSchema,baseline:z.array(OsmElementSchema).max(10000),
  fetchedAt:IsoDateTimeSchema,feature:OsmFeatureSchema,approvalSha256:Sha256Schema,diffXml:z.string().max(4000000),sourceRegistry:z.array(z.object({sourceId:z.string(),edition:z.string(),revision:Revision,permission:z.literal('ALLOWED'),permissionReference:z.string()})).max(128)}).strict();
-export const OsmCandidateSchema=z.object({id:UuidSchema,revision:Revision,feature:OsmFeatureSchema,
+export const OsmCandidateSchema=z.object({id:UuidSchema,origin:RetainedOrigin,revision:Revision,feature:OsmFeatureSchema,
  state:z.enum(['NEEDS_EVIDENCE','READY','CHANGES_REQUESTED','APPROVED','PUBLISHING','UNCERTAIN','PUBLISHED']),
- publishedObject:z.object({type:z.enum(['node','way']),id:Id,version:Revision,changesetId:z.string().regex(/^[1-9]\d*$/u)}).strict().optional(),
+ publishedObject:z.object({origin:RetainedOrigin,type:z.enum(['node','way']),id:Id,version:Revision,changesetId:z.string().regex(/^[1-9]\d*$/u)}).strict().optional(),
  issues:z.array(z.string().max(2000)).max(100),review:OsmReviewSchema.optional(),changesetId:z.string().regex(/^[1-9]\d*$/u).optional(),
  attemptId:UuidSchema.optional(),attemptAt:IsoDateTimeSchema.optional(),result:z.string().max(4000000).optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),
-}).strict();
+}).strict().refine(v=>(!v.review||v.review.origin===v.origin)&&(!v.publishedObject||v.publishedObject.origin===v.origin),'The review and linked object must belong to the contribution’s OSM server.');
 export type OsmCandidate=z.infer<typeof OsmCandidateSchema>;
 export function osmFeatureTags(feature:OsmFeature):Record<string,string>{
  const a=feature.metadata.attributes,tags:Record<string,string>={};

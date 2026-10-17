@@ -676,6 +676,9 @@ and scopes `read_prefs write_api`. Configure Platform's `TOPOMARE_OSM_CLIENT_ID`
 `ROCKDEV_OSM_ORIGIN`. The supported origins are `https://www.openstreetmap.org`
 and the isolated `https://master.apis.dev.openstreetmap.org` test service.
 Accounts and client registrations are separate on each service.
+Contribution identities, exact-review hashes and published object references are
+bound to their OSM server. Sandbox records remain isolated when the configured
+server changes; they cannot be approved, uploaded or reconciled against production.
 
 Assign the Platform `osm_curator` role only to designated human curators.
 No migration grants it to existing users. Curators connect their own accounts
