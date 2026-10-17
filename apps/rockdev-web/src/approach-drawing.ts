@@ -1,17 +1,18 @@
 import {ApproachCoordinateSchema,ApproachSectionSchema,ApproachFollowSectionSchema,approachLength,joinApproachCoordinates,
   type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
-import {PathSectionMetadataSchema} from '@topomare/rockdev-contracts';
-export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),activePath:PathSectionMetadataSchema.optional()}).strict();
+import {PathSectionMetadataSchema,UuidSchema,PathTopologySchema} from '@topomare/rockdev-contracts';
+export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
 export type ApproachDrawing=z.infer<typeof ApproachDrawingSchema>;
 export const ApproachDrawingHistorySchema=z.object({past:z.array(ApproachDrawingSchema).max(50),present:ApproachDrawingSchema,future:z.array(ApproachDrawingSchema).max(50)}).strict();
 export type ApproachDrawingHistory=z.infer<typeof ApproachDrawingHistorySchema>;
 export const sameApproachCoordinate=(a:ApproachCoordinate,b:ApproachCoordinate)=>a[0]===b[0]&&a[1]===b[1];
 export function approachDrawingHistory(start:ApproachCoordinate|undefined,sections:ApproachSection[]=[]):ApproachDrawingHistory{
-  return {past:[],present:{sections:structuredClone(sections),anchors:sections.length?[sections.at(-1)!.coordinates.at(-1)!]:start?[start]:[]},future:[]};
+  const last=sections.at(-1);return {past:[],present:{sections:structuredClone(sections),anchors:last?[last.coordinates.at(-1)!]:start?[start]:[],
+    ...(last?.mode==='FREE'&&last.topology?{anchorNodeIds:[last.topology.nodeIds.at(-1)!]}:{})},future:[]};
 }
 export function changeApproachDrawing(history:ApproachDrawingHistory,change:(draft:ApproachDrawing)=>void):ApproachDrawingHistory{
-  const next=structuredClone(history.present);change(next);
+  const next=structuredClone(history.present);next.anchorNodeIds??=next.anchors.map(()=>crypto.randomUUID());change(next);
   if(next.sections.length>128||next.anchors.length>4096||next.sections.reduce((n,s)=>n+s.coordinates.length,0)>65536)
     throw Error('Split this approach into shorter shared segments before adding more vertices.');
   return {past:[...history.past.slice(-49),history.present],present:next,future:[]};
@@ -22,19 +23,32 @@ export function undoApproachDrawing(h:ApproachDrawingHistory):ApproachDrawingHis
 export function redoApproachDrawing(h:ApproachDrawingHistory):ApproachDrawingHistory{
   if(!h.future.length)return h;return {past:[...h.past,h.present],present:h.future[0]!,future:h.future.slice(1)};
 }
+export function attachApproachDrawingStart(h:ApproachDrawingHistory,coordinate:ApproachCoordinate){
+  const first=h.present.sections[0]?.coordinates[0]??h.present.anchors[0];
+  if(first&&sameApproachCoordinate(first,coordinate))return h;
+  return changeApproachDrawing(h,d=>{
+    if(!first){d.anchors=[coordinate];d.anchorNodeIds=[crypto.randomUUID()];return;}
+    const id=crypto.randomUUID(),at=new Date().toISOString();
+    d.sections.unshift({mode:'FREE',coordinates:[coordinate,first],path:{schemaVersion:1,segmentId:id,revision:1,classification:'OFF_PATH',
+      sources:[{sourceId:'parking-attachment',edition:'original',kind:'UNKNOWN',permission:'UNKNOWN',recordedAt:at}],
+      evidence:{method:'UNKNOWN',notes:'Parking connection; verify the actual walking path before contributing.',photoIds:[]},attributes:{},derivedFrom:[]},
+      topology:{nodeIds:[crypto.randomUUID(),d.sections[0]?(d.sections[0].mode==='FREE'?d.sections[0].topology?.nodeIds[0]??crypto.randomUUID():crypto.randomUUID()):d.anchorNodeIds?.[0]??crypto.randomUUID()]}});
+  });
+}
 export function addApproachAnchor(h:ApproachDrawingHistory,coordinate:ApproachCoordinate){
   ApproachCoordinateSchema.parse(coordinate);if(h.present.anchors.length&&sameApproachCoordinate(h.present.anchors.at(-1)!,coordinate))return h;
-  return changeApproachDrawing(h,draft=>{draft.anchors.push(coordinate);});
+  return changeApproachDrawing(h,draft=>{const loop=draft.anchors.length>2&&sameApproachCoordinate(draft.anchors[0]!,coordinate);draft.anchors.push(coordinate);draft.anchorNodeIds!.push(loop?draft.anchorNodeIds![0]!:crypto.randomUUID());if(draft.activeOsm)draft.activeOsm.nodeIds.push(loop?draft.activeOsm.nodeIds[0]!:null);});
 }
 export function commitApproachSection(h:ApproachDrawingHistory,mode:'FREE'|'FOLLOW',candidate?:z.infer<typeof ApproachFollowSectionSchema>){
   if(h.present.anchors.length<2)throw Error('Choose the next path point on the map.');
-  const section=ApproachSectionSchema.parse(mode==='FREE'?{mode,coordinates:h.present.anchors,...(h.present.activePath?{path:h.present.activePath}:{})}:candidate);
+  const section=ApproachSectionSchema.parse(mode==='FREE'?{mode,coordinates:h.present.anchors,...(h.present.activePath?{path:h.present.activePath}:{}),
+    ...(h.present.anchorNodeIds?{topology:{nodeIds:h.present.anchorNodeIds,...(h.present.activeOsm?{osm:h.present.activeOsm}:{})}}:{})}:candidate);
   if(section.mode!==mode||!sameApproachCoordinate(section.coordinates[0]!,h.present.anchors[0]!)||
     !sameApproachCoordinate(section.coordinates.at(-1)!,h.present.anchors.at(-1)!))throw Error('Preview the current Follow anchors before committing.');
   if(section.mode==='FOLLOW'&&JSON.stringify(section.anchors)!==JSON.stringify(h.present.anchors))
     throw Error('Preview every current Follow anchor before committing.');
   if(approachLength(section.coordinates)<=0)throw Error('The section needs visible geometry.');
-  return changeApproachDrawing(h,draft=>{draft.sections.push(section);draft.anchors=[section.coordinates.at(-1)!];delete draft.activePath;});
+  return changeApproachDrawing(h,draft=>{draft.sections.push(section);draft.anchors=[section.coordinates.at(-1)!];draft.anchorNodeIds=[section.mode==='FREE'?section.topology?.nodeIds.at(-1)??crypto.randomUUID():crypto.randomUUID()];delete draft.activePath;delete draft.activeOsm;});
 }
 export function completeApproachDrawing(draft:ApproachDrawing,start:ApproachCoordinate|undefined,end?:ApproachCoordinate){
   if(draft.anchors.length!==1)throw Error('Commit the current section before saving this path.');

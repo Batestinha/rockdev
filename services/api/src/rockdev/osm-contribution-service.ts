@@ -4,6 +4,7 @@ import * as C from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {pathDigest,retainPathSections} from './path-section-service.js';
+import {lockPathNetwork} from './path-network-service.js';
 import {OsmClient,diffResult,reconcileOsmXml,OsmApiError} from './osm-client.js';
 import type {OsmLease} from '../platform-osm.js';
 export class OsmContributionService{
@@ -16,7 +17,7 @@ export class OsmContributionService{
   if(current.metadata.revision!==input.expectedRevision)throw Error('The section changed. Refresh before editing its evidence.');
   const metadata:C.PathSectionMetadata={...current.metadata,revision:current.metadata.revision+1,classification:input.classification,
    evidence:{...input.evidence,observerUserId:actor},attributes:input.attributes};
-  const db=await this.pool.connect();try{await db.query('BEGIN');const exists=(await db.query('SELECT 1 FROM rockdev.authored_trails WHERE id=$1',[id])).rowCount;await retainPathSections(db,actor,randomUUID(),[{mode:'FREE',coordinates:current.coordinates,path:metadata}],{kind:'TRAIL',id,revision:metadata.revision},!!exists);await db.query('COMMIT');}
+  const db=await this.pool.connect();try{await db.query('BEGIN');await lockPathNetwork(db);const exists=(await db.query('SELECT 1 FROM rockdev.authored_trails WHERE id=$1',[id])).rowCount;await retainPathSections(db,actor,randomUUID(),[{mode:'FREE',coordinates:current.coordinates,path:metadata}],{kind:'TRAIL',id,revision:metadata.revision},!!exists);await db.query('COMMIT');}
   catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}return this.segment(id);
  }
  async sourceRegistry(metadata:C.PathSectionMetadata){

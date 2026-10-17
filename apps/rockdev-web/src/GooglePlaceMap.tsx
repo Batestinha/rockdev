@@ -13,7 +13,7 @@ import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
-import {createGoogleAccessLine} from './google-access-line.js';
+import {createGoogleAccessLine,createGoogleAccessLabel} from './google-access-line.js';
 import type {Google3DObservation} from '@topomare/rockdev-contracts';
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
@@ -506,7 +506,9 @@ export function GooglePlaceMap(props: Props) {
     const hits=accessMapHits(overlay);
     for(const line of overlay.lines){const element=createGoogleAccessLine(sdk,line,props.approachDraft?undefined:overlay.onPaths,
       props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[0]):undefined);
-      if(element)created.push(element);}
+      if(element)created.push(element);
+      created.push(createGoogleAccessLabel(sdk,line,props.approachDraft?undefined:overlay.onPaths,
+        props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[Math.floor(line.coordinates.length/2)]):undefined));}
     for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking);
       if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();
         if(latest.current.onMapHits)dispatchGoogleHits(event,hits.filter(hit=>hit.key==='parking:'+parking.parkingId),parking.coordinate);

@@ -9,12 +9,12 @@ export function parseOsmXml(value:string){
 export function diffResult(value:string,expected:string){const doc=parseOsmXml(value),plan=parseOsmXml(expected);
  if(doc.documentElement?.tagName!=='diffResult')throw Error('The upload acknowledgement is invalid.');
  const result:Array<{type:string;oldId:number;id:number;version:number}>=[];
- for(const type of ['node','way'])for(const node of Array.from(doc.getElementsByTagName(type))){
+ for(const type of ['node','way','relation'])for(const node of Array.from(doc.getElementsByTagName(type))){
   const oldId=Number(node.getAttribute('old_id')),id=Number(node.getAttribute('new_id')),version=Number(node.getAttribute('new_version'));
   if(!Number.isSafeInteger(oldId)||!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(version)||version<1)throw Error('Invalid upload element mapping.');
   result.push({type,oldId,id,version});
  }
- const planned=['node','way'].flatMap(type=>Array.from(plan.getElementsByTagName(type)).map(n=>({type,oldId:Number(n.getAttribute('id'))})));
+ const planned=['node','way','relation'].flatMap(type=>Array.from(plan.getElementsByTagName(type)).map(n=>({type,oldId:Number(n.getAttribute('id'))})));
  if(planned.length!==result.length||planned.some(p=>result.filter(r=>r.type===p.type&&r.oldId===p.oldId).length!==1))throw Error('The upload acknowledgement does not match the reviewed changes.');
  return result;
 }
@@ -51,15 +51,17 @@ export class OsmClient{
 export function reconcileOsmXml(expected:string,download:string){
  const plan=parseOsmXml(expected),actual=parseOsmXml(download);
  if(actual.documentElement?.tagName!=='osmChange')throw Error('Invalid changeset download.');
- const rows=(doc:ReturnType<typeof parseOsmXml>)=>['node','way'].flatMap(type=>Array.from(doc.getElementsByTagName(type)).map(n=>({type,id:Number(n.getAttribute('id')),version:Number(n.getAttribute('version')),
+ const rows=(doc:ReturnType<typeof parseOsmXml>)=>['node','way','relation'].flatMap(type=>Array.from(doc.getElementsByTagName(type)).map(n=>({type,id:Number(n.getAttribute('id')),version:Number(n.getAttribute('version')),
   lat:n.getAttribute('lat'),lon:n.getAttribute('lon'),nodes:Array.from(n.getElementsByTagName('nd')).map(r=>Number(r.getAttribute('ref'))),
+  members:Array.from(n.getElementsByTagName('member')).map(m=>({type:m.getAttribute('type'),ref:Number(m.getAttribute('ref')),role:m.getAttribute('role')})),
   tags:Object.fromEntries(Array.from(n.getElementsByTagName('tag')).map(t=>[t.getAttribute('k')!,t.getAttribute('v')!])),action:n.parentNode?.nodeName})));
  const wanted=rows(plan),got=rows(actual),mapping=new Map<number,number>(),used=new Set<string>(),result:Array<{type:string;oldId:number;id:number;version:number}>=[];
  if(wanted.length!==got.length)throw Error('This changeset does not exactly match the retained upload. Keep it for manual reconciliation.');
  for(const row of wanted){const options=got.filter(g=>g.type===row.type&&!used.has(g.type+g.id)&&g.action===row.action&&(row.id>0?row.id===g.id&&g.version===row.version+1:g.version===1)&&
    JSON.stringify(Object.entries(row.tags).sort())===JSON.stringify(Object.entries(g.tags).sort())&&
    (row.type==='node'?Math.abs(Number(row.lat)-Number(g.lat))<.0000001&&Math.abs(Number(row.lon)-Number(g.lon))<.0000001:
-     JSON.stringify(row.nodes.map(id=>id<0?mapping.get(id):id))===JSON.stringify(g.nodes)));
+     row.type==='way'?JSON.stringify(row.nodes.map(id=>id<0?mapping.get(id):id))===JSON.stringify(g.nodes):
+     JSON.stringify(row.members.map(m=>({...m,ref:m.ref<0?mapping.get(m.ref):m.ref})))===JSON.stringify(g.members)));
   if(options.length!==1)throw Error('The retained upload has an ambiguous outcome. No changes will be retried.');
   const match=options[0]!;used.add(match.type+match.id);mapping.set(row.id,match.id);result.push({type:row.type,oldId:row.id,id:match.id,version:match.version});
  }

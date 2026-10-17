@@ -15,6 +15,7 @@ import {replaceRefreshArchive} from './refresh-map-manifest.js';
 import {boundedJson} from './dataset-refresh-providers.js';
 import {fileBinding} from './dataset-refresh-pipeline.js';
 import {recordDatasetPublication,type BuildClaim} from './dataset-refresh-state.js';
+import {stagePathPromotions} from './path-promotion-refresh.js';
 const sha=(v:unknown)=>createHash('sha256').update(canonicalJson(v)).digest('hex');
 const Archive=z.object({fileName:z.string().regex(/^[a-z0-9-]+\.pmtiles$/u),sha256:z.string().regex(/^[a-f0-9]{64}$/u),byteSize:z.number().int().positive(),sourceVersion:z.string().optional()}).strict();
 async function save(path:string,value:unknown){await writeFile(path,canonicalJson(value)+'\n',{flag:'wx',mode:0o600});}
@@ -107,6 +108,7 @@ export async function stageDatasetPublication(pool:pg.Pool,claim:BuildClaim,root
     for(const name of ['manifest.json','build-receipt.json'])await retainRefreshFile(join(source,prefix,name),join(mapRoot,prefix,name),await fileBinding(join(source,prefix,name)));
     await pool.query(`INSERT INTO rockdev.approach_network_releases(release_id,manifest_sha256,manifest) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[id,sha(network),canonicalJson(network)]);
     if((await pool.query('SELECT manifest_sha256 FROM rockdev.approach_network_releases WHERE release_id=$1',[id])).rows[0]?.manifest_sha256!==sha(network))throw Error('Prepared approach network conflicts with a retained version');
+    await stagePathPromotions(pool,join(work,'highways'),id);
   }
   if(claim.key==='geology'){
     const source=z.string().parse(plan.activation.geologyDirectory),release=GeologyDataReleaseSchema.parse(await boundedJson(join(source,'release.json'))),storeRoot=process.env.ROCKDEV_DISCOVERY_DATA_ROOT!;

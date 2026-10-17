@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {PathSectionMetadataSchema,PathTraversalSchema} from './path-evidence.js';
+import {PathTopologySchema,type PathNodeTraversal} from './path-topology.js';
 import {IsoDateTimeSchema,Sha256Schema} from './common.js';
 
 export const ApproachCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
@@ -56,7 +57,8 @@ export const ApproachNetworkBindingSchema=z.object({releaseId:Id,manifestSha256:
 export const ApproachEdgeStepSchema=z.object({edgeId:Id,fromFraction:z.number().finite().min(0).max(1),
   toFraction:z.number().finite().min(0).max(1)}).strict();
 export type ApproachEdgeStep=z.infer<typeof ApproachEdgeStepSchema>;
-export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),path:PathSectionMetadataSchema.optional(),traversal:PathTraversalSchema.optional(),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096)}).strict();
+export const ApproachFreeSectionSchema=z.object({mode:z.literal('FREE'),path:PathSectionMetadataSchema.optional(),topology:PathTopologySchema.optional(),traversal:PathTraversalSchema.optional(),
+  backing:z.enum(['ROCKDEV','AWAITING_REFRESH','OSM']).optional(),networkIssue:z.string().max(2000).optional(),coordinates:z.array(ApproachCoordinateSchema).min(2).max(4096)}).strict();
 export const ApproachFollowSectionSchema=z.object({mode:z.literal('FOLLOW'),network:ApproachNetworkBindingSchema,
   radiusMetres:ApproachSnapRadiusSchema,anchors:z.array(ApproachCoordinateSchema).min(2).max(128),
   steps:z.array(ApproachEdgeStepSchema).max(8192),coordinates:z.array(ApproachCoordinateSchema).min(2).max(16_384),
@@ -84,7 +86,15 @@ export function joinApproachCoordinates(parts:readonly (readonly ApproachCoordin
 }
 
 /** Deterministic partial traversal; reversing preserves the same pinned source. */
-export function traversePath(coordinates:ApproachCoordinate[],range:{fromFraction:number;toFraction:number}):ApproachCoordinate[]{
+export function pathNodeIndex(ids:readonly string[],id:string,occurrence=0):number{
+  let seen=0;return ids.findIndex(value=>value===id&&seen++===occurrence);
+}
+export function traversePath(coordinates:ApproachCoordinate[],range:{fromFraction:number;toFraction:number}|PathNodeTraversal,nodeIds?:readonly string[]):ApproachCoordinate[]{
+  if('fromNodeId' in range){
+    const ids=nodeIds??[],from=pathNodeIndex(ids,range.fromNodeId,range.fromOccurrence),to=range.toOccurrence!==undefined?pathNodeIndex(ids,range.toNodeId,range.toOccurrence):range.fromNodeId===range.toNodeId?ids.lastIndexOf(range.toNodeId):ids.indexOf(range.toNodeId);
+    if(from<0||to<0||from===to)throw Error('This path no longer includes its saved entry and exit. Resolve the connection before saving.');
+    return from<to?coordinates.slice(from,to+1):coordinates.slice(to,from+1).reverse();
+  }
   if(range.fromFraction>range.toFraction)return traversePath(coordinates,{fromFraction:range.toFraction,toFraction:range.fromFraction}).reverse();
   const lengths=[0];for(let i=1;i<coordinates.length;i++)lengths.push(lengths[i-1]!+approachMetres(coordinates[i-1]!,coordinates[i]!));
   const total=lengths.at(-1)!,from=total*range.fromFraction,to=total*range.toFraction;

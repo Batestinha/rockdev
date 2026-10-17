@@ -1133,7 +1133,7 @@ export function PlaceMap({
       instance.addLayer({id:'rockdev-approach-radius',type:'fill',source:'rockdev-approach-draft',filter:['==',['get','kind'],'radius'],paint:{'fill-color':'#37886c','fill-opacity':.16}});
       instance.addLayer({id:'rockdev-approach-sector',type:'line',source:'rockdev-approach-draft',filter:['==',['get','kind'],'sector'],paint:{'line-color':'#57725d','line-width':2,'line-dasharray':[3,2]}});
       instance.addLayer({id:'rockdev-approach-lines',type:'line',source:'rockdev-approach-draft',filter:['in',['get','kind'],['literal',['section','anchors','candidate']]],paint:{
-        'line-color':['match',['get','kind'],'candidate','#d18b28','anchors','#777777',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']],'line-width':['match',['get','kind'],'candidate',5,3]}});
+        'line-color':['coalesce',['get','color'],['match',['get','kind'],'candidate','#d18b28','anchors','#777777',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']]],'line-width':['match',['get','kind'],'candidate',5,3]}});
       source=instance.getSource('rockdev-approach-draft') as GeoJSONSource;
     }
     source?.setData(approachDraft?.data??{type:'FeatureCollection',features:[]});
@@ -1158,17 +1158,23 @@ export function PlaceMap({
     const instance=map.current;if(!instance||!loaded.current)return;
     let source=instance.getSource('rockdev-access-overlay') as GeoJSONSource|undefined;
     const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:(accessOverlay?.lines??[]).map(line=>({type:'Feature',
-      id:line.lineId,properties:{lineId:line.lineId,preferred:line.preferred},geometry:{type:'LineString',coordinates:line.coordinates}}))};
+      id:line.lineId,properties:{lineId:line.lineId,preferred:line.preferred,label:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')},geometry:{type:'LineString',coordinates:line.coordinates}}))};
     if(!source&&accessOverlay){instance.addSource('rockdev-access-overlay',{type:'geojson',data});
       instance.addLayer({id:'rockdev-access-path-casing',type:'line',source:'rockdev-access-overlay',paint:{'line-color':'#ffffff',
         'line-opacity':.86,'line-width':['case',['boolean',['get','preferred'],false],8,6]}});
       instance.addLayer({id:'rockdev-access-paths',type:'line',source:'rockdev-access-overlay',paint:{
         'line-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a'],
-        'line-width':['case',['boolean',['get','preferred'],false],5,3]}});source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
+        'line-width':['case',['boolean',['get','preferred'],false],5,3]}});
+      instance.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:'rockdev-access-overlay',layout:{
+        'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
+        'text-font':[MAP_FONT],'text-allow-overlap':true,'text-ignore-placement':true},paint:{
+        'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
+      source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
     source?.setData(data);
     const markers:Marker[]=[];
     for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
       button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
+      const label=document.createElement('span');label.className='approach-parking-label';label.textContent=parking.name;button.append(label);
       if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();
         if(mapHitsRef.current){hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
           if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);

@@ -203,7 +203,7 @@ try{
     if(path==='/api/v5/rockdev/geology/legends')return json({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',observedAt:new Date().toISOString(),page:1,pageSize:20,total:0,maps:[]});
     if(path==='/api/v4/rockdev/coverage')return json(coverage);
     if(path==='/api/v4/rockdev/coverage/status')return json(coverageStatus);
-    if(path==='/api/v7/rockdev/browse'||path==='/api/v7/rockdev/search')return json({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode:'TREE',filterCatalogVersion:1,nextCursor:null,nodes:[]});
+    if(path==='/api/v7/rockdev/browse'||path==='/api/v7/rockdev/search')return json({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode:url.searchParams.get('mode')??'TREE',filterCatalogVersion:1,nextCursor:null,nodes:[]});
     unknown.push(req.method()+' '+path);return route.fulfill({status:500,json:{error:'Unrecognized fixture request'},headers});
   });
   await page.goto(base+'/?view=map&map=-9.15,38.75,17,0');

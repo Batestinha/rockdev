@@ -1,4 +1,7 @@
 import {retainPathSections} from './path-section-service.js';
+import {normalizePathTopology} from './path-network-service.js';
+import {bindApproachSectors} from './approach-endpoint-service.js';
+import {automaticPathName,retainedAutomaticName} from './automatic-path-name.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {
@@ -57,6 +60,7 @@ export class RockdevSharedApproachServiceV3{
             AND approach.access_schema_version=3 ORDER BY approach.id LIMIT 1001`,[placeId])).rows;
         if(rows.length>1000)throw new Error('Sector exceeds the bounded approach read limit');
         for(const row of rows){const record=await this.hydrate(client,ApproachRecordV3Schema.parse(row.payload));
+          record.name??=await retainedAutomaticName(client,'APPROACH',record.approachId)??null;
           const pathIds=new Set(record.owners.filter(owner=>owner.sectorId===placeId&&!owner.retiredAt).map(owner=>owner.pathId));
           if(record.paths.some(path=>pathIds.has(path.pathId)&&matchesApproachPathFiltersV3(path,query.characteristicFilters)))approaches.push(record);}
       }
@@ -117,7 +121,8 @@ export class RockdevSharedApproachServiceV3{
           AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[])) ORDER BY approach.id LIMIT 10001`,[sectorIds])).rows;
     if(rows.length>10000)throw new Error('Approaches exceed the bounded offline snapshot');
     const approaches:ApproachRecordV3[]=[];
-    for(const row of rows)approaches.push(await this.hydrate(client,ApproachRecordV3Schema.parse(row.payload)));
+    for(const row of rows){const record=await this.hydrate(client,ApproachRecordV3Schema.parse(row.payload));
+      record.name??=await retainedAutomaticName(client,'APPROACH',record.approachId)??null;approaches.push(record);}
     const {parkings}=await this.legacy.snapshotEndpoints(client);
     const sectorPreferences=(await client.query<{sector_id:string;revision:string}>(`SELECT sector_id,revision::text
       FROM rockdev.sector_approach_preferences WHERE sector_id=ANY($1::uuid[]) ORDER BY sector_id`,[sectorIds])).rows;
@@ -172,7 +177,7 @@ export class RockdevSharedApproachServiceV3{
     const request=ApproachIdentityPatchV3Schema.parse(input);
     return this.mutation(actorUserId,'APPROACH',approachId,request,async client=>{
       const current=await this.load(client,approachId),base=editApproachIdentityV3(current.record,request);
-      const record=base.parkingId===current.record.parkingId?base:connectApproachParkingV3(base,base.paths.map(path=>path.pathId),
+      const record=base.parkingId===null||base.parkingId===current.record.parkingId?base:connectApproachParkingV3(base,base.paths.map(path=>path.pathId),
         await this.parkingCoordinate(client,base.parkingId),pathId=>approachComponentIdentity(request.mutationId,`parking:${base.approachId}:${pathId}`));
       await this.validate(client,record);await this.persist(client,actorUserId,request,record,current.revision);
       return this.response(request.mutationId,'APPROACH',approachId,{identity:record.identityRevision,membership:record.membershipRevision});
@@ -248,8 +253,9 @@ export class RockdevSharedApproachServiceV3{
       await this.requireParkingPlaces(client,request.placeIds);
       if((await client.query(`SELECT 1 FROM rockdev.access_parkings WHERE id=$1`,[request.parkingId])).rowCount)
         throw new RockdevSharedApproachError('idempotency_conflict','Parking identity already exists');
+      const name=request.name??await automaticPathName(client,'PARKING',request.parkingId,await this.servedSectors(client,request.placeIds),request.location.coordinates);
       await client.query(`INSERT INTO rockdev.access_parkings(id,name,location,capacity,notes,provenance,created_by)
-        VALUES($1,$2,ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),4326),$4,$5,$6::jsonb,$7)`,[request.parkingId,request.name,
+        VALUES($1,$2,ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),4326),$4,$5,$6::jsonb,$7)`,[request.parkingId,name,
         canonicalJson(request.location),request.capacity??null,request.notes??null,canonicalJson(request.provenance),actorUserId]);
       for(const placeId of request.placeIds)await client.query(`INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by)
         VALUES($1,$2,$3)`,[request.parkingId,placeId,actorUserId]);
@@ -273,9 +279,10 @@ export class RockdevSharedApproachServiceV3{
       const records=await this.affected(client,parkingId);
       if(moved||relinked)for(const current of records)requireApproachOwnerContextV3(current.record,
         current.record.owners.map(owner=>({sectorId:owner.sectorId,pathId:owner.pathId})),request.ownerContext,true);
+      const name=request.name??await automaticPathName(client,'PARKING',parkingId,await this.servedSectors(client,request.placeIds),request.location.coordinates);
       await client.query(`UPDATE rockdev.access_parkings SET name=$2,location=ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),4326),
         capacity=$4,notes=$5,provenance=$6::jsonb,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+$7 WHERE id=$1`,
-        [parkingId,request.name,canonicalJson(request.location),request.capacity??null,request.notes??null,canonicalJson(request.provenance),moved?1:0]);
+        [parkingId,name,canonicalJson(request.location),request.capacity??null,request.notes??null,canonicalJson(request.provenance),moved?1:0]);
       if(relinked){
         const removed=links.filter(id=>!request.placeIds.includes(id)),added=request.placeIds.filter(id=>!links.includes(id));
         for(const placeId of removed)await this.parkingDecision(client,parkingId,placeId,'SUPPRESS',actorUserId,request.mutationId,'Manual parking link removal');
@@ -370,9 +377,9 @@ export class RockdevSharedApproachServiceV3{
       FROM rockdev.shared_approach_owners owner
       LEFT JOIN rockdev.sector_approach_preferences preference ON preference.sector_id=owner.sector_id
       WHERE owner.approach_id=$1 AND owner.retired_at IS NULL ORDER BY owner.sector_id,owner.path_id`,[record.approachId])).rows;
-    return ApproachRecordV3Schema.parse({...record,owners:rows.map(row=>({approachId:record.approachId,sectorId:row.sector_id,pathId:row.path_id,
+    return bindApproachSectors(client,ApproachRecordV3Schema.parse({...record,owners:rows.map(row=>({approachId:record.approachId,sectorId:row.sector_id,pathId:row.path_id,
       membershipRevision:Number(row.membership_revision),preferenceTier:row.preference_tier===null?null:Number(row.preference_tier),
-      preferenceRevision:Number(row.preference_revision),preferred:row.preference_tier!==null&&row.preference_tier===row.minimum_tier}))});
+      preferenceRevision:Number(row.preference_revision),preferred:row.preference_tier!==null&&row.preference_tier===row.minimum_tier}))}),undefined,true);
   }
   private async affected(client:PoolClient,parkingId:string){
     const rows=(await client.query<{payload:unknown;record_revision:string}>(`SELECT payload,record_revision::text FROM rockdev.shared_approaches
@@ -388,8 +395,10 @@ export class RockdevSharedApproachServiceV3{
   }
   private async validate(client:PoolClient,record:ApproachRecordV3){
     ApproachRecordV3Schema.parse(record);await this.lockSectors(client,record.owners.map(owner=>owner.sectorId));
-    const parking=await this.parkingCoordinate(client,record.parkingId);
-    for(const owner of record.owners){const path=record.paths.find(item=>item.pathId===owner.pathId)!;
+    const old=(await client.query<{payload:ApproachRecordV3}>('SELECT payload FROM rockdev.shared_approaches WHERE id=$1',[record.approachId])).rows[0]?.payload;
+    await bindApproachSectors(client,record,old);
+    const parking=record.parkingId?await this.parkingCoordinate(client,record.parkingId):undefined;
+    if(parking)for(const owner of record.owners){const path=record.paths.find(item=>item.pathId===owner.pathId)!;
       const served=(await client.query(`WITH RECURSIVE ancestors(id,parent_id) AS(
         SELECT id,parent_id FROM rockdev.development_place_containers WHERE id=$2
         UNION ALL SELECT parent.id,parent.parent_id FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id)
@@ -441,8 +450,11 @@ export class RockdevSharedApproachServiceV3{
   private async persist(client:PoolClient,actor:string,mutation:Mutation,record:ApproachRecordV3,previousRevision?:number,reason?:string){
     const before=previousRevision?(await client.query<{payload:ApproachRecordV3}>(`SELECT payload FROM rockdev.shared_approaches WHERE id=$1`,
       [record.approachId])).rows[0]!.payload:undefined;
+    for(const segment of record.segments)if(!before?.segments.some(s=>s.segmentId===segment.segmentId&&s.revision===segment.revision))await normalizePathTopology(client,segment.sections);
     const sectors=[...new Set([...record.owners.map(owner=>owner.sectorId),...(before?.owners.map(owner=>owner.sectorId)??[])])];
     await this.lockSectors(client,sectors,false);const revision=(previousRevision??0)+1;
+    if(record.name===null&&(!before||record.identityRevision!==before.identityRevision))record.name=await automaticPathName(client,'APPROACH',record.approachId,
+      record.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId));
     if(previousRevision)await client.query(`UPDATE rockdev.shared_approaches SET parking_id=$2,record_revision=$3,payload=$4::jsonb,
       retired_at=$5,retirement_reason=$6 WHERE id=$1`,[record.approachId,record.parkingId,revision,canonicalJson(record),record.retiredAt??null,reason??null]);
     else await client.query(`INSERT INTO rockdev.shared_approaches(id,parking_id,payload,created_by,access_schema_version)

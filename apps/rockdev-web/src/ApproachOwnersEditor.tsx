@@ -6,7 +6,7 @@ import {approachLength,joinApproachCoordinates,type ApproachRecordV3,type Approa
   type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputV3Schema,
   type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
-import {loadUnifiedBrowse} from './place-api.js';
+import {loadUnifiedBrowse,loadPlaceDetail} from './place-api.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 
@@ -57,6 +57,12 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   const [sector,setSector]=useState<string>(),[reusePath,setReusePath]=useState(approach.paths[0]!.pathId),
     [reuseCount,setReuseCount]=useState(0),[history,setHistory]=useState<ApproachDrawingHistory>();
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const [sectorBoundary,setSectorBoundary]=useState<{name:string;footprint:GeoJSON.Polygon}>();
+  useEffect(()=>{setSectorBoundary(undefined);if(!sector)return;let cancelled=false;
+    if(online)void loadPlaceDetail(sector).then(({place})=>{if(!cancelled&&place.kind==='SECTOR')setSectorBoundary({name:place.name,footprint:place.footprint});}).catch(e=>setError(String(e)));
+    else{const place=workspace?.placeHierarchy.places.find(p=>p.placeId===sector);if(place?.kind==='SECTOR')setSectorBoundary({name:place.name,footprint:place.footprint});}
+    return()=>{cancelled=true;};
+  },[sector,online,workspace]);
   const label=(id:string)=>labels[id]??workspace?.placeHierarchy.places.find(place=>place.placeId===id)?.name??`Sector ${id.slice(0,8)}`;
   const source=approach.paths.find(path=>path.pathId===reusePath)!,prefix=source.segmentIds.slice(0,reuseCount),
     start=prefix.length?approach.segments.find(segment=>segment.segmentId===prefix.at(-1))!.sections.at(-1)!.coordinates.at(-1)!:
@@ -102,7 +108,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
           {value:0,label:t('Draw from parking')},...source.segmentIds.map((id,index)=>({value:index+1,label:t('Reuse through segment {value1} · {value2} m',
             {value1:index+1,value2:Math.round(approachLength(joinApproachCoordinates(approach.segments.find(segment=>segment.segmentId===id)!.sections.map(section=>section.coordinates))))})}))]}
           onChange={value=>{setReuseCount(value);setHistory(undefined);}}/>
-        <ApproachDrawingEditor key={`${sector}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})}
+        <ApproachDrawingEditor key={`${sector}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})} disabled={!sectorBoundary} {...(sectorBoundary?{sectorBoundary}:{})}
           start={start} initialRadius={radius} {...(history?{initialHistory:history}:{})} onHistory={setHistory}
           onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>
       </>:null}

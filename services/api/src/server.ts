@@ -1,6 +1,8 @@
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
-import {legacyPathTransport,needsPathEditorUpgrade,pathUpgradeResponse} from './rockdev/path-protocol.js';
+import {legacyPathTransport,needsPathEditorUpgrade,sharedPathTransportNeedsUpgrade,olderPathWrite,pathUpgradeResponse} from './rockdev/path-protocol.js';
 import {OsmContributionService} from './rockdev/osm-contribution-service.js';
+import {PathNetworkService} from './rockdev/path-network-service.js';
+import {OsmPathBundleService} from './rockdev/osm-path-bundle-service.js';
 import {OsmClient} from './rockdev/osm-client.js';
 import {OsmLeaseSchema,osmAuthorization,type PlatformOsm} from './platform-osm.js';
 import {OsmFeatureSchema} from '@topomare/rockdev-contracts';
@@ -332,10 +334,12 @@ export function createServer(input: {
 }) {
   const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
   server.addHook('preValidation',async(request,reply)=>{
-    if(legacyPathTransport(request.url.split('?')[0]!)&&needsPathEditorUpgrade(request.body))return reply.code(426).send(pathUpgradeResponse);
+    const path=request.url.split('?')[0]!;
+    if(olderPathWrite(request.method,path)||legacyPathTransport(path)&&needsPathEditorUpgrade(request.body)||sharedPathTransportNeedsUpgrade(path,request.body))return reply.code(426).send(pathUpgradeResponse);
   });
   server.addHook('preSerialization',async(request,reply,payload)=>{
-    if(reply.statusCode<400&&legacyPathTransport(request.url.split('?')[0]!)&&needsPathEditorUpgrade(payload)){
+    const path=request.url.split('?')[0]!;
+    if(reply.statusCode<400&&(legacyPathTransport(path)&&needsPathEditorUpgrade(payload)||sharedPathTransportNeedsUpgrade(path,payload))){
       reply.code(426);return pathUpgradeResponse;
     }
     return payload;
@@ -379,6 +383,7 @@ export function createServer(input: {
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
   const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);
+  const pathNetwork=new PathNetworkService(input.pool,osmContributions.client),osmPathBundles=new OsmPathBundleService(input.pool,osmContributions.client,osmContributions.publishingEnabled);
   const authoredTrails=new RockdevTrailService(input.pool,approachNetwork);
   const offlineTrailSync=new RockdevOfflineTrailSync(input.pool,input.access,authoredTrails);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
@@ -2025,6 +2030,29 @@ export function createServer(input: {
     }));
   const osmId=(request:{params:unknown})=>z.object({id:UuidSchema}).strict().parse(request.params).id;
   const osmAction=(work:()=>Promise<unknown>,reply:import('fastify').FastifyReply)=>work().catch(e=>reply.code(e instanceof z.ZodError?400:409).send({error:'osm_action_failed',message:e instanceof Error?e.message:'OSM contribution could not be completed.'}));
+  server.get('/v1/rockdev/path-network',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.list(request.query),reply)));
+  server.get('/v1/rockdev/path-network/osm-nearby',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.nearbyOsm(request.query),reply)));
+  server.get('/v1/rockdev/path-network/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.get(osmId(request)),reply)));
+  server.post('/v1/rockdev/path-network/edits',{bodyLimit:8_388_608},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>pathNetwork.edit(actor.topomareUserId,request.body),reply)));
+  server.post('/v1/rockdev/path-network/import-osm',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>pathNetwork.importOsm(actor.topomareUserId,request.body),reply)));
+  server.get('/v2/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmPathBundles.list(),reply)));
+  server.get('/v2/rockdev/osm/contributions/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmPathBundles.get(osmId(request)),reply)));
+  server.post('/v2/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>osmPathBundles.propose(actor.topomareUserId,request.body),reply)));
+  server.post('/v2/rockdev/osm/contributions/:id/prepare',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>osmPathBundles.prepare(actor.topomareUserId,osmId(request),request.body),reply)));
+  server.post('/v2/rockdev/osm/contributions/:id/approve',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+    const b=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
+    return osmPathBundles.approve(actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256);
+  },reply)));
+  server.post('/v2/rockdev/osm/contributions/:id/request-changes',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+    const b=z.object({expectedRevision:z.number().int().positive(),message:z.string().min(1).max(2000)}).strict().parse(request.body);
+    return osmPathBundles.requestChanges(actor.topomareUserId,osmId(request),b.expectedRevision,b.message);
+  },reply)));
+  for(const action of ['publish','reconcile'] as const)server.post('/v2/rockdev/osm/contributions/:id/'+action,async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(actor,credential)=>osmAction(async()=>{
+    if(!input.platformOsm)throw Error('OSM account service is not configured.');
+    const b=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
+    const lease=OsmLeaseSchema.parse(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:b.approvalSha256}));
+    return osmPathBundles[action](actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256,lease);
+  },reply)));
   server.get('/v1/rockdev/path-segments',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segments(),reply)));
   server.get('/v1/rockdev/path-segments/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segment(osmId(request)),reply)));
   server.post('/v1/rockdev/path-segments/:id/evidence',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>osmContributions.evidence(actor.topomareUserId,osmId(request),request.body),reply)));
@@ -2074,7 +2102,7 @@ export function createServer(input: {
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   },reply)));
 
-  for(const trailVersion of [1,2]){
+  for(const trailVersion of [1,2,3]){
   server.get(`/v${trailVersion}/rockdev/trails`,async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     try{return await authoredTrails.list(request.query);}catch(error){return domainError(error,reply);}}));
   server.get(`/v${trailVersion}/rockdev/trails/:trailId`,async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
@@ -2089,14 +2117,14 @@ export function createServer(input: {
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.retire(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
   }
-  for(const workspaceVersion of [15,16]){
+  for(const workspaceVersion of [15,16,17]){
   server.post(`/v${workspaceVersion}/rockdev/offline/workspace`,{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
     const {trailIds}=z.object({trailIds:OfflineTrailSelectionSchema}).strict().parse(request.body);
     try{return await offline.nationalWorkspaceManifestV15(actor.topomareUserId,sharedApproachesV3,authoredTrails,trailIds);}
     catch(error){return domainError(error,reply);}}));
   }
-  for(const trailSyncVersion of [12,13]){
+  for(const trailSyncVersion of [12,13,14]){
   server.post(`/v${trailSyncVersion}/rockdev/offline/batches`,{bodyLimit:2_097_152},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
     try{return await offlineTrailSync.submit(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}}));
@@ -2432,7 +2460,7 @@ export function createServer(input: {
       catch(error){ return domainError(error,reply); }
     }));
 
-  for(const accessVersion of [3,4]){
+  for(const accessVersion of [3,4,5]){
   server.get(`/v${accessVersion}/rockdev/places/:placeId/access`,async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);

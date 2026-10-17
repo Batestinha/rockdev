@@ -149,3 +149,8 @@ export * from './shared-rockdb/rockdev-catalog-projection.js';
 export * from './path-name.js';
 export * from './path-evidence.js';
 export * from './osm-contributions.js';
+export * from './path-topology.js';
+export * from './path-network.js';
+export * from './osm-path-bundles.js';
+export * from './path-promotion.js';
+export * from './path-endpoints.js';

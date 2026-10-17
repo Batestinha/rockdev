@@ -21,17 +21,17 @@ function attrs(position:ApproachCoordinate){ApproachCoordinateSchema.parse(posit
   if(position[0]===180)throw Error('GPX requires longitude below 180 degrees');
   return `lat="${approachCoordinateDecimal(position[1])}" lon="${approachCoordinateDecimal(position[0])}"`;
 }
-export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId:string,parking:Parking){
-  const a=ApproachRecordV3Schema.parse(record),p=RockdevParkingRecordSchema.parse(parking);
+export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId:string,parking?:Parking){
+  const a=ApproachRecordV3Schema.parse(record),p=parking?RockdevParkingRecordSchema.parse(parking):undefined;
   const owner=a.owners.find(o=>o.sectorId===sectorId&&o.pathId===pathId&&!o.retiredAt),
     path=owner&&a.paths.find(p=>p.pathId===pathId&&!p.retiredAt),arrival=path?.coordinates.at(-1);
-  if(a.retiredAt||!path||!arrival||p.tombstonedAt||p.parkingId!==a.parkingId||
-    path.coordinates[0]![0]!==p.location.coordinates[0]||path.coordinates[0]![1]!==p.location.coordinates[1])
+  if(a.retiredAt||!path||!arrival||a.parkingId&&(!p||p.tombstonedAt||p.parkingId!==a.parkingId||
+    path.coordinates[0]![0]!==p.location.coordinates[0]||path.coordinates[0]![1]!==p.location.coordinates[1]))
     throw Error('Choose a complete current Sector path with its exact parking start.');
   const waypoint=(position:ApproachCoordinate,name:string)=>`  <wpt ${attrs(position)}><name>${xml(name)}</name></wpt>`;
   const text=['<?xml version="1.0" encoding="UTF-8"?>',
     '<gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1" creator="RockDev">',
-    `  <metadata><name>${xml(a.name??'')}</name></metadata>`,waypoint(p.location.coordinates,p.name),waypoint(arrival,`${a.name??'Approach'} arrival`),
+    `  <metadata><name>${xml(a.name??'')}</name></metadata>`,...(p?[waypoint(p.location.coordinates,p.name)]:[]),waypoint(arrival,`${a.name??'Approach'} arrival`),
     `  <trk><name>${xml(a.name??'')}</name>${path.notes?`<desc>${xml(path.notes)}</desc>`:''}<type>walking</type><trkseg>`,
     ...path.coordinates.map(position=>`    <trkpt ${attrs(position)}/>`),'  </trkseg></trk>','</gpx>',''].join('\n');
   const name=(a.name??'approach').normalize('NFKD').replace(/\p{Mark}/gu,'').replace(/[^a-zA-Z0-9_-]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,100)||'approach';

@@ -3,8 +3,8 @@ import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
-import {useContext,useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Alert,Button,Card,Input,Modal,Select,Space,Switch,Tag,Typography} from 'antd';
+import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {Alert,Button,Card,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
 import {Pencil,Undo2,Redo2,Trash2,Download,Route} from 'lucide-react';
 import {OUTDOOR_DIFFICULTIES,approachLength,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
@@ -26,12 +26,13 @@ function TrailComparison({label,record}:{label:string;record:TrailRecord}){
   const {t}=useLanguage();return <div><strong>{t(label)}</strong><p>{record.name||t('Unnamed trail')} · {record.difficulty??t('Difficulty unknown')} · {Math.round(record.distanceMetres)} m</p>
     <p>{record.notes||t('No notes')}</p></div>;
 }
-export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true}:{model:AuthoredTrailsModel;canEdit:boolean;
-  onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean}){
+export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector}:{model:AuthoredTrailsModel;canEdit:boolean;
+  onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean;
+  view:'trails'|'approaches'|'osm';onView:(view:'trails'|'approaches'|'osm')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode}){
   const {t,tm}=useLanguage(),draft=model.draft,authoring=useContext(PathAuthoringContext);
   const [vertex,setVertex]=useState(0),[insert,setInsert]=useState(false),[frame,setFrame]=useState<WorkspaceMapEditing['geometryFrame']>();
   const current=useRef({model,vertex,insert});current.current={model,vertex,insert};
-  const editing=model.open&&visible&&model.editing&&!!draft;
+  const editing=model.open&&visible&&view==='trails'&&model.editing&&!!draft;
   const onPathMap=useCallback((value:WorkspaceMapEditing|undefined)=>onMapChange(value?(()=>{const {approachDraft,...rest}=value;return {...rest,...(approachDraft?{trailDraft:approachDraft}:{})};})():undefined),[onMapChange]);
   const onHistory=useCallback((history:ApproachDrawingHistory)=>{
     const m=current.current.model;if(!m.draft)return;
@@ -45,16 +46,17 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
   const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
-  return <WorkspacePanel open={model.open&&visible} title={t(model.editing?'Draw trail':'Rockdev trails')} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
+  return <WorkspacePanel open={model.open&&visible} title={t('Approach Paths & Trails')} onBack={()=>{if(model.editing)model.setEditing(false);else if(view!=='trails')onView('trails');else model.setOpen(false);}} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
+    <Segmented block aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM')}]} onChange={value=>onView(value as typeof view)}/>
+    <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
+    {view==='osm'?<WorkspaceApproachMapContext.Provider value={onPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider>:null}
+    {view==='trails'?<>
     <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:12}}>
       {model.loadError?<Alert type="warning" message={tm(model.loadError)} description={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>}/>:null}
       {model.error?<Alert type="error" message={tm(model.error)}/>:null}
       {model.notice?<Alert type="info" role="status" message={tm(model.notice)}/>:null}
       {editing&&draft?<>
-        <label>{t('Trail name (optional)')}<Input aria-label={t('Trail name (optional)')} maxLength={240} value={draft.name} onChange={event=>model.changeDraft(d=>({...d,name:event.target.value}))}/></label>
-        <label>{t('Difficulty')}<Select aria-label={t('Trail difficulty')} style={{width:'100%'}} allowClear value={draft.difficulty??undefined}
-          placeholder={t('Difficulty unknown')} onChange={value=>model.changeDraft(d=>({...d,difficulty:value??null}))}
-          options={OUTDOOR_DIFFICULTIES.map(value=>({value:`T${value.grade}` as NonNullable<TrailRecord['difficulty']>,label:t(value.label)}))}/></label>
+        <label>{t('Trail name (optional)')}<Input aria-label={t('Trail name (optional)')} placeholder={t('Automatic locality name and number')} maxLength={240} value={draft.name} onChange={event=>model.changeDraft(d=>({...d,name:event.target.value}))}/></label>
         <label>{t('Notes')}<Input.TextArea aria-label={t('Trail notes')} maxLength={10000} rows={3} value={draft.notes} onChange={event=>model.changeDraft(d=>({...d,notes:event.target.value}))}/></label>
         <WorkspaceApproachMapContext.Provider value={onPathMap}>
           <ApproachDrawingEditor key={draft.trailId} purpose="trail" online={model.online} network={authoring.network??null}
@@ -98,9 +100,9 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
         </Card>:null}
         {model.items.map(item=><Button key={item.record.trailId} className="map-hit-choice" onClick={()=>model.inspect(item.record.trailId)} icon={<Route size={16} color={trailColor(item.record.difficulty)}/>}>
           <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span></Button>)}
-        <WorkspaceApproachMapContext.Provider value={onPathMap}><OsmContributionPanel/></WorkspaceApproachMapContext.Provider>
         {!model.items.length?<Typography.Text>{t('No trails in this view. Draw a trail or search by name.')}</Typography.Text>:null}
       </>}
     </div>
+    </>:null}
   </WorkspacePanel>;
 }

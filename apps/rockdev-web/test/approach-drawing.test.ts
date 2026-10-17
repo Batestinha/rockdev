@@ -1,10 +1,17 @@
 import {describe,it,expect} from 'vitest';
 import {approachLength,type ApproachCoordinate} from '@topomare/rockdev-contracts';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
-  redoApproachDrawing,undoApproachDrawing,approachSnapRadiusRing} from '../src/approach-drawing.js';
+  redoApproachDrawing,undoApproachDrawing,approachSnapRadiusRing,attachApproachDrawingStart} from '../src/approach-drawing.js';
 import {runApproachWorker} from '../src/approach-network-worker-core.js';
 import {authoringNetworkFixture} from './approach-network-fixture.js';
 describe('mixed approach drawing',()=>{
+  it('attaches optional parking without replacing an unfinished path or claiming a physical trail',()=>{
+    let h=approachDrawingHistory(undefined);h=addApproachAnchor(h,[-9,38]);h=addApproachAnchor(h,[-8.999,38]);
+    const attached=attachApproachDrawingStart(h,[-9.001,38]);expect(attached.present.anchors).toEqual(h.present.anchors);
+    const connector=attached.present.sections[0]!;expect(connector.mode==='FREE'&&connector.path?.classification).toBe('OFF_PATH');
+    expect(completeApproachDrawing(commitApproachSection(attached,'FREE').present,[-9.001,38])).toHaveLength(2);
+    expect(undoApproachDrawing(attached).present).toEqual(h.present);
+  });
   it('commits Free and Follow sections in order, preserves exact endpoints, and restores undo/redo',async()=>{
     const network=authoringNetworkFixture(),start:ApproachCoordinate=[-9.0851,38.445],anchor:ApproachCoordinate=[-9.085,38.445],end:ApproachCoordinate=[-9.084,38.445];
     let h=approachDrawingHistory(start);h=addApproachAnchor(h,anchor);h=commitApproachSection(h,'FREE');h=addApproachAnchor(h,end);

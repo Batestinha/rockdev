@@ -27,12 +27,12 @@ export const RockdevOfflineApproachContextV3Schema=z.object({
   if(access.currentNetwork){const current=releases.get(access.currentNetwork.releaseId);
     if(!current||current.binding.manifestSha256!==access.currentNetwork.manifestSha256)
       ctx.addIssue({code:'custom',message:'Current authoring network must bind one retained immutable manifest'});}
-  for(const approach of access.approaches){const start=parking.get(approach.parkingId)?.location.coordinates;
+  for(const approach of access.approaches){const start=approach.parkingId?parking.get(approach.parkingId)?.location.coordinates:undefined;
     for(const owner of approach.owners){const path=approach.paths.find(value=>value.pathId===owner.pathId),context=contexts.get(
         `${approach.approachId}:${owner.sectorId}:${owner.pathId}`);
-      if(!path||!start||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
+      if(!path||approach.parkingId&&!start||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
         context.preferenceRevision!==owner.preferenceRevision||preferences.get(owner.sectorId)!==owner.preferenceRevision||
-        JSON.stringify(path.coordinates[0])!==JSON.stringify(start))ctx.addIssue({code:'custom',
+        start&&JSON.stringify(path.coordinates[0])!==JSON.stringify(start))ctx.addIssue({code:'custom',
           message:'Saved paths require exact parking starts and every affected Sector/path context'});}
     for(const segment of approach.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
       const release=releases.get(section.network.releaseId);if(!release||release.binding.manifestSha256!==section.network.manifestSha256)

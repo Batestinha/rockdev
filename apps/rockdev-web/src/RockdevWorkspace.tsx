@@ -126,6 +126,7 @@ import {OfficialRoutesLegend} from './OfficialRoutesLegend.js';
 import {AuthorityRouteDetails} from './AuthorityRouteDetails.js';
 import {useAuthoredTrails} from './use-authored-trails.js';
 import {TrailPanel,TrailLegend} from './TrailPanel.js';
+import {SectorPicker} from './ApproachOwnersEditor.js';
 import {useAuthorityRoutes} from './use-authority-routes.js';
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
@@ -540,8 +541,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
   const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects,{threeD:viewMode!=='DGT_2D',rockTypes:raster.rockTypes});
   const authoredTrails=useAuthoredTrails(active&&mainView==='map',viewport);
+  const [pathWorkspaceView,setPathWorkspaceView]=useState<'trails'|'approaches'|'osm'>('trails');
+  const setSharedPathMap=useCallback((value:WorkspaceMapEditing|undefined)=>setAccessMap(authoredTrails.open&&pathWorkspaceView==='approaches'?value:undefined),[authoredTrails.open,pathWorkspaceView]);
+  useEffect(()=>{if(!authoredTrails.open||pathWorkspaceView!=='approaches')setAccessMap(undefined);},[authoredTrails.open,pathWorkspaceView]);
   const canEditTrails=offline.online?bootstrap?.capabilities.canCurate===true:authoredTrails.canCapture;
-  useEffect(()=>{if(window.location.pathname==='/osm-callback')authoredTrails.setOpen(true);},[]);
+  useEffect(()=>{if(window.location.pathname==='/osm-callback'){authoredTrails.setOpen(true);setPathWorkspaceView('osm');}},[]);
   const officialRoutes=useAuthorityRoutes(mapCatalog,offline.online,active&&mainView==='map',viewport,portablePackRevision);
   const geologyRevision=thematic.layers.find(layer=>layer.key==='geology.rock-types')?.geologyRevision??undefined;
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
@@ -745,7 +749,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [createForm, createKind, createLatitude, createLongitude, createOpen,
     createParentContextId, offline.online, offline.snapshot]);
 
-  const editorMap=authoredTrails.open&&!offlinePanelOpen?trailMap:geometryOpen?geometryMap:positionOpen?positionMap:detailsOpen&&!offlinePanelOpen?accessMap:undefined;
+  const editorMap=authoredTrails.open&&!offlinePanelOpen?(pathWorkspaceView==='approaches'?accessMap:trailMap):geometryOpen?geometryMap:positionOpen?positionMap:detailsOpen&&!offlinePanelOpen?accessMap:undefined;
   const map3DBudgets=useMemo(()=>map3DConfiguration.value?.providers.map(provider=>provider.budget),[map3DConfiguration.value]);
   const [adminSections,setAdminSections]=useState<string[]>([]);
   const cesiumUnavailableReason=!offline.online?'3D needs an online connection.':
@@ -1090,7 +1094,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[openPanelFull,compactLayout]);
   const selectMapHit=useCallback((hit:MapHit)=>{
     setHighlightedHit(undefined);
-    if(hit.kind==='AUTHORED_TRAIL'){showTrails();authoredTrails.inspect(hit.id);return;}
+    if(hit.kind==='AUTHORED_TRAIL'){setPathWorkspaceView('trails');showTrails();authoredTrails.inspect(hit.id);return;}
     if(hit.kind==='PLACE'){selectMapPlace(hit.id);return;}
     if(hit.kind==='CANDIDATE'){selectDetectorCandidate(hit.id);return;}
     if(hit.kind==='SCAN_CELL'){navigateMapSelection({kind:'SCAN_CELL',cellId:hit.id,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});return;}
@@ -1648,8 +1652,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);if(compactLayout)setLegendOpen(false);
   };
   const workspaceSectionButtons=<>
-    <Button onClick={()=>{showTrails();authoredTrails.setEditing(false);}}>{t("Rockdev trails")}</Button>
-    {canEditTrails?<Button onClick={()=>{showTrails();authoredTrails.begin();}}>{t(authoredTrails.draft?"Resume drawing":"Draw trail")}</Button>:null}
+    <Button onClick={showTrails}>{t('Approach Paths & Trails')}</Button>
     <Button type={workspace==='discovery'&&!offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
       aria-pressed={workspace==='discovery'&&!offlinePanelOpen&&panelOpen} onClick={()=>openWorkspaceSection('discovery')}>{t("Discovery")}</Button>
     {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'&&!offlinePanelOpen?'primary':'default'} aria-controls="workspace-context"
@@ -1728,7 +1731,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {mainView==='browse'?mobilePropose:null}
 
       <div className="workspace-global-notices">
-      {authoredTrails.draft&&!authoredTrails.open?<Alert type="info" message={t("A trail drawing is retained")} action={<Button onClick={()=>{showTrails();authoredTrails.begin();}}>{t("Resume drawing")}</Button>}/>:null}
+      {authoredTrails.draft&&!authoredTrails.open?<Alert type="info" message={t("A trail drawing is retained")} action={<Button onClick={()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.begin();}}>{t("Resume drawing")}</Button>}/>:null}
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
       {mainView==='browse'?connectivityAlert:null}
       {createMutationId&&!createOpen&&!createdInline?<Alert className="rockdev-alert" type="info" message={queuedInline ? t("Boulder creation is queued for sync") : t("A proposed place draft is retained")} action={<Button onClick={()=>setCreateOpen(true)}>{queuedInline ? t("View queued boulder") : t("Resume place draft")}</Button>}/>:null}
@@ -1885,7 +1888,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     namesEnabled:osm.layers.names,onNamesEnabled:names=>osm.setLayers(current=>({...current,names})),
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
                     viaFerratasEnabled:osm.layers.viaFerratas,onViaFerratasEnabled:viaFerratas=>osm.setLayers(current=>({...current,viaFerratas})),
-                    officialRoutes:<><OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/><TrailLegend model={authoredTrails} onOpen={()=>{showTrails();authoredTrails.setEditing(false);}}/></>,
+                    officialRoutes:<><OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/><TrailLegend model={authoredTrails} onOpen={()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.setEditing(false);}}/></>,
                     roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
@@ -2247,6 +2250,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
+        approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
+        view={pathWorkspaceView} onView={setPathWorkspaceView} {...(selectedPlace?.kind==='SECTOR'?{sectorName:selectedPlace.name,
+          approaches:<WorkspaceApproachMapContext.Provider value={setSharedPathMap}>
+            <RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online}
+              canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
+              {...(selectedSectorAccess?{sharedAccess:selectedSectorAccess}:{})} onSharedAccess={setSelectedSectorAccess}
+              onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}/>
+          </WorkspaceApproachMapContext.Provider>}:{})}
         onOpenOffline={()=>{setOfflinePanelOpen(true);openPanelFull();}}/>
       </PathAuthoringContext.Provider>
       <WorkspacePanel title={t('Choose an object')} open={!offlinePanelOpen&&!!mapHits&&mainView==='map'}
@@ -2338,12 +2349,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained. Use Busted to record that this object is absent.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} />
             ) : null}
             </>:null}
-            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source}}><WorkspaceApproachMapContext.Provider value={setAccessMap}>
-              <RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace}
-              online={offline.online} canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
-              {...(selectedSectorAccess?{sharedAccess:selectedSectorAccess}:{})} onSharedAccess={setSelectedSectorAccess}
-              onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}/>
-            </WorkspaceApproachMapContext.Provider></PathAuthoringContext.Provider>:null}
+            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>{setPathWorkspaceView('approaches');showTrails();}}>{t('Open Approach Paths & Trails')}</Button>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}

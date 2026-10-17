@@ -228,7 +228,7 @@ export class CesiumSceneOverlays {
       }
       const drafts=[...geometryDraftGeoJson(props.geometryDraft).features,...(props.approachDraft?.data.features??[])];
       drafts.forEach((feature,i)=>{
-        const p=feature.properties??{},g=feature.geometry,key='geometry:'+i,stroke=p.kind==='candidate'?'#eab308':p.kind==='radius'?'#06b6d4':'#7c3aed';
+        const p=feature.properties??{},g=feature.geometry,key='geometry:'+i,stroke=typeof p.color==='string'?p.color:p.kind==='candidate'?'#eab308':p.kind==='radius'?'#06b6d4':'#7c3aed';
         if(g.type==='Point')this.marker(source,key,g.coordinates,String(p.name??p.kind),this.glyph(
           p.index===undefined?'•':String(Number(p.index)+1),p.selected?'#facc15':'#fffdf7'),p.selected?28:22);
         else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.kind==='anchors'||p.kind==='candidate');
@@ -240,7 +240,10 @@ export class CesiumSceneOverlays {
         const hits=accessMapHits(overlay);
         for(const line of overlay.lines){
           const key='access:'+line.lineId;this.line(source,key,line.coordinates,line.preferred?'#15803d':'#64748b',line.preferred?6:4);
+          const labelKey=key+':label';this.marker(source,labelKey,line.coordinates[Math.floor(line.coordinates.length/2)]!,
+            [...new Set(line.choices.map(choice=>choice.name))].join(' / '),this.glyph('·','#15803d'),8,true);
           if(!props.approachDraft)this.actions.set(key,{priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)});
+          if(!props.approachDraft)this.actions.set(labelKey,this.actions.get(key)!);
         }
         for(const parking of overlay.parkings){
           const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.glyph('P','#bfdbfe'),32,true);

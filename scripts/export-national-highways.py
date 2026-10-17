@@ -24,7 +24,7 @@ class Highways(osmium.SimpleHandler):
             if not node.location.valid():raise ValueError("OSM extract omits a highway node")
             coordinates.append([node.lon,node.lat])
         if len(coordinates)<2:return
-        feature={"type":"Feature","properties":{"@id":f"way/{way.id}","@nodes":[str(node.ref) for node in way.nodes],**{tag.k:tag.v for tag in way.tags if tag.k in TAGS}},
+        feature={"type":"Feature","properties":{"@id":f"way/{way.id}","@version":way.version,"@nodes":[str(node.ref) for node in way.nodes],"@tags":{tag.k:tag.v for tag in way.tags},**{tag.k:tag.v for tag in way.tags if tag.k in TAGS}},
                  "geometry":{"type":"LineString","coordinates":coordinates}}
         data=(json.dumps(feature,separators=(",",":"),ensure_ascii=False)+"\n").encode()
         if len(data)>16*1024*1024:raise ValueError("highway feature exceeds bound")

@@ -47,7 +47,7 @@ export function createApproachRecordV3(actorUserId:string,input:z.infer<typeof A
 export function editApproachIdentityV3(current:ApproachRecordV3,input:z.infer<typeof ApproachIdentityPatchV3Schema>){
   active(current);const request=ApproachIdentityPatchV3Schema.parse(input),next=structuredClone(current);
   equalRevision(next.identityRevision,request.expectedIdentityRevision,'Approach identity');
-  if(request.parkingId&&request.parkingId!==next.parkingId){
+  if(request.parkingId!==undefined&&request.parkingId!==next.parkingId){
     requireApproachOwnerContextV3(current,current.owners.filter(owner=>!owner.retiredAt),request.ownerContext,true);next.parkingId=request.parkingId;
   }
   if(request.name!==undefined)next.name=request.name;

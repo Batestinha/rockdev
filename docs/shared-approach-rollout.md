@@ -1,5 +1,48 @@
 # Shared approach rollout
 
+## Connected path editor (migrations 326–327)
+
+The **Approach Paths & Trails** surface hosts trail drawing, sector approach
+paths and OSM review. Names are optional. Each physical section has stable
+junction nodes and its own tags and difficulty; approaches retain ordered
+references to those sections. Joining between vertices inserts an explicit
+junction on the selected path. Splitting a section or editing its facts updates
+saved users atomically and appends their history. Unknown legacy references
+require repair instead of moving an approach entry silently.
+
+New or geometrically edited approaches must end on the owning sector border.
+Parking attachment is optional; an attached approach starts at the exact parking
+location. Older off-border paths remain readable with a repair indicator. A
+sector boundary change is flagged for review instead of moving saved geometry.
+
+Deploy the Platform operation catalogue before the RockDev API/web/operator and
+`327_automatic_path_names.sql`. Current transports are trails v3, access v5,
+offline workspace v17 and batches v14. Retained v15 workspace and v12 journal
+envelopes are unchanged; older direct authoring writes return an upgrade
+response before mutating connected records. Complete shared sections are included
+in new offline downloads.
+
+The OSM contribution bundle reviews connected ways, shared nodes and affected
+hiking relations together. Exact upstream versions, tags, source permissions and
+approval hashes bind publication. Uncertain uploads are reconciled before any
+new attempt. Complex relations can be handed to an external editor using the
+retained public geometry or exact `.osc` review. Production uploads remain
+disabled until sandbox acceptance; machine test accounts receive no curator
+or OSM publication permissions.
+
+Weekly OSM publication stages matches against the same PBF used by the selected
+approach network. Only a verified match in an active, successfully published
+dataset suppresses the duplicate RockDev section. Local edits after publication,
+missing ways, changed geometry/tags and rolled-back datasets retain the RockDev
+representation. Promotion never removes section identities or approach geometry.
+
+Validate with `scripts/tests/path-network-postgres.ts`, the path-network contract
+tests and `ROCKDEV_TEST_AUTHORED_TRAILS=1` production-bundle browser checks. Then
+use the documented Platform machine-account launcher for live browser acceptance.
+Retain the preceding signed releases and a narrow schema/data backup. After
+connected edits exist, recovery requires a compatible editor; never rewrite
+historical receipts to make an older editor accept them.
+
 The coordinated entry-free contracts are workspace 14, sync 11, map pack 10,
 Rockdev access 3, Catalog proposal/capabilities 6, Catalog access feature 5 and
 Sector access 5. Map-pack v9 remains bound to the historical workspace 13
@@ -72,3 +115,5 @@ v10 journals and their original receipts encrypted for explicit reviewed v11
 recovery; do not rewrite them as v9 or remove their pinned network artifacts.
 Applied database migrations, accepted identities and retired records remain
 retained.
+
+Blank approach and parking names receive a retained sector label and per-kind number; blank trail names use the nearest active Gazetteer locality within 50 km. Numbers are allocated transactionally, survive name clearing, and are never recycled. Existing explicit names and immutable receipts are preserved. Offline parking drafts display “Parking pending sync” until the server allocates their final name. Generated names are RockDev labels only; OSM `name` still requires separately verified real-world name evidence. Approach and parking labels render in MapLibre, Cesium and Google 3D.

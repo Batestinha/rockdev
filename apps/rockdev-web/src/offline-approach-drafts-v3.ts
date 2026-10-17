@@ -38,9 +38,9 @@ export function projectApproachOperationV3(saved:RockdevOfflineApproachContextV3
     case 'APPROACH_CREATE':{
       const input=ApproachCreateRequestV3Schema.parse(request),parking=access.parkings.find(item=>item.parkingId===input.parkingId&&!item.tombstonedAt);
       if(input.legacyRoute)throw Error('Historical Sector reassignment requires current online source evidence.');
-      if(!parking)throw Error('Save this parking before drawing from it.');
+      if(input.parkingId&&!parking)throw Error('Save this parking before drawing from it.');
       const record=createApproachRecordV3(actorId,input);
-      if(record.paths.some(path=>canonicalJson(path.coordinates[0])!==canonicalJson(parking.location.coordinates)))
+      if(parking&&record.paths.some(path=>canonicalJson(path.coordinates[0])!==canonicalJson(parking.location.coordinates)))
         throw Error('Every new path must begin at the exact saved parking coordinate.');
       if(access.approaches.some(item=>item.approachId===record.approachId))throw Error('This original approach identity already exists.');
       access.approaches.push(record);for(const owner of record.owners)if(!access.sectorPreferences.some(p=>p.sectorId===owner.sectorId))
@@ -48,7 +48,7 @@ export function projectApproachOperationV3(saved:RockdevOfflineApproachContextV3
     }
     case 'APPROACH_IDENTITY':{
       const old=current(),record=editApproachIdentityV3(old,ApproachIdentityPatchV3Schema.parse(request));
-      if(record.parkingId!==old.parkingId){const parking=access.parkings.find(item=>item.parkingId===record.parkingId&&!item.tombstonedAt);
+      if(record.parkingId&&record.parkingId!==old.parkingId){const parking=access.parkings.find(item=>item.parkingId===record.parkingId&&!item.tombstonedAt);
         if(!parking)throw Error('Save this parking before assigning it.');replace(connect(record,record.paths.map(path=>path.pathId),parking.location.coordinates));}
       else replace(record);break;
     }
@@ -68,14 +68,14 @@ export function projectApproachOperationV3(saved:RockdevOfflineApproachContextV3
     case 'APPROACH_PARKING_CREATE':{
       const {mutationId:_mutation,observedAt:_observed,...parking}=RockdevParkingCreateRequestV3Schema.parse(request);
       if(access.parkings.some(item=>item.parkingId===parking.parkingId))throw Error('Parking identity already exists.');
-      access.parkings.push({...parking,aggregateRevision:1,geometryRevision:1});break;
+      access.parkings.push({...parking,name:parking.name??'Parking pending sync',aggregateRevision:1,geometryRevision:1});break;
     }
     case 'APPROACH_PARKING_UPDATE':{
       const input=RockdevParkingUpdateRequestV3Schema.parse(request),parking=access.parkings.find(item=>item.parkingId===op.parkingId);
       if(!parking||parking.tombstonedAt||parking.aggregateRevision!==input.expectedRevision)throw Error('Parking changed; compare its current revision.');
       const moved=canonicalJson(parking.location)!==canonicalJson(input.location),
         {mutationId:_mutation,observedAt:_observed,ownerContext:_context,expectedRevision:_revision,...fields}=input;
-      Object.assign(parking,fields,{aggregateRevision:parking.aggregateRevision+1,geometryRevision:parking.geometryRevision+(moved?1:0)});
+      Object.assign(parking,fields,{name:fields.name??'Parking pending sync',aggregateRevision:parking.aggregateRevision+1,geometryRevision:parking.geometryRevision+(moved?1:0)});
       if(moved)for(const approach of access.approaches.filter(item=>!item.retiredAt&&item.parkingId===op.parkingId))
         replace(connect(approach,approach.paths.map(path=>path.pathId),input.location.coordinates));break;
     }

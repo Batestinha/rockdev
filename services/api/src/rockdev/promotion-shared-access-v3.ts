@@ -60,7 +60,8 @@ export async function loadPlacePromotionSharedAccessV3(client:PoolClient,places:
         preferenceRevision:Number(current.preference_revision),preferred:current.preference_tier!==null&&current.preference_tier===current.minimum_tier};
     })});
   });
-  const parkingIds=[...new Set(approaches.map(approach=>approach.parkingId))];
+  if(approaches.some(approach=>!approach.parkingId))throw new PromotionSharedAccessV3Error('Approaches without parking are published through the automatic RockDB catalogue projection. The retained proposal contract requires parking.');
+  const parkingIds=[...new Set(approaches.flatMap(approach=>approach.parkingId?[approach.parkingId]:[]))];
   const parkingRows=parkingIds.length?(await client.query<{id:string;name:string;location:unknown;capacity:string|null;notes:string|null;
     provenance:unknown;aggregate_revision:string;geometry_revision:string;updated_at:Date;tombstoned_at:Date|null}>(`
     SELECT id,name,ST_AsGeoJSON(location,15)::jsonb location,capacity::text,notes,provenance,
@@ -109,7 +110,7 @@ export async function loadPlacePromotionSharedAccessV3(client:PoolClient,places:
     ...(parking.notes!==undefined?{notes:parking.notes}:{}),provenance:parking.provenance,characteristics:[],
   })),...approaches.map(approach=>CatalogSharedApproachChangeV5Schema.parse({entityKind:'ACCESS_FEATURE',featureKind:'APPROACH',
     localRef:`access:approach:${approach.approachId}`,...target('APPROACH',approach.approachId),visibility:'MEMBERS',
-    approachId:approach.approachId,name:approach.name,parking:parkingRef(approach.parkingId),identityRevision:approach.identityRevision,
+    approachId:approach.approachId,name:approach.name,parking:parkingRef(approach.parkingId??(()=>{throw new PromotionSharedAccessV3Error('Approaches without parking are published through the automatic RockDB catalogue projection. The retained proposal contract requires parking.');})()),identityRevision:approach.identityRevision,
     membershipRevision:approach.membershipRevision,
     segments:approach.segments.filter(segment=>!segment.retiredAt).map(({segmentId,revision,sections})=>({segmentId,revision,sections})),
     paths:approach.paths.filter(path=>!path.retiredAt).map(({pathId,segmentIds,geometryRevision,notesRevision,characteristicsRevision,

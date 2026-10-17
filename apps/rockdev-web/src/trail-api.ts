@@ -29,13 +29,13 @@ export async function loadTrailPage(query:{bbox?:readonly number[];search?:strin
   const parameters=new URLSearchParams({limit:'100'});
   if(query.bbox)parameters.set('bbox',query.bbox.join(','));if(query.search)parameters.set('search',query.search);
   if(query.cursor)parameters.set('cursor',query.cursor);
-  return TrailListSchema.parse(await request('/v2/rockdev/trails?'+parameters,signal?{signal}:{}));
+  return TrailListSchema.parse(await request('/v3/rockdev/trails?'+parameters,signal?{signal}:{}));
 }
-export async function loadTrail(id:string,signal?:AbortSignal){const record=TrailRecordSchema.parse(await request('/v2/rockdev/trails/'+UuidSchema.parse(id),signal?{signal}:{}));
+export async function loadTrail(id:string,signal?:AbortSignal){const record=TrailRecordSchema.parse(await request('/v3/rockdev/trails/'+UuidSchema.parse(id),signal?{signal}:{}));
   if(record.trailId!==id)throw Error('This trail response belongs to another record.');return record;}
 export async function saveTrail(operation:RockdevOfflineTrailOperation){
   const method=operation.kind==='TRAIL_CREATE'?'POST':operation.kind==='TRAIL_UPDATE'?'PATCH':'DELETE';
-  const result=TrailMutationResponseSchema.parse(await request('/v2/rockdev/trails'+(method==='POST'?'':'/'+operation.trailId),
+  const result=TrailMutationResponseSchema.parse(await request('/v3/rockdev/trails'+(method==='POST'?'':'/'+operation.trailId),
     {method,headers:{'content-type':'application/json'},body:JSON.stringify(trailOperationRequest(operation))}));
   if(result.mutationId!==operation.operationId||result.record.trailId!==operation.trailId)throw Error('The save receipt does not match this trail.');return result;
 }

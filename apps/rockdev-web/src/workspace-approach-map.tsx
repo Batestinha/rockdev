@@ -1,6 +1,7 @@
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ComponentProps} from 'react';
 import {Alert,Button,Card,Modal,Space,Typography} from 'antd';
-import type {ApproachCoordinate,ApproachSection} from '@topomare/rockdev-contracts';
+import {pathDifficulty,type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
+import {trailColor} from './trail-map.js';
 import type {ApproachDrawing} from './approach-drawing.js';
 import {approachSnapRadiusRing} from './approach-drawing.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
@@ -24,9 +25,9 @@ export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditi
 
 export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCollection;vertices:ApproachMapVertex[]}{
   const features:GeoJSON.Feature[]=[],vertices:ApproachMapVertex[]=[];
-  const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE')=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode},geometry:{type:'LineString',coordinates}});};
-  state.drawing?.sections.forEach(section=>line('section',section.coordinates,section.mode));
-  if(state.drawing&&state.free)line('anchors',state.drawing.anchors);
+  const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE',color?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(color?{color}:{})},geometry:{type:'LineString',coordinates}});};
+  state.drawing?.sections.forEach(section=>line('section',section.coordinates,section.mode,section.mode==='FREE'?trailColor(pathDifficulty([section]).difficulty):undefined));
+  if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE',trailColor(pathDifficulty([{mode:'FREE',coordinates:state.drawing.anchors,...(state.drawing.activePath?{path:state.drawing.activePath}:{})}]).difficulty));
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode);
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});

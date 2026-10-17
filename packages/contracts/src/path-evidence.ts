@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {IsoDateTimeSchema,UuidSchema,Sha256Schema} from './common.js';
+import {PathNodeTraversalSchema,PathTagsSchema,PATH_SAC_SCALES} from './path-topology.js';
 const Revision=z.number().int().positive().safe();
 const Coordinate=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
 export const PathSourceSchema=z.object({sourceId:z.string().trim().min(1).max(240),edition:z.string().trim().min(1).max(240),
@@ -7,11 +8,12 @@ export const PathSourceSchema=z.object({sourceId:z.string().trim().min(1).max(24
   permissionReference:z.string().max(2000).optional(),recordedAt:IsoDateTimeSchema}).strict();
 export type PathSource=z.infer<typeof PathSourceSchema>;
 export const PathAttributesSchema=z.object({realName:z.string().trim().min(1).max(240).optional(),
+  tags:PathTagsSchema.optional(),
   highway:z.enum(['path','footway','steps','track','pedestrian','bridleway']).optional(),
   surface:z.enum(['ground','dirt','rock','gravel','sand','asphalt','paved','concrete','wood','grass']).optional(),
   widthMetres:z.number().finite().positive().max(100).optional(),
   trailVisibility:z.enum(['excellent','good','intermediate','bad','horrible','no']).optional(),
-  sacScale:z.enum(['hiking','mountain_hiking','demanding_mountain_hiking','alpine_hiking','demanding_alpine_hiking','difficult_alpine_hiking']).optional(),
+  sacScale:z.enum(PATH_SAC_SCALES).optional(),
   access:z.enum(['yes','permissive','private','no','destination']).optional(),foot:z.enum(['yes','permissive','private','no']).optional(),
   steps:z.number().int().positive().max(100000).optional(),
 }).strict();
@@ -27,8 +29,8 @@ export const PathSectionMetadataSchema=z.object({schemaVersion:z.literal(1),segm
   derivedFrom:z.array(z.object({segmentId:UuidSchema,revision:Revision}).strict()).max(32),
 }).strict();
 export type PathSectionMetadata=z.infer<typeof PathSectionMetadataSchema>;
-export const PathTraversalSchema=z.object({fromFraction:z.number().finite().min(0).max(1),toFraction:z.number().finite().min(0).max(1)}).strict()
-  .refine(v=>v.fromFraction!==v.toFraction,'Choose a nonempty portion of the shared path');
+export const PathTraversalSchema=z.union([PathNodeTraversalSchema,z.object({fromFraction:z.number().finite().min(0).max(1),toFraction:z.number().finite().min(0).max(1)}).strict()
+  .refine(v=>v.fromFraction!==v.toFraction,'Choose a nonempty portion of the shared path')]);
 export const PathSegmentRecordSchema=z.object({metadata:PathSectionMetadataSchema,coordinates:z.array(Coordinate).min(2).max(16384),
   actorUserId:UuidSchema,createdAt:IsoDateTimeSchema,sha256:Sha256Schema}).strict();
 export type PathSegmentRecord=z.infer<typeof PathSegmentRecordSchema>;
@@ -46,6 +48,6 @@ export function pathReadiness(metadata:PathSectionMetadata):string[]{
   if(metadata.evidence.method==='UNKNOWN'||!metadata.evidence.surveyedAt)issues.push('Record how and when this path was verified.');
   if(metadata.sources.some(s=>s.permission!=='ALLOWED'||s.kind==='UNKNOWN'))issues.push('Geometry needs sources permitted for OpenStreetMap.');
   if(metadata.sources.some(s=>/google/i.test(s.sourceId)))issues.push('Google-derived geometry cannot be contributed to OpenStreetMap.');
-  if(!metadata.attributes.highway)issues.push('Choose the physical path type.');
+  if(!metadata.attributes.highway&&!metadata.attributes.tags?.highway)issues.push('Choose the physical path type.');
   return issues;
 }

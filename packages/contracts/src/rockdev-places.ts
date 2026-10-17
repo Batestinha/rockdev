@@ -891,10 +891,10 @@ export const RockdevPlacePromotionSnapshotV6Schema=RockdevPlacePromotionSnapshot
     context.addIssue({code:'custom',message:'An approach-only snapshot cannot include unrelated media or climbing problems'});
 });
 export type RockdevPlacePromotionSnapshotV6=z.infer<typeof RockdevPlacePromotionSnapshotV6Schema>;
-export const RockdevCurrentPlacePromotionSnapshotSchema = z.union([
+export type RockdevCurrentPlacePromotionSnapshot = RockdevPlacePromotionSnapshotV4 | RockdevPlacePromotionSnapshotV5 | RockdevPlacePromotionSnapshotV6;
+export const RockdevCurrentPlacePromotionSnapshotSchema: z.ZodType<RockdevCurrentPlacePromotionSnapshot,z.ZodTypeDef,unknown> = z.union([
   RockdevPlacePromotionSnapshotV4Schema, RockdevPlacePromotionSnapshotV5Schema, RockdevPlacePromotionSnapshotV6Schema,
 ]);
-export type RockdevCurrentPlacePromotionSnapshot = z.infer<typeof RockdevCurrentPlacePromotionSnapshotSchema>;
 export type RockdevRetainedPlacePromotionSnapshot = RockdevPlacePromotionSnapshotV2 |
   RockdevPlacePromotionSnapshotV3 | RockdevPlacePromotionSnapshotV4 | RockdevPlacePromotionSnapshotV5 | RockdevPlacePromotionSnapshotV6;
 export const RockdevRetainedPlacePromotionSnapshotSchema: z.ZodType<RockdevRetainedPlacePromotionSnapshot, z.ZodTypeDef, unknown> = z.union([

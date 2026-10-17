@@ -1,4 +1,4 @@
-import {RockdevOfflineWorkspaceManifestV15Schema} from '@topomare/rockdev-contracts';
+import {RockdevOfflineWorkspaceManifestV15Schema,PathNetworkSectionSchema} from '@topomare/rockdev-contracts';
 import type {RockdevTrailService} from './trail-service.js';
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -244,7 +244,12 @@ export class RockdevOfflineFieldService {
 
   async nationalWorkspaceManifestV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]){
     const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV14(actorUserId,approaches);
-    const state={...base,schemaVersion:15 as const,contract:'topomare.rockdev.offline.v15' as const,trails:await trails.snapshot(trailIds)};
+    const savedTrails=await trails.snapshot(trailIds),sections=[...savedTrails.records.flatMap(t=>t.sections??[]),...base.access.approaches.flatMap(a=>a.segments.flatMap(s=>s.sections))],
+      ids=[...new Set(sections.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]))];
+    if(ids.length>256)throw Error('Save fewer paths to retain their complete shared sections offline.');
+    const heads=(await this.pool.query<{payload:unknown}>('SELECT payload FROM rockdev.path_network_sections WHERE segment_id=ANY($1::uuid[]) AND superseded_by=\'{}\' ORDER BY segment_id LIMIT 257',[ids])).rows;
+    if(Buffer.byteLength(JSON.stringify(heads))>8*1024**2)throw Error('Save fewer paths to retain their complete shared sections offline.');
+    const state={...base,schemaVersion:15 as const,contract:'topomare.rockdev.offline.v15' as const,trails:savedTrails,pathNetwork:heads.map(row=>PathNetworkSectionSchema.parse(row.payload))};
     return RockdevOfflineWorkspaceManifestV15Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
       stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
   }

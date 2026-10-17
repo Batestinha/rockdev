@@ -80,7 +80,7 @@ async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
   for(const row of approaches){const a=ApproachRecordV3Schema.parse(row.payload);
     for(const path of a.paths.filter(p=>!p.retiredAt)){const owners=a.owners.filter(o=>!o.retiredAt&&o.pathId===path.pathId&&members.has(o.sectorId));
       const roots=[...new Set(owners.flatMap(o=>[...members.get(o.sectorId)!]))].sort();if(!roots.length)continue;
-      const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);
+      if(a.parkingId){const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);}
       nodes.set(path.pathId,{id:path.pathId,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
         geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
         updatedAt:row.updated_at.toISOString(),details:{approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,

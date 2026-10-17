@@ -1,14 +1,25 @@
 import {describe,it,expect} from 'vitest';
-import {createTrailRecord,TrailCreateRequestSchema,RockdevOfflineSyncBatchV12Schema,trailOperationRequest} from '@topomare/rockdev-contracts';
+import {createTrailRecord,TrailCreateRequestSchema,RockdevOfflineSyncBatchV12Schema,trailOperationRequest,type ApproachSection} from '@topomare/rockdev-contracts';
 import {newTrailDraft,trailAdd,trailMove,trailRemove,trailUndo,trailRedo,changeTrailDrawing,trailDrawingCoordinates} from '../src/trail-drawing.js';
 import {trailJournalRecords,projectTrailOperation} from '../src/offline-trails.js';
-import {authoredTrailFeatures,authoredTrailHit} from '../src/trail-map.js';
+import {authoredTrailFeatures,authoredTrailHit,trailColor} from '../src/trail-map.js';
 import {googleUnsupportedReason} from '../src/map-renderer-policy.js';
 import type {RockdevOfflineQueueEntry} from '../src/offline-storage.js';
 const actor=crypto.randomUUID(),id=crypto.randomUUID(),at='2026-10-16T12:00:00.000Z';
 const fields={name:'Ridge loop',notes:'Drawn independently',difficulty:'T5' as const,geometry:{type:'LineString' as const,coordinates:[[-9,38],[-8.99,38.01],[-9.01,38.01],[-9,38]] as [number,number][]}};
 const record=createTrailRecord(actor,id,fields,at);
 describe('independent free-drawn trails',()=>{
+ it('renders grades per section and hides verified OSM portions without changing the saved trail',()=>{
+  const part=(grade:'hiking'|'mountain_hiking',offset:number):ApproachSection=>({mode:'FREE',coordinates:fields.geometry.coordinates.slice(offset,offset+2),path:{schemaVersion:1,segmentId:crypto.randomUUID(),revision:1,classification:'PHYSICAL_PATH',sources:[],evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{sacScale:grade},derivedFrom:[]}});
+  const first=part('hiking',0),second=part('mountain_hiking',1),withSections={...record,sections:[first,second]};
+  const rendered=authoredTrailFeatures([withSections],17).features;
+  expect(rendered.map(f=>f.color)).toEqual([trailColor('T1'),trailColor('T2')]);
+  expect(rendered.map(f=>f.authoredTrail!.trailId)).toEqual([id,id]);
+  if(first.mode!=='FREE')throw Error();
+  const promoted={...withSections,sections:[{...first,backing:'OSM' as const},second]};
+  expect(authoredTrailFeatures([promoted],17).features).toHaveLength(1);
+  expect(promoted.sections[0]!.coordinates).toEqual(first.coordinates);
+ });
  it('retains loops and crossings, rejects network evidence and invalid geometry',()=>{
   const request={...fields,trailId:id,mutationId:crypto.randomUUID(),observedAt:at};
   expect(TrailCreateRequestSchema.parse(request).geometry).toEqual(fields.geometry);

@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {readPinnedApproachShard} from '@topomare/rockdev-map-delivery';
 import {ApproachNetworkManifestSchema,ApproachSnapError,approachNetworkShardsForAnchors,
-  ApproachRecordSchema,canonicalJson,snapApproach,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
+  ApproachRecordSchema,ApproachRecordV3Schema,canonicalJson,snapApproach,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
   type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import type {PoolClient} from 'pg';
@@ -75,7 +75,7 @@ export class ApproachNetworkService{
       WHERE retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners owner WHERE owner.approach_id=approach.id
         AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[])) ORDER BY id LIMIT 129`,[sectorIds])).rows;
     if(rows.length>128)throw Error('Choose fewer Sectors to retain their complete approach coverage');
-    for(const row of rows){const approach=ApproachRecordSchema.parse(row.payload),used=new Set(approach.paths.flatMap(p=>p.segmentIds));
+    for(const row of rows){const current=ApproachRecordV3Schema.safeParse(row.payload),approach=current.success?current.data:ApproachRecordSchema.parse(row.payload),used=new Set(approach.paths.flatMap(p=>p.segmentIds));
       for(const segment of approach.segments.filter(s=>used.has(s.segmentId)))for(const section of segment.sections)if(section.mode==='FOLLOW'){
         const saved=selections.get(section.network.releaseId);
         if(saved&&saved.binding.manifestSha256!==section.network.manifestSha256)throw Error('Saved approach release has conflicting digest evidence');
