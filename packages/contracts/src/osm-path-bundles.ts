@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {UuidSchema,Sha256Schema,IsoDateTimeSchema} from './common.js';
 import {PathNetworkSectionSchema,pathTags,type PathNetworkSection} from './path-network.js';
 import {PathOsmOriginSchema,PathTagsSchema} from './path-topology.js';
-import {OsmElementSchema,osmXmlEscape,type OsmElement} from './osm-contributions.js';
+import {OsmPublishingAccountSchema,OsmElementSchema,osmXmlEscape,type OsmElement} from './osm-contributions.js';
 import {canonicalJson} from './canonical-json.js';
 
 export const OsmPathBundleRequestSchema=z.object({mutationId:UuidSchema,sections:z.array(z.object({segmentId:UuidSchema,revision:z.number().int().positive().safe()}).strict()).min(1).max(128)}).strict();
@@ -16,7 +16,7 @@ export const OsmPathBundleReviewSchema=z.object({comment:z.string().min(10).max(
 export const OsmPathBundleSchema=z.object({id:UuidSchema,origin:PathOsmOriginSchema,revision:z.number().int().positive().safe(),
  sections:z.array(z.object({segmentId:UuidSchema,revision:z.number().int().positive().safe()}).strict()).min(1).max(128),
  state:z.enum(['NEEDS_EVIDENCE','READY','APPROVED','PUBLISHING','UNCERTAIN','PUBLISHED','CHANGES_REQUESTED']),issues:z.array(z.string().max(2000)).max(128),
- review:OsmPathBundleReviewSchema.optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),
+ review:OsmPathBundleReviewSchema.optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),publishingAccount:OsmPublishingAccountSchema.optional(),
  changesetId:z.string().regex(/^[1-9]\d*$/u).optional(),attemptId:UuidSchema.optional(),attemptAt:IsoDateTimeSchema.optional(),
  result:z.string().max(4000000).optional(),
 }).strict();

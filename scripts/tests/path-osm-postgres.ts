@@ -40,11 +40,14 @@ try{
  let candidate=await osm.proposeSegment(actor,segmentId,1);assert.equal(candidate.state,'READY');
  candidate=await osm.prepare(actor,candidate.id,{expectedRevision:candidate.revision,comment:'Surveyed a synthetic fixture path',publicRelease:true,target:null,junctions:[],tagChanges:{}});
  candidate=await osm.approve(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256);conflict=true;
- const lease=()=>({accessToken:'synthetic-fixture-token-only',origin:'https://master.apis.dev.openstreetmap.org',osmUserId:'42',actorUserId:actor,approvalSha256:candidate.review!.approvalSha256,expiresAt:new Date(Date.now()+60000).toISOString()});
+ const lease=()=>({accountMode:'SHARED' as const,accessToken:'synthetic-fixture-token-only',origin:'https://master.apis.dev.openstreetmap.org',osmUserId:'42',actorUserId:actor,approvalSha256:candidate.review!.approvalSha256,expiresAt:new Date(Date.now()+60000).toISOString()});
  await assert.rejects(osm.publish(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease()),/changed/);assert.equal(uploads,0);conflict=false;loseAck=true;
  candidate=await osm.publish(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease());assert.equal(candidate.state,'UNCERTAIN');assert.equal(uploads,1);
  await assert.rejects(osm.publish(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease()),/Approve/);assert.equal(uploads,1);
- candidate=await osm.reconcile(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256,lease());assert.equal(candidate.state,'PUBLISHED');assert.equal(uploads,1);
+ const reconciler=randomUUID(),reconciliationLease={...lease(),actorUserId:reconciler};
+ await assert.rejects(osm.reconcile(reconciler,candidate.id,candidate.revision,candidate.review!.approvalSha256,{...reconciliationLease,osmUserId:'43'}),/original publishing account/);
+ candidate=await osm.reconcile(reconciler,candidate.id,candidate.revision,candidate.review!.approvalSha256,reconciliationLease);
+ assert.equal(candidate.publishedBy,actor);assert.deepEqual(candidate.publishingAccount,{mode:'SHARED',osmUserId:'42'});assert.equal(candidate.state,'PUBLISHED');assert.equal(uploads,1);
  assert.deepEqual(candidate.publishedObject,{origin:'https://master.apis.dev.openstreetmap.org',type:'way',id:103,version:1,changesetId:'789'});
  await assert.rejects(osm.approve(actor,candidate.id,candidate.revision,candidate.review!.approvalSha256),/fresh review/);
  assert.equal((await osm.get(candidate.id)).state,'PUBLISHED');assert.equal(uploads,1);

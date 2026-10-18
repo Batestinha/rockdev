@@ -27,11 +27,12 @@ export const OsmReviewInputSchema=z.object({expectedRevision:Revision,comment:z.
 export type OsmReviewInput=z.infer<typeof OsmReviewInputSchema>;
 export const OsmReviewSchema=z.object({origin:RetainedOrigin,input:OsmReviewInputSchema,baseline:z.array(OsmElementSchema).max(10000),
  fetchedAt:IsoDateTimeSchema,feature:OsmFeatureSchema,approvalSha256:Sha256Schema,diffXml:z.string().max(4000000),sourceRegistry:z.array(z.object({sourceId:z.string(),edition:z.string(),revision:Revision,permission:z.literal('ALLOWED'),permissionReference:z.string()})).max(128)}).strict();
+export const OsmPublishingAccountSchema=z.object({mode:z.literal('SHARED'),osmUserId:z.string().regex(/^[1-9]\d*$/u)}).strict();
 export const OsmCandidateSchema=z.object({id:UuidSchema,origin:RetainedOrigin,revision:Revision,feature:OsmFeatureSchema,
  state:z.enum(['NEEDS_EVIDENCE','READY','CHANGES_REQUESTED','APPROVED','PUBLISHING','UNCERTAIN','PUBLISHED']),
  publishedObject:z.object({origin:RetainedOrigin,type:z.enum(['node','way']),id:Id,version:Revision,changesetId:z.string().regex(/^[1-9]\d*$/u)}).strict().optional(),
  issues:z.array(z.string().max(2000)).max(100),review:OsmReviewSchema.optional(),changesetId:z.string().regex(/^[1-9]\d*$/u).optional(),
- attemptId:UuidSchema.optional(),attemptAt:IsoDateTimeSchema.optional(),result:z.string().max(4000000).optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),
+ attemptId:UuidSchema.optional(),attemptAt:IsoDateTimeSchema.optional(),result:z.string().max(4000000).optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),publishingAccount:OsmPublishingAccountSchema.optional(),
 }).strict().refine(v=>(!v.review||v.review.origin===v.origin)&&(!v.publishedObject||v.publishedObject.origin===v.origin),'The review and linked object must belong to the contribution’s OSM server.');
 export type OsmCandidate=z.infer<typeof OsmCandidateSchema>;
 export function osmFeatureTags(feature:OsmFeature):Record<string,string>{

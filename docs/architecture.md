@@ -170,10 +170,22 @@ its ancestry. Unknown source permissions require an explicit curator decision.
 Raw tracks remain in the account-bound encrypted browser vault; only selected
 continuous geometry is shared, with pauses and gaps preserved.
 
-The first contribution editor supports paths, surveyed access points and
-verified climbing points. It creates features with explicitly chosen existing
-node junctions and updates existing feature tags while preserving geometry,
-relations and unrelated tags. Splitting existing ways, inserting junctions into
-their interiors, and geometry replacement require a full OSM editor. Lost upload
-acknowledgements require exact changeset reconciliation and are never retried
-as new uploads. Each publisher connects their own OSM account through Platform.
+Individual contribution candidates support surveyed points, new paths and tag
+corrections while preserving existing geometry and unrelated tags. Connected
+path bundles additionally retain shared junctions, split ways and update affected
+foot/hiking route members. Unsupported complex relations require a full OSM
+editor. Lost acknowledgements require exact changeset reconciliation and are
+never retried as new uploads.
+
+Platform owns one application-scoped, encrypted OSM account for RockDev.
+Designated human curators publish through that account; they do not connect
+personal OSM accounts. Every lease retains its individual Topomare actor and
+exact review hash. Contributions pin the public OSM identity used for the upload.
+Either currently authorized curator may reconcile that shared account's uncertain
+upload, preserving the original publisher and recording the reconciler in the
+immutable events. Historical personal-account uploads retain their original
+actor boundary. Public status contains no editing credentials.
+
+Publication creates retained OSM bindings; a path becomes OSM-backed only after
+verification against an activated, successfully published map refresh. Missing,
+changed or locally revised paths keep their RockDev references and provenance.

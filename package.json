@@ -71,7 +71,8 @@
     "test:backend": "bash scripts/backend-test.sh",
     "test:backend:python": "node scripts/run-backend-python.mjs",
     "test:backend:scripts": "bash scripts/backend-script-test.sh",
-    "test:approach-metrics": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-web-ui run build && bash scripts/approach-metrics-test.sh"
+    "test:approach-metrics": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-web-ui run build && bash scripts/approach-metrics-test.sh",
+    "test:osm:browser": "node --import tsx scripts/tests/osm-shared-browser.mjs"
   },
   "dependencies": {
     "pg": "^8.22.0",

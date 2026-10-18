@@ -95,10 +95,13 @@ try{
  let bundle=await bundles.propose(actor,{mutationId:randomUUID(),sections:split.upserts.map(s=>({segmentId:s.metadata.segmentId,revision:1}))});
  bundle=await bundles.prepare(actor,bundle.id,{expectedRevision:bundle.revision,comment:'Synthetic connected path fixture survey',publicRelease:true});
  bundle=await bundles.approve(actor,bundle.id,bundle.revision,bundle.review!.approvalSha256);
- const lease=()=>({accessToken:'synthetic-fixture-only',origin:client.origin,osmUserId:'42',actorUserId:actor,approvalSha256:bundle.review!.approvalSha256,expiresAt:new Date(Date.now()+60000).toISOString()});
+ const lease=()=>({accountMode:'SHARED' as const,accessToken:'synthetic-fixture-only',origin:client.origin,osmUserId:'42',actorUserId:actor,approvalSha256:bundle.review!.approvalSha256,expiresAt:new Date(Date.now()+60000).toISOString()});
  bundle=await bundles.publish(actor,bundle.id,bundle.revision,bundle.review!.approvalSha256,lease());assert.equal(bundle.state,'UNCERTAIN');assert.equal(uploads,1);
  await assert.rejects(bundles.publish(actor,bundle.id,bundle.revision,bundle.review!.approvalSha256,lease()),/Approve/);
- bundle=await bundles.reconcile(actor,bundle.id,bundle.revision,bundle.review!.approvalSha256,lease());assert.equal(bundle.state,'PUBLISHED');assert.equal(uploads,1);loseAck=false;
+ const reconciler=randomUUID(),reconcileLease={...lease(),actorUserId:reconciler};
+ await assert.rejects(bundles.reconcile(reconciler,bundle.id,bundle.revision,bundle.review!.approvalSha256,{...reconcileLease,osmUserId:'43'}),/original publishing account/);
+ bundle=await bundles.reconcile(reconciler,bundle.id,bundle.revision,bundle.review!.approvalSha256,reconcileLease);assert.equal(bundle.state,'PUBLISHED');assert.equal(uploads,1);loseAck=false;
+ assert.equal(bundle.publishedBy,actor);assert.deepEqual(bundle.publishingAccount,{mode:'SHARED',osmUserId:'42'});
  const bindings=(await pool.query('SELECT segment_id,node_ids,way_id FROM rockdev.path_osm_bindings WHERE segment_id=ANY($1::uuid[])',[split.upserts.map(s=>s.metadata.segmentId)])).rows;
  assert.equal(bindings.length,2);assert.equal(new Set(bindings.flatMap(b=>b.node_ids)).size,4);
  // Promotion only follows a verified, active, successfully published dataset.

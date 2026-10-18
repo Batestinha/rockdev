@@ -1,4 +1,7 @@
 export const portuguesePaths: Record<string,string> = {
+  "Shared OSM account": "Conta OSM partilhada",
+  "The shared OSM account is unavailable. Contact the RockDev administrator.": "A conta OSM partilhada está indisponível. Contacte o administrador do RockDev.",
+  "OSM publishing is disabled. Reviews can be prepared and retained.": "A publicação no OSM está desativada. As revisões podem ser preparadas e guardadas.",
   "Review this retained name draft before saving it.":"Reveja este rascunho de nome guardado antes de o guardar no servidor.",
   "Review saved name":"Rever nome guardado",
   "Connect to review and save this draft.":"Ligue-se para rever e guardar este rascunho.",

@@ -1,3 +1,4 @@
+import {publishingAccount,canReconcileUpload} from './osm-publishing-account.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {PoolClient} from 'pg';
@@ -110,7 +111,7 @@ export class OsmPathBundleService{
     AND EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'review'->'sections') s WHERE s->'metadata'->>'segmentId'=ANY($3::text[])
       OR EXISTS(SELECT 1 FROM jsonb_array_elements(s->'metadata'->'derivedFrom') p WHERE p->>'segmentId'=ANY($3::text[]))) LIMIT 1`,[id,current.origin,dependencyIds(current.review.sections)]);
    if(overlap.rowCount)throw Error('A connected path has an upload in progress. Reconcile it before publishing another bundle.');
-   await this.fresh(current);this.lease(actor,hash,lease);return {...current,state:'PUBLISHING',publishedBy:actor,attemptId:randomUUID(),attemptAt:new Date().toISOString()};});
+   await this.fresh(current);this.lease(actor,hash,lease);return {...current,state:'PUBLISHING',publishedBy:actor,...publishingAccount(lease),attemptId:randomUUID(),attemptAt:new Date().toISOString()};});
   try{const changesetId=await this.client.createChangeset(lease.accessToken,v.review!.comment,v.review!.sourceRegistry.map(s=>s.sourceId).join(';'),v.attemptId!);
    v=await this.mutate(actor,id,v.revision,'changeset-opened',async current=>({...current,changesetId}));
    this.lease(actor,hash,lease);
@@ -121,7 +122,7 @@ export class OsmPathBundleService{
    return this.mutate(actor,id,v.revision,'upload-outcome',async current=>({...current,state:rejected?'CHANGES_REQUESTED':'UNCERTAIN',issues:[rejected?'OSM rejected these changes. Refresh the review.':'The upload outcome is uncertain. Reconcile the retained changeset before retrying.']}));}
  }
  async reconcile(actor:string,id:string,revision:number,hash:string,lease:OsmLease){this.lease(actor,hash,lease);let v=await this.get(id);
-  if(v.revision!==revision||!['PUBLISHING','UNCERTAIN'].includes(v.state)||v.review?.approvalSha256!==hash||v.publishedBy!==actor)throw Error('Only the publishing curator can reconcile this upload');
+  if(v.revision!==revision||!['PUBLISHING','UNCERTAIN'].includes(v.state)||v.review?.approvalSha256!==hash||!canReconcileUpload(v,actor,lease))throw Error('An authorized curator using the original publishing account must reconcile this upload');
   if(!v.changesetId){const response=z.object({changesets:z.array(z.object({id:z.number().int().positive(),tags:z.record(z.string()).optional()})).max(100)}).parse(JSON.parse(await this.client.request(`/api/0.6/changesets.json?user=${lease.osmUserId}&time=${encodeURIComponent(v.attemptAt!)}&limit=100`)));
    const matches=response.changesets.filter(c=>c.tags?.['rockdev:upload']===v.attemptId);if(matches.length!==1)throw Error('No unique changeset was found. Keep this upload for manual reconciliation.');
    v=await this.mutate(actor,id,v.revision,'changeset-recovered',async current=>({...current,changesetId:String(matches[0]!.id)}));}

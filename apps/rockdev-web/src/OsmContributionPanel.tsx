@@ -14,7 +14,7 @@ export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
  const {t}=useLanguage(),offline=useRockdevOffline(),authoring=useContext(PathAuthoringContext);
  const [items,setItems]=useState<OsmCandidate[]>([]),[selected,setSelected]=useState<string>(),
   [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[open,setOpen]=useState(true),[cap,setCap]=useState({canReview:false,canPublish:false,publishingEnabled:false,origin:''}),
-  [account,setAccount]=useState<{connected:boolean;configured:boolean;displayName?:string|undefined}>(),[comment,setComment]=useState(''),[release,setRelease]=useState(false),[target,setTarget]=useState<string>('NEW'),[junctions,setJunctions]=useState<Record<number,number>>({}),[message,setMessage]=useState(''),[sourceReference,setSourceReference]=useState(''),[sourceIndex,setSourceIndex]=useState(0),[sourceRevision,setSourceRevision]=useState(0);
+  [account,setAccount]=useState<{connected:boolean;configured:boolean;accountMode?:'SHARED'|undefined;displayName?:string|undefined}>(),[comment,setComment]=useState(''),[release,setRelease]=useState(false),[target,setTarget]=useState<string>('NEW'),[junctions,setJunctions]=useState<Record<number,number>>({}),[message,setMessage]=useState(''),[sourceReference,setSourceReference]=useState(''),[sourceIndex,setSourceIndex]=useState(0),[sourceRevision,setSourceRevision]=useState(0);
  const [point,setPoint]=useState<{id:string;coordinate?:[number,number];preset:OsmPreset;metadata:PathSectionMetadata}>();
  const [sources,setSources]=useState<Array<{sourceId:string;edition:string;revision:number}>>([]),[upstream,setUpstream]=useState<string>();
  const current=items.find(v=>v.id===selected);
@@ -23,14 +23,13 @@ export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
   setSources(z.array(z.object({sourceId:z.string(),edition:z.string(),revision:z.number()})).parse(await osmRequest('osm/sources')));
   setItems(z.array(OsmCandidateSchema).parse(list));
   const c=z.object({canReview:z.boolean(),canPublish:z.boolean(),publishingEnabled:z.boolean(),origin:z.string()}).parse(capabilities);setCap(c);
-  if(c.canPublish)setAccount(z.object({connected:z.boolean(),configured:z.boolean(),displayName:z.string().optional()}).parse(await osmRequest('osm/account')));
+  if(c.canPublish)setAccount(z.object({connected:z.boolean(),configured:z.boolean(),accountMode:z.literal('SHARED'),displayName:z.string().optional()}).parse(await osmRequest('osm/account')));
  };
  const attempt=(action:()=>Promise<unknown>)=>{setBusy(true);setError(undefined);void action().then(()=>reload()).catch(e=>setError(e instanceof Error?e.message:String(e))).finally(()=>setBusy(false));};
  useEffect(()=>{if(open&&offline.online)attempt(reload);},[open,offline.online]);
- useEffect(()=>{const u=new URL(window.location.href);if(u.pathname!=='/osm-callback')return;u.pathname='/';
-  const code=u.searchParams.get('code'),state=u.searchParams.get('state');u.searchParams.delete('code');u.searchParams.delete('state');u.searchParams.delete('osm_callback');window.history.replaceState(null,'',u);
-  setOpen(true);if(code&&state)attempt(()=>osmRequest('osm/callback',{code,state}));else setError('The OSM connection was cancelled.');
- },[]);
+ useEffect(()=>{const url=new URL(window.location.href);if(url.pathname!=='/osm-callback')return;
+  url.pathname='/';for(const key of ['code','state','error','error_description','osm_callback'])url.searchParams.delete(key);
+  window.history.replaceState(null,'',url);},[]);
  const update=(value:unknown)=>{const item=OsmCandidateSchema.parse(value);setItems(v=>[item,...v.filter(i=>i.id!==item.id)]);setSelected(item.id);if(item.id!==selected||!item.review&&item.publishedObject){setTarget(item.publishedObject?item.publishedObject.type+':'+item.publishedObject.id:'NEW');setJunctions({});setRelease(false);}};
  const prepared=current?.review,baseline=prepared?.baseline??[],objects=baseline.filter(v=>current?.feature.preset==='PATH'?v.type==='way':v.type==='node'),nodes=baseline.filter(v=>v.type==='node');
  const display=prepared?osmReviewDisplay(prepared):undefined;
@@ -41,11 +40,10 @@ export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
   {error?<Alert type="error" message={error}/>:null}
   {!offline.online?<Alert type="info" message={t('Reconnect to review current OSM data. Your trails remain available offline.')}/>:null}
   <Space wrap><Button loading={busy} onClick={()=>attempt(reload)}>{t('Refresh')}</Button>
-   {cap.canPublish?<><Button disabled={busy||!account?.configured} onClick={()=>attempt(async()=>{const {url}=z.object({url:z.string().url()}).parse(await osmRequest('osm/connect',{}));window.location.assign(url);})}>{account?.connected?t('Reconnect OSM account'):t('Connect OSM account')}</Button>
-    {account?.connected?<><Typography.Text>{account.displayName}</Typography.Text><Button onClick={()=>attempt(()=>osmRequest('osm/account',{},'DELETE'))}>{t('Disconnect')}</Button></>:null}</>:null}</Space>
+   {cap.canPublish?<Typography.Text>{t('Shared OSM account')}: {account?.displayName??t('Unavailable')}</Typography.Text>:null}</Space>
   {!cap.canReview?<Alert type="info" message={t('A designated OSM curator must review and publish contributions.')}/>:null}
-  {cap.canPublish&&!account?.configured?<Alert type="info" message={t('An OSM OAuth application must be configured before accounts can connect.')}/>:null}
-  {!cap.publishingEnabled?<Alert type="info" message={t('Publishing is disabled while the OSM integration is being commissioned. Reviews can be prepared and retained.')}/>:null}
+  {cap.canPublish&&!account?.connected?<Alert type="info" message={t('The shared OSM account is unavailable. Contact the RockDev administrator.')}/>:null}
+  {!cap.publishingEnabled?<Alert type="info" message={t('OSM publishing is disabled. Reviews can be prepared and retained.')}/>:null}
   {cap.origin==='https://master.apis.dev.openstreetmap.org'?<Alert type="warning" message={t('OSM test server: contributions here only change the sandbox map.')}/>:null}
   {offline.online?<OsmPathBundlePanel cap={cap} canEdit={canEdit} connected={account?.connected===true} {...(account?.displayName?{displayName:account.displayName}:{})}/>:null}
   <Button disabled={!canEdit} onClick={()=>setPoint({id:crypto.randomUUID(),preset:'PARKING',metadata:pointMetadata()})}>{t('Contribute a surveyed access or climbing point')}</Button>

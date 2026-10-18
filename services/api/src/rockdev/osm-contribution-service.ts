@@ -1,3 +1,4 @@
+import {publishingAccount,canReconcileUpload} from './osm-publishing-account.js';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import * as C from '@topomare/rockdev-contracts';
@@ -94,11 +95,12 @@ export class OsmContributionService{
  async publish(actor:string,id:string,revision:number,sha:string,lease:OsmLease){
   if(!this.publishingEnabled)throw Error('OSM publishing is not enabled. The prepared review is retained.');this.assertLease(actor,sha,lease);
   let v=await this.mutate(actor,id,revision,'upload-started',async current=>{
-   if(current.state!=='APPROVED'||current.review?.approvalSha256!==sha)throw Error('Approve the current exact review before publishing.');await this.assertFresh(current);
-   return {...current,state:'PUBLISHING',publishedBy:actor,attemptId:randomUUID(),attemptAt:new Date().toISOString()};});
+   if(current.state!=='APPROVED'||current.review?.approvalSha256!==sha)throw Error('Approve the current exact review before publishing.');await this.assertFresh(current);this.assertLease(actor,sha,lease);
+   return {...current,state:'PUBLISHING',publishedBy:actor,...publishingAccount(lease),attemptId:randomUUID(),attemptAt:new Date().toISOString()};});
   try{const changesetId=await this.client.createChangeset(lease.accessToken,v.review!.input.comment,v.review!.sourceRegistry.map(s=>s.sourceId).join(';'),v.attemptId!);
    v=await this.mutate(actor,id,v.revision,'changeset-opened',current=>({...current,changesetId}));
    const request=C.buildOsmDiff(v.feature,v.review!.input,v.review!.baseline,changesetId);
+   this.assertLease(actor,sha,lease);
    const result=await this.client.request(`/api/0.6/changeset/${changesetId}/upload`,'POST',request,lease.accessToken);const mapping=diffResult(result,request);
    v=await this.mutate(actor,id,v.revision,'published',current=>({...current,state:'PUBLISHED',publishedObject:this.binding(current,mapping),result:JSON.stringify({diffResult:result,mapping}),issues:[]}));
    await this.client.request(`/api/0.6/changeset/${changesetId}/close`,'PUT','',lease.accessToken).catch(()=>undefined);return v;
@@ -118,7 +120,7 @@ export class OsmContributionService{
   return {type:binding.type,id:binding.id,publishedVersion:binding.version,currentVersion:current.version,changed:binding.version!==current.version};
  }
  async reconcile(actor:string,id:string,revision:number,sha:string,lease:OsmLease){this.assertLease(actor,sha,lease);let v=await this.get(id);
-  if(v.revision!==revision||!['PUBLISHING','UNCERTAIN','PUBLISHED'].includes(v.state)||!v.review||v.publishedBy!==actor)throw Error('Only the publishing curator can reconcile this retained upload.');
+  if(v.revision!==revision||!['PUBLISHING','UNCERTAIN','PUBLISHED'].includes(v.state)||!v.review||v.review.approvalSha256!==sha||!canReconcileUpload(v,actor,lease))throw Error('An authorized curator using the original publishing account must reconcile this upload.');
   if(!v.changesetId){const response=JSON.parse(await this.client.request(`/api/0.6/changesets.json?user=${lease.osmUserId}&time=${encodeURIComponent(v.attemptAt!)}&limit=100`)) as {changesets?:{id:number;tags?:Record<string,string>}[]};
    const matches=response.changesets?.filter(c=>c.tags?.['rockdev:upload']===v.attemptId)??[];
    if(matches.length!==1)throw Error('No unique retained changeset was found. Keep this contribution for manual reconciliation; it will not be retried.');

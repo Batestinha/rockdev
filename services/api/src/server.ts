@@ -1,10 +1,11 @@
+import {osmPublicPayload} from './rockdev/osm-public-payload.js';
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
 import {legacyPathTransport,needsPathEditorUpgrade,sharedPathTransportNeedsUpgrade,olderPathWrite,pathUpgradeResponse} from './rockdev/path-protocol.js';
 import {OsmContributionService} from './rockdev/osm-contribution-service.js';
 import {PathNetworkService} from './rockdev/path-network-service.js';
 import {OsmPathBundleService} from './rockdev/osm-path-bundle-service.js';
 import {OsmClient} from './rockdev/osm-client.js';
-import {OsmLeaseSchema,osmAuthorization,type PlatformOsm} from './platform-osm.js';
+import {parseSharedOsmLease,parseSharedOsmStatus,osmAuthorization,type PlatformOsm} from './platform-osm.js';
 import {OsmFeatureSchema} from '@topomare/rockdev-contracts';
 import {ScannerDetectorService} from './rockdev/scanner-detector-service.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
@@ -2029,7 +2030,7 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
   const osmId=(request:{params:unknown})=>z.object({id:UuidSchema}).strict().parse(request.params).id;
-  const osmAction=(work:()=>Promise<unknown>,reply:import('fastify').FastifyReply)=>work().catch(e=>reply.code(e instanceof z.ZodError?400:409).send({error:'osm_action_failed',message:e instanceof Error?e.message:'OSM contribution could not be completed.'}));
+  const osmAction=(work:()=>Promise<unknown>,reply:import('fastify').FastifyReply)=>work().then(osmPublicPayload).catch(e=>reply.code(e instanceof z.ZodError?400:409).send({error:'osm_action_failed',message:e instanceof Error?e.message:'OSM contribution could not be completed.'}));
   server.get('/v1/rockdev/path-network',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.list(request.query),reply)));
   server.get('/v1/rockdev/path-network/osm-nearby',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.nearbyOsm(request.query),reply)));
   server.get('/v1/rockdev/path-network/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.get(osmId(request)),reply)));
@@ -2050,7 +2051,7 @@ export function createServer(input: {
   for(const action of ['publish','reconcile'] as const)server.post('/v2/rockdev/osm/contributions/:id/'+action,async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(actor,credential)=>osmAction(async()=>{
     if(!input.platformOsm)throw Error('OSM account service is not configured.');
     const b=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
-    const lease=OsmLeaseSchema.parse(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:b.approvalSha256}));
+    const lease=parseSharedOsmLease(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:b.approvalSha256}));
     return osmPathBundles[action](actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256,lease);
   },reply)));
   server.get('/v1/rockdev/path-segments',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segments(),reply)));
@@ -2080,13 +2081,14 @@ export function createServer(input: {
   for(const action of ['publish','reconcile'] as const)server.post('/v1/rockdev/osm/candidates/:id/'+action,async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(actor,credential)=>osmAction(async()=>{
     if(!input.platformOsm)throw Error('OSM account service is not configured.');
     const body=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body),id=osmId(request);
-    const lease=OsmLeaseSchema.parse(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:body.approvalSha256}));
+    const lease=parseSharedOsmLease(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:body.approvalSha256}));
     return osmContributions[action](actor.topomareUserId,id,body.expectedRevision,body.approvalSha256,lease);
   },reply)));
   for(const [method,path,action] of [['GET','/account','status'],['POST','/connect','start'],['POST','/callback','finish'],['DELETE','/account','disconnect']] as const)
     server.route({method,url:'/v1/rockdev/osm'+path,handler:async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(_actor,credential)=>osmAction(async()=>{
+      if(action!=='status')return reply.code(409).send({error:'osm_shared_account_managed',message:'RockDev uses a shared OSM account managed by Platform.'});
       if(!input.platformOsm)throw Error('OSM account service is not configured.');
-      return input.platformOsm.call(action,osmAuthorization(method,request.url.split('?')[0]!,credential),request.body??{});
+      return parseSharedOsmStatus(await input.platformOsm.call(action,osmAuthorization(method,request.url.split('?')[0]!,credential),request.body??{}));
     },reply))});
   server.get('/v1/rockdev/osm/candidates/:id/upstream',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.upstream(osmId(request)),reply)));
   server.get('/v1/rockdev/osm/sources',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
