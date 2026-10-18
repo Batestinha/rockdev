@@ -8,6 +8,7 @@ import {UuidSchema} from './shared-rockdb/common.js';
 export const ROCKDEV_PUBLICATION_V1='rockdev.place-publication.v1' as const;
 export const PublicationReadinessStateSchema=z.enum(['NOT_ENABLED','APPROVED','WITHDRAWN']);
 export const PublicationDeliveryStateSchema=z.enum(['NOT_ENABLED','PENDING_PUBLICATION','PUBLISHED','UPDATES_PENDING','DELIVERY_FAILED','WITHDRAWN']);
+export const PublicationPolicySchema=z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL']);
 export const PublicationPlaceRefSchema=z.object({placeId:UuidSchema,name:z.string().max(500),
   kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON'])}).strict();
 export const PublicationReadinessV1Schema=z.object({
@@ -22,6 +23,8 @@ export const PlacePublicationStatusV1Schema=z.object({
   /** Producer mode: stage-based v1 until cutover, paused during it, explicit approval afterwards. */
   policy:z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL']),
   readiness:PublicationReadinessV1Schema,delivery:PublicationDeliveryStateSchema,
+  /** Producer policy: STAGE_ADVANCED before cutover (advanced places publish), PAUSED during cutover, EXPLICIT_APPROVAL after. */
+  policy:PublicationPolicySchema,
   /** Present only while the place is published as supporting context for another approved place. */
   contextFor:z.array(PublicationPlaceRefSchema).max(100),
   eligible:z.boolean(),ineligibleReason:z.enum(['RETIRED','BUSTED','ARCHIVED','DELETED','QUARANTINED']).nullable(),
@@ -49,6 +52,7 @@ export type PublicationReadinessV1=z.infer<typeof PublicationReadinessV1Schema>;
 export type PlacePublicationStatusV1=z.infer<typeof PlacePublicationStatusV1Schema>;
 export type PublicationPreviewV1=z.infer<typeof PublicationPreviewV1Schema>;
 export type PublicationMutationV1=z.infer<typeof PublicationMutationV1Schema>;
+export type PublicationPolicy=z.infer<typeof PublicationPolicySchema>;
 export type PublicationDeliveryState=z.infer<typeof PublicationDeliveryStateSchema>;
 
 /** Bounded, permission-filtered feed of server-side work for My work and Activity. Device-local drafts are merged by the client. */
