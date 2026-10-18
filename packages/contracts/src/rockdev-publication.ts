@@ -19,6 +19,8 @@ export const PublicationReadinessV1Schema=z.object({
 }).strict();
 export const PlacePublicationStatusV1Schema=z.object({
   contract:z.literal(ROCKDEV_PUBLICATION_V1),placeId:UuidSchema,
+  /** Producer mode: stage-based v1 until cutover, paused during it, explicit approval afterwards. */
+  policy:z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL']),
   readiness:PublicationReadinessV1Schema,delivery:PublicationDeliveryStateSchema,
   /** Present only while the place is published as supporting context for another approved place. */
   contextFor:z.array(PublicationPlaceRefSchema).max(100),

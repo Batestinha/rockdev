@@ -1,6 +1,6 @@
 import {osmReviewDisplay} from './osm-review-display.js';
 import {OsmPathBundlePanel} from './OsmPathBundlePanel.js';
-import {useContext,useEffect,useState} from 'react';
+import {useContext,useEffect,useRef,useState} from 'react';
 import {z} from 'zod';
 import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Space,Table,Tag,Typography} from 'antd';
 import {OsmCandidateSchema,OsmPresetSchema,osmFeatureTags,type OsmCandidate,type PathSectionMetadata,type OsmPreset} from '@topomare/rockdev-contracts';
@@ -10,12 +10,29 @@ import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {ApproachMap} from './ApproachMap.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
+import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft} from './workspace-draft-registry.js';
+
+type PointDraft={id:string;coordinate?:[number,number];preset:OsmPreset;metadata:PathSectionMetadata};
+const POINT_DRAFT_ID='osm-point';
 export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
  const {t}=useLanguage(),offline=useRockdevOffline(),authoring=useContext(PathAuthoringContext);
  const [items,setItems]=useState<OsmCandidate[]>([]),[selected,setSelected]=useState<string>(),
   [error,setError]=useState<string>(),[busy,setBusy]=useState(false),[open,setOpen]=useState(true),[cap,setCap]=useState({canReview:false,canPublish:false,publishingEnabled:false,origin:''}),
   [account,setAccount]=useState<{connected:boolean;configured:boolean;accountMode?:'SHARED'|undefined;displayName?:string|undefined}>(),[comment,setComment]=useState(''),[release,setRelease]=useState(false),[target,setTarget]=useState<string>('NEW'),[junctions,setJunctions]=useState<Record<number,number>>({}),[message,setMessage]=useState(''),[sourceReference,setSourceReference]=useState(''),[sourceIndex,setSourceIndex]=useState(0),[sourceRevision,setSourceRevision]=useState(0);
- const [point,setPoint]=useState<{id:string;coordinate?:[number,number];preset:OsmPreset;metadata:PathSectionMetadata}>();
+ const [point,setPoint]=useState<PointDraft>(),[pointStored,setPointStored]=useState<'restoring'|'saved'|'unsaved'|'failed'>('restoring');
+ const actorId=offline.actorId,restoredFor=useRef<string|undefined>(undefined);
+ // The unsaved point is device-retained per account; review inputs stay bound to the current revision only.
+ useEffect(()=>{if(!actorId||restoredFor.current===actorId)return;restoredFor.current=actorId;setPoint(undefined);setPointStored('restoring');
+  void readWorkspaceDraft<PointDraft>(actorId,POINT_DRAFT_ID).then(draft=>{if(restoredFor.current!==actorId)return;
+   if(draft?.payload)setPoint(current=>current??draft.payload);setPointStored('saved');}).catch(()=>setPointStored('failed'));},[actorId]);
+ useEffect(()=>{if(!actorId||pointStored==='restoring')return;
+  if(!point){void discardWorkspaceDraft(actorId,POINT_DRAFT_ID).catch(()=>undefined);return;}
+  setPointStored('unsaved');const timer=window.setTimeout(()=>void saveWorkspaceDraft({id:POINT_DRAFT_ID,actorId,kind:'OSM_POINT',
+   title:`OSM ${point.preset.replaceAll('_',' ').toLowerCase()}`,updatedAt:new Date().toISOString(),resume:{panel:'paths',pathView:'osm'},payload:point})
+   .then(()=>setPointStored('saved')).catch(()=>setPointStored('failed')),400);
+  return()=>window.clearTimeout(timer);},[point,actorId]);
+ useEffect(()=>{if(pointStored!=='failed'&&pointStored!=='unsaved'||!point)return;
+  const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[pointStored,point]);
  const [sources,setSources]=useState<Array<{sourceId:string;edition:string;revision:number}>>([]),[upstream,setUpstream]=useState<string>();
  const current=items.find(v=>v.id===selected);
  useEffect(()=>{const source=current?.feature.metadata.sources[sourceIndex];setSourceRevision(sources.find(s=>s.sourceId===source?.sourceId&&s.edition===source.edition)?.revision??0);},[selected,sourceIndex,sources]);
@@ -46,8 +63,10 @@ export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
   {!cap.publishingEnabled?<Alert type="info" message={t('OSM publishing is disabled. Reviews can be prepared and retained.')}/>:null}
   {cap.origin==='https://master.apis.dev.openstreetmap.org'?<Alert type="warning" message={t('OSM test server: contributions here only change the sandbox map.')}/>:null}
   {offline.online?<OsmPathBundlePanel cap={cap} canEdit={canEdit} connected={account?.connected===true} {...(account?.displayName?{displayName:account.displayName}:{})}/>:null}
-  <Button disabled={!canEdit} onClick={()=>setPoint({id:crypto.randomUUID(),preset:'PARKING',metadata:pointMetadata()})}>{t('Contribute a surveyed access or climbing point')}</Button>
-  {point?<Card size="small" title={t('Surveyed physical feature')}>
+  <Button disabled={!canEdit||!!point} onClick={()=>setPoint({id:crypto.randomUUID(),preset:'PARKING',metadata:pointMetadata()})}>{t('Contribute a surveyed access or climbing point')}</Button>
+  {point?<Card size="small" title={t('Surveyed physical feature')} extra={<Space><Tag>{t(pointStored==='saved'?'Draft saved on this device':pointStored==='failed'?'Not saved on this device':'Draft')}</Tag>
+   <Button size="small" danger onClick={()=>Modal.confirm({title:t('Discard this surveyed point?'),okText:t('Discard draft'),cancelText:t('Keep editing'),onOk:()=>setPoint(undefined)})}>{t('Discard draft')}</Button></Space>}>
+   {pointStored==='failed'?<Alert type="warning" message={t('This draft could not be saved on this device. Keep this tab open until you save the contribution candidate.')}/>:null}
    <Select value={point.preset} style={{width:'100%'}} options={OsmPresetSchema.options.filter(v=>v!=='PATH').map(v=>({value:v,label:t(v.replaceAll('_',' '))}))} onChange={preset=>setPoint({...point,preset})}/>
    <ApproachMap online={offline.online} center={point.coordinate??[-9,38.5]} endpoints={point.coordinate?[{id:point.id,name:'Surveyed point',coordinate:point.coordinate}]:[]} onPick={coordinate=>setPoint({...point,coordinate,metadata:{...point.metadata,sources:[...new Map([...point.metadata.sources,...(authoring.sources??[authoring.source])].map(s=>[s.sourceId+':'+s.edition,s])).values()]}})}/>
    <Button disabled={!authoring.location} onClick={()=>authoring.location?.geolocation.getCurrentPosition(position=>setPoint(current=>current?{...current,

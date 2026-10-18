@@ -26,9 +26,12 @@ function TrailComparison({label,record}:{label:string;record:TrailRecord}){
   const {t}=useLanguage();return <div><strong>{t(label)}</strong><p>{record.name||t('Unnamed trail')} · {record.difficulty??t('Difficulty unknown')} · {Math.round(record.distanceMetres)} m</p>
     <p>{record.notes||t('No notes')}</p></div>;
 }
-export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector}:{model:AuthoredTrailsModel;canEdit:boolean;
+const hiddenPathMap=()=>undefined;
+export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,returnTo}:{model:AuthoredTrailsModel;canEdit:boolean;
   onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean;
-  view:'trails'|'approaches'|'osm';onView:(view:'trails'|'approaches'|'osm')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode}){
+  view:'trails'|'approaches'|'osm';onView:(view:'trails'|'approaches'|'osm')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode;
+  /** The place the task was opened from; Back returns there instead of switching sibling views. */
+  returnTo?:{label:string;onReturn:()=>void}}){
   const {t,tm}=useLanguage(),draft=model.draft,authoring=useContext(PathAuthoringContext);
   const [vertex,setVertex]=useState(0),[insert,setInsert]=useState(false),[frame,setFrame]=useState<WorkspaceMapEditing['geometryFrame']>();
   const current=useRef({model,vertex,insert});current.current={model,vertex,insert};
@@ -46,10 +49,11 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
   const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
-  return <WorkspacePanel open={model.open&&visible} title={t('Approach Paths & Trails')} onBack={()=>{if(model.editing)model.setEditing(false);else if(view!=='trails')onView('trails');else model.setOpen(false);}} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
+  return <WorkspacePanel open={model.open&&visible} title={t('Approach Paths & Trails')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} onBack={()=>{if(model.editing)model.setEditing(false);else if(returnTo)returnTo.onReturn();else model.setOpen(false);}} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
     <Segmented block aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM')}]} onChange={value=>onView(value as typeof view)}/>
     <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
-    {view==='osm'?<WorkspaceApproachMapContext.Provider value={onPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider>:null}
+    {/* Stay mounted so unsaved contribution work survives view switches; only the visible view drives the map. */}
+    <div hidden={view!=='osm'}><WorkspaceApproachMapContext.Provider value={view==='osm'&&model.open&&visible?onPathMap:hiddenPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider></div>
     {view==='trails'?<>
     <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:12}}>
       {model.loadError?<Alert type="warning" message={tm(model.loadError)} description={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>}/>:null}

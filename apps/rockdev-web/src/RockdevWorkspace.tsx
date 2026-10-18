@@ -143,7 +143,7 @@ import {
   type TerrainMeasurement,
   type TrailSegmentFacts,
 } from "./PlaceMap.js";
-import { AutomaticRockDBPanel } from "./AutomaticRockDBPanel.js";
+import {PublicationPanel,StagePublicationNotice,usePublicationStatus} from "./PublicationPanel.js";
 
 import { RockdevAccessPanel } from "./RockdevAccessPanel.js";
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
@@ -387,6 +387,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const creating = useRef(false);
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
+  const transitionTarget=Form.useWatch('state',transitionForm);
   const [viewport, setViewport] = useState<RockdevMapViewport>();
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
@@ -516,6 +517,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
+  const transitionPublication=usePublicationStatus(transitionPlaceRecord?.placeId,offline.online);
   const containerAppearance=useContainerColors(offline.online);
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
@@ -554,6 +556,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects,{threeD:viewMode!=='DGT_2D',rockTypes:raster.rockTypes});
   const authoredTrails=useAuthoredTrails(active&&mainView==='map',viewport,initialLocation().panel==='paths');
   const [pathWorkspaceView,setPathWorkspaceView]=useState<'trails'|'approaches'|'osm'>(()=>initialLocation().pathView??'trails');
+  // A Paths task opened from a place returns to that place's tab; one opened directly returns to its own workspace.
+  const [pathsReturn,setPathsReturn]=useState<{placeId:string;name:string;tab:'overview'|'access'}>();
+  useEffect(()=>{if(!authoredTrails.open)setPathsReturn(undefined);},[authoredTrails.open]);
   const setSharedPathMap=useCallback((value:WorkspaceMapEditing|undefined)=>setAccessMap(authoredTrails.open&&pathWorkspaceView==='approaches'?value:undefined),[authoredTrails.open,pathWorkspaceView]);
   useEffect(()=>{if(!authoredTrails.open||pathWorkspaceView!=='approaches')setAccessMap(undefined);},[authoredTrails.open,pathWorkspaceView]);
   const canEditTrails=offline.online?bootstrap?.capabilities.canCurate===true:authoredTrails.canCapture;
@@ -1006,8 +1011,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     void loadSharedPlaceAccess(sectorId,controller.signal).then(value=>{if(!controller.signal.aborted)setSelectedSectorAccess(value);})
       .catch(()=>{if(!controller.signal.aborted)setSelectedSectorAccess(undefined);});return()=>controller.abort();
   },[selectedPlace?.placeId,selectedPlace?.kind,offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);
-  const openAccessCard=useCallback((id:string)=>{setAccessPathChoices([]);setPlaceTab('access');openPanelFull();
-    window.setTimeout(()=>document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'nearest'}),0);},[openPanelFull]);
+  const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
+  const openAccessCard=useCallback((id:string)=>{setAccessPathChoices([]);
+    if(selectedPlace?.kind==='SECTOR')openSectorPaths.current(selectedPlace,id);},[selectedPlace?.placeId,selectedPlace?.kind,selectedPlace?.name]);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
     const access=selectedSectorAccess,sectorId=selectedPlace?.kind==='SECTOR'?selectedPlace.placeId:undefined;if(!access||!sectorId)return;
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>();
@@ -1024,7 +1030,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     return {sectorId,parkings:access.parkings.filter(value=>!value.tombstonedAt).map(value=>({parkingId:value.parkingId,name:value.name,coordinate:value.location.coordinates})),
       lines:[...lines.values()],onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`),onPaths:choices=>{
-        if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`);else{setPlaceTab('access');openPanelFull();setAccessPathChoices(choices);}
+        if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`);else setAccessPathChoices(choices);
       }};
   },[selectedSectorAccess,selectedPlace?.placeId,selectedPlace?.kind,openAccessCard,openPanelFull]);
   useEffect(()=>{
@@ -1127,6 +1133,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setCanvasTool('BROWSE');setTerrainTool('NONE');authoredTrails.setOpen(true);openPanelFull();
     window.dispatchEvent(new Event('topomare:close-account-menu'));if(compactLayout)setLegendOpen(false);
   },[openPanelFull,compactLayout]);
+  openSectorPaths.current=(sector,cardId)=>{
+    setPathWorkspaceView('approaches');showTrails();setPathsReturn({placeId:sector.placeId,name:sector.name,tab:'access'});
+    if(cardId)window.setTimeout(()=>{const card=document.getElementById(cardId);card?.scrollIntoView({behavior:'smooth',block:'nearest'});
+      card?.querySelector<HTMLElement>('button,[tabindex]')?.focus({preventScroll:true});},0);
+  };
+  const returnFromPaths=useCallback(()=>{
+    const target=pathsReturn;authoredTrails.setOpen(false);authoredTrails.setEditing(false);setPathsReturn(undefined);
+    if(!target)return;
+    setSelectedPlaceId(target.placeId);setPlaceTab(target.tab);setDetailsOpen(true);openPanelFull();
+  },[pathsReturn,openPanelFull]);
   const selectMapHit=useCallback((hit:MapHit)=>{
     setHighlightedHit(undefined);
     if(hit.kind==='AUTHORED_TRAIL'){setPathWorkspaceView('trails');showTrails();authoredTrails.inspect(hit.id);return;}
@@ -2287,7 +2303,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
         approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
-        view={pathWorkspaceView} onView={setPathWorkspaceView} {...(selectedPlace?.kind==='SECTOR'?{sectorName:selectedPlace.name,
+        view={pathWorkspaceView} onView={setPathWorkspaceView}
+        {...(pathsReturn?{returnTo:{label:t('Back to {name}',{name:pathsReturn.name}),onReturn:returnFromPaths}}:{})}
+        {...(selectedPlace?.kind==='SECTOR'?{sectorName:selectedPlace.name,
           approaches:<WorkspaceApproachMapContext.Provider value={setSharedPathMap}>
             <RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online}
               canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
@@ -2385,7 +2403,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained. Use Busted to record that this object is absent.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} /></details>
             ) : null}
             </>:null}
-            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>{setPathWorkspaceView('approaches');showTrails();}}>{t('Open Approach Paths & Trails')}</Button>:null}
+            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open Approach Paths & Trails')}</Button>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
@@ -2397,8 +2415,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {placeActivity.length?<Typography.Text type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</Typography.Text>:null}
             </Space>}]}/>
             </>:null}
-            {placeTab==='rockdb'&&(!offline.online||!bootstrap?.capabilities.canCurate)?<Alert type="info" message={t(!offline.online?'Connect to review and submit to RockDB':'RockDB review requires a curator')}/>:null}
-            {placeTab==="rockdb" && offline.online ? <AutomaticRockDBPanel key={selectedPlace.placeId} place={selectedPlace}/> : null}
+            {placeTab==="rockdb"?<PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion}/>:null}
             {placeTab==="media" && (selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER") ? (
               <RockdevMediaPanel
                 key={selectedPlace.placeId}
@@ -2511,6 +2528,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         destroyOnHidden
       >
         {transitionCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={transitionCapability.reason} /> : null}
+        {transitionPlaceRecord?<StagePublicationNotice status={transitionPublication.status} from={transitionPlaceRecord.lifecycle} to={transitionTarget}/>:null}
         <Form<TransitionFields> form={transitionForm} layout="vertical">
           <Form.Item name="state" label={t("New stage")} rules={[{ required: true }]}>
             <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && (transitionPlaceRecord?.kind!=="SEARCH_AREA"||["POTENTIAL_UNVISITED","BUSTED"].includes(option.value)))} />
