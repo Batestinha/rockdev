@@ -60,7 +60,7 @@ export function RockdevOfflinePanel({
 
   return (
     <Card size="small" className="offline-panel">
-      <WorkflowHeading title={t("Offline")} description={t("Save areas for use without a connection and see whether your work has reached Rockdev.")}/>
+      <WorkflowHeading description={t("Save areas for use without a connection and see whether your work has reached Rockdev.")}/>
       <WorkflowSection title={t("Areas")}>
         {(mapCatalog?.schemaVersion===4||mapCatalog?.schemaVersion===5||mapCatalog?.schemaVersion===6)?<NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
           viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}

@@ -54,7 +54,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>(e.textContent.trim()===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(e.textContent.trim())||e.textContent.trim().startsWith('Back to ')))&&e.getClientRects().length>0&&!e.disabled)`);
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
     const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
-    return [...(row?.querySelectorAll(':scope > div > button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
+    return [...(row?.querySelectorAll(':scope > div .browse-row-actions button')??[])].find(e=>e.getAttribute('aria-label')==='Show on map');})()`);
   const fit=async(name,selector='#workspace-context')=>{
     assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
     const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
@@ -93,11 +93,20 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
     e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await resize(390,844);
-  await tap('[aria-label="Account and settings"]');await tap('.app-shell-utilities [aria-label="Idioma"]');
-  await named('English','.ant-select-item-option');await eventually(()=>evaluate("document.documentElement.lang==='en'"));
-  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+  // Language lives in Preferences (account area), not in the header.
+  const switchLanguage=async(from,to)=>{
     await tap('[aria-label="Account and settings"]');
-  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+    await tap('Preferences',`[...document.querySelectorAll('.workspace-account-actions button')].find(e=>['Preferences','Preferências'].includes(e.textContent.trim())&&e.getClientRects().length)`);
+    await tap(`.workspace-detail-panel:not([hidden]) [aria-label="${from==='pt'?'Idioma':'Language'}"]`);
+    await named(to==='pt'?'Português':'English','.ant-select-item-option');
+    await eventually(()=>evaluate(`document.documentElement.lang===${JSON.stringify(to==='pt'?'pt-PT':'en')}`));
+    if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
+      await tap('[aria-label="Account and settings"]');
+    await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+    await tap('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions > button:last-child');
+    await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  };
+  await switchLanguage('pt','en');
   assert(await evaluate("document.querySelector('#workspace-context').hidden"),'Sheet should start fully closed');
   const legendMapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
   await tap('.rockdev-map-legend > summary');
@@ -226,7 +235,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await tap('.drawpile-workflow-modal .ant-modal-close');
     await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')"));
     await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length>0"));
-    await fit('phone-saved-problem-details');await named('Back');
+    // The saved-boulder panel has no return target, so Close is its only exit.
+    await fit('phone-saved-problem-details');await tap('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions > button:last-child');
   }
   // Use the real sector selection and permission-bound access tab. A synthetic
   // sibling portal can render inside a hidden drawer and bypass capability checks.
@@ -267,7 +277,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await tap('.workspace-bottom-navigation button[data-destination="offline"]');await settledSheet('near-full');
     await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel[aria-label=\"Offline\"]:not([hidden])')?.innerText.includes('Save area offline')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
-    await named('Back');
+    await tap('.workspace-detail-panel[aria-label="Offline"]:not([hidden]) [aria-label="Close selection"]');
     await record(`phone-sync-panel-available-with-offline-field-flag-${offlineFieldEnabled}`,true);
   }
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
@@ -279,12 +289,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     }
   }
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
-  await tap('[aria-label="Account and settings"]');
-  await tap('.app-shell-utilities [aria-label="Language"]');await named('Português','.ant-select-item-option');
-  await eventually(()=>evaluate("document.documentElement.lang==='pt-PT'"));
-  if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
-    await tap('[aria-label="Account and settings"]');
-  await eventually(()=>evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='false'"));
+  await switchLanguage('en','pt');
   await resize(320,568);
   const notices=await evaluate("(()=>{const root=document.querySelector('.workspace-global-notices'),buttons=[...root.querySelectorAll('button')];return {count:root.children.length,overflow:root.scrollWidth>root.clientWidth+1,buttons:buttons.map(button=>{const r=button.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};})};})()");
   assert(!notices.overflow&&notices.buttons.every(button=>button.left>=0&&button.right<=320&&button.height>=44),'Retained work notices must fit a translated narrow phone without clipping actions');

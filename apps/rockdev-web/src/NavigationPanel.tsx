@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Button,Select,Checkbox} from 'antd';
+import {X} from 'lucide-react';
 import type {GeographicSearchEntry} from '@topomare/rockdev-contracts';
 import type {useNavigation} from './use-navigation.js';
 import {useLanguage} from './language.js';
@@ -10,16 +11,18 @@ export function NavigationPanel({navigation,searchSelection,open:requestedOpen,o
   const guiding=state.phase==='NAVIGATING',tracking=state.locationStatus==='TRACKING',[openState,setOpenState]=useState(false);
   const open=requestedOpen??openState,setOpen=(value:boolean)=>{setOpenState(value);if(value!==open)onOpenChange?.(value);};
   useEffect(()=>{if(origin||destination)setOpen(true);},[origin,destination]);
-  return <details className="rockdev-navigation-panel" aria-label={t('Navigation')} open={open}
-    onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>{t('Navigation')}</summary>
+  // The map toolbar's Route tool is the only way in; the panel has no second toggle of its own.
+  if(!open)return null;
+  return <section className="rockdev-navigation-panel" aria-label={t('Route')}>
+    <div className="navigation-panel-heading"><strong>{t('Route')}</strong>
+      <Button type="text" size="small" icon={<X size={16}/>} aria-label={t('Close route')} onClick={()=>setOpen(false)}/></div>
     <div className="navigation-panel-content">
     <small>{t('Keep Rockdev visible during guidance.')}</small>
     {!guiding&&state.phase!=='ARRIVED'?<>
       <p>{t('Choose a start and destination from the map menu, or use your location and a search result.')}</p>
       <div>{t('Start')}: {origin?`${origin[1].toFixed(5)}, ${origin[0].toFixed(5)}`:t('Not selected')}</div>
       <div>{t('Destination')}: {destination?`${destination[1].toFixed(5)}, ${destination[0].toFixed(5)}`:t('Not selected')}</div>
-      <Button size="small" onClick={()=>navigator.geolocation.getCurrentPosition(position=>{navigation.setOrigin([position.coords.longitude,position.coords.latitude]);setError(undefined);},()=>setError(t('Location is unavailable')),{enableHighAccuracy:true,maximumAge:0,timeout:20_000})}>{t('Use my location')}</Button>
+      <Button size="small" onClick={()=>navigator.geolocation.getCurrentPosition(position=>{navigation.setOrigin([position.coords.longitude,position.coords.latitude]);setError(undefined);},()=>setError(t('Location is unavailable')),{enableHighAccuracy:true,maximumAge:0,timeout:20_000})}>{t('Start from my location')}</Button>
       {searchSelection?<Button size="small" onClick={()=>navigation.setDestination(searchSelection.location.coordinates)}>{t('Route to search result')}</Button>:null}
       <Select aria-label={t('Travel mode')} value={mode} onChange={value=>{controller.stop();setMode(value);}}
         options={[{value:'walking',label:t('Walking')},{value:'cycling',label:t('Cycling')},{value:'car',label:t('Car')}]}/>
@@ -40,5 +43,5 @@ export function NavigationPanel({navigation,searchSelection,open:requestedOpen,o
     {state.voiceAvailable===false?<p>{t('A voice for this language is unavailable. Follow the on-screen instructions.')}</p>:null}
     {state.error||error?<p role="alert">{t(state.error??error!)}</p>:null}
     </div>
-  </details>;
+  </section>;
 }

@@ -41,7 +41,8 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
     <div className="workspace-panel-heading">
       <div className="workspace-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
       <div className="workspace-panel-heading-actions">
-        <Button className="workspace-panel-back" title={backLabel??t("Back")} onClick={historyKey?close:onBack??onClose}><span>{backLabel??t("Back")}</span></Button>
+        {/* Back only when it leads somewhere other than Close does. */}
+        {onBack||backLabel?<Button className="workspace-panel-back" title={backLabel??t("Back")} onClick={historyKey?close:onBack??onClose}><span>{backLabel??t("Back")}</span></Button>:null}
         <Button className="workspace-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
           aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>setExpanded(value=>!value)}/>
         <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={close}/>

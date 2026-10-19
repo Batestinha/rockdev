@@ -577,6 +577,7 @@ try {
     await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`(${installWorkspaceReactDiagnostics.toString()})()`});
   }
   if(mode!=="phone")await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
+  if(mode==='phone'&&process.env.ROCKDEV_UI_AUDIT==='1')await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'pt'}));`});
   await cdp("Emulation.setDeviceMetricsOverride", mode==='phone'?{width:390,height:844,deviceScaleFactor:1,mobile:true}:
     { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
@@ -627,6 +628,10 @@ try {
     const {runWorkspaceUiRegressionChecks}=await import('./workspace-ui-regression-checks.mjs');
     await runWorkspaceUiRegressionChecks({cdp,evaluate,click,record,eventually,delay,requests,offlineFieldEnabled:build.offlineFieldEnabled,runtime});
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
+  }else if(mode==='phone'&&process.env.ROCKDEV_UI_AUDIT==='1'){
+    const {runWorkspaceUiAudit}=await import('./workspace-ui-audit.mjs');
+    await runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime,tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
+    succeeded=true;
   }else if(mode==='phone'){
     const {runPhoneWorkspaceChecks}=await import('./workspace-phone-checks.mjs');
     assert(build.sharedApproachesEnabled&&build.drawpileModalEnabled,'Phone acceptance must use the deployed access/editor feature flags');
@@ -1216,7 +1221,7 @@ try {
   await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length===1"));
   await record('problem-created-on-protected-photo',true);
   // Manual creation carries selected photos into the identical inline workspace.
-  await button('Back');await contextAt();await button('Add boulder here');
+  await click('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]');await contextAt();await button('Add boulder here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
   await fill('.create-location-card input[id$=name]','Manual photo boulder');
   await choosePhotos(['manual-one.png','manual-two.png']);

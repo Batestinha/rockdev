@@ -16,7 +16,7 @@ export const MapLayerControl=memo(function MapLayerControl({viewMode,onViewModeC
     <div className="map-tool-toggle"><Typography.Text>{t("3D view")}</Typography.Text>
       <Switch size="small" aria-label={t("Enable 3D view")} checked={viewMode!=='DGT_2D'} disabled={viewMode==='DGT_2D'&&!!threeDUnavailableReason}
         onChange={v=>onViewModeChange(v?'CESIUM_3D':'DGT_2D')}/></div>
-    {threeDUnavailableReason?<Typography.Text type="secondary">{threeDUnavailableReason}</Typography.Text>:null}
+    {threeDUnavailableReason?<Typography.Text type="secondary">{t(threeDUnavailableReason)}</Typography.Text>:null}
     {viewMode!=='DGT_2D'?<Typography.Text type="secondary">{viewMode==='CESIUM_3D'?'Cesium ion · Google Photorealistic 3D':'Google Maps 3D'}</Typography.Text>:null}
     {budgets?.map(budget=><div key={budget.provider}><Typography.Text type="secondary">
       {budget.provider==='cesium-ion'?'Cesium':'Google'}: {budget.verified?<>{t('Available today')}: {budget.availableToday} · {t('Monthly remaining')}: {budget.monthlyRemaining}</>:t('Unverified budget')}

@@ -198,7 +198,7 @@ body {
 .characteristic-filter-list--inline { width: 100%; max-height: none; overflow: visible; margin-top: 6px; }
 .characteristic-filter-list > * { min-width: 0; }
 .characteristic-filter-entry { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--workspace-e5ebe7); }
-.characteristic-filter-entry label { display: grid; gap: 3px; }
+.characteristic-filter-entry label:not(.ant-checkbox-wrapper) { display: grid; gap: 3px; }
 .unified-browse-tree-row { padding-block: 2px; border-bottom: 1px solid var(--workspace-edf1ee); }
 .workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .workspace-panel-chrome { display: flex; justify-content: flex-end; margin: -6px -6px 6px; }
@@ -1327,7 +1327,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   position: absolute; top: var(--map-legend-top); right: 10px; z-index: 6;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   width: min(300px, calc(100% - 70px)); pointer-events: none;
-  max-height: max(88px, calc(100% - var(--map-legend-top) - var(--map-bottom-inset) - var(--map-native-credit-height) - var(--map-action-height) - 8px));
+  /* Leaves room for the floating location button (44px) below the open panel. */
+  max-height: max(88px, calc(100% - var(--map-legend-top) - var(--map-bottom-inset) - var(--map-native-credit-height) - var(--map-action-height) - 68px));
 }
 .rockdev-map-frame .workspace-map-controls > details {
   position: static; order: 0; margin: 0; min-height: 36px; max-height: none; max-width: 100%;
@@ -1344,8 +1345,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 
 .rockdev-navigation-panel{box-sizing:border-box;width:300px;padding:0;border-radius:10px;background:var(--workspace-ffffff);color:var(--workspace-17382d);box-shadow:0 2px 10px #0003;font-size:13px}
 .rockdev-navigation-panel .ant-btn,.rockdev-navigation-panel .ant-select{margin:4px 4px 4px 0}.rockdev-navigation-panel p{margin:6px 0}
-.rockdev-navigation-panel:not([open]){width:auto}
-.rockdev-navigation-panel>summary{position:sticky;top:0;z-index:2;box-sizing:border-box;min-height:36px;padding:8px 10px;font-weight:600;line-height:20px;cursor:pointer;background:var(--workspace-ffffff)}
+.navigation-panel-heading{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;min-height:36px;padding:4px 4px 4px 10px;line-height:20px;background:var(--workspace-ffffff)}
 .navigation-panel-content{padding:0 10px 10px}
 .thematic-layer-panel>div{padding:6px 0;border-bottom:1px solid var(--workspace-d9d9d9)}
 .thematic-layer-panel summary,.overlay-object-picker>summary{cursor:pointer;padding:8px 0;font-weight:600}

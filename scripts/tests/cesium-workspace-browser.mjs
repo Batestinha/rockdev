@@ -359,21 +359,24 @@ try{
     functional.push('native zoom controls retain near and overview limits');
   }finally{await page.evaluate(()=>{delete window.__zoomBounds;});await restoreInitialView();}
   const account=page.locator('.app-shell-account-trigger');
-  if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
-  await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Language',exact:true})}).locator('.ant-select-selector').click();
-  await page.locator('.ant-select-item-option').filter({hasText:'Português'}).click();
-  await page.waitForFunction(()=>document.documentElement.lang==='pt-PT');
-  if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
+  // Language lives in Preferences (account area), not in the header.
+  const switchLanguage=async(from,to)=>{
+    if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
+    await page.locator('.workspace-account-actions button').filter({hasText:from==='pt'?'Preferências':'Preferences'}).first().click();
+    const preferences=page.locator('.workspace-detail-panel:not([hidden])');
+    await preferences.locator('.ant-select').filter({has:page.getByRole('combobox',{name:from==='pt'?'Idioma':'Language',exact:true})}).locator('.ant-select-selector').click();
+    await page.locator('.ant-select-item-option').filter({hasText:to==='pt'?'Português':'English'}).click();
+    await page.waitForFunction(lang=>document.documentElement.lang===lang,to==='pt'?'pt-PT':'en');
+    if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
+    await preferences.getByRole('button',{name:to==='pt'?'Fechar seleção':'Close selection',exact:true}).click();
+  };
+  await switchLanguage('en','pt');
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
   const paths=page.locator('[data-map-control-section="paths"] > summary');
   if(!await paths.evaluate(el=>el.parentElement.open))await paths.click();
   assert((await paths.textContent()).includes('Percursos e acessos'));
   assert.equal(await page.locator('.results-filters [aria-label="Filtros de características"]').count(),1);
-  if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
-  await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Idioma',exact:true})}).locator('.ant-select-selector').click();
-  await page.locator('.ant-select-item-option').filter({hasText:'English'}).click();
-  await page.waitForFunction(()=>document.documentElement.lang==='en');
-  if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
+  await switchLanguage('pt','en');
   assert((await objects.textContent()).includes('Objects'));
   functional.push('memoized controls follow language context changes');
   assert(await page.getByLabel('Cesium 3D map canvas',{exact:true}).evaluate((current,original)=>current===original,originalCanvas),

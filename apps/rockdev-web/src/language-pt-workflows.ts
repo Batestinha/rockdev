@@ -261,4 +261,7 @@ export const portugueseWorkflows: Record<string,string> = {
   'Path identifier':'Identificador do percurso',
   'Shared with {count} sectors':'Partilhado com {count} setores',
   'Stop using this approach for this sector? Other sectors keep it.':'Deixar de usar esta aproximação neste setor? Os outros setores mantêm-na.',
+  '3D needs an online connection.':'A vista 3D precisa de ligação à internet.','Checking 3D budgets…':'A verificar os orçamentos 3D…',
+  'Archived records':'Registos arquivados','Archived only':'Apenas arquivados',
+  'Order by place':'Ordenar por local','Order by last edit':'Ordenar por última edição','Order by grade':'Ordenar por grau',
 };

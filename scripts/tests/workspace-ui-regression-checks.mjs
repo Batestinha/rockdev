@@ -132,12 +132,12 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   // Every results filter lives in the Filters drawer; the legend only holds layers.
   await click('.workspace-filter-toggle');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
   const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockdev-command-bar'),filters=document.querySelector('.ant-drawer-open .results-filters');return {
-    toolbar:bar.innerText,archived:[...filters.querySelectorAll('label')].some(e=>e.textContent.trim()==='Include archived'),busted:!!filters.querySelector('[aria-label="Show Busted"]'),
+    toolbar:bar.innerText,archived:!!filters.querySelector('[aria-label="Archived records"]'),busted:!!filters.querySelector('[aria-label="Show Busted"]'),
     characteristics:!!filters.querySelector('.characteristic-filter-list--inline'),legend:!!document.querySelector('.rockdev-map-legend [aria-label="Show Busted"]')};})()`);
   assert(!/Archived|Show busted|Characteristics/.test(filterLocations.toolbar));assert(filterLocations.archived&&filterLocations.busted&&filterLocations.characteristics&&!filterLocations.legend);
-  await named('Include archived','.ant-drawer-open .results-filters label');
+  await named('Active and archived','.ant-drawer-open .results-filters .ant-segmented-item');
   await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeArchived')==='true'));
-  await named('Include archived','.ant-drawer-open .results-filters label');
+  await named('Active','.ant-drawer-open .results-filters .ant-segmented-item');
   await click('[aria-label="Show Busted"]');
   await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeBusted')==='true'));
   await click('[aria-label="Show Busted"]');

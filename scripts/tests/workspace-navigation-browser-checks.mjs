@@ -11,20 +11,22 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
   };
   const legend=page.locator('.rockdev-map-legend>summary');
   if(await legend.evaluate(element=>element.parentElement.open))await legend.click();
-  const panel=page.locator('.rockdev-navigation-panel');await panel.waitFor({timeout:60000});
+  // The toolbar's Route tool is the panel's only entry point; a closed panel is not rendered.
+  const panel=page.locator('.rockdev-navigation-panel'),routeTool=page.locator('.map-toolbar button[aria-pressed]').first();
+  await routeTool.waitFor({timeout:60000});
   // Ant Design retains the fading loading icon in the accessible name until
   // its animation finishes. Disabled-state checks still gate real clicks.
-  const calculate=language=>panel.getByRole('button',{name:language==='pt'?/Calcular percurso$/:/Calculate route$/});
-  assert.equal(await panel.evaluate(element=>element.open),false,'Navigation starts compact');
+  const calculate=language=>panel.getByRole('button',{name:language==='pt'?/Calcular itinerário$/:/Calculate route$/});
+  assert.equal(await panel.count(),0,'Navigation starts closed');
   const canvas=page.locator('[data-map-renderer="maplibre"] canvas.maplibregl-canvas');await canvas.waitFor();
   // Route endpoints must remain selectable without an unrelated geology pack.
   await page.evaluate(()=>{Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>false});window.dispatchEvent(new Event('offline'));});
   for(const [action,position] of [['Route from here',{x:230,y:180}],['Route to here',{x:300,y:210}]]){
-    if(await panel.evaluate(element=>element.open))await panel.locator('summary').click();
+    if(await panel.count())await panel.getByRole('button',{name:/^(Close route|Fechar itinerário)$/}).click();
     await canvas.click({button:'right',position});await page.getByRole('menuitem',{name:action,exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('.rockdev-navigation-panel')?.open===true);
+    await panel.waitFor({timeout:60000});
   }
-  assert.equal(await panel.evaluate(element=>element.open),true,'Map selection opens navigation');
+  assert.equal(await routeTool.getAttribute('aria-pressed'),'true','Map selection opens navigation from the Route tool');
   await page.evaluate(async()=>{delete navigator.onLine;window.dispatchEvent(new Event('online'));
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
   const contrasts=await panel.evaluate(element=>{
@@ -104,6 +106,6 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
     assert.equal(await panel.locator('[role="alert"]').count(),0);
     functional.push('JSON route requests in every travel mode; English and Portuguese request, authentication, permission and route errors; temporary server failure uses offline fallback; retry restores preview');
   }
-  await panel.locator('summary').click();assert.equal(await panel.evaluate(element=>element.open),false);
+  await routeTool.click();await panel.waitFor({state:'detached'});assert.equal(await routeTool.getAttribute('aria-pressed'),'false');
   functional.push('compiled workspace: nonoverlapping controls in portrait, landscape and desktop; small collapsed in-menu credits; offline map endpoint selection without geology, route preview, mobile panel, foreground guidance, recenter and stop; synthetic authorized API, real Ferrostar runtime');
 }

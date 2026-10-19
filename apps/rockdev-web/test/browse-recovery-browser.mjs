@@ -250,7 +250,7 @@ try {
   await click('Load more results'); await eventually(() => has('Root 2'));
   await evaluate(`(() => {const row=[...document.querySelectorAll('.unified-browse-tree-row')]
     .find(element=>[...element.firstElementChild.querySelectorAll('button')].some(button=>button.textContent.trim()==='Root 2'));
-    const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.textContent.trim()==='Show on map');
+    const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.getAttribute('aria-label')==='Show on map');
     if(!button)throw Error('Show on map is missing');button.click();})()`);
   await eventually(()=>evaluate(`window.shownMapPlaceId==='${ids[1]}'`));
   const headingTop=await evaluate("document.querySelector('.place-inventory-heading').getBoundingClientRect().top");

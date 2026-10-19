@@ -1778,10 +1778,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
   const addIntents=creatableKinds.filter((kind):kind is AddIntent=>kind==='BOULDER'||kind==='SEARCH_AREA');
   const mobilePropose=addIntents.length?<AddPlaceMenu navigation intents={addIntents} onChoose={startAdd}/>:null;
-  const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,includeArchived,
+  const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
     mapKinds:visibleVectorKinds,mapStages:visibleVectorStages};
   const filterActions:ResultsFilterActions={onKind:setInventoryKind,onStage:changeInventoryLifecycle,onCharacteristics:setCharacteristicFilters,
-    onArchived:include=>{setIncludeArchived(include);setBrowseArchive(include?'ALL':'ACTIVE');},onMapKinds:setVisibleVectorKinds,onMapStages:changeVisibleVectorStages};
+    onArchive:archive=>{setBrowseArchive(archive);setIncludeArchived(archive!=='ACTIVE');},onMapKinds:setVisibleVectorKinds,onMapStages:changeVisibleVectorStages};
   const destination:TaskDestination=taskPanel??(authoredTrails.open?'paths':workspace==='places'?'explore':workspace);
   const [accountTarget,setAccountTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setAccountTarget(document.getElementById('app-shell-mobile-workspace-actions')),[]);
@@ -1905,20 +1905,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
-        {inspectingPoint?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to inspect a point.')}
-          action={<Button size="small" onClick={()=>setInspectingPoint(false)}>{t('Cancel')}</Button>}/>:null}
-        {measuring&&distancePoints.length===0?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to start measuring.')}
-          action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>}/>:null}
-        {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
-          onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
         {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
           <ExploreQuickViews value={quickView} onChange={chooseQuickView}/>
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
-          <div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
+          <div className="explore-list-body" hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
           archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
-          onArchive={value=>{setBrowseArchive(value);setIncludeArchived(value!=='ACTIVE');}}
           onOpenPlace={selectMapPlace}
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
@@ -1926,6 +1919,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
+                {inspectingPoint?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to inspect a point.')}
+                  action={<Button size="small" onClick={()=>setInspectingPoint(false)}>{t('Cancel')}</Button>}/>:null}
+                {measuring&&distancePoints.length===0?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to start measuring.')}
+                  action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>}/>:null}
+                {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
+                  onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
                 <WorkspaceMap navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} poiCategories={poiPreferences.categories}
                   containerColors={containerAppearance.colors}
                   presentation={presentation}
@@ -2009,10 +2008,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onViewportChange={updateViewport}
                 />
                 <div className="workspace-map-controls">
-                <MapToolbar routeAvailable={navigationAvailable} locating={location.enabled&&location.status==='LOADING'}
-                  active={[...(location.enabled?['locate' as const]:[]),...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
+                <MapToolbar routeAvailable={navigationAvailable}
+                  active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
                   onTool={(tool:MapToolKey)=>{
-                    if(tool==='locate'){if(location.enabled&&location.status==='READY')location.toggle(false);else location.locate();return;}
                     if(tool==='route'){setRouteOpen(open=>!open);return;}
                     setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}

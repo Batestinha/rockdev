@@ -17,7 +17,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     };
     const named=async(text,selector='button')=>{
       await eventually(()=>evaluate(`(()=>{document.querySelector('[data-exploration-action]')?.removeAttribute('data-exploration-action');
-        const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length&&!e.disabled);
+        const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>(e.textContent.trim()===${JSON.stringify(text)}||e.getAttribute('aria-label')===${JSON.stringify(text)})&&e.getClientRects().length&&!e.disabled);
         if(!e)return false;e.dataset.explorationAction='true';return true;})()`));
       await activate('[data-exploration-action]');
     };

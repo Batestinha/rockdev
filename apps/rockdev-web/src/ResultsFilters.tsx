@@ -1,4 +1,4 @@
-import {Button,Checkbox,Select,Space,Tag,Typography} from 'antd';
+import {Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type CharacteristicFilterQueryV2,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
@@ -6,17 +6,17 @@ import {PlaceSymbol} from './PlaceSymbol.js';
 import {useLanguage} from './language.js';
 import {mapVectorKindGroups,mapVectorKinds,mapVectorStages,defaultMapVectorStages,toggleMapVectorGroup,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
-import type {BrowseKind,BrowseStage} from './workspace-location.js';
+import type {BrowseArchive,BrowseKind,BrowseStage} from './workspace-location.js';
 
 const recordKinds:BrowseKind[]=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CANDIDATE'];
 export function recordKindLabel(kind:BrowseKind):string{
   return kind==='SEARCH_AREA'?'Scouting area':kind==='LOW_CLIFF'?'Climbing feature · earlier scanner':kind==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':kind.toLowerCase().replaceAll('_',' ');
 }
 const stageLabel=(stage:string)=>stage.toLowerCase().replaceAll('_',' ');
-export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;includeArchived:boolean;
+export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;archive:BrowseArchive;
   mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[]}
 export interface ResultsFilterActions {onKind:(kind:BrowseKind|undefined)=>void;onStage:(stage:BrowseStage|undefined)=>void;
-  onCharacteristics:(value:CharacteristicFilterQueryV2)=>void;onArchived:(include:boolean)=>void;
+  onCharacteristics:(value:CharacteristicFilterQueryV2)=>void;onArchive:(archive:BrowseArchive)=>void;
   onMapKinds:(kinds:MapVectorKind[])=>void;onMapStages:(stages:MapVectorStage[])=>void}
 const vectorSymbol=(kind:MapVectorKind)=>kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;
 const sameSet=(left:readonly string[],right:readonly string[])=>left.length===right.length&&left.every(value=>right.includes(value));
@@ -34,7 +34,8 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
             .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))}/>
         <Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
           onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>
-        <Checkbox checked={value.includeArchived} onChange={event=>actions.onArchived(event.target.checked)}>{t('Include archived')}</Checkbox>
+        <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
+          options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
       </Space>
       <CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>
     </section>
@@ -67,7 +68,7 @@ export function AppliedFilterChips({value,actions}:{value:ResultsFilterState;act
     ...(value.kind?[{key:'kind',label:t('Type: {value}',{value:t(recordKindLabel(value.kind))}),clear:()=>actions.onKind(undefined)}]:[]),
     ...(value.stage?[{key:'stage',label:t('Stage: {value}',{value:t(stageLabel(value.stage))}),clear:()=>actions.onStage(undefined)}]:[]),
     ...(characteristicCount?[{key:'characteristics',label:t('{count} characteristic filters',{count:characteristicCount}),clear:()=>actions.onCharacteristics([])}]:[]),
-    ...(value.includeArchived?[{key:'archived',label:t('Including archived'),clear:()=>actions.onArchived(false)}]:[]),
+    ...(value.archive!=='ACTIVE'?[{key:'archived',label:t(value.archive==='ARCHIVED'?'Archived only':'Including archived'),clear:()=>actions.onArchive('ACTIVE')}]:[]),
     ...(hiddenKinds.length?[{key:'map-kinds',label:t('Map hides {count} object types',{count:hiddenKinds.length}),clear:()=>actions.onMapKinds([...mapVectorKinds])}]:[]),
     ...(stagesChanged?[{key:'map-stages',label:t('Map shows {count} of {total} stages',{count:value.mapStages.length,total:mapVectorStages.length}),clear:()=>actions.onMapStages([...defaultMapVectorStages])}]:[]),
   ];

@@ -56,7 +56,6 @@ function RockdevHome({
         skipToContentLabel={t("Skip to workspace")}
         actions={<>
           <ApplicationUpdateAction/>
-          <LanguageSelector/>
           <ActivityCenter canAdmin={canAdmin}/>
         </>}
       >

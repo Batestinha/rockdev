@@ -13,7 +13,6 @@ import enUS from 'antd/locale/en_US.js';
 import ptPT from 'antd/locale/pt_PT.js';
 import 'antd/dist/reset.css';
 import {useWorkspacePreferences} from '../src/use-workspace-preferences.js';
-import {LanguageSelector} from '../src/LanguageSelector.js';
 import maplibregl from "maplibre-gl";
 import { RockdevWorkspace } from "../src/RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "../src/RockdevOfflineContext.js";
@@ -69,7 +68,7 @@ function FixtureApplication(){
     theme={applicationTheme(theme)}>
   <RockdevOfflineProvider session={session}><AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
-    actions={<><LanguageSelector/><ActivityCenter canAdmin={canAdmin}/></>}>
+    actions={<ActivityCenter canAdmin={canAdmin}/>}>
     <RockdevWorkspace onBootstrap={onBootstrap} drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
   </AppShell></RockdevOfflineProvider>
 </ConfigProvider>;
