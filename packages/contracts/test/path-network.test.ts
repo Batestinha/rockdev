@@ -41,7 +41,7 @@ describe('shared physical path topology',()=>{
  });
  it('shows strolling separately and reports unknown section grades',()=>{
   const s=section();s.metadata.attributes.sacScale='strolling';const a=networkSectionTraversal(s);if(a.mode!=='FREE')throw Error();
-  expect(pathDifficulty([a,{mode:'FREE',coordinates}])).toEqual({difficulty:null,scale:'strolling',ungraded:1});
+  expect(pathDifficulty([a,{mode:'FREE',coordinates}])).toEqual({difficulty:'T1',scale:'strolling',ungraded:1});
  });
 });
 describe('OSM path change bundles',()=>{

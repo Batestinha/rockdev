@@ -1,6 +1,6 @@
 import {retainPathSections} from './path-section-service.js';
 import {lockPathNetwork,normalizePathTopology} from './path-network-service.js';
-import {decorateTrailPromotion,trailFullyPromoted} from './path-promotion-service.js';
+import {decorateTrailOsm,trailFullyPromoted} from './path-promotion-service.js';
 import {automaticPathName,retainedAutomaticName} from './automatic-path-name.js';
 import type {ApproachNetworkService} from './approach-network-service.js';
 import {createHash} from 'node:crypto';
@@ -18,7 +18,7 @@ export class RockdevTrailService{
     const row=(await client.query<{payload:unknown}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1',[trailId])).rows[0];
     if(!row)throw new C.RockdevTrailError('trail_not_found','This trail was not found.');
     const record=C.TrailRecordSchema.parse(row.payload);if(!presentation)return record;
-    record.name??=await retainedAutomaticName(client,'TRAIL',record.trailId)??null;return decorateTrailPromotion(client,record);
+    record.name??=await retainedAutomaticName(client,'TRAIL',record.trailId)??null;return decorateTrailOsm(client,record);
   }
   async list(raw:unknown){
     const query=C.TrailQuerySchema.parse(raw),b=query.bbox;
@@ -32,7 +32,7 @@ export class RockdevTrailService{
     const all=result.rows.map(row=>C.TrailRecordSchema.parse(row.payload)),records=all.slice(0,query.limit);
     // A cursor after a byte-limited page may yield an empty final page. It must
     // never skip an unseen trail or silently report a partial viewport complete.
-    const visible=(await Promise.all(records.map(async r=>{r.name??=await retainedAutomaticName(this.pool,'TRAIL',r.trailId)??null;return decorateTrailPromotion(this.pool,r);}))).filter(r=>!trailFullyPromoted(r));
+    const visible=(await Promise.all(records.map(async r=>{r.name??=await retainedAutomaticName(this.pool,'TRAIL',r.trailId)??null;return decorateTrailOsm(this.pool,r);}))).filter(r=>!trailFullyPromoted(r));
     return C.TrailListSchema.parse({records:visible,nextCursor:records.length>0&&(all.length>query.limit||Number(result.rows[0]?.candidate_count)>records.length)?
       records.at(-1)!.trailId:null});
   }

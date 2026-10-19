@@ -16,3 +16,13 @@ export async function decorateTrailPromotion(db:Db,record:C.TrailRecord){
  return {...record,sections:record.sections.map(s=>s.mode==='FREE'&&s.path?{...s,...states.get(s.path.segmentId)}:s)};
 }
 export function trailFullyPromoted(record:C.TrailRecord){return !!record.sections?.length&&record.sections.every(s=>s.mode==='FOLLOW'||s.backing==='OSM');}
+
+/** Promotion state per section, then the trail's derived OpenStreetMap status. */
+export async function decorateTrailOsm(db:Db,record:C.TrailRecord):Promise<C.TrailRecord>{
+ const promoted=await decorateTrailPromotion(db,record);
+ const segmentIds=(promoted.sections??[]).flatMap(s=>s.mode==='FREE'&&s.path&&!s.traversal?[s.path.segmentId]:[]);
+ const open=segmentIds.length?(await db.query<{id:string;segment_ids:string[]}>(`SELECT b.id,array(SELECT e->>'segmentId' FROM jsonb_array_elements(b.payload->'sections') e) segment_ids
+  FROM rockdev.osm_change_bundles b WHERE b.payload->>'state'<>'PUBLISHED'
+   AND EXISTS(SELECT 1 FROM jsonb_array_elements(b.payload->'sections') e WHERE e->>'segmentId'=ANY($1::text[]))`,[segmentIds])).rows:[];
+ return {...promoted,osm:C.trailOsmStatus(promoted.sections,open.map(row=>({id:row.id,segmentIds:row.segment_ids})))};
+}

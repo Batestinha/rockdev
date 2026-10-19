@@ -39,7 +39,8 @@ export function pathDifficulty(sections:readonly ApproachSection[]):{difficulty:
   const values=sections.flatMap(s=>s.mode==='FREE'?[s.path?pathTags(s.path).sac_scale:undefined]:[undefined]);
   let maximum=-1,ungraded=0;
   for(const value of values){const rank=PATH_SAC_SCALES.indexOf(value as typeof PATH_SAC_SCALES[number]);if(rank<0)ungraded++;else maximum=Math.max(maximum,rank);}
-  return {difficulty:maximum>0?`T${maximum}` as 'T1':null,scale:maximum<0?null:PATH_SAC_SCALES[maximum]!,ungraded};
+  // `strolling` (index 0) is an OSM extension below T1; it is a known, easiest grade rather than unknown.
+  return {difficulty:maximum<0?null:`T${Math.max(1,maximum)}` as 'T1',scale:maximum<0?null:PATH_SAC_SCALES[maximum]!,ungraded};
 }
 export function pathNodeIdentity(sectionId:string,index:number){return approachComponentIdentity(sectionId,`path-node:${index}`);}
 export function osmPathIdentity(origin:string,kind:'way'|'node',id:number){
