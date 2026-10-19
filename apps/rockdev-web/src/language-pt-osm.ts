@@ -63,4 +63,5 @@ export const portugueseOsm:Record<string,string>={
   'Draw my own line here':'Desenhar a minha linha aqui','Follow the mapped path':'Seguir o caminho cartografado','No mapped path follows this section.':'Nenhum caminho cartografado segue este troço.',
   'Saving creates {metres} of new RockDev trail. You can add its OpenStreetMap details and contribute it later.':'Ao guardar, cria {metres} de novo trilho RockDev. Pode acrescentar os dados para o OpenStreetMap e contribuir mais tarde.',
   'A designated OSM curator must review and publish contributions.':'Um curador OSM designado tem de rever e publicar as contribuições.',
+  'Add to OpenStreetMap':'Adicionar ao OpenStreetMap',
 };

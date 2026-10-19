@@ -1,3 +1,4 @@
+import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
@@ -158,7 +159,9 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           <Button size="small" danger icon={<Trash2 size={14}/>} disabled={busy}>{t('Retire parking')}</Button></Popconfirm></Space>:null}>
       {parking.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{parking.notes}</Typography.Paragraph>:null}
       <Space wrap><Typography.Text type="secondary">P · {t('Drive to parking:')}</Typography.Text><a href={links.google} target="_blank" rel="noopener noreferrer">{t('Google Maps')}</a>
-        <a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a></Space></Card>;})}</WorkflowSection>
+        <a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a>
+        {editable&&online?<Button size="small" type="link" onClick={()=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:[parking.location.coordinates[0],parking.location.coordinates[1]],
+          preset:'PARKING',subject:{kind:'PARKING',id:parking.parkingId}}})}>{t('Add to OpenStreetMap')}</Button>:null}</Space></Card>;})}</WorkflowSection>
     <WorkflowSection title={t('Approaches')} description={t('Compare paths by effort, section difficulty and observed exposure.')}>
     {place.kind==='SECTOR'&&!loading&&!alternatives.length?<Empty description={t('No approaches saved for this Sector.')}/>:null}
     {place.kind==='SECTOR'&&alternatives.length?<Space wrap>{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>

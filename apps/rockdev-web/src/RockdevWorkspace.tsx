@@ -7,7 +7,7 @@ import {PreferencesPanel} from './PreferencesPanel.js';
 import {MapToolbar,type MapToolKey} from './MapToolbar.js';
 import {MapKey} from './MapKey.js';
 import {AppliedFilterChips,ResultsFilters,type ResultsFilterActions,type ResultsFilterState} from './ResultsFilters.js';
-import {subscribeWorkspaceOpen,type WorkspaceOpenRequest} from './workspace-open.js';
+import {requestWorkspaceOpen,subscribeWorkspaceOpen,type WorkspaceOpenRequest} from './workspace-open.js';
 import {offlineEntryNeedsAttention} from './offline-attention.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
 import {TaskSections} from './TaskSections.js';
@@ -1786,7 +1786,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   openRequest.current=request=>{
     if(request.panel==='offline'||request.panel==='work'){openTaskPanel(request.panel);return;}
     if(request.panel==='osm'||request.panel==='paths'&&request.pathView==='osm'){openTaskPanel('osm');
-      if(request.candidate)setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{id:request.candidate}});return;}
+      if(request.osmPoint)setOsmIntent({key:crypto.randomUUID(),view:'new',point:{key:crypto.randomUUID(),...request.osmPoint}});
+      else if(request.candidate)setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{id:request.candidate}});return;}
     if(request.panel==='paths'){setTaskPanel(undefined);if(request.place)setSelectedPlaceId(request.place);
       setPathWorkspaceView(request.pathView==='approaches'||request.pathView==='parking'?'approaches':'trails');showTrails();
       if(request.trail)authoredTrails.inspect(request.trail);return;}
@@ -2521,6 +2522,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               ...(selectedPlace.kind==='BOULDER'?[{key:'position',label:t(selectedPlace.location?'Adjust Boulder position':'Position Boulder'),icon:<Crosshair size={15}/>,
                 disabled:offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
                   !offline.canCapture('rockdev.boulder.add')||Boolean(selectedPlace.location&&!offline.canCapture('rockdev.curate'))}]:[]),
+              {key:'osm',label:t('Add to OpenStreetMap'),icon:<MapIcon size={15}/>,disabled:!offline.online||!canEditTrails||selectedPlace.kind==='BOULDER'&&!selectedPlace.location},
               {type:'divider'},
               {key:'delete',label:t('Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
                 disabled:!offline.online||selectedPlace.management.deletion.status!=='ALLOWED'},
@@ -2529,6 +2531,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(key==='stage')openTransition(selectedPlace);
               if(key==='position'&&selectedPlace.kind==='BOULDER'){if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}
               if(key==='delete'){setDeletePlaceRecord(selectedPlace);setDeleteMutationId(crypto.randomUUID());}
+              if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint.coordinates;
+                requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
+                  preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>}>
               <Space direction="vertical" size="small" className="site-detail-stack">
                 {selectedAncestorChain.length?<div className="place-breadcrumb" aria-label={t('Place hierarchy')}>
