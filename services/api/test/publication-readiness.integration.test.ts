@@ -8,7 +8,9 @@ import {completeCutover,pauseProjection,requestCutover} from '../src/rockdev/cat
 import {PlacePublicationService} from '../src/rockdev/publication-service.js';
 import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from '../src/rockdev/topo-workflow-service.js';
-import type {AccessService} from '../src/access-service.js';
+import {AccessService} from '../src/access-service.js';
+import {createServer as createApi} from '../src/server.js';
+import {PlatformRockdevAuthorizationError} from '../src/platform-rockdev-authorization-provider.js';
 
 const url=process.env.ROCKDEV_TEST_DATABASE_URL;
 const admin=new pg.Pool({connectionString:url});
@@ -187,6 +189,49 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
       expect(feed.items).toEqual(expect.arrayContaining([expect.objectContaining({kind:'PUBLICATION',id:`publication:${started}`,status:'NEEDS_ATTENTION'})]));
       const creatorFeed=await publication.workFeed(creator,{photo:false,topo:false,curate:false,admin:false});
       expect(creatorFeed.items.every(i=>i.kind==='RECENT_EDIT')).toBe(true);
+      const editor=await admin.connect();try{await editor.query('BEGIN');await editor.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[creator]);
+        await editor.query("UPDATE rockdev.boulders SET name='Edited by creator',aggregate_revision=aggregate_revision+1 WHERE id=$1",[potential]);await editor.query('COMMIT');}finally{editor.release();}
+      const work=await publication.workFeed(creator,{photo:true,topo:true,curate:false,admin:false});
+      expect(work.items).toEqual(expect.arrayContaining([expect.objectContaining({id:`edit:${potential}`,kind:'RECENT_EDIT'}),
+        expect.objectContaining({id:`photos:${potential}`,kind:'NEEDS_PHOTOS',resume:expect.objectContaining({place:potential,tab:'media'})}),
+        expect.objectContaining({id:`topo:${problems.get(started)}`,kind:'INCOMPLETE_TOPO',resume:expect.objectContaining({place:started,problem:problems.get(started)})})]));
+      expect(work.items.some(i=>i.kind==='PUBLICATION'||i.kind==='OSM_CONTRIBUTION'||i.kind==='SCAN')).toBe(false);
     }finally{await new Promise<void>(r=>server.close(()=>r()));}
   },60_000);
+
+  it('serves publication routes with read, curator, conflict and eligibility status codes',async()=>{
+    const viewer=randomUUID(),curator=randomUUID(),place=randomUUID(),busted=randomUUID();
+    for(const [id,stage] of [[place,'POTENTIAL_UNVISITED'],[busted,'BUSTED']])
+      await admin.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
+        VALUES($1,NULL,'HTTP readiness fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.4,40.1),4326),'MANUAL','DIRECT',$3::rockdev.place_lifecycle,'BOULDER','AUTOMATIC')`,[id,viewer,stage]);
+    const access=new AccessService({authorize:async input=>{
+      const actor=input.credential.kind==='BROWSER_SESSION'?input.credential.cookie.slice('session='.length):'';
+      if(![viewer,curator].includes(actor)||(actor===viewer&&!['rockdev.view'].includes(input.permissionKey)))
+        throw new PlatformRockdevAuthorizationError('denied','synthetic grant','GRANT_REVOKED');
+      return {topomareUserId:actor,displayName:'Fixture',credentialKind:'BROWSER_SESSION' as const,providerDecisionId:randomUUID(),providerDecisionSha256:'a'.repeat(64)};
+    }});
+    const server=createApi({pool:runtime,access,catalogProposals:{} as never,logger:false,catalogEvidenceToken:'catalog-evidence-service-token-000001'});
+    const base=await server.listen({host:'127.0.0.1',port:0});
+    try{
+      const call=(actor:string,path:string,body?:unknown)=>fetch(base+path,{method:body===undefined?'GET':'POST',headers:{cookie:`session=${actor}`,origin:'https://rockdev.topomare.de',
+        'x-topomare-csrf':'synthetic-csrf',...(body===undefined?{}:{'content-type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+      const status=await call(viewer,`/v1/rockdev/places/${place}/publication`);expect(status.status).toBe(200);
+      expect(await status.json()).toMatchObject({canChange:false,delivery:'NOT_ENABLED',readiness:{state:'NOT_ENABLED',revision:0}});
+      expect((await call(curator,`/v1/rockdev/places/${place}/publication`)).status).toBe(200);
+      expect((await call(viewer,`/v1/rockdev/places/${place}/publication/preview?action=APPROVE`)).status).toBe(200);
+      expect((await call(viewer,`/v1/rockdev/places/${place}/publication/preview?action=PUBLISH`)).status).toBe(400);
+      expect((await call(viewer,`/v1/rockdev/places/${randomUUID()}/publication`)).status).toBe(404);
+      expect((await call(viewer,`/v1/rockdev/places/${place}/publication/approve`,{idempotencyKey:randomUUID(),expectedRevision:0})).status).toBe(403);
+      const stale=await call(curator,`/v1/rockdev/places/${place}/publication/approve`,{idempotencyKey:randomUUID(),expectedRevision:4});
+      expect(stale.status).toBe(409);expect(await stale.json()).toEqual({error:'stale_revision',currentRevision:0});
+      expect((await call(curator,`/v1/rockdev/places/${place}/publication/approve`,{idempotencyKey:'not-a-uuid',expectedRevision:0})).status).toBe(400);
+      const approved=await call(curator,`/v1/rockdev/places/${place}/publication/approve`,{idempotencyKey:randomUUID(),expectedRevision:0});
+      expect(approved.status).toBe(200);expect(await approved.json()).toMatchObject({canChange:true,readiness:{state:'APPROVED',revision:1}});
+      const rejected=await call(curator,`/v1/rockdev/places/${busted}/publication/approve`,{idempotencyKey:randomUUID(),expectedRevision:0});
+      expect(rejected.status).toBe(409);expect(await rejected.json()).toEqual({error:'place_not_eligible',reason:'BUSTED'});
+      const withdrawn=await call(curator,`/v1/rockdev/places/${place}/publication/withdraw`,{idempotencyKey:randomUUID(),expectedRevision:1});
+      expect(withdrawn.status).toBe(200);expect((await withdrawn.json()).readiness.state).toBe('WITHDRAWN');
+      const feed=await call(viewer,'/v1/rockdev/work-feed');expect(feed.status).toBe(200);expect(WorkFeedV1Schema.parse(await feed.json()).items.length).toBeLessThanOrEqual(200);
+    }finally{await server.close();}
+  },30_000);
 });

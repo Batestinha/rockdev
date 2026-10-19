@@ -184,7 +184,7 @@ export class PlacePublicationService{
       FROM rockdev.topo_lines l JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
         JOIN rockdev.photo_submissions s ON s.id=p.submission_id JOIN rockdev.boulders b ON b.id=s.boulder_id
         LEFT JOIN rockdev.drawing_revisions v ON v.id=d.latest_verified_revision_id
-      WHERE l.created_by=$1 AND l.state='ACTIVE' AND l.archived_at IS NULL AND d.state='ACTIVE' AND d.archived_at IS NULL AND p.deleted_at IS NULL
+      WHERE l.created_by=$1 AND l.state='ACTIVE' AND l.archived_at IS NULL AND d.state IN('PENDING_PROVISION','ACTIVE') AND d.archived_at IS NULL AND p.deleted_at IS NULL
         AND s.archived_at IS NULL AND b.tombstoned_at IS NULL AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
         AND (btrim(coalesce(l.description,''))='' OR coalesce((v.verification_result->'activeLinePixelCounts'->>l.id::text)::bigint,0)=0)
       ORDER BY l.created_at DESC LIMIT $2`,[actor,per+1])).rows))
