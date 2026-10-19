@@ -4,9 +4,11 @@ import {legacyPathTransport,needsPathEditorUpgrade,sharedPathTransportNeedsUpgra
 import {OsmContributionService} from './rockdev/osm-contribution-service.js';
 import {PathNetworkService} from './rockdev/path-network-service.js';
 import {OsmPathBundleService} from './rockdev/osm-path-bundle-service.js';
+import {OsmObjectEditService} from './rockdev/osm-object-edit-service.js';
+import {listOsmContributions} from './rockdev/osm-contribution-list.js';
 import {OsmClient} from './rockdev/osm-client.js';
 import {parseSharedOsmLease,parseSharedOsmStatus,osmAuthorization,type PlatformOsm} from './platform-osm.js';
-import {OsmFeatureSchema} from '@topomare/rockdev-contracts';
+import {OsmFeatureSchema,OsmEditRequestSchema,OsmSubjectSchema} from '@topomare/rockdev-contracts';
 import {ScannerDetectorService} from './rockdev/scanner-detector-service.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {ReviewedFactsService,ReviewedFactsError} from './rockdev/reviewed-facts-service.js';
@@ -386,6 +388,7 @@ export function createServer(input: {
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
   const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);
   const pathNetwork=new PathNetworkService(input.pool,osmContributions.client),osmPathBundles=new OsmPathBundleService(input.pool,osmContributions.client,osmContributions.publishingEnabled);
+  const osmEdits=new OsmObjectEditService(input.pool,osmContributions.client,osmContributions.publishingEnabled);
   const authoredTrails=new RockdevTrailService(input.pool,approachNetwork);
   const offlineTrailSync=new RockdevOfflineTrailSync(input.pool,input.access,authoredTrails);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
@@ -2061,23 +2064,33 @@ export function createServer(input: {
   server.get('/v1/rockdev/path-network/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>pathNetwork.get(osmId(request)),reply)));
   server.post('/v1/rockdev/path-network/edits',{bodyLimit:8_388_608},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>pathNetwork.edit(actor.topomareUserId,request.body),reply)));
   server.post('/v1/rockdev/path-network/import-osm',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>pathNetwork.importOsm(actor.topomareUserId,request.body),reply)));
+  // v2 contributions are path bundles or edits of existing OSM objects; one identity space, dispatched by record.
+  const contribution=async(id:string)=>await osmEdits.owns(id)?osmEdits:osmPathBundles;
+  server.get('/v3/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>osmAction(()=>listOsmContributions(input.pool,osmContributions.client.origin,actor.topomareUserId,request.query),reply)));
+  server.get('/v3/rockdev/osm/objects/:type/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>{
+    const {type,id}=z.object({type:z.enum(['node','way']),id:z.coerce.number().int().positive().safe()}).strict().parse(request.params);return osmEdits.inspect(type,id);},reply)));
   server.get('/v2/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmPathBundles.list(),reply)));
-  server.get('/v2/rockdev/osm/contributions/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmPathBundles.get(osmId(request)),reply)));
-  server.post('/v2/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(()=>osmPathBundles.propose(actor.topomareUserId,request.body),reply)));
-  server.post('/v2/rockdev/osm/contributions/:id/prepare',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>osmPathBundles.prepare(actor.topomareUserId,osmId(request),request.body),reply)));
-  server.post('/v2/rockdev/osm/contributions/:id/approve',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+  server.get('/v2/rockdev/osm/contributions/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(async()=>(await contribution(osmId(request))).get(osmId(request)),reply)));
+  server.post('/v2/rockdev/osm/contributions',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(async()=>{
+    if(request.body&&typeof request.body==='object'&&'element' in request.body){const edit=OsmEditRequestSchema.parse(request.body);
+      // Deleting an OSM object is a curator decision, not an ordinary edit.
+      if(edit.kind==='DELETE'&&!(await input.access.check({userId:actor.topomareUserId,applicationKey:'rockdev',permissionKey:'rockdev.osm.review'}))?.allowed)throw Error('Only OSM curators can propose deleting an OSM object.');
+      return osmEdits.propose(actor.topomareUserId,edit);}
+    return osmPathBundles.propose(actor.topomareUserId,request.body);},reply)));
+  server.post('/v2/rockdev/osm/contributions/:id/prepare',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(async()=>(await contribution(osmId(request))).prepare(actor.topomareUserId,osmId(request),request.body),reply)));
+  server.post('/v2/rockdev/osm/contributions/:id/approve',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(async()=>{
     const b=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
-    return osmPathBundles.approve(actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256);
+    return (await contribution(osmId(request))).approve(actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256);
   },reply)));
-  server.post('/v2/rockdev/osm/contributions/:id/request-changes',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{
+  server.post('/v2/rockdev/osm/contributions/:id/request-changes',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(async()=>{
     const b=z.object({expectedRevision:z.number().int().positive(),message:z.string().min(1).max(2000)}).strict().parse(request.body);
-    return osmPathBundles.requestChanges(actor.topomareUserId,osmId(request),b.expectedRevision,b.message);
+    return (await contribution(osmId(request))).requestChanges(actor.topomareUserId,osmId(request),b.expectedRevision,b.message);
   },reply)));
   for(const action of ['publish','reconcile'] as const)server.post('/v2/rockdev/osm/contributions/:id/'+action,async(request,reply)=>authorized(request,reply,'rockdev.osm.publish',async(actor,credential)=>osmAction(async()=>{
     if(!input.platformOsm)throw Error('OSM account service is not configured.');
     const b=z.object({expectedRevision:z.number().int().positive(),approvalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
     const lease=parseSharedOsmLease(await input.platformOsm.call('lease',osmAuthorization('POST',request.url.split('?')[0]!,credential),{approvalSha256:b.approvalSha256}));
-    return osmPathBundles[action](actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256,lease);
+    return (await contribution(osmId(request)))[action](actor.topomareUserId,osmId(request),b.expectedRevision,b.approvalSha256,lease);
   },reply)));
   server.get('/v1/rockdev/path-segments',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segments(),reply)));
   server.get('/v1/rockdev/path-segments/:id',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.segment(osmId(request)),reply)));
@@ -2089,10 +2102,10 @@ export function createServer(input: {
   server.get('/v1/rockdev/osm/candidates',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>osmAction(()=>osmContributions.list(),reply)));
   server.post('/v1/rockdev/osm/candidates',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>osmAction(async()=>{
     const body=z.discriminatedUnion('kind',[z.object({kind:z.literal('PATH'),segmentId:UuidSchema,revision:z.number().int().positive()}).strict(),
-      z.object({kind:z.literal('POINT'),feature:OsmFeatureSchema}).strict()]).parse(request.body);
+      z.object({kind:z.literal('POINT'),feature:OsmFeatureSchema,subject:OsmSubjectSchema.optional()}).strict()]).parse(request.body);
     if(body.kind==='PATH')return osmContributions.proposeSegment(actor.topomareUserId,body.segmentId,body.revision);
     if(body.feature.preset==='PATH'||!body.feature.featureKey.startsWith('point:'))throw Error('Choose a surveyed point feature.');
-    return osmContributions.propose(actor.topomareUserId,{...body.feature,metadata:{...body.feature.metadata,evidence:{...body.feature.metadata.evidence,observerUserId:actor.topomareUserId}}});
+    return osmContributions.propose(actor.topomareUserId,{...body.feature,metadata:{...body.feature.metadata,evidence:{...body.feature.metadata.evidence,observerUserId:actor.topomareUserId}}},body.subject);
   },reply)));
   server.post('/v1/rockdev/osm/candidates/:id/prepare',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>osmContributions.prepare(actor.topomareUserId,osmId(request),request.body),reply)));
   server.post('/v1/rockdev/osm/candidates/:id/approve',async(request,reply)=>authorized(request,reply,'rockdev.osm.review',async actor=>osmAction(()=>{

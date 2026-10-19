@@ -10,8 +10,9 @@ export function diffResult(value:string,expected:string){const doc=parseOsmXml(v
  if(doc.documentElement?.tagName!=='diffResult')throw Error('The upload acknowledgement is invalid.');
  const result:Array<{type:string;oldId:number;id:number;version:number}>=[];
  for(const type of ['node','way','relation'])for(const node of Array.from(doc.getElementsByTagName(type))){
-  const oldId=Number(node.getAttribute('old_id')),id=Number(node.getAttribute('new_id')),version=Number(node.getAttribute('new_version'));
-  if(!Number.isSafeInteger(oldId)||!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(version)||version<1)throw Error('Invalid upload element mapping.');
+  // A deleted element is acknowledged with its old identity only.
+  const oldId=Number(node.getAttribute('old_id')),deleted=!node.hasAttribute('new_id'),id=deleted?oldId:Number(node.getAttribute('new_id')),version=deleted?0:Number(node.getAttribute('new_version'));
+  if(!Number.isSafeInteger(oldId)||!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(version)||!deleted&&version<1)throw Error('Invalid upload element mapping.');
   result.push({type,oldId,id,version});
  }
  const planned=['node','way','relation'].flatMap(type=>Array.from(plan.getElementsByTagName(type)).map(n=>({type,oldId:Number(n.getAttribute('id'))})));
@@ -57,11 +58,11 @@ export function reconcileOsmXml(expected:string,download:string){
   tags:Object.fromEntries(Array.from(n.getElementsByTagName('tag')).map(t=>[t.getAttribute('k')!,t.getAttribute('v')!])),action:n.parentNode?.nodeName})));
  const wanted=rows(plan),got=rows(actual),mapping=new Map<number,number>(),used=new Set<string>(),result:Array<{type:string;oldId:number;id:number;version:number}>=[];
  if(wanted.length!==got.length)throw Error('This changeset does not exactly match the retained upload. Keep it for manual reconciliation.');
- for(const row of wanted){const options=got.filter(g=>g.type===row.type&&!used.has(g.type+g.id)&&g.action===row.action&&(row.id>0?row.id===g.id&&g.version===row.version+1:g.version===1)&&
+ for(const row of wanted){const options=got.filter(g=>g.type===row.type&&!used.has(g.type+g.id)&&g.action===row.action&&(row.id>0?row.id===g.id&&g.version===row.version+1:g.version===1)&&(row.action==='delete'||
    JSON.stringify(Object.entries(row.tags).sort())===JSON.stringify(Object.entries(g.tags).sort())&&
    (row.type==='node'?Math.abs(Number(row.lat)-Number(g.lat))<.0000001&&Math.abs(Number(row.lon)-Number(g.lon))<.0000001:
      row.type==='way'?JSON.stringify(row.nodes.map(id=>id<0?mapping.get(id):id))===JSON.stringify(g.nodes):
-     JSON.stringify(row.members.map(m=>({...m,ref:m.ref<0?mapping.get(m.ref):m.ref})))===JSON.stringify(g.members)));
+     JSON.stringify(row.members.map(m=>({...m,ref:m.ref<0?mapping.get(m.ref):m.ref})))===JSON.stringify(g.members))));
   if(options.length!==1)throw Error('The retained upload has an ambiguous outcome. No changes will be retried.');
   const match=options[0]!;used.add(match.type+match.id);mapping.set(row.id,match.id);result.push({type:row.type,oldId:row.id,id:match.id,version:match.version});
  }

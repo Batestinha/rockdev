@@ -4,6 +4,7 @@ import * as C from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {OsmClient} from './osm-client.js';
 import {bindApproachSectors} from './approach-endpoint-service.js';
+import {assertNotOsmOwned} from './path-section-service.js';
 type Db=Pick<PoolClient,'query'>;
 const sha=(v:unknown)=>createHash('sha256').update(C.canonicalJson(v)).digest('hex');
 const conflict=(message:string):never=>{throw new C.RockdevTrailError('revision_conflict',message);};
@@ -153,6 +154,7 @@ export class PathNetworkService{
    for(const value of input.upserts)for(const [i,id] of value.topology.nodeIds.entries()){
     const coordinate=C.canonicalJson(value.coordinates[i]);if(positions.has(id)&&positions.get(id)!==coordinate)conflict('Connected sections must agree on every shared junction');positions.set(id,coordinate);
    }
+   await assertNotOsmOwned(db,[...input.upserts.map(u=>u.metadata.segmentId),...input.replacements.map(r=>r.segmentId)]);
    for(const value of input.upserts){const old=await pathNetworkHead(db,value.metadata.segmentId);
     if((old?.record.metadata.revision??0)!==value.expectedRevision||old?.children.length)conflict('The shared section changed. Compare the current path with your draft.');
     if(value.metadata.revision!==value.expectedRevision+1)conflict('A physical path edit must advance its revision once');

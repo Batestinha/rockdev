@@ -57,13 +57,14 @@ export class OsmContributionService{
   await db.query(`INSERT INTO rockdev.osm_candidate_events(candidate_id,actor_user_id,action,payload) VALUES($1,$2,$3,$4::jsonb)`,[item.id,actor,action,C.canonicalJson(item)]);return item;
  }
  async proposeSegment(actor:string,id:string,revision:number){const record=await this.segment(id,revision);return this.propose(actor,{featureKey:'path:'+id,revision,preset:'PATH',coordinates:record.coordinates,metadata:record.metadata});}
- async propose(actor:string,raw:unknown){const feature=C.OsmFeatureSchema.parse(raw),issues=await this.issues(feature),db=await this.pool.connect();
+ async propose(actor:string,raw:unknown,subject?:C.OsmSubject){const feature=C.OsmFeatureSchema.parse(raw),issues=await this.issues(feature),db=await this.pool.connect();
   try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['rockdev:osm:'+this.scopedKey(feature.featureKey)]);
    const row=(await db.query<{payload:C.OsmCandidate}>("SELECT payload FROM rockdev.osm_candidates WHERE feature_key=$1 OR (feature_key=$2 AND NOT (payload ? 'origin') AND $3='https://www.openstreetmap.org') FOR UPDATE",[this.scopedKey(feature.featureKey),feature.featureKey,this.client.origin])).rows[0];
    if(row){row.payload=C.OsmCandidateSchema.parse(row.payload);this.assertOrigin(row.payload);}
    if(row&&['PUBLISHING','UNCERTAIN'].includes(row.payload.state))throw Error('Reconcile this contribution before preparing another upstream change.');
    if(row&&C.canonicalJson(row.payload.feature)===C.canonicalJson(feature)){await db.query('COMMIT');return row.payload;}
-   const value=await this.save(db,actor,'proposed',{id:row?.payload.id??randomUUID(),origin:this.client.origin,revision:(row?.payload.revision??0)+1,feature,issues,...(row?.payload.publishedObject?{publishedObject:row.payload.publishedObject}:{}),state:issues.length?'NEEDS_EVIDENCE':'READY'});
+   const value=await this.save(db,actor,'proposed',{id:row?.payload.id??randomUUID(),origin:this.client.origin,revision:(row?.payload.revision??0)+1,feature,issues,...(row?.payload.publishedObject?{publishedObject:row.payload.publishedObject}:{}),
+    ...(subject??row?.payload.subject?{subject:subject??row!.payload.subject!}:{}),state:issues.length?'NEEDS_EVIDENCE':'READY'});
    await db.query('COMMIT');return value;
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
  }

@@ -33,6 +33,7 @@ export const OsmCandidateSchema=z.object({id:UuidSchema,origin:RetainedOrigin,re
  publishedObject:z.object({origin:RetainedOrigin,type:z.enum(['node','way']),id:Id,version:Revision,changesetId:z.string().regex(/^[1-9]\d*$/u)}).strict().optional(),
  issues:z.array(z.string().max(2000)).max(100),review:OsmReviewSchema.optional(),changesetId:z.string().regex(/^[1-9]\d*$/u).optional(),
  attemptId:UuidSchema.optional(),attemptAt:IsoDateTimeSchema.optional(),result:z.string().max(4000000).optional(),approvedBy:UuidSchema.optional(),publishedBy:UuidSchema.optional(),publishingAccount:OsmPublishingAccountSchema.optional(),
+ /** The RockDev place or parking this point describes. */subject:z.object({kind:z.enum(['PLACE','PARKING','TRAIL']),id:UuidSchema}).strict().optional(),
 }).strict().refine(v=>(!v.review||v.review.origin===v.origin)&&(!v.publishedObject||v.publishedObject.origin===v.origin),'The review and linked object must belong to the contribution’s OSM server.');
 export type OsmCandidate=z.infer<typeof OsmCandidateSchema>;
 export function osmFeatureTags(feature:OsmFeature):Record<string,string>{

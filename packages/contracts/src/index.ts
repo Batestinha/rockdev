@@ -156,3 +156,4 @@ export * from './osm-path-bundles.js';
 export * from './path-promotion.js';
 export * from './path-endpoints.js';
 export * from './approach-metrics.js';
+export * from './osm-edits.js';

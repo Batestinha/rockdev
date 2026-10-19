@@ -120,7 +120,7 @@ export const OfflineTrailContextSchema=z.object({selectedIds:OfflineTrailSelecti
 export type OfflineTrailContext=z.infer<typeof OfflineTrailContextSchema>;
 
 export class RockdevTrailError extends Error{
-  constructor(readonly code:'trail_not_found'|'trail_retired'|'revision_conflict'|'idempotency_conflict'|'trail_limit'|'trail_disconnected',message:string,
+  constructor(readonly code:'trail_not_found'|'trail_retired'|'revision_conflict'|'idempotency_conflict'|'trail_limit'|'trail_disconnected'|'osm_owned_section',message:string,
     readonly current?:TrailRecord){super(message);}
 }
 export function createTrailRecord(actor:string,trailId:string,fields:TrailFields,at:string):TrailRecord{

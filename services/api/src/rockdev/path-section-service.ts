@@ -3,6 +3,12 @@ import {automaticPathName} from './automatic-path-name.js';
 import type {PoolClient} from 'pg';
 import * as C from '@topomare/rockdev-contracts';
 import {pathNetworkHead,retainNetworkHead,refreshPathOwners} from './path-network-service.js';
+import {pathPromotionStates} from './path-promotion-service.js';
+/** A section confirmed in OpenStreetMap is OSM's: its geometry and tags change only through an OSM edit. */
+export async function assertNotOsmOwned(db:Pick<PoolClient,'query'>,ids:string[]){
+  if(!ids.length)return;const states=await pathPromotionStates(db,ids);
+  if(ids.some(id=>states.get(id)?.backing==='OSM'))throw new C.RockdevTrailError('osm_owned_section','This path is now part of OpenStreetMap. Propose the change as an OpenStreetMap edit instead.');
+}
 export const pathDigest=(value:unknown)=>createHash('sha256').update(C.canonicalJson(value)).digest('hex');
 const sourceKey=(s:C.PathSource)=>`${s.sourceId}:${s.edition}`;
 /** Runs inside the owning mutation: a receipt cannot acknowledge half a path. */
@@ -24,6 +30,7 @@ export async function retainPathSections(client:PoolClient,actor:string,mutation
         throw new C.RockdevTrailError('revision_conflict','This shared section revision is immutable. Save a new revision or restore its pinned geometry.');
     }else{
       if(section.traversal||revision!==(head?Number(head.revision)+1:1))throw new C.RockdevTrailError('revision_conflict','Refresh this shared section before saving a new revision.');
+      if(head)await assertNotOsmOwned(client,[segmentId]);
       if(head&&head.payload.metadata.sources.some(s=>!metadata.sources.some(v=>sourceKey(s)===sourceKey(v)&&
         (s.permission!=='BLOCKED'||v.permission==='BLOCKED'))))throw new C.RockdevTrailError('revision_conflict','Source history must be retained when editing geometry.');
       if(head&&head.payload.metadata.derivedFrom.some(parent=>!metadata.derivedFrom.some(p=>p.segmentId===parent.segmentId&&p.revision===parent.revision)))

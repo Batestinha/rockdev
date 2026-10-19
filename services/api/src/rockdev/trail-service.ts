@@ -1,6 +1,6 @@
 import {retainPathSections} from './path-section-service.js';
 import {lockPathNetwork,normalizePathTopology,pathNetworkHead} from './path-network-service.js';
-import {decorateTrailOsm,trailFullyPromoted} from './path-promotion-service.js';
+import {decorateTrailOsm,pathPromotionStates,trailFullyPromoted} from './path-promotion-service.js';
 import {automaticPathName,retainedAutomaticName} from './automatic-path-name.js';
 import type {ApproachNetworkService} from './approach-network-service.js';
 import {createHash} from 'node:crypto';
@@ -14,7 +14,12 @@ type Action='CREATE'|'UPDATE'|'RETIRE';
 type Db=Pick<PoolClient,'query'>;
 /** Insert junctions where trail sections touch; a saved line that gains a vertex becomes its next revision. */
 async function joinSections(db:Db,sections:C.ApproachSection[]){
-  for(const id of C.joinTrailSections(sections)){
+  // Lines confirmed in OSM never receive a RockDev junction.
+  const states=await pathPromotionStates(db,sections.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]));
+  for(const [i,s] of sections.entries())if(s.mode==='FREE'&&s.path&&states.get(s.path.segmentId)?.backing==='OSM')sections[i]={...s,backing:'OSM'};
+  const changed=C.joinTrailSections(sections);
+  for(const [i,s] of sections.entries())if(s.mode==='FREE'&&s.backing){const {backing:_backing,...rest}=s;sections[i]=rest;}
+  for(const id of changed){
     const index=sections.findIndex(s=>s.mode==='FREE'&&s.path?.segmentId===id),section=sections[index] as Extract<C.ApproachSection,{mode:'FREE'}>;
     const head=await pathNetworkHead(db,id);
     if(head&&head.record.metadata.revision===section.path!.revision)sections[index]={...section,path:{...section.path!,revision:section.path!.revision+1}};
