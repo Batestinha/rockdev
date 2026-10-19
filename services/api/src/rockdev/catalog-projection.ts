@@ -1,15 +1,20 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {RockdevCatalogProjectionV1Schema,ProjectionNodeV1Schema,ProjectionReceiptV1Schema,ApproachRecordV3Schema,canonicalFactsJson,
-  type ProjectionNodeV1,type RockdevCatalogProjectionV1} from '@topomare/rockdev-contracts';
+import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
+  ApproachRecordV3Schema,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
+  type ProjectionNodeV1,type ProjectionNodeV2,type ProjectionApprovalV2} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
-const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(v)).digest('hex');
-type Place={id:string;parent_id:string|null;kind:string;name:string;lifecycle:string;geometry:unknown;extent:unknown;aggregate_revision:string;updated_at:Date;source:string;scanner_derived:boolean;retired:boolean};
+export const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(v)).digest('hex');
+export const ACTIVE_LIFECYCLES:readonly string[]=['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'];
+export type ProjectionMode='V1'|'PAUSED'|'V2';
+/** STAGE: v1 advanced-stage roots; APPROVED: v2 readiness roots; explicit ids: a hypothetical root set for previews. */
+export type RootSelection='STAGE'|'APPROVED'|{placeIds:readonly string[]};
+export type Place={id:string;parent_id:string|null;kind:string;name:string;lifecycle:string;geometry:unknown;extent:unknown;aggregate_revision:string;updated_at:Date;source:string;scanner_derived:boolean;retired:boolean};
 
-/** A root's closure includes ancestors, never arbitrary siblings or unfinished descendants. */
-export function eligibleClosures(places:readonly Place[]):Map<string,Set<string>>{
+/** A root's closure includes ancestors, never arbitrary siblings or unfinished descendants. Roots must be active, unretired places. */
+export function eligibleClosures(places:readonly Place[],isRoot:(p:Place)=>boolean=p=>p.lifecycle==='DEVELOPMENT_ADVANCED'):Map<string,Set<string>>{
   const byId=new Map(places.map(p=>[p.id,p])),members=new Map<string,Set<string>>();
-  for(const root of places.filter(p=>p.lifecycle==='DEVELOPMENT_ADVANCED'&&!p.retired)){
+  for(const root of places.filter(p=>ACTIVE_LIFECYCLES.includes(p.lifecycle)&&!p.retired&&isRoot(p))){
     const chain:string[]=[];let node:Place|undefined=root,valid=true;
     while(node){if(node.retired||chain.includes(node.id)||chain.length>33){valid=false;break;}
       chain.push(node.id);if(node.parent_id&&!byId.has(node.parent_id)){valid=false;break;}node=node.parent_id?byId.get(node.parent_id):undefined;}
@@ -17,17 +22,25 @@ export function eligibleClosures(places:readonly Place[]):Map<string,Set<string>
   }
   return members;
 }
-async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
+const seedPredicates=(roots:RootSelection)=>roots==='STAGE'?["lifecycle='DEVELOPMENT_ADVANCED'","standalone_lifecycle='DEVELOPMENT_ADVANCED'"]:
+  roots==='APPROVED'?["id IN(SELECT container_place_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND container_place_id IS NOT NULL)",
+    "id IN(SELECT boulder_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND boulder_id IS NOT NULL)"]:['id=ANY($1::uuid[])','id=ANY($1::uuid[])'];
+/** Captures the projection closure for a root selection. Nodes carry `publication` (null for context); v1 strips it. */
+export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'):Promise<ProjectionNodeV2[]>{
+  const [containerSeed,boulderSeed]=seedPredicates(roots),seedIds=typeof roots==='object'?[[...roots.placeIds]]:[];
+  const approvals=new Map<string,ProjectionApprovalV2>();
+  if(roots==='APPROVED')for(const r of (await client.query(`SELECT place_id,approval_id,approved_revision,approved_at,origin FROM rockdev.place_publication_readiness WHERE state='APPROVED'`)).rows)
+    approvals.set(r.place_id,{approvalId:r.approval_id,approvedRevision:Number(r.approved_revision),approvedAt:new Date(r.approved_at).toISOString(),origin:r.origin});
   const places=(await client.query<Place>(`WITH RECURSIVE seeds AS (
     SELECT id,parent_id,kind::text,name,lifecycle::text,ST_AsGeoJSON(label_point)::jsonb geometry,
       CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END extent,
       aggregate_revision,updated_at,source_kind::text source,false scanner_derived,
       (tombstoned_at IS NOT NULL OR lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(id,NULL)) retired
-    FROM rockdev.development_place_containers WHERE lifecycle='DEVELOPMENT_ADVANCED'
+    FROM rockdev.development_place_containers WHERE ${containerSeed}
     UNION ALL SELECT id,parent_place_id,'BOULDER',name,standalone_lifecycle::text,ST_AsGeoJSON(location)::jsonb,NULL,
       aggregate_revision,updated_at,source_kind::text,(creation_origin='DETECTOR' OR position_source='DETECTOR' OR originating_candidate_id IS NOT NULL),
       (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR rockdev.product_place_is_quarantined(NULL,id))
-    FROM rockdev.boulders WHERE place_epoch=2 AND standalone_lifecycle='DEVELOPMENT_ADVANCED'
+    FROM rockdev.boulders WHERE place_epoch=2 AND ${boulderSeed}
   ), closure AS (
     SELECT * FROM seeds UNION
     SELECT p.id,p.parent_id,p.kind::text,p.name,p.lifecycle::text,ST_AsGeoJSON(p.label_point)::jsonb,
@@ -35,12 +48,12 @@ async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
       p.aggregate_revision,p.updated_at,p.source_kind::text,false,
       (p.tombstoned_at IS NOT NULL OR p.lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(p.id,NULL))
     FROM rockdev.development_place_containers p JOIN closure child ON child.parent_id=p.id
-  ) SELECT * FROM closure ORDER BY id LIMIT 10001`)).rows;
+  ) SELECT * FROM closure ORDER BY id LIMIT 10001`,seedIds)).rows;
   if(places.length>10000)throw new Error('projection_place_limit_exceeded');
-  const members=eligibleClosures(places),nodes=new Map<string,ProjectionNodeV1>();
-  for(const p of places){const roots=members.get(p.id);if(!roots)continue;
-    nodes.set(p.id,ProjectionNodeV1Schema.parse({id:p.id,parentId:p.parent_id,kind:p.kind,name:p.name,description:'',lifecycle:p.lifecycle,
-      rootIds:[...roots].sort(),context:!roots.has(p.id),geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
+  const members=eligibleClosures(places,roots==='STAGE'?undefined:roots==='APPROVED'?p=>approvals.has(p.id):p=>seedIds[0]!.includes(p.id)),nodes=new Map<string,ProjectionNodeV2>();
+  for(const p of places){const rootIds=members.get(p.id);if(!rootIds)continue;const root=rootIds.has(p.id);
+    nodes.set(p.id,ProjectionNodeV2Schema.parse({id:p.id,publication:root?approvals.get(p.id)??null:null,parentId:p.parent_id,kind:p.kind,name:p.name,description:'',lifecycle:p.lifecycle,
+      rootIds:[...rootIds].sort(),context:!root,geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
       updatedAt:p.updated_at.toISOString(),details:{},media:[],provenance:{source:p.source,scannerDerived:p.scanner_derived}}));}
   const ids=[...nodes.keys()];if(!ids.length)return [];
   const characteristics=(await client.query(`SELECT coalesce(container_place_id,boulder_id) subject_id,key,payload FROM rockdev.subject_characteristics
@@ -69,7 +82,7 @@ async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
     FROM rockdev.topo_lines WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY id LIMIT 10001`,[drawings.map(d=>d.id)])).rows;
   if(lines.length>10000)throw new Error('projection_problem_limit_exceeded');
   for(const l of lines){const d=drawings.find(d=>d.id===l.drawing_document_id)!,parent=nodes.get(d.boulder_id)!;
-    nodes.set(l.id,{id:l.id,parentId:parent.id,kind:'PROBLEM',name:l.problem_name||l.stable_code,description:l.description??'',lifecycle:null,
+    nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name||l.stable_code,description:l.description??'',lifecycle:null,
       rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Math.max(Number(l.metadata_revision),Number(l.lifecycle_revision)),
       updatedAt:parent.updatedAt,details:{gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
   const approaches=(await client.query(`SELECT a.id,a.payload,a.updated_at FROM rockdev.shared_approaches a
@@ -81,7 +94,7 @@ async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
     for(const path of a.paths.filter(p=>!p.retiredAt)){const owners=a.owners.filter(o=>!o.retiredAt&&o.pathId===path.pathId&&members.has(o.sectorId));
       const roots=[...new Set(owners.flatMap(o=>[...members.get(o.sectorId)!]))].sort();if(!roots.length)continue;
       if(a.parkingId){const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);}
-      nodes.set(path.pathId,{id:path.pathId,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
+      nodes.set(path.pathId,{id:path.pathId,publication:null,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
         geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
         updatedAt:row.updated_at.toISOString(),details:{approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
           characteristics:path.characteristics,preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
@@ -93,25 +106,39 @@ async function captureNodes(client:PoolClient):Promise<ProjectionNodeV1[]>{
       SELECT 1 FROM rockdev.access_parking_place_links l WHERE l.parking_id=p.id AND l.place_id=ANY($1::uuid[]))) ORDER BY p.id LIMIT 10001`,[ids,[...parkingRoots.keys()]])).rows;
   if(parkings.length>10000)throw new Error('projection_parking_limit_exceeded');
   for(const p of parkings){const roots=parkingRoots.get(p.id)??new Set<string>();for(const id of p.links)for(const root of members.get(id)??[])roots.add(root);
-    nodes.set(p.id,{id:p.id,parentId:null,kind:'PARKING',name:p.name,description:p.notes??'',lifecycle:null,rootIds:[...roots].sort(),context:true,geometry:p.geometry,
+    nodes.set(p.id,{id:p.id,publication:null,parentId:null,kind:'PARKING',name:p.name,description:p.notes??'',lifecycle:null,rootIds:[...roots].sort(),context:true,geometry:p.geometry,
       extent:null,revision:Number(p.aggregate_revision),updatedAt:p.updated_at.toISOString(),details:{capacity:p.capacity,provenance:p.provenance},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});}
   return [...nodes.values()].sort((a,b)=>a.id.localeCompare(b.id));
+}
+const toV1=(nodes:readonly ProjectionNodeV2[]):ProjectionNodeV1[]=>nodes.map(({publication:_,...n})=>n);
+/** The first v2 snapshot names the exact v1 revisions it supersedes after the receiver's confirmed head. */
+export function transitionFor(cutoverId:string,confirmedRevision:number,confirmedSha256:string|null,latestRevision:number){
+  if(latestRevision<confirmedRevision)throw new Error('projection_confirmed_head_ahead_of_producer');
+  if(latestRevision-confirmedRevision>100000)throw new Error('projection_transition_gap_limit_exceeded');
+  return {fromContract:ROCKDEV_CATALOG_PROJECTION_V1,cutoverId,confirmedRevision,confirmedSha256,
+    skippedRevisions:Array.from({length:latestRevision-confirmedRevision},(_,i)=>confirmedRevision+1+i)};
 }
 export class CatalogProjectionProducer {
   constructor(private readonly pool:DatabasePool,private readonly origin:string,private readonly token:string){}
   async capture(){const client=await this.pool.connect();try{
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');await client.query("SET LOCAL statement_timeout='30s'");
     if(!(await client.query("SELECT pg_try_advisory_xact_lock(hashtext('rockdev.catalog-projection.capture')) locked")).rows[0].locked){await client.query('ROLLBACK');return;}
-    const state=(await client.query('SELECT * FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
-    if(state.generation===state.captured_generation&&state.last_captured_at&&Date.now()-new Date(state.last_captured_at).getTime()<300000){await client.query('COMMIT');return;}
-    const nodes=await captureNodes(client),contentHash=digest(nodes);
-    if(contentHash!==state.last_content_sha256){
-      const latest=(await client.query('SELECT revision,sha256 FROM rockdev.catalog_projection_snapshots ORDER BY revision DESC LIMIT 1')).rows[0];
+    const state=(await client.query('SELECT * FROM rockdev.catalog_projection_state WHERE singleton')).rows[0],mode=state.contract_mode as ProjectionMode;
+    if(mode==='PAUSED'){await client.query('COMMIT');return;}
+    const latest=(await client.query("SELECT revision,sha256,payload->>'contract' contract FROM rockdev.catalog_projection_snapshots ORDER BY revision DESC LIMIT 1")).rows[0];
+    const transition=mode==='V2'&&latest?.contract!==ROCKDEV_CATALOG_PROJECTION_V2;
+    if(!transition&&state.generation===state.captured_generation&&state.last_captured_at&&Date.now()-new Date(state.last_captured_at).getTime()<300000){await client.query('COMMIT');return;}
+    const captured=await captureNodes(client,mode==='V2'?'APPROVED':'STAGE'),nodes=mode==='V2'?captured:toV1(captured),contentHash=digest(nodes);
+    if(contentHash!==state.last_content_sha256||transition){
       const sourceId=(await client.query('SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton')).rows[0].source_id;
-      const payload=RockdevCatalogProjectionV1Schema.parse({schemaVersion:1,contract:'rockdev.catalog-projection.v1',sourceId,snapshotId:randomUUID(),
-        revision:latest?Number(latest.revision)+1:1,previousSha256:latest?.sha256??null,createdAt:new Date().toISOString(),nodes});
+      const base={sourceId,snapshotId:randomUUID(),revision:latest?Number(latest.revision)+1:1,createdAt:new Date().toISOString()};
+      const payload=mode==='V2'?RockdevCatalogProjectionV2Schema.parse({schemaVersion:2,contract:ROCKDEV_CATALOG_PROJECTION_V2,...base,
+          previousSha256:transition?state.confirmed_sha256??null:latest.sha256,
+          transition:transition?transitionFor(state.cutover_id,Number(state.confirmed_revision),state.confirmed_sha256??null,latest?Number(latest.revision):0):null,nodes})
+        :RockdevCatalogProjectionV1Schema.parse({schemaVersion:1,contract:ROCKDEV_CATALOG_PROJECTION_V1,...base,previousSha256:latest?.sha256??null,nodes});
       const serialized=JSON.stringify(payload);if(Buffer.byteLength(serialized)>30*1024*1024)throw new Error('projection_byte_limit_exceeded');
       await client.query('INSERT INTO rockdev.catalog_projection_snapshots(revision,snapshot_id,payload,sha256) VALUES($1,$2,$3::jsonb,$4)',[payload.revision,payload.snapshotId,serialized,digest(payload)]);
+      await client.query('SELECT rockdev.index_catalog_projection_snapshot($1)',[payload.revision]);
       await client.query('INSERT INTO rockdev.catalog_projection_outbox(revision) VALUES($1)',[payload.revision]);
     }
     await client.query('UPDATE rockdev.catalog_projection_state SET captured_generation=$1,last_content_sha256=$2,last_captured_at=clock_timestamp() WHERE singleton',[state.generation,contentHash]);
@@ -120,16 +147,21 @@ export class CatalogProjectionProducer {
   async deliver(){const client=await this.pool.connect();try{
     await client.query('BEGIN');
     if(!(await client.query("SELECT pg_try_advisory_xact_lock(hashtext('rockdev.catalog-projection.deliver')) locked")).rows[0].locked){await client.query('ROLLBACK');return;}
+    const mode=(await client.query('SELECT contract_mode FROM rockdev.catalog_projection_state WHERE singleton')).rows[0].contract_mode as ProjectionMode;
+    if(mode==='PAUSED'){await client.query('COMMIT');return;}
     const row=(await client.query(`SELECT s.payload,s.sha256,o.revision,o.next_attempt_at FROM rockdev.catalog_projection_outbox o JOIN rockdev.catalog_projection_snapshots s USING(revision)
-      WHERE delivered_at IS NULL ORDER BY o.revision LIMIT 1 FOR UPDATE OF o`)).rows[0];
+      WHERE delivered_at IS NULL AND superseded_at IS NULL ORDER BY o.revision LIMIT 1 FOR UPDATE OF o`)).rows[0];
     if(row&&new Date(row.next_attempt_at).getTime()<=Date.now())try{
-      const p=RockdevCatalogProjectionV1Schema.parse(row.payload);
-      const response=await fetch(new URL('/api/v1/rockdev-projections',this.origin),{method:'POST',headers:{authorization:`Bearer ${this.token}`,'content-type':'application/json'},
+      const v2=mode==='V2';if(v2!==(row.payload.contract===ROCKDEV_CATALOG_PROJECTION_V2))throw new Error('projection_contract_mode_mismatch');
+      const p=v2?RockdevCatalogProjectionV2Schema.parse(row.payload):RockdevCatalogProjectionV1Schema.parse(row.payload);
+      const response=await fetch(new URL(v2?'/api/v2/rockdev-projections':'/api/v1/rockdev-projections',this.origin),{method:'POST',headers:{authorization:`Bearer ${this.token}`,'content-type':'application/json'},
         body:JSON.stringify(p),redirect:'error',signal:AbortSignal.timeout(60000)});
       if(!response.ok){await response.body?.cancel();throw new Error(`projection_delivery_http_${response.status}`);}
-      const receipt=ProjectionReceiptV1Schema.parse(await response.json());
-      if(receipt.sha256!==row.sha256||receipt.snapshotId!==p.snapshotId||receipt.sourceId!==p.sourceId||receipt.revision!==p.revision||receipt.nodeCount!==p.nodes.length)throw new Error('projection_receipt_mismatch');
+      const body=await response.json(),receipt=v2?ProjectionReceiptV2Schema.parse(body):ProjectionReceiptV1Schema.parse(body);
+      if(receipt.sha256!==row.sha256||receipt.snapshotId!==p.snapshotId||receipt.sourceId!==p.sourceId||receipt.revision!==p.revision||receipt.nodeCount!==p.nodes.length||
+        ('skippedRevisions' in receipt&&receipt.skippedRevisions!==('transition' in p?p.transition?.skippedRevisions.length??0:0)))throw new Error('projection_receipt_mismatch');
       await client.query('UPDATE rockdev.catalog_projection_outbox SET delivered_at=clock_timestamp(),receipt=$2,last_error=NULL WHERE revision=$1',[row.revision,JSON.stringify(receipt)]);
+      await client.query('SELECT rockdev.index_catalog_projection_snapshot($1)',[row.revision]);
     }catch(e){await client.query(`UPDATE rockdev.catalog_projection_outbox SET attempts=attempts+1,last_error=$2,
       next_attempt_at=clock_timestamp()+make_interval(secs=>least(3600,5*power(2,least(attempts,9)))::int) WHERE revision=$1`,[row.revision,e instanceof Error?e.message.slice(0,200):'delivery_failed']);}
     await client.query('COMMIT');

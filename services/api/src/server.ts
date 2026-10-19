@@ -10,6 +10,7 @@ import {OsmFeatureSchema} from '@topomare/rockdev-contracts';
 import {ScannerDetectorService} from './rockdev/scanner-detector-service.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {ReviewedFactsService,ReviewedFactsError} from './rockdev/reviewed-facts-service.js';
+import {PlacePublicationService,PublicationError} from './rockdev/publication-service.js';
 import type {ReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
 import {RockdevTrailService} from './rockdev/trail-service.js';
 import {RockdevOfflineTrailSync} from './rockdev/offline-trail-sync.js';
@@ -445,6 +446,7 @@ export function createServer(input: {
     : undefined;
   const scannerDetectors=new ScannerDetectorService(input.pool);
   const reviewedFacts=new ReviewedFactsService(input.pool,input.reviewedFactBoundary);
+  const publication=new PlacePublicationService(input.pool);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const catalogBindings=new RockdevCatalogBindingService(input.pool,input.access,input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
@@ -577,6 +579,7 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
+    if(error instanceof PublicationError)return reply.code(error.status).send({error:error.code,...error.detail});
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
     if(error instanceof RockdevTrailError)return reply.code(error.code==='trail_not_found'?404:error.code==='trail_limit'?413:409)
       .send({error:error.code,message:error.message,...(error.current?{current:error.current}:{})});
@@ -1280,6 +1283,28 @@ export function createServer(input: {
     reply.header('cache-control','private, no-store');
     if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
     try{return await reviewedFacts.approve(actor.topomareUserId,z.object({snapshotId:UuidSchema}).parse(request.params).snapshotId,request.body);}catch(e){return domainError(e,reply);}
+  }));
+  // RockDB publication readiness: explicit curator approval at any active stage, independent of lifecycle.
+  const allowed=async(userId:string,permissionKey:RockdevPermissionKey)=>(await input.access.check({userId,applicationKey:'rockdev',permissionKey})).allowed;
+  const publicationPlace=(request:FastifyRequest)=>z.object({placeId:UuidSchema}).strict().parse(request.params).placeId;
+  server.get('/v1/rockdev/places/:placeId/publication',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    reply.header('cache-control','private, no-store');
+    try{return await publication.status(publicationPlace(request),await allowed(actor.topomareUserId,'rockdev.curate'));}catch(e){return domainError(e,reply);}
+  }));
+  server.get('/v1/rockdev/places/:placeId/publication/preview',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    reply.header('cache-control','private, no-store');
+    try{return await publication.preview(publicationPlace(request),z.object({action:z.enum(['APPROVE','WITHDRAW'])}).strict().parse(request.query).action);}catch(e){return domainError(e,reply);}
+  }));
+  for(const [path,action] of [['approve','APPROVE'],['withdraw','WITHDRAW']] as const)
+    server.post(`/v1/rockdev/places/:placeId/publication/${path}`,{bodyLimit:4096},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+      reply.header('cache-control','private, no-store');
+      if(actor.credentialKind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_review_required'});
+      try{return await publication.mutate(actor.topomareUserId,publicationPlace(request),action,request.body);}catch(e){return domainError(e,reply);}
+    }));
+  server.get('/v1/rockdev/work-feed',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    reply.header('cache-control','private, no-store');
+    const [photo,topo,curate,admin]=await Promise.all((['rockdev.photo.add','rockdev.topo.draw','rockdev.curate','rockdev.admin'] as const).map(key=>allowed(actor.topomareUserId,key)));
+    try{return await publication.workFeed(actor.topomareUserId,{photo:photo!,topo:topo!,curate:curate!,admin:admin!});}catch(e){return domainError(e,reply);}
   }));
   server.post('/internal/v1/reviewed-facts/seal',{bodyLimit:8192,onRequest:async(request,reply)=>{
     reply.header('cache-control','no-store');

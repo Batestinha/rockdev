@@ -54,6 +54,7 @@
     "db:verify": "tsx scripts/verify-migrations.ts",
     "quarantine:e2e": "tsx scripts/quarantine-e2e-places.ts",
     "cutover:collaboration": "tsx scripts/collaboration-cutover.ts",
+    "cutover:catalog-projection": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/catalog-projection-cutover.ts",
     "activate:hierarchy-epoch": "tsx scripts/activate-hierarchy-epoch.ts",
     "retire:active-clients": "tsx scripts/retire-active-clients.ts",
     "dev:api": "npm --workspace @topomare/rockdev-api run dev",
