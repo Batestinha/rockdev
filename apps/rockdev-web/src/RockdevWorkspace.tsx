@@ -1850,8 +1850,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Space wrap size="small" className="rockdev-command-actions">
           {draftCount?<Button onClick={()=>openTaskPanel('work')}>{t('{count} drafts',{count:draftCount})}</Button>:null}
         </Space>
+        {compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
       </Card>
-      <AppliedFilterChips value={filterState} actions={filterActions}/>
+      {!compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
         height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
 

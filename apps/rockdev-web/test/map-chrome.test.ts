@@ -61,7 +61,7 @@ describe("compact map chrome", () => {
     expect(toolbar).not.toContain('t("Show busted")');
     expect(toolbar).not.toContain('CharacteristicFilterControl');
     expect(workspace).toContain('<ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/>');
-    expect(workspace).toContain('<AppliedFilterChips value={filterState} actions={filterActions}/>');
+    expect(workspace).toContain('<AppliedFilterChips value={filterState} actions={filterActions}/>:null}');
     expect(legend).not.toContain('controls.archiveFilter');
     expect(legend).not.toContain("section('characteristics'");
     expect(legend).not.toContain("section('objects'");

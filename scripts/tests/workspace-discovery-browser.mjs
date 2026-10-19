@@ -749,7 +749,7 @@ try {
     const progressReads=()=>requests.filter(r=>r.path.endsWith('/detector/progress')).length;
     const painted=()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return m?.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0;})()");
     const launch=async label=>{
-      await evaluate(`(()=>{const b=[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(label)});if(!b)throw Error('Missing workspace');b.dataset.coverageControl='launcher';})()`);
+      await evaluate(`(()=>{const b=[...document.querySelectorAll('.workspace-panel-launcher button[data-destination],.workspace-account-actions button')].find(b=>b.textContent===${JSON.stringify(label)});if(!b)throw Error('Missing workspace');b.dataset.coverageControl='launcher';})()`);
       await click('[data-coverage-control=launcher]');await evaluate("document.querySelector('[data-coverage-control=launcher]')?.removeAttribute('data-coverage-control')");
     };
     await delay(1300);assert.equal(coverageReads(),0);assert.equal(progressReads(),0);

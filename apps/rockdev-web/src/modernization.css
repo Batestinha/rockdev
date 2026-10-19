@@ -113,8 +113,7 @@ button,input,select,textarea { font:inherit; }
   .workspace-bottom-navigation .workspace-queue-count { position:absolute; top:0; right:8px; }
   .workspace-mobile-sync,.workspace-mobile-propose-fab { display:none!important; }
   .workspace-mobile-view-switch { display:inline-flex; flex:0 1 auto; }
-  .applied-filter-chips { display:none; }
-  .rockdev-command-bar[data-mobile-open="true"] ~ .applied-filter-chips { display:flex; position:fixed; top:calc(var(--rockdev-mobile-chrome-bottom) + 64px); left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right)); z-index:44; }
+  .rockdev-command-bar .applied-filter-chips { flex-basis:100%; }
   .workspace-mobile-navigation { justify-content:flex-end; }
   .app-shell-header { min-height:52px!important; }
   .app-shell-brand h3 { width:auto; overflow:visible; }

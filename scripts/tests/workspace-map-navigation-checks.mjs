@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import {navigationSector,navigationBoulder,navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,
   navigationOtherSector,navigationNeighborBoulder} from './workspace-map-navigation-fixtures.mjs';
 export async function runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint}){
+  // Map visibility filters live in the Filters drawer; open it for each change so the map stays reachable afterwards.
+  const filterClick=async selector=>{
+    await evaluate("document.querySelector('.workspace-filter-toggle').click()");await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));await delay(350);
+    await click(selector);
+    await evaluate("document.querySelector('.ant-drawer-open .ant-drawer-close')?.click()");await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));await delay(350);
+  };
   const map='window.workspaceDiscoveryFixture.map',detail='.workspace-detail-panel:not([hidden])';
   const camera=()=>evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom()])`);
   const title=()=>evaluate(`document.querySelector('${detail} .workspace-panel-title')?.textContent`);
@@ -117,12 +123,12 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await record('overlap-categories-put-rockdev-first-and-expand-only-places-by-default',true);
   await evaluate("document.querySelector('.map-hit-choice').focus()");await delay(100);assert.equal(await camera(),beforeOverlap);
   for(let refresh=0;refresh<3;refresh++){
-  await click('[aria-label="Show Potential · Machine"]');
+  await filterClick('[aria-label="Show Potential · Machine"]');
   await eventually(async()=> (await categories()).length===1);
   assert.deepEqual(await visibleChoices(),[navigationBoulder.name]);
   assert.equal(await title(),'Choose an object','Reconciliation must not silently select the remaining result');
   assert.equal(await camera(),beforeOverlap);
-  await click('[aria-label="Show Potential · Machine"]');
+  await filterClick('[aria-label="Show Potential · Machine"]');
   // A filter change crosses React and the GeoJSON worker. Camera-idle alone
   // does not mean the candidate has been painted and is ready for hit testing.
   await eventually(()=>evaluate(`${map}.queryRenderedFeatures(${map}.project(${JSON.stringify(navigationBoulder.location.coordinates)}),
@@ -151,9 +157,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(!(await markerIds()).includes(navigationBoulder.placeId),'Previous branch children must collapse');
   await record('sibling-vector-opens-and-fits-new-branch-without-zoom-expanding-others',true);
   await tap(navigationNeighborBoulder.location.coordinates);await eventually(async()=>await title()===navigationNeighborBoulder.name);
-  await click('[aria-label="Show Sector objects"]');
+  await filterClick('[aria-label="Show Sector objects"]');
   await eventually(async()=> (await footprints()).some(item=>item.placeId===navigationSector.placeId&&!item.interactive));
-  assert(!(await markerIds()).includes(navigationSector.placeId));await click('[aria-label="Show Sector objects"]');
+  assert(!(await markerIds()).includes(navigationSector.placeId));await filterClick('[aria-label="Show Sector objects"]');
   const beforeClose=await camera();await click(`${detail} [aria-label="Close selection"]`);
   await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).length===0);
   assert.equal(await camera(),beforeClose);
