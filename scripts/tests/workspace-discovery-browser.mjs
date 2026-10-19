@@ -821,7 +821,7 @@ try {
   // Stage visibility lives in the Filters drawer; open it around each change and close it again.
   async function setFilters(open){const current=await evaluate("!!document.querySelector('.ant-drawer-open #workspace-filters, #workspace-filters.ant-drawer-open, .ant-drawer-open .results-filters')");
     if(current!==open)await evaluate(open?"document.querySelector('.workspace-filter-toggle').click()":"document.querySelector('.ant-drawer-open .ant-drawer-close').click()");
-    await eventually(()=>evaluate(`${open?'':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
+    await eventually(()=>evaluate(`${open?'!!':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
   async function toggleStage(){await setFilters(true);await click(switchSelector);await setFilters(false);}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
   async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};

@@ -657,7 +657,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }else if(!scanMapActive&&scanMapWasActive.current&&scanMapSession.current&&compactLayout){setPanelOpen(true);setSheetDetent('near-full');}
     scanMapWasActive.current=scanMapActive;
   },[scanMapActive,compactLayout,prioritySelection.cells,sheetDetent]);
-  useEffect(()=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);},[discoveryNavigation.view,workspace]);
+  // Leaving a Discovery view ends map selection tools, except when a scan-cell selection itself moved there.
+  const scanCellNavigation=useRef(false);
+  useEffect(()=>{setSelectingScanCells(false);setPickingObjects(false);
+    if(scanCellNavigation.current)scanCellNavigation.current=false;else setScanDetailsOpen(false);},[discoveryNavigation.view,workspace]);
 
   const hasSheetSelection=Boolean(authoredTrails.open||selectedPlaceId||selectedDetectorCandidateId||mapHits||mapHitDetail||scanDetailsOpen);
   const openPanelFull=useCallback(()=>{setPanelOpen(true);setSheetDetent('near-full');},[]);
@@ -1118,6 +1121,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setTaskPanel(undefined);setPendingContainerExploreId(undefined);
     setExploreNode(undefined);setScanDetailsOpen(selection.kind==='SCAN_CELL');
     if(selection.kind==='SCAN_CELL'){
+      // Scan-cell details live in Discovery → Activity.
+      if(workspace!=='discovery'||discoveryNavigation.view!=='activity'){scanCellNavigation.current=true;if(discoveryNavigation.view!=='activity')discoveryNavigation.navigate('activity');}
       setWorkspace('discovery');setSelectedScanArea(discoveryProgress.coverage?.features.find(feature=>String(feature.id)===selection.cellId)?.properties);
     }
     openSelectionCard();setMobileSearchOpen(false);if(compactLayout)setLegendOpen(false);setGeographicSelection(undefined);
@@ -1125,7 +1130,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setSelectedPlaceId(selection.kind==='PLACE'?selection.placeId:selection.kind==='HITS'?selection.collection.contextPlaceId:selection.contextPlaceId);setDetailsOpen(selection.kind==='PLACE');
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(selection.kind==='CANDIDATE'?selection.candidateId:undefined);
     setDetectorDetailsOpen(selection.kind==='CANDIDATE');
-  },[openSelectionCard,compactLayout,discoveryProgress.coverage]);
+  },[openSelectionCard,compactLayout,discoveryProgress.coverage,workspace,discoveryNavigation.view,discoveryNavigation.navigate]);
   const navigateMapSelection=useCallback((selection:MapPanelSelection)=>{
     if(!currentPanelSelectionRef.current){
       explorationOrigin.current={view:mainView,trigger:document.activeElement instanceof HTMLElement?document.activeElement:null};
