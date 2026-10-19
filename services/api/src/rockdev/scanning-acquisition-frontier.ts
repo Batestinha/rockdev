@@ -21,14 +21,16 @@ export const scanningEligibleAcquisitionIdsCtes = `WITH automatic_frontier AS MA
   WHERE s.state='ACTIVE' AND rockdev.scanning_stage_allowed(s.stage_id)
     AND NOT c.paused AND rockdev.discovery_automatic_scanning()
 ),ready_manual_batches AS MATERIALIZED (
-  SELECT b.id,b.inputs->>'acquisitionPlanId' plan_id FROM rockdev.scanning_manual_batches b
+  SELECT b.id,b.inputs->>'acquisitionPlanId' plan_id,
+    CASE WHEN b.inputs->>'engine'='POINT_CLOUD_V1' THEN 256 ELSE 0 END halo
+  FROM rockdev.scanning_manual_batches b
   WHERE NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND paused)
     AND rockdev.scanning_manual_ready(b.id)
 ),manual_frontier AS MATERIALIZED (
   SELECT DISTINCT b.plan_id,x.cell_x,y.cell_y FROM ready_manual_batches b
   JOIN rockdev.scanning_manual_cells m ON m.request_id=b.id
-  CROSS JOIN LATERAL generate_series(floor((m.cell_x*512.0-256)/8000)::int,ceil(((m.cell_x+1)*512.0+256)/8000)::int-1) x(cell_x)
-  CROSS JOIN LATERAL generate_series(floor((m.cell_y*512.0-256)/8000)::int,ceil(((m.cell_y+1)*512.0+256)/8000)::int-1) y(cell_y)
+  CROSS JOIN LATERAL generate_series(floor((m.cell_x*512.0-b.halo)/8000)::int,ceil(((m.cell_x+1)*512.0+b.halo)/8000)::int-1) x(cell_x)
+  CROSS JOIN LATERAL generate_series(floor((m.cell_y*512.0-b.halo)/8000)::int,ceil(((m.cell_y+1)*512.0+b.halo)/8000)::int-1) y(cell_y)
   WHERE m.state IN ('PENDING','BLOCKED') AND NOT (m.mask->>'fullyExcluded')::boolean
 ),eligible_ids AS MATERIALIZED (
   SELECT cell.id FROM rockdev.national_acquisition_cells cell

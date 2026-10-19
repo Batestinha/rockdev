@@ -1,4 +1,5 @@
 import {apiRequest} from '@topomare/rockdev-web-ui';
+import {discardResponseBody} from './http-response.js';
 import {OverlayCatalogSchema,OverlayCatalogV2Schema,OverlayFeatureListSchema,OverlayObjectDetailSchema,OverlayObjectPreviewSchema,
   type OverlayObjectRef} from '@topomare/rockdev-contracts';
 export async function overlayRequest(path:string,body?:unknown,signal?:AbortSignal,scanning=false){
@@ -10,7 +11,7 @@ export async function overlayRequest(path:string,body?:unknown,signal?:AbortSign
 }
 export const loadOverlayCatalog=async(signal?:AbortSignal)=>{
   const response=await apiRequest('/v2/rockdev/overlays',{...(signal?{signal}:{})});
-  if(!response.ok)throw Error('Map overlays unavailable');return OverlayCatalogV2Schema.parse(await response.json());
+  if(!response.ok){await discardResponseBody(response);throw Error('Map overlays unavailable');}return OverlayCatalogV2Schema.parse(await response.json());
 };
 export const searchOverlayObjects=async(query:Record<string,string>,signal?:AbortSignal)=>
   OverlayFeatureListSchema.parse(await overlayRequest('/features?'+new URLSearchParams(query),undefined,signal));

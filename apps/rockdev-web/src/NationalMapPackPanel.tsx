@@ -124,7 +124,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
         <Tag color={layerIds.includes(layer.id)?"green":"orange"}>{t(layerIds.includes(layer.id)?"Selected":"Unavailable offline")}</Tag>
         {layer.footprint?<Typography.Text type="secondary">{t("Coverage is limited to mapped source areas")}</Typography.Text>:null}
       </Space>)}
-      <Space wrap><Typography.Text>{t("Maximum zoom")}</Typography.Text><InputNumber min={8} max={19} value={maximumZoom} onChange={v=>{if(v!==null)setZoom(v);}}/>
+      <Space wrap><Typography.Text>{t("Maximum zoom")}</Typography.Text><InputNumber aria-label={t("Maximum zoom")} min={8} max={19} value={maximumZoom} onChange={v=>{if(v!==null)setZoom(v);}}/>
         <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>{t("Prepare area")}</Button></Space>
       <Checkbox checked={includePhotos} disabled={!onSavePhotos} onChange={event=>setIncludePhotos(event.target.checked)}>
         {t("Save protected photos separately with this area")}

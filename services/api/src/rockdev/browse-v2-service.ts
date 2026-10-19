@@ -310,14 +310,15 @@ export class RockdevBrowseV2Service{
           ARRAY['~ Candidate review',candidate.name,candidate.object_id::text],NULL::uuid,candidate.id,NULL::uuid,NULL::uuid,NULL::uuid,
           'UNREVIEWED','ACTIVE',candidate.created_at,NULL::text,NULL::text,NULL::text,candidate.kind,ARRAY[]::uuid[],NULL::uuid,NULL::uuid,'[]'::jsonb,false
         FROM (SELECT DISTINCT ON(effective.object_id) effective.object_id,effective.id,effective.kind,effective.created_at,
-          CASE effective.kind WHEN 'BOULDER' THEN 'Potential boulder' WHEN 'LOW_CLIFF' THEN 'Potential short cliff'
-            ELSE 'Potential rockfall area' END name
+          CASE WHEN effective.kind='BOULDER' THEN 'Potential boulder'
+            WHEN effective.kind IN ('LOW_CLIFF','CLIMBING_FEATURE') THEN 'Potential climbing feature'
+            ELSE 'Potential scouting area' END name
           FROM rockdev.discovery_effective_candidate_read(ARRAY(
             SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
             WHERE $8::uuid[] IS NULL AND $4<>'ARCHIVED' AND ($3::text IS NULL OR $3='UNREVIEWED')
               AND ($1::text='' OR strpos(rockdev.normalize_search_text('Potential boulder'),rockdev.normalize_search_text($1))>0
-                OR strpos(rockdev.normalize_search_text('Potential short cliff'),rockdev.normalize_search_text($1))>0
-                OR strpos(rockdev.normalize_search_text('Potential rockfall area'),rockdev.normalize_search_text($1))>0)
+                OR strpos(rockdev.normalize_search_text('Potential climbing feature'),rockdev.normalize_search_text($1))>0
+                OR strpos(rockdev.normalize_search_text('Potential scouting area'),rockdev.normalize_search_text($1))>0)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)

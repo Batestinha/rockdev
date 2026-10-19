@@ -48,8 +48,16 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       expect(value.progress.acquisition.downloading).toBe(0);
       expect(value.progress.downloads?.recent[0]).toMatchObject({phase:'WAITING_FOR_WORKER',workerAlive:false,totalFiles:1,validatedFiles:0});
       expect(value.coverage.features.some(f=>f.properties.stage==='DOWNLOADING')).toBe(false);
+      // An expired immutable claim cannot be revived by a heartbeat.
+      await c.query('SAVEPOINT expired_heartbeat');
+      await expect(c.query(`INSERT INTO rockdev.dgt_acquisition_claim_heartbeats(id,claim_id,job_id,worker_instance_id,occurred_at,lease_expires_at,evidence_sha256)
+        VALUES($1,$2,$3,$4,clock_timestamp(),clock_timestamp()+interval '5 minutes',$5)`,[randomUUID(),claim,job,worker,sha])).rejects.toThrow();
+      await c.query('ROLLBACK TO SAVEPOINT expired_heartbeat');
+      const liveClaim=randomUUID();
+      await c.query(`INSERT INTO rockdev.dgt_acquisition_claims(id,job_id,worker_instance_id,claimed_at,lease_expires_at,claim_sha256)
+        VALUES($1,$2,$3,clock_timestamp(),clock_timestamp()+interval '5 minutes',$4)`,[liveClaim,job,worker,discoveryDigest(liveClaim)]);
       await c.query(`INSERT INTO rockdev.dgt_acquisition_claim_heartbeats(id,claim_id,job_id,worker_instance_id,occurred_at,lease_expires_at,evidence_sha256)
-        VALUES($1,$2,$3,$4,clock_timestamp(),clock_timestamp()+interval '5 minutes',$5)`,[randomUUID(),claim,job,worker,sha]);
+        VALUES($1,$2,$3,$4,clock_timestamp(),clock_timestamp()+interval '5 minutes',$5)`,[randomUUID(),liveClaim,job,worker,sha]);
       value=await read();
       expect(value.progress.acquisition.downloading).toBe(1);
       expect(value.progress.downloads).toMatchObject({status:'DOWNLOADING',recent:[{phase:'DOWNLOADING',workerAlive:true}]});
@@ -58,8 +66,9 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       expect(value.coverage.features.every(f=>f.properties.stage==='DOWNLOADING')).toBe(true);
       for(const mode of ['COMBINED','LIDAR','VISUAL'] as const)expect(discoveryCoverageStage(value.coverage.features[0]!.properties,mode)).toBe('DOWNLOADING');
       await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
-      expect((await read()).progress.downloads?.status).toBe('PAUSED');
-      expect((await read()).progress.acquisition.downloading).toBe(0);
+      // Pausing admission does not pretend an issued network lease has stopped.
+      expect((await read()).progress.downloads?.status).toBe('DOWNLOADING');
+      expect((await read()).progress.acquisition.downloading).toBe(1);
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       await c.query(`INSERT INTO rockdev.dgt_acquisition_item_validation_evidence(id,job_id,item_ordinal,refreshed_metadata_sha256,validator_kind,validator_sha256,gdal_profile,gdal_evidence_sha256,byte_size,content_sha256,validation_sha256,validated_at)
         VALUES($1,$2,0,$3,'ETAG',$3,'DGT_MDT_50CM_GEOTIFF_V1',$3,100,$3,$3,clock_timestamp())`,[randomUUID(),job,sha]);
@@ -78,6 +87,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       expect((await read()).progress.downloads?.recent[0]?.publishedFiles).toBe(1);
       await c.query(`INSERT INTO rockdev.dgt_acquisition_receipts(id,job_id,schema_version,contract,receipt,receipt_sha256,total_bytes,completed_at)
         VALUES($1,$2,2,'topomare.rockdev.dgt-cdd-acquisition.v2','{}',$3,100,clock_timestamp())`,[randomUUID(),job,sha]);
+      await event('COMPLETED');
       value=await read();
       expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_REGISTRATION',recent:[{phase:'WAITING_FOR_REGISTRATION',workerAlive:false}]});
       expect(value.coverage.summary?.stage).toBe('PREPARING');

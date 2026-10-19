@@ -1,3 +1,4 @@
+import {isolatedDatabaseUrl} from '../../../scripts/lib/backend-integration.mjs';
 import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
 import {randomUUID} from 'node:crypto';
 import {afterAll,describe,it,expect} from 'vitest';
@@ -14,7 +15,7 @@ function claim(d:ReviewedPlaceDraftV1):FactAuthorization{return {schemaVersion:1
 const boundary:ReviewedFactBoundary={verify:async()=>{},deliver:async(_id,p)=>({schemaVersion:2,contract:'catalog.approved-delivery.receipt.v2',
   id:randomUUID(),payloadSha256:reviewedFactDigest(p),idempotencyKey:p.idempotencyKey,receivedAt:new Date().toISOString(),revisionIds:p.facts.map(f=>f.revisionId),through:1})};
 async function fixture(run:(client:PoolClient,db:DatabasePool)=>Promise<void>){
-  if(new URL(url!).pathname!=='/rockdev_scanner_unattended')throw Error('Use the isolated scanner unattended database');
+  isolatedDatabaseUrl();
   const client=await pool!.connect();let serial=0;const stack:string[]=[];
   const scoped={query:async(sql:string,args?:unknown[])=>{
     if(/^BEGIN(?:\s|$)/u.test(sql)){const savepoint=`reviewed_facts_${++serial}`;stack.push(savepoint);return client.query(`SAVEPOINT ${savepoint}`);}

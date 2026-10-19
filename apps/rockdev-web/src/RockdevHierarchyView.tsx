@@ -1,3 +1,4 @@
+import {AccessibleTag} from './AccessibleTag.js';
 import {useLanguage} from './language.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
 import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV4 } from "@topomare/rockdev-contracts";
@@ -49,7 +50,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
           <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong>{place.name}</Typography.Text>
-          <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
+          <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</AccessibleTag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });
       if(branch?.nextCursor||branch?.error)result.push({key:`page:${parent}`,isLeaf:true,selectable:false,title:<Space direction="vertical">

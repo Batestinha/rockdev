@@ -16,7 +16,6 @@ const file=process.env.ROCKDEV_NATIONAL_TEST_DATABASE_FILE;
 describe.skipIf(!file)("verified map delivery PostgreSQL receipts",()=>{
   it("retains READY work, grants only verified bundle reads, and retains one immutable delivery receipt",async()=>{
     await discoveryDatabaseFixture(file!,async owner=>{
-      await owner.query(await readFile(new URL("../../../db/migrations/227_verified_map_pack_delivery.sql",import.meta.url),"utf8"));
       const root=await mkdtemp(join(tmpdir(),"rockdev-delivery-"));
       try{
         const catalog=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(

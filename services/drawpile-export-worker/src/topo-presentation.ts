@@ -92,7 +92,9 @@ export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:
     const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
     const [ax,ay]=label.anchor;
     const candidates:[[number,number],[number,number],[number,number],[number,number]]=[
-      [ax+size*0.3,ay],[ax-boxWidth-size*0.3,ay],
+      // Reserve room for the numeral's own side bearing and outline. At
+      // thumbnail size the visible ink stays within two pixels of the route.
+      [ax+size*0.2,ay],[ax-boxWidth-size*0.2,ay],
       [ax-boxWidth/2,ay-boxHeight-size*0.1],[ax-boxWidth/2,ay+boxHeight+size*0.1],
     ];
     const fits=(x:number,y:number)=>placed.every(([left,top,right,bottom])=>

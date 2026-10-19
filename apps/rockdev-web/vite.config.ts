@@ -4,6 +4,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import {readFileSync,readdirSync,createReadStream,statSync} from 'node:fs';
 import {resolve,sep,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {workflowChunksPlugin} from './workflow-chunks-plugin.js';
 import {navigationRuntimePlugin} from './navigation-runtime-plugin.js';
 
 export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
@@ -28,6 +29,7 @@ export default defineConfig(({ mode,command }) => {
     worker:{format:'es'},
     plugins: [
       react(),
+      workflowChunksPlugin(),
       {name:'rockdev-build-capabilities',generateBundle(){
         this.emitFile({type:'asset',fileName:'rockdev-build.json',source:JSON.stringify({schemaVersion:1,
           sharedApproaches:environment.VITE_ROCKDEV_SHARED_APPROACHES_ENABLED==='true',
@@ -99,7 +101,7 @@ export default defineConfig(({ mode,command }) => {
         },
         injectManifest: {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
-          globIgnores: ['drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
+          globIgnores: ['map-assets/fonts/NotoSans-Regular.ttf','map-assets/fonts/NotoSans-Italic.ttf','drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
         },
       }),

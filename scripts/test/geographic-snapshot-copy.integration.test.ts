@@ -6,6 +6,7 @@ import {gzipSync,gunzipSync} from "node:zlib";
 import pg from "pg";
 import {describe,expect,it} from "vitest";
 import {GeographicCopyReceiptSchema,exportGeographicSnapshot,installGeographicSnapshot} from "../geographic-snapshot-copy.js";
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 
 const credential=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const sha=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
@@ -39,8 +40,8 @@ describe("geographic snapshot COPY contract",()=>{
 // This fixture preserves COPY stream identity: pg.query(CopyStream) must return
 // the stream itself, while ordinary SQL transactions become savepoints.
 async function database(run:(client:pg.PoolClient,pool:pg.Pool)=>Promise<void>) {
-  const url=new URL((await readFile(credential!,"utf8")).trim());
-  if(url.hostname!=="127.0.0.1"||url.port!=="55487"||url.pathname!=="/rockdev")throw new Error("Dedicated COPY fixture database required");
+  const url=isolatedDatabaseUrl();
+  if((await readFile(credential!,"utf8")).trim()!==url.href)throw new Error("Dedicated COPY fixture database required");
   const actual=new pg.Pool({connectionString:url.toString(),max:1}),client=await actual.connect();let sequence=0;const transactions:string[]=[];
   const scoped={query:(sql:string,values?:unknown[])=>{
     if(typeof sql==="string"&&/^BEGIN(?:\s|$)/u.test(sql)){const point=`copy_test_${++sequence}`;transactions.push(point);return client.query(`SAVEPOINT ${point}`);}
@@ -69,6 +70,7 @@ async function seed(client:pg.PoolClient,metadata:ReturnType<typeof source>) {
 describe.skipIf(!credential)("exact geographic COPY PostgreSQL roundtrip",()=>{
   it("exports immutable escaped rows, restores atomically and verifies an identical replay",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-copy-"));
+    console.info(JSON.stringify({owner:'geographic-copy-integration',root,removalCondition:'fixture finally'}));
     try {await database(async(client,pool)=>{
       const metadata=source();await client.query("SAVEPOINT before_copy_source");await seed(client,metadata);
       const receipt=await exportGeographicSnapshot(pool,metadata.snapshot.snapshotId,root,"e".repeat(64));
@@ -86,6 +88,7 @@ describe.skipIf(!credential)("exact geographic COPY PostgreSQL roundtrip",()=>{
   },60000);
   it("rejects foreign row IDs and false island counts without activating any partial snapshot",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-copy-reject-"));
+    console.info(JSON.stringify({owner:'geographic-copy-integration',root,removalCondition:'fixture finally'}));
     try {await database(async(client,pool)=>{
       const metadata=source();await client.query("SAVEPOINT before_invalid_copy");await seed(client,metadata);
       const receipt=await exportGeographicSnapshot(pool,metadata.snapshot.snapshotId,root,"e".repeat(64));

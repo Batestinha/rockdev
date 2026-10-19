@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
-import {chromium,firefox} from 'playwright-core';
+import {chromium,firefox,webkit} from 'playwright-core';
 
 // Real compiled UI, worker installation and activation; only owned, synthetic
 // account/data fixtures. A failed catalog must never hide manual app recovery.
-const root=resolve('apps/rockdev-web/dist');
+const root=resolve(process.env.ROCKDEV_PRODUCTION_BUILD??'apps/rockdev-web/dist');
 const output=resolve(process.env.ROCKDEV_UPDATE_TEST_OUTPUT??'apps/rockdev-web/update-test-results');
 const browserName=process.env.ROCKDEV_TEST_BROWSER??'chromium';
 const serveOnly=process.env.ROCKDEV_UPDATE_SERVE_ONLY==='1';
@@ -43,11 +43,15 @@ else {
   await mkdir(output,{recursive:true});
   const profile=resolve(output,browserName+'-profile');await mkdir(profile);
   console.log(JSON.stringify({ownedBrowserProfile:profile,removalCondition:'runner finally'}));
-  const context=await {chromium,firefox}[browserName].launchPersistentContext(profile,{headless:true,
+  const context=await {chromium,firefox,webkit}[browserName].launchPersistentContext(profile,{headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),
     viewport:{width:390,height:844},serviceWorkers:'allow',
     ...(browserName==='chromium'?{...(process.env.CHROMIUM_BINARY?{executablePath:process.env.CHROMIUM_BINARY}:{}),args:['--no-sandbox']}: {})});
   try{
     const page=await context.newPage(),errors=[];
+    await context.tracing.start({screenshots:true,snapshots:true});
+    page.on('framenavigated',frame=>{if(frame===page.mainFrame())console.log('main navigation',Date.now(),frame.url());});
+    page.on('domcontentloaded',()=>console.log('main DOM ready',Date.now()));
+    page.on('load',()=>console.log('main load',Date.now()));
     page.on('pageerror',error=>errors.push(error.message));
     page.on('console',message=>{if(message.type()==='error')console.log('browser console:',message.text());});
     page.on('requestfailed',request=>console.log('request failed:',request.url(),request.failure()));
@@ -72,6 +76,7 @@ else {
     let dialog=await open();await dialog.waitFor();
     await page.screenshot({path:resolve(output,browserName+'-mobile-update.png'),animations:'disabled'});
     await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
     const retained=async()=>page.evaluate(async()=>{
       const db=await new Promise(resolve=>{const req=indexedDB.open('rockdev-update-regression');req.onsuccess=()=>resolve(req.result);});
       const draft=await new Promise(resolve=>{const req=db.transaction('drafts').objectStore('drafts').get('draft');req.onsuccess=()=>resolve(req.result);});db.close();
@@ -101,5 +106,5 @@ else {
     const receipt={passed:true,browser:browserName,viewport:'390x844',serviceWorker:'real',
       checks:['manual update with catalog 502','cancel without reload','refresh already-current app','activate waiting update','retain IndexedDB draft, map cache and preferences']};
     await writeFile(resolve(output,browserName+'-update.json'),JSON.stringify(receipt,null,2)+'\n');console.log(JSON.stringify(receipt));
-  }finally{await context.close();await rm(profile,{recursive:true});await new Promise(done=>server.close(done));}
+  }finally{await context.tracing.stop({path:resolve(output,browserName+'-trace.zip')});await context.close();await rm(profile,{recursive:true});await new Promise(done=>server.close(done));}
 }

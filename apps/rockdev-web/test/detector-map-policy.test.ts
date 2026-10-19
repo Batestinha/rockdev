@@ -14,7 +14,7 @@ describe("discovery candidate map presentation", () => {
     expect(collection.features).toHaveLength(3);
     expect(new Set(collection.features.map(feature => feature.properties?.iconId)).size).toBe(3);
     expect(collection.features.map(feature => feature.properties?.selected)).toEqual([false,true,false]);
-    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#007b82","#7046a8"]);
+    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#007b82","#1766b4"]);
     expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#faad14","#737373","#1677ff"]);
     expect(collection.features[0]!.properties).toMatchObject({score:.7,modalities:"LIDAR · VISUAL",geologicalDecision:"NO_VETO"});
     expect(detectorCandidatesGeoJson(candidates, undefined, false).features).toEqual([]);

@@ -7,7 +7,7 @@ import {commandScanningSelection,prepareScanningSelectionBatch} from '../src/roc
 export async function selectFixtureCells(c:PoolClient,pool:DatabasePool,actor:string,cells:{x:number;y:number}[]){
   const selectionId=randomUUID();
   let value=await commandScanningSelection(pool,actor,{action:'CREATE',requestId:randomUUID(),selectionId,
-    name:'Owned database fixture',kind:'FRESH',filters:{geology:false,settlements:false},pauseAfterCompletion:false});
+    name:'Owned database fixture',kind:'FRESH',filters:{geology:true,settlements:true},pauseAfterCompletion:false});
   value=await commandScanningSelection(pool,actor,{action:'ADD_CELLS',requestId:randomUUID(),selectionId,
     expectedRevision:value.selection.revision,cells});
   value=await commandScanningSelection(pool,actor,{action:'QUEUE',requestId:randomUUID(),selectionId,

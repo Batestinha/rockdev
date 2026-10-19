@@ -130,6 +130,10 @@ describe.skipIf(!file)("offline replacement journal PostgreSQL boundaries",()=>{
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.topo_contribution.replay"});
       expect(await revisions.processNext()).toMatchObject({status:"SUCCEEDED"});
       expect((await sync.submit(actor,drawing,{})).results[0]).toMatchObject({status:"APPLIED",recordId:candidateLine,assignedNumber:1});
+      const verified=(await owner.query(`SELECT revision.active_line_mapping FROM rockdev.drawing_revisions revision
+        JOIN rockdev.drawing_documents document ON document.latest_verified_revision_id=revision.id
+        WHERE document.photo_id=$1`,[candidate])).rows[0].active_line_mapping;
+      expect(verified).toEqual(expect.arrayContaining([expect.objectContaining({problemId:candidateLine,lineColor:expect.stringMatching(/^#[a-f0-9]{6}$/u)})]));
       await replacements.confirm(actor,replacementId,{});
       granted=false;
       const completed=await sync.submit(actor,confirmation,{});

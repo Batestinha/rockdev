@@ -3,14 +3,14 @@ import {readFile} from "node:fs/promises";
 import type {PoolClient} from "pg";
 import {describe,expect,it} from "vitest";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
-import {discoveryDigest} from "../src/rockdev/discovery-support.js";
+import {discoveryDigest,discoveryUuid} from "../src/rockdev/discovery-support.js";
 import {DiscoveryService} from "../src/rockdev/discovery-service.js";
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE,sha="a".repeat(64);
 type Scan={id:string;source:string;modality:"LIDAR"|"VISUAL"};
-async function scan(c:PoolClient,source:string,options:{modality?:"LIDAR"|"VISUAL";cell?:number;complete?:boolean;older?:boolean;model?:string}={}):Promise<Scan> {
+async function scan(c:PoolClient,source:string,options:{modality?:"LIDAR"|"VISUAL";cell?:number;complete?:boolean;older?:boolean;model?:string;revision?:string}={}):Promise<Scan> {
   const id=randomUUID(),modality=options.modality??"LIDAR",x=options.cell??30720;
-  const payload={configuration:{policyVersion:`fixture-${id}`},
+  const payload={configuration:{policyVersion:options.revision??'retained-evidence-fixture-v1'},
     [modality==="LIDAR"?"terrain":"imagery"]:{source:{sourceId:source,nativeCrs:"EPSG:3763"},cell:{bounds:[x,-25088,x+512,-24576]}},
     ...(options.model?{models:{[modality==="LIDAR"?"lidar":"visual"]:{sha256:options.model}}}:{})};
   await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at,queued_at)
@@ -19,21 +19,21 @@ async function scan(c:PoolClient,source:string,options:{modality?:"LIDAR"|"VISUA
     [id,discoveryDigest(id),JSON.stringify(payload),options.complete===false?"RUNNING":"COMPLETED",options.older??false]);
   return {id,source,modality};
 }
-async function proposal(c:PoolClient,job:Scan,options:{id?:string;objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean;qualifiedLowCliff?:boolean}={}) {
+async function proposal(c:PoolClient,job:Scan,options:{id?:string;createdAt?:string;objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean;qualifiedLowCliff?:boolean}={}) {
   const id=options.id??randomUUID(),objectId=options.objectId??randomUUID(),kind=options.kind??"BOULDER",x=options.x??30800;
   if(!options.objectId) await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
     VALUES($1,$2,ST_Transform(ST_SetSRID(ST_MakePoint($3+1.5,-24998.5),3763),4326),
       ST_Transform(ST_MakeEnvelope($3,-25000,$3+3,-24997,3763),4326))`,[objectId,kind,x]);
   await c.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,
-    location,footprint,score,payload,excluded)
-    SELECT $1::uuid,id,$3,$1::uuid::text,$4,$5,$6,$7,$8,location,footprint,.7,$9,false FROM rockdev.discovery_objects WHERE id=$2`,
+    location,footprint,score,payload,excluded,created_at)
+    SELECT $1::uuid,id,$3,$1::uuid::text,$4,$5,$6,$7,$8,location,footprint,.7,$9,false,coalesce($10::timestamptz,clock_timestamp()) FROM rockdev.discovery_objects WHERE id=$2`,
     [id,objectId,job.id,kind,job.modality,options.engine??(job.modality==="LIDAR"?"GEOMETRY":"OWL_VIT"),job.source,sha,
       JSON.stringify({score:.7,base:options.qualifiedLowCliff?{}:null,sourceFace:null,reasonCodes:[],reviewFlags:[],
         metrics:{heightUncertaintyMetres:null,faceSlopeDegrees:options.qualifiedLowCliff?50:null,baseMeanSlopeDegrees:options.qualifiedLowCliff?5:null,
           baseP90SlopeDegrees:options.qualifiedLowCliff?7:null,baseMaxStepMetres:options.qualifiedLowCliff ? 0.2 : null,
           prominenceMetres:null,areaSquareMetres:9,...(options.omitHeight?{}:{heightMetres:options.height===undefined?3:options.height})},
         geology:{lithologies:[],contexts:[],behavior:[],composition:"UNSPECIFIED",coverage:"MISSING",conflictingObjectEvidence:false},
-        geologicalGate:{decision:"NO_VETO",scoreContribution:0,reasonCodes:[],evidenceIds:[]},exclusionReasons:[]})]);
+        geologicalGate:{decision:"NO_VETO",scoreContribution:0,reasonCodes:[],evidenceIds:[]},exclusionReasons:[]}),options.createdAt??null]);
   return {id,objectId};
 }
 async function observe(c:PoolClient,objectId:string,presence:"PRESENT"|"ABSENT"|"UNCERTAIN",kind="BOULDER") {
@@ -47,6 +47,33 @@ async function current(c:PoolClient,source:string) {
 }
 
 describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)",()=>{
+  it.each(Array.from({length:10},(_,i)=>i))('selects deterministic same-revision evidence across UUID and insertion-order variation %i',async seed=>{
+    await discoveryDatabaseFixture(file!,async c=>{
+      const firstId=discoveryUuid(`stable-evidence-${seed}-a`),secondId=discoveryUuid(`stable-evidence-${seed}-b`),ids=[firstId,secondId];
+      if(seed%2)ids.reverse();
+      const first=await proposal(c,await scan(c,`variation-${seed}-first`),{id:ids[0],createdAt:'2026-09-01T12:00:00Z',height:3});
+      await proposal(c,await scan(c,`variation-${seed}-second`),{id:ids[1],objectId:first.objectId,createdAt:'2026-09-01T12:00:00Z',height:8});
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const rows=(await c.query('SELECT id,object_id FROM rockdev.discovery_effective_candidate_read($1) ORDER BY id',[[first.objectId]])).rows;
+      expect(rows).toEqual([{id:[...ids].sort().at(-1),object_id:first.objectId}]);
+      expect((await c.query('SELECT id,object_id FROM rockdev.discovery_effective_candidates WHERE object_id=$1 ORDER BY id',[first.objectId])).rows).toEqual(rows);
+    });
+  });
+  it('returns separate evidence for two scanner revisions and honors explicit revision selection',async()=>{
+    await discoveryDatabaseFixture(file!,async c=>{
+      const a=await scan(c,'shared-revision-source',{revision:'fixture-revision-a'}),b=await scan(c,'shared-revision-source',{revision:'fixture-revision-b'});
+      const first=await proposal(c,a,{height:3}),second=await proposal(c,b,{objectId:first.objectId,height:8});
+      const bindings=(await c.query('SELECT job_id,revision_id FROM rockdev.discovery_scan_revision_bindings WHERE job_id=ANY($1::uuid[]) ORDER BY job_id',[[a.id,b.id]])).rows;
+      expect(new Set(bindings.map(r=>r.revision_id)).size).toBe(2);
+      const read=async()=>(await c.query('SELECT id FROM rockdev.discovery_effective_candidate_read($1) ORDER BY id',[[first.objectId]])).rows.map(r=>r.id);
+      expect(await read()).toEqual([first.id,second.id].sort());
+      for(const [job,id] of [[a,first.id],[b,second.id]] as const){
+        await c.query("SELECT set_config('rockdev.scanner_revisions',$1,true)",[JSON.stringify([bindings.find(r=>r.job_id===job.id).revision_id])]);
+        expect(await read()).toEqual([id]);
+      }
+      expect((await c.query('SELECT id FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY id',[first.objectId])).rows.map(r=>r.id)).toEqual([first.id,second.id].sort());
+    });
+  });
   it('keeps national and bounded candidate policy identical while allowing narrow status projections',async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const job=await scan(c,randomUUID()),samples=[];

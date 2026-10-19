@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
 export async function runMapPresentationChecks({cdp,evaluate,click,record,eventually}){
-  const stateKey='rockdev-map-underlays-v3',appearanceKey='rockdev-map-presentation-v1';
+  const stateKey='rockdev-map-underlays-v4',appearanceKey='rockdev-map-presentation-v1';
   const map='window.workspaceDiscoveryFixture.map';
   const states=()=>evaluate(`JSON.parse(localStorage.getItem('${stateKey}'))`);
   const appearance=()=>evaluate(`JSON.parse(localStorage.getItem('${appearanceKey}'))`);
@@ -17,21 +17,21 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   };
   const reload=async()=>{
     const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===3`));
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2`));
     await open();
   };
-  await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===3`));
+  await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2`));
   await open();
   const labels=await evaluate("[...document.querySelectorAll('.legend-control-section .ant-segmented-item-label')].map(e=>({label:e.textContent,clipped:e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1,ellipsis:getComputedStyle(e).textOverflow==='ellipsis'}))");
   assert(labels.length>=2&&labels.every(label=>!label.clipped&&!label.ellipsis),'Basemap labels must remain readable at the restored 236px width');
   assert.deepEqual(await states(),[
-    {id:'lneg-rock-types',visible:false,opacity:.65},{id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1},
+    {id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1},
   ]);
   assert.equal((await appearance()).twoD.basemap,'TOPOGRAPHIC');
   const switches=await evaluate("[...document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]')].map(e=>({name:e.getAttribute('aria-label'),on:e.getAttribute('aria-checked')}))");
-  assert.deepEqual(switches,[{name:'Show Rock types',on:'false'},{name:'Show LNEG · Cartas geológicas 1:50 000',on:'false'},{name:'Show Orthophotos',on:'true'}]);
+  assert.deepEqual(switches,[{name:'Show LNEG · Cartas geológicas 1:50 000',on:'false'},{name:'Show Orthophotos',on:'true'}]);
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show Downloaded imagery\"],[aria-label=\"Show DGT orthophotos\"]').length"),0);
-  await record('presentation-defaults-topographic-and-exactly-three-ordered-underlays',true);
+  await record('presentation-defaults-topographic-and-two-ordered-raster-underlays',true);
 
   await evaluate(`window.__presentationNative=${map};undefined`);
   const camera=await evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom(),${map}.getBearing()])`);
@@ -44,13 +44,13 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   await eventually(async()=> (await appearance()).twoD.basemap==='TOPOGRAPHIC');
   await record('basemap-switch-preserves-native-map-and-camera-and-saves-preference',true);
 
-  await click('[aria-label="Move Orthophotos up"]');await click('[aria-label="Move Orthophotos up"]');
+  await click('[aria-label="Move Orthophotos up"]');
   await eventually(async()=> (await states())[0].id==='ortofotos');
   await evaluate("document.querySelector('[role=slider][aria-label=\"Orthophotos opacity\"]').focus()");
   for(let i=0;i<10;i++)for(const type of ['keyDown','keyUp'])
     await cdp('Input.dispatchKeyEvent',{type,key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
   await eventually(async()=> (await states())[0].opacity===.9);
-  await reload();assert.deepEqual((await states()).map(state=>state.id),['ortofotos','lneg-rock-types','lneg-geological-sheets']);
+  await reload();assert.deepEqual((await states()).map(state=>state.id),['ortofotos','lneg-geological-sheets']);
   assert.equal((await states())[0].opacity,.9);
   await click('[aria-label="Show Orthophotos"]');
   await eventually(()=>evaluate("document.querySelector('[data-map-control-section=rasters] > summary').textContent.includes('None')"));
@@ -60,7 +60,7 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
     {id:'discovery-imagery',visible:true,opacity:.72},{id:'lneg-rock-types',visible:false,opacity:.6}]);
   await evaluate(`localStorage.removeItem('${stateKey}');localStorage.setItem('rockdev-map-layers-v2',${JSON.stringify(legacy)});undefined`);
   await reload();
-  assert.deepEqual(await states(),[{id:'lneg-geological-sheets',visible:true,opacity:.4},{id:'ortofotos',visible:true,opacity:.72},{id:'lneg-rock-types',visible:false,opacity:.6}]);
+  assert.deepEqual(await states(),[{id:'lneg-geological-sheets',visible:true,opacity:.4},{id:'ortofotos',visible:true,opacity:.72}]);
   assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('${stateKey}:legacy-backup'))`),{key:'rockdev-map-layers-v2',raw:legacy});
   await click('[aria-label="Show Orthophotos"]');
   assert.equal(await evaluate("localStorage.getItem('rockdev-map-layers-v2')"),legacy,'New preferences must not overwrite rollback-owned state');

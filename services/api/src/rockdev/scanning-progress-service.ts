@@ -241,12 +241,15 @@ export async function scanningNotifications(db:DiscoveryDatabase,actor:string,ra
       AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_notification_reads r WHERE r.actor_user_id=$1 AND r.event_id=e.id)) unread`,[actor])).rows[0]!;
   const rows=(await db.query(`SELECT sequence::int,id,execution_id "executionId",stage_id "stageId",manual_request_id "manualRequestId",
     name,completed_at "completedAt",counts,paused,pause_generation::int "pauseGeneration",
+    (SELECT selection_id FROM rockdev.scanning_selection_batches link WHERE link.batch_id=e.manual_request_id LIMIT 1) "selectionId",
     (sequence<=coalesce((SELECT sequence FROM rockdev.scanning_notification_watermarks WHERE actor_user_id=$1),0)
       OR EXISTS(SELECT 1 FROM rockdev.scanning_notification_reads r WHERE r.actor_user_id=$1 AND r.event_id=e.id)) read
     FROM rockdev.scanning_completion_events e WHERE ($2::bigint IS NULL OR sequence<$2) ORDER BY sequence DESC LIMIT $3`,
     [actor,query.before??null,query.limit+1])).rows;
-  const more=rows.length>query.limit,items=rows.slice(0,query.limit).map(row=>({...row,
-    completedAt:(row.completedAt as Date).toISOString(),href:row.stageId?`/?view=map&panel=discovery&scanningStage=${row.stageId}`:`/?view=map&panel=discovery&manualRequest=${row.manualRequestId}`}));
+  const more=rows.length>query.limit,items=rows.slice(0,query.limit).map(({selectionId,...row})=>({...row,
+    completedAt:(row.completedAt as Date).toISOString(),href:selectionId?
+      `/?view=map&panel=discovery&discoveryView=scans&scanRequest=${selectionId}`:
+      '/?view=map&panel=discovery&discoveryView=activity'}));
   return ScanningNotificationsSchema.parse({items,unread:Number(summary.unread),highWater:Number(summary.high_water),
     nextBefore:more?items.at(-1)!.sequence:null});
 }

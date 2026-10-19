@@ -1,3 +1,6 @@
+import {issueRasterRun} from './selected-raster-fixture.js';
+import {retainVisualRun} from './retained-discovery-fixture.js';
+import type {DatabasePool} from '../src/database.js';
 import { randomUUID } from "node:crypto";
 import { type PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
@@ -14,8 +17,8 @@ import { discoveryScanConfiguration } from "../src/rockdev/discovery-scan-policy
 const file = process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const sha = "a".repeat(64);
 
-const isolated = (run: (client: PoolClient, service: DiscoveryService) => Promise<void>) =>
-  discoveryDatabaseFixture(file!, (client, pool) => run(client, new DiscoveryService(pool)));
+const isolated = (run: (client: PoolClient, service: DiscoveryService,pool:DatabasePool) => Promise<void>) =>
+  discoveryDatabaseFixture(file!, (client, pool) => run(client, new DiscoveryService(pool),pool));
 
 async function polygon(client: PoolClient, bounds: number[]) {
   return (await client.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326))::jsonb geometry`, bounds)).rows[0].geometry;
@@ -61,7 +64,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
   },30_000);
 
   it("publishes connected apron ground below a tall cliff while retaining source and landing artificial exclusions", async () => {
-    await isolated(async(client,service)=>{
+    await isolated(async(client,service,pool)=>{
       await client.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
       const snapshot=randomUUID();
@@ -98,12 +101,8 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
         statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:10,
           minimumLowCliffHeightMetres:2,maximumLowCliffHeightMetres:10,
           apronMinimumSourceHeightExclusiveMetres:20,apronPolicy:"connected-gentle-base-v1"}});
-      const id=randomUUID(),lease=randomUUID(),workSha=discoveryDigest({id,payload});
-      await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,lease_id,lease_until)
-        VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','RUNNING',$4,clock_timestamp()+interval '5 minutes')`,[id,workSha,JSON.stringify(payload),lease]);
-      await service.publish({jobId:id,leaseId:lease,workSha256:workSha,receipt:{schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",
-        runs:[native],artifacts:[],imageDigest:`sha256:${sha}`,resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}});
-      const row=(await client.query("SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[id])).rows[0];
+      const issued=await issueRasterRun(client,pool,service,native);await service.publish(issued);
+      const row=(await client.query('SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1',[issued.jobId])).rows[0];
       const resolved=await service.candidate(row.id);
       expect(resolved).toMatchObject({candidateKind:"CLIFF_TO_APRON",excluded:false,exclusionReasons:[],geologicalDecision:"NO_VETO",
         metrics:{heightMetres:22.8,baseMeanSlopeDegrees:6.2},base:footprint,sourceFace:face});
@@ -170,7 +169,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
   },30_000);
 
   it("publishes nearby separate objects, associates overlapping evidence, and rejects unsupported or unbound receipts", async () => {
-    await isolated(async(client,service)=>{
+    await isolated(async(client,service,pool)=>{
       await client.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       const sourceId=`fixture-${randomUUID()}`,bounds:[number,number,number,number]=[30720,-25088,31232,-24576];
       const payload={terrain:{source:{sourceId,sourceVersion:"v1",nativeCrs:"EPSG:3763",resolutionMetres:.5,
@@ -183,13 +182,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       const run:DiscoveryNativeRun=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
         sourceEvidence:{sourceId,sourceSha256:sha,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:bounds,coreBounds:bounds},
         candidates:[await candidate("one",30800),await candidate("two",30805)],statistics:{}});
-      const issue=async(r:DiscoveryNativeRun,issuedPayload:Record<string,unknown>=payload)=>{
-        const id=randomUUID(),lease=randomUUID(),workSha=discoveryDigest({id,payload:issuedPayload});
-        await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,lease_id,lease_until)
-          VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','RUNNING',$4,clock_timestamp()+interval '5 minutes')`,[id,workSha,JSON.stringify(issuedPayload),lease]);
-        return {jobId:id,leaseId:lease,workSha256:workSha,receipt:{schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",
-          runs:[r],artifacts:[],imageDigest:`sha256:${sha}`,resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}};
-      };
+      const issue=(r:DiscoveryNativeRun)=>issueRasterRun(client,pool,service,r);
       const first=await issue(run);expect((await service.publish(first)).replayed).toBe(false);
       expect((await service.publish(first)).replayed).toBe(true);
       const second=await issue({...run,candidates:[await candidate("same-physical-one",30800.2)]});
@@ -207,45 +200,44 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       const visualPayload={configuration:payload.configuration,imagery:payload.terrain};
       const visualStatistics={windowPixels:256,overlapPixels:128,objectExtentPolicy:"individual-object-extent-v1",scoreThreshold:.03,
         complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v2"};
-      const visual=await issue({...run,modality:"VISUAL",engine:"OWL_VIT",statistics:visualStatistics,candidates:[{...visualCandidate,score:.9}]},visualPayload);
-      await service.publish(visual);
-      const visualRow=(await client.query("SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[visual.jobId])).rows[0];
-      const fused=await service.candidate(visualRow.id);
+      const physical=(await client.query('SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1',[second.jobId])).rows[0];
+      const visualRow=await retainVisualRun(client,{...run,modality:'VISUAL',engine:'OWL_VIT',statistics:visualStatistics,candidates:[{...visualCandidate,score:.9}]},physical.object_id);
+      expect(await service.candidate(visualRow.id)).toBeUndefined();
+      const fused=await service.candidate(physical.id);
       expect(fused?.metrics.heightMetres).toBe(3);expect(fused?.metrics.prominenceMetres).toBe(3);
-      expect(fused?.modalities.toSorted()).toEqual(["LIDAR","VISUAL"]);expect(fused?.score).toBe(.9);
+      expect(fused?.modalities).toEqual(['LIDAR']);expect(fused?.score).toBe(.7);
+      expect((await client.query('SELECT score,modality FROM rockdev.discovery_candidates WHERE id=$1',[visualRow.id])).rows[0]).toEqual({score:.9,modality:'VISUAL'});
 
       const corners=await Promise.all([point(client,bounds[0],bounds[1]),point(client,bounds[2],bounds[3])]);
       const viewport={west:Math.min(...corners.map(p=>p.coordinates[0]))-.001,south:Math.min(...corners.map(p=>p.coordinates[1]))-.001,
         east:Math.max(...corners.map(p=>p.coordinates[0]))+.001,north:Math.max(...corners.map(p=>p.coordinates[1]))+.001};
       const short=await candidate("unverified-short-face",30820);
-      const shortReceipt=await issue({...run,modality:"VISUAL",engine:"OWL_VIT",statistics:visualStatistics,candidates:[{...short,kind:"LOW_CLIFF",
-        metrics:{...short.metrics,heightMetres:null,prominenceMetres:null}}]},visualPayload);
-      await service.publish(shortReceipt);
-      const shortRow=(await client.query("SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[shortReceipt.jobId])).rows[0];
+      const shortRow=await retainVisualRun(client,{...run,modality:'VISUAL',engine:'OWL_VIT',statistics:visualStatistics,candidates:[{...short,kind:'LOW_CLIFF',metrics:{...short.metrics,heightMetres:null,prominenceMetres:null}}]});
       expect((await service.map(viewport)).candidates.some(c=>c.objectId===shortRow.object_id)).toBe(false);
-      expect((await service.map({...viewport,includeExcluded:"true"})).candidates.some(c=>c.objectId===shortRow.object_id)).toBe(true);
-      expect((await service.candidate(shortRow.id))?.exclusionReasons).toContain("SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED");
+      expect((await service.map({...viewport,includeExcluded:"true"})).candidates.some(c=>c.objectId===shortRow.object_id)).toBe(false);
+      expect(await service.candidate(shortRow.id)).toBeUndefined();
+      expect((await client.query("SELECT payload FROM rockdev.discovery_candidates WHERE id=$1",[shortRow.id])).rows[0].payload.metrics.heightMetres).toBeNull();
 
       // Current human assessment and correction are exercised with real
       // verified field-photo bindings in discovery-context.integration.test.ts.
 
-      const changed=await issue({...run,sourceEvidence:{...run.sourceEvidence,sourceSha256:"b".repeat(64)}});
+      const changed=await issue(run);changed.receipt.runs[0]!.sourceEvidence.sourceSha256="b".repeat(64);
       await expect(service.publish(changed)).rejects.toMatchObject({code:"scan_source_binding"});
       expect((await client.query("SELECT count(*)::int n FROM rockdev.discovery_receipts WHERE job_id=$1",[changed.jobId])).rows[0].n).toBe(0);
       await expect(service.publish({...first,receipt:{...first.receipt,runs:[{...run,candidates:[{...run.candidates[0],kind:"SAND"}]}]}})).rejects.toThrow();
-      const stale=await issue(run);
+      const stale=structuredClone(changed);stale.receipt.runs[0]!.sourceEvidence.sourceSha256=(await client.query("SELECT payload#>>'{terrain,sourceManifestSha256}' sha FROM rockdev.discovery_jobs WHERE id=$1",[changed.jobId])).rows[0].sha;
       await expect(service.publish({...stale,leaseId:randomUUID()})).rejects.toMatchObject({code:"lease_lost"});
       const crossed=await polygon(client,[30800,-25000,30804,-24996]);
       [crossed.coordinates[0][1],crossed.coordinates[0][2]]=[crossed.coordinates[0][2],crossed.coordinates[0][1]];
-      const badBase=await issue({...run,candidates:[{...run.candidates[0]!,base:crossed}]});
+      const badBase=structuredClone(stale);badBase.receipt.runs[0]!.candidates=[{...run.candidates[0]!,base:crossed}];
       await expect(service.publish(badBase)).rejects.toMatchObject({code:"candidate_geometry"});
-      const distantFace=await issue({...run,candidates:[{...run.candidates[0]!,sourceFace:await polygon(client,[40000,-25000,40003,-24997])}]});
+      const distantFace=structuredClone(stale);distantFace.receipt.runs[0]!.candidates=[{...run.candidates[0]!,sourceFace:await polygon(client,[40000,-25000,40003,-24997])}];
       await expect(service.publish(distantFace)).rejects.toMatchObject({code:"candidate_geometry"});
       const edge=await candidate("east-boundary",bounds[2]-1.5);
       const nativeX=Number((await client.query("SELECT ST_X(ST_Transform(ST_GeomFromGeoJSON($1),3763)) x",[JSON.stringify(edge.location)])).rows[0].x);
-      const edgeBounds:[number,number,number,number]=[bounds[0],bounds[1],nativeX,bounds[3]];
-      const onBoundary=await issue({...run,candidates:[edge],sourceEvidence:{...run.sourceEvidence,coreBounds:edgeBounds}}, {...payload,terrain:{...payload.terrain,cell:{...payload.terrain.cell,bounds:edgeBounds}}});
-      await expect(service.publish(onBoundary)).rejects.toMatchObject({code:"candidate_geometry"});
+      const onBoundary=structuredClone(stale);onBoundary.receipt.runs[0]!.candidates=[{...edge,location:await point(client,bounds[2]+.01,-24998.5)}];
+      await expect(service.publish(onBoundary)).rejects.toMatchObject({code:'candidate_geometry'});
+
     });
   },30_000);
 });

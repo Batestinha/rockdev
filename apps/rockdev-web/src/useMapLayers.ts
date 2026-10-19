@@ -7,12 +7,13 @@ import {MapLayerCatalogSchema,MapLayerStateSchema,MapLayerInspectionSchema,
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
 import {shareMapLayerIdentity} from './map-layer-identity.js';
+import {discardResponseBody} from './http-response.js';
 function savedLayers(threeD=false):MapLayerState[]{return readUnderlays(localStorage,threeD);}
 export async function inspectMapLayer(id:string,revision:string,coordinates:[number,number][],sourceSha256?:string,signal?:AbortSignal) {
   const q=sourceSha256?'?sourceSha256='+sourceSha256:'';
   const response=await apiRequest(`/v4/rockdev/map-layers/${id}/${revision}/inspect${q}`,{method:'POST',
     headers:{'content-type':'application/json'},body:JSON.stringify({coordinates}),...(signal?{signal}:{})});
-  if(!response.ok)throw Error(`Layer inspection unavailable (${response.status})`);
+  if(!response.ok){await discardResponseBody(response);throw Error(`Layer inspection unavailable (${response.status})`);}
   return MapLayerInspectionSchema.parse(await response.json());
 }
 export function useMapLayers(online:boolean,viewport:{west:number;south:number;east:number;north:number}|undefined,sourceSha256?:string,mapCatalog?:RockdevMapCatalog) {
@@ -42,7 +43,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
 };
     mounted();window.addEventListener(FROZEN_MAP_CHANGED,mounted);return()=>window.removeEventListener(FROZEN_MAP_CHANGED,mounted);},[online]);
   useEffect(()=>{if(!online||!query)return;const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
-    const load=async()=>{try{const r=await apiRequest('/v4/rockdev/map-layers?'+query,{signal:c.signal});if(!r.ok)throw Error(`Map layers unavailable (${r.status})`);
+    const load=async()=>{try{const r=await apiRequest('/v4/rockdev/map-layers?'+query,{signal:c.signal});if(!r.ok){await discardResponseBody(r);throw Error(`Map layers unavailable (${r.status})`);}
       const next=MapLayerCatalogSchema.parse(await r.json());if(c.signal.aborted)return;
       // A transitioned camera publication does not make later network results
       // interruptible automatically. Keep background data off the input lane.

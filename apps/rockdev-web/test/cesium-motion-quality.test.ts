@@ -6,7 +6,7 @@ describe('bounded motion quality',()=>{
   it('does not mistake its own frustum resize for renewed camera motion',async()=>{
     vi.useFakeTimers();const win=new EventTarget();vi.stubGlobal('window',win);vi.stubGlobal('document',new EventTarget());
     const camera={moveStart:new Event(),moveEnd:new Event(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0};
-    const viewer={camera,canvas:new EventTarget(),resolutionScale:1,isDestroyed:()=>false,scene:{requestRender:vi.fn(),postUpdate:new Event()}};
+    const viewer={camera,canvas:new EventTarget(),resolutionScale:1,isDestroyed:()=>false,scene:{requestRender:vi.fn(),postUpdate:new Event(),postRender:new Event()}};
     const remove=attachCesiumMotionQuality(viewer as never,{maximumScreenSpaceError:16} as never,false);
     camera.positionWC.x=1;camera.moveStart.raiseEvent();expect(viewer.resolutionScale).toBe(.35);
     // Even if native moveEnd never arrives, the physical pose settles.
@@ -17,7 +17,7 @@ describe('bounded motion quality',()=>{
   it.each([false,true])('restores full quality after inertia, without disabling collision (mobile=%s)',async mobile=>{
     vi.useFakeTimers();const win=new EventTarget(),doc=new EventTarget();vi.stubGlobal('window',win);vi.stubGlobal('document',doc);
     const viewer={canvas:new EventTarget(),camera:{moveStart:new Event(),moveEnd:new Event(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0},resolutionScale:1,
-      isDestroyed:()=>false,scene:{requestRender:vi.fn(),postUpdate:new Event(),screenSpaceCameraController:{enableCollisionDetection:true}}};
+      isDestroyed:()=>false,scene:{requestRender:vi.fn(),postUpdate:new Event(),postRender:new Event(),screenSpaceCameraController:{enableCollisionDetection:true}}};
     const tiles={maximumScreenSpaceError:mobile?24:16,enableCollision:true};
     const remove=attachCesiumMotionQuality(viewer as never,tiles as never,mobile);
     viewer.canvas.dispatchEvent(new globalThis.Event('pointerdown'));expect(viewer.resolutionScale).toBe(1);
@@ -30,6 +30,6 @@ describe('bounded motion quality',()=>{
     await vi.advanceTimersByTimeAsync(300);expect(viewer.resolutionScale).toBe(1);
     expect(tiles.maximumScreenSpaceError).toBe(mobile?24:16);expect(tiles.enableCollision).toBe(true);
     expect(viewer.scene.screenSpaceCameraController.enableCollisionDetection).toBe(true);
-    remove();expect(vi.getTimerCount()).toBe(0);expect(viewer.camera.moveStart.numberOfListeners).toBe(0);expect(viewer.scene.postUpdate.numberOfListeners).toBe(0);
+    remove();expect(vi.getTimerCount()).toBe(0);expect(viewer.camera.moveStart.numberOfListeners).toBe(0);expect(viewer.scene.postUpdate.numberOfListeners).toBe(0);expect(viewer.scene.postRender.numberOfListeners).toBe(0);
   });
 });

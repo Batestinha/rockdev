@@ -6,10 +6,12 @@ import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {build} from 'esbuild';
-import {chromium,firefox} from 'playwright-core';
+import {chromium,firefox,webkit} from 'playwright-core';
 
+assert(!process.env.ROCKDEV_TEST_BROWSER||['chromium','firefox','webkit'].includes(process.env.ROCKDEV_TEST_BROWSER));
 const repository=path.resolve(import.meta.dirname,'../../..');
 const directory=await mkdtemp(path.join(tmpdir(),'rockdev-offline-permit-browser-'));
+console.log(JSON.stringify({owner:'offline-permit-browser',transientDirectory:directory,removalCondition:'finally'}));
 await build({absWorkingDir:repository,entryPoints:['apps/rockdev-web/test/browser-offline-permit.ts'],
   bundle:true,format:'esm',platform:'browser',target:'es2022',outfile:path.join(directory,'bundle.js'),
   define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'},
@@ -41,11 +43,17 @@ try{
     ['chromium',chromium,{width:1280,height:800}],
     ['mobile chromium',chromium,{width:390,height:844}],
     ['firefox',firefox,{width:1280,height:800}],
+    ...(process.env.ROCKDEV_TEST_WEBKIT==='1'?[['mobile firefox',firefox,{width:390,height:844}],['webkit',webkit,{width:1280,height:800}],['mobile webkit',webkit,{width:390,height:844}]]:[]),
   ]){
-    const browser=name==='firefox'?await engine.launch({headless:true}):
-      await engine.launch({headless:true,executablePath:process.env.CHROMIUM_BINARY??'/usr/lib64/chromium-browser/chromium-browser',args:['--no-sandbox']});
+    if(process.env.ROCKDEV_TEST_BROWSER&&engine.name()!==process.env.ROCKDEV_TEST_BROWSER)continue;
+    // Protected files require a disk-backed context. WebKit's private contexts
+    // expose OPFS but reject getDirectory(), independently of application code.
+    const profile=path.join(directory,'profile-'+name.replaceAll(' ','-'));
+    console.log(JSON.stringify({browser:name,profile,status:'started'}));
+    const context=await engine.launchPersistentContext(profile,{headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),viewport,
+      ...(engine===chromium?{executablePath:process.env.CHROMIUM_BINARY??chromium.executablePath(),args:['--no-sandbox']}:{})});
     try{
-      const page=await browser.newPage({viewport});await page.goto(base);
+      const page=await context.newPage();await page.goto(base);
       await page.waitForFunction(()=>typeof window.verifyOfflinePermit==='function');
       const photoId=await page.evaluate(userId=>window.saveProtectedPhoto(userId),userId);
       await page.route('**/*',route=>route.abort());
@@ -59,7 +67,9 @@ try{
       assert.deepEqual(protectedPhoto.own,[1,2,3,4]);
       assert.equal(protectedPhoto.other,undefined);
       report.push({browser:name,result:outcome,protectedPhoto:'reopened offline in the same account',network:'disabled after enrollment'});
-    }finally{await browser.close();}
+      console.log(JSON.stringify({...report.at(-1),status:'passed'}));
+    }finally{await context.close();}
   }
+  assert(report.length>0,'No selected browser cases were run');
   process.stdout.write(`${JSON.stringify({passed:true,report})}\n`);
 }finally{server.close();await rm(directory,{recursive:true,force:true});}

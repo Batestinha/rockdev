@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict';
 export {currentScanningStatus,currentSelectionCells,currentScanningMutation} from './workspace-current-scanning-fixture.mjs';
 import sharp from 'sharp';
+import Pbf from 'pbf';
+import {ROCK_TYPES_OVERLAY_ID,OverlayCatalogV2Schema} from '@topomare/rockdev-contracts';
 import {ROCK_TYPE_TAXONOMY_VERSION,RockTypeTileV1Schema,MapLayerDescriptorSchema,
   ScanningPlanSchema,ScanningPlanStatusSchema,ScanningManualRequestSchema,ScanningManualOrderRequestSchema,ScanningManualAmendRequestSchema} from '@topomare/rockdev-contracts';
 
 export const regressionId=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const displayRelease=regressionId(501),geologyRelease=regressionId(502);
+export const currentRockOverlayCatalog=OverlayCatalogV2Schema.parse({schemaVersion:2,layers:[{
+  id:ROCK_TYPES_OVERLAY_ID,key:'geology.rock-types',title:'Rock types',group:'CUSTOM',color:'#b7a594',snapshotId:geologyRelease,
+  displayReleaseId:displayRelease,sourceBindings:[{kind:'GEOLOGY',releaseId:geologyRelease,revision:'7'}],geologyRevision:'7',
+  status:'READY',failure:null,selectable:true,sourceUrl:'https://browser-fixture.invalid/geology',metadataUrl:null,
+  attribution:'Local regression geology',license:'Synthetic data',acquiredAt:'2026-10-06T00:00:00.000Z',sourceDate:null,featureCount:1,
+  tiles:`/v2/rockdev/overlays/${ROCK_TYPES_OVERLAY_ID}/${displayRelease}/tiles/{z}/{x}/{y}.mvt`,
+}]});
+const vector=new Pbf();vector.writeMessage(3,(_,layer)=>{
+  layer.writeStringField(1,'objects');layer.writeVarintField(5,4096);layer.writeVarintField(15,2);
+  for(const key of ['rockTypeIds','kind','name'])layer.writeStringField(3,key);
+  for(const value of ['granite','fill','Fixture granite'])layer.writeMessage(4,(_,item)=>item.writeStringField(1,value),null);
+  layer.writeMessage(2,(_,feature)=>{feature.writeVarintField(1,1);feature.writePackedVarint(2,[0,0,1,1,2,2]);feature.writeVarintField(3,3);
+    feature.writePackedVarint(4,[9,0,0,26,8192,0,0,8192,8191,0,15]);},null);
+},null);
+export const currentRockVectorTile=Buffer.from(vector.finish());
 export const rockTypeLayer=MapLayerDescriptorSchema.parse({id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,
   revision:'7',availability:'READY',minimumZoom:8,maximumZoom:15,tiles:'rocktypes://live/{z}/{x}/{y}?revision=7',
   legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',

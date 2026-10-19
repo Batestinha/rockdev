@@ -22,11 +22,20 @@ describe('independent trail request boundaries',()=>{
     const {server,authorize,query}=fixture(),record=createTrailRecord(actor,trailId,fields,new Date().toISOString());
     const body={...fields,trailId,mutationId:randomUUID(),observedAt:new Date().toISOString()};
     const create=vi.spyOn(RockdevTrailService.prototype,'create').mockResolvedValue({mutationId:body.mutationId,record});
-    try{const response=await server.inject({method:'POST',url:'/v1/rockdev/trails',headers,payload:body});
+    try{const response=await server.inject({method:'POST',url:'/v3/rockdev/trails',headers,payload:body});
       expect(response.statusCode).toBe(201);expect(authorize.mock.calls[0]![0]).toMatchObject({permissionKey:'rockdev.curate'});
       expect(create).toHaveBeenCalledWith(actor,body);expect(query).not.toHaveBeenCalled();
-      const csrf=await server.inject({method:'POST',url:'/v1/rockdev/trails',headers:{cookie:headers.cookie},payload:body});
+      const csrf=await server.inject({method:'POST',url:'/v3/rockdev/trails',headers:{cookie:headers.cookie},payload:body});
       expect(csrf.statusCode).toBe(403);expect(create).toHaveBeenCalledTimes(1);
+    }finally{await server.close();}
+  });
+  it.each([1,2])('requires an upgrade for retired v%s trail writes before invoking storage',async version=>{
+    const {server,query,authorize}=fixture();
+    try{
+      const response=await server.inject({method:'POST',url:`/v${version}/rockdev/trails`,headers,
+        payload:{...fields,trailId,mutationId:randomUUID(),observedAt:new Date().toISOString()}});
+      expect(response.statusCode).toBe(426);
+      expect(query).not.toHaveBeenCalled();expect(authorize).not.toHaveBeenCalled();
     }finally{await server.close();}
   });
   it.each([

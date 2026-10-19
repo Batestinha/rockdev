@@ -1,41 +1,23 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {afterAll,beforeAll,beforeEach,describe,it,expect} from 'vitest';
 import type {Map3DBaselineRequest,Map3DProvider} from '@topomare/rockdev-contracts';
 import {Map3DBudgetService} from '../src/rockdev/map-3d-budget-service.js';
-const exec=promisify(execFile);
-const enabled=process.env.ROCKDEV_MAP3D_ISOLATED==='1';
+const connectionString=process.env.ROCKDEV_TEST_DATABASE_URL;
+const enabled=Boolean(connectionString);
 describe.skipIf(!enabled)('v2 provider budgets in a real isolated PostgreSQL server',()=>{
-  const container='rockdev-map3d-budget-'+randomUUID();
-  let owner:pg.Pool,api:pg.Pool,service:Map3DBudgetService,created=false;
+  let owner:pg.Pool,api:pg.Pool,service:Map3DBudgetService;
   const actor={topomareUserId:randomUUID(),credentialKind:'BROWSER_SESSION' as const};
   const sessionId=randomUUID();
   let period:{start:Date;end:Date;cutoff:Date;days:number};
   beforeAll(async()=>{
-    // Exact ownership receipt; no shared volumes, builds, daemon-wide cleanup
-    // or service database. A failed suite removes only this named container.
-    console.info(JSON.stringify({resource:'container',name:container,owner:'map-3d-budget.integration.test',removal:'afterAll'}));
-    await exec('docker',['create','--name',container,'--memory','512m','--memory-swap','512m','--cpus','1','--pids-limit','128',
-      '--tmpfs','/var/lib/postgresql/data','-p','127.0.0.1::5432','-e','POSTGRES_USER=rockdev_owner',
-      '-e','POSTGRES_PASSWORD=isolated-map3d-test-only','-e','POSTGRES_DB=rockdev_map3d_test',
-      'postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f']);created=true;
-    await exec('docker',['start',container]);
-    const {stdout}=await exec('docker',['port',container,'5432/tcp']);
-    const port=Number(stdout.trim().match(/^127\.0\.0\.1:(\d+)$/)?.[1]);if(!port)throw Error('Isolated localhost binding required');
-    const connectionString=`postgresql://rockdev_owner:isolated-map3d-test-only@127.0.0.1:${port}/rockdev_map3d_test`;
+    const url=new URL(connectionString!);
+    if(url.hostname!=='127.0.0.1'||url.pathname!=='/rockdev'||url.port!==process.env.ROCKDEV_TEST_DATABASE_PORT||
+      process.env.ROCKDEV_INTEGRATION_ISOLATED!=='1') throw Error('Owned isolated database required');
     owner=new pg.Pool({connectionString,max:2});
-    let ready=false;for(let i=0;i<60;i++){try{await owner.query('SELECT 1');ready=true;break;}catch{await new Promise(r=>setTimeout(r,250));}}
-    if(!ready)throw Error('Isolated PostgreSQL did not start');
-    await owner.query('CREATE SCHEMA rockdev; CREATE ROLE rockdev_api NOLOGIN; GRANT USAGE ON SCHEMA rockdev TO rockdev_api');
-    for(const file of ['111_google_3d_load_allowances.sql','273_map_3d_provider_budgets.sql']){
-      await owner.query(await readFile(new URL('../../../db/migrations/'+file,import.meta.url),'utf8'));
-    }
     api=new pg.Pool({connectionString,options:'-c role=rockdev_api',max:20});service=new Map3DBudgetService(api);
   },60000);
-  afterAll(async()=>{await api?.end();await owner?.end();if(created){await exec('docker',['rm','--force',container]);console.info(JSON.stringify({removed:container}));}},20000);
+  afterAll(async()=>{await api?.end();await owner?.end();});
   beforeEach(async()=>{
     await owner.query('TRUNCATE rockdev.map_3d_runtime_bindings,rockdev.map_3d_admissions,rockdev.map_3d_development_sessions,rockdev.map_3d_budget_state,rockdev.map_3d_baselines,rockdev.google_3d_load_allowances');
     period=(await owner.query(`WITH p AS (SELECT clock_timestamp() AT TIME ZONE 'America/Los_Angeles' AS now)

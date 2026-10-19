@@ -13,6 +13,9 @@ const Name=z.string().trim().min(1).max(240),Notes=z.string().max(10_000);
 const UniqueIds=z.array(UuidSchema).min(1).max(128).refine(ids=>new Set(ids).size===ids.length,'References must be unique');
 const Characteristics=z.array(ApproachAuthoredCharacteristicSchema).max(2)
   .refine(values=>new Set(values.map(v=>v.key)).size===values.length,'Characteristic keys must be unique');
+export const ApproachExposureRatingSchema=z.enum(['LOW','MODERATE','HIGH']);
+export const ApproachExposureObservationSchema=z.object({rating:ApproachExposureRatingSchema,
+  geometryRevision:Revision,observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict();
 export const ApproachPathInputV3Schema=z.object({pathId:UuidSchema,segmentIds:UniqueIds,
   notes:Notes.default(''),characteristics:Characteristics.default([])}).strict();
 export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characteristics:true}).extend({
@@ -21,6 +24,7 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
   characteristics:z.array(ApproachAuthoredCharacteristicSchema.extend({geometryRevision:Revision,
     status:z.enum(['ACTIVE','NEEDS_REVIEW']),observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict()).max(2),
   retiredAt:IsoDateTimeSchema.optional(),
+  exposure:ApproachExposureObservationSchema.nullable().optional(),
   sectorBindings:z.array(z.object({sectorId:UuidSchema,geometryRevision:Revision,coordinate:ApproachCoordinateSchema,
     status:z.enum(['BOUND','NEEDS_REVIEW'])}).strict()).max(4096).optional(),
 }).strict();
@@ -79,7 +83,8 @@ export const ApproachPathPatchV3Schema=z.object({...Common,selectedSectorIds:Uni
   geometry:z.object({expectedRevision:Revision,segmentIds:UniqueIds}).strict().optional(),
   notes:z.object({expectedRevision:Revision,value:Notes}).strict().optional(),
   characteristics:z.object({expectedRevision:Revision,expectedGeometryRevision:Revision,value:Characteristics}).strict().optional(),
-}).strict().refine(p=>Boolean(p.geometry||p.notes||p.characteristics),'Choose a path component to change');
+  exposure:z.object({expectedRevision:Revision,expectedGeometryRevision:Revision,value:ApproachExposureRatingSchema.nullable()}).strict().optional(),
+}).strict().refine(p=>Boolean(p.geometry||p.notes||p.characteristics||p.exposure),'Choose a path component to change');
 export const ApproachMembershipPatchV3Schema=z.object({...Common,expectedMembershipRevision:Revision,owners:Associations,ownerContext:Contexts,
   newSegments:z.array(ApproachSegmentInputSchema).max(2048).default([]),newPaths:z.array(ApproachPathInputV3Schema).max(128).default([]),
   sharedSegmentRevisions:z.array(z.object({segmentId:UuidSchema,expectedRevision:Revision}).strict()).max(128)

@@ -6,6 +6,8 @@ import { RockdevDgtReleasePolicyService } from "../src/rockdev/dgt-release-polic
 import { discoveryDigest as hash } from "../src/rockdev/discovery-support.js";
 import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 
+import {checkpointAcquisition} from '../src/rockdev/scanning-work-lifecycle.js';
+
 const file = process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("DGT acquisition across approved reader releases", () => {
   it("resumes saved files and receipts under an equivalent reviewed image without altering frozen evidence", async () => {
@@ -67,6 +69,10 @@ describe.skipIf(!file)("DGT acquisition across approved reader releases", () => 
           objectKey: intent.objectKey, gdalProfile: policy.gdalProfile, validatedAt: value.validatedAt, accountId: account, credentialVersion: 1 };
       };
       const objects = [await checkpoint(0)];
+      // Live network claims serialize work, even across an image change.
+      expect(await current.nextAcquisitionJob(worker)).toBeUndefined();
+      await checkpointAcquisition(pool,{claimId:first.claim.claimId,jobId:job.jobId,workerInstanceId:worker,
+        outcome:'YIELDED',reason:'fixture_image_upgrade',itemOrdinal:0});
       await expect(current.nextAcquisitionJob(worker)).rejects.toMatchObject({ code: "policy_drift" });
       await owner.query("RESET ROLE");
       const updated = { ...policy, agentImageDigest: newImage };
@@ -96,14 +102,18 @@ describe.skipIf(!file)("DGT acquisition across approved reader releases", () => 
         evidenceSha256: hash("old worker rejected a stale binding"), occurredAt: new Date().toISOString() });
       expect(await new RockdevDgtAcquisitionService(pool).networkWorkPending(newImage)).toBe(true);
       expect(await new RockdevDgtAcquisitionService(pool).networkWorkPending(unsafe.agentImageDigest)).toBe(false);
+      // Recovery appends a queue event; the following scheduler tick claims it.
+      expect(await current.nextAcquisitionJob(worker)).toBeUndefined();
       const resumed = (await current.nextAcquisitionJob(worker))!;
       expect(resumed.agentImageDigest).toBe(newImage);
       expect(resumed.policySetSha256).toBe(hash([hash(updated)]));
       expect(resumed.policies[0]!.agentImageDigest).toBe(newImage);
-      expect(resumed.claim.claimId).toBe(first.claim.claimId);
+      expect(resumed.claim.claimId).not.toBe(first.claim.claimId);
       expect(resumed.itemValidations).toHaveLength(1);
       expect(resumed.publicationIntents).toHaveLength(1);
       expect((await current.readJob(actor, job.jobId)).state).toBe("QUEUED");
+      await checkpointAcquisition(pool,{claimId:resumed.claim.claimId,jobId:job.jobId,workerInstanceId:worker,
+        outcome:'YIELDED',reason:'fixture_reader_retry'});
       // A broken future reader must not enter an automatic retry loop.
       await old.recordAgentJobEvent({ schemaVersion: 1, contract: "topomare.rockdev.dgt-cdd-agent.v1",
         eventId: randomUUID(), jobId: job.jobId, event: "QUARANTINED", sanitizedFailureCode: "policy_binding_mismatch",

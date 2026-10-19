@@ -41,6 +41,9 @@ describe.skipIf(!file)('physical field after active client retirement',()=>{
         VALUES('rockdev-field-v3',0,'rockdev-field-v3',$1,$2,$3,$4,$5,'APPLIED','MERGIN_NATIVE_EMPTY_V0',0,0,0)`,[mapDigest(native),native.versionManifestSha256,native.merginAuthor,actor,native]);
       await c.query("UPDATE rockdev.intake_batches SET finalized_at=clock_timestamp() WHERE project_id='rockdev-field-v3' AND project_version=0");
       await c.query("UPDATE rockdev.mergin_projects SET last_reconciled_version=0 WHERE id='rockdev-field-v3'");
+      // The owner inserted this batch; finish its deferred checks before changing roles.
+      await c.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await c.query('SET CONSTRAINTS ALL DEFERRED');
       await c.query('SET LOCAL ROLE rockdev_operator');
       const evidence={schemaVersion:1,contract:'topomare.rockdev.active-client-retirement.v1',ingressClosed:true,browserQueuesAcknowledged:true,
         backupManifestSha256:'a'.repeat(64),drainedWorkEvidenceSha256:'a'.repeat(64),acceptedFieldV3EvidenceSha256:'a'.repeat(64),

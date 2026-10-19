@@ -28,19 +28,19 @@ export const candidatePresentation = {
   SCOUTING_AREA: {label:"Bouldering scouting area",observedLabel:"Scouting area",color:"#007b82",group:"LOCATION"},
   BOULDER: { label: "Boulder candidate · earlier scanner", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
   CLIFF_TO_APRON: { label: "Rockfall prospect · earlier scanner", observedLabel: "Scouting area", color: "#007b82", group: "LOCATION" },
-  LOW_CLIFF: { label: "Climbing feature · earlier scanner", observedLabel: "Boulder", color: "#7046a8", group: "DIRECT" },
+  LOW_CLIFF: { label: "Climbing feature · earlier scanner", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
 } as const;
 
 export const candidateGroupPresentation = {
   DIRECT: {
     label: "Climbing-feature candidates",
     description: "Observed geometry suggests a climbing opportunity. Height, faces and landings are evaluated separately; unresolved measurements remain unknown.",
-    kinds: ["BOULDER", "LOW_CLIFF", "CLIMBING_FEATURE"],
+    kinds: ["CLIMBING_FEATURE"],
   },
   LOCATION: {
     label: "Bouldering scouting areas",
     description: "Rock clusters or rock-forming environments suggest an area to explore. Individual boulders, their positions and climbing suitability still need field review.",
-    kinds: ["CLIFF_TO_APRON", "SCOUTING_AREA"],
+    kinds: ["SCOUTING_AREA"],
   },
 } as const;
 
@@ -79,7 +79,7 @@ export function markerImage(
   kind: RockdevPlaceKind | "LOW_CLIFF",
   lifecycle: RockdevPlaceLifecycle,
 ): ImageData {
-  if(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="SEARCH_AREA")return discoveryMarkerImage(kind==="SEARCH_AREA"?"CLIFF_TO_APRON":kind,lifecycle);
+  if(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="SEARCH_AREA")return discoveryMarkerImage(kind==="SEARCH_AREA"?"SCOUTING_AREA":"CLIMBING_FEATURE",lifecycle);
   const size = 80;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -116,7 +116,7 @@ export function markerImage(
 export const mapOverlayPresentation = {
   selectedHalo: { label: "Selected item", color: "#102a43" },
   cluster: { label: "Cluster", color: candidateStatusPresentation.UNREVIEWED.color },
-  navigation: { label: "Safe approach route", color: "#1677ff" },
+  navigation: { label: "Approach path", color: "#1677ff" },
   draft: { label: "Draft marker", color: "#d4380d" },
   profile: { label: "Elevation profile", color: "#d4380d" },
   offlineBounds: { label: "Offline bounds", color: "#389e0d" },

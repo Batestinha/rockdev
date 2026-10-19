@@ -60,13 +60,14 @@ describe("discovery height review presentation",()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true}));
     const direct=html.match(/role="group" aria-label="Climbing-feature candidates">([\s\S]*?)<\/div>/)?.[1];
     const location=html.match(/role="group" aria-label="Bouldering scouting areas">([\s\S]*?)<\/div>/)?.[1];
-    expect(direct).toContain("Boulder candidate · earlier scanner");
-    expect(direct).toContain("Climbing feature · earlier scanner");
+    expect(direct).toContain("Climbing feature");
+    expect(direct).not.toContain("earlier scanner");
     expect(direct).toContain("unresolved measurements remain unknown");
     expect(html).not.toContain("2–10 m");
     expect(html).not.toContain("over 20 m");
     expect(direct).not.toContain("Rockfall prospect · earlier scanner");
-    expect(location).toContain("Rockfall prospect · earlier scanner");
+    expect(location).toContain("Bouldering scouting area");
+    expect(location).not.toContain("earlier scanner");
     expect(location).toContain("Individual boulders, their positions");
     expect(location).not.toContain("Boulder candidate · earlier scanner");
     expect(location).not.toContain("Climbing feature · earlier scanner");

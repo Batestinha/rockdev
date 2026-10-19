@@ -1,3 +1,5 @@
+import {portuguesePaths} from './language-pt-paths.js';
+import {portugueseModernization} from './language-pt-modernization.js';
 import {portugueseScannerUi} from './language-pt-scanner-ui.js';
 import {portugueseSpatialScanner} from './language-pt-spatial-scanner.js';
 import {portugueseMapUpdates} from './language-pt-map-updates.js';
@@ -14,6 +16,12 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  ...portugueseModernization,
+  'Back to list':'Voltar à lista',
+  'Back to map':'Voltar ao mapa',
+  'Previous object':'Objeto anterior',
+  '{count} records loaded':'{count} registos carregados',
+  'Refreshing list…':'A atualizar a lista…',
   'Dataset refresh schedules':'Atualização dos conjuntos de dados',
   'Checks look for new source data. Published dates describe the source; imported dates describe the version available in Rockdev.':'As verificações procuram novos dados de origem. A data de publicação refere-se à origem; a data de importação refere-se à versão disponível em Rockdev.',
   'Dataset':'Conjunto de dados',
@@ -30,6 +38,7 @@ const portuguese: Record<string, string> = {
   'Could not load dataset refresh status':'Não foi possível consultar as atualizações',
   'Could not queue dataset check':'Não foi possível agendar a verificação',
   ...portugueseInterface,
+  ...portuguesePaths,
   ...portugueseDynamicMessages,
   ...portugueseScanning,
   ...portugueseNavigation,
@@ -37,6 +46,33 @@ const portuguese: Record<string, string> = {
   ...portugueseDiscovery,
   ...portugueseSpatialScanner,
   ...portugueseScannerUi,
+  "Approach effort and exposure": "Esforço e exposição da aproximação",
+  "Estimated ascent/descent": "Subida/descida estimadas",
+  "Calculating elevation…": "A calcular o desnível…",
+  "Ascent/descent unknown": "Subida/descida desconhecidas",
+  "Highest known SAC": "Maior grau SAC conhecido",
+  "SAC grade unknown": "Grau SAC desconhecido",
+  "Strolling": "Passeio",
+  "{value1}% ungraded": "{value1}% sem classificação",
+  "Exposure": "Exposição",
+  "Difficulty": "Dificuldade",
+  "Not assessed": "Não avaliada",
+  "Human confirmed": "Confirmada por uma pessoa",
+  "Terrain and difficulty details": "Detalhes do terreno e da dificuldade",
+  "The highest known SAC grade describes the hardest rated section. Exposure requires human assessment.": "O maior grau SAC conhecido descreve o troço classificado mais difícil. A exposição exige avaliação humana.",
+  "Exposure observation": "Observação da exposição",
+  "Current path": "Percurso atual",
+  "The path has changed since this observation.": "O percurso mudou desde esta observação.",
+  "Terrain version": "Versão do terreno",
+  "Sample spacing": "Intervalo de amostragem",
+  "covered": "com cobertura",
+  "ungraded": "sem classificação",
+  "Estimate from display terrain": "Estimativa a partir do terreno de visualização",
+  "Ascent and descent follow the whole path. Small elevation fluctuations are filtered; gaps leave the totals unknown.": "A subida e a descida seguem todo o percurso. Pequenas oscilações de altitude são filtradas; as lacunas deixam os totais desconhecidos.",
+  "Refresh metrics": "Atualizar medidas",
+  "Observed approach exposure": "Exposição observada na aproximação",
+  "I reviewed exposure for the current complete path. Clear the rating to record it as unknown.": "Avaliei a exposição de todo o percurso atual. Limpe a classificação para a registar como desconhecida.",
+  "Additional observed ratings": "Outras classificações observadas",
   "Retry 3D": "Tentar 3D novamente",
   "Some 3D detail could not load. Loaded detail remains visible. Retry 3D to recover missing detail.": "Não foi possível carregar alguns detalhes 3D. Os detalhes carregados continuam visíveis. Tente 3D novamente para recuperar os detalhes em falta.",
   "Some 3D tiles could not be authorized. Loaded detail remains visible.": "Não foi possível autorizar alguns mosaicos 3D. Os detalhes carregados continuam visíveis.",

@@ -1,0 +1,188 @@
+name: UI qualification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      npm_config_cache: ${{ runner.temp }}/rockdev-ui-npm-cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:backend-test-dependencies && npm --workspace @topomare/rockdev-web-ui run build
+      - run: npm --workspace @topomare/rockdev-web run typecheck
+      - name: Frontend unit regression gate
+        run: |
+          mkdir ui-qualification-evidence
+          npm --workspace @topomare/rockdev-web run test -- --maxWorkers=2 --reporter=default --reporter=json \
+            --outputFile="$GITHUB_WORKSPACE/ui-qualification-evidence/unit.json"
+      - name: Browser qualification diagnostics gate
+        run: node --test scripts/ui-qualification/navigation-diagnostics.test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ui-unit-qualification
+          path: ui-qualification-evidence/
+          retention-days: 30
+      - name: Remove owned dependency cache
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/rockdev-ui-npm-cache"
+
+  workspace:
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --max-old-space-size=3072
+      npm_config_cache: ${{ runner.temp }}/rockdev-workspace-npm-cache
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/rockdev-workspace-browsers
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:backend-test-dependencies
+      - name: Install the pinned Chromium browser
+        run: |
+          npx playwright-core install --with-deps chromium
+          node --input-type=module <<'JS'
+          import {appendFileSync} from 'node:fs';
+          import {chromium} from 'playwright-core';
+          const binary=chromium.executablePath();
+          appendFileSync(process.env.GITHUB_ENV, `CHROMIUM_BINARY=${binary}\nROCKDEV_TEST_CHROMIUM=${binary}\n`);
+          JS
+      - name: Current workspace, roles, phone layouts and both offline-field flags
+        run: npm run test:workspace-ui-regressions -- "$GITHUB_WORKSPACE/workspace-ui-evidence"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ui-workspace-qualification
+          path: workspace-ui-evidence/
+          retention-days: 30
+      - name: Remove owned browser and dependency cache directories
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/rockdev-workspace-browsers" "$RUNNER_TEMP/rockdev-workspace-npm-cache"
+
+  browser:
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+      npm_config_cache: ${{ runner.temp }}/rockdev-ui-npm-cache
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/rockdev-ui-browsers
+      AXE_CORE_PATH: ${{ runner.temp }}/rockdev-ui-axe/node_modules/axe-core/axe.min.js
+      VITE_ROCKDEV_SHARED_APPROACHES_ENABLED: 'true'
+      VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED: 'true'
+      VITE_ROCKDEV_OFFLINE_FIELD_ENABLED: 'true'
+      UI_QUAL_ENGINES: ${{ matrix.engine }}
+      UI_QUAL_STRICT: '1'
+      ROCKDEV_TEST_CONTAINER_ENGINE: docker
+      ROCKDEV_TEST_BROWSER: ${{ matrix.engine }}
+      ROCKDEV_TEST_WEBKIT: '1'
+      ROCKDEV_BROWSER_ENGINE: ${{ matrix.engine }}
+      ROCKDEV_BROWSER_BUNDLED: '1'
+      ROCKDEV_UPDATE_TEST_OUTPUT: ${{ github.workspace }}/ui-qualification-evidence/update
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:backend-test-dependencies && npm --workspace @topomare/rockdev-web-ui run build
+      - name: Install the pinned browser and accessibility checker
+        run: |
+          npx playwright-core install --with-deps "${{ matrix.engine }}"
+          npm install --prefix "$RUNNER_TEMP/rockdev-ui-axe" --no-audit --no-fund axe-core@4.11.0
+          node --input-type=module <<'JS'
+          import {appendFileSync} from 'node:fs';
+          import {chromium} from 'playwright-core';
+          appendFileSync(process.env.GITHUB_ENV, `CHROMIUM_BINARY=${chromium.executablePath()}\n`);
+          JS
+      - name: Build the production App
+        run: |
+          mkdir ui-qualification-evidence
+          npm --workspace @topomare/rockdev-web run build -- --outDir "$RUNNER_TEMP/rockdev-ui-build"
+          ln -s "$RUNNER_TEMP/rockdev-ui-build" apps/rockdev-web/dist
+      - name: Production entry, roles, layouts and automated accessibility
+        run: node --import tsx scripts/tests/ui-qualification-browser.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/app"
+      - name: Shared design system and retained workflow navigation
+        run: |
+          node scripts/ui-qualification/design-system.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/design-system"
+          node --import tsx scripts/ui-qualification/modernization.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/modernization"
+      - name: Current-schema browser and API integration
+        run: |
+          node scripts/ui-qualification/with-database.mjs "$RUNNER_TEMP/rockdev-ui-database" \
+            scripts/ui-qualification/fix-regressions.mjs "$RUNNER_TEMP/rockdev-ui-build" \
+            "$GITHUB_WORKSPACE/ui-qualification-evidence/integration"
+      - name: Real service-worker update and retained work
+        run: node apps/rockdev-web/test/application-update-browser.mjs
+      - name: Protected offline permit, photo and replacement journeys
+        run: |
+          node apps/rockdev-web/test/offline-permit-browser.mjs
+          node apps/rockdev-web/test/offline-photo-browser.mjs
+          node apps/rockdev-web/test/offline-replacement-browser.mjs
+      - name: Main map and approach editor
+        run: node apps/rockdev-web/test/main-map-access-browser.mjs
+      - name: Embedded editor lease and recovery
+        run: node apps/rockdev-web/test/drawpile-workflow-browser.mjs
+      - name: Search and browse recovery
+        if: matrix.engine == 'chromium'
+        run: |
+          node apps/rockdev-web/test/search-workflow-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/search"
+          ROCKDEV_MOBILE_LAYOUT=1 node apps/rockdev-web/test/search-workflow-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/search-mobile"
+          node apps/rockdev-web/test/browse-recovery-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/browse"
+      - name: Shared language preferences and approach metrics
+        if: matrix.engine == 'chromium'
+        run: |
+          node apps/rockdev-web/test/language-shell-browser.mjs
+          ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY="$GITHUB_WORKSPACE/ui-qualification-evidence" \
+            node apps/rockdev-web/test/approach-metrics-browser.mjs
+      - name: Clean up the exact owned database resources
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/rockdev-ui-database/resources.json"; then
+            node scripts/ui-qualification/cleanup-database.mjs "$RUNNER_TEMP/rockdev-ui-database/resources.json"
+            mkdir -p ui-qualification-evidence
+            cp "$RUNNER_TEMP/rockdev-ui-database/resources.json" ui-qualification-evidence/database-cleanup.json
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ui-browser-${{ matrix.engine }}
+          path: ui-qualification-evidence/
+          retention-days: 30
+      - name: Remove owned build, browser and dependency directories
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/rockdev-ui-build" "$RUNNER_TEMP/rockdev-ui-browsers" \
+            "$RUNNER_TEMP/rockdev-ui-axe" "$RUNNER_TEMP/rockdev-ui-database" "$RUNNER_TEMP/rockdev-ui-npm-cache"
+          rm -f -- apps/rockdev-web/dist

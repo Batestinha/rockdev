@@ -9,7 +9,9 @@ import {commandScanningSelection,completeScanningSourceRefresh,configureScanning
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {freezeJobPriority} from '../src/rockdev/discovery-priority-service.js';
 import {discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
-import {skipScanningCells} from '../src/rockdev/scanning-progress-service.js';
+import {skipScanningCells,scanningNotifications,reconcileScanningProgress} from '../src/rockdev/scanning-progress-service.js';
+
+import {prepareNativeScanner,nativeFixtureSource} from './native-scanner-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function fixture(c:PoolClient,cells=160){
@@ -32,11 +34,11 @@ const create=async(pool:Parameters<typeof commandScanningSelection>[0],actor:str
 describe.skipIf(!file)('manual-only scanning selections',()=>{
   it('admits only the first explicit selection, retains an immutable admission, and fences cancelled or paused work',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await prepareNativeScanner(c,pool);
       const {actor}=await fixture(c,4);await c.query('SET LOCAL ROLE rockdev_api');
       const service=new DiscoveryService(pool),geography=(await c.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,2048,512,3763),4326))::jsonb g`)).rows[0].g;
-      const registration={source:{sourceId:randomUUID(),sourceVersion:'r1-fixture',nativeCrs:'EPSG:3763',resolutionMetres:.5,analysisAllowed:true,
-        license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:'a'.repeat(64),byteSize:100,metricBounds:[0,0,2048,512]}]},
-        geography,modality:'LIDAR',territory:'MAINLAND',priority:0};
+      const source=nativeFixtureSource([0,0,2048,512]);
+      const registration={source,geography,modality:'LIDAR',territory:'MAINLAND',priority:0};
       expect((await service.register(registration,actor)).queued).toBe(0);
       const selected=[];
       for(const x of [0,2]){
@@ -47,7 +49,7 @@ describe.skipIf(!file)('manual-only scanning selections',()=>{
         await prepareScanningSelectionBatch(c);selected.push(item.selection);
       }
       expect((await service.register(registration,actor)).queued).toBe(1);
-      const job=(await c.query(`SELECT id,payload,rockdev.scanning_job_selected(j) selected FROM rockdev.discovery_jobs j WHERE kind='SCAN'`)).rows[0];
+      const job=(await c.query(`SELECT id,payload,rockdev.scanning_job_selected(j) selected FROM rockdev.discovery_jobs j WHERE kind='SCAN' AND payload#>>'{terrain,source,sourceId}'=$1`,[source.sourceId])).rows[0];
       expect(job.selected).toBe(true);expect(job.payload.terrain.cell.bounds).toEqual([0,0,512,512]);
       const {sha256,...mask}=job.payload.terrain.scanPolicyMask;expect(sha256).toBe(discoveryDigest(mask));
       await freezeJobPriority(c,job.id);await freezeJobPriority(c,job.id);
@@ -88,6 +90,10 @@ describe.skipIf(!file)('manual-only scanning selections',()=>{
       expect(after.items.find(s=>s.id===selections[1]!.id)).toMatchObject({state:'COMPLETED',resolvedCount:1});
       expect((await c.query('SELECT rockdev.scanning_manual_ready($1) first',[selections[0]!.activeBatchId])).rows[0].first).toBe(false);
       expect((await c.query("SELECT count(*)::int count FROM rockdev.scanning_selection_audit WHERE action='COMPLETED'")).rows[0].count).toBe(1);
+      await reconcileScanningProgress(c);
+      const inbox=await scanningNotifications(c,actor,{});
+      expect(inbox.items.some(item=>item.href===`/?view=map&panel=discovery&discoveryView=scans&scanRequest=${selections[1]!.id}`)).toBe(true);
+      expect(inbox.items.every(item=>!item.href.includes('manualRequest=')&&!item.href.includes('scanningStage='))).toBe(true);
     });
   });
 
@@ -121,11 +127,12 @@ describe.skipIf(!file)('manual-only scanning selections',()=>{
       result=await commandScanningSelection(pool,actor,{action:'ADD_CELLS',requestId:randomUUID(),selectionId:id,
         expectedRevision:result.selection.revision,cells});
       expect(result.selection.cellCount).toBe(125);
-      result=await commandScanningSelection(pool,actor,{action:'UPDATE',requestId:randomUUID(),selectionId:id,
-        expectedRevision:result.selection.revision,filters:{geology:false,settlements:false}});
+      // Exclusions are mandatory for current selections and cannot be disabled.
+      await expect(commandScanningSelection(pool,actor,{action:'UPDATE',requestId:randomUUID(),selectionId:id,
+        expectedRevision:result.selection.revision,filters:{geology:false,settlements:false}})).rejects.toThrow();
       result=await commandScanningSelection(pool,actor,{action:'QUEUE',requestId:randomUUID(),selectionId:id,
         expectedRevision:result.selection.revision});
-      expect(result.selection).toMatchObject({state:'QUEUED',cellCount:125,filters:{geology:false,settlements:false}});
+      expect(result.selection).toMatchObject({state:'QUEUED',cellCount:125,filters:{geology:true,settlements:true}});
       expect(result.selection.preparing).toBe(true);
       expect(await prepareScanningSelectionBatch(c)).toBe(64);
       expect((await c.query('SELECT rockdev.scanning_manual_ready($1) ready',[result.selection.activeBatchId])).rows[0].ready).toBe(false);

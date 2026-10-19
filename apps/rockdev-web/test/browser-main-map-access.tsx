@@ -1,3 +1,4 @@
+import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 // Isolated regression fixture: the actual map and editors, with no live account.
 import {useMemo,useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -83,4 +84,4 @@ const style=document.createElement('style');style.textContent=`
   @media(max-width:600px){.access-browser-fixture{display:flex;flex-direction:column}.fixture-map{height:45vh;flex:none}aside{flex:1;min-height:0}}
 `;document.head.append(style);
 publishPreferences({language:'en'});
-createRoot(document.getElementById('root')!).render(<LanguageProvider><Fixture/></LanguageProvider>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><RockdevOfflineProvider session={{authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic access fixture'}}}><Fixture/></RockdevOfflineProvider></LanguageProvider>);

@@ -1,3 +1,5 @@
+import {issueRasterRun} from './selected-raster-fixture.js';
+import {retainVisualRun} from './retained-discovery-fixture.js';
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
@@ -31,21 +33,20 @@ async function candidate(c:PoolClient,x=30800) {
     metrics:{heightMetres:3,heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,baseP90SlopeDegrees:null,
       baseMaxStepMetres:null,prominenceMetres:3,areaSquareMetres:9},score:.7,reasonCodes:["ISOLATED_CONTEXT_FIXTURE"],reviewFlags:["ROCK_MATERIAL_UNVERIFIED"]};
 }
-async function publish(c:PoolClient,service:DiscoveryService,candidates:DiscoveryNativeRun["candidates"],visual=false) {
+async function publish(c:PoolClient,pool:DatabasePool,service:DiscoveryService,candidates:DiscoveryNativeRun["candidates"],visual=false) {
   await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
   const sourceId=`context-fixture-${randomUUID()}`;
   const source={source:{sourceId,sourceVersion:"v1",nativeCrs:"EPSG:3763",resolutionMetres:.5,license:"fixture",attribution:"Fixture",
     analysisAllowed:true,assets:[{fileName:"fixture.tif",sha256:sha,byteSize:100,metricBounds:bounds}]},cell:{bounds,haloMetres:256},sourceManifestSha256:sha};
   const payload={...(visual?{imagery:source}:{terrain:source}),configuration:{}},jobId=randomUUID(),leaseId=randomUUID(),workSha256=discoveryDigest({jobId,payload});
-  await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,lease_id,lease_until)
-    VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','RUNNING',$4,clock_timestamp()+interval '5 minutes')`,[jobId,workSha256,JSON.stringify(payload),leaseId]);
   const run=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:visual?"VISUAL":"LIDAR",engine:visual?"OWL_VIT":"GEOMETRY",
     sourceEvidence:{sourceId,sourceSha256:sha,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:bounds,coreBounds:bounds},candidates,
     statistics:visual?{windowPixels:256,overlapPixels:128,objectExtentPolicy:"individual-object-extent-v1",scoreThreshold:.03,
       complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v2"}:{}});
-  await service.publish({jobId,leaseId,workSha256,receipt:{schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",
-    runs:[run],artifacts:[],imageDigest:`sha256:${sha}`,resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}});
-  return (await c.query<{id:string;object_id:string;stable_key:string}>("SELECT id,object_id,stable_key FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY stable_key",[jobId])).rows;
+  if(visual)return [await retainVisualRun(c,run)];
+  const issued=await issueRasterRun(c,pool,service,run);
+  await service.publish(issued);
+  return (await c.query<{id:string;object_id:string;stable_key:string}>("SELECT id,object_id,stable_key FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY stable_key",[issued.jobId])).rows;
 }
 async function mapContains(c:PoolClient,service:DiscoveryService,objectId:string) {
   const a=await point(c,bounds[0],bounds[1]),b=await point(c,bounds[2],bounds[3]);
@@ -97,7 +98,7 @@ async function fieldObservation(c:PoolClient,pool:DatabasePool,service:Discovery
 describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
   it("executes current readiness and context refresh with the runtime API role",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,service,[shape]);
+      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,pool,service,[shape]);
       await c.query("SET LOCAL ROLE rockdev_api");
       const readiness=(await c.query(PRODUCTION_READINESS_QUERY)).rows[0];
       expect(readiness).toMatchObject({role_name:"rockdev_api",required_schema_present:true,forbidden_authority_schema_present:false,
@@ -114,7 +115,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
       const service=new DiscoveryService(pool),one=await candidate(c),two=await candidate(c,30810);
-      const rows=await publish(c,service,[one,two]),objectIds=rows.map(r=>r.object_id),first=rows.find(r=>r.stable_key===one.stableKey)!;
+      const rows=await publish(c,pool,service,[one,two]),objectIds=rows.map(r=>r.object_id),first=rows.find(r=>r.stable_key===one.stableKey)!;
       const counts=async()=>(await c.query(`SELECT (SELECT count(*)::int FROM rockdev.discovery_jobs) jobs,
         (SELECT count(*)::int FROM rockdev.discovery_receipts) receipts,(SELECT count(*)::int FROM rockdev.discovery_context_assessments) assessments,
         (SELECT count(*)::int FROM rockdev.discovery_context_epochs) epochs`)).rows[0];
@@ -154,9 +155,9 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
   it("applies and restores explicit exclusions while retaining unresolved extents and short-cliff measurement requirements",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const service=new DiscoveryService(pool),normal=await candidate(c),unresolved={...await candidate(c,30810),reviewFlags:["OBJECT_EXTENT_UNRESOLVED"]};
-      const rows=await publish(c,service,[normal,unresolved]);
+      const rows=await publish(c,pool,service,[normal,unresolved]);
       await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,'VISUAL','Isolated bootstrap fixture')",[randomUUID()]);
-      const low=await candidate(c,30820),visual=await publish(c,service,[{...low,kind:"LOW_CLIFF",metrics:{...low.metrics,heightMetres:null,prominenceMetres:null}}],true);
+      const low=await candidate(c,30820),visual=await publish(c,pool,service,[{...low,kind:"LOW_CLIFF",metrics:{...low.metrics,heightMetres:null,prominenceMetres:null}}],true);
       const objectIds=[...rows,...visual].map(r=>r.object_id),first=rows.find(r=>r.stable_key===normal.stableKey)!;
       await refreshDiscoveryContexts(c,{objectIds});
       const exclusion=randomUUID(),region=await polygon(c,[30790,-25010,30840,-24980]),actor=randomUUID();
@@ -171,7 +172,8 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
       expect(await mapContains(c,service,unresolvedRow.object_id)).toBe(false);
       expect((await service.candidate(unresolvedRow.id))?.exclusionReasons).toContain("OBJECT_EXTENT_UNRESOLVED");
       expect(await mapContains(c,service,visual[0]!.object_id)).toBe(false);
-      expect((await service.candidate(visual[0]!.id))?.exclusionReasons).toContain("SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED");
+      expect(await service.candidate(visual[0]!.id)).toBeUndefined();
+      expect((await c.query('SELECT kind,modality FROM rockdev.discovery_candidates WHERE id=$1',[visual[0]!.id])).rows[0]).toEqual({kind:"LOW_CLIFF",modality:"VISUAL"});
       const history=(await c.query("SELECT * FROM rockdev.discovery_context_assessments WHERE object_id=$1 ORDER BY context_epoch",[first.object_id])).rows;
       // Completing the independent imagery scan also refreshes visual context
       // before the later explicit exclusion and its correction.
@@ -189,7 +191,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
 
   it("imports source-bound map descriptions without allowing them to invent a geological veto",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,service,[shape]);
+      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,pool,service,[shape]);
       const sourceId=`fixture-geology-${randomUUID()}`,raw=await packet(c,sourceId,"v1");
       const malicious:GeologicalAssessment={lithologies:[],behavior:[],composition:"SINGLE",coverage:"COVERED",conflictingObjectEvidence:false,
         contexts:[{kind:"VERIFIED_UNSUITABLE_ONLY",suitability:"UNSUITABLE",target:"OBJECT",completeMaterialCharacterization:true,evidence:[{
@@ -254,7 +256,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
 
   it("retains field geology across map updates without using it as a post-scan exclusion",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,service,[shape]);
+      const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,pool,service,[shape]);
       const {actor,observations,request,assessment,evidenceId}=await fieldObservation(c,pool,service,row!.object_id,shape);
       await refreshDiscoveryContexts(c,{objectIds:[row!.object_id]});
       expect((await service.candidate(row!.id))?.geologicalDecision).toBe("NO_VETO");

@@ -69,7 +69,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
       if(privateCamera.current||navigationFollow.current)return;
       const current=bridge.current!.snapshot(),url=new URL(window.location.href);
       url.searchParams.set('map',[...current.center,current.zoom,current.bearing].map(String).join(','));
-      window.history.replaceState(null,'',url);
+      window.history.replaceState(window.history.state,'',url);
     },250);
   };
   const locationLabel=props.locationStatus==='LOADING'?'Finding your location…':props.locationStatus==='DENIED'?'Location permission denied':

@@ -1,5 +1,5 @@
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 import assert from 'node:assert/strict';
-import {readFile,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {readMigrationFiles} from '../migration-files.js';
@@ -8,21 +8,11 @@ import {RockdevTrailService} from '../../services/api/src/rockdev/trail-service.
 import {retainPathSections} from '../../services/api/src/rockdev/path-section-service.js';
 import {OsmContributionService} from '../../services/api/src/rockdev/osm-contribution-service.js';
 import {OsmClient} from '../../services/api/src/rockdev/osm-client.js';
-const url=process.env.ROCKDEV_PATH_FIXTURE_DATABASE_URL;
-assert.equal(url,'postgresql://path_fixture:path-fixture-only@127.0.0.1:55493/rockdev');
+const url=isolatedDatabaseUrl().href;
 const pool=new pg.Pool({connectionString:url,max:4});
 try{
- assert.equal((await pool.query('select current_user')).rows[0].current_user,'path_fixture');
- const exists=(await pool.query("SELECT to_regclass('rockdev.schema_migrations') AS value")).rows[0].value;
- if(!exists){const source=await readFile('scripts/integration-test.sh','utf8'),sql=source.slice(source.indexOf('REVOKE CONNECT, CREATE, TEMPORARY'),source.indexOf('\nSQL\n'));
-  await pool.query(sql);}
- let count=0;
- for(const migration of await readMigrationFiles()){
-  if(exists&&(await pool.query('SELECT 1 FROM rockdev.schema_migrations WHERE version=$1',[migration.version])).rowCount){count++;continue;}
-  if(migration.version.startsWith('236_'))await pool.query(await readFile('scripts/tests/migration-boundary-fixture.sql','utf8'));
-  await pool.query('BEGIN');try{await pool.query(migration.sql);await pool.query('INSERT INTO rockdev.schema_migrations(version,sha256) VALUES($1,$2)',[migration.version,migration.sha256]);await pool.query('COMMIT');count++;}
-  catch(e){await pool.query('ROLLBACK');throw Error(migration.version,{cause:e});}
- }
+ const count=(await pool.query('SELECT count(*)::int n FROM rockdev.schema_migrations')).rows[0].n;
+ assert.equal(count,(await readMigrationFiles()).length);
  const actor=randomUUID(),at=new Date().toISOString(),trailId=randomUUID(),service=new RockdevTrailService(pool);
  const coordinates:[number,number][]=[[-9,38],[-8.999,38.001]];
  const create={trailId,mutationId:randomUUID(),observedAt:at,notes:'',difficulty:null,geometry:{type:'LineString',coordinates}};

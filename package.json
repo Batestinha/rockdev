@@ -20,7 +20,7 @@
     "test:terrain-render": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_build_visualization_terrain.py scripts/test/test_validate_lneg_38b_source.py scripts/test/test_build_lneg_geology_raster.py scripts/test/test_build_mainland_topographic.py scripts/test/test_publish_imagery_overviews.py",
     "test:release-policies": "node --test ops/production/validate-deployment.test.mjs scripts/publish-production-release.test.mjs scripts/release-build-contract.test.mjs scripts/validate-coordinated-epoch.test.mjs vendor/drawpile/release/bootstrap.test.mjs ops/mergin-acceptance/tests/diagnostic-redaction-test.mjs ops/mergin-acceptance/tests/source-evidence-policy-test.mjs && node ops/mergin-acceptance/tests/pinned-container-policy-test.mjs ops/mergin-acceptance/.env.example && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/validate-project.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/tests/project-policy-test.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project-v2/scripts/validate-project.mjs",
     "test:scripts": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-pixel-decoder run build && node --test scripts/test/*.test.mjs && vitest run scripts/test --exclude '**/*.test.mjs'",
-    "test:integration": "npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration",
+    "test:integration": "npm run test:integration:isolated",
     "test:drawpile-browser": "node apps/rockdev-web/test/drawpile-workflow-browser.mjs",
     "test:main-map-access-browser": "node apps/rockdev-web/test/main-map-access-browser.mjs",
     "test:access-v3-upgrade": "node --test scripts/tests/access-v3-retired-upgrade.mjs",
@@ -65,7 +65,13 @@
     "test:3d-cliff-regressions": "node scripts/tests/cliff-navigation-matrix.mjs",
     "test:place-creation-regressions": "node scripts/tests/place-creation-matrix.mjs",
     "test:live-cliff-navigation": "node scripts/tests/live-cliff-navigation.mjs",
-    "test:cesium-mobile-gestures": "node scripts/tests/cliff-navigation-matrix.mjs --gestures 1"
+    "test:cesium-mobile-gestures": "node scripts/tests/cliff-navigation-matrix.mjs --gestures 1",
+    "build:backend-test-dependencies": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build",
+    "test:backend:unit": "npm run build:backend-test-dependencies && node --test scripts/test/backend-integration.test.mjs && node scripts/run-backend-unit.mjs",
+    "test:backend": "bash scripts/backend-test.sh",
+    "test:backend:python": "node scripts/run-backend-python.mjs",
+    "test:backend:scripts": "bash scripts/backend-script-test.sh",
+    "test:approach-metrics": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-web-ui run build && bash scripts/approach-metrics-test.sh"
   },
   "dependencies": {
     "pg": "^8.22.0",
@@ -81,6 +87,7 @@
     "pmtiles": "^4.4.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "es-module-lexer": "1.7.0"
   }
 }

@@ -10,7 +10,7 @@ describe('main-map access editing geometry',()=>{
     expect(value.vertices.filter(v=>!v.drag).slice(0,2).map(v=>v.coordinate)).toEqual([[-9,38],[-8.99,38]]);
   });
   it('shows the owning Sector, pending anchors, preview and Follow snapping radius',()=>{
-    const value=approachMapDraft({center:[-9,38],radiusMetres:25,footprint:{type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]},
+    const value=approachMapDraft({center:[-9,38],radiusMetres:25,free:true,footprint:{type:'Polygon',coordinates:[[[-9,38],[-8.99,38],[-8.99,38.01],[-9,38]]]},
       drawing:{sections:[],anchors:[[-9,38],[-8.995,38]]},candidate:{mode:'FREE',coordinates:[[-9,38],[-8.995,38]]}});
     expect(value.data.features.map(f=>f.properties?.kind)).toEqual(['anchors','candidate','sector','radius','radius']);
   });

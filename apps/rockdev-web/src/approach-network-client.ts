@@ -2,7 +2,8 @@ import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ApproachFollowSectionSchema,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachSnapError,
   approachNetworkShardsForAnchors,canonicalJson,type ApproachCoordinate,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
-import {ApproachWorkerInputSchema,approachBytesDigest,type ApproachWorkerInput} from './approach-network-worker-core.js';
+import {ApproachWorkerInputSchema,approachBytesDigest,verifyApproachShardBlob,type ApproachWorkerInput} from './approach-network-worker-core.js';
+import {approachEdgeKey,type ApproachSection,type ApproachNetworkEdge} from '@topomare/rockdev-contracts';
 import {savedApproachNetwork,savedApproachShard} from './approach-network-offline.js';
 const NETWORK_CACHE='topomare-rockdev-authoring-network-v1';
 const binding=z.object({network:ApproachNetworkBindingSchema.nullable()}).strict();
@@ -42,6 +43,37 @@ export async function loadApproachManifest(network:z.infer<typeof ApproachNetwor
   const manifest=ApproachNetworkManifestSchema.parse(decode(await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/manifest`,network.manifestSha256,8*1024**2,signal)));
   if(manifest.releaseId!==network.releaseId||approachBytesDigest(new TextEncoder().encode(canonicalJson(manifest)))!==network.manifestSha256)
     throw Error('Authoring network manifest differs from its binding');return manifest;
+}
+/** Resolve grades from each section's retained release, never the latest OSM snapshot. */
+export async function loadApproachGradeEdges(sections:readonly ApproachSection[],online:boolean,signal:AbortSignal){
+  const edges=new Map<string,ApproachNetworkEdge>(),read=new Set<string>();let bytes=0;
+  const wantedByRelease=new Map<string,Set<string>>();
+  for(const section of sections)if(section.mode==='FOLLOW'){
+    const wanted=wantedByRelease.get(section.network.manifestSha256)??new Set<string>();
+    for(const step of section.steps)wanted.add(step.edgeId);wantedByRelease.set(section.network.manifestSha256,wanted);
+  }
+  for(const section of sections){if(section.mode!=='FOLLOW')continue;
+    try{
+      const manifest=online?await loadApproachManifest(section.network,signal):savedApproachNetwork(section.network.manifestSha256);
+      if(!manifest)continue;
+      const wanted=wantedByRelease.get(section.network.manifestSha256)!;
+      for(const descriptor of approachNetworkShardsForAnchors(manifest,section.anchors)){
+        const key=section.network.manifestSha256+':'+descriptor.shardId;if(read.has(key))continue;
+        if(read.size>=64||bytes+descriptor.byteSize>32*1024**2)throw Error('Approach grade evidence exceeds its read budget');
+        read.add(key);bytes+=descriptor.byteSize;signal.throwIfAborted();
+        const saved=savedApproachShard(section.network.manifestSha256,descriptor.shardId);
+        const blob=saved??(online?new Blob([await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(section.network.releaseId)}/shards/${encodeURIComponent(descriptor.shardId)}`,
+          descriptor.sha256,descriptor.byteSize,signal)],{type:'application/json'}):undefined);
+        if(!blob)continue;
+        for(const edge of (await verifyApproachShardBlob(manifest,descriptor.shardId,blob)).edges){
+          // Keep all traversed edges needed by this or another section in the same release.
+          if(wanted.has(edge.edgeId))
+            edges.set(approachEdgeKey(section.network.releaseId,section.network.manifestSha256,edge.edgeId),edge);
+        }
+      }
+    }catch{signal.throwIfAborted();/* Missing evidence remains explicitly ungraded. */}
+  }
+  return edges;
 }
 export class ApproachNetworkClient{
   private readonly worker=new Worker(new URL('./approach-network-worker.ts',import.meta.url),{type:'module'});

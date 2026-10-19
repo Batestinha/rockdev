@@ -9,6 +9,7 @@ import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {DiscoveryLearningService} from '../src/rockdev/discovery-learning-service.js';
 import {temporaryArtifactWork,authorizeTemporaryArtifact,recordTemporaryArtifactRemoval} from '../src/rockdev/discovery-storage-service.js';
+import {queueNativeFixture} from './native-scanner-fixture.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 
 async function completedRaster(c:PoolClient,artifact:DiscoveryArtifact){
@@ -75,14 +76,16 @@ describe.skipIf(!file)('Temporary LiDAR raster retirement',()=>{
   expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_storage_retention_events WHERE object_key=$1',
    [artifact.key])).rows[0].n).toBe(6);
  }));
- it('rejects new map publication and leaves scan admission available',async()=>discoveryDatabaseFixture(file!,async c=>{
-  for(const kind of ['PUBLISH_MAP_LAYERS','SCAN']){
-   const id=randomUUID(),hash=discoveryDigest(id);
-   await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory)
-    VALUES($1,$2,$3,$4,$2,'MAINLAND')`,[id,hash,kind,JSON.stringify(kind==='SCAN'?{terrain:{scanPolicyMask:{sha256:hash,fullyExcluded:false}},configuration:{}}:{modality:'LIDAR'})]);
-   expect((await c.query('SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[id])).rows[0])
-    .toEqual(kind==='SCAN'?{state:'QUEUED',failure_code:null}:{state:'CANCELLED',failure_code:'RASTER_MAPS_RETIRED'});
-  }
+ it('rejects new map publication and admits a qualified native scan',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  const {jobs}=await queueNativeFixture(c,pool);
+  expect(jobs).toHaveLength(1);
+  expect((await c.query('SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[jobs[0]!.id])).rows[0])
+    .toEqual({state:'QUEUED',failure_code:null});
+  const id=randomUUID(),hash=discoveryDigest(id);
+  await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory)
+    VALUES($1,$2,'PUBLISH_MAP_LAYERS','{"modality":"LIDAR"}',$2,'MAINLAND')`,[id,hash]);
+  expect((await c.query('SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[id])).rows[0])
+    .toEqual({state:'CANCELLED',failure_code:'SCANNER_POLICY_REPLACED'});
  }));
  it('retains active scan inputs and recovers duplicate removal acknowledgements',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
   const job=randomUUID(),hash=discoveryDigest(job),artifact={key:`discovery/artifacts/sha256/ab/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:200,mediaType:'image/tiff'};

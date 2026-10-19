@@ -1,3 +1,4 @@
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 import './path-osm-postgres.js';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -10,8 +11,7 @@ import {ApproachNetworkService} from '../../services/api/src/rockdev/approach-ne
 import {OsmClient} from '../../services/api/src/rockdev/osm-client.js';
 import {OsmPathBundleService} from '../../services/api/src/rockdev/osm-path-bundle-service.js';
 import {pathPromotionStates,decorateTrailPromotion,trailFullyPromoted} from '../../services/api/src/rockdev/path-promotion-service.js';
-const url=process.env.ROCKDEV_PATH_FIXTURE_DATABASE_URL;
-assert.equal(url,'postgresql://path_fixture:path-fixture-only@127.0.0.1:55493/rockdev');
+const url=isolatedDatabaseUrl().href;
 const pool=new pg.Pool({connectionString:url,max:6});
 try{
  const actor=randomUUID(),sector=randomUUID(),parking=randomUUID(),approachId=randomUUID(),pathId=randomUUID(),componentId=randomUUID(),trailId=randomUUID(),id=randomUUID(),at=new Date().toISOString();
@@ -37,6 +37,13 @@ try{
  await approaches.create(actor,create);
  let access=await approaches.forPlace(actor,sector),approach=access.approaches.find(a=>a.approachId===approachId)!;
  assert.equal(approach.name,'Path fixture sector approach 1');
+ const exposureReview={...common(),selectedSectorIds:[sector],ownerContext:access.ownerContext,
+   exposure:{expectedRevision:approach.paths[0]!.characteristicsRevision,expectedGeometryRevision:approach.paths[0]!.geometryRevision,value:'MODERATE' as const}};
+ const exposureSaved=await approaches.path(actor,approachId,pathId,exposureReview);
+ assert.deepEqual(await approaches.path(actor,approachId,pathId,exposureReview),{...exposureSaved,replayed:true});
+ const exposureBefore=(await approaches.forPlace(actor,sector)).approaches.find(a=>a.approachId===approachId)!.paths[0]!.exposure!;
+ assert.deepEqual(exposureBefore,{rating:'MODERATE',geometryRevision:1,observedAt:at,actorUserId:actor});
+ await assert.rejects(approaches.path(actor,approachId,pathId,{...exposureReview,mutationId:randomUUID()}),/changed/);
  const parkingIds:string[]=[randomUUID(),randomUUID()];
  await Promise.all(parkingIds.map(parkingId=>approaches.createParking(actor,C.RockdevParkingCreateRequestV3Schema.parse({
   ...common(),parkingId,name:' ',placeIds:[sector],location:{type:'Point',coordinates:coordinates[0]},provenance:{source:'MANUAL'}}))));
@@ -76,6 +83,11 @@ try{
  const updated=await trails.get(trailId);assert.equal(updated.revision,2);assert.equal(updated.sections!.length,2);assert.equal(updated.difficulty,'T2');assert.equal(updated.notes,'Keep this trail history');
  access=await approaches.forPlace(actor,sector);approach=access.approaches.find(a=>a.approachId===approachId)!;
  assert.equal(approach.parkingId,parking);assert.equal(approach.segments[0]!.sections.length,2);assert.equal(approach.paths[0]!.notes,'Keep approach notes');assert.deepEqual(approach.paths[0]!.coordinates,coordinates);
+ assert.deepEqual(approach.paths[0]!.exposure,exposureBefore);
+ assert.notEqual(approach.paths[0]!.exposure!.geometryRevision,approach.paths[0]!.geometryRevision);
+ const grades=C.approachGradeSummary(approach.segments.flatMap(s=>s.sections));
+ assert.equal(grades.highestKnownGrade,'T2');assert.equal(grades.complete,true);
+ assert.deepEqual(grades.distribution.map(value=>value.grade),['T1','T2']);
  const right=await network.get(split.upserts[1]!.metadata.segmentId),bad=structuredClone(right);bad.coordinates[bad.coordinates.length-1]=[-8.9989,38.001];bad.metadata.revision++;
  await assert.rejects(network.edit(actor,{...common(),replacements:[],upserts:[{expectedRevision:1,metadata:bad.metadata,coordinates:bad.coordinates,topology:bad.topology}]}),/sector boundary/);
  assert.equal((await network.get(right.metadata.segmentId)).metadata.revision,1);assert.equal((await trails.get(trailId)).revision,2);

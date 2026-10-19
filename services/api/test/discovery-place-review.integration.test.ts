@@ -53,13 +53,14 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
       await expect(places.reviewDiscoveryCandidate(actor,candidate,request(stage))).rejects.toMatchObject({code:'invalid_place_kind'});
     });
   });
-  it.each(['LOW_CLIFF','CLIFF_TO_APRON'])('records %s as a search area, preserving candidate kind',async kind=>{
+  it.each(['LOW_CLIFF','CLIFF_TO_APRON'])('maps historical %s to the current physical model, preserving candidate provenance',async kind=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate}=await seed(c,kind);
       await c.query('SET LOCAL ROLE rockdev_api');
       const result=await places.reviewDiscoveryCandidate(actor,candidate,request('POTENTIAL_UNVISITED'));
-      expect(result.place).toMatchObject(kind==='LOW_CLIFF'?{kind:'BOULDER',featureKind:'LOW_CLIFF',lifecycle:'POTENTIAL_UNVISITED'}:{kind:'SEARCH_AREA',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
-      expect(await new DiscoveryService(pool).candidate(candidate)).toMatchObject({candidateKind:kind,reviewedPlaceId:result.place.placeId});
+      expect(result.place).toMatchObject(kind==='LOW_CLIFF'?{kind:'BOULDER',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED'}:{kind:'SEARCH_AREA',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
+      expect(await new DiscoveryService(pool).candidate(candidate)).toMatchObject({candidateKind:kind==='LOW_CLIFF'?'BOULDER':kind,reviewedPlaceId:result.place.placeId});
+      expect((await c.query('SELECT kind FROM rockdev.discovery_candidates WHERE id=$1',[candidate])).rows).toEqual([{kind}]);
     });
   });
   it.each(['BOULDER','LOW_CLIFF'])('keeps reviewed %s evidence after an empty rescan and reuses its identity for field work',async kind=>{

@@ -1,3 +1,4 @@
+import {OSM_LABEL_LIMIT_3D} from '@topomare/rockdev-contracts';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import Pbf from 'pbf';
 import {loadOsmSceneFeatures} from '../src/osm-overlay-features.js';
@@ -20,7 +21,7 @@ describe('cooperative vector decoding',()=>{
     getZxy.mockResolvedValue({data:tile()});let clock=0;vi.spyOn(performance,'now').mockImplementation(()=>clock+=3);
     const yieldForWork=vi.fn(async()=>{});
     const result=await loadOsmSceneFeatures(catalog as never,view,[],{names:true,pois:false,buildings:false},new AbortController().signal,yieldForWork);
-    expect(result.features).toHaveLength(512);expect(yieldForWork.mock.calls.length).toBeGreaterThan(20);
+    expect(result.features).toHaveLength(OSM_LABEL_LIMIT_3D);expect(result.limited).toBe(true);expect(yieldForWork.mock.calls.length).toBeGreaterThan(20);
   });
   it('honors cancellation between decode batches',async()=>{
     getZxy.mockResolvedValue({data:tile()});let clock=0;vi.spyOn(performance,'now').mockImplementation(()=>clock+=3);

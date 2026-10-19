@@ -1,3 +1,6 @@
+import {applicationTheme} from '../src/application-theme.js';
+import {useCallback,useState} from 'react';
+import {NotificationCenter} from '../src/NotificationCenter.js';
 import './osm-fixture.js';
 import {labelBrowserProof} from './label-browser-proof.js';
 (window as unknown as {labelBrowserProof:typeof labelBrowserProof}).labelBrowserProof=labelBrowserProof;
@@ -5,8 +8,7 @@ import {labelBrowserProof} from './label-browser-proof.js';
 // and network fixtures supplied by the runner. No authentication or field writes.
 import {AppShell} from '../../../packages/web-ui/src/shell.js';
 import { createRoot } from "react-dom/client";
-import {Bell} from 'lucide-react';
-import { Button, ConfigProvider, theme as antTheme } from "antd";
+import { ConfigProvider } from "antd";
 import enUS from 'antd/locale/en_US.js';
 import ptPT from 'antd/locale/pt_PT.js';
 import 'antd/dist/reset.css';
@@ -61,13 +63,15 @@ const phoneFixture=new URLSearchParams(location.search).has('phone');
 initializePreferences({language:phoneFixture?'pt':'en'});
 function FixtureApplication(){
   const {theme,language}=useWorkspacePreferences();
+  const [canAdmin,setCanAdmin]=useState(false);
+  const onBootstrap=useCallback((value:import('@topomare/rockdev-contracts').RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
   return <ConfigProvider locale={language==='pt'?ptPT.default:enUS.default}
-    theme={{algorithm:theme==='dark'?antTheme.darkAlgorithm:antTheme.defaultAlgorithm,token:{fontFamily:'Inter, ui-sans-serif, system-ui, sans-serif'}}}>
-  <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
+    theme={applicationTheme(theme)}>
+  <RockdevOfflineProvider session={session}><AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
-    {...(phoneFixture||new URLSearchParams(location.search).has('navigation')?{actions:<><LanguageSelector/><Button aria-label="Notifications" icon={<Bell size={16}/>}/></>}: {})}>
-    <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" /></RockdevOfflineProvider>
-  </AppShell>
+    actions={<><LanguageSelector/><NotificationCenter canAdmin={canAdmin}/></>}>
+    <RockdevWorkspace onBootstrap={onBootstrap} drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
+  </AppShell></RockdevOfflineProvider>
 </ConfigProvider>;
 }
 createRoot(document.getElementById("root")!,{onUncaughtError(error,info){

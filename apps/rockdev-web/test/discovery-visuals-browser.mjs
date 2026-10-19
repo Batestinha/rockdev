@@ -101,7 +101,7 @@ const server = createServer(async (request, response) => {
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = spawn("/usr/lib64/chromium-browser/chromium-browser", ["--headless=new", "--no-sandbox",
+const browser = spawn("/usr/lib64/chromium-browser/chromium-browser", [...(process.env.ROCKDEV_BROWSER_HEADED==='1'?[]:["--headless=new"]), "--no-sandbox",
   "--disable-dev-shm-usage", "--enable-unsafe-swiftshader", "--enable-webgl", "--disable-gpu-sandbox",
   "--use-gl=angle", "--use-angle=swiftshader", "--disable-background-networking", "--renderer-process-limit=1",
   "--num-raster-threads=1", "--disable-component-update", "--disable-sync", "--no-first-run",
@@ -423,7 +423,7 @@ try {
   await click(switchSelector);
   await eventually(()=>requests.slice(reviewStart).some(r=>r.path.endsWith('/candidates/map')&&new URLSearchParams(r.query).get('includeExcluded')==='true'));
   await record("review-exclusions-toggle-requests-review-leads",true);
-  await evaluate("[...document.querySelectorAll('nav[aria-label=\"Views\"] [role=\"tab\"]')].find(tab=>tab.textContent.trim()==='List')?.click()");
+  await evaluate("[...document.querySelectorAll('nav[aria-label=\"Views\"] button')].find(tab=>tab.textContent.trim()==='List')?.click()");
   await eventually(()=>evaluate("!!document.querySelector('.place-inventory-mode')"));
   await evaluate(`(() => {const input=document.querySelector('input[aria-label="Search Rockdev places, towns, beaches and points of interest"]');
     if(!input)throw Error('Global place search is missing');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fixture');

@@ -12,8 +12,9 @@ test('incremental unified map images replace every changed runtime package witho
   assert.match(stage('map-pack-worker'),/\/map-pack-worker\/ /u);
   assert.match(stage('terrain-detector-worker'),/\/terrain-detector-worker\/ /u);
   assert.match(stage('terrain-detector-worker'),/COPY --chmod=0555 scripts\/publish-imagery-overviews\.py \/workspace\/scripts\//u);
-  for(const name of ['274_map_pack_v11_imagery_provenance.sql','275_published_imagery_overviews.sql'])
-    assert(stage('operator').includes(`COPY db/migrations/${name} /src/db/migrations/`));
+  assert.match(stage('operator'),/^COPY db\/migrations\/ \/src\/db\/migrations\/$/mu);
+  assert.match(stage('operator'),/^COPY services\/api\/src\/ \/src\/services\/api\/src\/$/mu);
+  assert.match(stage('operator'),/^COPY packages\/contracts\/src\/ \/src\/packages\/contracts\/src\/$/mu);
   assert.doesNotMatch(docker,/\b(?:npm\s+(?:ci|install)|pip\s+install|apt-get|apk\s+add)\b/u);
   assert.doesNotMatch(docker,/^\s*RUN\s/mu); // The retained native runtime is qualified separately.
 });

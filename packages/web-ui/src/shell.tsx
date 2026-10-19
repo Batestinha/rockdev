@@ -10,6 +10,7 @@ export function AppShell({
   showSignOut = true,
   signOutLabel,
   accountMenuLabel = "Account and settings",
+  skipToContentLabel = "Skip to workspace",
   actions,
   children,
 }: {
@@ -19,6 +20,7 @@ export function AppShell({
   showSignOut?: boolean;
   signOutLabel?: string;
   accountMenuLabel?: string;
+  skipToContentLabel?: string;
   actions?: ReactNode;
   children: ReactNode;
 }) {
@@ -35,10 +37,20 @@ export function AppShell({
       if(!document.getElementById("app-shell-account-content")?.contains(target)&&
         !(document.querySelector(".app-shell-account-trigger") as HTMLElement|null)?.contains(target))setMobileAccountOpen(false);
     };
-    document.addEventListener("click",closeOutside);return()=>document.removeEventListener("click",closeOutside);
+    const closeWithEscape=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape")return;
+      // A nested dialog/dropdown owns its Escape key until it closes.
+      if(event.defaultPrevented||document.querySelector('.ant-modal-wrap:not([style*="display: none"]),.ant-drawer-open'))return;
+      event.preventDefault();setMobileAccountOpen(false);
+      document.querySelector<HTMLButtonElement>(".app-shell-account-trigger")?.focus();
+    };
+    document.addEventListener("click",closeOutside);
+    document.addEventListener("keydown",closeWithEscape);
+    return()=>{document.removeEventListener("click",closeOutside);document.removeEventListener("keydown",closeWithEscape);};
   },[mobileAccountOpen]);
   return (
     <Layout style={{ minHeight: "100vh", background: "var(--workspace-f5f5f0, #f5f5f0)" }}>
+      <a className="app-shell-skip-link" href="#rockdev-workspace-main">{skipToContentLabel}</a>
       <Layout.Header className="app-shell-header"
         style={{
           minHeight: 48,
@@ -72,7 +84,7 @@ export function AppShell({
           </div>
         </div>
       </Layout.Header>
-      <Layout.Content className="app-shell-content" style={{ padding: "8px" }}>{children}</Layout.Content>
+      <Layout.Content id="rockdev-workspace-main" tabIndex={-1} className="app-shell-content" style={{ padding: "8px" }}>{children}</Layout.Content>
     </Layout>
   );
 }

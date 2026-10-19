@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson, CatalogPhotoReplacementRequestSchema,
-  CatalogPhotoReplacementReceiptSchema, RockdevPhotoUploadIntentRequestSchema, UuidSchema,
+  CatalogPhotoReplacementReceiptSchema, RockdevPhotoUploadIntentRequestSchema, DrawingRevisionActiveLineSchema, UuidSchema,
   type RockdevPhotoUploadIntentRequest, type RockdevOfflineOperationV9 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -345,9 +345,7 @@ export class RockdevPhotoReplacementService {
         WHERE drawing_document_id=ANY($1::uuid[]) AND released_at IS NULL LIMIT 1`,
       [[draft.candidate_drawing_id,source.drawingDocumentId].filter(Boolean)])).rows[0];
       if (activeLease) throw conflict("All topo editors must close before confirmation");
-      const mapping=z.array(z.object({ problemId: UuidSchema, stableCode: z.string(),
-        semanticLayerId: UuidSchema, drawpileLayerId: z.string(),metadataRevision: z.number().int().positive() })
-        .strict()).max(500).parse(revision.active_line_mapping);
+      const mapping=z.array(DrawingRevisionActiveLineSchema).max(500).parse(revision.active_line_mapping);
       const pixelCounts=z.object({ activeLinePixelCounts: z.record(UuidSchema,z.number().int().nonnegative().safe()) })
         .passthrough().parse(revision.verification_result).activeLinePixelCounts;
       const versions=(await client.query<{ source_line_id: string; candidate_line_id: string;
@@ -524,9 +522,7 @@ export class RockdevPhotoReplacementService {
       }
       if(source.lines.length>0){
         if(!drawing.revision_id)throw conflict("Replacement needs a verified drawing revision");
-        const mapping=z.array(z.object({problemId:UuidSchema,stableCode:z.string(),
-          semanticLayerId:UuidSchema,drawpileLayerId:z.string(),
-          metadataRevision:z.number().int().positive()}).strict()).max(500).parse(drawing.active_line_mapping);
+        const mapping=z.array(DrawingRevisionActiveLineSchema).max(500).parse(drawing.active_line_mapping);
         const counts=z.object({activeLinePixelCounts:z.record(UuidSchema,
           z.number().int().nonnegative().safe())}).passthrough()
           .parse(drawing.verification_result).activeLinePixelCounts;

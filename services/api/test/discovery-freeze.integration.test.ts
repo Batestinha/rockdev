@@ -1,3 +1,5 @@
+import {issueRasterRun} from './selected-raster-fixture.js';
+import type {DatabasePool} from '../src/database.js';
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -64,11 +66,8 @@ async function position(c:PoolClient,scene:Scene,index:number) {
   const x=scene.sceneBounds[0]+(left+4)*.5,y=scene.sceneBounds[3]-(top+4)*.5;
   return {box,location:await point(c,x,y),footprint:await polygon(c,[x-2,y-2,x+2,y+2])};
 }
-async function predictedObject(c:PoolClient,service:DiscoveryService,scene:Scene) {
+async function predictedObject(c:PoolClient,pool:DatabasePool,service:DiscoveryService,scene:Scene) {
   const shape=await position(c,scene,0),leaseId=randomUUID();
-  const job=(await c.query(`UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes'
-    WHERE payload->'terrain'->>'sourceManifestSha256'=$1 RETURNING id,work_sha256`,[scene.registered.sourceManifestSha256,leaseId])).rows[0];
-  expect(job).toBeDefined();
   // A declared synthetic detector output tests the current publication service;
   // it is never presented as native inference or detector accuracy evidence.
   const run=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
@@ -79,10 +78,8 @@ async function predictedObject(c:PoolClient,service:DiscoveryService,scene:Scene
     candidates:[{stableKey:"synthetic-freeze-object",kind:"BOULDER",location:shape.location,footprint:shape.footprint,base:null,sourceFace:null,
       metrics:{heightMetres:3,heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,baseP90SlopeDegrees:null,
         baseMaxStepMetres:null,prominenceMetres:3,areaSquareMetres:16},score:.7,reasonCodes:["EXPLICIT_ISOLATED_TEST_FIXTURE"],reviewFlags:[]}]});
-  await service.publish({jobId:job.id,leaseId,workSha256:job.work_sha256,receipt:{schemaVersion:1,
-    contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",runs:[run],artifacts:[],imageDigest:`sha256:${sha}`,
-    resources:{wallSeconds:1,peakRssMiB:1,cpuThreads:1}}});
-  return (await c.query("SELECT object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[job.id])).rows[0].object_id as string;
+  const issued=await issueRasterRun(c,pool,service,run);await service.publish(issued);
+  return (await c.query("SELECT object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[issued.jobId])).rows[0].object_id as string;
 }
 async function geologyPacket(c:PoolClient,scene:Scene,sourceId:string,version:string,description:string) {
   return {snapshotId:`${sourceId}-${version}`,sourceId,sourceVersion:version,sourceSha256:discoveryDigest({sourceId,version,description}),
@@ -106,7 +103,7 @@ describe.skipIf(!file)("discovery snapshot freezing (isolated PostGIS)",()=>{
       expect(new Set(scenes.map(scene=>scene.scene.scene.spatialGroup)).size).toBe(3);
       const first=scenes[0]!,second=scenes[1]!,third=scenes[2]!,geologySource=`freeze-geology-${randomUUID()}`;
       await importDiscoveryGeologySnapshot(pool,await geologyPacket(c,first,geologySource,"v1","Sandstone and beach deposits"));
-      const predicted=await predictedObject(c,service,first),annotations=new Map<string,DiscoveryLearningScene["annotations"]>();
+      const predicted=await predictedObject(c,pool,service,first),annotations=new Map<string,DiscoveryLearningScene["annotations"]>();
       const add=async(scene:Scene,index:number,presence:boolean,existingObjectId?:string)=>{
         const shape=await position(c,scene,index),objectId=existingObjectId??(await observations.createObject(actor,{
           requestId:randomUUID(),kind:"BOULDER",location:shape.location,footprint:shape.footprint})).objectId;

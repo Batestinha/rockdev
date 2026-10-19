@@ -154,3 +154,4 @@ export * from './path-network.js';
 export * from './osm-path-bundles.js';
 export * from './path-promotion.js';
 export * from './path-endpoints.js';
+export * from './approach-metrics.js';

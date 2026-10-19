@@ -62,7 +62,7 @@ describe.skipIf(!file)('immutable background RGB overviews',()=>{
       await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory)
         VALUES($1,$2,'PUBLISH_MAP_LAYERS','{"modality":"LIDAR"}',$2,'MAINLAND')`,[retired,discoveryDigest(retired)]);
       expect((await c.query('SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[retired])).rows[0])
-        .toEqual({state:'CANCELLED',failure_code:'RASTER_MAPS_RETIRED'});
+        .toEqual({state:'CANCELLED',failure_code:'SCANNER_POLICY_REPLACED'});
     });}finally{artifact.mockRestore();archive.mockRestore();}
   });
 });

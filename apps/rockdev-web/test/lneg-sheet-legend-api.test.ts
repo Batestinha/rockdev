@@ -1,15 +1,20 @@
-import {describe,expect,it,vi} from 'vitest';
-import {loadLnegSheetLegend} from '../src/lneg-sheet-legend-api.js';
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {loadLocalCarta,cartaArtifactUrl} from '../src/local-carta-api.js';
+import {mountOfflineGeology} from '../src/offline-geology.js';
 
-describe('LNEG sheet legend API',()=>{
-  it('loads a catalogued sheet and preserves pending review status',async()=>{
-    const sheet={code:'34-B',title:'Folha 34-B',year:1982,
-      sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/34-B',
-      sourcePdf:'https://geoportal.lneg.pt/download/maps/50k/sheets/34-B.pdf',status:'PENDING_REVIEW',legend:null};
-    const request=vi.fn(async()=>new Response(JSON.stringify(sheet),{status:200}));
-    expect(await loadLnegSheetLegend('34-B',undefined,request)).toEqual(sheet);
-    expect(request).toHaveBeenCalledWith('/v4/rockdev/geology/sheets/34-B/legend',expect.any(Object));
-    await expect(loadLnegSheetLegend('../secret',undefined,request)).rejects.toThrow();
-    expect(request).toHaveBeenCalledTimes(1);
+afterEach(()=>{mountOfflineGeology(undefined,new Map());vi.unstubAllGlobals();});
+describe('retained sheet boundary',()=>{
+  it('gives an explicit recovery path without requesting a retired API',async()=>{
+    const request=vi.fn();vi.stubGlobal('fetch',request);
+    await expect(loadLocalCarta('34-B')).rejects.toThrow('Open Map & layers');
+    await expect(loadLocalCarta('../secret')).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('serves exact mounted document bytes and leaves missing documents unavailable',()=>{
+    const sha='a'.repeat(64),url='blob:retained-sheet';
+    mountOfflineGeology(undefined,new Map([[sha,url]]));
+    expect(cartaArtifactUrl(sha)).toBe(url);
+    expect(cartaArtifactUrl('b'.repeat(64))).toBeUndefined();
+    expect(()=>cartaArtifactUrl('../secret')).toThrow();
   });
 });

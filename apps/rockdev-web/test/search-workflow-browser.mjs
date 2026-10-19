@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
@@ -14,9 +14,13 @@ const mobile=process.env.ROCKDEV_MOBILE_LAYOUT==='1';
 const output=path.resolve(process.argv[2]??path.join(tmpdir(),'rockdev-search-browser'));
 await mkdir(output,{recursive:true});
 const run=await mkdtemp(path.join(output,'run-'));
+console.log(JSON.stringify({owner:'search-workflow-browser',transientBuild:run,removalCondition:'finally; reports and screenshots retained'}));
 await build({absWorkingDir:repository,entryPoints:['apps/rockdev-web/test/browser-search-workflow.tsx'],
   bundle:true,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outdir:run,
-  plugins:[{name:'unused-vite-workers',setup(build){build.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-vite-workers'}));
+  loader:{'.ttf':'dataurl','.woff2':'dataurl'},
+  plugins:[{name:'unused-vite-workers',setup(build){
+    build.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(repository,'apps/rockdev-web/public',args.path)}));
+    build.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-vite-workers'}));
     build.onLoad({filter:/.*/,namespace:'unused-vite-workers'},()=>({contents:'export default class UnusedWorker { constructor() { throw new Error("Worker is outside the search fixture"); } }',loader:'js'}));}}],
   define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'},
   alias:{'@topomare/rockdev-contracts':path.join(repository,'packages/contracts/src/index.ts')}});
@@ -46,11 +50,12 @@ const place={placeId:'11111111-1111-4111-8111-111111111111',name:'Test rock',kin
 const requests=[],errors=[],checks=[];
 let browser;
 try{
-  browser=engine==='firefox'?await firefox.launch({headless:true}):await chromium.launch({headless:true,
+  browser=engine==='firefox'?await firefox.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0)}):await chromium.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),
     executablePath:process.env.CHROMIUM_BINARY??'/usr/lib64/chromium-browser/chromium-browser',
     args:['--no-sandbox','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl','--use-gl=angle','--use-angle=swiftshader']});
   const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:800},
     deviceScaleFactor:mobile?2:1});
+  await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'en',theme:'light'})));
   const page=await context.newPage();
   page.on('pageerror',error=>errors.push(String(error)));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
@@ -125,7 +130,7 @@ try{
   await page.getByRole('heading',{name:'Locais e POI'}).waitFor();
   await page.getByRole('textbox',{name:'Pesquisar locais RockDev, localidades, praias e pontos de interesse'}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.lang),'pt-PT');
-  assert.equal(await page.evaluate(()=>localStorage.getItem('rockdev-language-v1')),'pt');
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('topomare-ui-preferences-v1')).language),'pt');
   await page.getByRole('button',{name:'Test beach',exact:true}).click();
   await page.waitForFunction(()=>window.searchFixture.selectedGeo?.name==='Test beach');
   checks.push('Portuguese search labels switch in place while offline results remain usable');
@@ -134,4 +139,7 @@ try{
   await context.close();
   await writeFile(path.join(run,'report.json'),JSON.stringify({passed:true,engine,mobile,checks,requests,errors},null,2));
   console.log(JSON.stringify({passed:true,engine,mobile,checks,report:path.join(run,'report.json')}));
-}finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+}finally{
+  await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  for(const name of ['browser-search-workflow.js','browser-search-workflow.css'])await rm(path.join(run,name),{force:true});
+}

@@ -4,7 +4,8 @@ import {DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,RockdevPlaceV
   RockdevCoverageResponseV4Schema, RockdevCoverageStatusV4Schema } from "@topomare/rockdev-contracts";
 
 const area = { type: "Polygon", coordinates: [[[-9.2, 38.3], [-9, 38.3], [-9, 38.6], [-9.2, 38.6], [-9.2, 38.3]]] };
-const kinds = ["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"];
+// Exercise both current scanner categories and one retained historical alias.
+const kinds = ["BOULDER", "SCOUTING_AREA", "CLIMBING_FEATURE"];
 export const candidatePage = DiscoveryMapPageSchema.parse({ schemaVersion: 6,
   contract: "topomare.rockdev.discovery-map.v6", nextCursor: null,
   candidates: kinds.map((candidateKind, index) => ({

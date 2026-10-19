@@ -104,7 +104,12 @@ export function editApproachPathV3(current:ApproachRecordV3,pathId:string,actorU
   if(request.characteristics){equalRevision(path.characteristicsRevision,request.characteristics.expectedRevision,'Path characteristics');
     equalRevision(path.geometryRevision,request.characteristics.expectedGeometryRevision,'Characteristic geometry basis');
     path.characteristics=request.characteristics.value.map(characteristic=>({...characteristic,geometryRevision:path.geometryRevision,
-      status:'ACTIVE' as const,observedAt:request.observedAt,actorUserId}));path.characteristicsRevision++;}
+      status:'ACTIVE' as const,observedAt:request.observedAt,actorUserId}));}
+  if(request.exposure){equalRevision(path.characteristicsRevision,request.exposure.expectedRevision,'Path exposure');
+    equalRevision(path.geometryRevision,request.exposure.expectedGeometryRevision,'Exposure geometry basis');
+    path.exposure=request.exposure.value===null?null:{rating:request.exposure.value,geometryRevision:path.geometryRevision,
+      observedAt:request.observedAt,actorUserId};}
+  if(request.characteristics||request.exposure)path.characteristicsRevision++;
   return {record:ApproachRecordV3Schema.parse(next),pathId:effectivePathId,...(forkedPathIds[0]?{forkedPathId:forkedPathIds[0]}:{})};
 }
 export function editApproachMembershipV3(current:ApproachRecordV3,actorUserId:string,input:z.infer<typeof ApproachMembershipPatchV3Schema>){

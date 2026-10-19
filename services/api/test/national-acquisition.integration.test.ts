@@ -1,3 +1,5 @@
+import {commandScanningSelection,listScanningSelections} from '../src/rockdev/scanning-selection-service.js';
+import {registerSelectedRaster} from './selected-raster-fixture.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {discoveryDigest,discoveryUuid} from '../src/rockdev/discovery-support.js';
@@ -151,21 +153,25 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await owner.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed)
         VALUES($1,$2,$3,'{"status":"COMPLETED","artifacts":[]}',true)`,[randomUUID(),detectorJob,discoveryDigest(randomUUID())]);
       await owner.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp(),lease_id=NULL,lease_until=NULL WHERE id=$1",[detectorJob]);
-      const eviction=(await raw.evict(true)).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();expect((await raw.evict(true)).objects).toContainEqual(eviction);
+      const eviction=(await raw.evict(false,100)).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();expect((await raw.evict(true)).objects).toContainEqual(eviction);
       await raw.missing(sourceManifestSha256,fake+'.tif');await raw.missing(sourceManifestSha256,fake+'.tif');
       expect((await api.query("SELECT id FROM rockdev.national_raw_events WHERE sha256=$1 AND event='REMOVED'",[fake])).rowCount).toBe(1);
       await raw.removed(eviction);await expect(raw.removed({...eviction,byteSize:101})).rejects.toMatchObject({code:'raw_event_conflict'});
+      // Completed work alone cannot reacquire bytes. A new admitted source consumer can.
+      expect(await raw.claim()).toBeUndefined();
+      for(const selected of (await listScanningSelections(api,{})).items)if(selected.state==='QUEUED'||selected.state==='PAUSED')
+        await commandScanningSelection(api,actor,{action:'CANCEL',requestId:randomUUID(),selectionId:selected.id,expectedRevision:selected.revision});
+      const shared=await registerSelectedRaster(owner,api,{...registration,source:{...source,sourceId:`shared-${randomUUID()}`}},discovery);
+      expect(shared.queued).toBeGreaterThan(0);
       await owner.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");expect(await raw.claim()).toBeUndefined();
       await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");const reacquire=(await raw.claim())!;expect(reacquire.sha256).toBe(fake);expect(reacquire.inventory.footprint).toEqual(footprint);expect(reacquire.policy.policyId).toBe(policyId);
       const result={operationId:reacquire.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey};await raw.reacquired(result);await raw.reacquired(result);
       expect((await api.query('SELECT present FROM rockdev.national_raw_cache WHERE sha256=$1',[fake])).rows[0].present).toBe(true);
       // A shared checksum stays while any second LiDAR source still needs it.
-      await discovery.register({...registration,source:{...source,sourceId:`shared-${randomUUID()}`}},null);
-      const sharedJob=randomUUID();await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND')`,[sharedJob,discoveryDigest(sharedJob),JSON.stringify({terrain:{source:{assets:[{sha256:fake}]},scanPolicyMask:{sha256:fake,fullyExcluded:false}},configuration:{}})]);
       expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(false);
       await owner.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE kind='SCAN' AND state IN ('QUEUED','RUNNING')");
-      expect(await raw.pending()).toBe(true);
-      const expired=(await raw.evict(true)).objects.find(o=>o.sha256===fake);expect(expired).toBeDefined();
+      expect(await raw.pending()).toBe(false);
+      const expired=(await raw.evict(false,100)).objects.find(o=>o.sha256===fake);expect(expired).toBeDefined();
       await owner.query('SAVEPOINT immutable_raw_event');
       await expect(owner.query('DELETE FROM rockdev.national_raw_events WHERE sha256=$1',[fake])).rejects.toThrow('immutable');
       await owner.query('ROLLBACK TO SAVEPOINT immutable_raw_event');

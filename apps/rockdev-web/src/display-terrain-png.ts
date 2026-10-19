@@ -5,8 +5,8 @@
  * and supply opaque sea-level pixels only to the display renderer. Analytical
  * sampling, offline archive bytes and source evidence never use this adapter.
  */
-export async function displayTerrainPixels(png:Uint8Array):Promise<{width:number;height:number;data:Uint8ClampedArray<ArrayBuffer>}> {
-  if(png.byteLength<45||png.byteLength>1024**2||
+export async function rawTerrainPixels(png:Uint8Array,tileSize:256|512=256):Promise<{width:number;height:number;data:Uint8ClampedArray<ArrayBuffer>}> {
+  if(png.byteLength<45||png.byteLength>2*1024**2||
     ![137,80,78,71,13,10,26,10].every((byte,index)=>png[index]===byte))throw Error('Invalid display terrain PNG');
   const view=new DataView(png.buffer,png.byteOffset,png.byteLength),chunks:Uint8Array[]=[];
   let offset=8,width=0,height=0,ended=false;
@@ -23,7 +23,7 @@ export async function displayTerrainPixels(png:Uint8Array):Promise<{width:number
     if(type==='IHDR'){
       if(offset!==8||length!==13)throw Error('Invalid display terrain header');
       width=view.getUint32(offset+8);height=view.getUint32(offset+12);
-      if(width!==256||height!==256||data[8]!==8||data[9]!==6||data[10]!==0||data[11]!==0||data[12]!==0)
+      if(width!==tileSize||height!==tileSize||data[8]!==8||data[9]!==6||data[10]!==0||data[11]!==0||data[12]!==0)
         throw Error('Unsupported display terrain PNG format');
     }else if(type==='IDAT')chunks.push(data);
     else if(type==='IEND'){if(length!==0||end!==png.length)throw Error('Invalid display terrain trailer');ended=true;break;}
@@ -58,10 +58,17 @@ export async function displayTerrainPixels(png:Uint8Array):Promise<{width:number
   }
   for(let at=0;at<pixels.length;at+=4){
     if(pixels[at+3]!==0&&pixels[at+3]!==255)throw Error('Unexpected display terrain validity alpha');
+  }
+  return {width,height,data:new Uint8ClampedArray(pixels.buffer)};
+}
+
+export async function displayTerrainPixels(png:Uint8Array){
+  const result=await rawTerrainPixels(png),pixels=result.data;
+  for(let at=0;at<pixels.length;at+=4){
     if(pixels[at+3]===0){pixels[at]=128;pixels[at+1]=0;pixels[at+2]=0;}
     pixels[at+3]=255;
   }
-  return {width,height,data:new Uint8ClampedArray(pixels.buffer)};
+  return result;
 }
 
 export async function displayTerrainImage(png:Uint8Array):Promise<ImageBitmap>{

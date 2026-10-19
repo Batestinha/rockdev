@@ -2,6 +2,7 @@ import {useEffect,useMemo,useState,useCallback} from 'react';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {DEFAULT_ROCKDEV_POI_CATEGORIES,type RockdevPoiCategory} from '@topomare/rockdev-contracts';
 import {MapPreferenceQueue} from './map-preferences.js';
+import {discardResponseBody} from './http-response.js';
 
 export function useMapPreferences(actorId:string|undefined,online:boolean){
   const queue=useMemo(()=>{try{return actorId?new MapPreferenceQueue(actorId,localStorage):undefined;}catch{return undefined;}},[actorId]);
@@ -16,11 +17,11 @@ export function useMapPreferences(actorId:string|undefined,online:boolean){
       try{
         for(const command of queue.pending()){
           const response=await apiRequest('/v4/rockdev/map-preferences',{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify(command),signal:abort.signal});
-          if(!response.ok)throw Error(`Map preference synchronization failed (${response.status})`);
+          if(!response.ok){await discardResponseBody(response);throw Error(`Map preference synchronization failed (${response.status})`);}
           const value=await response.json();abort.signal.throwIfAborted();queue.accept(value,command.mutationId);
         }
         const response=await apiRequest('/v4/rockdev/map-preferences',{signal:abort.signal});
-        if(!response.ok)throw Error(`Map preferences unavailable (${response.status})`);
+        if(!response.ok){await discardResponseBody(response);throw Error(`Map preferences unavailable (${response.status})`);}
         const value=await response.json();abort.signal.throwIfAborted();queue.accept(value);setError(undefined);refresh(value=>value+1);
       }catch(error){if(!abort.signal.aborted)setError(error instanceof Error?error.message:'Map preference synchronization failed');}
       finally{running=false;}

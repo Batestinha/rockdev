@@ -22,7 +22,7 @@ import {RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceR
   DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema,
   RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockdev-contracts';
 
-import {createCurrentScanningFixture} from './workspace-current-scanning-fixture.mjs';
+import {createCurrentScanningFixture,currentScannerDetectorStatus} from './workspace-current-scanning-fixture.mjs';
 export async function workspaceHttpFixture({base,session,fixtureRole='admin',pointCommunity=false}){
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const repository=resolve(import.meta.dirname,'../..'),mode='regressions';
@@ -189,9 +189,12 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v2/rockdev/maps/3d/configuration')return await fulfill(requestId,Map3DConfigurationSchema.parse({schemaVersion:2,
       providers:['cesium-ion','google-maps'].map(provider=>({provider,selectionRevision:1,available:false,accounts:[],budget:{provider,
         verified:false,allowed:false,reason:'UNVERIFIED',monthlyLimit:0,monthlyUsed:0,monthlyRemaining:0,todayRelease:0,carriedBalance:0,availableToday:0,developmentUsed:0}}))}));
+    if(path==='/api/v1/rockdev/notifications')return await fulfill(requestId,{items:[],unread:0,highWater:0,nextBefore:null});
+    if(path==='/api/v1/rockdev/scanner-detectors')return await fulfill(requestId,currentScannerDetectorStatus());
     if(path==='/api/v2/rockdev/scanning/selections')return await fulfill(requestId,regressionFixtures?regressionFixtures.currentScanningStatus():ScanningSelectionListSchema.parse({schemaVersion:2,
       queueGeneration:0,queuePaused:false,items:[],nextCursor:null}));
     if(regressionFixtures&&path==='/api/v2/rockdev/scanning/selection-cells')return await fulfill(requestId,regressionFixtures.currentSelectionCells(url.searchParams,nativeCells));
+    if(path==='/api/v2/rockdev/overlays')return await fulfill(requestId,{schemaVersion:2,layers:[]});
     if(path==='/api/v1/rockdev/overlays'||path==='/api/v2/rockdev/scanning/datasets')return await fulfill(requestId,{schemaVersion:1,layers:[]});
     if(path==='/api/v2/rockdev/scanning/sources')return await fulfill(requestId,ScanningSourceListSchema.parse({schemaVersion:1,sources:[],adapters:[]}));
     if(path==='/api/v1/rockdev/maps/google-3d/configuration')return await fulfill(requestId,{selectionRevision:1,available:false,allowance:{allowed:true}});
@@ -200,7 +203,7 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:groupingRevision,
       distances:groupingDistances,updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
-    if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,regressionFixtures?regressionFixtures.regressionScanningStatus():scanningStatus());
+    if(path.startsWith('/api/v1/rockdev/scanning-plan'))return await fulfill(requestId,{error:'scanning_plan_retired',message:'Use persistent manual selections'},409);
     if(path==='/api/v1/rockdev/scanning-plan/seed')return await fulfill(requestId,scanningSeed);
     if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/collaboration$/u.test(path))
       return await fulfill(requestId,{sequence:0,leases:[],presence:[],activity:[]});
@@ -213,11 +216,11 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,regressionFixtures?{...rasterMapLayers,layers:[...rasterMapLayers.layers,regressionFixtures.rockTypeLayer]}:rasterMapLayers);
     if(regressionFixtures&&path.startsWith('/api/v1/rockdev/geology/rock-types/tiles/'))return await fulfill(requestId,
       regressionFixtures.rockTypePacket(...path.split('/').slice(-3).map(Number)));
-    if(path==='/api/v4/rockdev/map-layers/lneg/legend')return await fulfill(requestId,{source:'LNEG CGP50k sheet mosaic',scale:50000,items:[],
-      note:'Inspect a point for its published geological sheet.'});
-    if(path==='/api/v4/rockdev/geology/sheets/38-B/legend')return await fulfill(requestId,{code:'38-B',title:'Folha 38-B - Setúbal',year:1994,
-      sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B',
-      sourcePdf:'https://geoportal.lneg.pt/download/maps/50k/sheets/38-B.pdf',status:'PENDING_REVIEW',legend:null});
+    if(path==='/api/v4/rockdev/map-layers/lneg/legend'||path.startsWith('/api/v4/rockdev/geology/sheets/')||
+      path.startsWith('/api/v1/rockdev/geology/local-sheets/')||path.startsWith('/api/v1/rockdev/geology/releases/')){
+      errors.push(`Retired geology HTTP route requested: ${path}`);
+      return await fulfill(requestId,{error:'retired_geology_fixture_route'},410);
+    }
     if(path==='/api/v7/rockdev/browse'||path==='/api/v7/rockdev/search'){
       const editedAt='2026-09-18T12:00:00.000Z';
       const placeNode=place=>({nodeId:`place:${place.placeId}`,parentNodeId:'branch:ungrouped',kind:place.kind,name:place.name,
@@ -278,7 +281,7 @@ async function intercept({ requestId, request }) {
         place:path.endsWith(fixtureBoulderId)?fixtureBoulder:path.endsWith(linkedPlace?.placeId)?linkedPlace:manualPlace,
         capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))}));
     }
-    if(/^\/api\/v3\/rockdev\/places\/[0-9a-f-]+\/access$/u.test(path)){
+    if(/^\/api\/v5\/rockdev\/places\/[0-9a-f-]+\/access$/u.test(path)){
       const place=[fixtureBoulder,linkedPlace,manualPlace].find(place=>place&&path.split('/').at(-2)===place.placeId);
       assert(place,'Only explicitly known places have an access fixture');
       return await fulfill(requestId,RockdevAccessPlaceResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',

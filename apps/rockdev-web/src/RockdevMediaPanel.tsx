@@ -1,3 +1,4 @@
+import {WorkflowHeading} from './WorkflowSurface.js';
 import type {
   CharacteristicReadValue,
   RockdevPlaceMediaResponseV5,
@@ -356,7 +357,7 @@ export function RockdevMediaPanel({
   }
 
   return <Space direction="vertical" size="middle" className="site-detail-stack">
-    {!compact ? <Typography.Title level={4}>{t("Photos & Topos")}</Typography.Title> : null}
+    {!compact ? <WorkflowHeading title={t("Photos & Topos")} description={t("Upload photographs, author topos and develop problems.")}/> : null}
     {error ? <Alert type="error" showIcon message={t("Photo and topo request failed")} description={tm(error)}
       action={<Button onClick={reload} disabled={!offline.online} loading={loading}>{t("Retry")}</Button>} /> : null}
     {editorError ? <Alert type="error" showIcon message={t("Problem editor could not open")} description={editorError}
@@ -431,7 +432,7 @@ export function RockdevMediaPanel({
     })}</Space>:null}
     {recentActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
       {recentActivity.join(" · ")}</Typography.Text>:null}
-    <Modal title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
+    <Modal className="workflow-editor" title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
       footer={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
         <Button icon={<PenLine size={15}/>} onClick={()=>{
           void launchEditor(problemTarget.problem!.id,problemTarget.photoId);setProblemTarget(undefined);
@@ -479,7 +480,7 @@ export function RockdevMediaPanel({
       </Form>
     </Modal>
 
-    <Modal title={t("Replace photo")} open={replacementTarget !== undefined} footer={null}
+    <Modal className="workflow-editor" title={t("Replace photo")} open={replacementTarget !== undefined} footer={null}
       onCancel={() => { if (!busy && !replacementUploading) setReplacementTarget(undefined); }} destroyOnHidden>
       <Space direction="vertical" className="site-detail-stack">
         <Alert type="warning" showIcon message={t("Every active problem on this photo must be redrawn")}

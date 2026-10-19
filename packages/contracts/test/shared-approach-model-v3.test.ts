@@ -40,6 +40,25 @@ const context=(record:ApproachRecordV3)=>record.owners.filter(owner=>!owner.reti
 }));
 
 describe('entry-free shared approach v3',()=>{
+  it('retains human exposure evidence, rejects stale reviews, and does not reconfirm it when notes change',()=>{
+    const current=fixture(),pathId=id(20),base={mutationId:id(90),observedAt,selectedSectorIds:[id(40),id(41)],ownerContext:context(current)};
+    const reviewed=editApproachPathV3(current,pathId,actor,{...base,exposure:{expectedRevision:1,expectedGeometryRevision:1,value:'HIGH'}}).record;
+    expect(current.paths[0]!.exposure).toBeUndefined();
+    expect(reviewed.paths[0]!.exposure).toEqual({rating:'HIGH',geometryRevision:1,observedAt,actorUserId:actor});
+    expect(reviewed.paths[0]!.characteristicsRevision).toBe(2);
+    expect(()=>editApproachPathV3(reviewed,pathId,actor,{...base,exposure:{expectedRevision:1,expectedGeometryRevision:1,value:'LOW'}})).toThrow('changed');
+    const changed=editApproachSegmentV3(reviewed,id(11),{mutationId:id(91),observedAt,expectedSegmentRevision:1,
+      selectedOwners:[{sectorId:id(40),pathId},{sectorId:id(41),pathId}],ownerContext:context(reviewed),
+      sections:[{mode:'FREE',coordinates:[fork,[-8.997,38.001]]}]}).record;
+    expect(changed.paths[0]!.exposure!.geometryRevision).not.toBe(changed.paths[0]!.geometryRevision);
+    const noted=editApproachPathV3(changed,pathId,actor,{...base,ownerContext:context(changed),notes:{expectedRevision:1,value:'Updated note'}}).record;
+    expect(noted.paths[0]!.exposure).toEqual(reviewed.paths[0]!.exposure);
+    expect(()=>editApproachPathV3(noted,pathId,actor,{...base,ownerContext:context(noted),
+      exposure:{expectedRevision:2,expectedGeometryRevision:1,value:'LOW'}})).toThrow('changed');
+    const cleared=editApproachPathV3(noted,pathId,actor,{...base,ownerContext:context(noted),
+      exposure:{expectedRevision:2,expectedGeometryRevision:2,value:null}}).record;
+    expect(cleared.paths[0]!.exposure).toBeNull();expect(cleared.paths[0]!.characteristicsRevision).toBe(3);
+  });
   it('supports several paths per Sector and several Sectors per path without an entry point',()=>{
     const record=fixture();
     expect(record.owners.filter(owner=>owner.sectorId===id(40))).toHaveLength(2);

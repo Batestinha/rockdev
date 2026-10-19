@@ -5,7 +5,7 @@ import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest,RockdevPlaceV4,Rockd
 import {candidatePresentation,lifecyclePresentation} from './presentation-registry.js';
 import {PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
 import {candidatePhotoKey,pendingPhotos} from './photo-upload-queue.js';
-import {RockdevMediaPanel} from './RockdevMediaPanel.js';
+import {RockdevMediaPanel} from './DeferredMediaPanel.js';
 import {reviewCandidateAsPlace} from './detector-review-api.js';
 export function CandidatePlaceReview({candidate,online,canReview,canTransition,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,onSaved,onOpen}:{candidate:DiscoveryCandidate;online:boolean;canReview:boolean;canTransition:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;
   onSaved?:(place:RockdevPlaceV4)=>void;onOpen?:(id:string)=>void}) {

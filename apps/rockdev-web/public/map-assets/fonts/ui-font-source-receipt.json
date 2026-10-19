@@ -1,0 +1,27 @@
+{
+  "tool": "fonttools 4.61.1 / brotli 1.2.0",
+  "license": "NotoSans-OFL.txt",
+  "conversion": "WOFF2 compression, no subsetting or glyph changes",
+  "fonts": [
+    {
+      "source": "NotoSans-Regular.ttf",
+      "sourceSha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d",
+      "sourceBytes": 2049096,
+      "output": "NotoSans-UI-Regular.woff2",
+      "sha256": "1324f3b2b3e51bd9fc8454e02fa03e9ef25042627f65d90a17a11e5c3b452719",
+      "bytes": 889336,
+      "glyphs": 4515,
+      "mappingUnchanged": true
+    },
+    {
+      "source": "NotoSans-Italic.ttf",
+      "sourceSha256": "58e6e0ebd1931b29a365aa2d3e2ee9a9e831a3af7cf3ad1462d4e72154f0b291",
+      "sourceBytes": 2322640,
+      "output": "NotoSans-UI-Italic.woff2",
+      "sha256": "6bfaed61e6ef01e4e8dea2812d66e4034110c86ae660f3a3be3cd5465e12f616",
+      "bytes": 1024556,
+      "glyphs": 4526,
+      "mappingUnchanged": true
+    }
+  ]
+}

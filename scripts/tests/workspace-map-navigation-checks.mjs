@@ -55,6 +55,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   };
   const jump=async(center,zoom)=>{await evaluate(`${map}.jumpTo({center:${JSON.stringify(center)},zoom:${zoom}});undefined`);await delay(600);};
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
+  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Fresh workspaces start with map controls collapsed');
+  await click('.rockdev-map-legend > summary');
+  await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
   const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details[data-map-control-section], .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
   assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','rasters','datasets','osm','rockdev']);
   assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
@@ -199,10 +202,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   };
   // Switching into the compact layout restores an active Discovery workspace
   // as its near-full task drawer. Close it through the phone control itself.
-  if(!await evaluate("document.querySelector('#workspace-context').hidden")){
-    await touchControl('#workspace-context [aria-label="Hide side panel"]');
-    await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
-  }
+  await eventually(()=>evaluate("(()=>{const panel=document.querySelector('#workspace-context');return !panel.hidden&&panel.dataset.sheetDetent==='near-full';})()"));
+  await touchControl('#workspace-context [aria-label="Hide side panel"]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await touchControl('.rockdev-map-legend > summary');
   if(process.env.ROCKDEV_TEST_TOUCH_DIAGNOSTICS==='1')console.log(JSON.stringify({navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics')}));
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));

@@ -4,17 +4,19 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {build} from 'esbuild';
-import {chromium,firefox} from 'playwright-core';
+import {chromium,firefox,webkit} from 'playwright-core';
 import {RockdevPlaceMediaResponseV5Schema} from '@topomare/rockdev-contracts';
 import {observeEmbeddedDrawpile,waitForEmbeddedDrawpile,finishEmbeddedDrawpile} from '../../../scripts/lib/drawpile-browser-acceptance.mjs';
 
 const root=path.resolve(import.meta.dirname,'../../..'),origin='https://rockdev.topomare.de',drawOrigin='https://rockdevdraw.topomare.de';
 const nativeInitialize=process.argv.includes('--native-initialize');
 const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
-assert(['chromium','firefox'].includes(engine),'ROCKDEV_BROWSER_ENGINE must be chromium or firefox');
+assert(['chromium','firefox','webkit'].includes(engine),'ROCKDEV_BROWSER_ENGINE must be chromium, firefox or webkit');
 const built=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-drawpile-workflow.tsx'],
   bundle:true,write:false,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',
+  loader:{'.ttf':'dataurl','.woff2':'dataurl'},
   plugins:[{name:'unused-fixture-workers',setup(builder){
+    builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(root,'apps/rockdev-web/public',args.path)}));
     builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-fixture-workers'}));
     builder.onLoad({filter:/.*/,namespace:'unused-fixture-workers'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));
   // Embedded editing is a product invariant, not a build-time rollout choice.
@@ -70,7 +72,7 @@ console.log(JSON.stringify({scratch,owner:'drawpile-workflow-browser',removal:'f
 const reports=[];
 try{
   for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
-    const context=await ({chromium,firefox})[engine].launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:true,viewport,
+    const context=await ({chromium,firefox,webkit})[engine].launchPersistentContext(path.join(scratch,String(viewport.width)),{headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),viewport,
       ...(engine==='chromium'?{...(process.env.CHROMIUM_BINARY?{executablePath:process.env.CHROMIUM_BINARY}:{}),
         args:['--no-sandbox','--disable-dev-shm-usage']}:{}),serviceWorkers:'block'});
     try{

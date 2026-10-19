@@ -1,5 +1,5 @@
 import Pbf from 'pbf';
-import {LAND_OVERLAYS} from '@topomare/rockdev-contracts';
+import {LAND_OVERLAYS,LandDatasetStatusV2Schema,DatasetRefreshStatusSchema} from '@topomare/rockdev-contracts';
 const id='10000000-0000-5000-8000-000000000321',snapshot='20000000-0000-5000-8000-000000000321';
 const record={source:'cos2025',featureId:'fixture-class',releaseId:snapshot,acquiredAt:'2026-10-12T12:00:00Z',sourceUrl:'https://example.org/cos',
   properties:{cos25v1_n1_c:'6',cos25v1_n1_l:'Matos',cos25v1_n2_c:'6.1',cos25v1_n2_l:'Matos',cos25v1_n3_c:'6.1.1',cos25v1_n3_l:'Matos',cos25v1_n4_c:'6.1.1.1',cos25v1_n4_l:'Matos'}};
@@ -22,7 +22,9 @@ function landTile(category){
 export const coordinateReads=[];
 export const landTileReads=[],landTileModes={classification:'ready',ownership:'ready'};
 export async function coordinateRequestFixture(requestId,request,fulfill){
-  const path=new URL(request.url).pathname,body=request.postData?JSON.parse(request.postData):undefined;
+  const path=new URL(request.url).pathname;
+  const readsBody=['/api/v1/rockdev/icnf-overlay/identify','/api/v1/rockdev/land-context','/api/v1/rockdev/cadastral-context','/api/v5/rockdev/geology/context'].includes(path);
+  const body=readsBody&&request.postData?JSON.parse(request.postData):undefined;
   if(path==='/api/v1/rockdev/icnf-overlay')return await fulfill(requestId,{schemaVersion:1,processingVersion:2,expectedSources:15,sources:[source],layer})??true;
   if(path.startsWith('/api/v1/rockdev/icnf-overlay/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
   if(path.startsWith('/api/v1/rockdev/overlays/')&&path.endsWith('.mvt')){
@@ -35,6 +37,8 @@ export async function coordinateRequestFixture(requestId,request,fulfill){
   if(path==='/api/v1/rockdev/overlays')return await fulfill(requestId,{schemaVersion:1,layers:[...landLayers,unavailable]})??true;
   if(path==='/api/v2/rockdev/scanning/datasets')return await fulfill(requestId,{schemaVersion:1,layers:[legacy,unavailable]})??true;
   if(path==='/api/v1/rockdev/land-datasets')return await fulfill(requestId,{schemaVersion:1,sources:[]})??true;
+  if(request.method==='GET'&&path==='/api/v2/rockdev/land-datasets')return await fulfill(requestId,LandDatasetStatusV2Schema.parse({schemaVersion:2,sources:[]}))??true;
+  if(request.method==='GET'&&path==='/api/v1/rockdev/dataset-refresh')return await fulfill(requestId,DatasetRefreshStatusSchema.parse({schemaVersion:1,sources:[]}))??true;
   if(path==='/api/v1/rockdev/icnf-overlay/identify'){
     coordinateReads.push({path,body});return await fulfill(requestId,{schemaVersion:1,releaseId:snapshot,status:'READY',sources:[source],expectedSources:15,nextCursor:null,
       items:[{ref:{kind:'SOURCE',sourceId:id,snapshotId:snapshot,featureId:'one'},name:'Fixture protected area',layerTitle:'RNAP fixture',designation:'National park',selectable:true,bounds:[-10,37,-7,42],acquiredAt:record.acquiredAt,sourceUrl:layer.sourceUrl,properties:{designation:'National park',original:'Preserved'}}]})??true;

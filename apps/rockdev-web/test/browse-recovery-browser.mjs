@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { firefox } from 'playwright-core';
-import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV4Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
+import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV5Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
+import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from '../../../scripts/tests/workspace-drawpile-boundary.mjs';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const mobile = process.env.ROCKDEV_MOBILE_LAYOUT === '1';
@@ -14,8 +15,13 @@ const browserEngine = process.env.ROCKDEV_BROWSER_ENGINE ?? 'chromium';
 const output = path.resolve(process.argv[2] ?? '/tmp/rockdev-browse-recovery');
 await mkdir(output, { recursive: true });
 const run = await mkdtemp(path.join(output, 'run-'));
+console.log(JSON.stringify({owner:'browse-recovery-browser',transientBuild:run,removalCondition:'finally; reports and screenshots retained'}));
 await build({ absWorkingDir: root, entryPoints: ['apps/rockdev-web/test/browser-browse-recovery.tsx'],
   bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic', target: 'es2022', outdir: run,
+  loader: {'.ttf':'dataurl','.woff2':'dataurl'},
+  plugins: [{name:'fixture-public-fonts',setup(builder){
+    builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(root,'apps/rockdev-web/public',args.path)}));
+  }}],
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
   alias: { '@topomare/rockdev-contracts': path.join(root, 'packages/contracts/src/index.ts') } });
 const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
@@ -33,9 +39,9 @@ const writes=[];
 let base;
 const server = createServer(async (request, response) => {
   const send = (value, status = 200, type = 'application/json') => {
-    response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store',
+    response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store',...isolatedBrowserHeaders,
       'set-cookie': 'topomare_csrf=fixture-csrf; Path=/; SameSite=Strict',
-      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:" });
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://rockdevdraw.topomare.de; frame-src https://rockdevdraw.topomare.de; font-src 'self' data:; worker-src 'self' blob:" });
     response.end(Buffer.isBuffer(value) || typeof value === 'string' ? value : JSON.stringify(value));
   };
   try {
@@ -120,8 +126,8 @@ const server = createServer(async (request, response) => {
           mapPlaceId:id,stage:'DEVELOPMENT_ADVANCED',archiveState:'ACTIVE',lastEditedAt:time,
           grade:null,description:null,characteristics:[],matched:true,hasChildren:true}))}));
     }
-    if (url.pathname.endsWith('/media')) return send(RockdevPlaceMediaResponseV4Schema.parse({
-      schemaVersion: 4, contract: 'topomare.rockdev.place-media.v4', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
+    if (/^\/api\/v7\/rockdev\/places\/[^/]+\/media$/u.test(url.pathname)) return send(RockdevPlaceMediaResponseV5Schema.parse({
+      schemaVersion: 5, contract: 'topomare.rockdev.place-media.v5', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
       capabilities: { canAddBoulder: false, canAddPhoto: false, canDrawTopo: true, canCurateCatalog: false },
       boulders: [{ id: ids[1], parentPlaceId: null, name: 'Root 2', source: 'DIRECT', createdAt: time, characteristics: [], archivedTopoCount: topoArchived?1:0,
         photos: [{ id: ids[0], source: 'DIRECT', capturedAt: time, uploadedByCurrentUser: false, canDelete: false, canStartTopo: false,
@@ -129,30 +135,36 @@ const server = createServer(async (request, response) => {
           drawing:{id:drawingId,state:topoArchived?'ARCHIVED':'ACTIVE',archiveState:topoArchived?'ARCHIVED':'ACTIVE',
             ...(topoArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),previewUpdating:false,
             archivedProblemCount:problemArchived?1:0,catalogState:'NOT_LINKED',capabilities,
+            completedProblemCount:0,draftProblemCount:problemArchived?1:2,
             problems:[{id:problemId,stableCode:'R001',presentationName:problemName??'Problem R001',problemName,
               description,metadataRevision,characteristics:highball?[{...highball,resolution:'DIRECT',
                 sourceSubject:{kind:'PROBLEM',subjectId:problemId},observedAt:time}]:[],archiveState:problemArchived?'ARCHIVED':'ACTIVE',
               ...(problemArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),layerReady:true,
+              drawingStatus:{state:'UNKNOWN',revision:null},complete:false,
               editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities},
               {id:secondProblemId,stableCode:'R002',presentationName:'Second line',problemName:'Second line',
                 description:'Start at the right edge',metadataRevision:1,characteristics:[],archiveState:'ACTIVE',
-                layerReady:true,editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}]}}] }],
+                layerReady:true,drawingStatus:{state:'UNKNOWN',revision:null},complete:false,
+                editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}]}}] }],
     }));
     if (url.pathname.endsWith('/preview-authorization')) return send({ photoId: ids[0], previewKind: 'PHOTO', sha256: 'a'.repeat(64),
       url: `${base}/fixture.png`, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    if (url.pathname.endsWith('/read-authorization')) return send({url:`${base}/fixture.png`,sha256:'a'.repeat(64),
+      expiresAt:new Date(Date.now()+60_000).toISOString()});
     throw new Error(`Unexpected browser integration request: ${url.pathname}`);
   } catch (error) { errors.push(error.message); send({ message: error.message }, 500); }
 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 base = `http://127.0.0.1:${server.address().port}`;
+const drawpileBoundary=workspaceDrawpileBoundary(base);
 let browser, playwrightBrowser, playwrightContext, playwrightPage;
 if (browserEngine === 'chromium') {
   browser = spawn(process.env.CHROMIUM_BINARY ?? '/usr/lib64/chromium-browser/chromium-browser', [
-    '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-component-update',
+    ...(process.env.ROCKDEV_BROWSER_HEADED==='1'?[]:['--headless=new']), '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-component-update',
     '--disable-sync', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${path.join(run, 'profile')}`, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
 } else if (browserEngine === 'firefox') {
-  playwrightBrowser = await firefox.launch({headless:true});
+  playwrightBrowser = await firefox.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0)});
   playwrightContext = await playwrightBrowser.newContext({viewport:{width:mobile?390:1280,height:mobile?844:800},
     deviceScaleFactor:mobile?2:1,isMobile:mobile});
   playwrightPage = await playwrightContext.newPage();
@@ -177,6 +189,13 @@ function cdp(method, params = {}) {
     socket.send(JSON.stringify({ id, method, params }));
   });
 }
+async function ownedRequest(request,respond,proceed,abort){
+  const raw=typeof request.url==='function'?request.url():request.url,url=new URL(raw);
+  if(url.origin===base||url.protocol==='blob:')return proceed();
+  const fixture=drawpileBoundary.respond(raw);
+  if(fixture)return respond(fixture);
+  return abort();
+}
 async function evaluate(expression) {
   if (playwrightPage) return playwrightPage.evaluate(expression);
   const value = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -189,10 +208,13 @@ async function setOffline(offline) {
     downloadThroughput:-1, uploadThroughput:-1});
 }
 const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
-const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
+const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
 try {
   if (playwrightPage) {
     playwrightPage.on('pageerror',error=>errors.push(error.message));
+    await playwrightContext.route('**/*',route=>ownedRequest(route.request(),
+      fixture=>route.fulfill({body:fixture.body,contentType:fixture.type,headers:isolatedBrowserHeaders}),
+      ()=>route.continue(),()=>route.abort()));
     await playwrightPage.goto(base);
   } else {
     await eventually(async () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.test(log));
@@ -204,8 +226,16 @@ try {
       const message = JSON.parse(event.data), target = pending.get(message.id);
       if (target) { pending.delete(message.id); message.error ? target.reject(new Error(JSON.stringify(message.error))) : target.resolve(message.result); }
       if (message.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(message.params.exceptionDetails));
+      if(message.method==='Fetch.requestPaused'){
+        const {requestId,request}=message.params;
+        void ownedRequest(request,fixture=>cdp('Fetch.fulfillRequest',{requestId,responseCode:200,
+          responseHeaders:Object.entries({'content-type':fixture.type,...isolatedBrowserHeaders}).map(([name,value])=>({name,value})),
+          body:fixture.body.toString('base64')}),()=>cdp('Fetch.continueRequest',{requestId}),
+          ()=>cdp('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'})).catch(error=>errors.push(String(error)));
+      }
     });
     await cdp('Runtime.enable'); await cdp('Page.enable');
+    await cdp('Fetch.enable',{patterns:[{urlPattern:'*'}]});
     await cdp('Emulation.setDeviceMetricsOverride',{width:mobile?390:1280,height:mobile?844:800,
       deviceScaleFactor:mobile?2:1,mobile});
     await cdp('Page.navigate', { url: base });
@@ -223,8 +253,14 @@ try {
     const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.textContent.trim()==='Show on map');
     if(!button)throw Error('Show on map is missing');button.click();})()`);
   await eventually(()=>evaluate(`window.shownMapPlaceId==='${ids[1]}'`));
-  await evaluate('window.scrollTo(0,document.body.scrollHeight)');
-  if(!mobile)assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&Math.abs(panel.getBoundingClientRect().top-12)<4&&panel.scrollHeight>=panel.clientHeight;})()`),true,
+  const headingTop=await evaluate("document.querySelector('.place-inventory-heading').getBoundingClientRect().top");
+  await evaluate("(()=>{const results=document.querySelector('.place-inventory-body');results.scrollTop=results.scrollHeight;})()");
+  assert.equal(await evaluate("document.querySelector('.place-inventory-body').scrollTop>0"),true,
+    'The long result list must actually scroll');
+  assert(Math.abs(await evaluate("document.querySelector('.place-inventory-heading').getBoundingClientRect().top")-headingTop)<1,
+    'List controls must remain stationary while results scroll');
+  if(!mobile)assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');
+    const rect=panel?.getBoundingClientRect();return rect&&rect.top>=0&&rect.top<innerHeight&&rect.right<=innerWidth;})()`),true,
     'The Browse side panel stays reachable after scrolling a long list');
   else assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&panel.getBoundingClientRect().width<=window.innerWidth;})()`),true,
     'The Browse side panel remains reachable at mobile width');
@@ -253,7 +289,7 @@ try {
     await click(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
     await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await click(confirm);await eventually(()=>has(next));
-    await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
+    await eventually(()=>evaluate(`[...document.querySelectorAll('.ant-modal-content')].every(element=>element.getClientRects().length===0)`));
   }
   await click('Open topo editor');
   await eventually(()=>has('Choose a problem to edit'));
@@ -261,6 +297,7 @@ try {
   assert.equal(await has('PHOTO'),false,'The editor chooser must not present the protected photo as a problem');
   await click('Second line');
   await eventually(()=>has('Synthetic editor launch rejection'));
+  await click('Close');
   await eventually(async()=>{
     if(playwrightContext)return playwrightContext.pages().length===1;
     const tabs=await (await fetch(`http://127.0.0.1:${debuggerPort}/json/list`)).json();
@@ -275,7 +312,9 @@ try {
   await eventually(()=>has('Synthetic connection loss'));
   await setOffline(true);
   await eventually(()=>evaluate('navigator.onLine===false'));
-  await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Unsaved during network outage');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  // This account has no enrolled photo workspace. Disconnecting switches to
+  // its saved-data view; the failed connected edit must remain protected.
+  await eventually(()=>has('No protected photos were saved for this place.'));
   await eventually(()=>evaluate(`new Promise(resolve=>{
     const open=indexedDB.open('topomare-rockdev-connected-drafts-v1');
     open.onerror=()=>resolve(false);
@@ -294,7 +333,7 @@ try {
   await click('Load more results');await eventually(()=>has('Root 2'));
   await click('Root 2');await eventually(()=>has('Edited fixture problem again'));
   await click('Edit problem');
-  await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved during network outage'`));
+  await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved after connection loss'`));
   assert.equal(metadataRevision,3);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
   assert.equal(writes.filter(write=>write.method==='PATCH'&&write.path.endsWith('/PROBLEM_NAME')).length,2);
   assert.equal(writes.filter(write=>write.method==='PATCH'&&write.path.endsWith('/CHARACTERISTIC_HIGHBALL')).length,1);
@@ -305,7 +344,7 @@ try {
     'tree and flat parity', 'Browse Show on map action', 'sticky long-list side panel', 'standalone boulder media recovery',
     'preview recovery', 'problem edit recovery', 'problem characteristic field save',
     'problem archive and restore', 'multi-problem editor chooser',
-    'editor launch failure closes reserved tab', 'failed field save survives reload',
+    'editor launch failure retains the inline draft and closes without popups', 'failed field save survives reload',
     'browser network outage retains unsaved field draft',
   ] }, null, 2) + '\n');
   process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
@@ -315,4 +354,10 @@ try {
     navigatorOnline:socket||playwrightPage?await evaluate('navigator.onLine').catch(()=>null):null }, null, 2));
   process.stderr.write(`Failure details: ${path.join(run, 'failure.json')}\n`);
   throw error;
-} finally { socket?.close(); browser?.kill('SIGTERM'); await playwrightBrowser?.close(); await new Promise(resolve => server.close(resolve)); }
+} finally {
+  socket?.close();
+  if(browser&&browser.exitCode===null&&browser.signalCode===null){browser.kill('SIGTERM');await once(browser,'exit');}
+  await playwrightBrowser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  for(const name of ['browser-browse-recovery.js','browser-browse-recovery.css'])await rm(path.join(run,name),{force:true});
+  await rm(path.join(run,'profile'),{recursive:true,force:true});
+}

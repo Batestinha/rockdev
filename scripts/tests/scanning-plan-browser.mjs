@@ -7,15 +7,21 @@ import {mkdtemp,readFile,writeFile,mkdir,rm} from 'node:fs/promises';
 import {resolve,join,isAbsolute} from 'node:path';
 import {build} from 'esbuild';
 import {ScanningPlanSchema} from '../../packages/contracts/src/rockdev-scanning-plan.ts';
+import {ScanningSelectionListSchema} from '../../packages/contracts/src/rockdev-scanning-selections.ts';
 const output=process.argv[2];assert(output&&isAbsolute(output),'Provide a new absolute proof directory');
 await mkdir(output,{recursive:true,mode:0o700});
 const root=resolve(import.meta.dirname,'../..'),staticRoot=await mkdtemp(join(output,'static-'));
-await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-scanning-plan.tsx'],bundle:true,format:'esm',platform:'browser',
+await writeFile(join(output,'resources.json'),JSON.stringify({owner:'scanning-plan-browser',transient:[staticRoot]},null,2)+'\n');
+try{await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-scanning-plan.tsx'],bundle:true,format:'esm',platform:'browser',
+  loader:{'.ttf':'dataurl','.woff2':'dataurl'},plugins:[{name:'public-fonts',setup(builder){
+    builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:join(root,'apps/rockdev-web/public',args.path)}));
+  }}],
   jsx:'automatic',target:'es2022',outfile:join(staticRoot,'fixture.js'),define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'},
   alias:{'@topomare/rockdev-contracts':join(root,'packages/contracts/src/index.ts'),
     '@topomare/rockdev-web-ui':join(root,'packages/web-ui/src/index.ts'),
     '@topomare/rockdev-map-delivery':join(root,'packages/map-delivery/src/index.ts'),
     '@topomare/rockdev-pixel-decoder':join(root,'packages/pixel-decoder/src/index.ts')}});
+}catch(error){await rm(staticRoot,{recursive:true,force:true});await writeFile(join(output,'resources.json'),JSON.stringify({owner:'scanning-plan-browser',transient:[staticRoot],removed:true},null,2)+'\n');throw error;}
 const id=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 let plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scanning plan',origin:[-9.04,38.47],manual:{},requiredModalities:['LIDAR'],stages:[
   {id:id(1),parentId:null,name:'Expansion',kind:'GROUP',enabled:true,outward:true},
@@ -25,12 +31,13 @@ let plan=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scanning plan',
 const counts={total:10,resolved:2,scanned:1,skipped:1,unavailable:0,blocked:0,partial:1,excludedSquareMetres:256};
 let preview,revision=1,paused=true,highWater=3,readThrough=0;
 let manualOrderGeneration=1;
+let selectionQueuePaused=true,selectionQueueGeneration=1;
 let manualBatches=[41,42].map((n,i)=>({...counts,id:id(n),createdAt:`2026-10-06T09:2${i}:15Z`,completedAt:null,pauseAfterCompletion:false,afterStageId:null,queuePosition:i}));
 manualBatches.push({...counts,id:id(43),createdAt:'2026-10-06T09:29:15Z',completedAt:'2026-10-06T09:29:16Z',pauseAfterCompletion:false,afterStageId:null,queuePosition:2,
   total:12,resolved:12,scanned:0,skipped:0,unavailable:12,cells:[{x:1,y:2,state:'UNAVAILABLE',reason:'VERIFIED_NO_USABLE_DATA'}]});
 const readIds=new Set(),requests=[],checks=[],errors=[];
 const notification=n=>({sequence:n,id:id(20+n),executionId:id(10),stageId:id(2),manualRequestId:null,name:n===4?'New arrival':n===1?'Oldest stage':`Stage ${n}`,
-  completedAt:'2026-09-20T12:00:00Z',counts,paused:true,pauseGeneration:1,read:n<=readThrough||readIds.has(id(20+n)),href:'/?view=map&scanningStage='+id(2)});
+  completedAt:'2026-09-20T12:00:00Z',counts,paused:true,pauseGeneration:1,read:n<=readThrough||readIds.has(id(20+n)),href:'/?view=map&panel=discovery&discovery=activity'});
 function response(path,body){
   if(path.pathname==='/api/health/live')return {status:'ok'};
   if(path.pathname==='/platform-api/v1/auth/session')return {authenticated:true,user:{id:id(99),displayName:'Isolated browser fixture'}};
@@ -45,7 +52,12 @@ function response(path,body){
   if(path.pathname==='/api/v5/rockdev/detector/priorities/regions')return [];
   if(path.pathname==='/api/v1/rockdev/scanning-plan/preview'){preview=ScanningPlanSchema.parse(body.plan);assert.equal(body.expectedRevision,revision);return {revision:2};}
   if(path.pathname==='/api/v1/rockdev/scanning-plan/apply'){assert.equal(body.expectedRevision,revision);assert.equal(body.previewRevision,2);plan=preview;revision=2;return {executionId:id(10),revision};}
-  if(path.pathname==='/api/v1/rockdev/scanning-plan/resume'){assert.equal(body.expectedGeneration,1);paused=false;return {paused:false};}
+  if(path.pathname==='/api/v1/rockdev/scanning-plan/resume')throw Error('Retired resume action must not be requested');
+  if(path.pathname==='/api/v2/rockdev/scanning/selections')return ScanningSelectionListSchema.parse({schemaVersion:2,queueGeneration:selectionQueueGeneration,queuePaused:selectionQueuePaused,items:[],nextCursor:null});
+  if(path.pathname==='/api/v2/rockdev/scanning/selections/control'){
+    assert.equal(body.expectedGeneration,selectionQueueGeneration);assert.equal(body.paused,false);
+    selectionQueuePaused=false;return {queueGeneration:++selectionQueueGeneration,queuePaused:selectionQueuePaused};
+  }
   if(path.pathname==='/api/v1/rockdev/notifications'){
     const all=Array.from({length:highWater},(_,i)=>notification(highWater-i)),before=Number(path.searchParams.get('before')??999),items=all.filter(n=>n.sequence<before).slice(0,2);
     return {items,unread:all.filter(n=>!n.read).length,highWater,nextBefore:all.some(n=>n.sequence<items.at(-1)?.sequence)?items.at(-1).sequence:null};
@@ -72,7 +84,8 @@ const server=createServer(async(req,res)=>{
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');const base=`http://127.0.0.1:${server.address().port}`;
 const profile=await mkdtemp(join(output,'chromium-'));
-const browser=spawn(process.env.ROCKDEV_TEST_CHROMIUM??'/usr/lib64/chromium-browser/chromium-browser',['--headless=new','--no-sandbox','--disable-dev-shm-usage',
+await writeFile(join(output,'resources.json'),JSON.stringify({owner:'scanning-plan-browser',transient:[staticRoot,profile]},null,2)+'\n');
+const browser=spawn(process.env.ROCKDEV_TEST_CHROMIUM??'/usr/lib64/chromium-browser/chromium-browser',[...(process.env.ROCKDEV_BROWSER_HEADED==='1'?[]:['--headless=new']),'--no-sandbox','--disable-dev-shm-usage',
   '--disable-background-networking','--disable-component-update','--no-first-run','--disable-sync',`--user-data-dir=${profile}`,'--remote-debugging-port=0','about:blank'],{stdio:['ignore','ignore','pipe']});
 let socket,sequence=0,log='';const pending=new Map();browser.stderr.on('data',chunk=>{log=(log+chunk).slice(-16000);});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -88,6 +101,7 @@ try{
     if(data.method==='Runtime.exceptionThrown')errors.push(JSON.stringify(data.params.exceptionDetails));});
   await cdp('Runtime.enable');await cdp('Network.enable');await cdp('Network.setBlockedURLs',{urls:['https://*']});await cdp('Page.enable');
   await cdp('Page.navigate',{url:base});
+  if(process.env.ROCKDEV_BROWSER_HEADED==='1')await cdp('Page.bringToFront');
   await until(()=>evaluate(`document.querySelectorAll('.scanning-ordered-queue>.scanning-queue-row').length===3`));
   assert.equal(await evaluate(`document.querySelectorAll('input[aria-label="Stage name"]').length`),0);
   assert(await evaluate(`document.querySelector('.priority-rules').getBoundingClientRect().height<800`));
@@ -120,7 +134,7 @@ try{
   await evaluate(`document.querySelector('[aria-label="Details for Protected"]').click()`);
   await evaluate(`document.querySelector('[aria-label="Move Remaining up"]').click()`);
   await evaluate(`[...document.querySelectorAll('summary')].find(s=>s.textContent==='Plan settings').click()`);await button('Add group');
-  assert(await evaluate(`document.body.textContent.includes('LiDAR terrain')&&!document.querySelector('[aria-label="Required scans"]')`));
+  await until(()=>evaluate(`document.body.textContent.includes('Scanner: DGT LiDAR point clouds')&&!document.querySelector('[aria-label="Required scans"]')`));
   await evaluate(`document.querySelector('[aria-label="Enable Protected"]').click()`);
   await button('Preview plan');await until(()=>requests.some(r=>r.path.endsWith('/preview')));
   assert.equal(preview.stages.find(s=>s.id===id(2)).enabled,false);assert.equal(preview.stages.find(s=>s.id===id(3)).parentId,id(1));
@@ -137,12 +151,15 @@ try{
   await button('Latest notifications');await until(()=>evaluate(`document.body.textContent.includes('Stage 3 completed')`));
   highWater=4;await button('Mark all read');await until(()=>requests.some(r=>r.path.endsWith('/read')));
   assert.equal(readThrough,3);await until(()=>evaluate(`document.querySelector('[aria-label="Notifications, 1 unread"]')!==null`));checks.push('mark-all-read preserves a notification arriving after the displayed watermark');
-  await button('Resume progression');await until(()=>!paused);checks.push('administrator resumes the current pause generation');
+  await button('Resume selection queue');await until(()=>!selectionQueuePaused);assert.equal(paused,true);
+  assert.equal(requests.filter(r=>r.path==='/api/v1/rockdev/scanning-plan/resume').length,0);
+  checks.push('administrator resumes the current selection generation independently of retained plan and notification pause state');
   await evaluate('window.scanningFixture.setAdmin(false)');await delay(100);
-  assert(await evaluate(`![...document.querySelectorAll('button')].some(b=>b.textContent==='Resume progression')`));checks.push('viewer has no actionable resume control');
+  assert(await evaluate(`![...document.querySelectorAll('button')].some(b=>['Resume progression','Resume selection queue'].includes(b.textContent))`));checks.push('viewer has no actionable resume control');
   await cdp('Page.reload');await until(()=>evaluate(`document.querySelector('[aria-label="Notifications, 1 unread"]')!==null`));checks.push('inbox read state survives a fresh page');
   assert.deepEqual(errors,[]);await writeFile(join(output,'proof.json'),JSON.stringify({checks,requestCount:requests.length,errors},null,2));
   console.log(JSON.stringify({checks,requestCount:requests.length}));
 }catch(error){
   await writeFile(join(output,'failure.json'),JSON.stringify({message:String(error),checks,requests,errors,html:socket?await evaluate('document.body.innerHTML').catch(()=>null):null},null,2));throw error;
-}finally{socket?.close();browser.kill('SIGTERM');await Promise.race([once(browser,'exit'),delay(3000)]);if(browser.exitCode===null){browser.kill('SIGKILL');await once(browser,'exit');}server.close();await rm(profile,{recursive:true,force:true});await rm(staticRoot,{recursive:true,force:true});}
+}finally{socket?.close();browser.kill('SIGTERM');await Promise.race([once(browser,'exit'),delay(3000)]);if(browser.exitCode===null&&browser.signalCode===null){browser.kill('SIGKILL');await once(browser,'exit');}await new Promise(done=>server.close(done));await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});await rm(staticRoot,{recursive:true,force:true});
+  await writeFile(join(output,'resources.json'),JSON.stringify({owner:'scanning-plan-browser',transient:[staticRoot,profile],removed:true},null,2)+'\n');}

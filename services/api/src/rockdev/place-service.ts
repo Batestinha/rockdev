@@ -435,7 +435,7 @@ export class RockdevPlaceService {
         entries.push(...saved.rows.slice(0,input.limit).map(row=>row.entry));
         if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
       }
-      const candidateNames={CLIMBING_FEATURE:'Potential climbing feature',SCOUTING_AREA:'Potential scouting area',BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'} as const;
+      const candidateNames={CLIMBING_FEATURE:'Potential climbing feature',SCOUTING_AREA:'Potential scouting area',BOULDER:'Potential boulder',LOW_CLIFF:'Potential climbing feature',CLIFF_TO_APRON:'Potential scouting area'} as const;
       const candidateNameMatches=Object.entries(candidateNames).some(([kind,name])=>(!input.kind||input.kind===kind)
         &&normalizeSearchText(name).includes(input.q))&&tideFilter===undefined;
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
@@ -456,8 +456,9 @@ export class RockdevPlaceService {
           ), effective AS MATERIALIZED (
             SELECT candidate.id,candidate.object_id,candidate.kind,candidate.location,candidate.score,candidate.modalities,
               candidate.created_at,candidate.job_id,candidate.source_id,
-              CASE candidate.kind WHEN 'BOULDER' THEN 'Potential boulder' WHEN 'LOW_CLIFF' THEN 'Potential short cliff'
-                ELSE 'Potential rockfall area' END name
+              CASE WHEN candidate.kind='BOULDER' THEN 'Potential boulder'
+                WHEN candidate.kind IN ('LOW_CLIFF','CLIMBING_FEATURE') THEN 'Potential climbing feature'
+                ELSE 'Potential scouting area' END name
             FROM rockdev.discovery_effective_candidate_read(ARRAY(SELECT object_id FROM candidate_identities)) candidate
             WHERE NOT candidate.excluded AND ($3::text IS NULL OR candidate.kind=$3)
           ), picked AS MATERIALIZED (

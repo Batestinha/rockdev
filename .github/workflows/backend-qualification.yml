@@ -1,0 +1,52 @@
+name: Backend qualification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ROCKDEV_INTEGRATION_REQUIRE_FULL: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install isolated raster fixture dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rockdev-test-python"
+          "$RUNNER_TEMP/rockdev-test-python/bin/pip" install --only-binary=:all: -r scripts/test/backend-requirements.txt
+          curl --fail --location --silent --show-error \
+            https://github.com/protomaps/go-pmtiles/releases/download/v1.31.2/go-pmtiles_1.31.2_Linux_x86_64.tar.gz \
+            --output "$RUNNER_TEMP/rockdev-pmtiles.tar.gz"
+          echo "3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f  $RUNNER_TEMP/rockdev-pmtiles.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "$RUNNER_TEMP/rockdev-pmtiles.tar.gz" --directory "$RUNNER_TEMP/rockdev-test-python/bin" pmtiles
+          rm "$RUNNER_TEMP/rockdev-pmtiles.tar.gz"
+          echo "ROCKDEV_MAP_TEST_PYTHON=$RUNNER_TEMP/rockdev-test-python/bin/python" >> "$GITHUB_ENV"
+          echo "ROCKDEV_INTEGRATION_REPORT_FILE=$RUNNER_TEMP/backend-integration.json" >> "$GITHUB_ENV"
+          echo "ROCKDEV_BACKEND_UNIT_REPORT_FILE=$RUNNER_TEMP/backend-unit.json" >> "$GITHUB_ENV"
+      - run: npm run test:backend
+      - name: Show qualification receipt
+        if: always()
+        run: |
+          if test -f "$ROCKDEV_INTEGRATION_REPORT_FILE"; then cat "$ROCKDEV_INTEGRATION_REPORT_FILE"; fi
+          if test -f "$ROCKDEV_BACKEND_UNIT_REPORT_FILE"; then cat "$ROCKDEV_BACKEND_UNIT_REPORT_FILE"; fi
+      - name: Remove the owned Python fixture environment
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/rockdev-test-python" "$RUNNER_TEMP/rockdev-pmtiles.tar.gz"

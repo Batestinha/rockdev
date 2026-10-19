@@ -42,7 +42,8 @@ describe.skipIf(!file)('shared DGT acquisition originals',()=>{
         VALUES($1,$2,$3,'{"status":"COMPLETED","artifacts":[]}',true)`,[randomUUID(),scan,discoveryDigest(scan)]);
       expect((await owner.query('SELECT 1 FROM rockdev.discovery_scan_footprints WHERE job_id=$1',[scan])).rowCount).toBe(1);
       await owner.query('INSERT INTO rockdev.national_raw_cache(sha256,byte_size,acquisition_job_id) VALUES($1,100,$2)',[fake,job]);
-      expect(await raw.pending()).toBe(true);
+      expect(await raw.pending()).toBe(false);
+      expect((await raw.evict()).objects).toEqual([]);
       // The completed scan shares its original with a second DGT acquisition.
       // A normal quantum yield has no live claim, but the next worker must still
       // find every validated/published file before it can finish that acquisition.
@@ -57,6 +58,9 @@ describe.skipIf(!file)('shared DGT acquisition originals',()=>{
         SELECT $1,$1,actor_user_id,$2,geometry,polygon_area_square_metres,envelope_area_square_metres,
          collection_keys,catalog_snapshot_id,catalog_sha256,policy_set_sha256,inventory_sha256,estimated_bytes,created_at,expires_at
         FROM rockdev.dgt_acquisition_previews WHERE id=$3`,[sharingPreview,discoveryDigest(sharingPreview),preview]);
+      await owner.query(`INSERT INTO rockdev.dgt_acquisition_inventory(preview_id,ordinal,collection_id,item_id,footprint,asset_key,stable_metadata,stable_metadata_sha256,estimated_bytes)
+        SELECT $1,ordinal,collection_id,item_id,footprint,asset_key,stable_metadata,stable_metadata_sha256,estimated_bytes
+        FROM rockdev.dgt_acquisition_inventory WHERE preview_id=$2`,[sharingPreview,preview]);
       await owner.query(`INSERT INTO rockdev.dgt_acquisition_jobs
         (id,preview_id,confirmation_mutation_id,actor_user_id,request_sha256,inventory_sha256,credential_version,policy_set_sha256,agent_image_digest)
         SELECT $1,$2,$1,actor_user_id,$3,inventory_sha256,credential_version,policy_set_sha256,agent_image_digest
@@ -75,13 +79,13 @@ describe.skipIf(!file)('shared DGT acquisition originals',()=>{
       for(const state of ['QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED']){
         await acquisitionState(state);
         expect((await raw.evict(true)).objects.some(o=>o.sha256===fake),state+' retention').toBe(false);
-        expect((await raw.evict()).objects.some(o=>o.sha256===fake),state+' pressure eviction').toBe(false);
+        expect((await raw.evict(false,100)).objects.some(o=>o.sha256===fake),state+' pressure eviction').toBe(false);
         expect(await raw.pending(),state+' must not advertise pinned retention').toBe(false);
       }
       // Terminal history does not retain bytes forever or prevent a later resume
       // from restoring protection. Roll back the test eviction authorization.
       await acquisitionState('FAILED');await owner.query('SAVEPOINT terminal_retention');
-      const interruptedEviction=(await raw.evict(true)).objects.find(o=>o.sha256===fake)!;
+      const interruptedEviction=(await raw.evict(false,100)).objects.find(o=>o.sha256===fake)!;
       expect(interruptedEviction).toBeDefined();
       await acquisitionState('QUEUED');await raw.removed(interruptedEviction);
       // A pin acquired after deletion was authorized must schedule recovery.
@@ -89,7 +93,7 @@ describe.skipIf(!file)('shared DGT acquisition originals',()=>{
         .toEqual({present:false,reacquisition_id:expect.any(String)});
       await owner.query('ROLLBACK TO SAVEPOINT terminal_retention');
       await acquisitionState('CANCELLED');await owner.query('SAVEPOINT cancelled_retention');
-      expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(true);
+      expect((await raw.evict(false,100)).objects.some(o=>o.sha256===fake)).toBe(true);
       await owner.query('ROLLBACK TO SAVEPOINT cancelled_retention');
       await acquisitionState('QUEUED');
       expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(false);
@@ -100,7 +104,10 @@ describe.skipIf(!file)('shared DGT acquisition originals',()=>{
       await owner.query(`INSERT INTO rockdev.dgt_acquisition_receipts(id,job_id,schema_version,contract,receipt,receipt_sha256,total_bytes,completed_at)
         VALUES($1,$2,2,'topomare.rockdev.dgt-cdd-acquisition.v2',$3,$4,100,$5)`,
         [randomUUID(),sharingJob,{...sharingUnsigned,receiptSha256:discoveryDigest(sharingUnsigned)},discoveryDigest(sharingUnsigned),now]);
-      const eviction=(await raw.evict(true)).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();
+      // The retained provider receipt is followed by its terminal event; a
+      // QUEUED acquisition remains a consumer until that transition is recorded.
+      await acquisitionState('COMPLETED');
+      const eviction=(await raw.evict(false,100)).objects.find(o=>o.sha256===fake)!;expect(eviction).toBeDefined();
       await raw.removed(eviction);
       expect((await owner.query('SELECT present,reacquisition_id FROM rockdev.national_raw_cache WHERE sha256=$1',[fake])).rows[0])
         .toEqual({present:false,reacquisition_id:null});

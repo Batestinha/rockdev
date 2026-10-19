@@ -1,3 +1,4 @@
+import {initializePreferences} from '../src/workspace-preferences.js';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Input} from 'antd';
@@ -51,4 +52,5 @@ function Harness(){
     </aside>
   </main>;
 }
+initializePreferences({language:'en',theme:'light'});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><Harness/></LanguageProvider>);

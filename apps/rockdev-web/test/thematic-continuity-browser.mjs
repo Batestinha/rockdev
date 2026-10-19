@@ -76,7 +76,7 @@ try{
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   browser=await chromium.launchPersistentContext(root,{executablePath:process.env.ROCKDEV_CHROMIUM_EXECUTABLE??'/home/sidecar/.local/bin/chromium',
-    headless:true,args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'],viewport:{width:500,height:450}});
+    headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),args:['--no-sandbox','--disable-dev-shm-usage','--use-angle=swiftshader','--enable-unsafe-swiftshader'],viewport:{width:500,height:450}});
   await browser.addInitScript(states=>localStorage.setItem('rockdev.thematic-layers.v1',JSON.stringify(states)),layers.map(l=>({id:l.id,visible:true,opacity:.45})));
   const page=browser.pages()[0];page.on('pageerror',error=>errors.push(String(error)));page.setDefaultTimeout(15000);
   await page.goto(`http://127.0.0.1:${server.address().port}`,{waitUntil:'networkidle'});

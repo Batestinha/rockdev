@@ -489,7 +489,11 @@ export class RockdevSharedApproachServiceV3{
         segments:path.segmentIds.map(segmentId=>({segmentId,revision:record.segments.find(segment=>segment.segmentId===segmentId)!.revision})),
         coordinates:path.coordinates,distanceMetres:path.distanceMetres});
       await component('NOTES',path.pathId,path.notesRevision,{notes:path.notes});
-      await component('CHARACTERISTICS',path.pathId,path.characteristicsRevision,path.characteristics.map(({status:_,...value})=>value));}
+      const values=path.characteristics.map(({status:_,...value})=>value);
+      // Historical component arrays remain byte-for-byte unchanged. Explicit
+      // exposure review creates a new component revision and retains its basis.
+      await component('CHARACTERISTICS',path.pathId,path.characteristicsRevision,
+        path.exposure===undefined?values:{characteristics:values,exposure:path.exposure});}
     const releaseIds=new Set(record.segments.flatMap(segment=>segment.sections.flatMap((section:ApproachSection)=>section.mode==='FOLLOW'?[section.network.releaseId]:[])));
     for(const releaseId of releaseIds)await client.query(`INSERT INTO rockdev.approach_network_references
       (release_id,reference_kind,reference_id,actor_user_id) VALUES($1,'APPROACH_REVISION',$2,$3) ON CONFLICT DO NOTHING`,

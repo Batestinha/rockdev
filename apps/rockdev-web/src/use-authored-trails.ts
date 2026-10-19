@@ -8,10 +8,10 @@ import {authoredTrailFeatures} from './trail-map.js';
 import type {OsmViewport} from './osm-overlay-features.js';
 
 const EMPTY_TRAILS:TrailRecord[]=[];
-export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined){
+export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,initialOpen=false){
   const offline=useRockdevOffline(),actor=offline.actorId,key='rockdev:authored-trails:'+actor;
   const [enabled,setEnabled]=useState(()=>{try{return localStorage.getItem(key)!=='false';}catch{return true;}});
-  const [open,setOpen]=useState(false),[editing,setEditing]=useState(false),[draft,setDraft]=useState<TrailDraft>(),[selectedId,setSelectedId]=useState<string>();
+  const [open,setOpen]=useState(initialOpen),[editing,setEditing]=useState(false),[draft,setDraft]=useState<TrailDraft>(),[selectedId,setSelectedId]=useState<string>();
   const [records,setRecords]=useState<TrailRecord[]>([]),[searchRecords,setSearchRecords]=useState<TrailRecord[]>([]),[search,setSearch]=useState('');
   const [selectedRecord,setSelectedRecord]=useState<TrailRecord>(),[revision,refresh]=useState(0),[busy,setBusy]=useState(false);
   const [loadError,setLoadError]=useState<string>(),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[limited,setLimited]=useState(false),[searchLimited,setSearchLimited]=useState(false);
@@ -20,7 +20,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined)
   const write=useRef(Promise.resolve()),generation=useRef(0),retry=useRef<{signature:string;operation:RockdevOfflineTrailOperation}|undefined>(undefined),inspectGeneration=useRef(0);
   const viewKey=viewport?JSON.stringify([Math.max(-180,viewport.west),Math.max(-85,viewport.south),Math.min(180,viewport.east),Math.min(85,viewport.north)]):'';
   const saved=offline.snapshot?.workspace.schemaVersion===15?offline.snapshot.workspace.trails.records:EMPTY_TRAILS;
-  useEffect(()=>{setRecords([]);setSearchRecords([]);setSelectedRecord(undefined);setSelectedId(undefined);setDraft(undefined);setOpen(false);setEditing(false);
+  useEffect(()=>{setRecords([]);setSearchRecords([]);setSelectedRecord(undefined);setSelectedId(undefined);setDraft(undefined);setOpen(initialOpen);setEditing(false);
     try{setEnabled(localStorage.getItem(key)!=='false');}catch{setEnabled(true);}generation.current++;},[actor,key]);
   useEffect(()=>{
     // A delayed unlock read must not resurrect a drawing discarded meanwhile.

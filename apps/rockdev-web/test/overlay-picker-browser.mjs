@@ -77,7 +77,7 @@ try{
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   context=await chromium.launchPersistentContext(root,{executablePath:process.env.ROCKDEV_CHROMIUM_EXECUTABLE??'/home/sidecar/.local/bin/chromium',
-    headless:true,args:['--no-sandbox','--disable-dev-shm-usage'],viewport:{width:1000,height:1000},hasTouch:true,downloadsPath:join(root,'downloads')});
+    headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),args:['--no-sandbox','--disable-dev-shm-usage'],viewport:{width:1000,height:1000},hasTouch:true,downloadsPath:join(root,'downloads')});
   await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'})));
   const page=context.pages()[0];page.on('pageerror',error=>errors.push(error));page.setDefaultTimeout(15000);
   const origin=`http://127.0.0.1:${server.address().port}`;

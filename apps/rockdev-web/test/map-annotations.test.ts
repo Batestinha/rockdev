@@ -30,7 +30,9 @@ describe("map names, POIs and buildings", () => {
     expect(roads.find(layer=>layer.id.endsWith('street-names'))?.layout?.visibility).toBe('visible');
     expect(style.layers.find(layer => layer.id.endsWith("buildings-3d"))?.layout?.visibility).toBe("none");
     const toggled = mapAnnotationLayers(catalog, { ...DEFAULT_MAP_ANNOTATIONS, namesEnabled: false, buildingsEnabled: false });
-    expect(toggled.find(layer => layer.id.endsWith("poi-labels"))?.layout?.visibility).toBe("visible");
+    // OSM labels control all text; the POI toggle independently retains icons.
+    expect(toggled.find(layer => layer.id.endsWith("poi-labels"))?.layout?.visibility).toBe("none");
+    expect(toggled.find(layer => layer.id.endsWith("poi-icons"))?.layout?.visibility).toBe("visible");
     expect(toggled.find(layer => layer.id.endsWith("place-names"))?.layout?.visibility).toBe("none");
     expect(toggled.find(layer => layer.id.endsWith("buildings-3d"))?.layout?.visibility).toBe("none");
   });

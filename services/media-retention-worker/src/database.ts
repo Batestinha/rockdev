@@ -9,6 +9,15 @@ import { z } from "zod";
 
 const BooleanResultSchema = z.tuple([z.object({ result: z.literal(true) }).strict()]);
 
+function gatewayTimestamp(value: string): string {
+  // Gateway timestamps originate from Date.toISOString(). PostgreSQL JSON
+  // renders the same instant with an offset and may omit zero milliseconds.
+  // Never discard finer precision when binding a destructive operation.
+  const fraction = /\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/u.exec(value)?.[1] ?? "";
+  if (/[1-9]/u.test(fraction.slice(3))) throw new Error("Cleanup target timestamp exceeds gateway precision");
+  return new Date(value).toISOString();
+}
+
 export class MediaRetentionDatabase {
   constructor(private readonly pool: Pick<Pool, "query">) {}
 
@@ -30,7 +39,11 @@ export class MediaRetentionDatabase {
       [workerInstanceId, leaseSeconds],
     );
     const claim = result.rows[0]?.claim;
-    return claim === null || claim === undefined ? undefined : MediaCleanupClaimSchema.parse(claim);
+    if (claim === null || claim === undefined) return undefined;
+    const parsed = MediaCleanupClaimSchema.parse(claim);
+    return {...parsed, target: parsed.target.kind === "PROTECTED_OBJECT"
+      ? {...parsed.target, verifiedAt: gatewayTimestamp(parsed.target.verifiedAt)}
+      : {...parsed.target, expiresAt: gatewayTimestamp(parsed.target.expiresAt)}};
   }
 
   async complete(

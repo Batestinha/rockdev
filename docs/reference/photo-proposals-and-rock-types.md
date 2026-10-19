@@ -12,7 +12,8 @@ protected photo queue. GPS is the camera position and must be reviewed; coordina
 edits make the position source MANUAL. Importing into a draft preserves its name,
 notes and position until the user chooses **Use photo coordinates**. Missing or
 invalid GPS leaves the photograph attached for manual or map-picked positioning.
-The physical feature can be Boulder or Short cliff.
+New physical-place proposals use Boulder. Earlier short-cliff subtypes remain in
+retained records, with the current boulder symbol and their original evidence.
 The photo proposal panel offers **Choose geotagged photo** or **Replace
 geotagged photo**. Replacement removes only the previous proposal photo and
 preserves other attachments and form fields. The new GPS position requires the

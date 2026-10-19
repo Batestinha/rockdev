@@ -1,3 +1,4 @@
+import {AccessibleTag} from './AccessibleTag.js';
 import {CatalogScoutingContextPanel} from './CatalogScoutingContextPanel.js';
 import {detectorLabels} from './ScannerDetectorsPanel.js';
 import {PointCloudEvidence} from './PointCloudEvidence.js';
@@ -49,8 +50,8 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
     {candidate?<>
       <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</Typography.Text>
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
-      <Space wrap><Tag color={candidatePresentation[candidate.candidateKind].color}>{t(candidatePresentation[candidate.candidateKind].label)}</Tag>
-        <Tag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</Tag>
+      <Space wrap><AccessibleTag color={candidatePresentation[candidate.candidateKind].color}>{t(candidatePresentation[candidate.candidateKind].label)}</AccessibleTag>
+        <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</AccessibleTag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
       {!candidate.detectionEvidence? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}

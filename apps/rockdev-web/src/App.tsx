@@ -53,6 +53,7 @@ function RockdevHome({
         showSignOut
         signOutLabel={t("Sign out")}
         accountMenuLabel={t("Account and settings")}
+        skipToContentLabel={t("Skip to workspace")}
         actions={<>
           <ApplicationUpdateAction/>
           <LanguageSelector/>

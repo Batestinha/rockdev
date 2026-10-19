@@ -10,7 +10,7 @@ import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js"
 import {useLanguage} from "./language.js";
 
 type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CANDIDATE";
-type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
+type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;onArchive:(archive:BrowseArchive)=>void;
   onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;
@@ -81,15 +81,16 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
   return roots;
 }
 
-function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
-  onMedia:(id:string)=>void;onShowMap:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;draftIds?:ReadonlySet<string>|undefined;depth?:number}){
+function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,isSelected,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
+  onMedia:(id:string)=>void;onShowMap:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;draftIds?:ReadonlySet<string>|undefined;isSelected:(node:RockdevBrowseNodeV2)=>boolean;depth?:number}){
   const [expanded,setExpanded]=useState(depth<2);
   const {t,tm}=useLanguage();
   const hasChildren=item.children.length>0||item.record?.hasChildren;
-  return <div className="unified-browse-tree-row" style={{paddingLeft:depth*18}}>
+  const selected=!!item.record&&isSelected(item.record);
+  return <div className="unified-browse-tree-row" style={{paddingLeft:depth*18}} data-selected={selected} data-node-id={item.nodeId}>
     <div><Button type="text" size="small" aria-label={`${t(expanded?"Collapse":"Expand")} ${item.name}`} disabled={!hasChildren}
       onClick={()=>setExpanded(value=>!value)}>{hasChildren?expanded?"▾":"▸":"·"}</Button>
-      <Button type="link" size="small" disabled={!item.record} onClick={()=>item.record&&onOpen(item.record)}>{item.name}</Button>
+      <Button type="link" size="small" aria-current={selected?'true':undefined} disabled={!item.record} onClick={()=>item.record&&onOpen(item.record)}>{item.kind==="BRANCH"?t(item.name):item.name}</Button>
       <Tag>{t(item.kind.toLowerCase().replaceAll("_"," "))}</Tag>{item.matched?<Tag color="green">{t("Match")}</Tag>:null}
       {item.record?.placeId&&draftIds?.has(item.record.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
       {item.record?.grade?<Tag>{item.record.grade}</Tag>:null}
@@ -97,7 +98,7 @@ function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,
       {item.record?.mapPlaceId?<Button size="small" onClick={()=>onShowMap(item.record!.mapPlaceId!)}>{t("Show on map")}</Button>:null}
       {item.record?.kind==="BOULDER"?<Button size="small" onClick={()=>onMedia(item.record!.placeId!)}>{t("Media and editing")}</Button>:null}</div>
     {expanded?item.children.map(child=><TreeRow key={child.nodeId} item={child} depth={depth+1} draftIds={draftIds} onOpen={onOpen} onMedia={onMedia} onShowMap={onShowMap}
-      onLoadMore={onLoadMore} canLoadMore={canLoadMore}/>):null}
+      onLoadMore={onLoadMore} canLoadMore={canLoadMore} isSelected={isSelected}/>):null}
     {expanded&&item.record?.hasChildren&&item.children.length===0&&canLoadMore?<Button size="small" onClick={onLoadMore}>{t("Load children")}</Button>:null}
   </div>;
 }
@@ -111,36 +112,39 @@ export function PlaceInventory(props:Props){
       sort:sort==="last-edit"?"LAST_EDIT_DESC":sort==="grade"?"GRADE_ASC":"PATH_ASC",
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
-  },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters,refreshVersion]);
-  const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online);
+  },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
+  const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online,props.active??true,refreshVersion);
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
   const rows=online?onlineRows:offlineRows;
   const tree=useMemo(()=>browseTreeFromMatches(rows??[]),[rows]);
+  const isSelected=(node:RockdevBrowseNodeV2)=>Boolean(props.selectedPlaceId&&node.mapPlaceId===props.selectedPlaceId||props.selectedCandidateId&&node.candidateId===props.selectedCandidateId);
   const open=(node:RockdevBrowseNodeV2)=>{
     if(node.candidateId)props.onOpenCandidate(node.candidateId);
     else if(node.mapPlaceId)props.onOpenPlace(node.mapPlaceId);
   };
-  return <main className="place-inventory" aria-label={t("List places, photos, problems and candidates")}>
+  return <section className="place-inventory" hidden={props.active===false} aria-label={t("List places, photos, problems and candidates")}>
     <div className="place-inventory-heading"><div><Typography.Title level={3}>{t("List")}</Typography.Title>
-      <Typography.Paragraph>{t("Explore saved places, photos, problems and candidates.")}</Typography.Paragraph></div>
+      <Typography.Paragraph>{t("Explore saved places, photos, problems and candidates.")}</Typography.Paragraph>
+      {rows?<Typography.Text type="secondary" role="status">{loading?t('Refreshing list…'):t('{count} records loaded',{count:rows.length})}</Typography.Text>:null}</div>
       <Space wrap><Segmented aria-label={t("List mode")} value={mode} options={[{value:"tree",label:t("Tree")},{value:"flat",label:t("Flat")}]}
         onChange={value=>props.onMode(value as BrowseMode)}/>
         <Select aria-label={t("List sort")} value={sort} style={{width:150}} onChange={props.onSort} options={[
           {value:"path",label:t("Path")},{value:"last-edit",label:t("Last edit")},{value:"grade",label:t("Grade")}]}/>
         <Select aria-label={t("List archive")} value={archive} style={{width:180}} onChange={props.onArchive} options={[
           {value:"ACTIVE",label:t("Active")},{value:"ARCHIVED",label:t("Archived")},{value:"ALL",label:t("Active and archived")}]}/></Space></div>
+    <div className="place-inventory-body" aria-busy={loading}>
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
     {error?<Alert type="error" message={t("List unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
     {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
-      onLoadMore={loadMore} canLoadMore={!!next}/>):null}
+      onLoadMore={loadMore} canLoadMore={!!next} isSelected={isSelected}/>):null}
     {mode==="flat"?<><div className="place-inventory-mobile-cards">
-      {(rows??[]).map(node=><article className="place-inventory-mobile-card" key={node.nodeId}>
-        <div className="place-inventory-mobile-card-heading"><Button type="link" onClick={()=>open(node)}>{node.name}</Button>
+      {(rows??[]).map(node=><article className="place-inventory-mobile-card" key={node.nodeId} data-selected={isSelected(node)} data-node-id={node.nodeId}>
+        <div className="place-inventory-mobile-card-heading"><Button type="link" aria-current={isSelected(node)?'true':undefined} onClick={()=>open(node)}>{node.name}</Button>
           <Tag>{t(node.kind.toLowerCase())}</Tag></div>
-        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")||t("Root")}</Typography.Text>
+        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")}</Typography.Text>
         <Space wrap>{node.grade?<Tag>{node.grade}</Tag>:null}
           {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
           {node.archiveState==="ARCHIVED"?<Tag>{t("Archived")}</Tag>:null}</Space>
@@ -150,10 +154,11 @@ export function PlaceInventory(props:Props){
           :node.candidateId?<Button onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null}</Space>
       </article>)}
     </div><Table<RockdevBrowseNodeV2> className="place-inventory-desktop-table" rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
-      dataSource={rows??[]} columns={[
-        {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
+      dataSource={rows??[]} rowClassName={node=>isSelected(node)?'place-inventory-selected':''}
+      onRow={node=>({'data-node-id':node.nodeId,'aria-selected':isSelected(node)})} columns={[
+        {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" aria-current={isSelected(node)?'true':undefined} onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
           {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}</Space>},
-        {title:t("Path"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.name).join(" › ")||t("Root")},
+        {title:t("Path"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")},
         {title:t("Grade"),dataIndex:"grade",render:(grade:string|null)=>grade??"—"},
         {title:t("Geology"),render:(_:unknown,node:RockdevBrowseNodeV2)=>online&&node.mapPlaceId
           ?<GeologyCell placeId={node.mapPlaceId}/>:"—"},
@@ -165,5 +170,6 @@ export function PlaceInventory(props:Props){
           :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null},
       ]}/></>:null}
     {next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
-  </main>;
+    </div>
+  </section>;
 }

@@ -100,7 +100,8 @@ function reflected(access:RockdevOfflineApproachContextV3,operation:RockdevOffli
       return owner&&baseline&&approach.paths.find(path=>path.pathId===owner.pathId)!.geometryRevision>baseline.geometryRevision;}));
     case 'APPROACH_PATH':{const path=approach?.paths.find(item=>item.pathId===operation.pathId);return Boolean(path&&
       (!operation.geometry||path.geometryRevision>operation.geometry.expectedRevision)&&(!operation.notes||path.notesRevision>operation.notes.expectedRevision)&&
-      (!operation.characteristics||path.characteristicsRevision>operation.characteristics.expectedRevision));}
+      (!operation.characteristics||path.characteristicsRevision>operation.characteristics.expectedRevision)&&
+      (!operation.exposure||path.characteristicsRevision>operation.exposure.expectedRevision));}
     case 'APPROACH_OWNERS':return Boolean(approach&&approach.membershipRevision>operation.expectedMembershipRevision);
     case 'APPROACH_RETIRE':return Boolean(approach?.retiredAt);
     case 'APPROACH_PREFERENCES':return (access.sectorPreferences.find(item=>item.sectorId===operation.sectorId)?.revision??0)>operation.expectedRevision;

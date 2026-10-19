@@ -1,3 +1,4 @@
+import {publishPreferences} from '../src/workspace-preferences.js';
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConfigProvider,Typography} from 'antd';
@@ -22,6 +23,7 @@ function Fixture(){
     </aside>
   </div>;
 }
+publishPreferences({language:'en',theme:'light'});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><ConfigProvider><RockdevOfflineProvider session={{authenticated:true,
   user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Synthetic browser fixture'}}}>
   <PhotoUploadsProvider><Fixture/></PhotoUploadsProvider></RockdevOfflineProvider></ConfigProvider></LanguageProvider>);

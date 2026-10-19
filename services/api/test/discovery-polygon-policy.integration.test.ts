@@ -1,3 +1,4 @@
+import {selectFixtureCells} from './scanning-selection-fixture.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import type {PoolClient} from 'pg';
@@ -10,8 +11,9 @@ const sha='a'.repeat(64);
 async function shape(c:PoolClient,b:number[]){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326))::jsonb g',b)).rows[0].g;}
 const terrain={source:{sourceId:'polygon-fixture',sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:.5,license:'Fixture',attribution:'Fixture',analysisAllowed:true,
  assets:[{fileName:'fixture.tif',sha256:sha,byteSize:100,metricBounds:[0,0,512,512]}]},sourceManifestSha256:sha,cell:{bounds:[0,0,512,512],haloMetres:256}};
+terrain.sourceManifestSha256=discoveryDigest(terrain.source);
 describe.skipIf(!file)('Polygon scan exclusions (isolated PostGIS)',()=>{
- it('removes the legacy gate and replaces waiting unmasked jobs once, preserving pauses and original identities',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+ it('requires explicit selection before replacing unmasked jobs, preserving pauses and original identities',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
   expect((await c.query("SELECT to_regprocedure('rockdev.discovery_legacy_scan_gate(jsonb,text)') old,to_regprocedure('rockdev.discovery_geology_scan_gate(jsonb,text)') geology")).rows[0]).toEqual({old:null,geology:null});
   const job=randomUUID(),hash=discoveryDigest(job),payload={terrain,configuration:{},models:{}};
   await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND')`,[job,hash,JSON.stringify(payload)]);
@@ -19,6 +21,12 @@ describe.skipIf(!file)('Polygon scan exclusions (isolated PostGIS)',()=>{
   await c.query('INSERT INTO rockdev.discovery_polygon_replacement_requests(job_id) VALUES($1)',[job]);
   expect(await pendingPolygonReplacements(pool)).toBe(false);expect(await queuePolygonReplacements(c)).toBe(0);
   await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+  expect(await pendingPolygonReplacements(pool)).toBe(false);expect(await queuePolygonReplacements(c)).toBe(0);
+  const source={...terrain.source},actor=randomUUID(),boundary=randomUUID();
+  // Retain the source identity used by the historical request, then explicitly select its cell.
+  await c.query(`INSERT INTO rockdev.discovery_sources(manifest_sha256,source_id,source_version,modality,territory,manifest,geography) VALUES($1,$2,'v1','LIDAR','MAINLAND',$3,ST_GeomFromGeoJSON($4))`,[terrain.sourceManifestSha256,source.sourceId,source,JSON.stringify(await shape(c,[0,0,512,512]))]);
+  await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at) VALUES($1,$1,ST_Multi(ST_GeomFromGeoJSON($2)),$3,$3,$4,clock_timestamp())`,[boundary,JSON.stringify(await shape(c,[-512,-512,1024,1024])),discoveryDigest(boundary),actor]);
+  await selectFixtureCells(c,pool,actor,[{x:0,y:0}]);
   expect(await pendingPolygonReplacements(pool)).toBe(true);expect(await queuePolygonReplacements(c)).toBe(1);expect(await queuePolygonReplacements(c)).toBe(0);
   const next=(await c.query('SELECT j.* FROM rockdev.discovery_polygon_replacements p JOIN rockdev.discovery_jobs j ON j.id=p.replacement_job_id WHERE p.job_id=$1',[job])).rows[0];
   expect(next.state).toBe('QUEUED');expect(next.id).not.toBe(job);expect(next.payload.terrain.scanPolicyMask).toMatchObject({version:'partial-exclusion-v1',fullyExcluded:false});

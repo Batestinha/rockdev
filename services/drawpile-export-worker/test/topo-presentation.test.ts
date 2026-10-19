@@ -9,8 +9,8 @@ describe('contributor-selected topo presentation',()=>{
     expect(activeRouteNumbers(lines,['c','a']).map(item=>[item.line.lineId,item.number])).toEqual([['a',1],['c',2]]);
     expect(activeRouteNumbers(lines,['a','b','c']).map(item=>item.number)).toEqual([1,2,3]);
   });
-  it('preserves each selected color on dark and light photographs and converts legacy ink to blue',()=>{
-    expect(routeInkColor(255,51,78)).toEqual([34,4,255]);
+  it('preserves each selected color on dark and light photographs and converts legacy ink to the current pink',()=>{
+    expect(routeInkColor(255,51,78)).toEqual([255,0,227]);
     for(const color of ROUTE_PALETTE){
       expect(routeInkColor(...color)).toEqual(color);
       const ink=new Uint8Array(4);blendRouteInk(ink,0,color,255);

@@ -1,8 +1,8 @@
 import {describe,expect,it} from 'vitest';
 import {MAP_CONTROL_PREFERENCES_KEY,readMapControlPreferences,writeMapControlPreferences} from '../src/map-control-preferences.js';
 describe('map control preferences',()=>{
-  it('opens desktop with Objects and Stages expanded and Characteristics collapsed; mobile uses a closed surface',()=>{
-    expect(readMapControlPreferences(undefined)).toEqual({open:true,sections:{objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false}});
+  it('keeps map controls on demand on desktop and phone while preserving their section defaults',()=>{
+    expect(readMapControlPreferences(undefined)).toEqual({open:false,sections:{objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false}});
     expect(readMapControlPreferences(undefined,true).open).toBe(false);
   });
   it('preserves user choices while merging a change and rejects invalid stored values',()=>{
@@ -10,7 +10,7 @@ describe('map control preferences',()=>{
     const storage={getItem:()=>value,setItem:(_key:string,next:string)=>{value=next;}};
     writeMapControlPreferences(storage,{open:true});
     expect(readMapControlPreferences(storage)).toMatchObject({open:true,sections:{objects:false,rasters:true,stages:true}});
-    value='{broken';expect(readMapControlPreferences(storage).open).toBe(true);
+    value='{broken';expect(readMapControlPreferences(storage).open).toBe(false);
   });
   it.each([false,true])('remembers all sections across close/reopen and remount in the same session (mobile=%s)',mobile=>{
     const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)};

@@ -13,11 +13,11 @@ export function readMapControlPreferences(storage:Pick<Storage,'getItem'>|undefi
       const record=saved as Record<string,unknown>,overrides={...record.sections as Record<string,unknown>|undefined};
       for(const [key,legacy] of [['rasters','underlays'],['osm','overlays'],['rockdev','overlays']] as const)
         if(typeof overrides[key]==='undefined'&&typeof overrides[legacy]==='boolean')overrides[key]=overrides[legacy];
-      return {open:typeof record.open==='boolean'?record.open:!mobile,sections:Object.fromEntries(Object.entries(sections)
+      return {open:typeof record.open==='boolean'?record.open:false,sections:Object.fromEntries(Object.entries(sections)
         .map(([key,value])=>[key,typeof overrides?.[key]==='boolean'?overrides[key]:value])) as typeof sections};
     }
   }catch{/* Browsing still works when saved preferences are invalid or disabled. */}
-  return {open:!mobile,sections:{...sections}};
+  return {open:false,sections:{...sections}};
 }
 export function writeMapControlPreferences(storage:Pick<Storage,'getItem'|'setItem'>|undefined,patch:Partial<MapControlPreferences>):void {
   try{const next={...readMapControlPreferences(storage),...patch};

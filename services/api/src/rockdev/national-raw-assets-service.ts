@@ -55,6 +55,15 @@ const finishedInputs=`${acquisitionInputs}, finished_inputs AS MATERIALIZED(
 const retiredInput=`EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='ACQUISITION' AND r.job_id=raw.acquisition_job_id)`;
 const independentRecovery=`NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins origin WHERE origin.job_id=raw.acquisition_job_id)
  AND EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused)`;
+// Source registration can already own a missing file before a native point
+// download plan exists. Honour that exact selected dependency as well as the
+// native frontier; an unrelated historical acquisition is still ineligible.
+const selectedRecovery=`EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
+ WHERE j.kind IN ('SCAN','REGISTER_SOURCE') AND j.state IN ('QUEUED','RUNNING')
+ AND rockdev.discovery_scanner_job_active(j) AND rockdev.scanning_job_selected(j)
+ AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id)
+ AND (j.payload#>'{terrain,source,assets}' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))
+   OR j.payload#>'{receipt,objects}' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256))))`;
 const unconfirmedBytes=`raw.present OR NOT EXISTS(SELECT 1 FROM rockdev.national_raw_events e WHERE e.sha256=raw.sha256
  AND e.event='REMOVED' AND e.recorded_at>=raw.last_used_at)`;
 export class NationalRawAssetsService {
@@ -264,7 +273,7 @@ export class NationalRawAssetsService {
   async pending() {
     const plan=await pointDownloadPlan(this.pool);
     return (await this.pool.query<{pending:boolean}>(`${acquisitionInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
-      ((sha256=ANY($1::text[]) OR (${independentRecovery})) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp()))
+      ((sha256=ANY($1::text[]) OR (${independentRecovery}) OR (${selectedRecovery})) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp()))
       OR eviction_id IS NOT NULL OR ((${retiredInput}) AND ((${unconfirmedBytes}) OR reacquisition_id IS NOT NULL) AND (lease_until IS NULL OR lease_until<=clock_timestamp()) AND NOT (${pinned}))) pending`,[plan.missing])).rows[0]!.pending;
   }
   async evict(recoverOnly=false,requiredBytes=0) {
@@ -311,7 +320,7 @@ export class NationalRawAssetsService {
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job',0))");
       const plan=await pointDownloadPlan(c);
       const row=(await c.query<{sha256:string;byte_size:string;acquisition_job_id:string;reacquisition_id:string}>(`SELECT raw.* FROM rockdev.national_raw_cache raw
-        WHERE (sha256=ANY($1::text[]) OR (${independentRecovery})) AND EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_staging_purge_leases purge WHERE purge.job_id=raw.acquisition_job_id AND purge.expires_at>clock_timestamp()) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
+        WHERE (sha256=ANY($1::text[]) OR (${independentRecovery}) OR (${selectedRecovery})) AND EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory='MAINLAND' AND NOT paused) AND NOT EXISTS(SELECT 1 FROM rockdev.dgt_staging_purge_leases purge WHERE purge.job_id=raw.acquisition_job_id AND purge.expires_at>clock_timestamp()) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
         ORDER BY EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.state IN ('QUEUED','RUNNING')
           AND rockdev.discovery_manual_job(j) AND
           (j.payload->'receipt'->'objects' @> jsonb_build_array(jsonb_build_object('sha256',raw.sha256)) OR

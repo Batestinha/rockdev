@@ -17,7 +17,7 @@ import type {AccessService} from '../src/access-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('entry-free shared approaches v3',()=>{
-  it('supports many-to-many Sector paths, arbitrary arrivals and association-scoped forks',async()=>{
+  it('supports many-to-many Sector paths, boundary arrivals and association-scoped forks',async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const actor=randomUUID(),sectorA=randomUUID(),sectorB=randomUUID(),parking=randomUUID();
       const approachId=randomUUID(),sharedPath=randomUUID(),alternativePath=randomUUID();
@@ -41,8 +41,8 @@ describe.skipIf(!file)('entry-free shared approaches v3',()=>{
       const created=await service.create(actor,{...common(),approachId,name:'Two alternatives',parkingId:parking,
         segments:[
           {segmentId:sharedSegment,sections:[{mode:'FREE',coordinates:[[-8.52,40],[-8.51,40.001]]}]},
-          {segmentId:northSegment,sections:[{mode:'FREE',coordinates:[[-8.51,40.001],[-8.46,40.03]]}]},
-          {segmentId:southSegment,sections:[{mode:'FREE',coordinates:[[-8.51,40.001],[-8.47,39.97]]}]},
+          {segmentId:northSegment,sections:[{mode:'FREE',coordinates:[[-8.51,40.001],[-8.49,40.001]]}]},
+          {segmentId:southSegment,sections:[{mode:'FREE',coordinates:[[-8.51,40.001],[-8.49,39.999]]}]},
         ],paths:[
           {pathId:sharedPath,segmentIds:[sharedSegment,northSegment],notes:'North',characteristics:[]},
           {pathId:alternativePath,segmentIds:[sharedSegment,southSegment],notes:'South',characteristics:[]},
@@ -51,7 +51,8 @@ describe.skipIf(!file)('entry-free shared approaches v3',()=>{
       const accessA=await service.forPlace(actor,sectorA),accessB=await service.forPlace(actor,sectorB);
       expect(accessA.approaches[0]!.owners.filter(owner=>owner.sectorId===sectorA)).toHaveLength(2);
       expect(accessB.approaches[0]!.owners.filter(owner=>owner.pathId===sharedPath)).toHaveLength(2);
-      expect(accessA.approaches[0]!.paths.find(path=>path.pathId===sharedPath)!.coordinates.at(-1)).toEqual([-8.46,40.03]);
+      expect(accessA.approaches[0]!.paths.find(path=>path.pathId===sharedPath)!.coordinates.at(-1)).toEqual([-8.49,40.001]);
+      expect(accessA.approaches[0]!.paths.every(path=>path.sectorBindings?.every(binding=>binding.status==='BOUND'))).toBe(true);
       const promoted=await loadPlacePromotionSharedAccessV3(owner,[
         [sectorA,'Sector A',[-8.50,40] as [number,number],[-8.51,39.99,-8.49,40.01] as const],
         [sectorB,'Sector B',[-8.48,40] as [number,number],[-8.49,39.99,-8.47,40.01] as const],

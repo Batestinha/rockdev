@@ -7,15 +7,16 @@ import {
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { parseServerContract } from "./server-contract.js";
+import { discardResponseBody } from "./http-response.js";
 
 export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevNationalMapCatalog> {
   let response = await apiRequest(
     "/v6/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
-  if(response.status===404)response=await apiRequest("/v5/rockdev/map-catalog",signal?{signal}:undefined);
-  if(response.status===404)response=await apiRequest("/v4/rockdev/map-catalog",signal?{signal}:undefined);
-  if (!response.ok) throw new Error(`map data request failed (${response.status})`);
+  if(response.status===404){await discardResponseBody(response);response=await apiRequest("/v5/rockdev/map-catalog",signal?{signal}:undefined);}
+  if(response.status===404){await discardResponseBody(response);response=await apiRequest("/v4/rockdev/map-catalog",signal?{signal}:undefined);}
+  if (!response.ok) { await discardResponseBody(response); throw new Error(`map data request failed (${response.status})`); }
   return parseServerContract(RockdevNationalMapCatalogSchema, await response.json(), "map data");
 }
 

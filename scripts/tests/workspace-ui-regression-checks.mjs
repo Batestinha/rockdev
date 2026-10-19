@@ -13,82 +13,116 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     await eventually(()=>evaluate(`(()=>{document.querySelector('[data-ui-regression-target]')?.removeAttribute('data-ui-regression-target');
       const e=[...document.querySelectorAll(${JSON.stringify(scope)})].find(e=>e.textContent.trim()===${JSON.stringify(label)}&&e.getClientRects().length&&!e.disabled);
       if(!e)return false;e.dataset.uiRegressionTarget='true';return true;})()`));
-    await click('[data-ui-regression-target]');
+    if(scope==='[role="menuitem"]'){
+      await evaluate("document.querySelector('[data-ui-regression-target]').focus()");
+      for(const type of ['keyDown','keyUp'])await cdp('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    }else await click('[data-ui-regression-target]');
+  };
+  const hidePanel=async()=>{
+    // Closing an overlay restores the underlying task. Hide that task as a
+    // second explicit action; neither action may silently count for the other.
+    for(let attempt=0;attempt<2&&!await hidden();attempt++){
+      await evaluate(`(()=>{document.querySelectorAll('[data-regression-close]').forEach(e=>e.removeAttribute('data-regression-close'));const button=[...document.querySelectorAll('#workspace-context button[aria-label="Hide side panel"],#workspace-context button[aria-label="Close selection"]')].find(e=>e.getClientRects().length);if(!button)throw Error('No visible close control');button.dataset.regressionClose='true';window.regressionClosingControl=button;})()`);
+      await click('[data-regression-close]');
+      await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden||!window.regressionClosingControl.getClientRects().length"));
+    }
+    assert(await hidden(),'Closing the overlay and hiding its underlying task must hide the rail');
   };
   const hidden=()=>evaluate("document.querySelector('#workspace-context').hidden");
-  const launch=label=>named(label,'.workspace-view-tabs .workspace-panel-launcher button');
-  const rows='.manual-scanning-selections > .manual-selection-list > article';
+  const launch=label=>named(label,'.workspace-task-rail button');
+  const rows='.manual-scanning-selections > article[data-scan-request]';
+  const allRows='.manual-scanning-selections article[data-scan-request]';
   const reload=async()=>{const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.querySelectorAll('${rows}').length>=2`));};
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!document.querySelector('.manual-scanning-selections')`));
+    await named('Scans','.discovery-navigation button');
+    await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length>=2`));};
   const rowNames=()=>evaluate(`[...document.querySelectorAll('${rows}>strong')].map(e=>e.textContent)`);
   const rowButton=async(name,label)=>{
     await eventually(()=>evaluate(`(()=>{document.querySelector('[data-selection-action]')?.removeAttribute('data-selection-action');
-      const row=[...document.querySelectorAll('${rows}')].find(e=>e.querySelector('strong')?.textContent===${JSON.stringify(name)});
+      const row=[...document.querySelectorAll('${allRows}')].find(e=>e.querySelector('strong')?.textContent===${JSON.stringify(name)});
       const button=[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent===${JSON.stringify(label)}&&!e.disabled);
-      if(!button)throw Error('Missing selection action');button.dataset.selectionAction='true';return true;})()`));
+      const target=button??[...(row?.querySelectorAll('button')??[])].find(e=>e.textContent==='Actions'&&!e.disabled);
+      if(!target)return false;target.dataset.selectionAction='true';target.dataset.opensMenu=String(!button);return true;})()`));
+    const menu=await evaluate("document.querySelector('[data-selection-action]').dataset.opensMenu==='true'");
     await click('[data-selection-action]');
+    if(menu)await named(label,'[role="menuitem"]');
+  };
+  const disclosure=async prefix=>{
+    await named(prefix,'.manual-scanning-selections > details > summary');
   };
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
   await launch('Discovery');
+  await named('Scans','.discovery-navigation button');
   await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length===2`));
-  const chrome=await evaluate(`(()=>{const p=document.querySelector('#workspace-context'),nav=document.querySelector('.workspace-view-tabs .workspace-panel-launcher');return {
+  const chrome=await evaluate(`(()=>{const p=document.querySelector('#workspace-context'),nav=document.querySelector('.workspace-task-rail');return {
     labels:[...nav.querySelectorAll('button')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button')].map(b=>b.getBoundingClientRect().height),
-    above:nav.getBoundingClientRect().bottom<p.getBoundingClientRect().top,embedded:p.querySelectorAll('.workspace-panel-launcher').length,
+    beside:nav.getBoundingClientRect().right<p.getBoundingClientRect().left,embedded:p.querySelectorAll('.workspace-panel-launcher').length,
     toolbarHide:document.querySelectorAll('.rockdev-command-bar [aria-label="Hide side panel"]').length,panelHide:p.querySelectorAll('[aria-label="Hide side panel"]').length};})()`);
-  assert.deepEqual(chrome.labels,offlineFieldEnabled?['Discovery','Administration','Offline & Sync']:['Discovery','Administration']);
-  assert.equal(new Set(chrome.heights).size,1);assert(chrome.above);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.panelHide,1);
-  await record('section-actions-in-upper-chrome-and-hide-in-panel',true);
-  for(const section of ['Administration',...(offlineFieldEnabled?['Offline & Sync']:[]),'Discovery']){
-    await click('#workspace-context [aria-label="Hide side panel"]');await eventually(hidden);await launch(section);await eventually(async()=>!await hidden());
-    const expected=section==='Administration'?'Provider accounts':section==='Discovery'?'Manual scanning selections':'Offline & Sync';
+  assert.deepEqual(chrome.labels,['Explore','Approach Paths & Trails','Discovery','Offline & Sync','Administration']);
+  assert(chrome.heights.every(height=>height>=44));assert(chrome.beside);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.panelHide,1);
+  await record('task-rail-actions-and-hide-in-panel',true);
+  for(const section of ['Administration','Offline & Sync','Discovery']){
+    await hidePanel();await eventually(hidden);await launch(section);await eventually(async()=>!await hidden());
+    const expected=section==='Administration'?'Provider accounts':section==='Discovery'?'Scans':'Offline & Sync';
     await eventually(()=>evaluate(`document.querySelector('#workspace-context').innerText.includes(${JSON.stringify(expected)})`));
-    assert.equal(await evaluate(`document.querySelector('.workspace-view-tabs [aria-pressed="true"]')?.textContent.trim()`),section);
+    assert.equal(await evaluate(`document.querySelector('.workspace-task-rail [aria-current="page"]')?.textContent.trim()`),section);
   }
   await record('chrome-actions-reopen-correct-panel-content',true);
+  await named('Scans','.discovery-navigation button');
   assert.equal(await evaluate("document.querySelectorAll('.scanning-ordered-queue,.priority-rules').length"),0,
     'The retired automatic-plan UI must not be mistaken for the current selection queue');
-  assert.equal(await evaluate("document.querySelectorAll('.manual-selection-history article').length"),0);
+  assert.equal(await evaluate("[...document.querySelectorAll('.manual-scanning-selections > details')].find(e=>e.querySelector('summary').textContent==='History (1)')?.open"),false);
   await rowButton('Fixture selection 2','Up');
   await eventually(async()=> (await rowNames())[0]==='Fixture selection 2');
   assert(requests.some(request=>request.path==='/api/v2/rockdev/scanning/selections/order'));
   await reload();assert.deepEqual(await rowNames(),['Fixture selection 2','Fixture selection 1']);
   await record('current-manual-queue-order-persists-after-reload',true);
-  await named('History (1)','.manual-selection-history > summary');
-  await eventually(()=>evaluate("document.querySelector('.manual-selection-history').innerText.includes('Completed')"));
-  await named('History (1)','.manual-selection-history > summary');
+  await disclosure('History (1)');
+  await eventually(()=>evaluate("[...document.querySelectorAll('.manual-scanning-selections > details[open]')].some(e=>e.innerText.includes('Completed'))"));
+  await disclosure('History (1)');
+  await named('New scan','.manual-scanning-selections button');
   await named('Select cells on map','.manual-scanning-selections button');
   const point=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project([-9.0908,38.4405]),r=m.getCanvas().getBoundingClientRect();return{x:r.left+p.x,y:r.top+p.y};})()");
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections [role=status]')?.textContent.includes('1 cells selected')"));
   assert.equal(await evaluate("document.querySelectorAll('.map-hit-chooser').length"),0,'Active cell editing must take priority over map hits');
-  await click('[aria-label="Selection name"]');await cdp('Input.insertText',{text:'Map regression selection'});
-  await named('Save as new draft','.manual-scanning-selections button');
+  await click('.manual-selection-editor input[maxlength="200"]');await cdp('Input.insertText',{text:'Map regression selection'});
+  await named('Review scan','.manual-scanning-selections button');
+  await named('Save draft','.manual-scanning-selections button');
   await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections').innerText.includes('Fixture save interrupted')"));
   assert.equal(requests.filter(request=>request.body?.action==='CREATE').length,1);
-  await named('Save cell changes','.manual-scanning-selections button');
-  await eventually(async()=> (await rowNames()).includes('Map regression selection'));
+  await named('Save draft','.manual-scanning-selections button');
+  await eventually(()=>evaluate("!document.querySelector('.manual-selection-editor')"));
+  await disclosure('Drafts (1)');
+  await eventually(()=>evaluate(`[...document.querySelectorAll('${allRows}')].some(e=>e.querySelector('strong').textContent==='Map regression selection')`));
   assert.equal(requests.filter(request=>request.body?.action==='CREATE').length,1,'Retry must not duplicate the created draft');
   const created=requests.find(request=>request.body?.action==='CREATE').body;
   const writes=requests.filter(request=>request.body?.action==='REPLACE_CELLS');
   assert.equal(writes.length,2);assert.equal(writes[1].body.selectionId,created.selectionId);
-  assert.deepEqual(writes[0].body.cells,writes[1].body.cells);
+  assert.deepEqual(writes[0].body,writes[1].body,'Cell-save retry must replay the exact command');
   await record('active-map-editing-wins-and-two-step-save-retries-without-duplicate-draft',true);
   await rowButton('Map regression selection','Edit cells');
   await eventually(()=>requests.some(request=>request.path==='/api/v2/rockdev/scanning/selection-cells'));
   await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections [role=status]')?.textContent.includes('1 cells selected')"));
-  await named('Cancel edit','.manual-scanning-selections button');
-  await rowButton('Map regression selection','Queue');
+  await named('Discard changes','.manual-scanning-selections button');
+  await rowButton('Map regression selection','Review');
+  await named('Queue scan','.manual-scanning-selections button');
+  await eventually(()=>evaluate("document.querySelector('.manual-scanning-selections').innerText.includes('Draft saved; not queued')"));
+  await named('Retry queue','.manual-scanning-selections button');
   await eventually(()=>evaluate(`[...document.querySelectorAll('${rows}')].some(row=>row.querySelector('strong')?.textContent==='Map regression selection'&&row.textContent.includes('Queued'))`));
+  const queueWrites=requests.filter(request=>request.body?.action==='QUEUE');
+  assert.equal(queueWrites.length,2);assert.deepEqual(queueWrites[0].body,queueWrites[1].body,'Queue retry must replay the exact command');
   await rowButton('Map regression selection','Pause');
   await eventually(()=>evaluate(`[...document.querySelectorAll('${rows}')].some(row=>row.querySelector('strong')?.textContent==='Map regression selection'&&row.textContent.includes('Paused'))`));
   await rowButton('Map regression selection','Resume');
-  await rowButton('Map regression selection','Cancel');
+  await rowButton('Map regression selection','Cancel scan');
+  await named('Cancel scan','.ant-modal button');
   await eventually(async()=> !(await rowNames()).includes('Map regression selection'));
   await reload();assert(!(await rowNames()).includes('Map regression selection'));
-  await named('History (2)','.manual-selection-history > summary');
-  await eventually(()=>evaluate("document.querySelector('.manual-selection-history').innerText.includes('Map regression selection')"));
-  await named('History (2)','.manual-selection-history > summary');
+  await disclosure('History (2)');
+  await eventually(()=>evaluate("[...document.querySelectorAll('.manual-scanning-selections > details[open]')].some(e=>e.innerText.includes('Map regression selection'))"));
+  await disclosure('History (2)');
   await record('current-selection-edit-queue-pause-resume-and-cancel-retain-history',true);
 
   const openGroup=async key=>{
@@ -112,15 +146,16 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await named('Clear characteristics');
   assert(await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend');return e.scrollWidth<=e.clientWidth+1;})()"));
   await record('map-filters-live-in-legend-and-remain-functional',true);
-  await openGroup('underlays');
-  await click('[aria-label="Show Rock types"]');
-  await eventually(()=>evaluate("document.querySelector('.rock-type-layer-status')?.textContent.includes('Layer on')&&window.workspaceDiscoveryFixture.map.isSourceLoaded('rockdev-raster-lneg-rock-types')"));
+  await openGroup('datasets');
+  await named('Rock types','.thematic-layer-row > label');
+  await eventually(()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic')?.getData())?.features.length??0)>0)()"));
+  await named('Source details','.thematic-layer-row details > summary');
   await click('.rockdev-map-legend > summary');await delay(500);
   const camera=await evaluate("JSON.stringify([window.workspaceDiscoveryFixture.map.getCenter(),window.workspaceDiscoveryFixture.map.getZoom()])");
   const canvasShot=async()=>{const clip=await evaluate("(()=>{const r=window.workspaceDiscoveryFixture.map.getCanvas().getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()");
     return Buffer.from((await cdp('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:false})).data,'base64');};
   await click('.rockdev-map-legend > summary');await named('None','.rock-type-filters button');
-  await eventually(()=>evaluate("document.querySelector('.rock-type-layer-status')?.textContent.includes('No shading')"));
+  await eventually(()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic')?.getData())?.features.length??0)===0)()"));
   await click('.rockdev-map-legend > summary');await delay(1200);const blank=await canvasShot();
   const b=await sharp(blank).removeAlpha().raw().toBuffer();let colored,changed=0;
   await click('.rockdev-map-legend > summary');await named('All','.rock-type-filters button');
@@ -132,13 +167,15 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     return changed>10000;},30000);
   assert(changed>10000,'Rock-type selection did not change actual map pixels');
   assert.equal(await evaluate("JSON.stringify([window.workspaceDiscoveryFixture.map.getCenter(),window.workspaceDiscoveryFixture.map.getZoom()])"),camera);
-  assert(requests.some(r=>r.path.includes('/geology/rock-types/tiles/')));
+  assert(requests.some(r=>r.path.startsWith('/api/v2/rockdev/overlays/')&&r.path.endsWith('.mvt')));
+  assert.equal(requests.some(r=>r.path.includes('/geology/rock-types/tiles/')),false,'Current map shading must use the published vector overlay');
   await writeFile(join(runtime,'rock-types-colored.png'),colored);await writeFile(join(runtime,'rock-types-none.png'),blank);
   await record('rock-types-render-with-offline-feature-'+offlineFieldEnabled,false,{changedPixels:changed});
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(500);
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
-  await click('#workspace-context [aria-label="Hide side panel"]');await click('.app-shell-account-trigger');
-  await named(offlineFieldEnabled?'Offline & Sync':'Discovery','.workspace-mobile-account-actions button');await eventually(async()=>!await hidden());
+  await hidePanel();
+  if(offlineFieldEnabled)await click('.workspace-bottom-navigation [aria-label="Offline & Sync"]');
+  else {await named('More','.workspace-bottom-navigation button');await named('Discovery','[role="menuitem"]');}await eventually(async()=>!await hidden());
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await record('mobile-chrome-reopens-panel-without-overflow',true);
 }

@@ -1,5 +1,25 @@
 # Candidate review and physical places
 
+## Current presentation
+
+The current UI distinguishes climbing-feature candidates, boulders, and scouting
+areas. Retained `LOW_CLIFF` records use the current feature symbol; retained
+`CLIFF_TO_APRON` records and saved search areas use the scouting-area symbol.
+MapLibre, Google 3D, Cesium and side panels share those shapes and colours. Their
+badges still identify machine proposals and human lifecycle stages.
+
+New manual physical-place proposals use Boulder. The normal legend and creation
+controls no longer offer a short-cliff category. Search generates “Potential
+climbing feature” and “Potential scouting area” for the corresponding current
+and retained candidate types. Saved names and immutable scanner classifications
+remain unchanged; historical review panels identify their earlier scanner rules.
+
+The material below records the earlier field-v4 rollout, including its retired
+short-cliff controls and grouping rules. It is historical release evidence, not
+the specification for today's UI or activation procedure.
+
+## Historical field-v4 rollout
+
 Clicking a scanning candidate opens its evidence and review panel.
 
 | Control or information | Purpose |

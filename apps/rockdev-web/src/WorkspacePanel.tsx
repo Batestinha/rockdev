@@ -2,7 +2,7 @@ import {useLanguage} from './language.js';
 import {useEffect,useState,useRef,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Button,Typography} from 'antd';
-import {X} from 'lucide-react';
+import {X,Maximize2,Minimize2} from 'lucide-react';
 
 /** Keep editor identity independent of the number of visible child places.
  * Space flattens fragments and keys unkeyed children by the flattened index. */
@@ -11,10 +11,11 @@ export function PlaceDetailContent({children}:{children:ReactNode}){
 }
 
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
-export function WorkspacePanel({open,title,summary,onClose,onBack,compact=false,className='',historyKey,children}:{
-  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;compact?:boolean;className?:string;historyKey?:string;children:ReactNode;
+export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',historyKey,children}:{
+  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;historyKey?:string;children:ReactNode;
 }) {
   const {t}=useLanguage();
+  const [expanded,setExpanded]=useState(false);
   const [target,setTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setTarget(document.getElementById('workspace-context')),[]);
   const panel=useRef<HTMLElement>(null);
@@ -35,12 +36,14 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,compact=false,
     const frame=requestAnimationFrame(()=>panel.current?.querySelector<HTMLButtonElement>('button')?.focus({preventScroll:true}));
     return()=>{cancelAnimationFrame(frame);target.scrollTop=scroll;if(origin?.isConnected)origin.focus({preventScroll:true});};
   },[open,target]);
-  return target?createPortal(<section ref={panel} className={`workspace-detail-panel ${className}${compact?' workspace-detail-panel--compact':''}`} hidden={!open}
+  return target?createPortal(<section ref={panel} className={`workspace-detail-panel ${className}${compact?' workspace-detail-panel--compact':''}`} hidden={!open} data-expanded={expanded}
     aria-label={typeof title==='string' ? title : t("Workspace details")}>
     <div className="workspace-panel-heading">
       <div className="workspace-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
       <div className="workspace-panel-heading-actions">
-        <Button onClick={historyKey?close:onBack??onClose}>{t("Back")}</Button>
+        <Button onClick={historyKey?close:onBack??onClose}>{backLabel??t("Back")}</Button>
+        <Button className="workspace-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
+          aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>setExpanded(value=>!value)}/>
         <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={close}/>
       </div>
     </div>

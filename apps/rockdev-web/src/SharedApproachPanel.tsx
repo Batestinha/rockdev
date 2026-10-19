@@ -1,3 +1,4 @@
+import {WorkflowSection} from './WorkflowSurface.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
@@ -21,6 +22,7 @@ import {loadSharedPlaceAccess,loadSharedParkingContext,submitSharedApproachOpera
 import {loadMapCatalog} from './map-catalog-api.js';
 import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproachFile} from './approach-export.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
+import {ApproachMetrics} from './ApproachMetrics.js';
 
 type Owner=z.infer<typeof SectorApproachV3Schema>;
 type Alternative={approach:ApproachRecordV3;owner:Owner;path:ApproachPathRecordV3};
@@ -51,7 +53,9 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   },[newPath,editing,retainedReady,offline.unlocked,place.placeId,offline.saveApproachDraft]);
   const [openDrawing,setOpenDrawing]=useState(false),[openPoint,setOpenPoint]=useState(false),[rankOpen,setRankOpen]=useState(false),
     [tiers,setTiers]=useState<Record<string,number|null>>({});
-  const [details,setDetails]=useState<{approachId:string;pathId:string;name:string;notes:string;steepness?:CharacteristicStars;safety?:CharacteristicStars}>();
+  const [details,setDetails]=useState<{approachId:string;pathId:string;name:string;notes:string;steepness?:CharacteristicStars;safety?:CharacteristicStars;
+    geometryRevision:number;characteristicsRevision:number;
+    exposure?:'LOW'|'MODERATE'|'HIGH'|null;exposureReviewed?:boolean;exposureEdited?:boolean;characteristicsEdited?:boolean}>();
   const [retry,setRetry]=useState<RockdevOfflineApproachOperationV11>(),[membership,setMembership]=useState<ApproachRecordV3>(),
     [membershipOpen,setMembershipOpen]=useState(false),[parkingContext,setParkingContext]=useState<z.infer<typeof RockdevParkingContextV3Schema>>(),
     [pointLoading,setPointLoading]=useState(false);
@@ -147,13 +151,15 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         <Button disabled={!alternatives.length} onClick={()=>{setTiers(Object.fromEntries(alternatives.map(item=>[associationKey(item.owner),item.owner.preferenceTier])));setRankOpen(true);}}>{t('Order preferences')}</Button></>:null}
     </Space>
     {!online&&!saved?<Alert type="info" message={t('Unlock a current saved workspace with these Sector approaches before editing offline.')}/>:null}
+    <WorkflowSection title={t('Parking and arrival')}>
     {parkings.map(parking=>{const links=parkingDrivingLinks(parking.location.coordinates);return <Card id={`access-parking-${parking.parkingId}`} size="small" key={parking.parkingId} title={parking.name}
       extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({id:parking.parkingId,name:parking.name,notes:parking.notes??'',coordinate:parking.location.coordinates,revision:parking.aggregateRevision});setOpenPoint(true);}}>{t('Edit')}</Button>
         <Popconfirm title={t('Retire this parking? Active approaches must be reassigned or retired first.')} onConfirm={()=>attempt(()=>retireParking(parking.parkingId,parking.aggregateRevision))}>
           <Button size="small" danger icon={<Trash2 size={14}/>} disabled={busy}>{t('Retire parking')}</Button></Popconfirm></Space>:null}>
       {parking.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{parking.notes}</Typography.Paragraph>:null}
       <Space wrap><Typography.Text type="secondary">P · {t('Drive to parking:')}</Typography.Text><a href={links.google} target="_blank" rel="noopener noreferrer">{t('Google Maps')}</a>
-        <a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a></Space></Card>;})}
+        <a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a></Space></Card>;})}</WorkflowSection>
+    <WorkflowSection title={t('Approaches')} description={t('Compare paths by effort, section difficulty and observed exposure.')}>
     {place.kind==='SECTOR'&&!loading&&!alternatives.length?<Empty description={t('No approaches saved for this Sector.')}/>:null}
     {place.kind==='SECTOR'&&alternatives.length?<Space wrap>{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
       {key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}<Select mode="multiple" style={{minWidth:170}}
@@ -161,8 +167,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
     {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}<Tag>{t('Path {value1}',{value1:item.path.pathId.slice(0,8)})}</Tag>
       {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}<Tag>{item.owner.preferenceTier===null?t('Unranked'):t('Tier {value1}',{value1:item.owner.preferenceTier})}</Tag></Space>}>
-      <Space wrap><Typography.Text>{t('{value1} metres',{value1:Math.round(item.path.distanceMetres)})}</Typography.Text>
-        <Tag>{t('Distance: {value1}',{value1:approachDistanceCharacteristic(item.path.distanceMetres).stars})}</Tag>
+      <ApproachMetrics approach={item.approach} path={item.path} catalog={mapCatalog} online={online}/>
+      <Space wrap>
         {item.path.characteristics.map(value=><Tag key={value.key} {...(value.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>{value.key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}: {value.value.stars}</Tag>)}</Space>
       {item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
       {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
@@ -172,12 +178,14 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       <Space wrap><Button icon={<ArrowDownToLine size={14}/>} onClick={()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}}}>{t('Export GPX')}</Button>
         <Button icon={<Share2 size={14}/>} onClick={()=>attempt(async()=>shareApproachFile(fileFor(item)))}>{t('Share walking path')}</Button>
         {editable?<><Button icon={<Pencil size={14}/>} onClick={()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}}>{t('Edit geometry')}</Button>
-          <Button onClick={()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,
+          <Button onClick={()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,exposure:item.path.exposure?.rating??null,
+            geometryRevision:item.path.geometryRevision,characteristicsRevision:item.path.characteristicsRevision,
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')?{steepness:item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')?{safety:item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')!.value.stars}:{})})}>{t('Edit details')}</Button>
           <Button onClick={()=>{setMembership(item.approach);setMembershipOpen(true);}}>{t('Edit Sector/path associations')}</Button>
           <Popconfirm title={t('Remove only this Sector/path association?')} onConfirm={()=>attempt(()=>removeAssociation(item))}><Button danger icon={<Trash2 size={14}/>}>{t('Remove from Sector')}</Button></Popconfirm></>:null}
       </Space></Card>)}
+    </WorkflowSection>
     {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
       {...(mapCatalog?{catalog:mapCatalog}:{})} onChanged={()=>{void reload();onChanged();}}/>:null}
     </>:null}
@@ -226,20 +234,30 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         <InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={tiers[associationKey(item.owner)]??null} placeholder={t('Unranked')}
           onChange={tier=>setTiers(current=>({...current,[associationKey(item.owner)]:tier}))}/></label>)}
     </Modal>
-    <Modal open={Boolean(details)} title={t('Approach identity and path details')} onCancel={()=>setDetails(undefined)} confirmLoading={busy} onOk={()=>attempt(async()=>{
-      if(!details)return;const approach=approaches.find(item=>item.approachId===details.approachId),path=approach?.paths.find(item=>item.pathId===details.pathId);
+    <Modal className="workflow-editor" open={Boolean(details)} title={t('Approach identity and path details')} onCancel={()=>setDetails(undefined)} confirmLoading={busy} onOk={()=>attempt(async()=>{
+      if(!details)return;
+      if(details.exposureEdited&&!details.exposureReviewed)throw Error('Confirm that you reviewed exposure for the current complete path.');
+      const approach=approaches.find(item=>item.approachId===details.approachId),path=approach?.paths.find(item=>item.pathId===details.pathId);
       if(!approach||!path)throw Error('Refresh this approach before saving details.');if(details.name!==approach.name)await submit({...common(),kind:'APPROACH_IDENTITY',
         approachId:approach.approachId,expectedIdentityRevision:approach.identityRevision,name:details.name,ownerContext:[]});
       const value=[...(details.steepness===undefined?[]:[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:details.steepness}}]),
         ...(details.safety===undefined?[]:[{key:'APPROACH_SAFETY' as const,valueSchemaVersion:1 as const,value:{stars:details.safety}}])];
       await submit({...common(),kind:'APPROACH_PATH',approachId:approach.approachId,pathId:path.pathId,selectedSectorIds:[place.placeId],
         ownerContext:contexts.filter(context=>context.approachId===approach.approachId&&context.pathId===path.pathId&&context.sectorId===place.placeId),
-        notes:{expectedRevision:path.notesRevision,value:details.notes},characteristics:{expectedRevision:path.characteristicsRevision,
-          expectedGeometryRevision:path.geometryRevision,value}});setDetails(undefined);})}>
+        notes:{expectedRevision:path.notesRevision,value:details.notes},...(details.characteristicsEdited?{characteristics:{expectedRevision:details.characteristicsRevision,
+          expectedGeometryRevision:details.geometryRevision,value}}:{}),...(details.exposureReviewed?{exposure:{expectedRevision:details.characteristicsRevision,
+          expectedGeometryRevision:details.geometryRevision,value:details.exposure??null}}:{})});setDetails(undefined);})}>
       {details?<Space direction="vertical" style={{width:'100%'}}><label>{t('Approach name (optional)')}<Input maxLength={240} placeholder={t('Automatic sector name and number')} value={details.name} onChange={event=>setDetails(value=>value?{...value,name:event.target.value}:value)}/></label>
         <label>{t('Sector path notes')}<Input.TextArea maxLength={10000} value={details.notes} onChange={event=>setDetails(value=>value?{...value,notes:event.target.value}:value)}/></label>
-        <label>{t('Steepness')}<Select allowClear value={details.steepness??null} options={characteristicStarOptions('APPROACH_STEEPNESS')} onChange={steepness=>setDetails(value=>value?{...value,steepness}:value)}/></label>
-        <label>{t('Safety')}<Select allowClear value={details.safety??null} options={characteristicStarOptions('APPROACH_SAFETY')} onChange={safety=>setDetails(value=>value?{...value,safety}:value)}/></label>
+        <label>{t('Exposure')}<Select allowClear aria-label={t('Observed approach exposure')} value={details.exposure??null}
+          options={(['LOW','MODERATE','HIGH'] as const).map(value=>({value,label:t(value==='LOW'?'Low':value==='MODERATE'?'Moderate':'High')}))}
+          onChange={exposure=>setDetails(value=>value?{...value,exposure:exposure??null,exposureReviewed:false,exposureEdited:true}:value)}/></label>
+        <Checkbox checked={details.exposureReviewed??false} onChange={event=>setDetails(value=>value?{...value,exposureReviewed:event.target.checked}:value)}>
+          {t('I reviewed exposure for the current complete path. Clear the rating to record it as unknown.')}</Checkbox>
+        <details><summary>{t('Additional observed ratings')}</summary>
+          <label>{t('Steepness')}<Select allowClear value={details.steepness??null} options={characteristicStarOptions('APPROACH_STEEPNESS')} onChange={steepness=>setDetails(value=>value?{...value,steepness,characteristicsEdited:true}:value)}/></label>
+          <label>{t('Safety')}<Select allowClear value={details.safety??null} options={characteristicStarOptions('APPROACH_SAFETY')} onChange={safety=>setDetails(value=>value?{...value,safety,characteristicsEdited:true}:value)}/></label>
+        </details>
       </Space>:null}
     </Modal>
   </Space>;

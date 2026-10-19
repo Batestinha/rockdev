@@ -10,6 +10,8 @@ import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {applyUseFeedback,discoveryFeedbackPolicy,discoveryFeedbackSettings,updateDiscoveryFeedbackSettings,admitRockfallArea} from '../src/rockdev/discovery-use-feedback.js';
+import {retainDiscoverySource} from './retained-discovery-fixture.js';
+
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function point(c:PoolClient,x:number,y:number){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326))::jsonb g',[x,y])).rows[0].g;}
 async function polygon(c:PoolClient,b:number[]){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326))::jsonb g',b)).rows[0].g;}
@@ -26,9 +28,9 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
     expectedParentAggregateRevision:null,featureKind,location:await point(c,x,y),positionSource:'MANUAL'})).place;
   const source=async(modality:'LIDAR'|'VISUAL'='LIDAR',bounds=[30784,-24896,30912,-24768])=>{
     const sourceId=randomUUID(),sourceBounds=[Math.floor(bounds[0]!/512)*512,Math.floor(bounds[1]!/512)*512,Math.ceil(bounds[2]!/512)*512,Math.ceil(bounds[3]!/512)*512],sha=discoveryDigest(sourceId);
-    const result=await discovery.register({source:{sourceId,sourceVersion:'fixture',nativeCrs:'EPSG:3763',resolutionMetres:.5,
+    const result=await retainDiscoverySource(c,{sourceId,sourceVersion:'fixture',nativeCrs:'EPSG:3763',resolutionMetres:.5,
       analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:sha,byteSize:1,metricBounds:sourceBounds}]},
-      geography:await polygon(c,sourceBounds),modality,territory:'MAINLAND',priority:0},actor);
+      modality,await polygon(c,sourceBounds));
     const bytes=Buffer.from(sourceId),rasterSha=createHash('sha256').update(bytes).digest('hex'),key=`discovery/artifacts/sha256/${rasterSha.slice(0,2)}/${rasterSha}`;
     await mkdir(join(root,'discovery/artifacts/sha256',rasterSha.slice(0,2)),{recursive:true});await writeFile(join(root,key),bytes);
     const sceneId=randomUUID(),empty={fullyReviewed:false,reviewedRegions:[],annotations:[]};
@@ -37,7 +39,6 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
       window:{column:0,row:0,width:(bounds[2]!-bounds[0]!)*2,height:(bounds[3]!-bounds[1]!)*2},...empty},
       nativeCrs:'EPSG:3763',transform:[.5,0,bounds[0],0,-.5,bounds[3]],bounds:await polygon(c,bounds)});
     const job=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE payload->'terrain'->'source'->>'sourceId'=$1 OR payload->'imagery'->'source'->>'sourceId'=$1 ORDER BY id LIMIT 1",[sourceId])).rows[0].id;
-    await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[job]);
     return {sceneId,sourceId,sourceSha:result.sourceManifestSha256,job};
   };
   const candidate=async(s:Awaited<ReturnType<typeof source>>,x:number,y=-24787,kind='BOULDER',score=.8,
@@ -54,20 +55,21 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
   return {c,pool,actor,places,discovery,source,candidate,create,apply,state};
 }
 describe.skipIf(!file)('learning from ordinary use',()=>{
-  it('waits for source evidence, then records partial positives and later corrections once in both modalities',async()=>fixture(async f=>{
+  it('waits for source evidence, then records partial positives and later corrections once for LiDAR while rejecting retired imagery writes',async()=>fixture(async f=>{
     const p=await f.create(30803);await f.apply();expect(await f.state()).toEqual(['WAITING_SOURCE']);
-    const lidar=await f.source(),visual=await f.source('VISUAL');await f.apply();expect(await f.state()).toEqual(['APPLIED']);
-    for(const s of [lidar,visual])expect((await f.discovery.learning.scene(s.sceneId))!.scene).toMatchObject({fullyReviewed:false,
+    await expect(f.source('VISUAL')).rejects.toMatchObject({code:'scanner_retired'});
+    const lidar=await f.source();await f.apply();expect(await f.state()).toEqual(['APPLIED']);
+    for(const s of [lidar])expect((await f.discovery.learning.scene(s.sceneId))!.scene).toMatchObject({fullyReviewed:false,
       annotations:[{presence:true,kind:'BOULDER',geometry:'POINT',origin:'PLACE_FEEDBACK',revision:1}]});
     await f.apply();expect((await f.discovery.learning.scene(lidar.sceneId))!.revision).toBe(1);
     await f.places.transition(f.actor,p.placeId,{mutationId:randomUUID(),expectedAggregateRevision:p.aggregateRevision,lifecycle:'BUSTED'});
-    await f.apply();for(const s of [lidar,visual])expect((await f.discovery.learning.scene(s.sceneId))!.scene.annotations).toMatchObject([{presence:false,revision:2}]);
-    expect((await f.c.query('SELECT count(*)::int n FROM rockdev.discovery_scene_annotations')).rows[0].n).toBe(4);
+    await f.apply();for(const s of [lidar])expect((await f.discovery.learning.scene(s.sceneId))!.scene.annotations).toMatchObject([{presence:false,revision:2}]);
+    expect((await f.c.query('SELECT count(*)::int n FROM rockdev.discovery_scene_annotations')).rows[0].n).toBe(2);
   }));
   it('associates one containing candidate once, keeps distinct blocks, and makes the manual distance configurable',async()=>fixture(async f=>{
     const s=await f.source(),detected=await f.candidate(s,30803);
     const same=await f.create(30803),ambiguous=await f.create(30807),missed=await f.create(30813);
-    expect((await f.c.query('SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1',[same.placeId])).rows[0].object_id).toBe(detected.object);
+    expect((await f.c.query('SELECT object_id FROM rockdev.discovery_place_matches WHERE boulder_id=$1',[same.placeId])).rows[0].object_id).toBe(detected.object);
     await f.apply();expect(await f.state()).toEqual(expect.arrayContaining(['APPLIED','NEAR_CANDIDATE','APPLIED']));
     let annotations=(await f.discovery.learning.scene(s.sceneId))!.scene.annotations;
     expect(annotations).toHaveLength(2);expect(new Set(annotations.map(a=>a.objectId)).size).toBe(2);

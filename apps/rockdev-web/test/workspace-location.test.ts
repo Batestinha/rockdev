@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {readWorkspaceLocation,writeWorkspaceLocation} from '../src/workspace-location.js';
+import {readWorkspaceLocation,writeWorkspaceLocation,workspaceNavigationChanged,workspaceReturnView} from '../src/workspace-location.js';
 
 describe('workspace location',()=>{
   it('defaults a clean URL to Map with the compact launcher',()=>{
@@ -26,5 +26,44 @@ describe('workspace location',()=>{
     expect(flat.searchParams.get('mode')).toBe('flat');
     expect(readWorkspaceLocation(flat).browseMode).toBe('flat');
     expect(readWorkspaceLocation(base).browseMode).toBe('tree');
+  });
+  it('retains exploration criteria when a list result is shown on the map and reopened',()=>{
+    const url=new URL('https://rockdev.example/?view=browse&mode=flat&sort=last-edit&archive=ALL&q=North%20ridge&kind=BOULDER&stage=DEVELOPMENT_STARTED&map=-9,38,17,0');
+    const filters=[{key:'HIGHBALL' as const}];
+    const map=writeWorkspaceLocation(url,{...readWorkspaceLocation(url),view:'map',place:'selected-place',characteristics:filters});
+    expect(readWorkspaceLocation(map)).toMatchObject({view:'map',browseMode:'flat',browseSort:'last-edit',browseArchive:'ALL',
+      query:'North ridge',kind:'BOULDER',stage:'DEVELOPMENT_STARTED',characteristics:filters,place:'selected-place'});
+    expect(map.searchParams.get('map')).toBe('-9,38,17,0');
+    const list=writeWorkspaceLocation(map,{...readWorkspaceLocation(map),view:'browse',place:undefined});
+    expect(readWorkspaceLocation(list)).toMatchObject({view:'browse',browseMode:'flat',browseSort:'last-edit',query:'North ridge',characteristics:filters});
+  });
+  it('preserves media links while the map owns navigation and clears them when Browse closes media',()=>{
+    const id='11111111-1111-4111-8111-111111111111';
+    const url=new URL(`https://rockdev.example/?view=map&photo=${id}&problem=${id}`);
+    const location={view:'map' as const,panel:null,place:undefined,candidate:undefined,tab:'media' as const};
+    expect(writeWorkspaceLocation(url,location).searchParams.get('photo')).toBe(id);
+    expect(writeWorkspaceLocation(url,location).searchParams.get('problem')).toBe(id);
+    expect(writeWorkspaceLocation(url,{...location,view:'browse'}).searchParams.has('photo')).toBe(false);
+  });
+  it('restores a list origin from versioned browser state without accepting an arbitrary destination',()=>{
+    expect(workspaceReturnView({rockdevExploration:{version:1,returnView:'browse'}},'map')).toBe('browse');
+    expect(workspaceReturnView({rockdevExploration:{version:1,returnView:'https://elsewhere.example'}},'map')).toBe('map');
+    expect(workspaceReturnView(null,'browse')).toBe('browse');
+  });
+  it('ignores invalid filters and bounds shared search input',()=>{
+    const url=new URL('https://rockdev.example/?view=browse&kind=INVALID&stage=INVALID&characteristics=%7Bbad');
+    url.searchParams.set('q','a'.repeat(1000));
+    const parsed=readWorkspaceLocation(url);
+    expect(parsed.query).toHaveLength(240);expect(parsed.kind).toBeUndefined();expect(parsed.stage).toBeUndefined();
+    expect(parsed.characteristics).toBeUndefined();
+    url.searchParams.set('characteristics','x'.repeat(9000));expect(readWorkspaceLocation(url).characteristics).toBeUndefined();
+  });
+  it('refines a search in the current history entry, with separate steps for view, selection and sort',()=>{
+    const url=new URL('https://rockdev.example/?view=browse');
+    const typed=writeWorkspaceLocation(url,{...readWorkspaceLocation(url),query:'Ridge',kind:'SECTOR'});
+    expect(workspaceNavigationChanged(url,typed)).toBe(false);
+    expect(workspaceNavigationChanged(typed,writeWorkspaceLocation(typed,{...readWorkspaceLocation(typed),place:'ridge'}))).toBe(true);
+    expect(workspaceNavigationChanged(typed,writeWorkspaceLocation(typed,{...readWorkspaceLocation(typed),view:'map'}))).toBe(true);
+    expect(workspaceNavigationChanged(typed,writeWorkspaceLocation(typed,{...readWorkspaceLocation(typed),browseSort:'grade'}))).toBe(true);
   });
 });

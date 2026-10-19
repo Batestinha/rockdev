@@ -18,6 +18,9 @@ describe('entry-free v11 access drafts',()=>{
       segments:[{segmentId,sections:[{mode:'FREE',coordinates:[[-9,38],[-8.999,38.001]]}]}],
       paths:[{pathId,segmentIds:[segmentId],notes:'',characteristics:[]}],owners:[{sectorId:sectorA,pathId},{sectorId:sectorB,pathId}]});
     expect(access.approaches[0]!.paths[0]!.coordinates.at(-1)).toEqual([-8.999,38.001]);
+    access=apply(access,{...common(15),kind:'APPROACH_PATH',approachId,pathId,selectedSectorIds:[sectorA,sectorB],ownerContext:access.ownerContext,
+      exposure:{expectedRevision:1,expectedGeometryRevision:1,value:'HIGH'}});
+    expect(access.approaches[0]!.paths[0]!.exposure).toEqual({rating:'HIGH',geometryRevision:1,observedAt,actorUserId:actor});
     const context=access.ownerContext.filter(value=>value.approachId===approachId);
     access=apply(access,{...common(11),kind:'APPROACH_SEGMENT',approachId,segmentId,expectedSegmentRevision:1,
       selectedOwners:[{sectorId:sectorA,pathId}],ownerContext:context.filter(value=>value.sectorId===sectorA),
@@ -27,6 +30,10 @@ describe('entry-free v11 access drafts',()=>{
     expect(ownerA.pathId).not.toBe(pathId);expect(ownerB.pathId).toBe(pathId);
     expect(approach.paths.find(value=>value.pathId===ownerA.pathId)!.coordinates.at(-1)).toEqual([-8.998,38.002]);
     expect(approach.paths.find(value=>value.pathId===ownerB.pathId)!.coordinates.at(-1)).toEqual([-8.999,38.001]);
+    expect(approach.paths.find(value=>value.pathId===ownerA.pathId)!.exposure!.geometryRevision)
+      .not.toBe(approach.paths.find(value=>value.pathId===ownerA.pathId)!.geometryRevision);
+    expect(approach.paths.find(value=>value.pathId===ownerB.pathId)!.exposure!.geometryRevision)
+      .toBe(approach.paths.find(value=>value.pathId===ownerB.pathId)!.geometryRevision);
     access=apply(access,{...common(12),kind:'APPROACH_PREFERENCES',sectorId:sectorA,expectedRevision:1,
       preferences:[{approachId,pathId:ownerA.pathId,tier:1}]});
     const parkingContext=access.ownerContext;

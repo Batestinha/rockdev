@@ -113,6 +113,34 @@ test("compiled web releases reject development mode and missing offline shell re
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test('compiled release checks follow lazy modules and reject missing, orphaned or escaping modules',async()=>{
+  const directory=await mkdtemp(resolve(tmpdir(),'rockdev-split-web-release-'));
+  try{
+    await mkdir(resolve(directory,'assets'));await mkdir(resolve(directory,'drawpile-auth'));
+    for(const name of ['index.html','handoff.js','style.css'])await writeFile(resolve(directory,'drawpile-auth',name),
+      await readFile(resolve(repositoryRoot,'vendor/drawpile/release/drawpile-auth',name)));
+    await writeFile(resolve(directory,'index.html'),'<script type="module" src="/assets/app.js"></script>');
+    await writeFile(resolve(directory,'rockdev-build.json'),JSON.stringify({schemaVersion:1,sharedApproaches:true,authoredTrails:true}));
+    await writeFile(resolve(directory,'sw.js'),'precacheAndRoute(["index.html"]);');
+    const entry=resolve(directory,'assets/app.js'),workflow=resolve(directory,'assets/workflow.js');
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");import("./workflow.js");');
+    await writeFile(workflow,modalJavascript);
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).moduleCount,2);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");import("./workflow.js");WebAssembly.instantiate(bytes,{"./ferrostar_bg.js":bindings});');
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).moduleCount,2);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");new URL("workflow.js",import.meta.url);');
+    assert.equal((await verifyWebRelease(directory,modalEnvironment)).moduleCount,2);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");');
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/embedded Drawpile editor/u);
+    await writeFile(entry,'navigator.serviceWorker.register("/sw.js");import("./workflow.js");');
+    await rm(workflow);await assert.rejects(verifyWebRelease(directory,modalEnvironment),/ENOENT/u);
+    await writeFile(workflow,modalJavascript+'React.jsxDEV();');
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/compiled in development mode/u);
+    await writeFile(workflow,modalJavascript+'import("../../outside.js");');
+    await assert.rejects(verifyWebRelease(directory,modalEnvironment),/escapes the assets directory/u);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 test("detailed terrestrial AOI manifests retain a bounded publication envelope", () => {
   assert.equal(MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES, 8 * 1024 * 1024);
 });

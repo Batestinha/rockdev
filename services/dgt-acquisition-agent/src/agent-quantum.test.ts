@@ -49,9 +49,13 @@ async function fixture() {
   let onDownload = () => { elapsed += 101; };
   const sequence: string[] = [];
   const api = {
+    setAcquisitionClaim: vi.fn(), clearAcquisitionClaim: vi.fn(),
+    checkpoint: vi.fn(async (_request: {jobId:string;claimId:string;outcome:string;reason:string}) => undefined),
+    acquisitionStatus: vi.fn(async()=>({contract:'topomare.rockdev.acquisition-status.v1',state:'CONTINUE'})),
     submitSnapshot: vi.fn(async () => undefined), nextValidation: vi.fn(async () => null),
     nextPreview: vi.fn(async () => null), nextRetention: vi.fn(async () => null),
-    rawAssets: vi.fn(async (action: string) => action === "evictions" ? { objects: [] } : null),
+    rawAssets: vi.fn(async (action: string,body?:{contract?:string}) => action === "evictions" ? { objects: [] } :
+      body?.contract==='topomare.rockdev.raw-storage.v1'?{contract:body.contract,admitted:true,accountedBytes:0,requiredBytes:100}:null),
     nextAcquisition: vi.fn(async () => finished ? null : structuredClone(work)),
     heartbeat: vi.fn(async () => undefined), credentialBinding: vi.fn(async () => undefined),
     validationEvidence: vi.fn(async (value: typeof work.itemValidations[number]) => {
@@ -80,7 +84,8 @@ async function fixture() {
   vi.mocked(storage.downloadItem).mockImplementation(async ({ item }) => {
     sequence.push(`download:${item.ordinal}`); onDownload();
     return { path: `/fixture/staging/${item.ordinal}`, byteSize: 100,
-      contentSha256: evidenceSha256({ file: item.ordinal }), validator: { kind: "ETAG", value: '"fixture"' } };
+      contentSha256: evidenceSha256({ file: item.ordinal }), chunks:[evidenceSha256({file:item.ordinal})],
+      validator: { kind: "ETAG", value: '"fixture"' } };
   });
   const config = { enabled: true, imageDigest: digest, workerInstanceId,
     storageRoot: "/fixture/storage", gdalinfo: "/fixture/gdalinfo" } as DgtAgentConfig;
@@ -110,6 +115,10 @@ describe("multi-file acquisition admission checkpoints", () => {
     expect(f.api.retentionEvent).not.toHaveBeenCalled();
     expect(storage.downloadItem).toHaveBeenCalledTimes(1);
     expect(storage.publishContentAddressed).toHaveBeenCalledTimes(1);
+    expect(f.api.setAcquisitionClaim).toHaveBeenCalledWith(f.work.job.jobId,f.work.claim.claimId);
+    expect(f.api.checkpoint).toHaveBeenLastCalledWith({jobId:f.work.job.jobId,claimId:f.work.claim.claimId,
+      outcome:'YIELDED',reason:'frontier_checkpoint'});
+    expect(f.api.clearAcquisitionClaim).toHaveBeenCalledOnce();
 
     // A new process with the stable worker ID receives the durable checkpoint.
     expect(await f.run()).toBe(1);
@@ -119,6 +128,7 @@ describe("multi-file acquisition admission checkpoints", () => {
     expect(storage.downloadItem).toHaveBeenCalledTimes(3);
     expect(storage.verifyPublishedObject).toHaveBeenCalledTimes(3);
     expect(f.api.receipt).toHaveBeenCalledOnce();
+    expect(f.api.checkpoint.mock.calls.map(([request])=>request.outcome)).toEqual(['YIELDED','YIELDED','COMPLETED']);
     const receipt = RockdevDgtAcquisitionReceiptV3Schema.parse(f.api.receipt.mock.calls[0]![0]);
     expect(receipt.totalBytes).toBe(300);
     expect(receipt.objects.map(object => object.itemId)).toEqual(["tile-0", "tile-1", "tile-2"]);
@@ -166,6 +176,8 @@ describe("multi-file acquisition admission checkpoints", () => {
     // Simulate loss of dependency availability at the next file boundary.
     f.platform.observe.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error);
     await expect(agent.tick()).rejects.toBe(error);
+    expect(f.api.checkpoint).toHaveBeenLastCalledWith(expect.objectContaining({outcome:'YIELDED',reason:'provider_retry'}));
+    expect(f.api.clearAcquisitionClaim).toHaveBeenCalledTimes(2);
     expect(f.work.publicationIntents).toHaveLength(1);
     expect(f.api.retentionEvent).not.toHaveBeenCalled();
     expect(f.api.event.mock.calls.some(([event])=>['FAILED','QUARANTINED'].includes(event.event))).toBe(false);

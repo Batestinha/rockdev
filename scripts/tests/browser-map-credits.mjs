@@ -10,7 +10,7 @@ export async function workspaceCreditGeometry(page){
     const content=cesium??credits.querySelector('.map-attribution');
     if(!content)throw Error('Attribution content is required');
     const frame=credits.closest('.rockdev-map-frame'),a=credits.getBoundingClientRect(),b=legend.getBoundingClientRect();
-    const fab=document.querySelector('.workspace-mobile-propose-fab'),f=fab?.getBoundingClientRect();
+    const fab=document.querySelector('.workspace-bottom-navigation')??document.querySelector('.workspace-mobile-propose-fab'),f=fab?.getBoundingClientRect();
     const overlap=(x,y)=>Math.max(0,Math.min(x.right,y.right)-Math.max(x.left,y.left))*Math.max(0,Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top));
     const visibleFab=f&&f.width>0&&f.height>0&&getComputedStyle(fab).visibility!=='hidden'?f:null;
     const expanded=legend.open&&credits.open;
@@ -32,7 +32,7 @@ export function assertCreditGeometry(layout){
   assert.equal(layout.reservedHeight,'','Credits must not reserve a permanent map-edge band');
   assert(layout.fontSize>=11&&layout.fontSize<=12,'Credits must remain small and readable');
   assert(layout.withinViewport&&layout.fitsWidth,'Map menu and wrapped credits must fit the viewport');
-  assert.equal(layout.fabLegendOverlap,0,'Propose must not cover Map & layers');
+  assert.equal(layout.fabLegendOverlap,0,'Field navigation must not cover Map & layers');
   assert(layout.links>0&&layout.text.trim(),'Full linked attribution must remain available');
   if(layout.expanded){assert(layout.contentVisible);assert(layout.images.every(image=>image.loaded),'Provider logos must load');}
   else assert.equal(layout.contentVisible,false,'Collapsed credits must not create a banner');

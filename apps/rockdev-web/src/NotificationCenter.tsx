@@ -3,8 +3,9 @@ import {useEffect,useState} from 'react';
 import {Alert,Badge,Button,Drawer,List,Space,Typography} from 'antd';
 import {Bell} from 'lucide-react';
 import type {z} from 'zod';
-import type {ScanningNotificationSchema,ScanningPlanStatus} from '@topomare/rockdev-contracts';
-import {loadScanningNotifications,loadScanningPlan,scanningRequest} from './scanning-plan-api.js';
+import type {ScanningNotificationSchema} from '@topomare/rockdev-contracts';
+import {loadScanningNotifications,scanningRequest} from './scanning-plan-api.js';
+import {loadScanningSelections,controlScanningSelectionQueue} from './scanning-selections-api.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 
 type Notification=z.infer<typeof ScanningNotificationSchema>;
@@ -14,7 +15,7 @@ export function NotificationCenter({canAdmin}:{canAdmin:boolean}){
   const [open,setOpen]=useState(false),[items,setItems]=useState<Notification[]>([]),[unread,setUnread]=useState(0);
   const [highWater,setHighWater]=useState(0),[before,setBefore]=useState<number|null>(null),[version,setVersion]=useState(0);
   const [pageBefore,setPageBefore]=useState<number>();
-  const [plan,setPlan]=useState<ScanningPlanStatus>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
+  const [queue,setQueue]=useState<Awaited<ReturnType<typeof loadScanningSelections>>>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
   useEffect(()=>{
     if(!online)return;const ac=new AbortController();let running=false;
     const refresh=async()=>{
@@ -23,7 +24,7 @@ export function NotificationCenter({canAdmin}:{canAdmin:boolean}){
         const data=await loadScanningNotifications(pageBefore,ac.signal);if(ac.signal.aborted)return;
         setUnread(data.unread);setHighWater(data.highWater);
         setItems(data.items);setBefore(data.nextBefore);setError(undefined);
-        if(canAdmin){const status=await loadScanningPlan(undefined,ac.signal);if(!ac.signal.aborted)setPlan(status);}
+        if(canAdmin){const status=await loadScanningSelections(ac.signal);if(!ac.signal.aborted)setQueue(status);}
       }catch(e){if(!ac.signal.aborted)setError(e instanceof Error?e.message:'Could not load notifications');}
       finally{running=false;}
     };
@@ -39,17 +40,17 @@ export function NotificationCenter({canAdmin}:{canAdmin:boolean}){
       {!online?<Alert type="info" message={t("Connect to refresh your inbox.")}/>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
       <Button disabled={!online||busy||unread===0} onClick={()=>void act(()=>scanningRequest('/v1/rockdev/notifications/read',{throughSequence:highWater}))}>{t("Mark all read")}</Button>
-      <List dataSource={items} locale={{emptyText:t('Stage and manual-selection completions will appear here.')}} renderItem={item=><List.Item key={item.id}>
+      {canAdmin&&queue?.queuePaused?<Button disabled={!online||busy}
+        onClick={()=>void act(()=>controlScanningSelectionQueue(queue.queueGeneration,false))}>{t('Resume selection queue')}</Button>:null}
+      <List dataSource={items} locale={{emptyText:t('Scan completions will appear here.')}} renderItem={item=><List.Item key={item.id}>
         <Space direction="vertical" style={{width:'100%'}}>
           <Typography.Text strong={!item.read}>{t("{value1} completed", {value1: item.name})}</Typography.Text>
           <time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleString(dateLocale)}</time>
           <Typography.Text>{t("{value1} / {value2} resolved · {value3} skipped · {value4} unavailable", {value1: item.counts.resolved, value2: item.counts.total, value3: item.counts.skipped, value4: item.counts.unavailable})}</Typography.Text>
           {item.counts.partial>0?<Typography.Text>{t("{value1} partly masked cells · {value2} km² excluded", {value1: item.counts.partial, value2: (item.counts.excludedSquareMetres/1e6).toFixed(2)})}</Typography.Text>:null}
           <Typography.Text>{item.paused ? t("Progression paused at completion") : t("Progression continued")}</Typography.Text>
-          <Space wrap><a href={item.href}>{t("Open stage and map")}</a>
+          <Space wrap><a href={item.href}>{t("Open scan and map")}</a>
             {!item.read?<Button size="small" disabled={!online||busy} onClick={()=>void act(()=>scanningRequest('/v1/rockdev/notifications/read',{ids:[item.id]}))}>{t("Mark read")}</Button>:null}
-            {canAdmin&&plan?.paused&&item.pauseGeneration===plan.pauseGeneration?<Button size="small" disabled={!online||busy}
-              onClick={()=>void act(()=>scanningRequest('/v1/rockdev/scanning-plan/resume',{requestId:crypto.randomUUID(),expectedGeneration:plan.pauseGeneration}))}>{t("Resume progression")}</Button>:null}
           </Space>
         </Space>
       </List.Item>}/>

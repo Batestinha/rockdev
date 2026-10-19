@@ -35,7 +35,7 @@ describe.skipIf(!file)('access-preserving regrouping',()=>{
       const service=new RockdevSharedApproachServiceV3(pool,new ApproachNetworkService(pool,'/tmp/unused-regroup-network'));
       const common=()=>({mutationId:randomUUID(),observedAt:'2026-10-07T12:00:00Z'});
       await service.create(actor,{...common(),approachId,name:'Merged option',parkingId:parking,
-        segments:[{segmentId,sections:[{mode:'FREE',coordinates:[[-8.55,40],[-8.44,40.04]]}]}],
+        segments:[{segmentId,sections:[{mode:'FREE',coordinates:[[-8.55,40],[-8.49,40]]}]}],
         paths:[{pathId,segmentIds:[segmentId],notes:'Preserve me',characteristics:[]}],
         owners:[{sectorId:source,pathId},{sectorId:successor,pathId}]});
       let sourceAccess=await service.forPlace(actor,source),successorAccess=await service.forPlace(actor,successor);

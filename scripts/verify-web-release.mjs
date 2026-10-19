@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {dirname,resolve,sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {init,parse} from 'es-module-lexer';
 import {DRAWPILE_MODAL_BUILD_KEY,requireProductionDrawpileModal} from './production-drawpile-policy.mjs';
 import {SHARED_APPROACHES_BUILD_KEY,requireProductionSharedApproaches} from './production-access-policy.mjs';
 
@@ -15,13 +16,40 @@ async function boundedText(path,maximumBytes){
     return await file.readFile('utf8');
   }finally{await file.close();}
 }
+async function reachableJavascript(root,entry){
+  await init;
+  const pending=[resolve(root,'.'+entry)],visited=new Set(),modules=[];
+  let byteSize=0;
+  while(pending.length){
+    const filename=pending.pop();if(visited.has(filename))continue;
+    assert.ok(filename.startsWith(resolve(root,'assets')+sep),'Compiled module escapes the assets directory');
+    assert.ok(visited.size<1024,'Compiled module graph is too large');visited.add(filename);
+    const source=await boundedText(filename,33_554_432);byteSize+=Buffer.byteLength(source);
+    assert.ok(byteSize<=134_217_728,'Compiled module graph exceeds its byte limit');
+    modules.push({filename,source});
+    // Parse actual imports, including lazy workspaces. Wasm import-object keys
+    // such as './ferrostar_bg.js' are strings, not module dependencies.
+    const references=parse(source)[0].map(item=>item.n).filter(reference=>
+      typeof reference==='string'&&/^(?:\.\.?\/|\/?assets\/)[A-Za-z0-9_./-]+\.js$/u.test(reference));
+    // Rollup also binds retries and workers with literal module-relative URLs.
+    for(const match of source.matchAll(/\bnew\s+URL\(\s*["']([A-Za-z0-9_./-]+\.js)["']\s*,\s*import\.meta\.url\s*\)/gu))
+      references.push(match[1].startsWith('/')||match[1].startsWith('.')?match[1]:'./'+match[1]);
+    for(const reference of references){
+      const dependency=reference.startsWith('/assets/')?resolve(root,'.'+reference):
+        reference.startsWith('assets/')?resolve(root,reference):resolve(dirname(filename),reference);
+      assert.ok(dependency.startsWith(resolve(root,'assets')+sep),'Compiled module escapes the assets directory');
+      if(!visited.has(dependency))pending.push(dependency);
+    }
+  }
+  return {javascript:modules.map(module=>module.source).join('\n'),moduleCount:modules.length,byteSize};
+}
 export async function verifyWebRelease(directory,environment=process.env){
   requireProductionDrawpileModal(environment[DRAWPILE_MODAL_BUILD_KEY]);
   requireProductionSharedApproaches(environment[SHARED_APPROACHES_BUILD_KEY]);
   const root=resolve(directory),html=await boundedText(resolve(root,'index.html'),1_048_576);
   const entries=[...html.matchAll(/<script\b[^>]*\bsrc="(\/assets\/[A-Za-z0-9_.-]+\.js)"/gu)];
   assert.equal(entries.length,1,'Release must contain one compiled application entry');
-  const entry=entries[0][1],javascript=await boundedText(resolve(root,'.'+entry),33_554_432);
+  const entry=entries[0][1],{javascript,moduleCount,byteSize}=await reachableJavascript(root,entry);
   const capabilities=JSON.parse(await boundedText(resolve(root,'rockdev-build.json'),4096));
   assert.equal(capabilities.sharedApproaches,true,'Compiled frontend disabled shared approaches');
   assert.equal(capabilities.authoredTrails,true,'Compiled frontend omitted authored trails');
@@ -58,7 +86,7 @@ export async function verifyWebRelease(directory,environment=process.env){
     drawpileHandoff[name]=createHash('sha256').update(bytes).digest('hex');
   }
   assert.doesNotMatch(worker,/url:["']drawpile-auth\//u,'Drawpile login handoff must never be precached');
-  return {production:true,entry,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
+  return {production:true,entry,moduleCount,javascriptBytes:byteSize,nativeServiceWorker:true,drawpileModal:true,drawpileHandoff,sharedApproaches:true,
     accessContractVersion:3,manualSelections:true,google3D:'runtime',map3DContractVersion:2,rockTypeVector:true};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){

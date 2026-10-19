@@ -6,7 +6,7 @@ import {once} from 'node:events';
 import {chromium} from 'playwright-core';
 
 // Run after `npm run build -w @topomare/rockdev-web`.
-const dist=path.resolve(import.meta.dirname,'../dist');
+const dist=process.env.ROCKDEV_PRODUCTION_BUILD?path.resolve(process.env.ROCKDEV_PRODUCTION_BUILD):path.resolve(import.meta.dirname,'../dist');
 const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json',
   '.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
 const server=createServer(async(request,response)=>{
@@ -19,7 +19,7 @@ const server=createServer(async(request,response)=>{
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 const base=`http://127.0.0.1:${server.address().port}`;
-const browser=await chromium.launch({headless:true,
+const browser=await chromium.launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),
   executablePath:process.env.CHROMIUM_BINARY??'/usr/lib64/chromium-browser/chromium-browser',
   args:['--no-sandbox','--disable-dev-shm-usage']});
 try{

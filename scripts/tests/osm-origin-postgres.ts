@@ -1,12 +1,11 @@
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import * as C from '@topomare/rockdev-contracts';
 import {OsmContributionService} from '../../services/api/src/rockdev/osm-contribution-service.js';
 import {OsmClient} from '../../services/api/src/rockdev/osm-client.js';
-const socket=process.env.ROCKDEV_OSM_ORIGIN_FIXTURE_SOCKET;
-assert(socket?.startsWith('/home/sidecar/rockdev-trail-editor-20261016-evidence/origin-postgres/'));
-const pool=new pg.Pool({host:socket,database:'osm_origin_fixture',user:'sidecar',port:55493,max:3,options:'-c role=rockdev_api'});
+const pool=new pg.Pool({connectionString:isolatedDatabaseUrl().href,max:3,options:'-c role=rockdev_api'});
 const production='https://www.openstreetmap.org',sandbox='https://master.apis.dev.openstreetmap.org';
 let reads=0,writes=0;
 const fetcher:typeof fetch=async(input,init)=>{

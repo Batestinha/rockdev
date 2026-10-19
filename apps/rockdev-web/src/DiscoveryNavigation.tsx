@@ -6,6 +6,7 @@ export type DiscoveryView=typeof discoveryViews[number];
 const labels:Record<DiscoveryView,string>={overview:'Overview',candidates:'Candidates',scans:'Scans',activity:'Activity'};
 export function readScanRequest(url:URL){const value=url.searchParams.get('scanRequest');return value&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(value)?value.toLowerCase():undefined;}
 export function readDiscoveryView(url:URL):DiscoveryView{
+  if((url.searchParams.has('scanningStage')||url.searchParams.has('manualRequest'))&&!url.searchParams.has('discoveryView'))return 'activity';
   if(readScanRequest(url)&&!url.searchParams.has('discoveryView'))return 'scans';
   return discoveryViews.find(view=>view===url.searchParams.get('discoveryView'))??'overview';
 }

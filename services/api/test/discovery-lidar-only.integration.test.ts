@@ -51,7 +51,7 @@ describe.skipIf(!file)('LiDAR-only discovery cutover and Arrabida removal',()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const image=await scan(c,randomUUID(),{modality:'VISUAL',complete:false});
       expect((await c.query('SELECT state,failure_code,rockdev.scanning_job_allowed(j) allowed FROM rockdev.discovery_jobs j WHERE id=$1',[image.id])).rows[0])
-        .toEqual({state:'CANCELLED',failure_code:'IMAGE_SCANNER_RETIRED',allowed:false});
+        .toEqual({state:'CANCELLED',failure_code:'SCANNER_POLICY_REPLACED',allowed:false});
       await c.query('SAVEPOINT revive');
       await expect(c.query("UPDATE rockdev.discovery_jobs SET state='QUEUED' WHERE id=$1",[image.id])).rejects.toThrow('immutable');
       await c.query('ROLLBACK TO SAVEPOINT revive');

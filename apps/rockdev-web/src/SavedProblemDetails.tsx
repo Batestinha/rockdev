@@ -72,7 +72,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
-      {notice?<Typography.Text>{notice}</Typography.Text>:null}
+      {notice?<Typography.Text>{tm(notice)}</Typography.Text>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
     </Space>
     <Modal title={t("Edit {value1}", {value1: name})} open={editing} confirmLoading={busy} okText={t("Save on device")} onOk={()=>void save()}

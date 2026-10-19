@@ -11,7 +11,7 @@ describe('Cesium native map boundaries',()=>{
     const center:[number,number]=[-9.150000123456,38.750000123456],hit=Cartesian3.fromDegrees(...center,100);
     const depth=vi.fn(()=>Cartesian3.fromDegrees(center[0]+4e-7,center[1],100)),pick=vi.fn(()=>hit);
     const viewer={canvas:{clientWidth:800,clientHeight:600},scene:{pickPositionSupported:true,pickPosition:depth},
-      camera:{getPickRay:()=>new Ray(),positionWC:Cartesian3.fromDegrees(...center,400),frustum:{fovy:Math.PI/3},heading:0}};
+      camera:{getPickRay:()=>new Ray(),positionWC:Cartesian3.fromDegrees(...center,400),frustum:{fovy:Math.PI/3},heading:0,pitch:-Math.PI/4,roll:0}};
     const previous={center,zoom:17,bearing:0},camera=viewCamera(viewer as never,previous,pick);
     expect(camera.center[0]).toBeCloseTo(center[0],12);expect(camera.center[1]).toBeCloseTo(center[1],12);
     expect(depth).not.toHaveBeenCalled();expect(viewCamera(viewer as never,previous,()=>undefined)).toBe(previous);

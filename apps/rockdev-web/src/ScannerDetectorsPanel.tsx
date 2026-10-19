@@ -35,7 +35,7 @@ export function ScannerDetectorsPanel({online,canAdmin}:{online:boolean;canAdmin
     {error?<Alert type="warning" message={t('Detector readiness unavailable')} description={tm(error)} action={<Button disabled={!online||busy} onClick={()=>void run(async()=>{})}>{t('Retry')}</Button>}/>:null}
     {!online?<Alert type="info" message={t('Connect to check which detectors are enabled.')}/>:!status&&!error?<Typography.Text role="status">{t('Checking detector readiness…')}</Typography.Text>:null}
     {status?<Alert type={enabled?'success':'info'} message={enabled?t('{count} of 6 detectors enabled',{count:enabled}):t('No new detector is enabled')}
-      description={t(enabled?'Each detector needs its own independent field qualification. Earlier scanner results remain available and do not establish readiness for these detectors.':'Ordinary scans currently use the earlier scanner. The six new detectors need independent field qualification before publishing candidates.')}/>:null}
+      description={t('Each detector needs its own independent field qualification. Earlier scanner results remain available and do not establish readiness for these detectors.')}/>:null}
     <details><summary>{t('Detection paths and evaluation')}</summary>
     {detectorGroups.map(group=><section key={group.label} aria-label={t(group.label)}>
       <Typography.Text strong>{t(group.label)}</Typography.Text>

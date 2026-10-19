@@ -1,3 +1,4 @@
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
@@ -8,10 +9,10 @@ import {canonicalJson,ApproachNetworkManifestSchema} from '@topomare/rockdev-con
 import {importGeographicSearch} from '../import-geographic-search.js';
 import {exportGeographicSnapshot,installGeographicSnapshot} from '../geographic-snapshot-copy.js';
 import {activateGeographicSnapshot} from '../activate-geographic-snapshot.js';
-const url=new URL(process.env.ROCKDEV_REFRESH_FIXTURE_URL??'https://invalid.test');
-if(url.hostname!=='rockdev-refresh-fixture'||url.pathname!=='/rockdev'||url.username!=='rockdev_owner'||url.password)throw Error('Only the dedicated isolated fixture is allowed');
+const url=isolatedDatabaseUrl();
 const destination=new pg.Pool({connectionString:url.href,max:2}),name='refresh_classifier_'+randomUUID().replaceAll('-','');
 const root=await mkdtemp(join(tmpdir(),'refresh-geographic-fixture-'));
+console.info(JSON.stringify({owner:'dataset-refresh-geographic-fixture',database:name,root,removalCondition:'finally'}));
 const hash=(x:string)=>createHash('sha256').update(x).digest('hex');let staging:pg.Pool|undefined,created=false;
 try{
   await destination.query(`CREATE DATABASE ${name}`);created=true;url.pathname='/'+name;

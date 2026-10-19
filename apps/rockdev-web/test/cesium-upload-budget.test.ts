@@ -35,7 +35,7 @@ describe('native Cesium GPU upload scheduling',()=>{
   it('protects the first pointer frame without resizing a click depth buffer',()=>{
     vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',new EventTarget());
     const scheduler=new JobScheduler(),viewer={canvas:new EventTarget(),resolutionScale:1,isDestroyed:()=>false,
-      scene:{jobScheduler:scheduler,postUpdate:new CesiumEvent(),requestRender:vi.fn()},
+      scene:{jobScheduler:scheduler,postUpdate:new CesiumEvent(),postRender:new CesiumEvent(),requestRender:vi.fn()},
       camera:{moveStart:new CesiumEvent(),positionWC:{x:0,y:0,z:1},heading:0,pitch:-1,roll:0}};
     const remove=attachCesiumMotionQuality(viewer as never,{maximumScreenSpaceError:16} as never,false);
     viewer.canvas.dispatchEvent(new Event('pointerdown'));expect(scheduler.totalBudget).toBe(6);expect(viewer.resolutionScale).toBe(1);

@@ -259,14 +259,14 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     update(key,{value:state.current,status:"idle",message:undefined});
   };
   const conflict=(key:Key)=>fields[key].status==="stale"?<Alert type="warning" showIcon
-    message={t("{value1} changed while you were editing", {value1: labels[key]})}
+    message={t("{value1} changed while you were editing", {value1: t(labels[key])})}
     description={<Space direction="vertical"><span>{t("Current: {value1}", {value1: JSON.stringify(fields[key].current)})}</span>
       <span>{t("Your draft: {value1}", {value1: JSON.stringify(fields[key].value)})}</span><Space>
         <Button size="small" onClick={()=>resolve(key,false)}>{t("Use current")}</Button>
         <Button size="small" onClick={()=>resolve(key,true)}>{t("Save my draft")}</Button>
       </Space></Space>}/>:null;
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
-    <label htmlFor={`${problem.id}-${key}`}>{labels[key]}</label>
+    <label htmlFor={`${problem.id}-${key}`}>{t(labels[key])}</label>
     {key==="GRADE_VALUE"?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
       onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value||null)}/>:
       textarea?<Input.TextArea id={`${problem.id}-${key}`} rows={3} value={String(fields[key].value??"")}

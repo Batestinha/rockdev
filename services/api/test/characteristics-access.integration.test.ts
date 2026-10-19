@@ -146,7 +146,11 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         [{key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([sector]));
       expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
         [{key:"TIDE_DEPENDENT",facetId:"usableHeight",value:1.3},
-          {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set());
+          {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([boulder]));
+      expect((await unified.page({mode:"FLAT",kind:"BOULDER",characteristicFilters:[
+        {key:"TIDE_DEPENDENT",facetId:"usableHeight",value:1.3},
+        {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}]})).nodes)
+        .toMatchObject([{nodeId:`place:${boulder}`}]);
     });
   },60_000);
 });

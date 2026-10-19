@@ -6,11 +6,12 @@ import {installGoogleRenderFrameProbe} from '../lib/google-render-frame-probe.mj
 function fixture(){
   const microtasks=[];let nativeDraws=0;
   class WebGL2RenderingContext{TRIANGLES=4;TRIANGLE_STRIP=5;TRIANGLE_FAN=6;drawElements(){nativeDraws++;return 42;}}
+  class FixtureEventTarget extends EventTarget{}
   const original=WebGL2RenderingContext.prototype.drawElements;
-  const world={WebGL2RenderingContext,queueMicrotask:callback=>microtasks.push(callback),performance:{timeOrigin:1000000,now:()=>20}};
+  const world={EventTarget:FixtureEventTarget,WebGL2RenderingContext,queueMicrotask:callback=>microtasks.push(callback),performance:{timeOrigin:1000000,now:()=>20}};
   runInNewContext('('+installGoogleRenderFrameProbe.toString()+')()',world);
   const map={tagName:'GMP-MAP-3D',isConnected:true,center:{lat:38,lng:-9,altitude:10},cameraPosition:{lat:38,lng:-9,altitude:500},range:500,heading:0,tilt:45,contains:()=>false};
-  const gl=new WebGL2RenderingContext();gl.canvas={getRootNode:()=>({host:map})};
+  const gl=new WebGL2RenderingContext();gl.canvas={isConnected:true,getRootNode:()=>({host:map})};
   const flush=()=>{while(microtasks.length)microtasks.shift()();};
   return {world,map,gl,flush,original,nativeDraws:()=>nativeDraws};
 }

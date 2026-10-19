@@ -1,6 +1,6 @@
 import '@ant-design/v5-patch-for-react-19';
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import { theme as antTheme } from "antd";
+import {applicationTheme} from './application-theme.js';
 import { initializePreferences } from "./workspace-preferences.js";
 import "antd/dist/reset.css";
 import React from "react";
@@ -28,7 +28,7 @@ if ("caches" in globalThis) void caches.keys().then(names => Promise.all(names
 function LocalizedApplication() {
   const { theme, language } = useWorkspacePreferences();
   return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
-    theme={{algorithm: theme === "dark" ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token:{fontFamily:"Inter, ui-sans-serif, system-ui, sans-serif"}}}>
+    theme={applicationTheme(theme)}>
     <App />
   </ConfigProvider>;
 }

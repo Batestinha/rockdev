@@ -9,7 +9,8 @@ const output=process.argv[2];
 assert(output&&isAbsolute(output),'Usage: npm run test:workspace-ui-regressions -- /absolute/new-proof-directory');
 const repository=resolve(import.meta.dirname,'../..');
 await mkdir(output,{mode:0o700}); // Do not adopt or overwrite another run's resources.
-const ownedStatic=[],reports=[];
+const ownedStatic=[],reports=[],failures=[];
+const workers=Number(process.env.ROCKDEV_UI_WORKERS??2);assert([1,2].includes(workers),'Use one or two workspace browser workers');
 const environment={...process.env,NODE_ENV:'production',NODE_OPTIONS:'--max-old-space-size=3072',ROCKDEV_FIXTURE_ROLE:'full',ROCKDEV_TEST_REQUIRE_FROZEN:'1',
   VITE_ROCKDEV_SHARED_APPROACHES_ENABLED:'true',VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED:'true'};
 const run=(args,env=environment)=>new Promise((resolve,reject)=>{
@@ -36,22 +37,33 @@ try{
     await writeFile(join(output,'owned-resources.json'),JSON.stringify({owner:'workspace-ui-regressions',transient:ownedStatic},null,2)+'\n');
     const env={...environment,VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:String(enabled)};
     await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','build',attempt],env);
-    if(!enabled)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs','role',attempt],{...env,ROCKDEV_FIXTURE_ROLE:'admin'});
-    // Exercise shared navigation/context behavior before repeating the full
-    // phone matrix. Keep every case, but surface shared failures earlier.
-    const modes=enabled?['navigation','regressions','presentation']:['navigation','run','smoke','coverage','layout','regressions','presentation'];
-    for(const mode of modes)await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],env);
+    const phases=[];
+    const add=(mode,role='full')=>phases.push({mode,role,env:{...env,ROCKDEV_FIXTURE_ROLE:role}});
+    // Every process owns its API fixture and browser profile. Share only the
+    // frozen static build, with at most two browsers active on an 8 GiB host.
+    // Finish all phases so one stale assertion cannot hide other regressions.
+    for(const mode of enabled?['navigation','presentation']:['run','navigation','smoke','presentation','coverage','layout'])add(mode);
+    add('regressions');
+    if(!enabled)add('role','admin');
+    add('phone','admin');
+    for(const role of ['viewer','operator','admin'])add('journey',role);
     for(const role of ['viewer','operator','admin']){
-      const roleEnv={...env,ROCKDEV_FIXTURE_ROLE:role};
       for(const mode of enabled?['phone']:['role','phone']){
-        if(!enabled&&role==='admin'&&mode==='role')continue; // Already exercised above; no case is removed.
-        await run(['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',mode,attempt],roleEnv);
+        if(role==='admin')continue; // Both admin modes are already included.
+        add(mode,role);
       }
+    }
+    for(let index=0;index<phases.length;index+=workers){
+      const batch=phases.slice(index,index+workers);
+      const results=await Promise.allSettled(batch.map(phase=>run(
+        ['--import','tsx','scripts/tests/workspace-discovery-browser.mjs',phase.mode,attempt],phase.env)));
+      for(let offset=0;offset<results.length;offset++)if(results[offset].status==='rejected')
+        failures.push({offlineFieldEnabled:enabled,mode:batch[offset].mode,role:batch[offset].role,error:String(results[offset].reason)});
     }
     for(const name of await readdir(attempt))if(name.startsWith('browser-')){
       const path=join(attempt,name,'report.json'),report=JSON.parse(await readFile(path,'utf8'));
-      assert(report.passed&&report.frozenSources&&!report.diagnosticOnly);
-      reports.push({path,offlineFieldEnabled:enabled,role:report.fixtureRole,frozenSources:true,checks:report.checks.map(c=>c.name)});
+      assert(report.frozenSources&&!report.diagnosticOnly);
+      reports.push({path,mode:report.mode,passed:report.passed,offlineFieldEnabled:enabled,role:report.fixtureRole,frozenSources:true,checks:report.checks.map(c=>c.name)});
     }
     await rm(staticRoot,{recursive:true,force:true});
   }
@@ -59,9 +71,10 @@ try{
   const plan=JSON.parse(await readFile(join(output,'scanning-plan','proof.json'),'utf8'));
   assert(plan.checks.length>0);assert.deepEqual(plan.errors,[]);reports.push({path:join(output,'scanning-plan','proof.json'),
     scope:'Legacy scanning-plan component compatibility only; current manual-selection UI is covered by workspace regressions and phone checks.',checks:plan.checks});
-  passed=true;
+  passed=failures.length===0;
 }finally{
   for(const path of ownedStatic)await rm(path,{recursive:true,force:true});
-  await writeFile(join(output,'summary.json'),JSON.stringify({passed,reports,externalServices:false,staticBuildsRemoved:true},null,2)+'\n');
+  await writeFile(join(output,'summary.json'),JSON.stringify({passed,reports,failures,externalServices:false,staticBuildsRemoved:true},null,2)+'\n');
   console.log(JSON.stringify({passed,evidence:join(output,'summary.json')}));
 }
+if(!passed)process.exitCode=1;

@@ -7,10 +7,13 @@ import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {commandScanningSelection} from '../src/rockdev/scanning-selection-service.js';
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
 
+import {prepareNativeScanner} from './native-scanner-fixture.js';
+
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('bounded acquisition frontier',()=>{
-  it('matches the authoritative gate across negative coordinates, crossing/exact edges, plan identity and pauses',async()=>{
+  it.each(['LEGACY','POINT_CLOUD_V1'])('matches %s admission across negative coordinates, crossing/exact edges, plan identity and pauses',async engine=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      if(engine==='POINT_CLOUD_V1')await prepareNativeScanner(c,pool);
       const actor=randomUUID(),boundary=randomUUID(),sha=discoveryDigest(boundary);
       await c.query('DELETE FROM rockdev.scanning_selected_cell_lineage');
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");

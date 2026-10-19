@@ -39,7 +39,7 @@ export async function navigationRequestFixture(requestId,request,fulfill){
     const item=[...candidates,overlap].find(c=>path.endsWith(c.candidateId));if(!item)return false;
     value={...reviewCandidate,...item};
   }else if(/^\/api\/v6\/rockdev\/detector\/places\/.+\/source$/u.test(path))value=null;
-  else if(/^\/api\/v3\/rockdev\/places\/[0-9a-f-]+\/access$/u.test(path)){
+  else if(/^\/api\/v5\/rockdev\/places\/[0-9a-f-]+\/access$/u.test(path)){
     const place=localized.find(p=>path.split('/').at(-2)===p.placeId);if(!place)return false;
     value=RockdevAccessPlaceResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',placeId:place.placeId,
       placeKind:place.kind,parkings:[],approaches:[],ownerContext:[],network:null,snapRadiusMetres:25,preferenceRevision:place.kind==='SECTOR'?1:null});

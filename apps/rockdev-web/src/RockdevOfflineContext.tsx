@@ -19,6 +19,7 @@ import {
   type RockdevOfflineOperationV9,type RockdevOfflinePermitClaimsV1,
 } from "@topomare/rockdev-contracts";
 import { platformRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
+import { discardResponseBody } from "./http-response.js";
 import {
   createContext,
   useCallback,
@@ -289,12 +290,16 @@ export function RockdevOfflineProvider({
           platformRequest("/v1/auth/session",{cache:"no-store",signal:AbortSignal.timeout(6_000)}),
           fetch("/api/health/live",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(6_000)}),
         ]);
-        if(!active)return;
-        if(sessionResponse.status===401||sessionResponse.status===403){lock();window.location.reload();return;}
-        if(!sessionResponse.ok||!apiResponse.ok){setOnline(false);return;}
-        const identity=await sessionResponse.json() as {user?:{id?:string}};
-        if(identity.user?.id!==session.user.id){lock();window.location.reload();return;}
-        setOnline(true);
+        try{
+          if(!active)return;
+          if(sessionResponse.status===401||sessionResponse.status===403){lock();window.location.reload();return;}
+          if(!sessionResponse.ok||!apiResponse.ok){setOnline(false);return;}
+          const identity=await sessionResponse.json() as {user?:{id?:string}};
+          if(identity.user?.id!==session.user.id){lock();window.location.reload();return;}
+          setOnline(true);
+        }finally{
+          await Promise.all([discardResponseBody(sessionResponse),discardResponseBody(apiResponse)]);
+        }
       }catch{if(active)setOnline(false);}
     };
     void check();

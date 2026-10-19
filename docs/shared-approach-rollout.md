@@ -1,5 +1,47 @@
 # Shared approach rollout
 
+## Approach effort, difficulty and exposure
+
+Approach cards show path distance, estimated total ascent and descent, and the
+highest known SAC grade. Rockdev-authored physical sections retain the same
+`sac_scale` vocabulary as imported OSM sections. The details show distance in
+each grade and explicitly ungraded distance; a short difficult section is never
+averaged away. Follow sections resolve their retained network manifest and shard
+hashes. Missing, inconsistent or unavailable evidence stays ungraded.
+
+Elevation follows the actual retained polyline, including intermediate rises and
+descents. The browser samples unexaggerated Terrarium heights from a covering DTM whose rights allow analysis,
+preferring analytical terrain and identifying display-terrain estimates. Samples
+use at least 10 m spacing or the source's native resolution, at most 2,048 points
+and 128 terrain tiles, with a three-sample median and a 3 m noise threshold.
+Source version, archive digest, vertical datum, spacing and coverage remain
+visible in the details. Invalid tiles, footprint holes, unavailable offline
+terrain or any missing height withhold both whole-path totals. These values are
+estimates; they do not become authored observations or stored climbing facts.
+
+Exposure is an explicit human observation (`LOW`, `MODERATE`, `HIGH`, or unknown),
+independent of SAC. Saving it requires review of the complete path and binds the
+observation to its geometry revision, actor and time. Changes to shared geometry
+leave the observation visible but needing review. A notes-only edit does not
+reconfirm exposure or older steepness/safety ratings. Editors retain the revision
+they opened, so a concurrent path change cannot silently confirm a newer route.
+Offline edits use the same model, conflict checks and replay receipts.
+
+The optional observation is retained in Rockdev working records and immutable
+component revisions. Historical payloads are not rewritten and existing safety
+ratings are not converted. It is not added to the independently versioned RockDB
+Catalog proposal contract: that projection still emits only its existing fields.
+Deploy matching API and web builds together; old strict clients do not understand
+new observation fields. This branch does not deploy a release or modify migrations.
+
+`npm run test:approach-metrics` covers the shared model, terrain PNG sampling,
+offline projection/recovery, current place filters and browser behavior at mobile
+and desktop sizes in both themes. The browser reads a real, synthetic PMTiles
+hill through the ordinary range transport and verifies totals become unknown
+when its middle contains nodata. `scripts/tests/path-network-postgres.ts` covers
+persisted exposure, replay, stale revisions and shared SAC changes. The backend
+qualification gate runs both commands; see [backend qualification](backend-qualification.md).
+
 ## Connected path editor (migrations 326–327)
 
 The **Approach Paths & Trails** surface hosts trail drawing, sector approach

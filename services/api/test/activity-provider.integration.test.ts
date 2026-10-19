@@ -4,7 +4,7 @@ import { ActivityQuerySchema, activityKey } from "../src/activity-contract.js";
 import { readRockdevActivity } from "../src/activity-provider.js";
 import { readSqlActivity } from "../src/activity-sql.js";
 
-const url = process.env.ACTIVITY_TEST_DATABASE_URL;
+const url = process.env.ROCKDEV_TEST_DATABASE_URL;
 const at = new Date().toISOString();
 const projection = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_build_object(
  'id',id,'title','Guide '||id,'state',CASE WHEN id%2=0 THEN 'queued' ELSE 'running' END,
@@ -13,7 +13,9 @@ const projection = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_b
 it.skipIf(!url)(
   "projects native schema, paginates exact counts, and applies blockers before filtering",
   async () => {
-    expect(new URL(url!).pathname).toBe("/activity_rockdev");
+    expect(new URL(url!).pathname).toBe("/rockdev");
+    expect(new URL(url!).hostname).toBe("127.0.0.1");
+    expect(process.env.ROCKDEV_INTEGRATION_ISOLATED).toBe("1");
     const pool = new pg.Pool({ connectionString: url });
     try {
       await readRockdevActivity(
@@ -88,7 +90,7 @@ it.skipIf(!url)(
       expect(
         exactWorker.tasks.every((task) => task.executor === "worker-one"),
       ).toBe(true);
-      const leased = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_build_object('id','expired','state','running','lease_expires_at',now()-interval '1 minute','created_at',now(),'updated_at',now()) AS j`;
+      const leased = `SELECT 'test' AS kind,'guide-processing' AS activity,jsonb_build_object('id','expired','executor','worker-one','state','running','lease_expires_at',now()-interval '1 minute','created_at',now(),'updated_at',now()) AS j`;
       expect(
         (
           await readSqlActivity(

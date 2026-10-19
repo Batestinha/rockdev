@@ -48,6 +48,16 @@ type CandidateRow={reviewed_place_id?:string|null;place_lifecycle?:DiscoveryCand
   modality:"LIDAR"|"VISUAL";engine:string;source_id:string;source_sha256:string;score:number;payload:Record<string,unknown>;
   location:unknown;footprint:unknown;excluded:boolean;created_at:Date;presence?:string;revision?:number;modalities?:string[];geology?:unknown;geological_gate?:unknown;exclusion_reasons?:unknown};
 
+/** Bounded scheduler probe; maintenance may independently require a worker. */
+export async function pendingRunnableDiscoveryWork(pool:DatabasePool):Promise<boolean> {
+  return (await pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
+      JOIN rockdev.national_processing_control p USING(territory) WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) AND (rockdev.scanning_job_allowed(j) OR
+        j.kind='PUBLISH_IMAGERY_OVERVIEW' AND rockdev.imagery_overview_parent_valid(j.payload))
+      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
+      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
+      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))) pending`)).rows[0]!.pending;
+}
+
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
@@ -158,17 +168,12 @@ export class DiscoveryService {
 
   async registerReadyCells(){return registerReadyPointCells(this.pool,(input,c,binding)=>this.register(input,null,c,undefined,binding));}
   async pending() {
+    // Existing runnable work must not wait for national maintenance scans.
+    // The worker still performs every admission and maintenance check in claim().
+    if(await pendingRunnableDiscoveryWork(this.pool))return true;
     if(await pendingImageryOverviews(this.pool))return true;
     if(await pendingPolygonReplacements(this.pool))return true;
     if(await pendingSettlementRescan(this.pool))return true;
-    // Existing runnable work must not wait for national maintenance scans.
-    // The worker still performs every admission and maintenance check in claim().
-    if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements r WHERE r.kind='SCAN' AND r.job_id=j.id) AND (rockdev.scanning_job_allowed(j) OR
-        j.kind='PUBLISH_IMAGERY_OVERVIEW' AND rockdev.imagery_overview_parent_valid(j.payload))
-      AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','PUBLISH_IMAGERY_OVERVIEW','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
-      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
-      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))) pending`)).rows[0]!.pending)return true;
     if(await pendingPhysicalPlaceMatches(this.pool)||await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;

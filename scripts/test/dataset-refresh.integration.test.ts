@@ -8,6 +8,7 @@ import {DatasetObservationSchema,nextDatasetCheck} from '@topomare/rockdev-contr
 import {discoverLandEdition} from '../../services/land-data-worker/src/source-discovery.js';
 import {boundedJson,latestCompatibleProtomaps} from '../lib/dataset-refresh-providers.js';
 import {normalizedDgtItems} from '../lib/dataset-refresh-dgt.js';
+import {isolatedDatabaseUrl} from '../lib/backend-integration.mjs';
 import {claimDatasetCheck,finishDatasetCheck,failDatasetCheck,claimDatasetBuild,checkpointDatasetBuild,releaseDatasetBuild,recordDatasetPublication} from '../lib/dataset-refresh-state.js';
 
 describe('provider refresh boundaries',()=>{
@@ -46,22 +47,14 @@ describe('provider refresh boundaries',()=>{
   });
 });
 
-// This suite creates its own database. It cannot connect to production names or
-// run against a remote endpoint, and drops exactly that database in teardown.
-describe.skipIf(!process.env.ROCKDEV_REFRESH_TEST_DATABASE_URL)('refresh leases and immutable history',()=>{
-  const endpoint=process.env.ROCKDEV_REFRESH_TEST_DATABASE_URL!,name='refresh_test_'+randomUUID().replaceAll('-','');
-  let owner:pg.Pool,pool:pg.Pool;
+// The integration runner supplies a fresh clone of the complete migrated schema.
+describe.skipIf(!process.env.ROCKDEV_TEST_DATABASE_URL)('refresh leases and immutable history',()=>{
+  let pool:pg.Pool;
   beforeAll(async()=>{
-    const url=new URL(endpoint);if(url.hostname!=='127.0.0.1'||url.pathname!=='/postgres'||url.port!=='55439')throw Error('Dedicated local test cluster required');
-    owner=new pg.Pool({connectionString:endpoint});await owner.query(`CREATE DATABASE ${name}`);url.pathname='/'+name;
-    pool=new pg.Pool({connectionString:url.href,max:4});
-    await pool.query(`CREATE SCHEMA rockdev; CREATE TABLE rockdev.land_data_sources(key text PRIMARY KEY);
-      CREATE TABLE rockdev.dgt_acquisition_previews(id uuid PRIMARY KEY); CREATE TABLE rockdev.dgt_acquisition_jobs(id uuid PRIMARY KEY);
-      CREATE FUNCTION rockdev.national_immutable_record() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'immutable'; END$$;`);
-    await pool.query(await readFile(new URL('../../db/migrations/317_dataset_refresh.sql',import.meta.url),'utf8'));
+    pool=new pg.Pool({connectionString:isolatedDatabaseUrl().href,max:4});
     await pool.query('UPDATE rockdev.dataset_refresh_schedules SET enabled=false');
   });
-  afterAll(async()=>{await pool?.end();if(owner){await owner.query(`DROP DATABASE ${name}`);await owner.end();}});
+  afterAll(async()=>{await pool?.end();});
   const observation=(fingerprint:string)=>DatasetObservationSchema.parse({fingerprint:fingerprint.repeat(64),sourcePublishedAt:null,evidence:{complete:true}});
   it('serializes check claims, detects unchanged content, and retains every check',async()=>{
     await pool.query("UPDATE rockdev.dataset_refresh_schedules SET enabled=true WHERE key='osm-portugal'");

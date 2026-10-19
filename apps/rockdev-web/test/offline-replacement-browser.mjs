@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {disconnectBrowserNetwork,reconnectBrowserNetwork} from './offline-browser-network.mjs';
 import {createHash,randomUUID} from "node:crypto";
 import {createServer} from "node:http";
 import {once} from "node:events";
@@ -7,7 +8,7 @@ import {tmpdir} from "node:os";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
-import {chromium,firefox} from "playwright-core";
+import {chromium,firefox,webkit} from "playwright-core";
 
 async function waitForJournal(page,predicate){
   for(let attempt=0;attempt<300;attempt++){
@@ -21,8 +22,10 @@ async function waitForJournal(page,predicate){
     state:await page.evaluate(()=>({online:navigator.onLine,providerOnline:window.offlinePhotoOnline,
       status:window.offlinePhotoStatus,syncing:window.offlinePhotoIsSyncing})),body:(await page.locator("body").innerText()).slice(-3000)}));
 }
+assert(!process.env.ROCKDEV_TEST_BROWSER||['chromium','firefox','webkit'].includes(process.env.ROCKDEV_TEST_BROWSER));
 const repository=path.resolve(import.meta.dirname,"../../..");
 const directory=await mkdtemp(path.join(tmpdir(),"rockdev-offline-photo-browser-"));
+console.log(JSON.stringify({owner:'offline-replacement-browser',transientDirectory:directory,removalCondition:'finally'}));
 await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/offline-photo-browser-fixture.ts"],
   bundle:true,format:"esm",platform:"node",target:"node22",outfile:path.join(directory,"fixture.mjs"),
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
@@ -44,20 +47,24 @@ server.listen(0,"127.0.0.1");await once(server,"listening");
 const base=`http://127.0.0.1:${server.address().port}`,report=[];
 try{
   for(const [name,engine,viewport] of [["chromium",chromium,{width:1280,height:800}],
-    ["mobile chromium",chromium,{width:390,height:844}],["firefox",firefox,{width:1280,height:800}]]){
-    const browser=name==="firefox"?await engine.launch({headless:true}):
-      await engine.launch({headless:true,executablePath:process.env.CHROMIUM_BINARY??"/usr/lib64/chromium-browser/chromium-browser",args:["--no-sandbox"]});
+    ["mobile chromium",chromium,{width:390,height:844}],["firefox",firefox,{width:1280,height:800}],
+    ...(process.env.ROCKDEV_TEST_WEBKIT==='1'?[["mobile firefox",firefox,{width:390,height:844}],["webkit",webkit,{width:1280,height:800}],["mobile webkit",webkit,{width:390,height:844}]]:[])]){
+    if(process.env.ROCKDEV_TEST_BROWSER&&engine.name()!==process.env.ROCKDEV_TEST_BROWSER)continue;
+    const profile=path.join(directory,'profile-'+name.replaceAll(' ','-'));
+    console.log(JSON.stringify({browser:name,profile,status:'started'}));
+    const context=await engine.launchPersistentContext(profile,{headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),viewport,
+      ...(engine===chromium?{executablePath:process.env.CHROMIUM_BINARY??chromium.executablePath(),args:['--no-sandbox']}:{})});
     try{
-      const page=await browser.newPage({viewport});
+      const page=await context.newPage();
       // The fixture represents an enrolled, qualified device. OPFS, encryption,
       // signature verification and journal writes still use the browser itself.
-      await page.addInitScript(()=>Object.defineProperty(navigator.storage,"persisted",{value:async()=>true}));
+      await page.addInitScript(()=>Object.defineProperty(Object.getPrototypeOf(navigator.storage),"persisted",{configurable:true,value:async()=>true}));
       const errors=[];page.on("pageerror",error=>errors.push(String(error)));
       await page.goto(base);
+      assert.equal(await page.evaluate(()=>navigator.storage.persisted()),true,'The enrolled-device fixture supplies its persistence grant');
       try{await page.getByRole("button",{name:"Open saved photo"}).waitFor();}
       catch(error){process.stderr.write(JSON.stringify({browser:name,errors,body:await page.locator("body").innerText()})+"\n");throw error;}
-      await page.context().setOffline(true);
-      await page.route("**/*",route=>route.abort());
+      await disconnectBrowserNetwork(page,engine);
       await page.getByRole("button",{name:"Open saved photo"}).click();
       await page.waitForFunction(()=>[...document.querySelectorAll('img[alt="Saved photo for Saved Boulder"]')]
         .some(image=>image.complete&&image.naturalWidth===1&&image.src.startsWith("blob:")));
@@ -96,7 +103,7 @@ try{
       // Reconnect through the same provider and encrypted journal. These HTTP
       // fixtures inject lost transport and commit acknowledgements; PostgreSQL
       // and decoder journeys separately exercise the owning server domains.
-      await page.unroute("**/*");await page.context().setOffline(false);
+      await reconnectBrowserNetwork(page);
       const submissions=[],uploadId=randomUUID(),syncedPhotoId=randomUUID();let staged=false,partCount=0,commitAckLost=false,drawingAckLost=false;const replacementId=randomUUID();
       const syncedProblemId=randomUUID(),drawingRevisionId=randomUUID();
       const photoOperation=recovered.entries[0].batch.operations[0];
@@ -150,7 +157,7 @@ try{
       const photoSubmissions=submissions.filter(batch=>batch.operations.some(operation=>operation.kind==="PHOTO_REPLACEMENT"));
       assert.ok(photoSubmissions.length>=3);assert.ok(photoSubmissions.every(batch=>batch.batchId===recovered.entries[0].batch.batchId));
       assert.ok(photoSubmissions.every(batch=>JSON.stringify(batch.operations)===JSON.stringify(recovered.entries[0].batch.operations)));
-      await page.evaluate(()=>window.offlinePhotoConnection(false));await page.context().setOffline(true);
+      await page.evaluate(()=>window.offlinePhotoConnection(false));await disconnectBrowserNetwork(page,engine);
       await page.evaluate(()=>window.offlinePhotoRemount());
       await page.getByRole("button",{name:"Open device photo",exact:true}).click();
       await deviceCard.getByRole("img",{name:"Assigned problem drawing",exact:true}).waitFor();
@@ -162,7 +169,15 @@ try{
       assert.deepEqual(errors,[]);
       report.push({browser:name,photo:"decrypted and rendered",fieldJournal:"replacement photo, carried problem drawing and confirmation durable after unlock",photoCapture:"replacement reopened after UI restart",markup:"canonical points and readable provisional/assigned numbers",reconnect:"lost upload and commit acknowledgements recovered with original batch",
         network:"disabled before opening or editing",persistence:"qualified device fixture"});
-    }finally{await browser.close();}
+      console.log(JSON.stringify({...report.at(-1),status:'passed'}));
+    }catch(error){
+      for(const page of context.pages())if(page.url()!=='about:blank')console.error(JSON.stringify({browser:name,
+        failure:String(error),body:await page.locator('body').innerText().catch(()=>''),
+        state:await page.evaluate(async()=>({online:window.offlinePhotoOnline,status:window.offlinePhotoStatus,
+          persisted:await navigator.storage.persisted(),persistedImplementation:String(navigator.storage.persisted)})).catch(()=>null)}));
+      throw error;
+    }finally{await context.close();}
   }
+  assert(report.length>0,'No selected browser cases were run');
   process.stdout.write(`${JSON.stringify({passed:true,report})}\n`);
 }finally{server.close();await rm(directory,{recursive:true,force:true});}

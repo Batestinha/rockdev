@@ -22,6 +22,8 @@ import { discoveryDigest, discoveryUuid } from "../src/rockdev/discovery-support
 import { discoveryScanConfiguration } from "../src/rockdev/discovery-scan-policy.js";
 import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 
+import {retainDiscoverySource} from './retained-discovery-fixture.js';
+
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const headers={authorization:"Bearer isolated-discovery-http-fixture"};
 const empty={fullyReviewed:false,reviewedRegions:[],annotations:[]};
@@ -47,7 +49,7 @@ async function source(c:PoolClient,service:DiscoveryService,modality:"LIDAR"|"VI
     nativeCrs:"EPSG:3763",resolutionMetres:modality==="LIDAR"?.5:.25,license:"Isolated fixture",attribution:"Fixture",
     analysisAllowed:true,assets:[{fileName:"source.tif",sha256:discoveryDigest(randomUUID()),byteSize:128,metricBounds:bounds}]});
   const geography=await polygon(c,bounds);
-  const result=await service.register({source:manifest,modality,territory:"MAINLAND",geography,priority:0},null);
+  const result=await retainDiscoverySource(c,manifest,modality,geography);
   return {manifest,geography,...result};
 }
 async function artifact(root:string,identity="fixture"):Promise<DiscoveryArtifact> {
@@ -88,7 +90,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     vi.stubEnv("ROCKDEV_DISCOVERY_DATA_ROOT",root);
     try {await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("SET LOCAL ROLE rockdev_api");
-      const service=new DiscoveryService(pool),valid=await scene(c,service,root,"VISUAL");
+      const service=new DiscoveryService(pool),valid=await scene(c,service,root,"LIDAR");
       const {revision:_,...registration}=valid;
       const mutations:Array<[string,(input:typeof registration)=>void]>=[
         ["scene_transform_binding",input=>{input.transform[0]=0;}],
@@ -104,7 +106,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
         await expect(service.learning.registerScene(input,undefined,true)).rejects.toMatchObject({code});
         expect((await c.query("SELECT id FROM rockdev.discovery_scenes WHERE id=$1",[input.scene.sceneId])).rowCount).toBe(0);
       }
-      expect((await service.learning.scene(valid.scene.sceneId))?.scene.window.width).toBe(512);
+      expect((await service.learning.scene(valid.scene.sceneId))?.scene.window.width).toBe(256);
       await c.query("RESET ROLE");
     });} finally {vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});}
   },30_000);
@@ -169,7 +171,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });
   },30_000);
 
-  it("queues both source modalities for manual boulders and refreshes feedback after relocation",async()=>{
+  it("records LiDAR human-find evidence without unselected scan work and refreshes feedback after relocation",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-human-find-test-"));
     vi.stubEnv("ROCKDEV_DISCOVERY_DATA_ROOT",root);
     try {await discoveryDatabaseFixture(file!,async(c,pool)=>{
@@ -185,19 +187,15 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       const queue=()=>queueHumanFindSources(c,(request,client,cause)=>service.register(request,null,client,cause));
       expect(await pendingHumanFindSources(c)).toBe(false);expect(await queue()).toBe(0);
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
-      expect(await pendingHumanFindSources(c)).toBe(true);expect(await queue()).toBe(2);
+      expect(await pendingHumanFindSources(c)).toBe(true);expect(await queue()).toBe(1);
       const rows=(await c.query("SELECT * FROM rockdev.discovery_human_find_sources WHERE boulder_id=$1",[found.place.placeId])).rows;
-      expect(rows).toHaveLength(2);expect(new Set(rows.map(row=>row.object_id)).size).toBe(1);
-      expect(rows.map(row=>row.source_sha256).sort()).toEqual([lidar.sourceManifestSha256,visual.sourceManifestSha256].sort());
+      expect(rows).toHaveLength(1);expect(new Set(rows.map(row=>row.object_id)).size).toBe(1);
+      expect(rows.map(row=>row.source_sha256).sort()).toEqual([lidar.sourceManifestSha256]);
       expect((await c.query("SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1",[unlocated.place.placeId])).rowCount).toBe(0);
       expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(1);
       const jobs=(await c.query("SELECT payload FROM rockdev.discovery_jobs WHERE priority=90 AND payload->'configuration'->>'preserveScenes'='true'")).rows;
-      expect(jobs).toHaveLength(2);expect(jobs.some(row=>row.payload.terrain)).toBe(true);expect(jobs.some(row=>row.payload.imagery)).toBe(true);
-      expect(jobs.every(row=>row.payload.configuration.humanFindBoulderId===found.place.placeId&&
-        row.payload.configuration.humanFindGeometryRevision===found.place.geometryRevision)).toBe(true);
-      // A later correction inside this same grid cell must issue fresh work,
-      // even when both modalities have already completed their original scan.
-      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE priority=90");
+      // Annotation provenance does not authorize a scan outside a persistent selection.
+      expect(jobs).toEqual([]);
       expect(await pendingHumanFindSources(c)).toBe(false);expect(await queue()).toBe(0);
       const reviewed=await scene(c,service,root,"LIDAR",lidar),server=http(pool,actor);
       try {
@@ -232,14 +230,12 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect((await c.query("SELECT revision,presence FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rows)
         .toEqual([{revision:2,presence:"PRESENT"}]);
       expect(await service.learning.isStale(snapshot)).toBe(true);
-      expect(await pendingHumanFindSources(c)).toBe(true);expect(await queue()).toBe(2);
+      expect(await pendingHumanFindSources(c)).toBe(true);expect(await queue()).toBe(1);
       const rescan=(await c.query(`SELECT state,payload FROM rockdev.discovery_jobs WHERE priority=90
         AND payload->'configuration'->>'humanFindBoulderId'=$1`,[found.place.placeId])).rows;
-      expect(rescan.filter(job=>job.state==='COMPLETED')).toHaveLength(2);
-      expect(rescan.filter(job=>job.state==='QUEUED'&&job.payload.configuration.humanFindGeometryRevision===positioned.place.geometryRevision),
-        JSON.stringify(rescan.map(job=>({state:job.state,revision:job.payload.configuration.humanFindGeometryRevision})))).toHaveLength(2);
+      expect(rescan).toEqual([]);
       const revised=(await c.query("SELECT geometry_revision,object_id FROM rockdev.discovery_human_find_sources WHERE boulder_id=$1",[found.place.placeId])).rows;
-      expect(revised).toHaveLength(4);expect(new Set(revised.map(row=>Number(row.geometry_revision)))).toEqual(new Set([found.place.geometryRevision,positioned.place.geometryRevision]));
+      expect(revised).toHaveLength(2);expect(new Set(revised.map(row=>Number(row.geometry_revision)))).toEqual(new Set([found.place.geometryRevision,positioned.place.geometryRevision]));
       expect(new Set(revised.map(row=>row.object_id)).size).toBe(1);
       await c.query("SAVEPOINT immutable_human_source");
       await expect(c.query("DELETE FROM rockdev.discovery_human_find_sources WHERE boulder_id=$1",[found.place.placeId])).rejects.toThrow("immutable");
@@ -268,57 +264,17 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });} finally {vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});}
   },30_000);
 
-  it("replaces obsolete model-bound scan work once and preserves independent modality work",async()=>{
-    await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const service=new DiscoveryService(pool),lidar=await source(c,service,"LIDAR"),visual=await source(c,service,"VISUAL");
-      const prior=(await c.query("SELECT id,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[visual.manifest.sourceId])).rows[0];
-      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[prior.id,randomUUID()]);
-      const activation=randomUUID();
-      // A null model is the supported rollback-to-bootstrap activation; its
-      // revision must still supersede scans bound to the previous activation.
-      await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,'VISUAL','Isolated rollback fixture')",[activation]);
-      expect(await pendingDiscoveryReconciliation(c)).toBe(true);
-      expect(await reconcileDiscoveryScans(c)).toBe(1);
-      expect((await c.query("SELECT state FROM rockdev.discovery_jobs WHERE id=$1",[prior.id])).rows[0]?.state).toBe("RUNNING");
-      await c.query("UPDATE rockdev.discovery_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[prior.id]);
-      expect(await reconcileDiscoveryScans(c)).toBe(0);
-      const visualJobs=(await c.query("SELECT id,state,lease_id,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[visual.manifest.sourceId])).rows;
-      expect(visualJobs).toHaveLength(2);
-      expect(visualJobs.find(row=>row.id===prior.id)).toMatchObject({state:"CANCELLED",lease_id:null});
-      const replacement=visualJobs.find(row=>row.id!==prior.id)!;
-      expect(replacement).toMatchObject({state:"QUEUED",payload:{configuration:{modelRevision:activation},models:{}}});
-      expect(replacement.payload.imagery).toEqual(prior.payload.imagery);
-      expect((await c.query("SELECT state FROM rockdev.discovery_jobs WHERE payload->'terrain'->'source'->>'sourceId'=$1",[lidar.manifest.sourceId])).rows)
-        .toEqual([{state:"QUEUED"}]);
-      expect(await pendingDiscoveryReconciliation(c)).toBe(false);expect(await reconcileDiscoveryScans(c)).toBe(0);
-    });
-  },30_000);
-
-  it.each(["LIDAR","VISUAL"] as const)("rescans completed %s source cells once when inference policy changes without rewriting old evidence",async modality=>{
+  it.each(["LIDAR","VISUAL"] as const)("retains completed %s evidence without creating unselected model-reconciliation work",async modality=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const service=new DiscoveryService(pool),registered=await source(c,service,modality);
-      const prior=(await c.query(`SELECT id,payload FROM rockdev.discovery_jobs
-        WHERE coalesce(payload->'imagery'->'source'->>'sourceId',payload->'terrain'->'source'->>'sourceId')=$1`,[registered.manifest.sourceId])).rows[0];
-      const oldPayload={...prior.payload,configuration:{...prior.payload.configuration,policyVersion:"discovery-v5.6",preserveScenes:true}};
-      // A retained completed old job is immutable history; reconciliation must
-      // issue a new request and keep the old one available until it completes.
-      const oldSha=discoveryDigest({kind:"SCAN",payload:oldPayload}),oldId=discoveryUuid(oldSha);
-      await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,state,completed_at)
-        VALUES($1,$2,'SCAN',$3,$2,'MAINLAND',0,'COMPLETED',clock_timestamp())`,[oldId,oldSha,JSON.stringify(oldPayload)]);
-      expect(await pendingDiscoveryReconciliation(c)).toBe(true);
-      expect(await reconcileDiscoveryScans(c)).toBe(1);
-      const jobs=(await c.query(`SELECT id,state,payload FROM rockdev.discovery_jobs
-        WHERE coalesce(payload->'imagery'->'source'->>'sourceId',payload->'terrain'->'source'->>'sourceId')=$1`,[registered.manifest.sourceId])).rows;
-      expect(jobs).toHaveLength(3);
-      expect(jobs.find(row=>row.id===oldId)).toMatchObject({state:"COMPLETED",payload:oldPayload});
-      const replacement=jobs.find(row=>row.id!==prior.id&&row.id!==oldId)!;
-      expect(replacement).toMatchObject({state:"QUEUED",payload:{configuration:{...discoveryScanConfiguration,preserveScenes:true}}});
-      expect(replacement.payload.configuration).toMatchObject({policyVersion:"discovery-v5.8",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:10,
-        maximumLowCliffHeightMetres:10,minimumRockfallSourceHeightExclusiveMetres:20});
-      expect(replacement.payload.imagery).toEqual(oldPayload.imagery);
-      expect(replacement.payload.terrain).toEqual(oldPayload.terrain);
+      const before=(await c.query('SELECT to_jsonb(j) evidence FROM rockdev.discovery_jobs j WHERE id=$1',[registered.jobId])).rows[0].evidence;
+      await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,$2,'Synthetic retained rollback fixture')",[randomUUID(),modality]);
       expect(await pendingDiscoveryReconciliation(c)).toBe(false);
       expect(await reconcileDiscoveryScans(c)).toBe(0);
+      expect(await reconcileDiscoveryScans(c)).toBe(0);
+      expect((await c.query('SELECT to_jsonb(j) evidence FROM rockdev.discovery_jobs j WHERE id=$1',[registered.jobId])).rows[0].evidence).toEqual(before);
+      expect((await c.query("SELECT id FROM rockdev.discovery_jobs WHERE state IN ('QUEUED','RUNNING')")).rows).toEqual([]);
+      if(modality==='VISUAL')await expect(service.register({source:registered.manifest,geography:registered.geography,modality,territory:'MAINLAND',priority:0},null)).rejects.toMatchObject({code:'scanner_retired'});
     });
-  },30_000);
+  });
 });

@@ -675,6 +675,8 @@ export function PlaceMap({
   const container = useRef<HTMLDivElement>(null);
   const pickInput=useMapPickInput(container);
   const map = useRef<MapLibreMap | null>(null);
+  const labels=useRef(t);labels.current=t;
+  useEffect(()=>{if(map.current)localizeMapControls(map.current.getContainer(),t);},[t]);
   useEffect(()=>{
     registerCameraReader?.(()=>{const instance=map.current;if(!instance)return viewState.current;
       const center=instance.getCenter();return {center:[center.lng,center.lat],zoom:instance.getZoom(),bearing:instance.getBearing()};});
@@ -806,6 +808,7 @@ export function PlaceMap({
       });
     };
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
+    localizeMapControls(instance.getContainer(),labels.current);
     const releaseRasterRecovery=attachMapLibreRasterRecovery(instance);
     const initializeInteractiveMap = () => {
       if (loaded.current) return;
@@ -1480,4 +1483,14 @@ function haversineMetres(from: [number, number], to: [number, number]): number {
   const a = Math.sin(latitudeDelta / 2) ** 2 +
     Math.cos(fromLatitude) * Math.cos(toLatitude) * Math.sin(longitudeDelta / 2) ** 2;
   return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function localizeMapControls(root:HTMLElement,t:(key:string)=>string){
+  for(const [selector,key] of [
+    ['.maplibregl-ctrl-zoom-in','Zoom in'],['.maplibregl-ctrl-zoom-out','Zoom out'],
+    ['.maplibregl-ctrl-compass','Reset bearing to north'],['.maplibregl-canvas','Map']]){
+    for(const element of root.querySelectorAll<HTMLElement>(selector!)){
+      const label=t(key!);element.setAttribute('aria-label',label);element.setAttribute('title',label);
+    }
+  }
 }

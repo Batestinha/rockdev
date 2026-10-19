@@ -6,13 +6,13 @@ describe("mobile workspace sheet", () => {
     expect(sheetHeight("closed", 844)).toBe(0);
     expect(sheetHeight("peek", 844)).toBeCloseTo(143.48);
     expect(sheetHeight("intermediate", 844)).toBe(422);
-    expect(sheetHeight("near-full", 844)).toBe(828);
+    expect(sheetHeight("near-full", 844)).toBe(704);
   });
 
   it("snaps to the nearest allowed detent", () => {
     expect(nearestSheetDetent(40, 844, true)).toBe("closed");
     expect(nearestSheetDetent(140, 844, true)).toBe("peek");
-    expect(nearestSheetDetent(620, 844, true)).toBe("intermediate");
+    expect(nearestSheetDetent(540, 844, true)).toBe("intermediate");
     expect(nearestSheetDetent(810, 844, true)).toBe("near-full");
     expect(nearestSheetDetent(140, 844, false)).toBe("closed");
   });
@@ -21,7 +21,7 @@ describe("mobile workspace sheet", () => {
     expect(nearestSheetDetent(140, 844, true, -0.8)).toBe("intermediate");
     expect(nearestSheetDetent(700, 844, true, 0.8)).toBe("intermediate");
     expect(nextSheetDetent("peek", "down", true)).toBe("closed");
-    expect(settleSheetDetent("near-full",828,528,844,true,.8)).toBe("intermediate");
+    expect(settleSheetDetent("near-full",704,528,844,true,.8)).toBe("intermediate");
     expect(settleSheetDetent("peek",143,0,844,true,.8)).toBe("closed");
     expect(settleSheetDetent("intermediate",422,808,844,true,-.8)).toBe("near-full");
   });

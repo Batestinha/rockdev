@@ -7,6 +7,7 @@ ARG ROCKDEV_BUILD_IMAGE
 ARG ROCKDEV_API_BASE_IMAGE
 ARG ROCKDEV_WEB_BASE_IMAGE
 ARG ROCKDEV_MEDIA_GATEWAY_BASE_IMAGE
+ARG ROCKDEV_MEDIA_RETENTION_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_EXPORT_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE
 ARG ROCKDEV_DRAWPILE_WORKER_BASE_IMAGE
@@ -71,7 +72,8 @@ COPY vendor/drawpile/release/drawpile-auth vendor/drawpile/release/drawpile-auth
 # Install build dependencies above, then compile the browser in production mode.
 # Inheriting development here removes import.meta.env.PROD application setup.
 ENV NODE_ENV=production
-RUN npm run build && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+RUN npm run build
+RUN node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
@@ -117,6 +119,18 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/media-gateway/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/media-gateway/dist /app/services/media-gateway/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_MEDIA_RETENTION_BASE_IMAGE} AS media-retention-worker
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/media-retention-worker/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/media-retention-worker/dist /app/services/media-retention-worker/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

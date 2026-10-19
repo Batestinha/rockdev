@@ -26,7 +26,7 @@ async function fixture(c:PoolClient,pool:DatabasePool){
   await c.query(`UPDATE rockdev.shared_approach_runtime_state SET enabled=true,activated_at=clock_timestamp(),read_contract_version=3,write_contract_version=3 WHERE singleton`);
   const service=new RockdevSharedApproachServiceV3(pool,new ApproachNetworkService(pool,'/tmp/unused-cycles-network'));
   await service.create(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),approachId,name:'Distinct identical paths',parkingId:parking,
-    segments:[{segmentId:segment,sections:[{mode:'FREE',coordinates:[[-8.55,40],[-8.44,40.04]]}]}],
+    segments:[{segmentId:segment,sections:[{mode:'FREE',coordinates:[[-8.55,40],[-8.49,40]]}]}],
     paths:paths.map(pathId=>({pathId,segmentIds:[segment],notes:pathId,characteristics:[]})),owners:paths.map(pathId=>({sectorId:a,pathId}))});
   const move=async(id:string,sector:string)=>c.query('UPDATE rockdev.boulders SET parent_place_id=$2,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE id=$1',[id,sector]);
   const transfer=async(work:()=>Promise<unknown>)=>{const before=await captureAccessRegroupSnapshot(c);await work();await transferRegroupedAccess(c,actor,randomUUID(),before);};

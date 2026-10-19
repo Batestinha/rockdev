@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const styles = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
+const styles = (await Promise.all(["workspace-layout.css","modernization.css"].map(name=>readFile(new URL(`../src/${name}`, import.meta.url), "utf8")))).join("\n");
 const workspace = await readFile(
   new URL("../src/RockdevWorkspace.tsx", import.meta.url),
   "utf8",
@@ -71,23 +71,16 @@ describe("compact map chrome", () => {
     expect(mapLayers).toContain('workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256)');
   });
 
-  it("keeps section launchers in the upper chrome and opens their content in the side panel", () => {
-    expect(workspace).toContain('tabBarExtraContent={<nav className="workspace-panel-launcher"');
+  it("keeps task navigation separate from contextual content", () => {
+    expect(workspace).toContain('<WorkspaceNavigation');
+    expect(workspace).not.toContain('workspace-mobile-account-actions');
+    expect(workspace).not.toContain('workspace-mobile-view-switch');
     const panel = workspace.slice(workspace.indexOf('<aside id="workspace-context"'), workspace.indexOf('</aside>'));
-    expect(panel).not.toContain('workspace-panel-launcher');
-    expect(panel).not.toContain('workspaceSectionButtons');
+    expect(panel).not.toContain('WorkspaceNavigation');
     expect(workspace).toContain("setWorkspace(section);openPanelFull();");
-    expect(workspace).toContain('aria-controls="workspace-context"');
-    expect(workspace).toContain('className="workspace-mobile-account-actions"');
-    expect(workspace).toContain("bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'");
-    const sectionButtons=workspace.slice(workspace.indexOf('const workspaceSectionButtons='),workspace.indexOf('return (',workspace.indexOf('const workspaceSectionButtons=')));
-    expect(sectionButtons).toContain('t("Offline & Sync")');
-    expect(sectionButtons).toContain("type={offlinePanelOpen?'primary':'default'}");
-    expect(sectionButtons).not.toContain('size="small"');
-    expect(workspace).not.toContain('className="workspace-panel-toggle"');
+    expect(workspace).toContain('canAdmin={bootstrap?.capabilities.canAdmin===true}');
     expect(panel).toContain('className="workspace-panel-chrome"');
     expect(panel).toContain('aria-label={t("Hide side panel")}');
-    expect(styles).toContain(':not(.workspace-panel-chrome)');
   });
 
   it("keeps the compact scan key visible and bounds expanded legend content", () => {
@@ -115,8 +108,8 @@ describe("compact map chrome", () => {
     expect(action).toContain('position: absolute;');
     expect(action).toContain('var(--map-bottom-inset)');
     expect(action).toContain('var(--map-native-credit-height)');
-    expect(workspace).toContain("{mainView==='browse'?mobilePropose:null}");
-    expect(workspace).toContain("{mainView==='map'?mobilePropose:null}");
+    expect(workspace).toContain("proposal={mobilePropose}");
+    expect(styles).toContain("--rd-navigation-inset");
   });
 
   it("does not render or calculate an imagery-availability toast", () => {
