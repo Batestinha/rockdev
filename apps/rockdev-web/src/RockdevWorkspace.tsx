@@ -146,6 +146,7 @@ import {AuthorityRouteDetails} from './AuthorityRouteDetails.js';
 import {useAuthoredTrails} from './use-authored-trails.js';
 import {TrailPanel,TrailLegend} from './TrailPanel.js';
 import {OsmWorkspace,type OsmIntent} from './OsmWorkspace.js';
+import {parseOsmObjectReference} from './OsmObjectEditor.js';
 import {SectorPicker} from './ApproachOwnersEditor.js';
 import {useAuthorityRoutes} from './use-authority-routes.js';
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
@@ -2488,6 +2489,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
             .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
           {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}
+          {(()=>{const target=mapHitDetail.context==='OpenStreetMap'&&canEditTrails&&offline.online?parseOsmObjectReference(mapHitDetail.id,mapHitDetail.kind==='POI'?'node':'way'):undefined;
+            return target?<Button icon={<MapIcon size={15}/>} onClick={()=>{setOsmIntent({key:crypto.randomUUID(),view:'new',edit:target});openTaskPanel('osm');}}>{t('Edit in OpenStreetMap')}</Button>:null;})()}
         </Space>:null}
       </WorkspacePanel>
       <WorkspacePanel

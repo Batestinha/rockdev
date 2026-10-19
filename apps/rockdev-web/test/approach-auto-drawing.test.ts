@@ -32,3 +32,13 @@ describe('unified drawing',()=>{
     expect(Math.round(summary.followed)).toBe(111);expect(Math.round(summary.fresh)).toBe(222);
   });
 });
+
+import {parseOsmObjectReference} from '../src/OsmObjectEditor.js';
+describe('OSM object references',()=>{
+  it('reads ids, short forms and openstreetmap.org links, and rejects others',()=>{
+    expect(parseOsmObjectReference('https://www.openstreetmap.org/way/123456#map=17')).toEqual({type:'way',id:123456});
+    expect(parseOsmObjectReference('node/42')).toEqual({type:'node',id:42});expect(parseOsmObjectReference('n42')).toEqual({type:'node',id:42});
+    expect(parseOsmObjectReference('777','node')).toEqual({type:'node',id:777});expect(parseOsmObjectReference('relation/5')).toBeUndefined();
+    expect(parseOsmObjectReference('geometry:12:abc')).toBeUndefined();
+  });
+});
