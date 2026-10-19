@@ -190,3 +190,7 @@ button,input,select,textarea { font:inherit; }
 .explore-list { display:flex; flex-direction:column; gap:8px; min-height:0; }
 .explore-list[hidden] { display:none; }
 .explore-quick-views { max-width:100%; overflow-x:auto; }
+/* Long return targets ("Back to <place>") truncate instead of pushing Close off-screen. */
+.workspace-panel-heading-actions { min-width:0; }
+.workspace-panel-back { min-width:0; max-width:min(52vw,280px); }
+.workspace-panel-back > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
