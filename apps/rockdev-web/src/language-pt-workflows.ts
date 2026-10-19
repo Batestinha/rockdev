@@ -282,5 +282,5 @@ export const portugueseWorkflows: Record<string,string> = {
   'Swap start and destination':'Trocar partida e destino','Menu':'Menu','Close menu':'Fechar menu','Location active. Tap to recenter; tap again to turn it off.':'Localização ativa. Toque para centrar; toque de novo para desligar.','Clear route':'Limpar itinerário','{count} instructions':'{count} instruções','Arrival {time}':'Chegada {time}',
   'Draw branch':'Desenhar ramo','Cancel branch':'Cancelar ramo','{count} branches':'{count} ramos','Tap the trail where the new branch starts.':'Toque no trilho onde o novo ramo começa.',
   'Every branch of a trail must connect to the rest of it. Save separate pieces as separate trails.':'Cada ramo de um trilho tem de estar ligado ao resto. Guarde partes separadas como trilhos separados.',
-  'Finish or discard the retained drawing before drawing a branch.':'Termine ou descarte o desenho guardado antes de desenhar um ramo.','Location active. Tap to recenter; tap again to turn it off.':'Localização ativa. Toque para centrar; toque de novo para desligar.','Clear route':'Limpar itinerário','{count} instructions':'{count} instruções','Arrival {time}':'Chegada {time}',
+  'Finish or discard the retained drawing before drawing a branch.':'Termine ou descarte o desenho guardado antes de desenhar um ramo.',
 };
