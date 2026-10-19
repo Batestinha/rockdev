@@ -12,8 +12,8 @@ export function subscribeWorkspaceOpen(listener:(request:WorkspaceOpenRequest)=>
   window.addEventListener(EVENT,handle);return()=>window.removeEventListener(EVENT,handle);
 }
 /** Normalizes server work-item resume targets (nullable fields) into a workspace request. */
-export function workItemOpenRequest(resume:{panel:'paths'|'discovery'|'offline'|'work'|null;place:string|null;tab:DraftResume['tab']|null;
-  pathView:DraftResume['pathView']|null;photo:string|null;problem:string|null;candidate:string|null}):WorkspaceOpenRequest{
+export function workItemOpenRequest(resume:{panel:'paths'|'discovery'|'offline'|'work'|'osm'|null;place:string|null;tab:DraftResume['tab']|null;
+  pathView:DraftResume['pathView']|null;photo:string|null;problem:string|null;candidate:string|null;trail?:string|null|undefined}):WorkspaceOpenRequest{
   return {panel:resume.panel,...(resume.place?{place:resume.place}:{}),...(resume.tab?{tab:resume.tab}:{}),...(resume.pathView?{pathView:resume.pathView}:{}),
-    ...(resume.photo?{photo:resume.photo}:{}),...(resume.problem?{problem:resume.problem}:{}),...(resume.candidate?{candidate:resume.candidate}:{})};
+    ...(resume.photo?{photo:resume.photo}:{}),...(resume.problem?{problem:resume.problem}:{}),...(resume.candidate?{candidate:resume.candidate}:{}),...(resume.trail?{trail:resume.trail}:{})};
 }

@@ -1,15 +1,15 @@
 import {Button} from 'antd';
-import {ClipboardList,Compass,Download,Layers3,Route,ScanSearch,X} from 'lucide-react';
+import {ClipboardList,Compass,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useLanguage} from './language.js';
 
 /** Primary destinations. Administration and preferences live in the account area; Add is an action, not a destination. */
-export type TaskDestination='explore'|'work'|'paths'|'discovery'|'offline'|'administration'|'preferences';
+export type TaskDestination='explore'|'work'|'paths'|'osm'|'discovery'|'offline'|'administration'|'preferences';
 type Props={destination:TaskDestination;pendingCount:number;draftCount:number;
   onDestination:(destination:TaskDestination)=>void;add?:ReactNode;
   /** Desktop: the destinations live in a left drawer opened from the top bar's menu button. */menuOpen:boolean;onMenu:(open:boolean)=>void};
 
-/** Both layouts expose the same five destinations and invoke the same navigation actions. */
+/** Both layouts expose the same six destinations and invoke the same navigation actions. */
 export function WorkspaceNavigation({destination,pendingCount,draftCount,onDestination,add,menuOpen,onMenu}:Props){
   const {t}=useLanguage();
   const count=(value:number)=>value>0?<span className="workspace-queue-count" aria-hidden="true">{value}</span>:null;
@@ -18,6 +18,7 @@ export function WorkspaceNavigation({destination,pendingCount,draftCount,onDesti
     {key:'work' as const,label:t('My work'),short:t('Work'),icon:<ClipboardList size={20} aria-hidden="true"/>,badge:count(draftCount),
       ...(draftCount?{description:t('{count} drafts',{count:draftCount})}:{})},
     {key:'paths' as const,label:t('Paths'),short:t('Paths'),icon:<Route size={20} aria-hidden="true"/>,badge:null},
+    {key:'osm' as const,label:t('OpenStreetMap'),short:t('OSM'),icon:<MapIcon size={20} aria-hidden="true"/>,badge:null},
     {key:'discovery' as const,label:t('Discovery'),short:t('Discovery'),icon:<ScanSearch size={20} aria-hidden="true"/>,badge:null},
     {key:'offline' as const,label:t('Offline'),short:t('Offline'),icon:<Download size={20} aria-hidden="true"/>,badge:count(pendingCount),
       ...(pendingCount?{description:t('{count} changes waiting to sync',{count:pendingCount})}:{})},

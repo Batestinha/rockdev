@@ -15,7 +15,7 @@ import {requestWorkspaceOpen,workItemOpenRequest} from './workspace-open.js';
 type Notification=z.infer<typeof ScanningNotificationSchema>;
 type Bucket='attention'|'running'|'recent';
 const workKindLabel:Record<WorkItemV1['kind'],string>={RECENT_EDIT:'Edited',NEEDS_PHOTOS:'Needs photos',INCOMPLETE_TOPO:'Incomplete topo',
-  OSM_CONTRIBUTION:'OSM contribution',PUBLICATION:'RockDB',SCAN:'Scan',DRAWING_VERIFICATION:'Drawing'};
+  OSM_CONTRIBUTION:'OSM contribution',OSM_DETAILS_MISSING:'OSM details missing',PUBLICATION:'RockDB',SCAN:'Scan',DRAWING_VERIFICATION:'Drawing'};
 const activityKinds=new Set<WorkItemV1['kind']>(['PUBLICATION','SCAN','DRAWING_VERIFICATION']);
 
 /** One place for scans, synchronization, RockDB delivery and drawing verification. Controls stay in their owning task. */

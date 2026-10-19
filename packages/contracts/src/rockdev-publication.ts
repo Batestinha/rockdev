@@ -55,15 +55,15 @@ export type PublicationDeliveryState=z.infer<typeof PublicationDeliveryStateSche
 
 /** Bounded, permission-filtered feed of server-side work for My work and Activity. Device-local drafts are merged by the client. */
 export const ROCKDEV_WORK_FEED_V1='rockdev.work-feed.v1' as const;
-export const WorkItemKindSchema=z.enum(['RECENT_EDIT','NEEDS_PHOTOS','INCOMPLETE_TOPO','OSM_CONTRIBUTION','PUBLICATION','SCAN','DRAWING_VERIFICATION']);
+export const WorkItemKindSchema=z.enum(['RECENT_EDIT','NEEDS_PHOTOS','INCOMPLETE_TOPO','OSM_CONTRIBUTION','OSM_DETAILS_MISSING','PUBLICATION','SCAN','DRAWING_VERIFICATION']);
 export const WorkItemStatusSchema=z.enum(['NEEDS_ATTENTION','RUNNING','RECENT']);
 export const WorkItemV1Schema=z.object({
   id:z.string().min(1).max(200),kind:WorkItemKindSchema,status:WorkItemStatusSchema,
   title:z.string().max(500),detail:z.string().max(1000),updatedAt:z.string().datetime({offset:true}),
   /** Resume destination, expressed as workspace URL parameters. */
-  resume:z.object({panel:z.enum(['paths','discovery','offline','work']).nullable(),place:UuidSchema.nullable(),
+  resume:z.object({panel:z.enum(['paths','discovery','offline','work','osm']).nullable(),place:UuidSchema.nullable(),
     tab:z.enum(['overview','access','media','sync','rockdb']).nullable(),pathView:z.enum(['trails','approaches','parking','osm']).nullable(),
-    photo:UuidSchema.nullable(),problem:UuidSchema.nullable(),candidate:UuidSchema.nullable()}).strict(),
+    photo:UuidSchema.nullable(),problem:UuidSchema.nullable(),candidate:UuidSchema.nullable(),trail:UuidSchema.nullable().optional()}).strict(),
 }).strict();
 export const WorkFeedV1Schema=z.object({contract:z.literal(ROCKDEV_WORK_FEED_V1),generatedAt:z.string().datetime({offset:true}),
   items:z.array(WorkItemV1Schema).max(200),limited:z.boolean()}).strict();

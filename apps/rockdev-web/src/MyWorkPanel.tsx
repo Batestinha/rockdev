@@ -11,7 +11,7 @@ export interface LiveDraft {id:string;kind:DraftTaskKind;title:string;detail?:st
 export const draftKindLabel:Record<DraftTaskKind,string>={PLACE_CREATE:'New place',POSITION:'Boulder position',BOUNDARY:'Boundary',APPROACH:'Approach',
   TRAIL:'Trail drawing',OSM_POINT:'OSM contribution',PHOTO:'Photos',PROBLEM:'Problem'};
 const itemKindLabel:Record<WorkItemV1['kind'],string>={RECENT_EDIT:'Edited',NEEDS_PHOTOS:'Needs photos',INCOMPLETE_TOPO:'Incomplete topo',
-  OSM_CONTRIBUTION:'OSM contribution',PUBLICATION:'RockDB',SCAN:'Scan',DRAWING_VERIFICATION:'Drawing'};
+  OSM_CONTRIBUTION:'OSM contribution',OSM_DETAILS_MISSING:'OSM details missing',PUBLICATION:'RockDB',SCAN:'Scan',DRAWING_VERIFICATION:'Drawing'};
 
 export function useRegisteredDrafts(actorId:string|undefined){
   const [drafts,setDrafts]=useState<DraftDescriptor[]>([]),[damaged,setDamaged]=useState(0),[error,setError]=useState<string>();
@@ -39,7 +39,7 @@ export function MyWorkPanel({actorId,online,active,liveDrafts,queueAttention,onO
   const {t,dateLocale,tm}=useLanguage();
   const registered=useRegisteredDrafts(actorId),work=useWorkFeed(online,active);
   const items=work.feed?.items??[];
-  const attention=items.filter(item=>item.status==='NEEDS_ATTENTION'),todo=items.filter(item=>item.status!=='NEEDS_ATTENTION'&&['NEEDS_PHOTOS','INCOMPLETE_TOPO'].includes(item.kind));
+  const attention=items.filter(item=>item.status==='NEEDS_ATTENTION'),todo=items.filter(item=>item.status!=='NEEDS_ATTENTION'&&['NEEDS_PHOTOS','INCOMPLETE_TOPO','OSM_DETAILS_MISSING'].includes(item.kind));
   const recent=items.filter(item=>item.kind==='RECENT_EDIT'&&item.status!=='NEEDS_ATTENTION'),osm=items.filter(item=>item.kind==='OSM_CONTRIBUTION'&&item.status!=='NEEDS_ATTENTION');
   const liveIds=new Set(liveDrafts.map(draft=>draft.id)),stored=registered.drafts.filter(draft=>!liveIds.has(draft.id));
   const workItem=(item:WorkItemV1)=><List.Item key={item.id} actions={[<Button key="open" size="small" onClick={()=>requestWorkspaceOpen(workItemOpenRequest(item.resume))}>{t('Open')}</Button>]}>
@@ -69,7 +69,7 @@ export function MyWorkPanel({actorId,online,active,liveDrafts,queueAttention,onO
     {!online?<Alert type="info" message={t('Connect to see recent work, unfinished topos and places that need photos. Drafts on this device remain available.')}/>:null}
     {work.error?<Alert type="warning" message={tm(work.error)} action={<Button size="small" onClick={work.refresh}>{t('Retry')}</Button>}/>:null}
     {online?<>
-      <Section title={t('To do')} count={todo.length}>{todo.length?<List size="small" dataSource={todo} renderItem={workItem}/>:<Typography.Text type="secondary">{t('No places need photos or topo work.')}</Typography.Text>}</Section>
+      <Section title={t('To do')} count={todo.length}>{todo.length?<List size="small" dataSource={todo} renderItem={workItem}/>:<Typography.Text type="secondary">{t('Nothing to do: no places need photos or topo work, and your trails have their OpenStreetMap details.')}</Typography.Text>}</Section>
       <Section title={t('Recent work')} count={recent.length}>{recent.length?<List size="small" dataSource={recent} renderItem={workItem}/>:<Typography.Text type="secondary">{t('Places you edit appear here.')}</Typography.Text>}</Section>
       <Section title={t('OSM contributions')} count={osm.length}>{osm.length?<List size="small" dataSource={osm} renderItem={workItem}/>:<Typography.Text type="secondary">{t('No open OSM contributions.')}</Typography.Text>}</Section>
       {work.feed?.limited?<Typography.Text type="secondary">{t('Showing the most recent items.')}</Typography.Text>:null}

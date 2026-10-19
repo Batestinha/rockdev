@@ -145,6 +145,7 @@ import {OfficialRoutesLegend} from './OfficialRoutesLegend.js';
 import {AuthorityRouteDetails} from './AuthorityRouteDetails.js';
 import {useAuthoredTrails} from './use-authored-trails.js';
 import {TrailPanel,TrailLegend} from './TrailPanel.js';
+import {OsmWorkspace,type OsmIntent} from './OsmWorkspace.js';
 import {SectorPicker} from './ApproachOwnersEditor.js';
 import {useAuthorityRoutes} from './use-authority-routes.js';
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
@@ -248,10 +249,10 @@ function savedScanCoverageVisibility():boolean|undefined {
   try{const value=localStorage.getItem(scanCoverageStorageKey);return value==='true'?true:value==='false'?false:undefined;}
   catch{return undefined;}
 }
-type TaskPanel='offline'|'work'|'preferences';
-const taskPanelFor=(panel:string|null):TaskPanel|undefined=>panel==='offline'||panel==='work'||panel==='preferences'?panel:undefined;
+type TaskPanel='offline'|'work'|'osm'|'preferences';
+const taskPanelFor=(panel:string|null):TaskPanel|undefined=>panel==='offline'||panel==='work'||panel==='osm'||panel==='preferences'?panel:undefined;
 function initialLocation(){const location=readWorkspaceLocation(new URL(window.location.href));return {
-  ...location,workspace:location.panel==='offline'||location.panel==='paths'||location.panel==='work'||location.panel==='preferences'?'places':(location.panel??'places') as TaskWorkspace};}
+  ...location,workspace:location.panel==='offline'||location.panel==='paths'||location.panel==='work'||location.panel==='osm'||location.panel==='preferences'?'places':(location.panel??'places') as TaskWorkspace};}
 const ScanningDatasetsAdminPanel=deferredWorkflow(async()=>({default:(await import('./ScanningDatasetsAdminPanel.js')).ScanningDatasetsAdminPanel}),workflowChunkUrl('ScanningDatasetsAdminPanel'),'ScanningDatasetsAdminPanel');
 const DgtAcquisitionPanel=deferredWorkflow(async()=>({default:(await import('./DgtAcquisitionPanel.js')).DgtAcquisitionPanel}),workflowChunkUrl('DgtAcquisitionPanel'),'DgtAcquisitionPanel');
 const ProviderAccountsPanel=deferredWorkflow(async()=>({default:(await import('./ProviderAccountsPanel.js')).ProviderAccountsPanel}),workflowChunkUrl('ProviderAccountsPanel'),'ProviderAccountsPanel');
@@ -592,14 +593,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [pickingObjects,setPickingObjects]=useState(false),[objectCoordinate,setObjectCoordinate]=useState<{point:[number,number];revision:number;input?:MapPickInput}>();
   const thematic=useThematicLayers(offline.online,active&&mainView==='map',viewport,bootstrap?.capabilities.canAdmin===true,pickingObjects,{threeD:viewMode!=='DGT_2D',rockTypes:raster.rockTypes});
   const authoredTrails=useAuthoredTrails(active&&mainView==='map',viewport,initialLocation().panel==='paths');
-  const [pathWorkspaceView,setPathWorkspaceView]=useState<'trails'|'approaches'|'osm'>(()=>initialLocation().pathView??'trails');
+  const [pathWorkspaceView,setPathWorkspaceView]=useState<'trails'|'approaches'>(()=>initialLocation().pathView??'trails');
+  const [osmIntent,setOsmIntent]=useState<OsmIntent>();
   // A Paths task opened from a place returns to that place's tab; one opened directly returns to its own workspace.
   const [pathsReturn,setPathsReturn]=useState<{placeId:string;name:string;tab:'overview'|'access'}>();
   useEffect(()=>{if(!authoredTrails.open)setPathsReturn(undefined);},[authoredTrails.open]);
   const setSharedPathMap=useCallback((value:WorkspaceMapEditing|undefined)=>setAccessMap(authoredTrails.open&&pathWorkspaceView==='approaches'?value:undefined),[authoredTrails.open,pathWorkspaceView]);
   useEffect(()=>{if(!authoredTrails.open||pathWorkspaceView!=='approaches')setAccessMap(undefined);},[authoredTrails.open,pathWorkspaceView]);
   const canEditTrails=offline.online?bootstrap?.capabilities.canCurate===true:authoredTrails.canCapture;
-  useEffect(()=>{if(window.location.pathname==='/osm-callback'){authoredTrails.setOpen(true);setPathWorkspaceView('osm');}},[]);
+  useEffect(()=>{if(window.location.pathname==='/osm-callback')setTaskPanel('osm');},[]);
   const officialRoutes=useAuthorityRoutes(mapCatalog,offline.online,active&&mainView==='map',viewport,portablePackRevision);
   const geologyRevision=thematic.layers.find(layer=>layer.key==='geology.rock-types')?.geologyRevision??undefined;
   const [objectPreview,setObjectPreview]=useState<OverlayObjectPreview>();
@@ -1783,8 +1785,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>subscribeWorkspaceOpen(request=>openRequest.current(request)),[]);
   openRequest.current=request=>{
     if(request.panel==='offline'||request.panel==='work'){openTaskPanel(request.panel);return;}
+    if(request.panel==='osm'||request.panel==='paths'&&request.pathView==='osm'){openTaskPanel('osm');
+      if(request.candidate)setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{id:request.candidate}});return;}
     if(request.panel==='paths'){setTaskPanel(undefined);if(request.place)setSelectedPlaceId(request.place);
-      setPathWorkspaceView(request.pathView==='osm'?'osm':request.pathView==='approaches'||request.pathView==='parking'?'approaches':'trails');showTrails();return;}
+      setPathWorkspaceView(request.pathView==='approaches'||request.pathView==='parking'?'approaches':'trails');showTrails();
+      if(request.trail)authoredTrails.inspect(request.trail);return;}
     if(request.panel==='discovery'){openWorkspaceSection('discovery');if(request.discoveryView)discoveryNavigation.navigate(request.discoveryView);
       if(request.candidate)selectDetectorCandidate(request.candidate);return;}
     if(request.candidate){setTaskPanel(undefined);selectDetectorCandidate(request.candidate);return;}
@@ -1823,7 +1828,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         add={mobilePropose} menuOpen={menuOpen} onMenu={setMenuOpen} onDestination={destination=>{
           if(destination==='explore')changeMainView(mainView);
           else if(destination==='paths')showTrails();
-          else if(destination==='offline'||destination==='work'||destination==='preferences'){closeMobileAccountMenu();openTaskPanel(destination);}
+          else if(destination==='offline'||destination==='work'||destination==='osm'||destination==='preferences'){closeMobileAccountMenu();openTaskPanel(destination);}
           else openWorkspaceSection(destination);
         }}/>
       {mobileNavigationTarget?createPortal(<div className="workspace-mobile-navigation">
@@ -2129,6 +2134,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <WorkspacePanel open={taskPanel==='work'} title={t('My work')} onClose={()=>changeMainView(mainView)}>
             <MyWorkPanel actorId={offline.actorId} online={offline.online} active={active&&taskPanel==='work'} liveDrafts={liveDrafts}
               queueAttention={queueAttention} onOpenOffline={()=>openTaskPanel('offline')}/>
+          </WorkspacePanel>
+          <WorkspacePanel open={taskPanel==='osm'} title={t('OpenStreetMap')} onClose={()=>changeMainView(mainView)}>
+            <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
+              <OsmWorkspace canEdit={canEditTrails} active={active&&taskPanel==='osm'} intent={osmIntent}/>
+            </PathAuthoringContext.Provider>
           </WorkspacePanel>
           <WorkspacePanel open={taskPanel==='preferences'} title={t('Preferences')} onClose={()=>changeMainView(mainView)}>
             <PreferencesPanel onOpenOffline={()=>openTaskPanel('offline')} mapDefaults={<Space direction="vertical">
@@ -2451,6 +2461,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <TrailPanel model={authoredTrails} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
         approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
         view={pathWorkspaceView} onView={setPathWorkspaceView}
+        onContribute={record=>{setOsmIntent({key:crypto.randomUUID(),view:'new',paths:{segmentIds:record.sections?.flatMap(s=>s.mode==='FREE'&&s.path&&!s.traversal&&s.backing!=='OSM'&&s.path.classification!=='OFF_PATH'?[s.path.segmentId]:[])??[],...(record.name?{trailName:record.name}:{})}});openTaskPanel('osm');}}
+        onOpenContribution={id=>{setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{kind:'PATH_BUNDLE',id}});openTaskPanel('osm');}}
         {...(pathsReturn?{returnTo:{label:t('Back to {name}',{name:pathsReturn.name}),onReturn:returnFromPaths}}:{})}
         {...(selectedPlace?.kind==='SECTOR'?{sectorName:selectedPlace.name,
           approaches:<WorkspaceApproachMapContext.Provider value={setSharedPathMap}>

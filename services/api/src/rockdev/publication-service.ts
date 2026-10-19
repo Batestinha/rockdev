@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {PlacePublicationStatusV1Schema,PublicationPreviewV1Schema,PublicationMutationV1Schema,WorkFeedV1Schema,ROCKDEV_PUBLICATION_V1,ROCKDEV_WORK_FEED_V1,
+import {TrailRecordSchema,trailOsmStatus,PlacePublicationStatusV1Schema,PublicationPreviewV1Schema,PublicationMutationV1Schema,WorkFeedV1Schema,ROCKDEV_PUBLICATION_V1,ROCKDEV_WORK_FEED_V1,
   type PlacePublicationStatusV1,type PublicationPreviewV1,type PublicationDeliveryState,type PublicationPolicy,type WorkItemV1} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
@@ -207,7 +207,17 @@ export class PlacePublicationService{
         ORDER BY updated_at DESC LIMIT $2`,[actor,per+1])).rows))
         items.push({id:`osm-${r.origin}:${r.id}`,kind:'OSM_CONTRIBUTION',status:osmStatus(r.state),title:String(r.name).slice(0,500),
           detail:`OpenStreetMap contribution · ${String(r.state).toLowerCase().replace(/_/gu,' ')}`,updatedAt:new Date(r.updated_at).toISOString(),
-          resume:resume({panel:'paths',pathView:'osm',candidate:r.id})});
+          resume:resume({panel:'osm',candidate:r.id})});
+      // Trails you drew that could go to OpenStreetMap once their details are complete.
+      for(const r of take((await c.query<{id:string;payload:unknown;name:string|null;updated_at:string}>(`SELECT t.id,t.payload,coalesce(nullif(t.payload->>'name',''),
+          (SELECT n.generated_name FROM rockdev.automatic_path_names n WHERE n.kind='TRAIL' AND n.record_id=t.id)) name,t.payload->>'updatedAt' updated_at
+        FROM rockdev.authored_trails t WHERE t.retired_at IS NULL AND t.payload->>'createdBy'=$1::text AND t.payload ? 'sections'
+        ORDER BY t.payload->>'updatedAt' DESC LIMIT $2`,[actor,per+1])).rows)){
+        const record=TrailRecordSchema.parse(r.payload),osm=trailOsmStatus(record.sections,[]);
+        if(osm.ready||!osm.missing.length||!['ROCKDEV','MIXED'].includes(osm.status))continue;
+        items.push({id:`osm-details:${r.id}`,kind:'OSM_DETAILS_MISSING',status:'RECENT',title:String(r.name??'Trail').slice(0,500),
+          detail:`${osm.missing.length} section${osm.missing.length===1?'':'s'} need details for OpenStreetMap`,updatedAt:new Date(r.updated_at).toISOString(),
+          resume:resume({panel:'paths',pathView:'trails',trail:r.id})});}
       const state=(await c.query('SELECT contract_mode FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
       const head=(await c.query('SELECT revision,attempts,last_error,next_attempt_at FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL AND superseded_at IS NULL ORDER BY revision LIMIT 1')).rows[0];
       if(state.contract_mode==='V2'&&head?.attempts>0&&head.last_error)for(const r of take((await c.query(`WITH d AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NOT NULL),

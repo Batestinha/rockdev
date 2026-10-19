@@ -11,6 +11,9 @@ import {ApproachNetworkService} from '../../services/api/src/rockdev/approach-ne
 import {OsmClient} from '../../services/api/src/rockdev/osm-client.js';
 import {OsmPathBundleService} from '../../services/api/src/rockdev/osm-path-bundle-service.js';
 import {pathPromotionStates,decorateTrailPromotion,trailFullyPromoted} from '../../services/api/src/rockdev/path-promotion-service.js';
+import {assertNotOsmOwned} from '../../services/api/src/rockdev/path-section-service.js';
+import {OsmObjectEditService} from '../../services/api/src/rockdev/osm-object-edit-service.js';
+import {listOsmContributions} from '../../services/api/src/rockdev/osm-contribution-list.js';
 const url=isolatedDatabaseUrl().href;
 const pool=new pg.Pool({connectionString:url,max:6});
 try{
@@ -123,6 +126,8 @@ try{
   await promotionDb.query(`INSERT INTO rockdev.dataset_refresh_publications(id,version_id,action,receipt) VALUES($1,$2,'PUBLISH',$3::jsonb)`,[randomUUID(),versionId,JSON.stringify({activation:{geographic:{approachReleaseId:releaseId}}})]);
   assert.equal((await pathPromotionStates(promotionDb,ids)).get(ids[0]!)!.backing,'OSM');
   assert(trailFullyPromoted(await decorateTrailPromotion(promotionDb,updated)));
+  // A section confirmed in OSM is OSM's: RockDev edits must become OSM edits.
+  await assert.rejects(assertNotOsmOwned(promotionDb,[ids[0]!]),(e:unknown)=>e instanceof C.RockdevTrailError&&e.code==='osm_owned_section');
   const newer=structuredClone(await network.get(ids[0]!));newer.metadata.revision++;
   await promotionDb.query(`INSERT INTO rockdev.path_segment_revisions(segment_id,revision,payload,payload_sha256,actor_user_id,mutation_id) VALUES($1,2,$2::jsonb,$3,$4,$5)`,[ids[0],C.canonicalJson(newer),'b'.repeat(64),actor,randomUUID()]);
   await promotionDb.query('UPDATE rockdev.path_network_sections SET revision=revision+1 WHERE segment_id=$1',[ids[0]]);
@@ -158,5 +163,30 @@ try{
  assert(!(await network.list()).sections.some(section=>section.metadata.segmentId===probeId));
  assert.equal((await network.get(probeId)).metadata.segmentId,probeId);
  assert.equal((await pool.query('SELECT count(*) FROM rockdev.authored_trail_revisions WHERE trail_id=$1',[probeId])).rows[0].count,'2');
- console.log(JSON.stringify({passed:true,checks:['automatic sector and locality names, concurrent counters, name clearing, exact retries and API role permissions','sector endpoint required','parking optional then attachable','split propagates to trail and approach atomically','section grades retained','notes and identity preserved','invalid endpoint edit rolls back every owner','bundle lost acknowledgement reconciles two ways and one shared junction without replay','promotion requires active successful refresh and preserves newer local changes','arbitrary interior junction propagates to saved approach while retaining endpoints']}));
+ // Editing an existing OSM object: live baseline, exact diff, publish, and one list with every contribution kind.
+ let parkingVersion=4,editUploads=0;
+ const editFetch:typeof fetch=async(input,init)=>{const path=new URL(String(input)).pathname;
+  if(path==='/api/0.6/node/77.json')return new Response(JSON.stringify({elements:[{type:'node',id:77,version:parkingVersion,lat:38.4,lon:-9.1,tags:{amenity:'parking'}}]}));
+  if(path==='/api/0.6/node/77/relations.json'||path==='/api/0.6/node/77/ways.json')return new Response('{"elements":[]}');
+  if(path.endsWith('/changeset/create'))return new Response('905');
+  if(path.endsWith('/upload')){editUploads++;assert.match(String(init?.body),/<modify><node id="77" version="4" changeset="905" lat="38.4" lon="-9.1"><tag k="access" v="customers"\/><tag k="amenity" v="parking"\/><\/node><\/modify>/);
+   return new Response('<diffResult><node old_id="77" new_id="77" new_version="5"/></diffResult>');}
+  if(path.endsWith('/close'))return new Response('');throw Error('Unexpected edit fixture path '+path);};
+ const edits=new OsmObjectEditService(pool,new OsmClient('https://master.apis.dev.openstreetmap.org',editFetch),true);
+ await pool.query(`INSERT INTO rockdev.osm_sources(source_id,edition,revision,permission,permission_reference,actor_user_id) VALUES('own-survey','original',1,'ALLOWED','Own field survey for the edit fixture',$1) ON CONFLICT DO NOTHING`,[actor]);
+ const editRequest={mutationId:randomUUID(),kind:'MODIFY' as const,element:{type:'node' as const,id:77,baselineVersion:4},tagChanges:{access:'customers'},notes:'',subject:{kind:'PARKING' as const,id:parking},
+  sources:[{sourceId:'own-survey',edition:'original',kind:'SURVEY' as const,permission:'ALLOWED' as const,recordedAt:at}]};
+ let edit=await edits.propose(actor,editRequest);assert.equal(edit.title,'Edit amenity=parking · node 77');assert.deepEqual(await edits.propose(actor,editRequest),edit);
+ edit=await edits.prepare(actor,edit.id,{expectedRevision:1,comment:'Surveyed parking access on site',publicRelease:true});
+ parkingVersion=5;await assert.rejects(edits.approve(actor,edit.id,edit.revision,edit.review!.approvalSha256),/changed on OpenStreetMap|Prepare a new review/);parkingVersion=4;
+ edit=await edits.approve(actor,edit.id,edit.revision,edit.review!.approvalSha256);
+ const editLease={accountMode:'SHARED' as const,accessToken:'synthetic-fixture-only',origin:'https://master.apis.dev.openstreetmap.org' as const,osmUserId:'42',actorUserId:actor,approvalSha256:edit.review!.approvalSha256,expiresAt:new Date(Date.now()+60000).toISOString()};
+ edit=await edits.publish(actor,edit.id,edit.revision,edit.review!.approvalSha256,editLease);
+ assert.equal(edit.state,'PUBLISHED');assert.deepEqual(edit.publishedObject,{type:'node',id:77,version:5});assert.equal(editUploads,1);
+ const listed=await listOsmContributions(pool,'https://master.apis.dev.openstreetmap.org',actor,{view:'mine'});
+ assert.deepEqual(new Set(listed.items.map(i=>i.kind)),new Set(['PATH_BUNDLE','EDIT']));
+ assert.equal(listed.items.find(i=>i.kind==='EDIT')!.subject!.id,parking);
+ assert.equal((await listOsmContributions(pool,'https://master.apis.dev.openstreetmap.org',actor,{view:'published',subjectId:parking})).items.length,1);
+ assert.equal((await listOsmContributions(pool,'https://master.apis.dev.openstreetmap.org',randomUUID(),{view:'mine'})).items.length,0);
+ console.log(JSON.stringify({passed:true,checks:['osm-owned sections reject RockDev edits','existing OSM object edit: stale baseline refused, exact diff published, unified list','automatic sector and locality names, concurrent counters, name clearing, exact retries and API role permissions','sector endpoint required','parking optional then attachable','split propagates to trail and approach atomically','section grades retained','notes and identity preserved','invalid endpoint edit rolls back every owner','bundle lost acknowledgement reconciles two ways and one shared junction without replay','promotion requires active successful refresh and preserves newer local changes','arbitrary interior junction propagates to saved approach while retaining endpoints']}));
 }finally{await pool.end();}

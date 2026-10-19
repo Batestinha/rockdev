@@ -1,12 +1,13 @@
-import {OsmContributionPanel} from './OsmContributionPanel.js';
+import {PathEvidenceForm} from './PathEvidenceForm.js';
+import {loadSharedPath,saveSharedFacts} from './path-network-api.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button,Card,Checkbox,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
-import {GitBranch,GitMerge,Pencil,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
-import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
+import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
+import {GitBranch,GitMerge,Map as MapIcon,Pencil,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
+import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,type PathSectionMetadata,type TrailCoordinate,type TrailOsmStatus,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
 import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates,nearestTrailBranch,nearestTrailVertex,touchingTrails} from './trail-drawing.js';
@@ -15,25 +16,56 @@ import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
 
 export function TrailLegend({model,onOpen}:{model:AuthoredTrailsModel;onOpen:()=>void}){
-  const {t}=useLanguage();return <>
+  const {t,tm}=useLanguage();return <>
     <div className="map-tool-toggle"><Typography.Text>{t('Rockdev trails')}</Typography.Text>
       <Switch aria-label={t('Show Rockdev trails')} checked={model.enabled} onChange={model.toggle}/></div>
     <Button type="link" size="small" onClick={onOpen}>{t('Browse Rockdev trails')}</Button>
   </>;
 }
 function TrailComparison({label,record}:{label:string;record:TrailRecord}){
-  const {t}=useLanguage();return <div><strong>{t(label)}</strong><p>{record.name||t('Unnamed trail')} · {record.difficulty??t('Difficulty unknown')} · {Math.round(record.distanceMetres)} m</p>
+  const {t,tm}=useLanguage();return <div><strong>{t(label)}</strong><p>{record.name||t('Unnamed trail')} · {record.difficulty??t('Difficulty unknown')} · {Math.round(record.distanceMetres)} m</p>
     <p>{record.notes||t('No notes')}</p></div>;
 }
-const hiddenPathMap=()=>undefined;
-export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,returnTo}:{model:AuthoredTrailsModel;canEdit:boolean;
+const OSM_STATUS:Record<TrailOsmStatus['status'],{label:string;color:string}>={ROCKDEV:{label:'Only in RockDev',color:'default'},IN_CONTRIBUTION:{label:'In an OSM contribution',color:'blue'},
+  AWAITING_REFRESH:{label:'Awaiting OSM map refresh',color:'purple'},OSM:{label:'In OpenStreetMap',color:'green'},MIXED:{label:'Partly in OpenStreetMap',color:'cyan'}};
+export function TrailOsmTag({record}:{record:TrailRecord}){const {t,tm}=useLanguage(),status=record.osm?.status;
+  return status&&status!=='ROCKDEV'?<Tag color={OSM_STATUS[status].color}>{t(OSM_STATUS[status].label)}</Tag>:null;}
+/** What OpenStreetMap needs from each RockDev section of the trail, completed in place, and the way to contribute it. */
+function TrailOsmSection({record,canEdit,online,onContribute,onOpenContribution,onSaved}:{record:TrailRecord;canEdit:boolean;online:boolean;
+  onContribute?:((record:TrailRecord)=>void)|undefined;onOpenContribution?:((id:string)=>void)|undefined;onSaved:()=>void}){
+  const {t,tm}=useLanguage(),osm=record.osm,[editing,setEditing]=useState<string>(),[metadata,setMetadata]=useState<PathSectionMetadata>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const sections=(record.sections??[]).flatMap((s,i)=>s.mode==='FREE'&&s.path&&!s.traversal&&s.path.classification!=='OFF_PATH'&&s.backing!=='OSM'?[{index:i,section:s,path:s.path}]:[]);
+  if(!osm)return null;
+  const save=async()=>{if(!editing||!metadata)return;setBusy(true);setError(undefined);
+    try{const current=await loadSharedPath(editing);await saveSharedFacts({...current,metadata:{...metadata,revision:current.metadata.revision}});setEditing(undefined);onSaved();}
+    catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
+  return <Collapse size="small" className="trail-osm-section" items={[{key:'osm',label:<Space wrap><MapIcon size={14} aria-hidden="true"/>{t('OpenStreetMap')}<Tag color={OSM_STATUS[osm.status].color}>{t(OSM_STATUS[osm.status].label)}</Tag></Space>,children:<Space direction="vertical" style={{width:'100%'}}>
+    {error?<Alert type="error" message={tm(error)}/>:null}
+    {osm.status==='OSM'?<Typography.Text>{t('Every section of this trail is now in OpenStreetMap. Edits become OpenStreetMap proposals.')}</Typography.Text>:
+     osm.status==='AWAITING_REFRESH'?<Typography.Text>{t('Published to OpenStreetMap. RockDev confirms it after the next map refresh.')}</Typography.Text>:
+     <Typography.Text type="secondary">{t('OpenStreetMap details are optional. Complete them when you want to contribute this trail.')}</Typography.Text>}
+    {osm.contributionIds.map(id=><Button key={id} size="small" onClick={()=>onOpenContribution?.(id)}>{t('Open the OSM contribution')}</Button>)}
+    {sections.length&&osm.status!=='OSM'?<ul className="trail-osm-checklist">{sections.map(({index,path,section})=>{const missing=osm.missing.find(m=>m.segmentId===path.segmentId);
+      return <li key={path.segmentId} data-ready={!missing}><Space direction="vertical" style={{width:'100%'}}>
+        <Space wrap><strong>{t('Section {number}',{number:index+1})}</strong><span>{Math.round(approachLength(section.coordinates))} m</span>
+          {missing?<Tag color="orange">{t('{count} details missing',{count:missing.issues.length})}</Tag>:<Tag color="green">{t('Ready')}</Tag>}
+          {canEdit&&online?<Button size="small" onClick={()=>{if(editing===path.segmentId){setEditing(undefined);return;}setEditing(path.segmentId);setMetadata(path);}}>{t(editing===path.segmentId?'Close':missing?'Complete details':'Edit details')}</Button>:null}</Space>
+        {missing?<ul>{missing.issues.map(issue=><li key={issue}>{tm(issue)}</li>)}</ul>:null}
+        {editing===path.segmentId&&metadata?<><PathEvidenceForm value={metadata} onChange={setMetadata}/>
+          <Button type="primary" loading={busy} onClick={()=>void save()}>{t('Save section details')}</Button></>:null}
+      </Space></li>;})}</ul>:null}
+    {osm.ready&&osm.status!=='OSM'?<Alert type="success" message={t('Ready to contribute to OpenStreetMap')}/>:null}
+    {onContribute&&sections.length&&osm.status!=='OSM'&&osm.status!=='AWAITING_REFRESH'?<Button type={osm.ready?'primary':'default'} disabled={!online} icon={<MapIcon size={14}/>}
+      onClick={()=>onContribute(record)}>{t('Contribute to OpenStreetMap')}</Button>:null}
+  </Space>}]}/>;
+}
+export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,returnTo,onContribute,onOpenContribution}:{model:AuthoredTrailsModel;canEdit:boolean;
   onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean;
-  view:'trails'|'approaches'|'osm';onView:(view:'trails'|'approaches'|'osm')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode;
+  view:'trails'|'approaches';onView:(view:'trails'|'approaches')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode;
+  /** Open the OpenStreetMap destination with this trail's sections selected. */onContribute?:(record:TrailRecord)=>void;onOpenContribution?:(id:string)=>void;
   /** The place the task was opened from; Back returns there instead of switching sibling views. */
   returnTo?:{label:string;onReturn:()=>void}}){
   const {t,tm}=useLanguage(),draft=model.draft,authoring=useContext(PathAuthoringContext);
-  // OSM loads only once visited, then stays mounted so its unsaved work survives view switches.
-  const [osmVisited,setOsmVisited]=useState(view==='osm');useEffect(()=>{if(view==='osm')setOsmVisited(true);},[view]);
   const [vertex,setVertex]=useState(0),[insert,setInsert]=useState(false),[frame,setFrame]=useState<WorkspaceMapEditing['geometryFrame']>();
   const current=useRef({model,vertex,insert});current.current={model,vertex,insert};
   const editing=model.open&&visible&&view==='trails'&&model.editing&&!!draft;
@@ -71,10 +103,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
   return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} {...(model.editing||returnTo?{onBack:()=>{if(model.editing)model.setEditing(false);else returnTo?.onReturn();}}:{})} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
-    <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM contributions')}]} onChange={value=>onView(value as typeof view)}/>
+    <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')}]} onChange={value=>onView(value as typeof view)}/>
     <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
-    {/* Stay mounted so unsaved contribution work survives view switches; only the visible view drives the map. */}
-    {osmVisited?<div hidden={view!=='osm'}><WorkspaceApproachMapContext.Provider value={view==='osm'&&model.open&&visible?onPathMap:hiddenPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider></div>:null}
     {view==='trails'?<>
     <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:12}}>
       {model.loadError?<Alert type="warning" message={tm(model.loadError)} description={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>}/>:null}
@@ -127,6 +157,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
               :<Typography.Paragraph>{t('No other trail touches this one here. Trails join where they meet, within 3 m.')}</Typography.Paragraph>}
           </div>:null}
           <Typography.Paragraph>{model.selected.record.notes}</Typography.Paragraph>
+          {!model.selected.record.retiredAt&&model.selected.status==='SYNCED'?<TrailOsmSection record={model.selected.record} canEdit={canEdit} online={model.online}
+            onContribute={onContribute} onOpenContribution={onOpenContribution} onSaved={()=>model.inspect(model.selected!.record.trailId)}/>:null}
           <Tag>{t(model.selected.status==='LOCAL'?'Saved on this device':model.selected.status==='REVIEW'?'Needs review':'Synced')}</Tag>
           {model.selected.record.retiredAt?<Tag>{t('Retired')}</Tag>:null}
           <Space wrap><Button onClick={()=>locate(model.selected!.record)}>{t('Locate trail')}</Button>
@@ -143,7 +175,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
               content:t('Its revisions and sync receipts remain in history.'),okText:t('Retire'),onOk:()=>model.retire(model.selected!)})}>{t('Retire')}</Button>:null}</Space>
         </Card>:null}
         {model.items.map(item=><Button key={item.record.trailId} className="map-hit-choice" onClick={()=>model.inspect(item.record.trailId)} icon={<Route size={16} color={trailColor(item.record.difficulty)}/>}>
-          <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')}{item.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:item.record.geometry.coordinates.length})}</>:null} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span></Button>)}
+          <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')}{item.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:item.record.geometry.coordinates.length})}</>:null} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span><TrailOsmTag record={item.record}/></Button>)}
         {!model.items.length?<Typography.Text>{t('No trails in this view. Draw a trail or search by name.')}</Typography.Text>:null}
       </>}
     </div>

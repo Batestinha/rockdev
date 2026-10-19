@@ -5,6 +5,9 @@ export async function listSharedPaths(near?:ApproachCoordinate){
  const q=new URLSearchParams({limit:'100'});if(near)q.set('bbox',[near[0]-.01,near[1]-.01,near[0]+.01,near[1]+.01].join(','));
  return PathNetworkPageSchema.parse(await osmRequest('path-network?'+q));
 }
+/** One current section; its replacement children (after a split) are not part of the section itself. */
+export async function loadSharedPath(id:string){const {children:_children,...section}=z.object({children:z.array(z.string()).optional()}).passthrough().parse(await osmRequest('path-network/'+id));
+ return PathNetworkSectionSchema.parse(section);}
 export async function editSharedPaths(input:PathNetworkEdit){return z.object({mutationId:z.string().uuid(),sections:z.array(PathNetworkSectionSchema)}).parse(await osmRequest('path-network/edits',PathNetworkEditSchema.parse(input)));}
 export async function saveSharedFacts(section:PathNetworkSection){
  return (await editSharedPaths({mutationId:crypto.randomUUID(),observedAt:new Date().toISOString(),replacements:[],upserts:[{expectedRevision:section.metadata.revision,

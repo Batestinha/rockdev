@@ -4,8 +4,8 @@ const MAX_DRAFT_BYTES=256*1024,MAX_DRAFTS_PER_ACTOR=200;
 
 export type DraftTaskKind='PLACE_CREATE'|'POSITION'|'BOUNDARY'|'APPROACH'|'TRAIL'|'OSM_POINT'|'PHOTO'|'PROBLEM';
 /** Where a draft resumes: workspace URL parameters plus the owning task. */
-export interface DraftResume {panel:'paths'|'discovery'|'offline'|'work'|null;place?:string;tab?:'overview'|'access'|'media'|'sync'|'rockdb';
-  pathView?:'trails'|'approaches'|'parking'|'osm';photo?:string;problem?:string}
+export interface DraftResume {panel:'paths'|'discovery'|'offline'|'work'|'osm'|null;place?:string;tab?:'overview'|'access'|'media'|'sync'|'rockdb';
+  pathView?:'trails'|'approaches'|'parking'|'osm';photo?:string;problem?:string;trail?:string}
 export interface DraftDescriptor<T=unknown> {
   id:string;actorId:string;kind:DraftTaskKind;title:string;updatedAt:string;resume:DraftResume;
   /** Only drafts held by this registry carry their payload; live editor drafts are listed without one. */

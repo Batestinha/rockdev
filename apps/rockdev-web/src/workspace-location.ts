@@ -1,8 +1,8 @@
 import {CharacteristicFilterQueryParameterV2Schema,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 
 export type MainView='map'|'browse';
-export type WorkspacePanelSection='paths'|'discovery'|'offline'|'work'|'preferences'|'administration'|null;
-export type PathWorkspaceView='trails'|'approaches'|'osm';
+export type WorkspacePanelSection='paths'|'discovery'|'offline'|'work'|'osm'|'preferences'|'administration'|null;
+export type PathWorkspaceView='trails'|'approaches';
 export type AdministrationView='providers'|'appearance'|'grouping'|'datasets'|'discovery';
 export type BrowseMode='flat'|'tree';
 export type BrowseSort='path'|'last-edit'|'grade';
@@ -15,8 +15,8 @@ export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;pl
   browseMode?:BrowseMode;browseSort?:BrowseSort;browseArchive?:BrowseArchive;boulder?:string;photo?:string;problem?:string;
   query?:string;kind?:BrowseKind|undefined;stage?:BrowseStage|undefined;characteristics?:CharacteristicFilterQueryV2;
   pathView?:PathWorkspaceView;adminView?:AdministrationView}
-const panels=['paths','discovery','offline','work','preferences','administration'] as const;
-const pathViews=['trails','approaches','osm'] as const;
+const panels=['paths','discovery','offline','work','osm','preferences','administration'] as const;
+const pathViews=['trails','approaches'] as const;
 const adminViews=['providers','appearance','grouping','datasets','discovery'] as const;
 /** Retired administration sections keep working as links to their new homes. */
 const legacyAdminViews:Record<string,AdministrationView>={acquisition:'datasets','map-behavior':'appearance'};
@@ -29,7 +29,8 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const requestedPanel=q.get('panel');
   const discoveryLink=['overview','candidates','scans','activity'].includes(q.get('discoveryView')??'')
     ||uuid.test(q.get('scanRequest')??'');
-  const panel=panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)
+  // OpenStreetMap moved from a Paths tab to its own destination; old links keep working.
+  const panel=requestedPanel==='paths'&&q.get('pathView')==='osm'?'osm':panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)
     ??(!q.has('place')&&!q.has('candidate')&&discoveryLink?'discovery':null);
   const requestedTab=q.get('tab');
   const pathView=pathViews.find(value=>value===q.get('pathView')),adminView=adminViews.find(value=>value===q.get('adminView'))??legacyAdminViews[q.get('adminView')??''];

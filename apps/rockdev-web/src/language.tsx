@@ -11,6 +11,7 @@ import {portugueseScanning} from './language-pt-scanning.js';
 import {portugueseDiscovery} from './language-pt-discovery.js';
 import {portugueseNavigation} from './language-pt-navigation.js';
 import {portugueseWorkflows} from './language-pt-workflows.js';
+import {portugueseOsm} from './language-pt-osm.js';
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 export type RockdevLanguage = "en" | "pt";
@@ -44,6 +45,7 @@ const portuguese: Record<string, string> = {
   ...portugueseScanning,
   ...portugueseNavigation,
   ...portugueseWorkflows,
+  ...portugueseOsm,
   ...portugueseMapUpdates,
   ...portugueseDiscovery,
   ...portugueseSpatialScanner,
