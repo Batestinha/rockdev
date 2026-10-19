@@ -31,8 +31,11 @@ export function DrawpileWorkflowProvider({children}:{children:ReactNode}){
 }
 export function useDrawpileWorkflow(active:boolean,readinessVersion:number,onChanged:()=>void){
   const context=useContext(Context),owner=useRef(Symbol('photo workflow'));
-  useEffect(()=>{if(active)return context?.retain(owner.current);},[context,active]);
-  useEffect(()=>{if(active)context?.wake();},[context,active,readinessVersion]);
+  // Depend on the stable callbacks only: the context value also changes whenever the editor target does,
+  // and re-running retain's cleanup would close the drawing this surface just opened.
+  const retain=context?.retain,wake=context?.wake;
+  useEffect(()=>{if(active)return retain?.(owner.current);},[retain,active]);
+  useEffect(()=>{if(active)wake?.();},[wake,active,readinessVersion]);
   const mine=context?.active?.owner===owner.current?context.active.target:undefined;
   return {open:(problemId:string,photoId:string)=>{
     if(!context)throw Error('The topo workflow is unavailable.');return context.open(owner.current,problemId,photoId,onChanged);
