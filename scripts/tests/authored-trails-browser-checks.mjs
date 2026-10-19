@@ -158,7 +158,6 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await page.getByText('Existing parking without access point',{exact:true}).last().click();
  await nativeMapSnapshot(page,'maplibre');await add([-9.1495,38.75]);
  await page.waitForFunction(()=>!document.body.textContent.includes('Finding the mapped path…'));
- await approach.getByText('Draw new section',{exact:true}).click();
  await add([-9.149,38.7505]);await approach.getByRole('button',{name:'Save complete path',exact:true}).click();
  await page.getByText('Independent trail fixture Sector approach 1',{exact:true}).first().waitFor();
  assert.equal(fixture.access.approaches[0].name,'Independent trail fixture Sector approach 1');assert.deepEqual(fixture.access.approaches[0].segments[0].sections.map(v=>v.mode),['FOLLOW','FREE']);

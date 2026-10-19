@@ -48,6 +48,8 @@ try{
       const json=value=>route.fulfill({contentType:'application/json',body:JSON.stringify(value)});
       if(path==='/api/v1/rockdev/path-network')return json({sections:[],nextCursor:null});
       if(path==='/api/v2/rockdev/osm/contributions')return json([]);
+      if(path==='/api/v3/rockdev/osm/contributions')return json({items:[{kind:'POINT',id:candidate.id,title:'Synthetic access point',state:candidate.state,updatedAt:at,
+        createdBy:actor,subject:null,verification:null,osmUrl:null}],limited:false});
       if(!path.startsWith('/api/v1/rockdev/osm/'))return route.continue();
       report.requests.push({method:request.method(),path});
       if(path.endsWith('/capabilities'))return json({canReview:scenario.curator,canPublish:scenario.curator,publishingEnabled:true,origin});
@@ -72,12 +74,12 @@ try{
       return json(candidate);
     });
     try{
+      // The old Paths > OSM link opens the OpenStreetMap destination.
       await page.goto(fixture.base+'/?panel=paths&pathView=osm');
       if(scenario.curator){
         await page.getByText(t('Shared OSM account')+': '+(scenario.connected?'Synthetic shared mapper':t('Unavailable')),{exact:true}).waitFor();
         assert.equal(await page.getByRole('button',{name:/Connect OSM account|Reconnect OSM account|Ligar conta OSM|Voltar a ligar conta OSM/}).count(),0);
-        await page.getByRole('combobox',{name:t('OSM contribution'),exact:true}).click();
-        await page.locator('.ant-select-dropdown:visible').getByText('Synthetic access point · READY',{exact:true}).click();
+        await page.locator('.osm-workspace .ant-list-item',{hasText:'Synthetic access point'}).getByRole('button').first().click();
         await page.getByLabel(t('Changeset comment'),{exact:true}).fill('Validate a synthetic access point in the isolated browser fixture');
         await page.getByRole('checkbox',{name:t('I may release these facts and this geometry publicly under the OSM contributor terms. Private notes, photographs and raw tracks are excluded.')}).check();
         await page.getByRole('button',{name:t('Prepare exact changes'),exact:true}).click();

@@ -4,6 +4,7 @@ import {pathDifficulty,type ApproachCoordinate,type ApproachSection} from '@topo
 import {trailColor} from './trail-map.js';
 import type {ApproachDrawing} from './approach-drawing.js';
 import {approachSnapRadiusRing} from './approach-drawing.js';
+import {drawingSource} from './approach-auto-drawing.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
 import {useLanguage} from './language.js';
 
@@ -11,6 +12,7 @@ export type ApproachMapState={
   center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
   endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
+  /** Segment ids that already exist, so the map can tell followed RockDev trails from new drawing. */existing?:string[];
 };
 export type ApproachMapVertex=import('./map-line-draft.js').MapLineVertex;
 export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
@@ -25,9 +27,12 @@ export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditi
 
 export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCollection;vertices:ApproachMapVertex[]}{
   const features:GeoJSON.Feature[]=[],vertices:ApproachMapVertex[]=[];
-  const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE',color?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(color?{color}:{})},geometry:{type:'LineString',coordinates}});};
-  state.drawing?.sections.forEach(section=>line('section',section.coordinates,section.mode,section.mode==='FREE'?trailColor(pathDifficulty([section]).difficulty):undefined));
-  if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE',trailColor(pathDifficulty([{mode:'FREE',coordinates:state.drawing.anchors,...(state.drawing.activePath?{path:state.drawing.activePath}:{})}]).difficulty));
+  const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE',color?:string,source?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(color?{color}:{}),...(source?{source}:{})},geometry:{type:'LineString',coordinates}});};
+  const existing=new Set(state.existing??[]);
+  // New drawing is dashed orange; followed RockDev and OSM paths are solid in their own colours.
+  state.drawing?.sections.forEach(section=>{const source=drawingSource(section,existing);
+    line('section',section.coordinates,section.mode,source==='NEW'?'#d9822b':section.mode==='FREE'?trailColor(pathDifficulty([section]).difficulty):undefined,source.toLowerCase());});
+  if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE','#d9822b','new');
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode);
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});

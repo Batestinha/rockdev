@@ -74,7 +74,6 @@ try{
       assert.equal(await page.locator('[data-approach-vertex]').count(),0);checks.push('Parking placement uses the existing map and cancel removes its handles');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();const panel=page.getByRole('region',{name:'Draw a complete Sector approach',exact:true});
       await panel.waitFor();await singleMap();
-      await panel.getByText('Draw new section',{exact:true}).click();
       const initialArrival=await click(30,30);await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();
       const drawingBeforeZoom=await page.evaluate(()=>window.accessFixture.history);
       for(const zoom of [18,16,17]){

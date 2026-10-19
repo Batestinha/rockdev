@@ -55,4 +55,12 @@ export const portugueseOsm:Record<string,string>={
   'This edit changes too many existing nodes at once. Make smaller edits.':'Esta edição altera demasiados nós existentes de uma vez. Faça edições mais pequenas.',
   'Keep or move only nodes of this way.':'Mantenha ou mova apenas nós desta via.','Keep a closed way closed.':'Mantenha fechada uma via fechada.',
   'Download the complete way before removing nodes.':'Descarregue a via completa antes de remover nós.','Download the complete way before deleting it.':'Descarregue a via completa antes de a eliminar.',
+  // Unified drawing
+  'Place points along the way. Where a RockDev trail or a mapped path exists, the drawing follows it; elsewhere your points become a new RockDev trail.':
+    'Coloque pontos ao longo do caminho. Onde existe um trilho RockDev ou um caminho cartografado, o desenho segue-o; no resto, os seus pontos tornam-se um novo trilho RockDev.',
+  '{followed} on existing paths · {fresh} new':'{followed} em caminhos existentes · {fresh} novos','Drawn sections':'Troços desenhados',
+  'Mapped path · OSM':'Caminho cartografado · OSM','RockDev trail':'Trilho RockDev','New · RockDev trail':'Novo · trilho RockDev','Connector':'Ligação',
+  'Draw my own line here':'Desenhar a minha linha aqui','Follow the mapped path':'Seguir o caminho cartografado','No mapped path follows this section.':'Nenhum caminho cartografado segue este troço.',
+  'Saving creates {metres} of new RockDev trail. You can add its OpenStreetMap details and contribute it later.':'Ao guardar, cria {metres} de novo trilho RockDev. Pode acrescentar os dados para o OpenStreetMap e contribuir mais tarde.',
+  'A designated OSM curator must review and publish contributions.':'Um curador OSM designado tem de rever e publicar as contribuições.',
 };

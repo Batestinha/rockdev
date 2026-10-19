@@ -6,16 +6,17 @@ import maplibregl,{type GeoJSONSource,type Map as MapLibreMap,type Marker} from 
 import {type ApproachCoordinate,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {catalogStyle} from './PlaceMap.js';
 import {approachSnapRadiusRing,type ApproachDrawing} from './approach-drawing.js';
+import {drawingSource} from './approach-auto-drawing.js';
 
 export function ApproachMap(props:ComponentProps<typeof StandaloneApproachMap>){
   const workspace=useContext(WorkspaceApproachMapContext);
   const {catalog:_catalog,online:_online,onError:_onError,...state}=props;
   return workspace?<WorkspaceApproachMapControls {...state} onMapChange={workspace}/>:<StandaloneApproachMap {...props}/>;
 }
-function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,freeFinalEndpoint=false,freeStart=false,radiusMetres,endpoints=[],footprint,onPick,onDrag,onError}:{
+function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],readOnly=false,free,freeFinalEndpoint=false,freeStart=false,radiusMetres,endpoints=[],footprint,existing,onPick,onDrag,onError}:{
   catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
   free?:boolean;freeFinalEndpoint?:boolean;freeStart?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
-  comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;
+  comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;existing?:string[];
   footprint?:GeoJSON.Polygon;onPick:(coordinate:ApproachCoordinate)=>void;
   onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;onError?:(message:string)=>void;
 }){
@@ -34,9 +35,11 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparis
       instance.addSource('approach-edit',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
       instance.addLayer({id:'approach-radius',type:'fill',source:'approach-edit',filter:['==',['get','kind'],'radius'],paint:{'fill-color':'#37886c','fill-opacity':0.16}});
       instance.addLayer({id:'approach-sector',type:'line',source:'approach-edit',filter:['==',['get','kind'],'sector'],paint:{'line-color':'#57725d','line-width':2,'line-dasharray':[3,2]}});
-      instance.addLayer({id:'approach-lines',type:'line',source:'approach-edit',filter:['in',['get','kind'],['literal',['section','anchors','candidate']]],
+      instance.addLayer({id:'approach-lines',type:'line',source:'approach-edit',filter:['all',['in',['get','kind'],['literal',['section','anchors','candidate']]],['!=',['get','source'],'new']],
         paint:{'line-color':['match',['get','kind'],'candidate','#d18b28','anchors','#888888',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']],
           'line-width':['match',['get','kind'],'candidate',5,3]}});
+      instance.addLayer({id:'approach-new',type:'line',source:'approach-edit',filter:['all',['in',['get','kind'],['literal',['section','anchors']]],['==',['get','source'],'new']],
+        paint:{'line-color':'#d9822b','line-width':3.5,'line-dasharray':[2,1.5]}});
       setReady(n=>n+1);
     });
     instance.on('click',event=>{
@@ -51,9 +54,10 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparis
   useEffect(()=>{
     const instance=map.current,source=instance?.getSource('approach-edit') as GeoJSONSource|undefined;if(!instance||!source)return;
     const features:GeoJSON.Feature[]=[];
-    const line=(kind:string,coordinates:ApproachCoordinate[],mode:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode},geometry:{type:'LineString',coordinates}});};
-    drawing?.sections.forEach(s=>line('section',s.coordinates,s.mode));
-    if(drawing&&free&&drawing.anchors.length>=2)line('anchors',drawing.anchors,'FREE');
+    const line=(kind:string,coordinates:ApproachCoordinate[],mode:string,source?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(source?{source}:{})},geometry:{type:'LineString',coordinates}});};
+    const known=new Set(existing??[]);
+    drawing?.sections.forEach(s=>line('section',s.coordinates,s.mode,drawingSource(s,known).toLowerCase()));
+    if(drawing&&free&&drawing.anchors.length>=2)line('anchors',drawing.anchors,'FREE','new');
     if(candidate)line('candidate',candidate.coordinates,candidate.mode);
     for(const coordinates of comparisonPaths)line('candidate',coordinates,'FREE');
     if(footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:footprint});
@@ -77,7 +81,7 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparis
         vertex(point,`Free vertex ${index+1}: drag or use arrow keys`,{section,index});
     }));
     drawing?.anchors.forEach((point,index)=>vertex(point,`Path anchor ${index+1}`,!readOnly&&onDrag&&free&&(index>0||freeStart&&!drawing?.sections.length)?{section:-1,index}:undefined));
-  },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,freeFinalEndpoint,freeStart,radiusMetres,endpoints,footprint,ready]);
+  },[drawing,candidate,comparisonPaths,readOnly,onDrag,free,freeFinalEndpoint,freeStart,radiusMetres,endpoints,footprint,existing,ready]);
   const [locationError,setLocationError]=useState<string>();
   return <div className="approach-map-group">
     <div ref={container} className="approach-map" role="region" aria-label={t("Approach drawing map")}/>

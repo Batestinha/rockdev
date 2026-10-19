@@ -1135,8 +1135,10 @@ export function PlaceMap({
       instance.addSource('rockdev-approach-draft',{type:'geojson',data:approachDraft.data});
       instance.addLayer({id:'rockdev-approach-radius',type:'fill',source:'rockdev-approach-draft',filter:['==',['get','kind'],'radius'],paint:{'fill-color':'#37886c','fill-opacity':.16}});
       instance.addLayer({id:'rockdev-approach-sector',type:'line',source:'rockdev-approach-draft',filter:['==',['get','kind'],'sector'],paint:{'line-color':'#57725d','line-width':2,'line-dasharray':[3,2]}});
-      instance.addLayer({id:'rockdev-approach-lines',type:'line',source:'rockdev-approach-draft',filter:['in',['get','kind'],['literal',['section','anchors','candidate']]],paint:{
+      instance.addLayer({id:'rockdev-approach-lines',type:'line',source:'rockdev-approach-draft',filter:['all',['in',['get','kind'],['literal',['section','anchors','candidate']]],['!=',['get','source'],'new']],paint:{
         'line-color':['coalesce',['get','color'],['match',['get','kind'],'candidate','#d18b28','anchors','#777777',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']]],'line-width':['match',['get','kind'],'candidate',5,3]}});
+      instance.addLayer({id:'rockdev-approach-new',type:'line',source:'rockdev-approach-draft',filter:['all',['in',['get','kind'],['literal',['section','anchors']]],['==',['get','source'],'new']],
+        paint:{'line-color':['coalesce',['get','color'],'#d9822b'],'line-width':3.5,'line-dasharray':[2,1.5]}});
       source=instance.getSource('rockdev-approach-draft') as GeoJSONSource;
     }
     source?.setData(approachDraft?.data??{type:'FeatureCollection',features:[]});

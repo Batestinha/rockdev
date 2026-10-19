@@ -28,6 +28,7 @@ export function OsmStatusAlerts({cap,account,online}:{cap:OsmCapabilities;accoun
  const {t,tm}=useLanguage();return <>
   {!online?<Alert type="info" message={t('Reconnect to review current OSM data. Your trails remain available offline.')}/>:null}
   {cap.canPublish?<Typography.Text type="secondary">{t('Shared OSM account')}: {account?.displayName??t('Unavailable')}</Typography.Text>:null}
+  {online&&cap.origin&&!cap.canReview?<Alert type="info" message={t('A designated OSM curator must review and publish contributions.')}/>:null}
   {cap.canPublish&&account&&!account.connected?<Alert type="info" message={t('The shared OSM account is unavailable. Contact the RockDev administrator.')}/>:null}
   {online&&!cap.publishingEnabled&&cap.origin?<Alert type="info" message={t('OSM publishing is disabled. Reviews can be prepared and retained.')}/>:null}
   {cap.origin==='https://master.apis.dev.openstreetmap.org'?<Alert type="warning" message={t('OSM test server: contributions here only change the sandbox map.')}/>:null}
