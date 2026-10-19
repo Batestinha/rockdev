@@ -10,7 +10,10 @@ import {commitField,focusField,readField,releaseField} from './collaboration-api
 import {saveConnectedDraft,clearConnectedDraft} from './connected-draft-store.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 
-export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>;close():void}
+export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>;close():void;
+  /** Closes the current drawing, waits for its verification, then opens the next problem. A failed verification keeps the next problem closed. */
+  switchTo(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>}
+export type DrawpileTarget={problemId:string;photoId:string;closing:boolean;canvasReady:boolean};
 type Target={problemId:string;photoId:string;abort:AbortController;launch?:RockdevEditorLaunchResponse;closing?:boolean;onChanged?:()=>void};
 
 function LoadingPhoto({photoId}:{photoId:string}){
@@ -24,7 +27,8 @@ function LoadingPhoto({photoId}:{photoId:string}){
     error?<Alert type="warning" message={tm(error)}/>:<Spin/>;
 }
 
-export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void}>(function DrawpileWorkflowEditor({readinessVersion,onChanged},ref){
+export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void;
+  onTarget?:(target:DrawpileTarget|undefined)=>void;onSidebarHost?:(host:HTMLElement|null)=>void}>(function DrawpileWorkflowEditor({readinessVersion,onChanged,onTarget,onSidebarHost},ref){
   const offline=useRockdevOffline();
   const {t,language,tm}=useLanguage(),frame=useRef<HTMLIFrameElement>(null),[workflowId,setWorkflowId]=useState(()=>crypto.randomUUID());
   const currentWorkflow=useRef(workflowId);currentWorkflow.current=workflowId;
@@ -34,6 +38,11 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   const [canvasReady,setCanvasReady]=useState(false),[error,setError]=useState<string>(),[phase,setPhase]=useState('Opening problem…');
   const waiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]),wakeLayer=useRef<(()=>void)|undefined>(undefined);
   const changed=useRef(onChanged);changed.current=onChanged;
+  // Resolved once the current drawing is closed and verified; rejected if verification is still pending.
+  const closedWaiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]);
+  const settleClosed=(error?:Error)=>{for(const waiter of closedWaiters.current.splice(0))if(error)waiter.reject(error);else waiter.resolve();};
+  const targetListener=useRef(onTarget);targetListener.current=onTarget;
+  useEffect(()=>{targetListener.current?.(visible?{problemId:visible.problemId,photoId:visible.photoId,closing:visible.closing===true,canvasReady}:undefined);},[visible,canvasReady]);
   const send=useCallback((command:RockdevDrawpileParentCommand extends infer T ? T extends RockdevDrawpileParentCommand ? Omit<T,'schemaVersion'|'contract'|'workflowId'> : never : never)=>{
     const message=RockdevDrawpileParentCommandSchema.parse({...command,schemaVersion:1,contract:ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,workflowId:currentWorkflow.current});
     frame.current?.contentWindow?.postMessage(message,ROCKDEV_DRAWPILE_ORIGIN);
@@ -99,11 +108,11 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
     for(const waiter of waiters.current.splice(0))waiter.reject(Error('Editor opening cancelled. The draft is retained.'));
     if(current.launch&&broken.current){
       target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();
-      void finishProblemEditor(current.problemId,current.launch.launchId).then(()=>(current.onChanged??changed.current)())
-        .catch(()=>{setError('Drawing verification is pending.');(current.onChanged??changed.current)();});
+      void finishProblemEditor(current.problemId,current.launch.launchId).then(()=>{(current.onChanged??changed.current)();settleClosed();})
+        .catch(()=>{setError('Drawing verification is pending.');(current.onChanged??changed.current)();settleClosed(Error('Drawing verification is pending.'));});
     }else if(current.launch){current.closing=true;setVisible({...current});setPhase('Disconnecting drawing…');setCanvasReady(false);
       send({type:'DISCONNECT',launchId:current.launch.launchId,problemId:current.problemId});
-    }else {target.current=undefined;setVisible(undefined);setError(undefined);if(initialError)reset();}
+    }else {target.current=undefined;setVisible(undefined);setError(undefined);if(initialError)reset();settleClosed();}
   },[initialError,send]);
   useEffect(()=>{
     const receive=(event:MessageEvent)=>{
@@ -126,14 +135,24 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
       else if(message.type==='REQUEST_CLOSE')close();
       else if(message.type==='DISCONNECTED'){
         const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);
-        void finishProblemEditor(current.problemId,launch.launchId).then(()=>(current.onChanged??changed.current)()).catch(caught=>{
-          setError(caught instanceof Error?caught.message:'Drawing verification is pending.');(current.onChanged??changed.current)();
+        void finishProblemEditor(current.problemId,launch.launchId).then(()=>{(current.onChanged??changed.current)();settleClosed();}).catch(caught=>{
+          const message=caught instanceof Error?caught.message:'Drawing verification is pending.';
+          setError(message);(current.onChanged??changed.current)();settleClosed(Error(message));
         });
       }
     };
     window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);
   },[close,saveColor]);
-  useImperativeHandle(ref,()=>({close,open:async(problemId,photoId,onChanged)=>{
+  const openRef=useRef<DrawpileWorkflowHandle['open']>(async()=>undefined);
+  useImperativeHandle(ref,()=>({close,switchTo:async(problemId,photoId,onChanged)=>{
+    if(target.current){
+      if(target.current.problemId===problemId)return;
+      const closed=new Promise<void>((resolve,reject)=>closedWaiters.current.push({resolve,reject}));
+      close();await closed;
+    }
+    await openRef.current(problemId,photoId,onChanged);
+  },open:(problemId,photoId,onChanged)=>openRef.current(problemId,photoId,onChanged)}),[close]);
+  openRef.current=async(problemId,photoId,onChanged)=>{
     if(target.current)throw Error('Finish the current drawing before opening another problem.');
     const current:Target={problemId,photoId,abort:new AbortController(),...(onChanged?{onChanged}:{})};target.current=current;setVisible(current);setCanvasReady(false);setError(undefined);setPhase('Opening problem…');
     const signal=current.abort.signal,mutationId=crypto.randomUUID();
@@ -160,7 +179,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
         }
       }
     }catch(caught){if(!signal.aborted)setError(caught instanceof Error?caught.message:'Could not open the topo editor.');}
-  }}),[initialError,send,close]);
+  };
   useEffect(()=>()=>{
     const current=target.current;current?.abort.abort();wakeLayer.current?.();
     for(const waiter of waiters.current.splice(0))waiter.reject(Error('The topo workflow was closed.'));
@@ -173,6 +192,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
     {/* The shared, preloaded editor must sit above the photo-replacement dialog that opened it. */}
     <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" zIndex={2000} className="drawpile-workflow-modal"
       maskClosable={false} keyboard={!visible?.closing} onCancel={close} footer={null}>
+      <div className="drawpile-workflow-workspace">
       <div className="drawpile-workflow-surface" aria-busy={!canvasReady}>
         {entry?<iframe key={workflowId} ref={frame} title={t('Problem drawing canvas')} allow="cross-origin-isolated"
           src={`${entry}?workflow=${encodeURIComponent(workflowId)}&locale=${language==='pt'?'pt_PT':'en_US'}`} referrerPolicy="no-referrer"
@@ -183,9 +203,13 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
             {visible.closing?<Button onClick={()=>{
               const current=target.current;if(!current?.launch)return;
               const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();
-              void finishProblemEditor(current.problemId,launch.launchId).then(()=>(current.onChanged??changed.current)()).catch(()=>changed.current());
+              void finishProblemEditor(current.problemId,launch.launchId).then(()=>{(current.onChanged??changed.current)();settleClosed();})
+                .catch(()=>{changed.current();settleClosed(Error('Drawing verification is pending.'));});
             }}>{t('Close editor and verify drawing')}</Button>:null}
           </Space></div>:null}
+      </div>
+      {/* The owning photo panel portals its problem list and the selected problem's details here. */}
+      <aside className="drawpile-workflow-sidebar" ref={onSidebarHost} aria-label={t('Problems on this photo')}/>
       </div>
     </Modal>
   </>;

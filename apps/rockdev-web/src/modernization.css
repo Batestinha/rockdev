@@ -178,3 +178,13 @@ button,input,select,textarea { font:inherit; }
   .app-shell-account-content .app-shell-mobile-workspace-actions .ant-btn { color:#e8f4ee; }
   .applied-filter-chips { margin-left:164px; }
 }
+/* Topo editor: the canvas and the photo's problems share one workspace. */
+.drawpile-workflow-workspace { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,320px); gap:12px; min-height:0; }
+.drawpile-workflow-sidebar { overflow-y:auto; max-height:calc(100dvh - 160px); padding-right:4px; }
+.drawpile-workflow-sidebar:empty { display:none; }
+.drawpile-workflow-workspace:has(.drawpile-workflow-sidebar:empty) { grid-template-columns:minmax(0,1fr); }
+.topo-workspace-sidebar .ant-btn-block { display:flex; justify-content:space-between; align-items:center; height:auto; min-height:40px; white-space:normal; text-align:left; }
+@media (max-width:800px), (max-width:1000px) and (max-height:500px) {
+  .drawpile-workflow-workspace { grid-template-columns:minmax(0,1fr); }
+  .drawpile-workflow-sidebar { max-height:40dvh; }
+}

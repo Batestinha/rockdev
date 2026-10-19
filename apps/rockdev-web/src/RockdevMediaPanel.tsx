@@ -11,6 +11,7 @@ import {
 } from "antd";
 import { Archive, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {TopoPreview} from "./TopoPreview.js";
 import {useDrawpileWorkflow} from './DrawpileWorkflowContext.js';
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
@@ -119,7 +120,6 @@ export function RockdevMediaPanel({
   const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
   const [recentActivity,setRecentActivity]=useState<string[]>([]);
   const [problemTarget, setProblemTarget] = useState<{ drawing?: Drawing; photoId: string; problem?: RockdevProblemRecordV3 }>();
-  const [editorChoices, setEditorChoices] = useState<RockdevProblemRecordV3[]>();
   const [deleteTarget, setDeleteTarget] = useState<string>();
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean }>();
   const [replacementTarget, setReplacementTarget] = useState<{ photoId: string; draft?: RockdevPhotoReplacementDraft }>();
@@ -201,12 +201,28 @@ export function RockdevMediaPanel({
     try {
       const sourcePhoto=photoId??media?.boulders.flatMap(b=>b.photos).find(p=>p.drawing?.problems.some(problem=>problem.id===problemId))?.id;
       if(!sourcePhoto)throw Error('Refresh this photo before opening its problem draft.');
-      await workflowEditor.open(problemId,sourcePhoto);
+      await workflowEditor.switchTo(problemId,sourcePhoto);
     } catch (caught) {
       setEditorError(caught instanceof Error ? caught.message : "Could not open topo editor");
     }
   };
 
+  /** Add problem creates a lightweight draft and goes straight to drawing; details are filled in beside the canvas. */
+  const pendingAdd=useRef<{photoId:string;mutationId:string;observedAt:string}|undefined>(undefined);
+  const addProblem=async(photoId:string,drawing?:Drawing)=>{
+    if(busy)return;setBusy(true);setError(undefined);
+    try{
+      if(pendingAdd.current?.photoId!==photoId)pendingAdd.current={photoId,mutationId:crypto.randomUUID(),observedAt:new Date().toISOString()};
+      const {mutationId,observedAt}=pendingAdd.current;
+      const result=await createProblemDraft(drawing?{drawingDocumentId:drawing.id}:{photoId},{mutationId,problemName:null,description:'',observedAt,characteristics:[]});
+      pendingAdd.current=undefined;reload();await launchEditor(result.problemId,photoId);
+    }catch(caught){setError(caught instanceof Error?caught.message:"Could not add the problem");}
+    finally{setBusy(false);}
+  };
+  const editorPhoto=workflowEditor.target?media?.boulders.flatMap(boulder=>boulder.photos).find(photo=>photo.id===workflowEditor.target!.photoId):undefined;
+  const editorProblems=editorPhoto?.drawing?.problems.filter(problem=>problem.archiveState==='ACTIVE')
+    .toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[];
+  const editorProblem=editorProblems.find(problem=>problem.id===workflowEditor.target?.problemId);
   useEffect(()=>{
     if(!offline.online)return;
     return subscribePlaceCollaboration(placeId,{
@@ -388,15 +404,14 @@ export function RockdevMediaPanel({
                 <Space wrap className="photo-card-actions">
                   {photo.canAddProblem ?
                     <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
-                      onClick={() => openProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
+                      onClick={() => void addProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
                   {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
                     <Button icon={<PenLine size={16} />} disabled={busy} onClick={() => {
-                      const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE");
-                      if (active.length === 1) {
-                        void launchEditor(active[0]!.id,photo.id).catch((caught) => {
-                          setError(caught instanceof Error ? caught.message : "Could not open topo editor");
-                        });
-                      } else setEditorChoices(active);
+                      // Open on the first unfinished problem; the editor's problem list switches between the rest.
+                      const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE")
+                        .toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}));
+                      const first=active.find(problem=>!problem.complete)??active[0];
+                      if(first)void launchEditor(first.id,photo.id);
                     }}>{t("Open topo editor")}</Button> : null}
                   {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
                     onClick={() => setDeleteTarget(photo.id)}>{t("Delete photo")}</Button> : null}
@@ -432,6 +447,18 @@ export function RockdevMediaPanel({
     })}</Space>:null}
     {recentActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
       {recentActivity.join(" · ")}</Typography.Text>:null}
+    {workflowEditor.sidebarHost&&workflowEditor.target?createPortal(<Space direction="vertical" className="topo-workspace-sidebar" style={{width:'100%'}}>
+      <Typography.Text strong>{t("Problems on this photo")}</Typography.Text>
+      {editorProblems.map((problem,index)=><Button key={problem.id} block type={problem.id===workflowEditor.target?.problemId?'primary':'default'}
+        aria-current={problem.id===workflowEditor.target?.problemId?'true':undefined} disabled={busy||workflowEditor.target?.closing===true}
+        onClick={()=>void launchEditor(problem.id,workflowEditor.target!.photoId)}>
+        <span>{problem.problemName?.trim()||t("Problem {number}",{number:index+1})}</span>
+        <Tag color={problem.complete?'green':'warning'}>{t(problem.id===workflowEditor.target?.problemId&&workflowEditor.target?.closing?'Verifying drawing':problem.complete?'Complete':'Draft')}</Tag></Button>)}
+      {editorPhoto?.canAddProblem?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addProblem(editorPhoto.id,editorPhoto.drawing)}>{t("Add another problem")}</Button>:null}
+      {editorProblem?<CollaborativeProblemEditor key={editorProblem.id} problem={editorProblem} onActivity={reload}/>:<Skeleton active/>}
+      <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
+      {error?<Alert type="warning" message={tm(error)}/>:null}
+    </Space>,workflowEditor.sidebarHost):null}
     <Modal className="workflow-editor" title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
       footer={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
         <Button icon={<PenLine size={15}/>} onClick={()=>{
@@ -455,20 +482,6 @@ export function RockdevMediaPanel({
       </Form>
     </Modal>
 
-    <Modal title={t("Choose a problem to edit")} open={editorChoices !== undefined} footer={null}
-      onCancel={() => setEditorChoices(undefined)} destroyOnHidden>
-      <Space direction="vertical" className="site-detail-stack">
-        {editorChoices?.map((problem) => <Button key={problem.id} icon={<PenLine size={15} />}
-          onClick={() => {
-            setEditorChoices(undefined);
-            const photoId=media?.boulders.flatMap(boulder=>boulder.photos)
-              .find(photo=>photo.drawing?.problems.some(candidate=>candidate.id===problem.id))?.id;
-            void launchEditor(problem.id,photoId).catch((caught) => {
-              setError(caught instanceof Error ? caught.message : "Could not open topo editor");
-            });
-          }}>{problem.presentationName}</Button>)}
-      </Space>
-    </Modal>
 
     <Modal title={t("Delete photo")} open={deleteTarget !== undefined} okText={t("Delete photo")} okButtonProps={{ danger: true }}
       confirmLoading={busy} onOk={() => void submitDelete()}

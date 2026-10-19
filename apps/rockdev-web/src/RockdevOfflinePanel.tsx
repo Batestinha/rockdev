@@ -1,12 +1,13 @@
 import {WorkflowHeading,WorkflowSection} from './WorkflowSurface.js';
 import { NationalMapPackPanel } from "./NationalMapPackPanel.js";
-import { Alert, Button, Card, Form, Input, Modal, Space, Switch, Tag, Typography } from "antd";
+import { Alert, Button, Card, Form, Input, Modal, Space, Tag, Typography } from "antd";
 import { Cloud, CloudOff, LockKeyhole, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { MapLayerDescriptor, RockdevCurrentMapCatalog } from "@topomare/rockdev-contracts";
 import type { MountedNationalMapPack } from "./offline-pmtiles.js";
 import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import { offlineEntryNeedsAttention } from "./offline-attention.js";
 import {useLanguage} from "./language.js";
 
 export interface RockdevMapViewport {
@@ -36,6 +37,7 @@ export function RockdevOfflinePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [form] = Form.useForm<{ pin: string; confirmation?: string }>();
+  const attention=offline.queue.filter(offlineEntryNeedsAttention).length;
   const submit = async () => {
     const values = await form.validateFields();
     if (modal === "SETUP" && values.pin !== values.confirmation) {
@@ -58,35 +60,37 @@ export function RockdevOfflinePanel({
 
   return (
     <Card size="small" className="offline-panel">
-      <WorkflowHeading title={t("Your field workspace")} description={t("Prepare downloads, protect this device and reconcile saved work.")}/>
-      <WorkflowSection title={t("Saved work and sync")} description={t("A local draft, a server save and publication are separate steps.")}>
+      <WorkflowHeading title={t("Offline")} description={t("Save areas for use without a connection and see whether your work has reached Rockdev.")}/>
+      <WorkflowSection title={t("Areas")}>
+        {(mapCatalog?.schemaVersion===4||mapCatalog?.schemaVersion===5||mapCatalog?.schemaVersion===6)?<NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
+          viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
+          onRequestUnlock={()=>setModal(offline.configured?"UNLOCK":"SETUP")}
+          {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/>:
+          <Typography.Text type="secondary">{t("Offline areas are unavailable until the map catalogue loads.")}</Typography.Text>}
+      </WorkflowSection>
+      <WorkflowSection title={t("Your saved work")} description={t("Changes are saved on this device first, then wait to sync until Rockdev confirms them.")}>
         <div className="workflow-summary" role="status">
           {offline.online ? <Tag icon={<Cloud size={13}/>} color="green">{t("Online")}</Tag>:<Tag icon={<CloudOff size={13}/>} color="orange">{t("Offline")}</Tag>}
-          <Tag>{offline.pendingCount} {t("queued")}</Tag>
-          {offline.unlocked ? <Tag color="blue">{t("Encrypted workspace unlocked")}</Tag>:null}
+          <Tag color={offline.pendingCount?"orange":"green"}>{offline.pendingCount?t("{count} waiting to sync",{count:offline.pendingCount}):t("Everything saved in Rockdev")}</Tag>
+          {attention?<Tag color="red">{t("{count} need attention",{count:attention})}</Tag>:null}
         </div>
         {offline.unlocked?<Space wrap style={{marginTop:12}}>
-          <Button type="primary" icon={<RefreshCw size={16}/>} loading={offline.syncing} disabled={!offline.online} onClick={()=>void offline.sync()}>{t("Sync Rockdev drafts")}</Button>
+          <Button type="primary" icon={<RefreshCw size={16}/>} loading={offline.syncing} disabled={!offline.online||!offline.pendingCount} onClick={()=>void offline.sync()}>{t("Sync now")}</Button>
           <RockdevOfflineQueue/>
-          <Button disabled={!offline.online} onClick={()=>void offline.cacheWorkspace().catch((error:unknown)=>setError(error instanceof Error?error.message:t("Could not refresh saved places")))}>{t("Refresh saved places")}</Button>
         </Space>:null}
         {offline.status?<Typography.Paragraph type="secondary" role="status">{tm(offline.status)}</Typography.Paragraph>:null}
         {error?<Alert type="error" showIcon message={tm(error)}/>:null}
       </WorkflowSection>
-      <WorkflowSection title={t("Device protection")}>
+      <WorkflowSection title={t("Device protection")} description={t("A PIN encrypts drafts, saved places and protected media on this device.")}>
         {offline.checkingSupport?<Alert type="info" showIcon message={t("Checking protected offline storage…")}/>:
           !offline.supported?<Alert type="warning" showIcon message={t("This browser cannot provide protected offline storage.")}/>:
           !offline.configured?<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("SETUP")}>{t("Enable offline access")}</Button>:
           !offline.unlocked?<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("UNLOCK")}>{t("Unlock offline workspace")}</Button>:<Space direction="vertical" className="site-detail-stack">
-            <Button onClick={offline.lock}>{t("Lock")}</Button>
-            <Space><Switch aria-label={t("Allow large media sync on mobile data")} checked={offline.mobileDataAllowed===true} loading={offline.unlocked&&offline.mobileDataAllowed===undefined} onChange={checked=>void offline.setMobileDataAllowed(checked)}/><Typography.Text>{t("Allow large media sync on mobile data")}</Typography.Text></Space>
+            <Space wrap><Button onClick={offline.lock}>{t("Lock")}</Button>
+              <Button disabled={!offline.online} onClick={()=>void offline.cacheWorkspace().catch((error:unknown)=>setError(error instanceof Error?error.message:t("Could not refresh saved places")))}>{t("Refresh saved places")}</Button></Space>
+            <Typography.Text type="secondary">{t("Mobile data use is set in Preferences.")}</Typography.Text>
             {offline.persistence==="BEST_EFFORT"?<Alert type="warning" showIcon message={t("Browser storage is best-effort")} description={t("Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure.")}/>:null}
           </Space>}
-      </WorkflowSection>
-      <WorkflowSection title={t("Downloaded maps")} description={t("Check coverage and storage before going into the field.")}>
-        {(mapCatalog?.schemaVersion===4||mapCatalog?.schemaVersion===5||mapCatalog?.schemaVersion===6)?<NationalMapPackPanel key={offline.actorId} catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} layers={layers} mapRevision={mapRevision} sourceSha256={sourceSha256} basemap={basemap}
-          viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
-          {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/>:null}
       </WorkflowSection>
       <Modal title={t(modal === "SETUP" ? "Enable RockDev offline access" : "Unlock offline workspace")}
         open={modal !== undefined} confirmLoading={busy} onOk={() => void submit()}

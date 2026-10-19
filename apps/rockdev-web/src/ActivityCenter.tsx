@@ -8,19 +8,12 @@ import {loadScanningNotifications,scanningRequest} from './scanning-plan-api.js'
 import {loadScanningSelections} from './scanning-selections-api.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import type {RockdevOfflineQueueEntry} from './offline-storage.js';
+import {offlineEntryNeedsAttention,offlineEntryStage} from './offline-attention.js';
 import {useWorkFeed} from './MyWorkPanel.js';
 import {requestWorkspaceOpen,workItemOpenRequest} from './workspace-open.js';
 
 type Notification=z.infer<typeof ScanningNotificationSchema>;
 type Bucket='attention'|'running'|'recent';
-const attentionStages=new Set(['FAILED','QUARANTINED','NEEDS_REVIEW']);
-export function offlineEntryStage(entry:RockdevOfflineQueueEntry):string|undefined{
-  return entry.receipt&&'stage' in entry.receipt?String(entry.receipt.stage):undefined;
-}
-/** Failed, quarantined or review-blocked device changes, and repeated submission errors without a receipt. */
-export function offlineEntryNeedsAttention(entry:RockdevOfflineQueueEntry):boolean{
-  const stage=offlineEntryStage(entry);return stage?attentionStages.has(stage):!!entry.error&&entry.attempts>0;
-}
 const workKindLabel:Record<WorkItemV1['kind'],string>={RECENT_EDIT:'Edited',NEEDS_PHOTOS:'Needs photos',INCOMPLETE_TOPO:'Incomplete topo',
   OSM_CONTRIBUTION:'OSM contribution',PUBLICATION:'RockDB',SCAN:'Scan',DRAWING_VERIFICATION:'Drawing'};
 const activityKinds=new Set<WorkItemV1['kind']>(['PUBLICATION','SCAN','DRAWING_VERIFICATION']);

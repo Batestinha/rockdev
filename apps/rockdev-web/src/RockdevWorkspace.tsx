@@ -6,7 +6,7 @@ import {PreferencesPanel} from './PreferencesPanel.js';
 import {MapToolbar,type MapToolKey} from './MapToolbar.js';
 import {AppliedFilterChips,ResultsFilters,type ResultsFilterActions,type ResultsFilterState} from './ResultsFilters.js';
 import {subscribeWorkspaceOpen,type WorkspaceOpenRequest} from './workspace-open.js';
-import {offlineEntryNeedsAttention} from './ActivityCenter.js';
+import {offlineEntryNeedsAttention} from './offline-attention.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
 import {TaskSections} from './TaskSections.js';
 import {deferredWorkflow,workflowChunkUrl} from './deferred-workflow.js';

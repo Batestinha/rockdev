@@ -238,48 +238,49 @@ try{
   });
  }else{
  await step('prepare-and-save-area-with-photos',async()=>{
-  const area=page.locator('.ant-card').filter({has:page.getByText('Save this area',{exact:true})}).last();
+  const area=page.locator('.offline-area-flow').last();
+  const openAdvanced=async()=>{const header=area.getByRole('button',{name:'Advanced',exact:true});if(await header.getAttribute('aria-expanded')!=='true')await header.click();};
   const refreshCount=requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length;
   if(options['import-pack']){
-   await area.locator('input[type="file"]').setInputFiles(options['import-pack']);
-   await Promise.race([area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000}),
+   await openAdvanced();await area.locator('input[type="file"]').setInputFiles(options['import-pack']);
+   await Promise.race([area.getByText('Available offline',{exact:true}).first().waitFor({timeout:180000}),
     area.locator('.ant-alert-error').waitFor({timeout:180000}).then(async()=>{throw Error('Map import rejected: '+(await area.locator('.ant-alert-error').innerText()).slice(0,200));})]);
    await area.getByRole('button',{name:'Save or resume protected photos for this area',exact:true}).click();
    await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
    assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
    return {importedPublishedBundle:true,refreshedLiveWorkspace:true};
   }
-  await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Save protected photos separately with this area'}).check();
+  await openAdvanced();await area.getByRole('spinbutton').fill('17');await area.getByRole('spinbutton').press('Tab');await area.getByRole('checkbox',{name:'Also save protected photos (can be large)'}).check();
   let pack,previousTerminalPack;
   if(options['retry-area']){
    previousTerminalPack=await page.evaluate(async id=>{const response=await fetch('/api/v8/rockdev/map-packs/'+id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)return null;const value=await response.json();return {packId:value.packId,state:value.state,failureCode:value.failureCode};},options.pack);
    assert.equal(previousTerminalPack?.packId,options.pack);assert.ok(['FAILED','EXPIRED'].includes(previousTerminalPack.state));
   }
-  if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.packId===id)return value;}}return null;},options.pack);assert.ok(pack);}else{
-  const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v8/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Prepare area',exact:true}).click();const response=await request;assert.ok(response.ok());
+  if(options['resume-area']){pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){if(key.startsWith('rockdev-area-flow-v2:')){const value=JSON.parse(localStorage.getItem(key))?.status;if(value?.packId===id)return value;}}return null;},options.pack);assert.ok(pack);}else{
+  const request=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v8/rockdev/map-packs'&&r.request().method()==='POST',{timeout:30000});await area.getByRole('button',{name:'Save area offline',exact:true}).click();const response=await request;assert.ok(response.ok());
   const selection=response.request().postDataJSON();assert.equal(selection.schemaVersion,8);
   assert.equal(Object.hasOwn(selection,'includeRouting'),false,'Version 8 must omit includeRouting');
   if(options['omit-imagery'])assert.ok(!selection.sourceIds.includes('ortofotos'));
   // Observe the status consumed by the native UI. Chromium can discard the
   // response body before CDP reads it during large background map requests.
   await page.waitForFunction(id=>Object.keys(localStorage).some(key=>{
-   if(!key.startsWith('rockdev-area-request:'))return false;
-   const value=JSON.parse(localStorage.getItem(key));return value.requestId===id&&!!value.packId;
+   if(!key.startsWith('rockdev-area-flow-v2:'))return false;
+   const value=JSON.parse(localStorage.getItem(key));return value?.request?.requestId===id&&!!value.status?.packId;
   }),selection.requestId,{timeout:30000});
   pack=await page.evaluate(id=>{for(const key of Object.keys(localStorage)){
-   if(key.startsWith('rockdev-area-request:')){const value=JSON.parse(localStorage.getItem(key));if(value.requestId===id)return value;}
+   if(key.startsWith('rockdev-area-flow-v2:')){const value=JSON.parse(localStorage.getItem(key));if(value?.request?.requestId===id)return value.status;}
   }return null;},selection.requestId);}
   assert.equal(pack.schemaVersion,8);
   if(previousTerminalPack){assert.notEqual(pack.packId,previousTerminalPack.packId);
-   await area.getByText(previousTerminalPack.state,{exact:true}).waitFor({state:'hidden',timeout:30000});}
+   await area.locator('.ant-alert-error').waitFor({state:'hidden',timeout:30000});}
   // Real packs verify the national archive at a paced rate and yield the
   // shared work lane between files. Queue delay can exceed an hour;
   // a terminal pack failure still rejects immediately.
   const preparationTimeout=90*60*1000;
-  await Promise.race([area.getByRole('button',{name:'Save on this device',exact:true}).waitFor({timeout:preparationTimeout}),
-   area.getByText(/^(FAILED|EXPIRED)$/u,{exact:true}).waitFor({timeout:preparationTimeout}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
-  await area.getByRole('button',{name:'Save on this device',exact:true}).click();
-  await area.getByText('Saved on device',{exact:true}).first().waitFor({timeout:180000});await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
+  // Save area offline continues from preparation into download, verification and photos without further input.
+  await Promise.race([area.locator('.ant-alert-success').getByText('Available offline',{exact:true}).waitFor({timeout:preparationTimeout}),
+   area.locator('.ant-alert-error').waitFor({timeout:preparationTimeout}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
+  await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
   const manifest=await page.evaluate(async id=>{
    const root=await navigator.storage.getDirectory(),directory=await root.getDirectoryHandle('rockdev-map-packs-v1');
