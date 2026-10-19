@@ -1,5 +1,7 @@
 # RockDev exploration modernization — 18 October 2026
 
+> Superseded for navigation and task homes by the [workflow and organization redesign](workflow-redesign.md) of 19 October 2026.
+
 This is the first workflow slice after the [confirmed UI repairs](ui-repairs.md): find a place, inspect or edit it, locate it on the map, and return to exploration. It preserves the current development, discovery, offline, media, approach and publication boundaries.
 
 The later desktop task rail, phone navigation, visual system and device qualification are documented in [UI modernization](ui-modernization.md). The results below describe this earlier exploration slice.
