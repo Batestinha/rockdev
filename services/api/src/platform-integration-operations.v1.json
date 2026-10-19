@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "6830529c55f82eed537fb6d1b0b64ca77557177dd07fc0a637cb20cb97bb7dff",
+  "catalogueSha256": "bc833efe5296506e76c2682544089661b96ceb9457a09984d81509fcb22b28d7",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3268,6 +3268,44 @@
       "parameterPatterns": {
         "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.get.v1.places.by-placeId.publication",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/places/:placeId/publication",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.places.by-placeId.publication.preview",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/places/:placeId/publication/preview",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.places.by-placeId.publication.approve",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/places/:placeId/publication/approve",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.places.by-placeId.publication.withdraw",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/places/:placeId/publication/withdraw",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.work-feed",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/work-feed",
+      "parameterPatterns": {}
     }
   ]
 }

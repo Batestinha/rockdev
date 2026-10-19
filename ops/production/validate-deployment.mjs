@@ -90,7 +90,7 @@ const productionMigrationTargets = new Set([
   "275_published_imagery_overviews.sql",
   "276_container_boundary_colors.sql",
   "277_actor_map_preferences.sql", "278_map_pack_v12_navigation.sql",
-  "312_local_cadastral_context.sql", "313_vector_overlay_display.sql", "314_authority_route_map_pack_v13.sql", "315_vector_overlay_build_statistics.sql", "326_shared_path_network.sql","327_automatic_path_names.sql",
+  "312_local_cadastral_context.sql", "313_vector_overlay_display.sql", "314_authority_route_map_pack_v13.sql", "315_vector_overlay_build_statistics.sql", "326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -288,7 +288,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "271_regrouping_association_retirement_origin.sql","272_cesium_3d_runtime_accounts.sql","273_map_3d_provider_budgets.sql",
     "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql",
     "277_actor_map_preferences.sql","278_map_pack_v12_navigation.sql",
-    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql","315_vector_overlay_build_statistics.sql","326_shared_path_network.sql","327_automatic_path_names.sql"].includes(migrationTarget),
+    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql","315_vector_overlay_build_statistics.sql","326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");

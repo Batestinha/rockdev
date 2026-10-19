@@ -3,6 +3,11 @@ import { platformOperationId } from "../src/platform-operation.js";
 
 describe("Platform operation projection", () => {
   it.each([
+    ["GET", "/v1/rockdev/places/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/publication", "rockdev.get.v1.places.by-placeId.publication"],
+    ["GET", "/v1/rockdev/places/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/publication/preview?action=APPROVE", "rockdev.get.v1.places.by-placeId.publication.preview"],
+    ["POST", "/v1/rockdev/places/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/publication/approve", "rockdev.post.v1.places.by-placeId.publication.approve"],
+    ["POST", "/v1/rockdev/places/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/publication/withdraw", "rockdev.post.v1.places.by-placeId.publication.withdraw"],
+    ["GET", "/v1/rockdev/work-feed", "rockdev.get.v1.work-feed"],
     ["GET", "/v6/rockdev/map-catalog", "rockdev.get.v6.map-catalog"],
     ["GET", "/v2/rockdev/overlays", "rockdev.get.v2.overlays"],
     ["GET", "/v2/rockdev/overlays/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/tiles/12/1900/1560.mvt?budget=4096", "rockdev.get.v2.overlays.by-sourceId.by-releaseId.tiles.by-z.by-x.by-y.mvt"],
