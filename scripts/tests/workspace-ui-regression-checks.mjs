@@ -29,7 +29,10 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     assert(await hidden(),'Closing the overlay and hiding its underlying task must hide the rail');
   };
   const hidden=()=>evaluate("document.querySelector('#workspace-context').hidden");
-  const launch=label=>label==='Administration'?named(label,'.workspace-account-actions button'):named(label,'.workspace-task-rail button[data-destination]');
+  // Desktop destinations live in the left drawer behind the top bar's menu button.
+  const openMenu=async()=>{if(await evaluate("document.querySelector('.workspace-menu-toggle')?.getAttribute('aria-expanded')==='false'"))await click('.workspace-menu-toggle');
+    await eventually(()=>evaluate("getComputedStyle(document.querySelector('.workspace-task-rail')).visibility==='visible'"));};
+  const launch=async label=>{if(label==='Administration')return named(label,'.workspace-account-actions button');await openMenu();return named(label,'.workspace-task-rail button[data-destination]');};
   const rows='.manual-scanning-selections > article[data-scan-request]';
   const allRows='.manual-scanning-selections article[data-scan-request]';
   const reload=async()=>{const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});

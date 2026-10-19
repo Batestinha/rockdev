@@ -116,6 +116,7 @@ import {
   Typography,
 } from "antd";
 import {
+  Menu,
   ExternalLink,
   Crosshair,
   Info,
@@ -1793,7 +1794,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture('rockdev.photo.add'));
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
   const addIntents=creatableKinds.filter((kind):kind is AddIntent=>kind==='BOULDER'||kind==='SEARCH_AREA');
-  const mobilePropose=addIntents.length?<AddPlaceMenu navigation intents={addIntents} onChoose={startAdd}/>:null;
+  const [menuOpen,setMenuOpen]=useState(false);
+  const mobilePropose=addIntents.length?<AddPlaceMenu navigation intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
     mapKinds:visibleVectorKinds,mapStages:visibleVectorStages};
   const filterActions:ResultsFilterActions={onKind:setInventoryKind,onStage:changeInventoryLifecycle,onCharacteristics:setCharacteristicFilters,
@@ -1818,7 +1820,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   return (
     <>
       <WorkspaceNavigation destination={destination} pendingCount={offline.pendingCount} draftCount={draftCount}
-        add={mobilePropose} onDestination={destination=>{
+        add={mobilePropose} menuOpen={menuOpen} onMenu={setMenuOpen} onDestination={destination=>{
           if(destination==='explore')changeMainView(mainView);
           else if(destination==='paths')showTrails();
           else if(destination==='offline'||destination==='work'||destination==='preferences'){closeMobileAccountMenu();openTaskPanel(destination);}
@@ -1839,6 +1841,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </div>,accountTarget):null}
       {/* On desktop the view switch, search and filters float over the map as one bar. */}
       <div className="workspace-top-bar">
+      {!compactLayout?<Button className="workspace-menu-toggle" type="text" icon={<Menu size={20}/>} aria-label={t('Menu')}
+        aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)}/>:null}
       <div className="workspace-view-tabs">
         <SectionNavigation label={t('Views')} active={mainView} onChange={key=>changeMainView(key as MainView)}
           items={mainViewOptions.map(({value,label})=>({key:value,label}))}/>

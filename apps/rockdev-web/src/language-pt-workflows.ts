@@ -279,5 +279,5 @@ export const portugueseWorkflows: Record<string,string> = {
   'Landscape':'Paisagem','Brown contours show elevations in metres.':'As curvas castanhas indicam altitudes em metros.','Points of interest':'Pontos de interesse',
   'Nothing on the map needs a key here. Zoom in or turn on layers.':'Nada no mapa precisa de legenda aqui. Aproxime ou ative camadas.',
   'Tap the map to choose this point':'Toque no mapa para escolher este ponto','Choose on map':'Escolher no mapa',
-  'Swap start and destination':'Trocar partida e destino','Location active. Tap to recenter; tap again to turn it off.':'Localização ativa. Toque para centrar; toque de novo para desligar.','Clear route':'Limpar itinerário','{count} instructions':'{count} instruções','Arrival {time}':'Chegada {time}',
+  'Swap start and destination':'Trocar partida e destino','Menu':'Menu','Close menu':'Fechar menu','Location active. Tap to recenter; tap again to turn it off.':'Localização ativa. Toque para centrar; toque de novo para desligar.','Clear route':'Limpar itinerário','{count} instructions':'{count} instruções','Arrival {time}':'Chegada {time}',
 };

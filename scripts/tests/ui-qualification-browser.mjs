@@ -121,7 +121,9 @@ for(const engine of engines){
             if(name==='map')report.header=await qualifyCompactHeader(page,options);
             if(name==='notifications'&&await page.locator('.app-shell-account-trigger').isVisible())await page.locator('.app-shell-account-trigger').click();
             if(name==='paths'){
-              await page.locator(await page.locator('.workspace-bottom-navigation').isVisible()?'.workspace-bottom-navigation':'.workspace-task-rail')
+              const phone=await page.locator('.workspace-bottom-navigation').isVisible();
+              if(!phone)await page.locator('.workspace-menu-toggle').click();
+              await page.locator(phone?'.workspace-bottom-navigation':'.workspace-task-rail')
                 .getByRole('button',{name:/^(Paths|Percursos)$/}).click();
             }
             if(name==='access')await page.getByRole('button',{name:/Open approaches in Paths|Abrir aproximações em Percursos/}).click();

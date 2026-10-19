@@ -37,6 +37,7 @@ const startAddBoulder=async page=>{
   await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
 };
 const resumeFromMyWork=async page=>{
+  if(await page.locator('.workspace-menu-toggle').isVisible())await page.locator('.workspace-menu-toggle').click();
   await page.locator('.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
   await page.getByRole('region',{name:'My work',exact:true}).getByRole('button',{name:'Resume',exact:true}).first().click();
 };

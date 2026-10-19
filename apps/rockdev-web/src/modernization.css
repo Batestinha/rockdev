@@ -232,7 +232,7 @@ button,input,select,textarea { font:inherit; }
   .app-shell-content:has(.workspace-task-rail) { --rd-float:12px; position:relative!important; flex:1 1 auto; min-height:0; padding:0!important; overflow:hidden; }
   .rockdev-map-workspace {
     --rd-panel-width:360px;
-    --rd-inset-left:calc(var(--rd-rail-width) + 2 * var(--rd-float));
+    --rd-inset-left:var(--rd-float);
     --rd-inset-right:calc(var(--rd-panel-width) + 2 * var(--rd-float));
     position:absolute; inset:0; display:block; margin:0!important;
   }
@@ -248,8 +248,16 @@ button,input,select,textarea { font:inherit; }
   .workspace-task-rail,.workspace-top-bar,.rockdev-map-workspace > .rockdev-tool-rail,.rockdev-map-workspace > .explore-list {
     background:var(--rd-surface); border:1px solid var(--rd-border); border-radius:var(--rd-radius); box-shadow:0 6px 20px #0b1f1630;
   }
-  .workspace-task-rail { position:absolute; z-index:30; top:var(--rd-float); left:var(--rd-float); bottom:auto; max-height:calc(100% - 2 * var(--rd-float)); box-sizing:border-box; padding:8px; }
-  .workspace-top-bar { position:absolute; z-index:30; top:var(--rd-float); left:calc(var(--rd-rail-width) + 2 * var(--rd-float)); right:var(--rd-float);
+  /* The destinations are a left drawer opened from the top bar's menu button. */
+  .workspace-task-rail { position:absolute; z-index:40; top:var(--rd-float); left:var(--rd-float); bottom:auto; max-height:calc(100% - 2 * var(--rd-float)); box-sizing:border-box; padding:8px;
+    transform:translateX(calc(-100% - 2 * var(--rd-float))); visibility:hidden; transition:transform .18s ease,visibility 0s linear .18s; }
+  .workspace-task-rail[data-open="true"] { transform:none; visibility:visible; transition:transform .18s ease; }
+  .workspace-menu-backdrop { position:absolute; inset:0; z-index:39; }
+  .workspace-menu-toggle { flex:0 0 auto; width:40px; height:40px; }
+  .workspace-rail-caption .workspace-menu-close { margin-left:auto; }
+  .workspace-task-rail { width:224px; }
+  .workspace-rail-caption { white-space:nowrap; }
+  .workspace-top-bar { position:absolute; z-index:30; top:var(--rd-float); left:var(--rd-float); right:var(--rd-float);
     display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; box-sizing:border-box; padding:4px 8px; }
   .workspace-top-bar > .workspace-view-tabs { position:static; max-width:none; height:auto; overflow:visible; flex:0 0 auto; }
   .workspace-top-bar > .rockdev-command-bar { flex:1 1 320px; min-width:0; margin:0; }
@@ -276,7 +284,7 @@ button,input,select,textarea { font:inherit; }
   /* Below the top bar and the pill row, above the location button (header 58px, button 44px + gaps). */
   .rockdev-map-frame .map-panel-switches > details[open] { max-height:calc(100dvh - 58px - var(--rd-inset-top,68px) - 46px - 76px); }
   /* Notices stack at the bottom left of the map area, clear of the top bar, list views and side panel. */
-  .workspace-global-notices:not(:empty) { position:absolute; z-index:28; top:auto; bottom:12px; left:calc(var(--rd-rail-width) + 2 * 12px); width:min(520px,calc(100% - var(--rd-rail-width) - 420px)); max-height:40%; overflow-y:auto; margin:0; }
+  .workspace-global-notices:not(:empty) { position:absolute; z-index:28; top:auto; bottom:12px; left:12px; width:min(520px,calc(100% - 420px)); max-height:40%; overflow-y:auto; margin:0; }
 }
 
 /* Layers and Legend: two floating pills; the open one becomes a full-width panel below the other. */
@@ -348,3 +356,5 @@ button,input,select,textarea { font:inherit; }
   /* Layers and Legend pills read the same size on phones. */
   .rockdev-map-frame .map-panel-switches > details > summary { font-size:13px; padding:8px 10px; }
 }
+@media (prefers-reduced-motion:reduce) { .workspace-task-rail { transition:none!important; } }
+@media (max-width:800px), (max-width:1000px) and (max-height:500px) { .workspace-menu-backdrop,.workspace-rail-caption .workspace-menu-close { display:none; } }
