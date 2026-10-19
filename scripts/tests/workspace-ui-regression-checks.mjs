@@ -61,7 +61,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     labels:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.getBoundingClientRect().height),
     beside:nav.getBoundingClientRect().right<p.getBoundingClientRect().left,embedded:p.querySelectorAll('.workspace-panel-launcher').length,
     toolbarHide:document.querySelectorAll('.rockdev-command-bar [aria-label="Hide side panel"]').length,panelHide:p.querySelectorAll('[aria-label="Hide side panel"]').length};})()`);
-  assert.deepEqual(chrome.labels,['Explore','My work','Paths','Discovery','Offline']);
+  assert.deepEqual(chrome.labels,['Explore','My work','Paths','OpenStreetMap','Discovery','Offline']);
   assert(chrome.heights.every(height=>height>=44));assert(chrome.beside);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.panelHide,1);
   await record('task-rail-actions-and-hide-in-panel',true);
   for(const section of ['Administration','Offline','Discovery']){

@@ -57,7 +57,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
     catch(error){report.push({state:name,unreachable:String(error)});console.log(JSON.stringify({state:name,unreachable:String(error)}));}};
   const reset=async(query='')=>{await evaluate(`location.href=location.pathname+${JSON.stringify(query)}`);await delay(1500);
     await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));await delay(1200);};
-  const sizes=[['phone',412,915,true],['desktop',1400,950,false]];
+  const sizes=[['phone',412,915,true],['phone-320',320,700,true],['desktop',1400,950,false]];
   const only=process.env.ROCKDEV_UI_AUDIT_DEVICES?.split(',');
   for(const [device,width,height,mobile] of sizes.filter(([device])=>!only||only.includes(device))){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
@@ -81,7 +81,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
     await step(`${device}-06-filters`,[()=>press('^Filtros$')]);
     await reset(base);
     await step(`${device}-07-place`,[()=>press('^Lista$'),async()=>{await delay(800);return evaluate(`(()=>{const e=[...document.querySelectorAll('.ant-tree-node-content-wrapper a,.ant-tree-title a,.browse-result a,.ant-list-item a, .ant-tree-title button')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`);}]);
-    for(const [index,dest] of [['08','work'],['09','paths'],['10','discovery'],['11','offline']]){
+    for(const [index,dest] of [['08','work'],['09','paths'],['10','discovery'],['11','offline'],['11b','osm']]){
       await reset(base);
       await step(`${device}-${index}-${dest}`,[()=>evaluate(`(()=>{const e=[...document.querySelectorAll('[data-destination=${dest}]')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`)]);
       if(!mobile&&index==='08'){await reset(base);await step(`${device}-08b-menu`,[()=>evaluate("(()=>{const b=document.querySelector('.workspace-menu-toggle');if(!b)return false;b.click();return true;})()")]);}
