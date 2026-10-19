@@ -1,46 +1,41 @@
-import {Button,Dropdown} from 'antd';
-import {Compass,Download,Layers3,List,Map,Route,ScanSearch,Settings2,MoreHorizontal} from 'lucide-react';
+import {Button} from 'antd';
+import {ClipboardList,Compass,Download,Layers3,Route,ScanSearch} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useLanguage} from './language.js';
-import type {MainView} from './workspace-location.js';
 
-export type TaskDestination='explore'|'paths'|'discovery'|'offline'|'administration';
-type Props={destination:TaskDestination;view:MainView;canAdmin:boolean;pendingCount:number;
-  onDestination:(destination:TaskDestination)=>void;onView:(view:MainView)=>void;proposal?:ReactNode};
+/** Primary destinations. Administration and preferences live in the account area; Add is an action, not a destination. */
+export type TaskDestination='explore'|'work'|'paths'|'discovery'|'offline'|'administration'|'preferences';
+type Props={destination:TaskDestination;pendingCount:number;draftCount:number;
+  onDestination:(destination:TaskDestination)=>void;add?:ReactNode};
 
-/** Both layouts invoke the same navigation actions and permission decisions. */
-export function WorkspaceNavigation({destination,view,canAdmin,pendingCount,onDestination,onView,proposal}:Props){
+/** Both layouts expose the same five destinations and invoke the same navigation actions. */
+export function WorkspaceNavigation({destination,pendingCount,draftCount,onDestination,add}:Props){
   const {t}=useLanguage();
+  const count=(value:number)=>value>0?<span className="workspace-queue-count" aria-hidden="true">{value}</span>:null;
   const tasks=[
-    {key:'explore' as const,label:t('Explore'),icon:<Compass size={20} aria-hidden="true"/>},
-    {key:'paths' as const,label:t('Approach Paths & Trails'),icon:<Route size={20} aria-hidden="true"/>},
-    {key:'discovery' as const,label:t('Discovery'),icon:<ScanSearch size={20} aria-hidden="true"/>},
-    {key:'offline' as const,label:t('Offline & Sync'),icon:<Download size={20} aria-hidden="true"/>},
-    ...(canAdmin?[{key:'administration' as const,label:t('Administration'),icon:<Settings2 size={20} aria-hidden="true"/>}]:[]),
+    {key:'explore' as const,label:t('Explore'),short:t('Explore'),icon:<Compass size={20} aria-hidden="true"/>,badge:null},
+    {key:'work' as const,label:t('My work'),short:t('Work'),icon:<ClipboardList size={20} aria-hidden="true"/>,badge:count(draftCount),
+      ...(draftCount?{description:t('{count} drafts',{count:draftCount})}:{})},
+    {key:'paths' as const,label:t('Paths'),short:t('Paths'),icon:<Route size={20} aria-hidden="true"/>,badge:null},
+    {key:'discovery' as const,label:t('Discovery'),short:t('Discovery'),icon:<ScanSearch size={20} aria-hidden="true"/>,badge:null},
+    {key:'offline' as const,label:t('Offline'),short:t('Offline'),icon:<Download size={20} aria-hidden="true"/>,badge:count(pendingCount),
+      ...(pendingCount?{description:t('{count} changes waiting to sync',{count:pendingCount})}:{})},
   ];
   return <>
     <nav className="workspace-task-rail workspace-panel-launcher" aria-label={t('Workspaces')}>
       <span className="workspace-rail-caption"><Layers3 size={16} aria-hidden="true"/>{t('Workspace')}</span>
-      {tasks.map(task=><Button key={task.key} type="text" icon={task.icon}
-        aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>
-        <span>{task.label}</span>{task.key==='offline'&&pendingCount>0?<span className="workspace-queue-count">{pendingCount}</span>:null}
+      {add?<div className="workspace-rail-add">{add}</div>:null}
+      {tasks.map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
+        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>
+        <span>{task.label}</span>{task.badge}
       </Button>)}
     </nav>
     <nav className="workspace-bottom-navigation" aria-label={t('Field navigation')}>
-      <Button type="text" icon={<Map size={21} aria-hidden="true"/>} aria-current={destination==='explore'&&view==='map'?'page':undefined}
-        onClick={()=>onView('map')}>{t('Map')}</Button>
-      <Button type="text" icon={<List size={21} aria-hidden="true"/>} aria-current={destination==='explore'&&view==='browse'?'page':undefined}
-        onClick={()=>onView('browse')}>{t('List')}</Button>
-      {proposal?<div className="workspace-bottom-proposal">{proposal}</div>:null}
-      <Button type="text" icon={<Download size={21} aria-hidden="true"/>} aria-label={t('Offline & Sync')}
-        aria-current={destination==='offline'?'page':undefined} onClick={()=>onDestination('offline')}>
-        {t('Offline')}{pendingCount>0?<span className="workspace-queue-count">{pendingCount}</span>:null}
-      </Button>
-      <Dropdown trigger={['click']} placement="topRight" menu={{items:tasks.filter(task=>['paths','discovery','administration'].includes(task.key))
-        .map(task=>({key:task.key,label:task.label,icon:task.icon})),onClick:({key})=>onDestination(key as TaskDestination)}}>
-        <Button type="text" icon={<MoreHorizontal size={21} aria-hidden="true"/>} aria-haspopup="menu"
-          data-active={['paths','discovery','administration'].includes(destination)}>{t('More')}</Button>
-      </Dropdown>
+      {tasks.slice(0,2).map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
+        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
+      {add?<div className="workspace-bottom-proposal">{add}</div>:null}
+      {tasks.slice(2).map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
+        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
     </nav>
   </>;
 }

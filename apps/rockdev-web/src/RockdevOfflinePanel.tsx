@@ -79,7 +79,7 @@ export function RockdevOfflinePanel({
           !offline.configured?<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("SETUP")}>{t("Enable offline access")}</Button>:
           !offline.unlocked?<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("UNLOCK")}>{t("Unlock offline workspace")}</Button>:<Space direction="vertical" className="site-detail-stack">
             <Button onClick={offline.lock}>{t("Lock")}</Button>
-            <Space><Switch aria-label={t("Allow large media sync on mobile data")} onChange={checked=>void offline.setMobileDataAllowed(checked)}/><Typography.Text>{t("Allow large media sync on mobile data")}</Typography.Text></Space>
+            <Space><Switch aria-label={t("Allow large media sync on mobile data")} checked={offline.mobileDataAllowed===true} loading={offline.unlocked&&offline.mobileDataAllowed===undefined} onChange={checked=>void offline.setMobileDataAllowed(checked)}/><Typography.Text>{t("Allow large media sync on mobile data")}</Typography.Text></Space>
             {offline.persistence==="BEST_EFFORT"?<Alert type="warning" showIcon message={t("Browser storage is best-effort")} description={t("Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure.")}/>:null}
           </Space>}
       </WorkflowSection>

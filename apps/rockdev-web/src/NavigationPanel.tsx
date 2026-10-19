@@ -3,10 +3,12 @@ import {Button,Select,Checkbox} from 'antd';
 import type {GeographicSearchEntry} from '@topomare/rockdev-contracts';
 import type {useNavigation} from './use-navigation.js';
 import {useLanguage} from './language.js';
-export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnType<typeof useNavigation>;searchSelection?:GeographicSearchEntry|undefined}){
+export function NavigationPanel({navigation,searchSelection,open:requestedOpen,onOpenChange}:{navigation:ReturnType<typeof useNavigation>;searchSelection?:GeographicSearchEntry|undefined;
+  /** Controlled by the map toolbar's Route tool when provided. */open?:boolean;onOpenChange?:(open:boolean)=>void}){
   const {t,language}=useLanguage(),[voice,setVoice]=useState(false),[error,setError]=useState<string>();
   const {state,controller,origin,destination,mode,setMode}=navigation;
-  const guiding=state.phase==='NAVIGATING',tracking=state.locationStatus==='TRACKING',[open,setOpen]=useState(false);
+  const guiding=state.phase==='NAVIGATING',tracking=state.locationStatus==='TRACKING',[openState,setOpenState]=useState(false);
+  const open=requestedOpen??openState,setOpen=(value:boolean)=>{setOpenState(value);if(value!==open)onOpenChange?.(value);};
   useEffect(()=>{if(origin||destination)setOpen(true);},[origin,destination]);
   return <details className="rockdev-navigation-panel" aria-label={t('Navigation')} open={open}
     onToggle={event=>setOpen(event.currentTarget.open)}>
@@ -14,7 +16,7 @@ export function NavigationPanel({navigation,searchSelection}:{navigation:ReturnT
     <div className="navigation-panel-content">
     <small>{t('Keep Rockdev visible during guidance.')}</small>
     {!guiding&&state.phase!=='ARRIVED'?<>
-      <p>{t('Choose a start and destination from the map menu.')}</p>
+      <p>{t('Choose a start and destination from the map menu, or use your location and a search result.')}</p>
       <div>{t('Start')}: {origin?`${origin[1].toFixed(5)}, ${origin[0].toFixed(5)}`:t('Not selected')}</div>
       <div>{t('Destination')}: {destination?`${destination[1].toFixed(5)}, ${destination[0].toFixed(5)}`:t('Not selected')}</div>
       <Button size="small" onClick={()=>navigator.geolocation.getCurrentPosition(position=>{navigation.setOrigin([position.coords.longitude,position.coords.latitude]);setError(undefined);},()=>setError(t('Location is unavailable')),{enableHighAccuracy:true,maximumAge:0,timeout:20_000})}>{t('Use my location')}</Button>

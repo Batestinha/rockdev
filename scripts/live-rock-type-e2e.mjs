@@ -10,6 +10,15 @@ import {promisify} from 'node:util';
 import {chromium,firefox} from 'playwright-core';
 import sharp from 'sharp';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
+const startAddBoulder=async page=>{
+  // Add opens a menu when several intents are permitted, or starts directly when only one is.
+  await page.getByRole('button',{name:/^(Add|Add boulder)$/}).first().click();
+  const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+  if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
+  await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+};
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+
 
 const origin='https://rockdev.topomare.de',options={};
 for(let i=2;i<process.argv.length;i+=2){const name=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
@@ -69,10 +78,7 @@ try{
     return {role:options.role};
   });
   if(options.role!=='viewer')await step('proposal-menu-readback',async()=>{
-    await page.getByRole('button',{name:'Propose',exact:true}).click();
-    await page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).waitFor();
-    await page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
-    await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+    await startAddBoulder(page);await choosePositionSource(page,'Coordinates');
     assert.equal(await page.getByLabel('Longitude',{exact:true}).isVisible(),true);
     assert.equal(await page.getByLabel('Latitude',{exact:true}).isVisible(),true);
     return {bothProposalChoicesVisible:true,coordinateFormOpened:true};
@@ -118,7 +124,7 @@ try{
     return {mappedNameAndOriginalScaleVisible:true};
   });
   if(options.role==='viewer')await step('viewer-remains-read-only',async()=>{
-    const propose=page.getByRole('button',{name:'Propose',exact:true});
+    const propose=page.getByRole('button',{name:/^(Add|Add boulder)$/});
     assert.ok(await propose.count()===0||await propose.isDisabled());return {writeControlsUnavailable:true};
   });
 }catch(error){failure={stage,name:error.name,message:String(error.message).slice(0,350)};process.exitCode=1;

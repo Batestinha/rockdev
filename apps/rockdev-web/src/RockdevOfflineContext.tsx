@@ -104,6 +104,8 @@ interface RockdevOfflineController {
   recoverApproachDraft(batchId:string,operationId:string,revisionKey:string,selectedOwners?:LegacyApproachOwnerSelection[]):Promise<void>;
   sync(): Promise<void>;
   setMobileDataAllowed(allowed: boolean): Promise<void>;
+  /** Undefined while locked or not yet read. */
+  mobileDataAllowed?: boolean|undefined;
   rememberApproachSnapRadius(radiusMetres:number):Promise<void>;
 }
 
@@ -870,9 +872,12 @@ export function RockdevOfflineProvider({
     return () => window.clearInterval(timer);
   }, [online, sync, unlocked, pendingCount]);
 
+  const [mobileDataAllowed,setMobileDataState]=useState<boolean>();
+  useEffect(()=>{setMobileDataState(undefined);const store=storeRef.current;if(!unlocked||!store)return;let active=true;
+    void store.mobileDataAllowed().then(value=>{if(active)setMobileDataState(value);}).catch(()=>undefined);return()=>{active=false;};},[unlocked]);
   const setMobileDataAllowed = useCallback(async (allowed: boolean) => {
     if (!storeRef.current) throw new Error("Offline workspace is locked");
-    await storeRef.current.setMobileDataAllowed(allowed);
+    await storeRef.current.setMobileDataAllowed(allowed);setMobileDataState(allowed);
   }, []);
   const rememberApproachSnapRadius=useCallback(async(radiusMetres:number)=>{
     const store=storeRef.current;if(!store)return;
@@ -919,10 +924,10 @@ export function RockdevOfflineProvider({
     retryStaleOperation,
     recoverApproachDraft,
     sync,
-    setMobileDataAllowed,
+    setMobileDataAllowed,mobileDataAllowed,
   }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
-    setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
+    setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
   return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;
 }

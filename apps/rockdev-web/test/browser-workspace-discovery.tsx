@@ -1,6 +1,6 @@
 import {applicationTheme} from '../src/application-theme.js';
 import {useCallback,useState} from 'react';
-import {NotificationCenter} from '../src/NotificationCenter.js';
+import {ActivityCenter} from '../src/ActivityCenter.js';
 import './osm-fixture.js';
 import {labelBrowserProof} from './label-browser-proof.js';
 (window as unknown as {labelBrowserProof:typeof labelBrowserProof}).labelBrowserProof=labelBrowserProof;
@@ -69,7 +69,7 @@ function FixtureApplication(){
     theme={applicationTheme(theme)}>
   <RockdevOfflineProvider session={session}><AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
-    actions={<><LanguageSelector/><NotificationCenter canAdmin={canAdmin}/></>}>
+    actions={<><LanguageSelector/><ActivityCenter canAdmin={canAdmin}/></>}>
     <RockdevWorkspace onBootstrap={onBootstrap} drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
   </AppShell></RockdevOfflineProvider>
 </ConfigProvider>;

@@ -6,7 +6,7 @@ import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
-import {NotificationCenter} from './NotificationCenter.js';
+import {ActivityCenter} from './ActivityCenter.js';
 import { useLanguage } from "./language.js";
 import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
@@ -57,7 +57,7 @@ function RockdevHome({
         actions={<>
           <ApplicationUpdateAction/>
           <LanguageSelector/>
-          <NotificationCenter canAdmin={canAdmin}/>
+          <ActivityCenter canAdmin={canAdmin}/>
         </>}
       >
         <RockdevWorkspace

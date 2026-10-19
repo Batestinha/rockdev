@@ -11,7 +11,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map?.loaded()&&!window.workspaceDiscoveryFixture.map.isMoving()"));
   await evaluate("new Promise(resolve=>setTimeout(resolve,400))");
   await context();
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-context-menu button')].map(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(''))"),['38.440000, -9.090000','Propose a place here','Route from here','Route to here','Open details','Measure distance']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-context-menu button')].map(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(''))"),['38.440000, -9.090000','Add boulder here','Mark scouting area here','Route from here','Route to here','Open details','Measure distance']);
   assert.equal(coordinateReads.length,0,'Opening the menu must not acquire context');
   await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedCoordinate=text;}}});document.querySelector('.map-context-coordinate').click()");
   await eventually(()=>evaluate("document.querySelector('.map-context-coordinate').textContent.includes('Copied')"));
@@ -96,7 +96,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("!!document.querySelector('.map-context-menu input[readonly]')"));
   assert.equal(await evaluate("document.querySelector('.map-context-menu input').value"),'38.440000, -9.090000');
   await record('clipboard-denial-retains-selectable-coordinates',true);
-  await action('Propose a place here');
+  await action('Add boulder here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card input[id$=name]')"));
   await evaluate("(()=>{const input=document.querySelector('.create-location-card input[id$=name]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Retained coordinate draft');input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await context(-9.12,38.42);await action('Open details');

@@ -20,7 +20,7 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
     // Bootstrap arrives after the map shell. Wait for the authorized controls
     // before deciding whether Administration has already reopened on reload.
     await page.getByRole('button',{name:'Administration',exact:true,includeHidden:true}).first().waitFor({state:'attached'});
-    const header=page.locator('.ant-collapse-header').filter({hasText:/^Map behavior$/});
+    const header=page.locator('.ant-collapse-header').filter({hasText:/^Providers and diagnostics$/});
     // A responsive breakpoint can reopen the retained Administration drawer.
     // Use that surface directly; its resize handle legitimately covers the
     // account menu while the drawer is nearly full.

@@ -111,7 +111,10 @@ button,input,select,textarea { font:inherit; }
   .workspace-bottom-proposal .ant-btn { width:100%; color:var(--rd-primary-text); background:var(--rd-primary); }
   .workspace-bottom-proposal .proposal-chevron { display:none; }
   .workspace-bottom-navigation .workspace-queue-count { position:absolute; top:0; right:8px; }
-  .workspace-mobile-view-switch,.workspace-mobile-sync,.workspace-mobile-propose-fab { display:none!important; }
+  .workspace-mobile-sync,.workspace-mobile-propose-fab { display:none!important; }
+  .workspace-mobile-view-switch { display:inline-flex; flex:0 1 auto; }
+  .applied-filter-chips { display:none; }
+  .rockdev-command-bar[data-mobile-open="true"] ~ .applied-filter-chips { display:flex; position:fixed; top:calc(var(--rockdev-mobile-chrome-bottom) + 64px); left:max(8px,env(safe-area-inset-left)); right:max(8px,env(safe-area-inset-right)); z-index:44; }
   .workspace-mobile-navigation { justify-content:flex-end; }
   .app-shell-header { min-height:52px!important; }
   .app-shell-brand h3 { width:auto; overflow:visible; }
@@ -153,4 +156,25 @@ button,input,select,textarea { font:inherit; }
 }
 @media (prefers-reduced-motion:reduce) {
   .place-inventory-mobile-card,.rockdev-tool-rail { transition:none; }
+}
+
+/* Workflow redesign: one home per control. */
+.workspace-mobile-view-switch { display:none; }
+.workspace-rail-add { padding:4px 0 8px; }
+.workspace-rail-add .ant-btn { width:100%; justify-content:center; }
+.workspace-account-actions { display:flex; align-items:center; gap:4px; }
+.app-shell-mobile-workspace-actions { display:block; }
+.workspace-account-actions .ant-btn { color:inherit; }
+.applied-filter-chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:4px 0 0; }
+.applied-filter-chips .ant-tag { margin:0; padding:2px 8px; font-size:13px; }
+.map-toolbar { display:flex; gap:6px; pointer-events:auto; order:-1; }
+.map-toolbar .ant-btn { width:40px; height:40px; box-shadow:0 2px 8px #10271b30; }
+.map-tool-hint { position:absolute; left:50%; top:8px; transform:translateX(-50%); z-index:8; max-width:min(420px,calc(100% - 24px)); }
+.my-work-section .ant-typography { margin-bottom:4px; }
+.preferences-group { padding:12px 0; border-bottom:1px solid var(--rd-border); }
+.preferences-group-content { margin-top:8px; }
+.results-filters section > .ant-typography:first-child { display:block; margin-bottom:2px; }
+@media (min-width:801px) and (min-height:501px), (min-width:1001px) {
+  .app-shell-account-content .app-shell-mobile-workspace-actions .ant-btn { color:#e8f4ee; }
+  .applied-filter-chips { margin-left:164px; }
 }

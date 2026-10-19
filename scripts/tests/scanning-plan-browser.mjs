@@ -143,20 +143,22 @@ try{
   await until(()=>evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent==='Apply this preview'&&!b.disabled)`));
   await evaluate(`document.querySelector('[aria-label="Enable Protected"]').click()`);
   assert(await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Apply this preview').disabled`));checks.push('edits invalidate the previous preview');
-  await evaluate(`document.querySelector('[aria-label^="Notifications,"]').click()`);
+  await evaluate(`document.querySelector('[aria-label^="Activity:"]').click()`);
+  await until(()=>evaluate(`document.body.textContent.includes('The scan selection queue is paused.')`));checks.push('paused selection queue is an Activity attention item');
+  await button('Recent');
   await until(()=>evaluate(`document.body.textContent.includes('Stage 3 completed')`));await button('Older notifications');
   await until(()=>evaluate(`document.body.textContent.includes('Oldest stage completed')`));
   await evaluate(`document.dispatchEvent(new Event('visibilitychange'))`);await delay(200);
   assert(await evaluate(`document.body.textContent.includes('Oldest stage completed')`));assert(requests.some(r=>r.query==='?before=2'));checks.push('older inbox page survives refresh on return');
   await button('Latest notifications');await until(()=>evaluate(`document.body.textContent.includes('Stage 3 completed')`));
   highWater=4;await button('Mark all read');await until(()=>requests.some(r=>r.path.endsWith('/read')));
-  assert.equal(readThrough,3);await until(()=>evaluate(`document.querySelector('[aria-label="Notifications, 1 unread"]')!==null`));checks.push('mark-all-read preserves a notification arriving after the displayed watermark');
-  await button('Resume selection queue');await until(()=>!selectionQueuePaused);assert.equal(paused,true);
+  assert.equal(readThrough,3);await until(()=>evaluate(`document.querySelector('[aria-label="Activity: 1 need attention, 1 unread"]')!==null`));checks.push('mark-all-read preserves a notification arriving after the displayed watermark');
+  await button('Needs attention');assert(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent==='Open Discovery')`));
   assert.equal(requests.filter(r=>r.path==='/api/v1/rockdev/scanning-plan/resume').length,0);
-  checks.push('administrator resumes the current selection generation independently of retained plan and notification pause state');
+  checks.push('Activity links the paused queue to Discovery instead of resuming it from the inbox');
   await evaluate('window.scanningFixture.setAdmin(false)');await delay(100);
-  assert(await evaluate(`![...document.querySelectorAll('button')].some(b=>['Resume progression','Resume selection queue'].includes(b.textContent))`));checks.push('viewer has no actionable resume control');
-  await cdp('Page.reload');await until(()=>evaluate(`document.querySelector('[aria-label="Notifications, 1 unread"]')!==null`));checks.push('inbox read state survives a fresh page');
+  assert(await evaluate(`![...document.querySelectorAll('button')].some(b=>['Resume progression','Resume selection queue','Open Discovery'].includes(b.textContent))`));checks.push('viewer has no actionable resume control');
+  await cdp('Page.reload');await until(()=>evaluate(`document.querySelector('[aria-label="Activity: 1 need attention, 1 unread"]')!==null`));checks.push('inbox read state survives a fresh page');
   assert.deepEqual(errors,[]);await writeFile(join(output,'proof.json'),JSON.stringify({checks,requestCount:requests.length,errors},null,2));
   console.log(JSON.stringify({checks,requestCount:requests.length}));
 }catch(error){

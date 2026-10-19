@@ -10,6 +10,15 @@ import sharp from 'sharp';
 import {promisify} from 'node:util';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 import {observeEmbeddedDrawpile,waitForEmbeddedDrawpile,finishEmbeddedDrawpile,
+const startAddBoulder=async page=>{
+  // Add opens a menu when several intents are permitted, or starts directly when only one is.
+  await page.getByRole('button',{name:/^(Add|Add boulder)$/}).first().click();
+  const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+  if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
+  await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+};
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+
   embeddedDrawingRegion,drawEmbeddedStroke} from './lib/drawpile-browser-acceptance.mjs';
 
 const origin='https://rockdev.topomare.de';
@@ -117,16 +126,15 @@ try{
       return {placeId};
     });
   }else created=await step('create-boulder-with-photo',async()=>{
-    await page.getByRole('button',{name:'Propose',exact:true}).click();
+    await startAddBoulder(page);
     if(options['geotagged-photo']){
-      const picker=page.waitForEvent('filechooser');
-      await page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).click();
+      await choosePositionSource(page,'Photo');const picker=page.waitForEvent('filechooser');
+      await page.getByRole('button',{name:'Choose geotagged photo',exact:true}).click();
       await (await picker).setFiles(options.photo);
       await page.getByText('Photo GPS records the camera location.',{exact:false}).waitFor();
       if(Number(await page.getByLabel('Longitude',{exact:true}).inputValue())!==-9.087||
         Number(await page.getByLabel('Latitude',{exact:true}).inputValue())!==38.443)throw Error('Photo GPS did not match the labeled test image');
-    }else await page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
-    await page.getByRole('heading',{name:'Add boulder'}).waitFor();
+    }else await choosePositionSource(page,'Coordinates');
     await page.getByLabel('Location name').fill(name);
     if(!options['geotagged-photo']){await page.getByLabel('Longitude').fill('-9.087');await page.getByLabel('Latitude').fill('38.443');}
     await page.getByLabel('Working notes').fill('ROCKDEV E2E TEST RECORD. Machine operated public live journey.');

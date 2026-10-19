@@ -31,12 +31,11 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
       await page.touchscreen.tap(point.x,point.y);await page.waitForFunction(()=>window.__modernizationTargetClicked===true);
     };
     const task=async name=>{
-      if(width<600){if(name==='Offline & Sync')return activate(page.locator('.workspace-bottom-navigation').getByRole('button',{name,exact:true}));
-        await activate(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'More',exact:true}));
-        return activate(page.getByRole('menuitem',{name,exact:true}));}
-      return activate(page.locator('.workspace-task-rail').getByRole('button',{name,exact:true}));
+      if(name==='Administration'){if(width<600)await activate(page.locator('.app-shell-account-trigger'));
+        return activate(page.locator('.workspace-account-actions').getByRole('button',{name,exact:true}));}
+      return activate(page.locator(width<600?'.workspace-bottom-navigation':'.workspace-task-rail').getByRole('button',{name,exact:true}));
     };
-    const explore=async name=>activate(page.locator(width<600?'.workspace-bottom-navigation':'.workspace-view-tabs').getByRole('button',{name,exact:true}));
+    const explore=async name=>width<600?activate(page.locator('.workspace-mobile-view-switch').getByText(name,{exact:true})):activate(page.locator('.workspace-view-tabs').getByRole('button',{name,exact:true}));
     const navigate=async url=>{await fixture.http.settle(page);await page.goto(url);await waitForConnectedWorkspace(page);};
     const reload=async()=>{await fixture.http.settle(page);await page.reload();await waitForConnectedWorkspace(page);};
     const step=async(name,run)=>{await run();report.checks.push(name);console.log(JSON.stringify({engine,width,check:name}));};
@@ -58,17 +57,17 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
       });
       await step('keyboard-skip-link',async()=>{await page.keyboard.press('Tab');await page.getByRole('link',{name:'Skip to workspace'}).focus();await page.keyboard.press('Enter');
         await page.waitForFunction(()=>document.activeElement.id==='rockdev-workspace-main');});
-      await task('Approach Paths & Trails');await page.getByRole('button',{name:'Draw trail',exact:true}).waitFor();
+      await task('Paths');await page.getByRole('button',{name:'Draw trail',exact:true}).waitFor();
       await step('task-navigation-retains-trail-draft',async()=>{
         await activate(page.getByRole('button',{name:'Draw trail',exact:true}));
         await page.getByRole('textbox',{name:'Trail name (optional)',exact:true}).fill('Modernization retained trail');
         for(const view of ['Map','List']){
           await explore(view);await page.waitForFunction(()=>document.querySelector('#workspace-context').hidden);
-          await task('Approach Paths & Trails');
+          await task('Paths');
           if(await page.getByRole('button',{name:'Resume drawing',exact:true}).isVisible())await activate(page.getByRole('button',{name:'Resume drawing',exact:true}));
           assert.equal(await page.getByRole('textbox',{name:'Trail name (optional)',exact:true}).inputValue(),'Modernization retained trail');
         }
-        await task('Offline & Sync');await page.locator('.offline-panel').waitFor();await task('Approach Paths & Trails');
+        await task('Offline');await page.locator('.offline-panel').waitFor();await task('Paths');
         if(await page.getByRole('button',{name:'Resume drawing',exact:true}).isVisible())await activate(page.getByRole('button',{name:'Resume drawing',exact:true}));
         assert.equal(await page.getByRole('textbox',{name:'Trail name (optional)',exact:true}).inputValue(),'Modernization retained trail');
         await activate(page.getByRole('button',{name:'Discard drawing',exact:true}));
@@ -80,13 +79,13 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         await activate(page.locator('[aria-label="Path workspace view"] .ant-segmented-item').filter({hasText:/^Approaches$/}));
         await page.waitForURL('**pathView=approaches*');await reload();
         await page.getByText('Select a sector to browse or draw its approach paths.',{exact:true}).waitFor();
-        await task('Offline & Sync');await page.waitForURL('**panel=offline*');await page.goBack();
+        await task('Offline');await page.waitForURL('**panel=offline*');await page.goBack();
         await page.waitForURL('**panel=paths*');assert.equal(new URL(page.url()).searchParams.get('pathView'),'approaches');
         await page.getByText('Select a sector to browse or draw its approach paths.',{exact:true}).waitFor();
       });
       await step('admin-section-history-and-mount-retention',async()=>{
-        await task('Administration');await page.locator('.workflow-admin-section[aria-label="Provider accounts"]').waitFor();
-        const providers=page.locator('.workflow-admin-section[aria-label="Provider accounts"]');
+        await task('Administration');await page.locator('.workflow-admin-section[aria-label="Providers and diagnostics"]').waitFor();
+        const providers=page.locator('.workflow-admin-section[aria-label="Providers and diagnostics"]');
         if(width>800)assert((await page.locator('#workspace-context').boundingBox()).width>=width*.4,'Administration needs a broad editing surface');
         await providers.evaluate(element=>element.dataset.qualificationIdentity='retained');
         const datasetReads=Promise.all(['/api/v1/rockdev/dataset-refresh','/api/v2/rockdev/land-datasets'].map(path=>page.waitForResponse(response=>new URL(response.url()).pathname===path)));
@@ -104,7 +103,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
           await task('Administration');await page.locator('.workspace-administration').waitFor({state:'visible'});
           await explore(view);await page.waitForFunction(()=>document.querySelector('#workspace-context').hidden);
         }
-        await task('Offline & Sync');
+        await task('Offline');
         await activate(page.getByRole('button',{name:'Close selection',exact:true}));
         await page.waitForFunction(()=>document.querySelector('#workspace-context').hidden);
         const place='30000000-0000-4000-8000-000000000099';

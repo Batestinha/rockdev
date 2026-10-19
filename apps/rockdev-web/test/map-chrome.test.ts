@@ -22,12 +22,12 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
-  it('removes Map tools and its Place marker button without removing Propose or active editors',()=>{
+  it('removes Map tools and its Place marker button without removing Add or active editors',()=>{
     expect(legend).not.toContain("section('tools'");
     expect(legend).not.toContain('controls.tools');
     expect(workspace).not.toContain('mapLegendTools');
     expect(workspace).not.toContain('t("Place marker")');
-    expect(workspace).toContain('<ProposalMenu');
+    expect(workspace).toContain('<AddPlaceMenu');
     expect(workspace).toContain('onCoordinatePick={(longitude, latitude) => {');
     expect(declarationBlock('.workspace-map-notices .draft-marker-sheet')).toContain('background: var(--workspace-ffffff);');
   });
@@ -55,14 +55,16 @@ describe("compact map chrome", () => {
     expect(workspace).not.toContain('const mapEditing=');
     expect(workspace).not.toContain('googleUnavailableReason');
   });
-  it("keeps archived, busted and characteristics filters in the map legend rather than the toolbar", () => {
+  it("keeps every results filter in one Filters home and leaves layers in the legend", () => {
     const toolbar=workspace.slice(workspace.indexOf('<Card size="small" className="rockdev-command-bar"'),workspace.indexOf('</Card>',workspace.indexOf('className="rockdev-command-bar"')));
     expect(toolbar).not.toContain('t("Archived")');
     expect(toolbar).not.toContain('t("Show busted")');
     expect(toolbar).not.toContain('CharacteristicFilterControl');
-    expect(workspace).toContain('characteristicFilters:<CharacteristicFilterControl inline');
-    expect(legend).toContain('controls.archiveFilter');
-    expect(legend).toContain("section('characteristics','Characteristics'");
+    expect(workspace).toContain('<ResultsFilters value={filterState} actions={filterActions}/>');
+    expect(workspace).toContain('<AppliedFilterChips value={filterState} actions={filterActions}/>');
+    expect(legend).not.toContain('controls.archiveFilter');
+    expect(legend).not.toContain("section('characteristics'");
+    expect(legend).not.toContain("section('objects'");
   });
 
   it("never hides the live rock-type raster behind the offline feature flag", () => {
@@ -73,8 +75,10 @@ describe("compact map chrome", () => {
 
   it("keeps task navigation separate from contextual content", () => {
     expect(workspace).toContain('<WorkspaceNavigation');
-    expect(workspace).not.toContain('workspace-mobile-account-actions');
-    expect(workspace).not.toContain('workspace-mobile-view-switch');
+    // Account actions and the Map/List switch are portaled into the app header, never into the side panel.
+    const header=workspace.slice(workspace.indexOf('{mobileNavigationTarget?createPortal('),workspace.indexOf('<div className="workspace-view-tabs">'));
+    expect(header).toContain('workspace-account-actions');
+    expect(header).toContain('workspace-mobile-view-switch');
     const panel = workspace.slice(workspace.indexOf('<aside id="workspace-context"'), workspace.indexOf('</aside>'));
     expect(panel).not.toContain('WorkspaceNavigation');
     expect(workspace).toContain("setWorkspace(section);openPanelFull();");
@@ -108,7 +112,7 @@ describe("compact map chrome", () => {
     expect(action).toContain('position: absolute;');
     expect(action).toContain('var(--map-bottom-inset)');
     expect(action).toContain('var(--map-native-credit-height)');
-    expect(workspace).toContain("proposal={mobilePropose}");
+    expect(workspace).toContain("add={mobilePropose}");
     expect(styles).toContain("--rd-navigation-inset");
   });
 

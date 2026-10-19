@@ -89,15 +89,15 @@ export function authoredTrailsFixture(){
 export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  page.setDefaultTimeout(20000);page.setDefaultNavigationTimeout(20000);
  const checkpoint=value=>console.log(JSON.stringify({trailCheck:value}));
- const openTrails=async()=>{await page.getByRole('button',{name:'Approach Paths & Trails',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
- checkpoint('open-offline');await page.getByRole('button',{name:'Offline & Sync',exact:true}).first().click();
+ const openTrails=async()=>{await page.getByRole('button',{name:'Paths',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
+ checkpoint('open-offline');await page.getByRole('button',{name:'Offline',exact:true}).first().click();
  await page.getByRole('button',{name:'Enable offline access',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByLabel('Confirm PIN',{exact:true}).fill('123456');
  await page.getByRole('button',{name:'Encrypt workspace',exact:true}).click();
  await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();checkpoint('offline-unlocked');
 
  await openTrails();
- const panel=page.getByRole('region',{name:'Approach Paths & Trails',exact:true});await panel.waitFor();
+ const panel=page.getByRole('region',{name:'Paths',exact:true});await panel.waitFor();
  await panel.getByLabel('Trail name (optional)',{exact:true}).fill('Freehand regression loop');
  await nativeMapSnapshot(page,'maplibre');
  const add=async point=>page.evaluate(([lng,lat])=>{const m=window.__retentionNative.maplibre;m.fire('click',{lngLat:{lng,lat},originalEvent:{target:m.getCanvas()}});},point);
@@ -147,7 +147,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('Clearing a trail name receives a stable locality name and number without blocking Save');
  await page.screenshot({path:join(output,'trail-saved.png')});
  const base=new URL(page.url()).origin;await page.goto(`${base}/?view=map&place=${fixture.sectorId}&tab=access&map=-9.15,38.75,17,0`);
- await page.getByRole('button',{name:'Open Approach Paths & Trails',exact:true}).click();
+ await page.getByRole('button',{name:'Open approaches in Paths',exact:true}).click();
  const draw=page.getByRole('button',{name:'Draw approach',exact:true});await draw.waitFor({timeout:30000});await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Draw approach'&&!button.disabled));
  await draw.click();await page.getByRole('region',{name:'Draw an approach to this sector',exact:true}).waitFor();
  assert.equal(await page.getByText('Add sector access point',{exact:true}).count(),0);
@@ -169,7 +169,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('Rendered approach has a map label and parking displays a permanent visible name');
  functional.push('Automatically named approach follows a mapped path, switches to a new reusable section and saves without a commit step');
  // The full navigation above deliberately resets the in-memory vault key.
- await page.getByRole('button',{name:'Offline & Sync',exact:true}).first().click();
+ await page.getByRole('button',{name:'Offline',exact:true}).first().click();
  await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');
  await page.getByRole('button',{name:'Unlock',exact:true}).click();
@@ -188,7 +188,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  assert(![...fixture.records.values()].some(r=>r.name==='Offline retained trail'));
  checkpoint('queued-local');fixture.control.offline=false;
  await page.evaluate(()=>{localStorage.removeItem('trail-test-offline');window.dispatchEvent(new Event('online'));});
- checkpoint('open-offline');await page.getByRole('button',{name:'Offline & Sync',exact:true}).first().click();
+ checkpoint('open-offline');await page.getByRole('button',{name:'Offline',exact:true}).first().click();
  checkpoint('syncing');await page.getByRole('button',{name:'Sync Rockdev drafts',exact:true}).click();
  await page.waitForFunction(()=>document.body.textContent.includes('Synchronization finished.'));
  assert([...fixture.records.values()].some(r=>r.name==='Offline retained trail'));
@@ -231,9 +231,9 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();await page.evaluate(()=>window.__trailDiscardClicks).then(events=>import('node:fs/promises').then(fs=>fs.writeFile(join(output,'discard-clicks.json'),JSON.stringify(events)+'\n')));
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();
- await page.getByRole('button',{name:'Offline & Sync',exact:true}).first().click();await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
+ await page.getByRole('button',{name:'Offline',exact:true}).first().click();await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Approach Paths & Trails',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
+ await page.getByRole('button',{name:'Paths',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  await page.screenshot({path:join(output,'discard-after-confirm.png')});
  functional.push('Discard cancellation retains the drawing; immediate reload after editor clearance preserves encrypted deletion through PIN unlock');

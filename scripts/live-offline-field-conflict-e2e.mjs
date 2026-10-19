@@ -7,6 +7,15 @@ import {mkdir,open,readFile,stat,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {chromium} from 'playwright-core';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
+const startAddBoulder=async page=>{
+  // Add opens a menu when several intents are permitted, or starts directly when only one is.
+  await page.getByRole('button',{name:/^(Add|Add boulder)$/}).first().click();
+  const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+  if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
+  await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+};
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+
 const options={}, origin='https://rockdev.topomare.de';
 for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
  if(!['credentials','output','candidate-ui','place','photo','resume-photo','geotagged-photo'].includes(key)||!value||options[key])throw Error('Invalid option');options[key]=value;}
@@ -66,8 +75,8 @@ async function step(name,action,page=a.page){const start=performance.now();let p
 async function unlock(){await a.page.getByRole('heading',{name:'RockDev offline',exact:true}).waitFor({timeout:30000});
  await a.page.getByLabel('Offline PIN',{exact:true}).fill(pin);await a.page.getByRole('button',{name:'Unlock RockDev',exact:true}).click();
  await a.page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});}
-async function queue(){await a.page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
- await a.page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
+async function queue(){await a.page.getByRole('button',{name:'Offline',exact:true}).click();
+ await a.page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
  const q=a.page.getByRole('region',{name:'Offline queue and receipts',exact:true});await q.waitFor({state:'visible'});return q;}
 async function waitReceipt(predicate){for(let i=0;i<90;i++){const value=receipts.find(predicate);if(value)return value;await a.page.waitForTimeout(1000);}
  throw Error('Expected offline receipt was not observed');}
@@ -77,17 +86,17 @@ try{
  await step('public-login-and-enroll',async()=>{
   await login(a.page,'contributor_a');const current=await read(a.page);assert.match(current.value,/^Rockdev E2E /u);
   const update=a.page.getByRole('button',{name:'Update Rockdev',exact:true});
-  await a.page.getByRole('button',{name:/^(?:Update Rockdev|Offline & Sync)$/u}).first().waitFor({timeout:45000});
+  await a.page.getByRole('button',{name:/^(?:Update Rockdev|Offline)$/u}).first().waitFor({timeout:45000});
   if(await update.isVisible()){await update.click();await update.waitFor({state:'hidden',timeout:45000});}
-  await a.page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-  await a.page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Enable offline access',exact:true}).click();
+  await a.page.getByRole('button',{name:'Offline',exact:true}).click();
+  await a.page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Enable offline access',exact:true}).click();
   const dialog=a.page.getByRole('dialog',{name:'Enable RockDev offline access',exact:true});
   await dialog.getByLabel('6–12 digit PIN',{exact:true}).fill(pin);await dialog.getByLabel('Confirm PIN',{exact:true}).fill(pin);
   await dialog.getByRole('button',{name:'Encrypt workspace',exact:true}).click();
   await a.page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor({timeout:60000});
   assert.equal(await a.page.evaluate(()=>navigator.storage.persisted()),true);
   await a.page.evaluate(async()=>{await navigator.serviceWorker.ready;});await a.page.waitForFunction(()=>!!navigator.serviceWorker.controller);
-  await a.page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+  await a.page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
   return {signedLivePermit:true,baseFieldRevision:current.fieldRevision};});
  await step('cold-offline-name-draft',async()=>{
   await a.context.setOffline(true);await a.page.reload({waitUntil:'domcontentloaded'});await unlock();
@@ -141,17 +150,17 @@ try{
   let photoBatchId;
   if(!options['resume-photo'])await step('geotagged-boulder-and-photo-outside-saved-areas',async()=>{
    await a.page.getByRole('region',{name:'Offline queue and receipts',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
-   const panel=a.page.getByRole('region',{name:'Offline & Sync',exact:true});
+   const panel=a.page.getByRole('region',{name:'Offline',exact:true});
    assert.equal(await panel.getByRole('button',{name:'Remove area',exact:true}).count(),0);
    await panel.getByRole('button',{name:'Back',exact:true}).click();
-   await a.page.getByRole('button',{name:'Propose',exact:true}).click();
+   await startAddBoulder(a.page);
    if(options['geotagged-photo']){
-    const picker=a.page.waitForEvent('filechooser');
-    await a.page.getByRole('menuitem',{name:'From geotagged photo',exact:true}).click();
+    await choosePositionSource(a.page,'Photo');const picker=a.page.waitForEvent('filechooser');
+    await a.page.getByRole('button',{name:'Choose geotagged photo',exact:true}).click();
     await (await picker).setFiles(options.photo);
     await a.page.getByText('Photo GPS records the camera location.',{exact:false}).waitFor();
-   }else await a.page.getByRole('menuitem',{name:'From coordinates',exact:true}).click();
-   const form=a.page.getByRole('region',{name:'Propose a place',exact:true});
+   }else await choosePositionSource(a.page,'Coordinates');
+   const form=a.page.getByRole('region',{name:'Add boulder',exact:true});
    await form.getByLabel('Location name',{exact:true}).fill(newName);
    if(options['geotagged-photo']){
     assert.equal(Number(await form.getByLabel('Longitude',{exact:true}).inputValue()),-9.087);

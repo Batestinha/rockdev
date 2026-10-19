@@ -78,7 +78,7 @@ const definitions=[
  ['detectors','Detector qualification and feedback','ScannerDetectorsPanel.tsx DetectorReviewPanel.tsx ScannerRevisionHistory.tsx DiscoveryFeedbackSettings.tsx PointCloudEvidence.tsx',
   'Readiness controls and copy reviewed; missing scanner fixture corrected for supplemental assessment.',
   'Activation, benchmark upload, revision rollback and actual point-cloud evaluation not exercised through UI.'],
- ['notifications','Notification inbox and deep links','NotificationCenter.tsx',
+ ['notifications','Activity: attention, running work and scan completions','ActivityCenter.tsx',
   'Actual App mounts this component; retired planner resume route rejects with 409 in real API checks.',
   'Retained notification actions and current selection completion delivery need replacement/replay; older shell fixture used a dummy bell.'],
  ['offline-maps','Map download, import and lifecycle','NationalMapPackPanel.tsx DownloadLifecycle.tsx',

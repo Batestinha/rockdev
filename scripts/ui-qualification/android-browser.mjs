@@ -49,9 +49,9 @@ try{
     await page.screenshot({path:join(output,'map-light-en.png')});
   });
   await step('trusted-touch-map-list-map',async()=>{
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'List',exact:true}));await page.locator('.place-inventory').waitFor();
+    await tap(page.locator('.workspace-mobile-view-switch').getByText('List',{exact:true}));await page.locator('.place-inventory').waitFor();
     await page.screenshot({path:join(output,'list-light-en.png')});
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Map',exact:true}));await page.locator('.site-map').waitFor();
+    await tap(page.locator('.workspace-mobile-view-switch').getByText('Map',{exact:true}));await page.locator('.site-map').waitFor();
   });
   await step('onscreen-keyboard-search-and-dismiss',async()=>{
     await tap(page.getByRole('button',{name:'Open search',exact:true}));
@@ -65,12 +65,11 @@ try{
     adb('shell','input','keyevent','4');await input.fill('');await tap(page.getByRole('button',{name:'Close search',exact:true}).first());
   });
   await step('paths-deep-link-and-browser-back',async()=>{
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'More',exact:true}));
-    await tap(page.getByRole('menuitem',{name:'Approach Paths & Trails',exact:true}));await page.waitForURL('**panel=paths*');
+    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Paths',exact:true}));await page.waitForURL('**panel=paths*');
     await page.getByRole('searchbox',{name:'Search trails',exact:true}).waitFor();
     const panel=await page.locator('#workspace-context').boundingBox(),nav=await page.locator('.workspace-bottom-navigation').boundingBox();assert(panel.y+panel.height<=nav.y+1);
     await page.screenshot({path:join(output,'paths.png')});
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Offline & Sync',exact:true}));await page.waitForURL('**panel=offline*');
+    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Offline',exact:true}));await page.waitForURL('**panel=offline*');
     await page.goBack();await page.waitForURL('**panel=paths*');await page.getByRole('searchbox',{name:'Search trails',exact:true}).waitFor();
   });
   await step('dark-portuguese-accessibility-and-reflow',async()=>{

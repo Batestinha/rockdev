@@ -29,7 +29,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     assert(await hidden(),'Closing the overlay and hiding its underlying task must hide the rail');
   };
   const hidden=()=>evaluate("document.querySelector('#workspace-context').hidden");
-  const launch=label=>named(label,'.workspace-task-rail button');
+  const launch=label=>label==='Administration'?named(label,'.workspace-account-actions button'):named(label,'.workspace-task-rail button[data-destination]');
   const rows='.manual-scanning-selections > article[data-scan-request]';
   const allRows='.manual-scanning-selections article[data-scan-request]';
   const reload=async()=>{const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
@@ -55,17 +55,17 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await named('Scans','.discovery-navigation button');
   await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length===2`));
   const chrome=await evaluate(`(()=>{const p=document.querySelector('#workspace-context'),nav=document.querySelector('.workspace-task-rail');return {
-    labels:[...nav.querySelectorAll('button')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button')].map(b=>b.getBoundingClientRect().height),
+    labels:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.getBoundingClientRect().height),
     beside:nav.getBoundingClientRect().right<p.getBoundingClientRect().left,embedded:p.querySelectorAll('.workspace-panel-launcher').length,
     toolbarHide:document.querySelectorAll('.rockdev-command-bar [aria-label="Hide side panel"]').length,panelHide:p.querySelectorAll('[aria-label="Hide side panel"]').length};})()`);
-  assert.deepEqual(chrome.labels,['Explore','Approach Paths & Trails','Discovery','Offline & Sync','Administration']);
+  assert.deepEqual(chrome.labels,['Explore','My work','Paths','Discovery','Offline']);
   assert(chrome.heights.every(height=>height>=44));assert(chrome.beside);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.panelHide,1);
   await record('task-rail-actions-and-hide-in-panel',true);
-  for(const section of ['Administration','Offline & Sync','Discovery']){
+  for(const section of ['Administration','Offline','Discovery']){
     await hidePanel();await eventually(hidden);await launch(section);await eventually(async()=>!await hidden());
-    const expected=section==='Administration'?'Provider accounts':section==='Discovery'?'Scans':'Offline & Sync';
+    const expected=section==='Administration'?'Providers and diagnostics':section==='Discovery'?'Scans':'Offline';
     await eventually(()=>evaluate(`document.querySelector('#workspace-context').innerText.includes(${JSON.stringify(expected)})`));
-    assert.equal(await evaluate(`document.querySelector('.workspace-task-rail [aria-current="page"]')?.textContent.trim()`),section);
+    assert.equal(await evaluate(`document.querySelector('.workspace-task-rail [aria-current="page"],.workspace-account-actions [aria-current="page"]')?.textContent.trim()`),section);
   }
   await record('chrome-actions-reopen-correct-panel-content',true);
   await named('Scans','.discovery-navigation button');
@@ -174,8 +174,8 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(500);
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await hidePanel();
-  if(offlineFieldEnabled)await click('.workspace-bottom-navigation [aria-label="Offline & Sync"]');
-  else {await named('More','.workspace-bottom-navigation button');await named('Discovery','[role="menuitem"]');}await eventually(async()=>!await hidden());
+  if(offlineFieldEnabled)await click('.workspace-bottom-navigation [data-destination="offline"]');
+  else await named('Discovery','.workspace-bottom-navigation button[data-destination]');await eventually(async()=>!await hidden());
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await record('mobile-chrome-reopens-panel-without-overflow',true);
 }

@@ -404,7 +404,7 @@ async function run(role,mobile){
       return {open};
     });
     await step('role-capabilities',async()=>{
-      const propose=await page.getByRole('button',{name:'Propose',exact:true}).count();
+      const propose=await page.locator('.workspace-task-rail').getByRole('button',{name:/^(Add|Add boulder)$/}).count();
       const admin=await page.getByRole('button',{name:'Administration',exact:true}).count();
       if(role==='viewer'){
         if(propose!==0||admin!==0)throw Error('Viewer received write controls');
@@ -416,7 +416,7 @@ async function run(role,mobile){
         if(status!==403)throw Error(`Viewer administration request returned ${status}`);
         return {propose,admin,adminReadStatus:status};
       }
-      if(propose!==1)throw Error('Contributor is missing Propose');
+      if(propose!==1)throw Error('Contributor is missing Add');
       if(role==='admin'){
         if(admin!==1)throw Error('Admin is missing Administration');
         await page.getByRole('button',{name:'Administration',exact:true}).click();

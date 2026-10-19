@@ -29,6 +29,19 @@ import {navigationPortugalFixture} from './navigation-portugal-fixture.mjs';
 import {runOutdoorLegendChecks} from './outdoor-legend-browser-checks.mjs';
 import {installLocationFixture,runWorkspaceLocationChecks} from './workspace-location-browser-checks.mjs';
 import {machineCredential,loginMachine} from './live-map-development-session.mjs';
+const startAddBoulder=async page=>{
+  // Add opens a menu when several intents are permitted, or starts directly when only one is.
+  await page.getByRole('button',{name:/^(Add|Add boulder)$/}).first().click();
+  const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+  if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
+  await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
+};
+const resumeFromMyWork=async page=>{
+  await page.locator('.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
+  await page.getByRole('region',{name:'My work',exact:true}).getByRole('button',{name:'Resume',exact:true}).first().click();
+};
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+
 
 process.umask(0o077);
 const requestedOutput=process.argv[2];assert(!requestedOutput||requestedOutput===resolve(requestedOutput));
@@ -289,11 +302,11 @@ try{
     u.searchParams.get('characteristicFilters')==='[]';});
   await page.getByRole('button',{name:'Clear characteristics',exact:true}).click();await cleared;assert(!await filter.isChecked());
   functional.push('characteristic edits and clear reach fresh map queries');
-  await page.getByRole('button',{name:'Propose',exact:true}).click();
+  await startAddBoulder(page);await choosePositionSource(page,'Coordinates');
   const name=page.getByLabel('Location name (optional)',{exact:true});await name.fill('Retained local regression draft');
   await page.getByLabel('Longitude',{exact:true}).fill('-9.15');await page.getByLabel('Latitude',{exact:true}).fill('38.75');
   await page.locator('.workspace-detail-panel:not([hidden])').getByRole('button',{name:'Close selection',exact:true}).click();
-  await page.getByRole('button',{name:'Resume place draft',exact:true}).click();assert.equal(await name.inputValue(),'Retained local regression draft');
+  await resumeFromMyWork(page);assert.equal(await name.inputValue(),'Retained local regression draft');
   assert.equal(Number(await page.getByLabel('Longitude',{exact:true}).inputValue()),-9.15);
   assert.equal(Number(await page.getByLabel('Latitude',{exact:true}).inputValue()),38.75);
   functional.push('proposal opens with working fields and survives close/reopen');
@@ -307,7 +320,7 @@ try{
     const metrics=await measure(page);let passed=true;try{assertNavigationBudget(metrics);}catch{passed=false;failed=true;}
     const check={pitch:15,repeat:1,gesture,retainedDraft:true,passed,metrics};checks.push(check);console.log(JSON.stringify({check}));
   }
-  await page.getByRole('button',{name:'Resume place draft',exact:true}).click();
+  await resumeFromMyWork(page);
   assert.equal(await name.inputValue(),'Retained local regression draft');
   await page.getByRole('button',{name:'Discard draft',exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector('.create-location-card'));

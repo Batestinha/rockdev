@@ -1,9 +1,9 @@
 import {CharacteristicFilterQueryParameterV2Schema,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 
 export type MainView='map'|'browse';
-export type WorkspacePanelSection='paths'|'discovery'|'offline'|'administration'|null;
+export type WorkspacePanelSection='paths'|'discovery'|'offline'|'work'|'preferences'|'administration'|null;
 export type PathWorkspaceView='trails'|'approaches'|'osm';
-export type AdministrationView='providers'|'datasets'|'acquisition'|'discovery'|'map-behavior';
+export type AdministrationView='providers'|'appearance'|'grouping'|'datasets'|'discovery';
 export type BrowseMode='flat'|'tree';
 export type BrowseSort='path'|'last-edit'|'grade';
 export type BrowseArchive='ACTIVE'|'ARCHIVED'|'ALL';
@@ -15,9 +15,11 @@ export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;pl
   browseMode?:BrowseMode;browseSort?:BrowseSort;browseArchive?:BrowseArchive;boulder?:string;photo?:string;problem?:string;
   query?:string;kind?:BrowseKind|undefined;stage?:BrowseStage|undefined;characteristics?:CharacteristicFilterQueryV2;
   pathView?:PathWorkspaceView;adminView?:AdministrationView}
-const panels=['paths','discovery','offline','administration'] as const;
+const panels=['paths','discovery','offline','work','preferences','administration'] as const;
 const pathViews=['trails','approaches','osm'] as const;
-const adminViews=['providers','datasets','acquisition','discovery','map-behavior'] as const;
+const adminViews=['providers','appearance','grouping','datasets','discovery'] as const;
+/** Retired administration sections keep working as links to their new homes. */
+const legacyAdminViews:Record<string,AdministrationView>={acquisition:'datasets','map-behavior':'appearance'};
 const tabs=['overview','access','media','sync','rockdb'] as const;
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 export function readWorkspaceLocation(url:URL):WorkspaceLocation {
@@ -30,7 +32,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const panel=panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)
     ??(!q.has('place')&&!q.has('candidate')&&discoveryLink?'discovery':null);
   const requestedTab=q.get('tab');
-  const pathView=pathViews.find(value=>value===q.get('pathView')),adminView=adminViews.find(value=>value===q.get('adminView'));
+  const pathView=pathViews.find(value=>value===q.get('pathView')),adminView=adminViews.find(value=>value===q.get('adminView'))??legacyAdminViews[q.get('adminView')??''];
   const base:WorkspaceLocation={view,panel,place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
     ...(pathView?{pathView}:{}),...(adminView?{adminView}:{}),
     tab:requestedTab==='catalog'?'rockdb':tabs.find(value=>value===requestedTab)??'overview'};

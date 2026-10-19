@@ -60,7 +60,7 @@ export async function qualifyCompactHeader(page,options){
     assert(horizontal<=.5||vertical<=.5,`${x.label} overlaps ${y.label}`);
   }
   const activate=locator=>options.width<600?locator.tap():locator.click();
-  const labels=page.locator('.workspace-bottom-navigation > button');
+  const labels=page.locator('.workspace-mobile-view-switch .ant-segmented-item-label');
   await activate(labels.filter({hasText:/^(List|Lista)$/u}));
   await page.locator('.place-inventory').waitFor({state:'visible'});
   await activate(labels.filter({hasText:/^(Map|Mapa)$/u}));

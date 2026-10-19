@@ -588,8 +588,8 @@ try {
     await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture?.map?.loaded()"));
     await evaluate("window.workspaceDiscoveryFixture.map.fire('contextmenu',{lngLat:{lng:-9.091002,lat:38.441001},point:window.workspaceDiscoveryFixture.map.project([-9.091002,38.441001]),preventDefault(){},originalEvent:{preventDefault(){}}});undefined");
-    await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Propose a place here')"));
-    await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Propose a place here').click()");
+    await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Add boulder here')"));
+    await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Add boulder here').click()");
     await eventually(()=>evaluate("!!document.querySelector('.create-location-card input[id$=name]')"));
     await evaluate(`(async()=>{
       const input=document.querySelector('.create-location-card input[id$=name]');
@@ -631,8 +631,8 @@ try {
   }else if(mode==='role'){
     await eventually(()=>evaluate("!!document.querySelector('.workspace-panel-launcher button')"));
     const visible=await evaluate(`(()=>({
-      admin:[...document.querySelectorAll('.workspace-panel-launcher button')].some(b=>b.textContent==='Administration'),
-      add:[...document.querySelectorAll('button')].some(b=>['Propose','Add place'].includes(b.textContent?.trim())&&!b.disabled),
+      admin:[...document.querySelectorAll('.workspace-account-actions button')].some(b=>b.textContent==='Administration'),
+      add:[...document.querySelectorAll('button')].some(b=>['Add','Add boulder'].includes(b.textContent?.trim())&&!b.disabled),
       views:[...document.querySelectorAll('.workspace-view-tabs .section-navigation button')].map(t=>t.textContent)
     }))()`);
     assert.equal(visible.admin,fixtureRole==="admin");
@@ -643,13 +643,14 @@ try {
     await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
     checks.push({name:`${fixtureRole}-browse-read`,passed:true});
     if(fixtureRole==="admin"){
-      await evaluate("[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent==='Administration').click()");
-      await eventually(()=>evaluate("document.body.innerText.includes('Source acquisition')"));
+      await evaluate("[...document.querySelectorAll('.workspace-account-actions button')].find(b=>b.textContent==='Administration').click()");
+      await eventually(()=>evaluate("document.body.innerText.includes('Datasets and acquisition')"));
       checks.push({name:'admin-source-controls-visible',passed:true});
-      await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(e=>e.textContent.includes('Map behavior')).click()");
-      await eventually(()=>evaluate("document.querySelectorAll('.grouping-distances input').length===3"));
-      assert(await evaluate("document.body.textContent.includes('Candidate evidence groups')&&document.body.textContent.includes('Container marker behavior')"));
+      await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(e=>e.textContent.includes('Shared appearance')).click()");
+      await eventually(()=>evaluate("document.body.textContent.includes('Candidate evidence groups')&&document.body.textContent.includes('Container marker behavior')"));
       assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').textContent.includes('Candidate evidence groups')"),false);
+      await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(e=>e.textContent.includes('Geographic grouping')).click()");
+      await eventually(()=>evaluate("document.querySelectorAll('.grouping-distances input').length===3"));
       assert.equal(await evaluate("[...document.querySelectorAll('.grouping-distances button')].some(e=>e.textContent==='Apply grouping distances')"),false);
       await evaluate("[...document.querySelectorAll('.grouping-distances button')].find(e=>e.textContent==='Preview grouping changes').click()");
       await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Grouping change preview\"]')"));
@@ -817,7 +818,7 @@ try {
     const tab=[...document.querySelectorAll('.workspace-view-tabs .section-navigation button')].find(t=>t.textContent===(label==='Places'?'List':'Map'));
     if(!tab)throw Error('Workspace absent');tab.click();
     if(label!=='Places'&&label!=='Map'){
-      const launcher=[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===label);
+      const launcher=[...document.querySelectorAll('.workspace-panel-launcher button[data-destination],.workspace-account-actions button')].find(b=>b.textContent===label);
       if(!launcher)throw Error('Workspace panel absent');launcher.click();
     }})()`);}
   async function reloadPage(){const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
@@ -1023,10 +1024,10 @@ try {
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
   await switchWorkspace('Administration');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='administration'"));
-  await eventually(()=>evaluate("(()=>{const header=[...document.querySelectorAll('.workflow-admin-navigation button')].find(item=>item.textContent.includes('Discovery detectors and qualification'));if(!header)return false;header.click();return true;})()"));
+  await eventually(()=>evaluate("(()=>{const header=[...document.querySelectorAll('.workflow-admin-navigation button')].find(item=>item.textContent.includes('Discovery configuration'));if(!header)return false;header.click();return true;})()"));
   await eventually(()=>evaluate("(()=>{const summary=[...document.querySelectorAll('details > summary')].find(item=>item.textContent==='Earlier scanner learning and feedback');if(!summary)return false;if(!summary.parentElement.open)summary.click();return true;})()"));
   await eventually(()=>evaluate(`(()=>{
-    const panel=document.querySelector('.workflow-admin-section[aria-label="Discovery detectors and qualification"] > .ant-card');
+    const panel=document.querySelector('.workflow-admin-section[aria-label="Discovery configuration"] > .ant-card');
     if(!panel)return false;
     const status=[...panel.querySelectorAll('details > summary')].find(item=>item.textContent==='Earlier scanner ranking status');
     if(status&&!status.parentElement.open)status.click();
@@ -1080,7 +1081,7 @@ try {
   await record('expanded-map-coordinate-context-menu',true);
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Actions at map coordinates\"]')"));
-  await contextAt();await button('Propose a place here');
+  await contextAt();await button('Add boulder here');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden===false&&!!document.querySelector('.workspace-detail-panel:not([hidden]) input[id$=longitude]')"));
   assert(Math.abs(await evaluate("Number(document.querySelector('input[id$=longitude]').value)")+9.091)<0.00001);
   assert(Math.abs(await evaluate("Number(document.querySelector('input[id$=latitude]').value)")-38.441)<0.00001);
@@ -1094,8 +1095,8 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-legend .draft-marker-sheet,[data-map-control-section=tools]').length"),0);
   await record('closed-proposal-keeps-marker-notice-visible-with-map-controls-closed',true);
   await button('Remove');
-  await contextAt();await button('Propose a place here');await button('Discard draft');await setLegend(false);
-  assert(await evaluate("[...document.querySelectorAll('.workspace-panel-launcher button')].some(button=>button.textContent==='Offline & Sync')"));
+  await contextAt();await button('Add boulder here');await button('Discard draft');await setLegend(false);
+  assert(await evaluate("[...document.querySelectorAll('.workspace-panel-launcher button')].some(button=>button.textContent==='Offline')"));
   assert(await evaluate("!document.body.innerText.includes('Enable offline access')&&!document.body.innerText.includes('Open Mergin field project')"));
   await record('connected-release-keeps-sync-navigation-and-hides-retired-mergin-launcher');
   await switchWorkspace('Discovery');await setLegend(true);
@@ -1208,7 +1209,7 @@ try {
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
   await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
   // Manual creation carries selected photos into the identical inline workspace.
-  await button('Back');await contextAt();await button('Propose a place here');
+  await button('Back');await contextAt();await button('Add boulder here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
   await fill('.create-location-card input[id$=name]','Manual photo boulder');
   await choosePhotos(['manual-one.png','manual-two.png']);

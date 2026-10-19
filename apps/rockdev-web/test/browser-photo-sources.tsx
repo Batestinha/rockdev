@@ -1,14 +1,14 @@
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {PhotoSourcePicker} from '../src/PhotoSourcePicker.js';
-import {ProposalMenu} from '../src/ProposalMenu.js';
+import {AddPlaceMenu,type AddIntent} from '../src/AddPlaceMenu.js';
 import {LanguageProvider} from '../src/language.js';
 import {initializePreferences,publishPreferences} from '../src/workspace-preferences.js';
 import '../src/styles.css';
 
 initializePreferences({language:'en',theme:'light'});
 const received:{name:string;type:string;bytes:number[]}[][]=[];
-const methods:('coordinates'|'photo')[]=[];
+const methods:AddIntent[]=[];
 let release:(()=>void)|undefined;
 Object.assign(window,{photoSources:{received,methods,release:()=>release?.(),language:(language:'en'|'pt')=>publishPreferences({language})}});
 function Fixture(){
@@ -22,8 +22,8 @@ function Fixture(){
     <label><input type="checkbox" checked={hold} onChange={e=>setHold(e.target.checked)}/>Hold selection</label>
     <PhotoSourcePicker multiple disabled={blocked} label="Attach photos" inputLabel="Choose boulder photos" onFiles={collect}/>
     <PhotoSourcePicker disabled={blocked} label="Replacement photo selection" inputLabel="Replacement photo" onFiles={collect}/>
-    <ProposalMenu mobile={matchMedia('(max-width: 760px)').matches} photoEnabled canPhoto={!blocked}
-      onChoose={method=>methods.push(method)}/>
+    <AddPlaceMenu navigation={matchMedia('(max-width: 760px)').matches} intents={blocked?['BOULDER']:['BOULDER','SEARCH_AREA']}
+      onChoose={intent=>methods.push(intent)}/>
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<LanguageProvider><Fixture/></LanguageProvider>);

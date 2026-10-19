@@ -178,7 +178,7 @@ try{
  await step('enroll-persistent-workspace',async()=>{
   // Resume through the product's update flow without clearing its durable drafts.
   const update=page.getByRole('button',{name:'Update Rockdev',exact:true});
-  await page.getByRole('button',{name:/^(?:Update Rockdev|Offline & Sync)$/u}).first().waitFor({timeout:45000});
+  await page.getByRole('button',{name:/^(?:Update Rockdev|Offline)$/u}).first().waitFor({timeout:45000});
   if(await update.isVisible()){
    await update.click();await update.waitFor({state:'hidden',timeout:45000});
    await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:45000});
@@ -195,13 +195,13 @@ try{
   }
   await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:45000});await page.waitForTimeout(400);
   const before=new URL(page.url());
-  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-  const panel=page.getByRole('region',{name:'Offline & Sync',exact:true});
+  await page.getByRole('button',{name:'Offline',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Offline',exact:true});
   if(resumed)await panel.locator('button').filter({hasText:/^(?:Unlock offline workspace|Lock)$/u}).first().waitFor();
   else await panel.getByRole('button',{name:'Enable offline access',exact:true}).waitFor();
   await panel.getByRole('button',{name:'Back',exact:true}).click();await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor();
   const after=new URL(page.url());assert.equal(after.searchParams.get('place'),options.place);assert.equal(after.searchParams.get('map'),before.searchParams.get('map'));
-  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
+  await page.getByRole('button',{name:'Offline',exact:true}).click();
   if(options['resume-draft'])await context.setOffline(true);
   if(resumed){
    if(await panel.getByRole('button',{name:'Unlock offline workspace',exact:true}).isVisible()){
@@ -220,7 +220,7 @@ try{
  });
  if(options['read-only']){
   await step('viewer-cold-offline-workspace',async()=>{
-   await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+   await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
    await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();
    await page.getByRole('tab',{name:'Photos & Topos',exact:true}).waitFor({timeout:30000});
    assert.equal(new URL(page.url()).searchParams.get('place'),options.place);
@@ -231,7 +231,7 @@ try{
  }else{
  if(options['resume-draft']){
   await step('resume-durable-offline-draft',async()=>{
-   await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
+   await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Back',exact:true}).click();
    await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();
    await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByText(/^(?:Drawing saved on device|Verified drawing)$/u).waitFor();
    return {originalDraftRetained:true,nativeOfflineNavigation:true};
@@ -298,7 +298,7 @@ try{
   assert.ok(requests.every(request=>!/(?:national-routing|trail-routing|\/routing\/)/u.test(request.path)));
   return {packId:pack.packId,bounds:pack.bounds,schemaVersion:manifest.schemaVersion,files:manifest.files.length,routingFiles:0,...(previousTerminalPack?{previousTerminalPack}: {})};
  });
- await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
+ await step('disable-network-and-cold-reload',async()=>{await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Back',exact:true}).click();await context.setOffline(true);await page.reload({waitUntil:'domcontentloaded'});await unlock();return {nativeOfflineNavigation:true,mapPixels:await renderedOfflineMap()};});
  if(options.imagery)await step('saved-orthophotos-paint-offline',savedOrthophotosPaint);
  if(options['rock-types'])await step('saved-rock-types-paint-offline',savedRockTypesPaint);
  await step('draw-numbered-problem-offline',async()=>{
@@ -319,7 +319,7 @@ try{
   return {capture:options.mobile?'native touch':'keyboard',numberHeight:box.height};
  });
  await step('remove-area-retain-draft-and-restart',async()=>{
-  await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();await page.getByRole('button',{name:'Remove area',exact:true}).first().click();await page.getByRole('button',{name:'Remove area',exact:true}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Offline',exact:true}).click();await page.getByRole('button',{name:'Remove area',exact:true}).first().click();await page.getByRole('button',{name:'Remove area',exact:true}).waitFor({state:'hidden'});
   await context.close();context=await launch(true);page=context.pages()[0];recordPage();await page.goto(location,{waitUntil:'domcontentloaded'});await unlock();await page.getByRole('button',{name:'Open saved photo',exact:true}).first().click();await page.getByText('Drawing saved on device',{exact:true}).waitFor();
   return {browserRestart:true,areaRemoved:true,draftRetained:true};
  });
@@ -335,8 +335,8 @@ try{
   if(options['resume-draft']){
    // A prior browser may already have persisted its terminal receipt. Read its
    // original identity from the product UI and query the public status API.
-   await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-   await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
+   await page.getByRole('button',{name:'Offline',exact:true}).click();
+   await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
    const queue=page.getByRole('region',{name:'Offline queue and receipts',exact:true});
    await queue.locator('.ant-collapse-header').first().click();
    const text=await queue.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
@@ -345,8 +345,8 @@ try{
   for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied){
    if(options['lose-commit-ack']){assert.ok(lostCommitAck);assert.ok(receipts.some(r=>r.batchId===lostCommitAck.batchId&&r.replayed&&r.stage==='COMMITTED'));}
    if(!options['resume-draft']){
-    await page.getByRole('button',{name:'Offline & Sync',exact:true}).click();
-    await page.getByRole('region',{name:'Offline & Sync',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
+    await page.getByRole('button',{name:'Offline',exact:true}).click();
+    await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
    }
    const queue=page.getByRole('region',{name:'Offline queue and receipts',exact:true});
    await queue.getByText('Saved in Rockdev',{exact:true}).waitFor({timeout:30000});

@@ -30,12 +30,12 @@ try{
     page.on('pageerror',error=>errors.push(String(error)));
     await page.goto('http://127.0.0.1:'+server.address().port);
     const activate=locator=>mobile?locator.tap():locator.click();
-    const propose=page.getByRole('button',{name:'Propose',exact:true});
-    const coordinates=page.getByRole('menuitem',{name:'From coordinates',exact:true});
-    const photo=page.getByRole('menuitem',{name:'From geotagged photo',exact:true});
+    const propose=page.getByRole('button',{name:'Add',exact:true});
+    const coordinates=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+    const photo=page.getByRole('menuitem',{name:'Mark scouting area',exact:true});
     const methods=()=>page.evaluate(()=>window.photoSources.methods);
     await activate(propose);await coordinates.waitFor();
-    assert.deepEqual(await methods(),[],'Opening the menu must not choose a proposal method');
+    assert.deepEqual(await methods(),[],'Opening the menu must not start a task');
     const menu=await page.locator('.proposal-method-menu:visible').boundingBox(),viewport=page.viewportSize();
     assert.ok(menu.x>=0&&menu.y>=0&&menu.x+menu.width<=viewport.width&&menu.y+menu.height<=viewport.height);
     if(mobile){
@@ -47,13 +47,13 @@ try{
     await activate(propose);await activate(propose);await coordinates.waitFor({state:'hidden'});
     await activate(propose);await activate(page.getByLabel('Hold selection'));await coordinates.waitFor({state:'hidden'});
     await page.getByLabel('Hold selection').uncheck();
-    assert.deepEqual(await methods(),[],'Dismissing the menu must not choose a proposal method');
+    assert.deepEqual(await methods(),[],'Dismissing the menu must not start a task');
     await activate(propose);await activate(coordinates);await coordinates.waitFor({state:'hidden'});
     await activate(propose);await activate(photo);await photo.waitFor({state:'hidden'});
-    assert.deepEqual(await methods(),['coordinates','photo']);
-    await page.getByLabel('Disable selection').check();await activate(propose);
-    assert.equal(await photo.getAttribute('aria-disabled'),'true');
-    await page.keyboard.press('Escape');await page.getByLabel('Disable selection').uncheck();
+    assert.deepEqual(await methods(),['BOULDER','SEARCH_AREA']);
+    await page.getByLabel('Disable selection').check();
+    await activate(page.getByRole('button',{name:'Add boulder',exact:true}));assert.deepEqual(await methods(),['BOULDER','SEARCH_AREA','BOULDER'],'A single permitted intent starts directly');
+    await page.getByLabel('Disable selection').uncheck();
     const multiple=page.getByRole('region',{name:'Attach photos',exact:true});
     const single=page.getByRole('region',{name:'Replacement photo selection',exact:true});
     await multiple.waitFor();

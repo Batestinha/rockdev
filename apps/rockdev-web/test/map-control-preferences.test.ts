@@ -2,7 +2,7 @@ import {describe,expect,it} from 'vitest';
 import {MAP_CONTROL_PREFERENCES_KEY,readMapControlPreferences,writeMapControlPreferences} from '../src/map-control-preferences.js';
 describe('map control preferences',()=>{
   it('keeps map controls on demand on desktop and phone while preserving their section defaults',()=>{
-    expect(readMapControlPreferences(undefined)).toEqual({open:false,sections:{objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false}});
+    expect(readMapControlPreferences(undefined)).toEqual({open:false,sections:{objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false,paths:true,environment:false,analysis:false}});
     expect(readMapControlPreferences(undefined,true).open).toBe(false);
   });
   it('preserves user choices while merging a change and rejects invalid stored values',()=>{
@@ -14,7 +14,7 @@ describe('map control preferences',()=>{
   });
   it.each([false,true])('remembers all sections across close/reopen and remount in the same session (mobile=%s)',mobile=>{
     const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)};
-    const sections={objects:false,stages:false,characteristics:true,rasters:true,datasets:true,osm:true,rockdev:true};
+    const sections={objects:false,stages:false,characteristics:true,rasters:true,datasets:true,osm:true,rockdev:true,paths:false,environment:true,analysis:true};
     writeMapControlPreferences(storage,{open:true,sections});
     for(const open of [false,true,false,true]){
       writeMapControlPreferences(storage,{open});

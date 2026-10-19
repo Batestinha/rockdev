@@ -13,9 +13,9 @@ export async function runContainerColorChecks({cdp,evaluate,click,record,eventua
   // The role check preceding this one exercises Browse. Bring the real map
   // back before recording its identity/camera or testing a palette change.
   await evaluate("[...document.querySelectorAll('.workspace-view-tabs .section-navigation button')].find(button=>button.textContent==='Map').click()");
-  await evaluate("[...document.querySelectorAll('.workspace-task-rail button')].find(button=>button.textContent==='Administration').click()");
+  await evaluate("[...document.querySelectorAll('.workspace-account-actions button')].find(button=>button.textContent==='Administration').click()");
   await eventually(()=>evaluate("!!document.querySelector('.workspace-administration:not([hidden])')?.getClientRects().length"));
-  await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(button=>button.textContent==='Map behavior').click()");
+  await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(button=>button.textContent==='Shared appearance').click()");
   await eventually(()=>evaluate(`!!${map}?.getCanvas().isConnected&&${map}.isStyleLoaded()&&!${map}.isMoving()`));
   await eventually(()=>evaluate(`!!document.querySelector('[aria-label="Sector overlay hex color"]')&&!document.querySelector('[aria-label="Sector overlay hex color"]').disabled`));
   await evaluate(`window.colorTestMap=${map};window.colorTestCamera=JSON.stringify([${map}.getCenter(),${map}.getZoom(),${map}.getBearing(),${map}.getPitch()]);`);
@@ -43,9 +43,9 @@ export async function runContainerColorChecks({cdp,evaluate,click,record,eventua
   const timeOrigin=await evaluate('performance.timeOrigin');
   await evaluate("localStorage.removeItem('rockdev.shared-map-appearance.v1')");await cdp('Page.reload',{ignoreCache:true});
   await eventually(()=>evaluate(`performance.timeOrigin!==${timeOrigin}&&document.readyState==='complete'&&document.querySelector('[data-container-boundary="REGION"]')?.style.borderColor==='rgb(152, 118, 84)'`));
-  await evaluate("[...document.querySelectorAll('.workspace-task-rail button')].find(b=>b.textContent==='Administration').click()");
+  await evaluate("[...document.querySelectorAll('.workspace-account-actions button')].find(b=>b.textContent==='Administration').click()");
   await eventually(()=>evaluate("!!document.querySelector('.workflow-admin-navigation')?.getClientRects().length"));
-  await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(e=>e.textContent==='Map behavior').click()");
+  await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(e=>e.textContent==='Shared appearance').click()");
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Region overlay hex color\"]')?.value==='#987654'"));
   await record('shared-palette-survives-a-fresh-session-without-local-cache',true);
   await button('Reset defaults');await eventually(async()=>!await disabled());

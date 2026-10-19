@@ -23,7 +23,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     };
     const back=language==='pt'?'Voltar à lista':'Back to list';
     const switchView=async view=>{
-      if(phone)await named(view==='map'?'Mapa':'Lista','.workspace-bottom-navigation > button');
+      if(phone)await named(view==='map'?'Mapa':'Lista','.workspace-mobile-view-switch .ant-segmented-item-label');
       else await named(view==='map'?'Map':'List','.workspace-view-tabs .section-navigation button');
       await eventually(()=>evaluate(`new URLSearchParams(location.search).get('view')===${JSON.stringify(view)}`));
     };

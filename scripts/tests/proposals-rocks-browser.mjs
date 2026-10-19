@@ -183,7 +183,7 @@ try{
       assert.equal(await viewOptions.locator('svg[aria-hidden="true"]').count(),2);
       const activate=locator=>name.startsWith('mobile')?locator.tap():locator.click();
       async function chooseMethod(method){
-        const propose=page.getByRole('button',{name:'Propose',exact:true});
+        const propose=page.getByRole('button',{name:/^(Add|Add boulder)$/}).filter({visible:true}).first();
         if(!await propose.isVisible()){
           // Back retains the draft; Hide panel then reveals the floating button.
           if(await page.locator('.create-location-card:visible').count()){
@@ -193,7 +193,11 @@ try{
           await activate(page.getByRole('button',{name:'Hide side panel',exact:true}));
           await propose.waitFor({state:'visible'});
         }
-        await activate(propose);await activate(page.getByRole('menuitem',{name:method,exact:true}));
+        if(!await page.locator('.create-location-card:visible').count()){
+          await activate(propose);const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
+          if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await activate(item);
+        }
+        await activate(page.locator('.create-location-card .ant-segmented').getByText(method==='From coordinates'?'Coordinates':'Photo',{exact:true}));
         await page.locator('[data-proposal-method="'+(method==='From coordinates'?'coordinates':'photo')+'"]').waitFor();
         process.stdout.write(name+': opened '+method+'\n');
       }
@@ -207,8 +211,8 @@ try{
       const camera=()=>page.evaluate(()=>{const m=window.proposalFixture.map,r=m.getContainer().getBoundingClientRect();
         return {center:m.getCenter().toArray(),zoom:m.getZoom(),pitch:m.getPitch(),bearing:m.getBearing(),frame:[r.x,r.y,r.width,r.height],maps:document.querySelectorAll('.maplibregl-map').length};});
       if(!process.env.ROCKDEV_BROWSER_ROCKS_ONLY){
-      const propose=page.getByRole('button',{name:'Propose',exact:true});
-      await activate(propose);await page.getByRole('menuitem',{name:'From coordinates',exact:true}).waitFor();
+      const propose=page.getByRole('button',{name:/^(Add|Add boulder)$/}).filter({visible:true}).first();
+      await activate(propose);await page.getByRole('menuitem',{name:'Add boulder',exact:true}).waitFor();
       assert.equal(await page.locator('.create-location-card').count(),0,'Opening the menu does not create a draft');
       const menu=await page.locator('.proposal-method-menu:visible').boundingBox();
       const viewport=page.viewportSize();
@@ -246,7 +250,7 @@ try{
       const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
       if(await hidePanel.isVisible())await activate(hidePanel);
       await page.locator('.maplibregl-canvas').click({button:'right',position:{x:110,y:210}});
-      await page.getByRole('menuitem',{name:'Propose a place here',exact:true}).click();
+      await page.getByRole('menuitem',{name:'Add boulder here',exact:true}).click();
       await page.locator('[data-proposal-method="map"]').waitFor();
       assert.equal(await page.getByLabel('Choose geotagged proposal photo',{exact:true}).count(),0);
       assert.ok(Number.isFinite(Number(await page.getByLabel('Latitude',{exact:true}).inputValue())));

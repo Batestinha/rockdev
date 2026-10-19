@@ -121,13 +121,11 @@ for(const engine of engines){
             if(name==='map')report.header=await qualifyCompactHeader(page,options);
             if(name==='notifications'&&await page.locator('.app-shell-account-trigger').isVisible())await page.locator('.app-shell-account-trigger').click();
             if(name==='paths'){
-              if(await page.locator('.workspace-bottom-navigation').isVisible()){
-                await page.locator('.workspace-bottom-navigation').getByRole('button',{name:/^(More|Mais)$/}).click();
-                await page.getByRole('menuitem',{name:/^(Approach Paths & Trails|Percursos de aproximação e trilhos)$/}).click();
-              }else await page.getByRole('button',{name:/^(Approach Paths & Trails|Percursos de aproximação e trilhos)$/}).click();
+              await page.locator(await page.locator('.workspace-bottom-navigation').isVisible()?'.workspace-bottom-navigation':'.workspace-task-rail')
+                .getByRole('button',{name:/^(Paths|Percursos)$/}).click();
             }
-            if(name==='access')await page.getByRole('button',{name:/Open Approach Paths & Trails|Abrir percursos de aproximação e trilhos/}).click();
-            if(name==='notifications')await page.getByRole('button',{name:/Notifications,|Notificações,/}).click();
+            if(name==='access')await page.getByRole('button',{name:/Open approaches in Paths|Abrir aproximações em Percursos/}).click();
+            if(name==='notifications')await page.getByRole('button',{name:/^(Activity|Atividade):/}).click();
             await page.locator(selector).first().waitFor({state:'visible'});report.steps.push(await inspect(name));
           }catch(error){report.steps.push({name,status:'failed',error:String(error)});await page.screenshot({path:join(directory,name+'-failure.png')}).catch(()=>{});}
         }

@@ -147,7 +147,7 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
           for(const text of ['Google Maps','Upgrade for commercial use.','IBCAO'])assert(geometry.text.includes(text),'Missing provider credit '+text);
           assert(geometry.images.length>0,'The native Cesium logo must remain rendered');
         }
-        if(geometry.compact)assert(geometry.fabRect,'Exercise the visible Propose button, not a hidden action');
+        if(geometry.compact)assert(geometry.fabRect,'Exercise the visible Add navigation, not a hidden action');
         visualChecks.push({check:'long-credit-layout',provider,viewport,expanded,...geometry,passed:true});
         if(output&&width===390)await page.screenshot({path:join(output,provider.replaceAll(' ','-')+'-credits-'+expanded+'.png')});
       }
@@ -302,9 +302,9 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   await page.getByRole('tab',{name:'Map',exact:true}).click();
   assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
   await page.getByRole('button',{name:'Administration',exact:true}).click();
-  await page.getByText('Provider accounts',{exact:true}).click();
+  await page.getByText('Providers and diagnostics',{exact:true}).click();
   await page.getByText('3D usage budgets',{exact:true}).waitFor();
-  await page.getByText('Map behavior',{exact:true}).click();
+  await page.getByText('Shared appearance',{exact:true}).click();
   await page.getByRole('textbox',{name:'Sector overlay hex color',exact:true}).fill('#12AB34');
   await page.getByRole('button',{name:'Save container colors',exact:true}).click();
   await page.getByText('Container colors saved for everyone.',{exact:true}).waitFor();
@@ -323,7 +323,7 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   functional.push('zero daily/monthly balance does not evict or re-admit loaded maps');
   await runCreditLayoutDiagnostic(page,{visualChecks});
   assert.equal(counts()['cesium-ion'],1);assert.equal(counts()['google-maps'],1);
-  functional.push('full-length provider/imagery credits: seven viewport sizes, expanded/collapsed controls, Propose separation and original-defect negative controls');
+  functional.push('full-length provider/imagery credits: seven viewport sizes, expanded/collapsed controls, Add separation and original-defect negative controls');
   await select('maplibre');
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('rockdev-osm-overlays-v1')).roads),true);
   await page.reload();await summary.waitFor();

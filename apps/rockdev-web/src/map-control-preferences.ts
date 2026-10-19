@@ -1,9 +1,9 @@
 // Expansion is tab-session UI state, not a persistent map/layer preference.
 // Do not migrate the old localStorage value: a fresh session uses the defaults.
 export const MAP_CONTROL_PREFERENCES_KEY='rockdev-map-controls-session-v2';
-export type MapControlSection='objects'|'stages'|'characteristics'|'rasters'|'datasets'|'osm'|'rockdev';
+export type MapControlSection='objects'|'stages'|'characteristics'|'rasters'|'datasets'|'osm'|'rockdev'|'paths'|'environment'|'analysis';
 export type MapControlPreferences={open:boolean;sections:Record<MapControlSection,boolean>};
-const sections={objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false};
+const sections={objects:true,stages:true,characteristics:false,rasters:false,datasets:false,osm:false,rockdev:false,paths:true,environment:false,analysis:false};
 export function mapControlSessionStorage():Storage|undefined {
   try{return typeof window==='undefined'?undefined:window.sessionStorage;}catch{return undefined;}
 }

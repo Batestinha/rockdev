@@ -78,10 +78,12 @@ try{
   const propose=async(name)=>{
     // The compact layout keeps the current sheet open after closing its detail.
     // Return to the map before using its proposal button, as a person would.
-    if(android&&!await page.evaluate(()=>[...document.querySelectorAll('button')].some(e=>e.getClientRects().length&&e.textContent.trim()==='Propose')))
-      await clickText('Hide panel');
-    const menu=await page.evaluate(()=>[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&e.textContent.trim()==='Propose')?.getAttribute('aria-haspopup')==='menu');
-    await clickText('Propose');if(menu)await clickText('From coordinates','[role="menuitem"]');
+    const addButton=()=>page.evaluate(()=>{const button=[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&['Add','Add boulder'].includes(e.textContent.trim()));
+      return button?{label:button.textContent.trim(),menu:button.getAttribute('aria-haspopup')==='menu'}:undefined;});
+    if(android&&!await addButton())await clickText('Hide panel');
+    const add=await addButton();assert(add,'Add is visible');
+    await clickText(add.label);if(add.menu)await clickText('Add boulder','[role="menuitem"]');
+    await page.locator('.create-location-card .ant-segmented').getByText('Coordinates',{exact:true}).click();
     await page.locator('.create-location-card #name').fill(name);
     await page.locator('.create-location-card #latitude').fill('38.7499');
     await page.locator('.create-location-card #longitude').fill('-9.15');
@@ -90,10 +92,10 @@ try{
   const cursor=async()=>{await page.waitForTimeout(200);return page.evaluate(()=>{
     const c=document.querySelector('.cesium-map-host canvas')??document.querySelector('canvas.maplibregl-canvas');return getComputedStyle(c).cursor;
   });};
-  stage='creation-retry-retains-draft';await propose('Owned boulder one');await clickText('Create');
+  stage='creation-retry-retains-draft';await propose('Owned boulder one');await clickText('Create boulder');
   await until(async()=>(await bodyText()).includes('Owned fixture recoverable save failure'));
   assert.equal(await page.evaluate(()=>document.querySelector('.create-location-card #name').value),'Owned boulder one');
-  await clickText('Create');await until(async()=>(await bodyText()).includes('Boulder saved'));
+  await clickText('Create boulder');await until(async()=>(await bodyText()).includes('Boulder saved'));
   assert.equal(fixture.created.size,1);assert.equal(fixture.mutations.length,2);assert.equal(fixture.mutations[0].mutationId,fixture.mutations[1].mutationId);record(stage);
   stage='saved-place-ends-coordinate-picking';assert.notEqual(await cursor(),'crosshair');record(stage);
   await clickText('', '.workspace-detail-panel[aria-label="Owned boulder one"] .workspace-panel-heading-actions [aria-label="Close selection"]');
@@ -101,20 +103,21 @@ try{
   assert(!(await bodyText()).includes('A saved boulder photo workspace is available'));assert(!(await bodyText()).includes('Resume photos and topos'));
   assert.notEqual(await cursor(),'crosshair');record(stage);await page.screenshot({path:join(args.output,'creation-completed.png')});
   stage='unfinished-draft-retained';await propose('Retained unfinished boulder');
-  await clickText('', '.workspace-detail-panel[aria-label="Propose a place"] .workspace-panel-heading-actions [aria-label="Close selection"]');
-  if(android)await clickText('Hide panel');
-  await until(async()=>(await bodyText()).includes('A proposed place draft is retained'));
-  assert.notEqual(await cursor(),'crosshair');await clickText('Resume place draft');
+  await clickText('', '.workspace-detail-panel[aria-label="Add boulder"] .workspace-panel-heading-actions [aria-label="Close selection"]');
+  assert.notEqual(await cursor(),'crosshair');
+  await page.locator(android?'.workspace-bottom-navigation':'.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
+  await until(async()=>(await bodyText()).includes('Unfinished new place'));
+  await page.getByRole('region',{name:'My work',exact:true}).getByRole('button',{name:'Resume',exact:true}).first().click();
   assert.equal(await page.evaluate(()=>document.querySelector('.create-location-card #name').value),'Retained unfinished boulder');record(stage);
   stage='discard-ends-coordinate-picking';await clickText('Discard draft');assert.notEqual(await cursor(),'crosshair');
-  assert(!(await bodyText()).includes('A proposed place draft is retained'));assert.equal(fixture.created.size,1);record(stage);
+  assert(!(await bodyText()).includes('Unfinished new place'));assert.equal(fixture.created.size,1);record(stage);
   stage='cesium-creation';
   if(android)await clickText('Hide panel');
   const summary='.rockdev-map-legend > summary';
   const opened=await page.evaluate(()=>document.querySelector('.rockdev-map-legend').open);if(!opened)await clickNative(summary);
   await clickNative('[role="switch"][aria-label="Enable 3D view"]');
   await until(()=>page.evaluate(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready'));
-  await clickNative(summary);await propose('Owned boulder two');await clickText('Create');
+  await clickNative(summary);await propose('Owned boulder two');await clickText('Create boulder');
   await until(()=>Promise.resolve(fixture.created.size===2));await until(async()=>(await bodyText()).includes('Boulder saved'));
   assert.notEqual(await cursor(),'crosshair');await clickText('Open place');await page.waitForTimeout(500);
   assert(!(await bodyText()).includes('Resume photos and topos'));assert.notEqual(await cursor(),'crosshair');record(stage);
