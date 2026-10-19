@@ -36,7 +36,8 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   // Native map callbacks can arrive before React renders the previous click.
   // Advance the history synchronously so rapid points are never overwritten.
   const currentHistory=useRef(history);
-  const mode=history.present.mode??(purpose==='approach'?'FOLLOW':'FREE');
+  // The unfinished run is always new drawing; only a draft retained from the former Follow tool can still be in Follow mode.
+  const mode=history.present.mode??'FREE';
   const [loadedNetwork,setLoadedNetwork]=useState<z.infer<typeof ApproachNetworkBindingSchema>|null>(null);
   const effectiveNetwork=network??loadedNetwork;
   useEffect(()=>{if(!online||network)return;const abort=new AbortController();void loadCurrentApproachNetwork(abort.signal).then(setLoadedNetwork).catch(()=>undefined);return()=>abort.abort();},[online,network]);
@@ -88,7 +89,8 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
       setSelected(d.anchors.length-1);return added;});
     if(!last||last[0]===point[0]&&last[1]===point[1]){addFree();return;}
     const straight=approachMetres(last,point),from=rockdevVertex(await rockdevNear(last),last,0.01);
-    if(snapped&&from){const route=rockdevRoute([...new Map([...near,...await rockdevNear(last)].map(s=>[s.metadata.segmentId,s])).values()],from.nodeId,snapped.nodeId);
+    // A stand-alone trail never re-draws another RockDev trail: it may only start or end on one (as a branch).
+    if(purpose==='approach'&&snapped&&from){const route=rockdevRoute([...new Map([...near,...await rockdevNear(last)].map(s=>[s.metadata.segmentId,s])).values()],from.nodeId,snapped.nodeId);
       if(route&&acceptFollowedLeg(straight,route.reduce((n,s)=>n+approachLength(s.coordinates),0))){appendFollowed(route);return;}}
     if(effectiveNetwork&&straight>1){client.current??=new ApproachNetworkClient();
       try{const result=await client.current.snap(effectiveNetwork,[last,point],FOLLOW_TOLERANCE_METRES);

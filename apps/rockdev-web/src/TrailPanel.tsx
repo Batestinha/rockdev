@@ -7,7 +7,7 @@ import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
 import {GitBranch,GitMerge,Map as MapIcon,Pencil,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
-import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,type PathSectionMetadata,type TrailCoordinate,type TrailOsmStatus,type TrailRecord} from '@topomare/rockdev-contracts';
+import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,trailOsmStatus,type PathSectionMetadata,type TrailCoordinate,type TrailOsmStatus,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
 import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates,nearestTrailBranch,nearestTrailVertex,touchingTrails} from './trail-drawing.js';
@@ -33,7 +33,8 @@ export function TrailOsmTag({record}:{record:TrailRecord}){const {t,tm}=useLangu
 /** What OpenStreetMap needs from each RockDev section of the trail, completed in place, and the way to contribute it. */
 function TrailOsmSection({record,canEdit,online,onContribute,onOpenContribution,onSaved}:{record:TrailRecord;canEdit:boolean;online:boolean;
   onContribute?:((record:TrailRecord)=>void)|undefined;onOpenContribution?:((id:string)=>void)|undefined;onSaved:()=>void}){
-  const {t,tm}=useLanguage(),osm=record.osm,[editing,setEditing]=useState<string>(),[metadata,setMetadata]=useState<PathSectionMetadata>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  // Records saved offline before OSM status existed derive it locally (without open contributions).
+  const {t,tm}=useLanguage(),osm=record.osm??(record.sections?trailOsmStatus(record.sections,[]):undefined),[editing,setEditing]=useState<string>(),[metadata,setMetadata]=useState<PathSectionMetadata>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const sections=(record.sections??[]).flatMap((s,i)=>s.mode==='FREE'&&s.path&&!s.traversal&&s.path.classification!=='OFF_PATH'&&s.backing!=='OSM'?[{index:i,section:s,path:s.path}]:[]);
   if(!osm)return null;
   const save=async()=>{if(!editing||!metadata)return;setBusy(true);setError(undefined);
@@ -76,8 +77,9 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
     const m=current.current.model;if(!m.draft)return;
     const coordinates=[...history.present.sections.flatMap(s=>s.coordinates),...history.present.anchors];
     m.changeDraft(d=>({...d,pathHistory:history,history:{...d.history,present:{coordinates,closed:false}}}));
-    const first=history.present.anchors[0];
-    if(m.draft.base||m.draft.branchFrom||asked.current===m.draft.trailId||history.present.sections.length||history.present.anchors.length!==1||!first)return;
+    // Ask only when the first point is placed, not when a retained drawing is restored.
+    const first=history.present.anchors[0],placed=history.past.length===1&&!history.past[0]!.anchors.length;
+    if(m.draft.base||m.draft.branchFrom||asked.current===m.draft.trailId||!placed||history.present.sections.length||history.present.anchors.length!==1||!first)return;
     for(const item of m.allRecords){const from=item.record.sections&&!item.record.retiredAt?nearestTrailVertex(item.record,first,15):undefined;if(!from)continue;
       asked.current=m.draft.trailId;const name=item.record.name||t('Unnamed trail');
       Modal.confirm({title:t('Branch of «{name}» or a new trail?',{name}),content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}),

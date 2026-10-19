@@ -3,7 +3,7 @@ import {join} from 'node:path';
 import {randomUUID,createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {photoBrowserFixture} from '../../apps/rockdev-web/test/offline-photo-browser-fixture.ts';
 import {canonicalJson,RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,trailOperationRequest,PathNetworkEditSchema,PathNetworkSectionSchema,defaultPathTopology} from '@topomare/rockdev-contracts';
-import {ApproachCreateRequestV3Schema,createApproachRecordV3,RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,TrailCreateRequestSchema,TrailUpdateRequestSchema,createTrailRecord,updateTrailRecord} from '@topomare/rockdev-contracts';
+import {ApproachCreateRequestV3Schema,createApproachRecordV3,RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,TrailCreateRequestSchema,TrailUpdateRequestSchema,TrailMergeRequestSchema,TrailRecordSchema,createTrailRecord,updateTrailRecord,trailFields,trailGeometryFromSections} from '@topomare/rockdev-contracts';
 import {nativeMapSnapshot} from './map-retention-browser-checks.mjs';
 export function authoredTrailsFixture(){
  const actor='10000000-0000-4000-8000-000000000099',sectorId=randomUUID(),parkingId=randomUUID(),at='2026-10-16T12:00:00.000Z';
@@ -28,7 +28,8 @@ export function authoredTrailsFixture(){
   network.set(section.path.segmentId,PathNetworkSectionSchema.parse({metadata:section.path,coordinates:section.coordinates,topology:section.topology??defaultPathTopology(section.path.segmentId,section.coordinates),sha256:'a'.repeat(64),actorUserId:actor,createdAt:at}));
  }};
  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
- return {sectorId,records,writes,control,access,network,networkEdits,async route(route,headers){
+ const fixture={merges:[]};
+ return Object.assign(fixture,{sectorId,records,writes,control,access,network,networkEdits,async route(route,headers){
   const path=new URL(route.request().url()).pathname,method=route.request().method(),json=value=>route.fulfill({json:value,headers});
   if(control.offline&&(path.startsWith('/api/')||path.startsWith('/platform-api/'))){await route.abort();return true;}
   if(path==='/platform-api/v1/rockdev/offline/devices/enroll'){
@@ -77,6 +78,15 @@ export function authoredTrailsFixture(){
    if(method==='GET')await json({records:[...records.values()],nextCursor:null});
    else{const request=TrailCreateRequestSchema.parse(route.request().postDataJSON());writes.push(request);const record=createTrailRecord(actor,request.trailId,request,at);nameRecord(record,'trail');records.set(record.trailId,record);await json({mutationId:request.mutationId,record});}return true;
   }
+  if(path==='/api/v3/rockdev/trails/merge'&&method==='POST'){
+   // Synthetic merge: the real junction insertion and connectivity rules are covered by the PostGIS tests.
+   const request=TrailMergeRequestSchema.parse(route.request().postDataJSON()),[target,...others]=request.trails.map(t=>records.get(t.trailId));
+   const sections=[target,...others].flatMap(r=>r.sections??[]);
+   const retired=others.map(r=>TrailRecordSchema.parse({...updateTrailRecord(r,actor,r.revision,null,at),mergedInto:target.trailId}));
+   const record=updateTrailRecord(target,actor,target.revision,{...trailFields(target),sections,geometry:trailGeometryFromSections(sections)},at);
+   for(const r of [record,...retired])records.set(r.trailId,r);fixture.merges.push(request);
+   await json({mutationId:request.mutationId,record,retired});return true;
+  }
   if(path.startsWith('/api/v3/rockdev/trails/')){const id=path.split('/').at(-1);if(method==='GET')await json(records.get(id));
    else{const request=TrailUpdateRequestSchema.parse(route.request().postDataJSON());writes.push(request);const record=updateTrailRecord(records.get(id),actor,request.expectedRevision,request,at);nameRecord(record,'trail');records.set(id,record);await json({mutationId:request.mutationId,record});}return true;}
   if(path===`/api/v5/rockdev/places/${sectorId}`){await json(RockdevPlaceDetailV6Schema.parse({schemaVersion:6,contract:'topomare.rockdev.place-detail.v6',place:sector,ancestorChain:[],capabilities:{rename:{transport:'DIRECT'},lifecycle:{transport:'DIRECT'},position:{transport:'DIRECT'},geometry:{transport:'DIRECT'}}}));return true;}
@@ -84,23 +94,31 @@ export function authoredTrailsFixture(){
   if(path===`/api/v11/rockdev/places/${sectorId}/events`){await route.fulfill({body:'event: heartbeat\ndata: {"cursor":0}\n\n',contentType:'text/event-stream',headers});return true;}
   if(path===`/api/v11/rockdev/places/${sectorId}/collaboration`){await json({presence:[],activity:[],fields:[]});return true;}
   return false;
- }};
+ }});
 }
 export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  page.setDefaultTimeout(20000);page.setDefaultNavigationTimeout(20000);
  const checkpoint=value=>console.log(JSON.stringify({trailCheck:value}));
- const openTrails=async()=>{await page.getByRole('button',{name:'Paths',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
- checkpoint('open-offline');await page.getByRole('button',{name:'Offline',exact:true}).first().click();
+ // Desktop destinations live in the left drawer behind the menu button.
+ const destination=async name=>{const toggle=page.locator('.workspace-menu-toggle');
+  if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+  await page.locator('.workspace-task-rail button[data-destination]').filter({hasText:new RegExp('^'+name+'$')}).click();};
+ const openTrails=async()=>{await destination('Paths');await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
+ checkpoint('open-offline');await destination('Offline');
  await page.getByRole('button',{name:'Enable offline access',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByLabel('Confirm PIN',{exact:true}).fill('123456');
  await page.getByRole('button',{name:'Encrypt workspace',exact:true}).click();
- await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();checkpoint('offline-unlocked');
+ await page.getByRole('button',{name:'Lock',exact:true}).waitFor();checkpoint('offline-unlocked');
 
  await openTrails();
  const panel=page.getByRole('region',{name:'Paths',exact:true});await panel.waitFor();
  await panel.getByLabel('Trail name (optional)',{exact:true}).fill('Freehand regression loop');
  await nativeMapSnapshot(page,'maplibre');
  const add=async point=>page.evaluate(([lng,lat])=>{const m=window.__retentionNative.maplibre;m.fire('click',{lngLat:{lng,lat},originalEvent:{target:m.getCanvas()}});},point);
+ // Starting a new trail on an existing one asks whether it is a branch; these drawings are separate trails.
+ const maybeNewTrail=async()=>{const prompt=page.getByRole('dialog').filter({hasText:/Branch of/});
+  if(await prompt.waitFor({timeout:3000}).then(()=>true,()=>false)){await prompt.getByRole('button',{name:'New trail',exact:true}).click();await prompt.waitFor({state:'hidden'});}};
+ const newTrailNotBranch=async()=>{const prompt=page.getByRole('dialog').filter({hasText:/Branch of/});await prompt.waitFor({timeout:5000});await prompt.getByRole('button',{name:'New trail',exact:true}).click();await prompt.waitFor({state:'hidden'});};
  for(const point of [[-9.15,38.75],[-9.149,38.7504],[-9.1488,38.7497]])await add(point);
  await page.getByRole('button',{name:'Path point 3',exact:true}).waitFor();
  await panel.getByRole('button',{name:'Close loop',exact:true}).click();
@@ -145,6 +163,27 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await panel.getByRole('button',{name:'Save trail',exact:true}).click();await page.waitForFunction(()=>document.body.textContent.includes('Edited after save'));
  assert.equal(fixture.writes.length,2);assert.equal([...fixture.records.values()][0].revision,2);assert.equal([...fixture.records.values()][0].name,'Sesimbra trail 1');
  functional.push('Clearing a trail name receives a stable locality name and number without blocking Save');
+ // The trail card lists what OpenStreetMap still needs for each section and offers the contribution.
+ await panel.locator('.trail-osm-section .ant-collapse-header').click();
+ await panel.locator('.trail-osm-checklist li').first().waitFor();
+ assert.match(await panel.locator('.trail-osm-checklist').innerText(),/Section 1[\s\S]*details missing/);
+ assert(await panel.getByRole('button',{name:'Contribute to OpenStreetMap',exact:true}).isEnabled());
+ functional.push('Trail card shows its OpenStreetMap status and a per-section checklist of missing details with a contribution action');
+ // A second trail drawn from the middle of the first, kept separate, then joined into one branching trail.
+ await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();
+ await panel.getByLabel('Trail name (optional)',{exact:true}).fill('Touching side path');
+ await add([-9.14889,38.75005]);await newTrailNotBranch();await add([-9.1478,38.7501]);
+ await panel.getByRole('button',{name:'Save trail',exact:true}).click();await page.getByRole('button',{name:'Edit trail',exact:true}).waitFor();
+ const side=[...fixture.records.values()].find(r=>r.name==='Touching side path');assert(side);
+ await panel.getByRole('button',{name:'Join with…',exact:true}).click();
+ await panel.locator('.trail-join-choice').getByText(/Sesimbra trail 1/).click();
+ await panel.getByRole('button',{name:'Join 2 trails',exact:true}).click();
+ await page.getByText('Trails joined.',{exact:true}).waitFor();
+ assert.equal(fixture.merges.length,1);assert.deepEqual(fixture.merges[0].trails.map(t=>t.trailId)[0],side.trailId);
+ assert.equal(fixture.records.get(side.trailId).geometry.type,'MultiLineString');
+ assert(await panel.getByText(/2 branches/).first().isVisible());
+ await page.screenshot({path:join(output,'trails-joined.png')});
+ functional.push('A trail drawn from the middle of another asks whether it is a branch, and touching trails join into one branching trail');
  await page.screenshot({path:join(output,'trail-saved.png')});
  const base=new URL(page.url()).origin;await page.goto(`${base}/?view=map&place=${fixture.sectorId}&tab=access&map=-9.15,38.75,17,0`);
  await page.getByRole('button',{name:'Open approaches in Paths',exact:true}).click();
@@ -168,14 +207,16 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('Rendered approach has a map label and parking displays a permanent visible name');
  functional.push('Automatically named approach follows a mapped path, switches to a new reusable section and saves without a commit step');
  // The full navigation above deliberately resets the in-memory vault key.
- await page.getByRole('button',{name:'Offline',exact:true}).first().click();
+ await destination('Offline');
  await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');
  await page.getByRole('button',{name:'Unlock',exact:true}).click();
- await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Lock',exact:true}).waitFor();
  await openTrails();
  await page.getByLabel('Trail name (optional)',{exact:true}).fill('Offline retained trail');await nativeMapSnapshot(page,'maplibre');
- for(const point of [[-9.15,38.75],[-9.149,38.7504]])await add(point);
+ await add([-9.15,38.75]);await newTrailNotBranch();await add([-9.149,38.7504]);
+ // Each point is classified (existing path or new) before it joins the drawing.
+ await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();
  await page.getByText('Draft saved on this device',{exact:true}).waitFor();
  checkpoint('draft-retained');fixture.control.offline=true;
  await page.evaluate(()=>{localStorage.setItem('trail-test-offline','true');window.dispatchEvent(new Event('offline'));});
@@ -187,9 +228,10 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  assert(![...fixture.records.values()].some(r=>r.name==='Offline retained trail'));
  checkpoint('queued-local');fixture.control.offline=false;
  await page.evaluate(()=>{localStorage.removeItem('trail-test-offline');window.dispatchEvent(new Event('online'));});
- checkpoint('open-offline');await page.getByRole('button',{name:'Offline',exact:true}).first().click();
- checkpoint('syncing');await page.getByRole('button',{name:'Sync Rockdev drafts',exact:true}).click();
- await page.waitForFunction(()=>document.body.textContent.includes('Synchronization finished.'));
+ checkpoint('open-offline');await destination('Offline');
+ checkpoint('syncing');// Reconnecting synchronizes queued work automatically; Sync now is only needed when work is still waiting.
+ const syncNow=page.getByRole('button',{name:'Sync now',exact:true});await syncNow.waitFor();if(await syncNow.isEnabled())await syncNow.click();
+ for(let i=0;i<60&&![...fixture.records.values()].some(r=>r.name==='Offline retained trail');i++)await page.waitForTimeout(500);
  assert([...fixture.records.values()].some(r=>r.name==='Offline retained trail'));
  functional.push('Encrypted drawing survives offline reload and unlock, queues locally, then syncs without approach evidence');
  checkpoint('gpx-import');await openTrails();
@@ -206,7 +248,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('GPX import retains a timestamp gap and saves only the selected continuous segment with its evidence');
  checkpoint('interior-junction');await openTrails();await nativeMapSnapshot(page,'maplibre');
  const existing=[...fixture.records.values()][0].sections[0],a=existing.coordinates[0],b=existing.coordinates[1],near=[(a[0]+b[0])/2+.00002,(a[1]+b[1])/2+.00001];
- await add([near[0]-.0001,near[1]+.0001]);await add(near);
+ await add([near[0]-.0001,near[1]+.0001]);await maybeNewTrail();await add(near);await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();
  await panel.getByText('Connect to or follow an existing path',{exact:true}).click();
  await panel.getByRole('button',{name:'Find nearby shared paths',exact:true}).click();
  const pathSelect=panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Shared trail section',exact:true})});
@@ -222,7 +264,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('A branch joins between existing trail vertices using a shared junction identity and exact coordinates');
  await page.screenshot({path:join(output,'interior-junction-saved.png')});
  checkpoint('discard-drawing');await page.evaluate(()=>{window.__trailDiscardClicks=[];document.addEventListener('click',event=>window.__trailDiscardClicks.push({text:event.target?.closest('button')?.textContent,x:event.clientX,y:event.clientY,time:Date.now()}),true);});await openTrails();await nativeMapSnapshot(page,'maplibre');
- await add([-9.15,38.75]);await add([-9.149,38.7504]);await page.getByText('Draft saved on this device',{exact:true}).waitFor();
+ await add([-9.15,38.75]);await maybeNewTrail();await add([-9.149,38.7504]);await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();await page.getByText('Draft saved on this device',{exact:true}).waitFor();
  await panel.getByRole('button',{name:'Discard drawing',exact:true}).click();
  const confirm=page.getByRole('dialog');await confirm.waitFor();await confirm.getByRole('button',{name:'Keep drawing',exact:true}).click();await confirm.waitFor({state:'hidden'});
  assert(await panel.getByRole('button',{name:'Save trail',exact:true}).isVisible());
@@ -230,9 +272,9 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();await page.evaluate(()=>window.__trailDiscardClicks).then(events=>import('node:fs/promises').then(fs=>fs.writeFile(join(output,'discard-clicks.json'),JSON.stringify(events)+'\n')));
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();
- await page.getByRole('button',{name:'Offline',exact:true}).first().click();await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
- await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.getByText('Encrypted workspace unlocked',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Paths',exact:true}).first().click();await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
+ await destination('Offline');await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
+ await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.getByRole('button',{name:'Lock',exact:true}).waitFor();
+ await destination('Paths');await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  await page.screenshot({path:join(output,'discard-after-confirm.png')});
  functional.push('Discard cancellation retains the drawing; immediate reload after editor clearance preserves encrypted deletion through PIN unlock');
