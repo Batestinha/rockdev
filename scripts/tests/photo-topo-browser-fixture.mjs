@@ -38,13 +38,14 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
               archiveState:'ACTIVE',previewUpdating:false,archivedProblemCount:0,catalogState:'NOT_LINKED',
               capabilities,problems:photo.record.drawing.lines.map(line=>({id:line.id,stableCode:line.stableCode,
                 presentationName:line.problemName??`Problem ${line.stableCode}`,problemName:line.problemName,
-                description:line.description,lineDrawn:false,characteristics:[],metadataRevision:1,
+                // The legacy shape needs text; v7 drafts keep their real (possibly empty) description below.
+                description:line.description||'Draft',lineDrawn:false,characteristics:[],metadataRevision:1,
                 archiveState:'ACTIVE',layerReady:true,editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}))}}:{}),
           }))}]});
       const current=path.startsWith('/api/v7/')?RockdevPlaceMediaResponseV5Schema.parse({...media,schemaVersion:5,contract:'topomare.rockdev.place-media.v5',
         boulders:media.boulders.map(boulder=>({...boulder,photos:boulder.photos.map(photo=>({...photo,...(photo.drawing?{drawing:{...photo.drawing,
           completedProblemCount:0,draftProblemCount:photo.drawing.problems.length,
-          problems:photo.drawing.problems.map(({lineDrawn:_lineDrawn,...problem})=>({...problem,description:problem.description??'',complete:false,drawingStatus:{state:'UNKNOWN',revision:null}}))}}:{}),}))}))}):media;
+          problems:photo.drawing.problems.map(({lineDrawn:_lineDrawn,...problem})=>({...problem,description:[...photos.values()].flatMap(item=>item.record.drawing?.lines??[]).find(line=>line.id===problem.id)?.description??'',complete:false,drawingStatus:{state:'UNKNOWN',revision:null}}))}}:{}),}))}))}):media;
       await fulfill(requestId,current);return true;
     }
     match = path.match(/^\/api\/v1\/rockdev\/boulders\/([^/]+)\/photo-uploads$/u);
