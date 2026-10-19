@@ -32,8 +32,8 @@ try{
   await screenshot('map');report.checks.push('native-jelly-loads-production-map');
   await tap(portuguese?'Lista':'List');await wait(async()=>assert(readTree().includes('Fixture boulder'),'List has not opened'));
   await screenshot('list');report.checks.push('native-touch-opens-list');
-  await tap(portuguese?'Mapa':'Map');await tap(portuguese?'Mais':'More');
-  const paths=portuguese?'Percursos de aproximação e trilhos':'Approach Paths &amp; Trails';await wait(async()=>assert(readTree().includes(paths),'Task menu missing'));
+  await tap(portuguese?'Mapa':'Map');
+  const paths=portuguese?'Percursos':'Paths';await wait(async()=>assert(readTree().includes(paths),'Paths destination missing'));
   await screenshot('task-menu');report.checks.push('native-touch-task-menu');
   await tap(paths);await wait(async()=>assert(readTree().includes(portuguese?'Desenhar trilho':'Draw trail'),'Paths has not opened'));
   await screenshot('paths');report.checks.push('native-touch-opens-paths');

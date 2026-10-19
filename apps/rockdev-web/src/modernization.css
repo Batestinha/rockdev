@@ -188,3 +188,6 @@ button,input,select,textarea { font:inherit; }
   .drawpile-workflow-workspace { grid-template-columns:minmax(0,1fr); }
   .drawpile-workflow-sidebar { max-height:40dvh; }
 }
+.explore-list { display:flex; flex-direction:column; gap:8px; min-height:0; }
+.explore-list[hidden] { display:none; }
+.explore-quick-views { max-width:100%; overflow-x:auto; }

@@ -2,6 +2,7 @@ import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
 import {MyWorkPanel,useRegisteredDrafts,type LiveDraft} from './MyWorkPanel.js';
+import {ExploreQuickViews,WorkFeedList,type QuickView} from './ExploreQuickViews.js';
 import {PreferencesPanel} from './PreferencesPanel.js';
 import {MapToolbar,type MapToolKey} from './MapToolbar.js';
 import {AppliedFilterChips,ResultsFilters,type ResultsFilterActions,type ResultsFilterState} from './ResultsFilters.js';
@@ -338,6 +339,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [browseSort,setBrowseSort]=useState<BrowseSort>(()=>initialLocation().browseSort??'path');
   const [browseArchive,setBrowseArchive]=useState<BrowseArchive>(()=>initialLocation().browseArchive??'ACTIVE');
   const [browseBoulder,setBrowseBoulder]=useState<string|undefined>(()=>initialLocation().boulder);
+  const [quickFeed,setQuickFeed]=useState<'needs-photos'|'incomplete-topos'>();
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>(()=>initialLocation().characteristics??[]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
@@ -1778,6 +1780,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const destination:TaskDestination=taskPanel??(authoredTrails.open?'paths':workspace==='places'?'explore':workspace);
   const [accountTarget,setAccountTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setAccountTarget(document.getElementById('app-shell-mobile-workspace-actions')),[]);
+  const quickView:QuickView=quickFeed??(inventoryLifecycle==='DEVELOPMENT_STARTED'?'started':inventoryLifecycle==='DEVELOPMENT_ADVANCED'?'advanced':
+    browseSort==='last-edit'&&!inventoryLifecycle?'recent':'all');
+  const chooseQuickView=(view:QuickView)=>{
+    if(view==='needs-photos'||view==='incomplete-topos'){setQuickFeed(view);return;}
+    setQuickFeed(undefined);
+    if(view==='recent'){setInventoryLifecycle(undefined);setBrowseSort('last-edit');setBrowseMode('flat');return;}
+    if(view==='started'||view==='advanced'){changeInventoryLifecycle(view==='started'?'DEVELOPMENT_STARTED':'DEVELOPMENT_ADVANCED');return;}
+    setInventoryLifecycle(undefined);setBrowseSort('path');setBrowseMode('tree');
+  };
   const mainViewOptions=[
     {value:'map',label:<span className="workspace-view-label"><MapIcon size={18} aria-hidden="true"/>{t('Map')}</span>},
     {value:'browse',label:<span className="workspace-view-label"><GitFork size={18} className="workspace-list-icon" aria-hidden="true"/>{t('List')}</span>},
@@ -1884,7 +1895,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
       <Modal open={accessPathChoices.length>1} title={t('Choose an approach path')} footer={null} onCancel={()=>setAccessPathChoices([])}>
         <Space direction="vertical" style={{width:'100%'}}>{accessPathChoices.map(choice=><Button key={`${choice.approachId}:${choice.pathId}`}
-          onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`)}>{choice.name} · {choice.pathId.slice(0,8)}
+          onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
@@ -1894,7 +1905,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>}/>:null}
         {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
           onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
-        {mainView==='browse'||browseVisited?<PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
+        {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
+          <ExploreQuickViews value={quickView} onChange={chooseQuickView}/>
+          {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
+          <div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
           archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
@@ -1902,7 +1916,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onOpenPlace={selectMapPlace}
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
-          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/>:null}
+          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/></div></div>:null}
         <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">

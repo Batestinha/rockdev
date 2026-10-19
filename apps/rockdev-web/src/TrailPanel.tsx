@@ -50,7 +50,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
   return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} onBack={()=>{if(model.editing)model.setEditing(false);else if(returnTo)returnTo.onReturn();else model.setOpen(false);}} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
-    <Segmented block aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM')}]} onChange={value=>onView(value as typeof view)}/>
+    <Segmented block aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM contributions')}]} onChange={value=>onView(value as typeof view)}/>
     <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
     {/* Stay mounted so unsaved contribution work survives view switches; only the visible view drives the map. */}
     <div hidden={view!=='osm'}><WorkspaceApproachMapContext.Provider value={view==='osm'&&model.open&&visible?onPathMap:hiddenPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider></div>

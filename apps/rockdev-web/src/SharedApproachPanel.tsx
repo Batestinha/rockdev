@@ -165,7 +165,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}<Select mode="multiple" style={{minWidth:170}}
         placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</Space>:null}
     {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
-    {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}<Tag>{t('Path {value1}',{value1:item.path.pathId.slice(0,8)})}</Tag>
+    {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}{item.approach.paths.filter(path=>!path.retiredAt).length>1?<Tag>{t('Route {value1}',{value1:item.approach.paths.filter(path=>!path.retiredAt).findIndex(path=>path.pathId===item.path.pathId)+1})}</Tag>:null}
       {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}<Tag>{item.owner.preferenceTier===null?t('Unranked'):t('Tier {value1}',{value1:item.owner.preferenceTier})}</Tag></Space>}>
       <ApproachMetrics approach={item.approach} path={item.path} catalog={mapCatalog} online={online}/>
       <Space wrap>
@@ -174,7 +174,10 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
       {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
         options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
-      <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:item.path.coordinates.at(-1)![1],value2:item.path.coordinates.at(-1)![0]})}</Typography.Text>
+      <details className="workspace-management"><summary>{t('Technical details')}</summary><Space direction="vertical" size={2}>
+        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:item.path.coordinates.at(-1)![1],value2:item.path.coordinates.at(-1)![0]})}</Typography.Text>
+        <Typography.Text type="secondary" copyable={{text:item.path.pathId}}>{t('Path identifier')}: {item.path.pathId}</Typography.Text>
+        <Typography.Text type="secondary">{t('Shared with {count} sectors',{count:new Set(item.approach.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId)).size})}</Typography.Text></Space></details>
       <Space wrap><Button icon={<ArrowDownToLine size={14}/>} onClick={()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}}}>{t('Export GPX')}</Button>
         <Button icon={<Share2 size={14}/>} onClick={()=>attempt(async()=>shareApproachFile(fileFor(item)))}>{t('Share walking path')}</Button>
         {editable?<><Button icon={<Pencil size={14}/>} onClick={()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}}>{t('Edit geometry')}</Button>
@@ -182,8 +185,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
             geometryRevision:item.path.geometryRevision,characteristicsRevision:item.path.characteristicsRevision,
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')?{steepness:item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
             ...(item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')?{safety:item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')!.value.stars}:{})})}>{t('Edit details')}</Button>
-          <Button onClick={()=>{setMembership(item.approach);setMembershipOpen(true);}}>{t('Edit Sector/path associations')}</Button>
-          <Popconfirm title={t('Remove only this Sector/path association?')} onConfirm={()=>attempt(()=>removeAssociation(item))}><Button danger icon={<Trash2 size={14}/>}>{t('Remove from Sector')}</Button></Popconfirm></>:null}
+          <Button onClick={()=>{setMembership(item.approach);setMembershipOpen(true);}}>{t('Also serves other sectors…')}</Button>
+          <Popconfirm title={t('Stop using this approach for this sector? Other sectors keep it.')} onConfirm={()=>attempt(()=>removeAssociation(item))}><Button danger icon={<Trash2 size={14}/>}>{t('Remove from Sector')}</Button></Popconfirm></>:null}
       </Space></Card>)}
     </WorkflowSection>
     {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
@@ -194,8 +197,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??25} onRadiusSave={offline.rememberApproachSnapRadius}
       onSubmit={async operation=>{await submit(operation);setMembership(undefined);}} onClose={()=>setMembershipOpen(false)}/>:null}
     <ApproachEditorSurface open={openDrawing} title={editing?t('Edit shared approach geometry'):t('Draw an approach to this sector')} width="min(1100px, 96vw)" footer={null} onCancel={()=>setOpenDrawing(false)}>
-      {editing?<><Select aria-label={t('Shared segment')} value={editing.segmentId} style={{width:'100%'}} options={editing.approach.segments.filter(segment=>editing.approach.paths.some(path=>path.segmentIds.includes(segment.segmentId)))
-        .map((segment,index)=>({value:segment.segmentId,label:t('Segment {value1} · {value2} m',{value1:index+1,value2:Math.round(approachLength(segment.sections.flatMap(section=>section.coordinates)))})}))}
+      {editing?<><Select aria-label={t('Part of the path to edit')} value={editing.segmentId} style={{width:'100%'}} options={editing.approach.segments.filter(segment=>editing.approach.paths.some(path=>path.segmentIds.includes(segment.segmentId)))
+        .map((segment,index)=>({value:segment.segmentId,label:t('Part {value1} · {value2} m',{value1:index+1,value2:Math.round(approachLength(segment.sections.flatMap(section=>section.coordinates)))})}))}
         onChange={segmentId=>setEditing(value=>value?{approach:value.approach,segmentId,selectedOwners:value.approach.owners.filter(owner=>
           value.approach.paths.find(path=>path.pathId===owner.pathId)!.segmentIds.includes(segmentId)&&owner.sectorId===place.placeId).map(({sectorId,pathId})=>({sectorId,pathId}))}:value)}/>
         <Typography.Paragraph>{t('Choose exact Sector/path associations to change. Excluded associations keep their geometry through a fork.')}</Typography.Paragraph>

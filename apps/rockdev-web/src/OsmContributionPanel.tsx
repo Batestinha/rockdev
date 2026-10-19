@@ -2,7 +2,7 @@ import {osmReviewDisplay} from './osm-review-display.js';
 import {OsmPathBundlePanel} from './OsmPathBundlePanel.js';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {z} from 'zod';
-import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Space,Table,Tag,Typography} from 'antd';
+import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Space,Steps,Table,Tag,Typography} from 'antd';
 import {OsmCandidateSchema,OsmPresetSchema,osmFeatureTags,type OsmCandidate,type PathSectionMetadata,type OsmPreset} from '@topomare/rockdev-contracts';
 import {osmRequest} from './osm-api.js';
 import {useLanguage} from './language.js';
@@ -79,6 +79,10 @@ export function OsmContributionPanel({canEdit=false}:{canEdit?:boolean}){
    options={items.map(v=>({value:v.id,label:`${v.feature.metadata.attributes.realName??t(v.feature.preset)} · ${v.state}`}))}
    onChange={id=>{setSelected(id);setRelease(false);const bound=items.find(v=>v.id===id)?.publishedObject;setTarget(bound?bound.type+':'+bound.id:'NEW');setJunctions({});setComment('');setUpstream(undefined);}}/>
   {current?<Card size="small" title={t('Contribution review')}><Space direction="vertical" style={{width:'100%'}}>
+   {/* Saving a candidate, reviewing exact changes and publishing to OSM are separate, visible steps. */}
+   <Steps size="small" current={current.state==='PUBLISHED'?3:current.state==='APPROVED'||current.state==='PUBLISHING'||current.state==='UNCERTAIN'?2:prepared?1:0}
+    status={current.state==='CHANGES_REQUESTED'||current.state==='NEEDS_EVIDENCE'||current.state==='UNCERTAIN'?'error':'process'} items={[
+    {title:t('Saved in Rockdev')},{title:t('Exact changes reviewed')},{title:t('Approved')},{title:t('Published to OSM')}]}/>
    <Tag>{t(current.state)}</Tag>{current.issues.map((v,i)=><Alert key={i} type="info" message={v}/>)}
    <Typography.Text>{t('Sources')}: {current.feature.metadata.sources.map(v=>`${v.sourceId} (${v.edition})`).join('; ')}</Typography.Text>
    {cap.canReview?<Collapse items={[{key:'source',label:t('Review source permission'),children:<Space direction="vertical">
