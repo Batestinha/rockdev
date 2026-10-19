@@ -4,12 +4,12 @@ import {PathAuthoringContext} from './path-authoring-context.js';
 import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button,Card,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
-import {GitBranch,Pencil,Undo2,Redo2,Trash2,Download,Route} from 'lucide-react';
+import {Alert,Button,Card,Checkbox,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
+import {GitBranch,GitMerge,Pencil,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
 import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
-import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates,nearestTrailVertex} from './trail-drawing.js';
+import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates,nearestTrailBranch,nearestTrailVertex,touchingTrails} from './trail-drawing.js';
 import {trailColor} from './trail-map.js';
 import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
@@ -38,17 +38,32 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const current=useRef({model,vertex,insert});current.current={model,vertex,insert};
   const editing=model.open&&visible&&view==='trails'&&model.editing&&!!draft;
   const onPathMap=useCallback((value:WorkspaceMapEditing|undefined)=>onMapChange(value?(()=>{const {approachDraft,...rest}=value;return {...rest,...(approachDraft?{trailDraft:approachDraft}:{})};})():undefined),[onMapChange]);
+  // A new trail whose first point lands on an existing trail is most likely a branch of it: ask once.
+  const asked=useRef<string|undefined>(undefined);
   const onHistory=useCallback((history:ApproachDrawingHistory)=>{
     const m=current.current.model;if(!m.draft)return;
     const coordinates=[...history.present.sections.flatMap(s=>s.coordinates),...history.present.anchors];
     m.changeDraft(d=>({...d,pathHistory:history,history:{...d.history,present:{coordinates,closed:false}}}));
-  },[]);
+    const first=history.present.anchors[0];
+    if(m.draft.base||m.draft.branchFrom||asked.current===m.draft.trailId||history.present.sections.length||history.present.anchors.length!==1||!first)return;
+    for(const item of m.allRecords){const from=item.record.sections&&!item.record.retiredAt?nearestTrailVertex(item.record,first,15):undefined;if(!from)continue;
+      asked.current=m.draft.trailId;const name=item.record.name||t('Unnamed trail');
+      Modal.confirm({title:t('Branch of «{name}» or a new trail?',{name}),content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}),
+        okText:t('Draw a branch'),cancelText:t('New trail'),onOk:()=>m.branchInstead(item,from)});
+      return;}
+  },[t]);
   // While choosing where a branch starts, the next map tap picks the nearest point of the selected trail.
-  const [branchPicking,setBranchPicking]=useState(false);
+  const [branchPicking,setBranchPicking]=useState(false),[separating,setSeparating]=useState(false),[joining,setJoining]=useState<string[]>();
   useEffect(()=>{if(editing||branchPicking)return;onMapChange(model.open&&visible&&frame?{coordinatePicking:false,onCoordinatePick:()=>undefined,geometryFrame:frame}:undefined);},[editing,branchPicking,model.open,visible,frame,onMapChange]);
   useEffect(()=>{const selected=model.selected;if(!branchPicking||!selected)return;
     onMapChange({coordinatePicking:true,onCoordinatePick:(longitude,latitude)=>{const from=nearestTrailVertex(selected.record,[longitude,latitude]);
       if(!from)return;setBranchPicking(false);model.branch(selected,from);}});},[branchPicking,model.selected,onMapChange]);
+  useEffect(()=>{const selected=model.selected;if(!separating||!selected)return;
+    onMapChange({coordinatePicking:true,onCoordinatePick:(longitude,latitude)=>{const ids=nearestTrailBranch(selected.record,[longitude,latitude]);
+      if(!ids)return;setSeparating(false);Modal.confirm({title:t('Separate this branch into its own trail?'),content:t('The branch gets its own automatic name. Both trails keep their history.'),
+        okText:t('Separate branch'),cancelText:t('Cancel'),onOk:()=>model.split(selected.record,ids)});}});},[separating,model.selected,onMapChange,t]);
+  useEffect(()=>{setSeparating(false);setJoining(undefined);setBranchPicking(false);},[model.selected?.record.trailId]);
+  const touching=useMemo(()=>model.selected&&joining?touchingTrails(model.selected.record,model.allRecords.map(item=>item.record)):[],[model.selected,joining,model.allRecords]);
   useEffect(()=>()=>onMapChange(undefined),[onMapChange]);
   const locate=(record?:TrailRecord)=>{const coordinates=record?trailLines(record.geometry).flat():draft?trailDrawingCoordinates(draft.history.present):[];
     if(coordinates.length)setFrame({key:Date.now(),coordinates});};
@@ -101,6 +116,16 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
           <p>{t('Drawn in Rockdev')} · {model.selected.record.difficulty??t('Difficulty unknown')} · {Math.round(model.selected.record.distanceMetres)} m
             {model.selected.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:model.selected.record.geometry.coordinates.length})}</>:null}</p>
           {branchPicking?<Alert type="info" role="status" message={t('Tap the trail where the new branch starts.')}/>:null}
+          {separating?<Alert type="info" role="status" message={t('Tap the branch to separate.')}/>:null}
+          {joining?<div className="trail-join-choice" role="group" aria-label={t('Trails to join')}>
+            {touching.length?<><Typography.Paragraph>{t('Choose the trails that touch this one. They become branches of «{name}».',{name:model.selected.record.name||t('Unnamed trail')})}</Typography.Paragraph>
+              <Checkbox.Group value={joining} onChange={value=>setJoining(value as string[])} options={touching.map(r=>({value:r.trailId,
+                label:`${r.name||t('Unnamed trail')} · ${Math.round(r.distanceMetres)} m`}))}/>
+              <Space wrap><Button type="primary" disabled={!joining.length} loading={model.busy}
+                onClick={()=>{const others=touching.filter(r=>joining.includes(r.trailId));void model.merge(model.selected!.record,others).then(ok=>{if(ok)setJoining(undefined);});}}>
+                {t('Join {count} trails',{count:joining.length+1})}</Button><Button onClick={()=>setJoining(undefined)}>{t('Cancel')}</Button></Space></>
+              :<Typography.Paragraph>{t('No other trail touches this one here. Trails join where they meet, within 3 m.')}</Typography.Paragraph>}
+          </div>:null}
           <Typography.Paragraph>{model.selected.record.notes}</Typography.Paragraph>
           <Tag>{t(model.selected.status==='LOCAL'?'Saved on this device':model.selected.status==='REVIEW'?'Needs review':'Synced')}</Tag>
           {model.selected.record.retiredAt?<Tag>{t('Retired')}</Tag>:null}
@@ -108,13 +133,17 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
             {canEdit&&!model.selected.record.retiredAt?<Button icon={<Pencil size={14}/>} onClick={()=>model.edit(model.selected!)}>{t('Edit trail')}</Button>:null}
             {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections?<Button icon={<GitBranch size={14}/>} type={branchPicking?'primary':'default'}
               onClick={()=>setBranchPicking(value=>!value)}>{t(branchPicking?'Cancel branch':'Draw branch')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections&&model.online?<Button icon={<GitMerge size={14}/>} type={joining?'primary':'default'}
+              onClick={()=>setJoining(value=>value?undefined:[])}>{t('Join with…')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.geometry.type==='MultiLineString'&&model.online?<Button icon={<Split size={14}/>} type={separating?'primary':'default'}
+              onClick={()=>setSeparating(value=>!value)}>{t(separating?'Cancel':'Separate branch')}</Button>:null}
             {model.selected.status==='REVIEW'?<Button onClick={()=>attempt(()=>model.review(model.selected!))}>{t('Review changes')}</Button>:null}
             <Button disabled={!model.online||!model.unlocked} onClick={()=>attempt(()=>model.download([model.selected!.record.trailId]))}>{t('Save trail offline')}</Button>
             {canEdit&&!model.selected.record.retiredAt?<Button danger disabled={model.busy} onClick={()=>Modal.confirm({title:t('Retire this trail?'),
               content:t('Its revisions and sync receipts remain in history.'),okText:t('Retire'),onOk:()=>model.retire(model.selected!)})}>{t('Retire')}</Button>:null}</Space>
         </Card>:null}
         {model.items.map(item=><Button key={item.record.trailId} className="map-hit-choice" onClick={()=>model.inspect(item.record.trailId)} icon={<Route size={16} color={trailColor(item.record.difficulty)}/>}>
-          <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span></Button>)}
+          <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')}{item.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:item.record.geometry.coordinates.length})}</>:null} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span></Button>)}
         {!model.items.length?<Typography.Text>{t('No trails in this view. Draw a trail or search by name.')}</Typography.Text>:null}
       </>}
     </div>

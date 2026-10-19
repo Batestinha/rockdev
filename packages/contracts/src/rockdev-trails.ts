@@ -3,6 +3,7 @@ import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {ApproachSectionSchema,approachLength,type ApproachSection} from './approach-network.js';
 import {pathReadiness} from './path-evidence.js';
+import {nearestPathPoint} from './path-endpoints.js';
 
 export const MAXIMUM_TRAIL_VERTICES=16_384;
 export const TrailCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
@@ -22,11 +23,16 @@ export function trailLines(geometry:TrailGeometry):TrailCoordinate[][]{return ge
 /** A representative point for naming: the middle of the first line. */
 export function trailMidpoint(geometry:TrailGeometry):TrailCoordinate{const line=trailLines(geometry)[0]!;return line[Math.floor(line.length/2)]!;}
 export function trailLength(geometry:TrailGeometry){return trailLines(geometry).reduce((n,line)=>n+approachLength(line),0);}
+/** Consecutive sections that continue each other form one branch run. */
+export function trailBranchRuns<T extends ApproachSection>(sections:readonly T[]):T[][]{
+  const runs:T[][]=[];
+  for(const section of sections){const end=runs.at(-1)?.at(-1)?.coordinates.at(-1),start=section.coordinates[0]!;
+    if(end&&end[0]===start[0]&&end[1]===start[1])runs.at(-1)!.push(section);else runs.push([section]);}
+  return runs;
+}
 /** Consecutive sections that continue each other form one line; a gap starts a new branch line. */
 export function trailGeometryFromSections(sections:readonly ApproachSection[]):TrailGeometry{
-  const lines:TrailCoordinate[][]=[];
-  for(const section of sections){const last=lines.at(-1),start=section.coordinates[0]!;
-    if(last&&last.at(-1)![0]===start[0]&&last.at(-1)![1]===start[1])last.push(...section.coordinates.slice(1));else lines.push([...section.coordinates]);}
+  const lines=trailBranchRuns(sections).map(run=>run.flatMap((section,i)=>i?section.coordinates.slice(1):[...section.coordinates]));
   return lines.length===1?{type:'LineString',coordinates:lines[0]!}:{type:'MultiLineString',coordinates:lines};
 }
 /** Sections are one trail only when every one is reachable from the first through shared points. */
@@ -37,6 +43,39 @@ export function trailSectionsConnected(sections:readonly ApproachSection[]):bool
     sections.forEach((section,index)=>{if(reached.has(index)||!section.coordinates.some(p=>points.has(key(p))))return;
       reached.add(index);for(const p of section.coordinates)points.add(key(p));grew=true;});}
   return reached.size===sections.length;
+}
+/** Trails meet where one ends this close to another's line. */
+export const TRAIL_JOIN_METRES=3;
+type JunctionSection=Extract<ApproachSection,{mode:'FREE'}>;
+/** Connect sections that touch without sharing a point: repeatedly attach the closest free end of one
+ * group to the nearest point of another group's RockDev line by inserting that end as a shared vertex.
+ * Mapped (OSM) and partial sections never receive a vertex. Returns the changed segment ids;
+ * throws when a group stays further than `maximumMetres` from the rest. */
+export function joinTrailSections(sections:ApproachSection[],maximumMetres=TRAIL_JOIN_METRES):string[]{
+  const key=(p:readonly number[])=>`${p[0]},${p[1]}`,changed=new Set<string>();
+  const groups=()=>{const parent=sections.map((_s,i)=>i),find=(i:number):number=>parent[i]===i?i:(parent[i]=find(parent[i]!));
+    const owner=new Map<string,number>();
+    sections.forEach((section,i)=>{for(const p of section.coordinates){const k=key(p),j=owner.get(k);if(j===undefined)owner.set(k,i);else parent[find(i)]=find(j);}});
+    return sections.map((_s,i)=>find(i));};
+  for(let group=groups();new Set(group).size>1;group=groups()){
+    let best:{receiver:number;point:TrailCoordinate;nodeId:string;edge:number;fraction:number;distance:number}|undefined;
+    sections.forEach((end,i)=>{if(end.mode!=='FREE'||!end.topology)return;
+      for(const [index,point] of [[0,end.coordinates[0]!],[end.coordinates.length-1,end.coordinates.at(-1)!]] as const)
+        sections.forEach((receiver,j)=>{if(group[i]===group[j]||receiver.mode!=='FREE'||!receiver.path||!receiver.topology||receiver.traversal||receiver.backing==='OSM')return;
+          const hit=nearestPathPoint(receiver.coordinates,point);
+          if(hit.distanceMetres<=maximumMetres&&(!best||hit.distanceMetres<best.distance))
+            best={receiver:j,point:[...point] as TrailCoordinate,nodeId:end.topology!.nodeIds[index]!,edge:hit.edge,fraction:hit.fraction,distance:hit.distanceMetres};});});
+    if(!best)throw new RockdevTrailError('trail_disconnected',`These trails do not meet. Trails can be joined where they touch, within ${maximumMetres} m.`);
+    const receiver=sections[best.receiver] as JunctionSection,last=receiver.coordinates.length-1;
+    // The end keeps its exact position; the receiving line gains it as a vertex (a kink of at most the join distance).
+    const at=best.fraction===0&&best.edge===0?0:best.fraction===1&&best.edge===last-1?last+1:best.edge+1;
+    const coordinates=[...receiver.coordinates],nodeIds=[...receiver.topology!.nodeIds];
+    coordinates.splice(at,0,best.point);nodeIds.splice(at,0,best.nodeId);
+    sections[best.receiver]={...receiver,coordinates,topology:{...receiver.topology!,nodeIds,
+      ...(receiver.topology!.osm?{osm:{...receiver.topology!.osm,nodeIds:(()=>{const ids=[...receiver.topology!.osm!.nodeIds];ids.splice(at,0,null);return ids;})()}}:{})}};
+    changed.add(receiver.path!.segmentId);
+  }
+  return [...changed];
 }
 export const TrailFieldsSchema=z.object({name:OptionalPathNameSchema,notes:z.string().max(10_000),
   sections:z.array(ApproachSectionSchema).min(1).max(128).optional(),difficulty:TrailDifficultySchema.nullable(),geometry:TrailGeometrySchema}).strict();
@@ -56,6 +95,15 @@ const Mutation={mutationId:UuidSchema,observedAt:IsoDateTimeSchema};
 export const TrailCreateRequestSchema=TrailFieldsSchema.extend({...Mutation,trailId:UuidSchema}).strict();
 export const TrailUpdateRequestSchema=TrailFieldsSchema.extend({name:PatchPathNameSchema,...Mutation,expectedRevision:z.number().int().positive().safe()}).strict();
 export const TrailRetireRequestSchema=z.object({...Mutation,expectedRevision:z.number().int().positive().safe()}).strict();
+const Revision=z.number().int().positive().safe();
+/** Join trails into the first one; the others are retired with `mergedInto`. */
+export const TrailMergeRequestSchema=z.object({...Mutation,trails:z.array(z.object({trailId:UuidSchema,expectedRevision:Revision}).strict()).min(2).max(32)
+  .refine(trails=>new Set(trails.map(t=>t.trailId)).size===trails.length,'Choose each trail once')}).strict();
+/** Move some sections of a trail into a new trail of their own. */
+export const TrailSplitRequestSchema=z.object({...Mutation,expectedRevision:Revision,newTrailId:UuidSchema,
+  segmentIds:z.array(UuidSchema).min(1).max(128).refine(ids=>new Set(ids).size===ids.length,'Choose each section once')}).strict();
+export const TrailMergeResponseSchema=z.object({mutationId:UuidSchema,record:TrailRecordSchema,retired:z.array(TrailRecordSchema).max(31)}).strict();
+export const TrailSplitResponseSchema=z.object({mutationId:UuidSchema,record:TrailRecordSchema,created:TrailRecordSchema}).strict();
 export const TrailMutationResponseSchema=z.object({mutationId:UuidSchema,record:TrailRecordSchema}).strict();
 export type TrailMutationResponse=z.infer<typeof TrailMutationResponseSchema>;
 export const TrailBoundsSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85),

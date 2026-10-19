@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {trailGeometryFromSections,trailLength,trailOsmStatus,trailSectionsConnected} from '../src/rockdev-trails.js';
+import {joinTrailSections,trailBranchRuns,trailGeometryFromSections,trailLength,trailOsmStatus,trailSectionsConnected} from '../src/rockdev-trails.js';
 import type {ApproachSection} from '../src/approach-network.js';
 import type {PathSectionMetadata} from '../src/path-evidence.js';
 
@@ -43,5 +43,31 @@ describe('branching trail geometry',()=>{
   it('accepts only sections that form one connected group',()=>{
     expect(trailSectionsConnected([line([0,0],[0,0.001]),line([0,0.001],[0.001,0.001]),line([0.001,0.001],[0.002,0.001])])).toBe(true);
     expect(trailSectionsConnected([line([0,0],[0,0.001]),line([1,1],[1,1.001])])).toBe(false);
+  });
+});
+
+describe('joining touching trails',()=>{
+  const node=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+  const section=(segment:number,points:[number,number][],nodes:number[],extra:Partial<Extract<ApproachSection,{mode:'FREE'}>>={}):ApproachSection=>
+    ({mode:'FREE',coordinates:points,path:metadata(node(900+segment),false),topology:{nodeIds:nodes.map(node)},...extra});
+  it('attaches a free end to the middle of another line as a shared vertex',()=>{
+    // A T-junction: the branch ends 0.1 m east of the main line's middle.
+    const main=section(1,[[0,0],[0,0.002]],[1,2]),branch=section(2,[[0.000001,0.001],[0.001,0.001]],[3,4]),sections=[main,branch];
+    expect(trailSectionsConnected(sections)).toBe(false);
+    expect(joinTrailSections(sections)).toEqual([node(901)]);
+    expect(sections[0]!.coordinates).toEqual([[0,0],[0.000001,0.001],[0,0.002]]);
+    expect((sections[0] as Extract<ApproachSection,{mode:'FREE'}>).topology!.nodeIds).toEqual([node(1),node(3),node(2)]);
+    expect(trailSectionsConnected(sections)).toBe(true);
+    expect(trailBranchRuns(sections).length).toBe(2);
+  });
+  it('extends a line to meet an end that is just beyond it',()=>{
+    const a=section(1,[[0,0],[0,0.001]],[1,2]),b=section(2,[[0.000002,0.001],[0.001,0.001]],[3,4]),sections=[a,b];
+    joinTrailSections(sections);expect(trailSectionsConnected(sections)).toBe(true);
+    expect(sections.some(s=>s.coordinates.length===3)).toBe(true);
+  });
+  it('never inserts into mapped or partial sections and refuses trails that do not meet',()=>{
+    const mapped=section(1,[[0,0],[0,0.002]],[1,2],{backing:'OSM'}),branch=section(2,[[0.000001,0.001],[0.001,0.001]],[3,4]);
+    expect(()=>joinTrailSections([mapped,branch])).toThrow(/do not meet/);
+    expect(()=>joinTrailSections([section(1,[[0,0],[0,0.001]],[1,2]),section(2,[[0.01,0],[0.01,0.001]],[3,4])])).toThrow(/within 3 m/);
   });
 });

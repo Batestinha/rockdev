@@ -1,5 +1,5 @@
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {TrailListSchema,TrailRecordSchema,TrailMutationResponseSchema,trailOperationRequest,UuidSchema,
+import {TrailListSchema,TrailRecordSchema,TrailMutationResponseSchema,TrailMergeRequestSchema,TrailMergeResponseSchema,TrailSplitRequestSchema,TrailSplitResponseSchema,trailOperationRequest,UuidSchema,
   type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 
 export class TrailRequestError extends Error{constructor(message:string,readonly status:number,readonly current?:TrailRecord){super(message);}}
@@ -38,4 +38,17 @@ export async function saveTrail(operation:RockdevOfflineTrailOperation){
   const result=TrailMutationResponseSchema.parse(await request('/v3/rockdev/trails'+(method==='POST'?'':'/'+operation.trailId),
     {method,headers:{'content-type':'application/json'},body:JSON.stringify(trailOperationRequest(operation))}));
   if(result.mutationId!==operation.operationId||result.record.trailId!==operation.trailId)throw Error('The save receipt does not match this trail.');return result;
+}
+/** Join trails into the first one. Online only: absorbed trails retire in the same transaction. */
+export async function mergeTrails(trails:readonly TrailRecord[]){
+  const body=TrailMergeRequestSchema.parse({mutationId:crypto.randomUUID(),observedAt:new Date().toISOString(),
+    trails:trails.map(t=>({trailId:t.trailId,expectedRevision:t.revision}))});
+  return TrailMergeResponseSchema.parse(await request('/v3/rockdev/trails/merge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}));
+}
+/** Move some of a trail's sections into a new trail of their own. */
+export async function splitTrail(trail:TrailRecord,segmentIds:readonly string[]){
+  const body=TrailSplitRequestSchema.parse({mutationId:crypto.randomUUID(),observedAt:new Date().toISOString(),expectedRevision:trail.revision,
+    newTrailId:crypto.randomUUID(),segmentIds});
+  return TrailSplitResponseSchema.parse(await request(`/v3/rockdev/trails/${UuidSchema.parse(trail.trailId)}/split`,
+    {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}));
 }

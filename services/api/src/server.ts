@@ -2144,6 +2144,11 @@ export function createServer(input: {
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.retire(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
   }
+  server.post('/v3/rockdev/trails/merge',{bodyLimit:65536},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    try{return await authoredTrails.merge(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.post('/v3/rockdev/trails/:trailId/split',{bodyLimit:65536},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
+    try{return await authoredTrails.split(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
   for(const workspaceVersion of [15,16,17]){
   server.post(`/v${workspaceVersion}/rockdev/offline/workspace`,{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});

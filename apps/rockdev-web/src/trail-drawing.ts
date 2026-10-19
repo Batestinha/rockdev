@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {ApproachDrawingHistorySchema,approachDrawingHistory} from './approach-drawing.js';
-import {MAXIMUM_TRAIL_VERTICES,TrailCoordinateSchema,TrailDifficultySchema,TrailRecordSchema,UuidSchema,trailLines,
-  type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
+import {MAXIMUM_TRAIL_VERTICES,TRAIL_JOIN_METRES,TrailCoordinateSchema,TrailDifficultySchema,TrailRecordSchema,UuidSchema,approachMetres,
+  nearestPathPoint,trailBranchRuns,trailLines,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
 
 const Points=z.array(TrailCoordinateSchema).max(MAXIMUM_TRAIL_VERTICES);
 export const TrailDrawingSchema=z.object({coordinates:Points,closed:z.boolean()}).strict();
@@ -44,10 +44,30 @@ export function newBranchDraft(record:TrailRecord,from:TrailCoordinate):TrailDra
   return {trailId:record.trailId,base:record,name:record.name??'',notes:record.notes,branchFrom:from,pathHistory:approachDrawingHistory(from,[]),
     difficulty:record.difficulty,history:{past:[],present:{coordinates:[from],closed:false},future:[]}};
 }
-/** The trail point nearest to a tap, if it is close enough to mean that trail. */
+/** The point of a trail nearest to a tap, if it is close enough to mean that trail. An existing vertex within
+ * 3 m is preferred; otherwise the point lies on the line, where saving inserts the junction. */
 export function nearestTrailVertex(record:TrailRecord,tap:TrailCoordinate,maximumMetres=40):TrailCoordinate|undefined{
-  const metres=(a:TrailCoordinate)=>Math.hypot((a[0]-tap[0])*111_320*Math.cos(tap[1]*Math.PI/180),(a[1]-tap[1])*110_540);
-  let best:TrailCoordinate|undefined,distance=maximumMetres;
-  for(const line of trailLines(record.geometry))for(const point of line){const d=metres(point);if(d<=distance){best=point;distance=d;}}
-  return best;
+  let best:{point:TrailCoordinate;distance:number}|undefined;
+  for(const line of trailLines(record.geometry)){if(line.length<2)continue;const hit=nearestPathPoint(line,tap);
+    if(hit.distanceMetres<=maximumMetres&&(!best||hit.distanceMetres<best.distance))best={point:hit.coordinate as TrailCoordinate,distance:hit.distanceMetres};}
+  if(!best)return undefined;
+  let vertex:TrailCoordinate|undefined,near=TRAIL_JOIN_METRES;
+  for(const line of trailLines(record.geometry))for(const point of line){const d=approachMetres(point,best.point);if(d<=near){vertex=point;near=d;}}
+  return vertex??best.point;
+}
+/** Live trails that come within joining distance of this one. */
+export function touchingTrails(record:TrailRecord,others:readonly TrailRecord[]):TrailRecord[]{
+  const lines=trailLines(record.geometry).filter(line=>line.length>1);
+  const near=(other:TrailRecord)=>trailLines(other.geometry).some(line=>line.length>1&&(line.some(p=>lines.some(l=>nearestPathPoint(l,p).distanceMetres<=TRAIL_JOIN_METRES))
+    ||lines.some(l=>[l[0]!,l.at(-1)!].some(p=>nearestPathPoint(line,p).distanceMetres<=TRAIL_JOIN_METRES))));
+  return others.filter(other=>other.trailId!==record.trailId&&!other.retiredAt&&other.sections?.length&&near(other));
+}
+/** The branch (run of continuing sections) of a trail nearest to a tap. */
+export function nearestTrailBranch(record:TrailRecord,tap:TrailCoordinate,maximumMetres=40):string[]|undefined{
+  let best:{ids:string[];distance:number}|undefined;
+  for(const run of trailBranchRuns(record.sections??[])){
+    const line=run.flatMap((s,i)=>i?s.coordinates.slice(1):s.coordinates),ids=run.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]);
+    if(line.length<2||ids.length!==run.length)continue;const distance=nearestPathPoint(line,tap).distanceMetres;
+    if(distance<=maximumMetres&&(!best||distance<best.distance))best={ids,distance};}
+  return best?.ids;
 }

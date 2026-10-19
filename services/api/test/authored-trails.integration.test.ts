@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {trailFields,canonicalJson} from '@topomare/rockdev-contracts';
+import {trailFields,canonicalJson,trailGeometryFromSections} from '@topomare/rockdev-contracts';
 import {RockdevTrailService} from '../src/rockdev/trail-service.js';
 import {RockdevOfflineTrailSync} from '../src/rockdev/offline-trail-sync.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
@@ -43,6 +43,37 @@ describe.skipIf(!file)('authored trail persistence and offline replay',()=>{
    const stale=await sync.submit(actor,{...batch,batchId:randomUUID(),operations:[{...update,operationId:randomUUID()}]});expect(stale.stage).toBe('NEEDS_REVIEW');expect(stale.results[0]).toMatchObject({status:'STALE',currentValue:{name:'Concurrent update'},draftValue:{name:'My offline update'}});
    await expect(sync.submit(actor,{...batch,operations:[{...op,name:'Changed request'}]})).rejects.toMatchObject({code:'idempotency_conflict'});
    expect(await sync.status(randomUUID(),batch.batchId)).toBeUndefined();
+  });
+ });
+ it('joins touching trails into one branching trail through a shared junction, then separates the branch again',async()=>{
+  await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+   const service=new RockdevTrailService(pool),actor=randomUUID(),at='2026-10-19T12:00:00Z';
+   const path=(segmentId:string)=>({schemaVersion:1,segmentId,revision:1,classification:'UNVERIFIED',
+     sources:[{sourceId:'own-gps',edition:'original',kind:'GPS',permission:'ALLOWED',recordedAt:at}],evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]});
+   const draw=async(name:string,coordinates:number[][])=>{const sections=[{mode:'FREE',path:path(randomUUID()),coordinates}];
+     return (await service.create(actor,{trailId:randomUUID(),mutationId:randomUUID(),observedAt:at,name,notes:name+' notes',difficulty:null,sections,
+       geometry:trailGeometryFromSections(sections as never)})).record;};
+   // The branch was drawn ending 9 cm east of the main line, as hand-drawn trails usually do.
+   const main=await draw('Main',[[-9,38],[-9,38.002]]),branch=await draw('Branch',[[-8.999999,38.001],[-8.998,38.001]]);
+   const mainSegment=(main.sections![0] as {path:{segmentId:string}}).path.segmentId;
+   const merge={mutationId:randomUUID(),observedAt:at,trails:[{trailId:main.trailId,expectedRevision:1},{trailId:branch.trailId,expectedRevision:1}]};
+   const merged=await service.merge(actor,merge);
+   expect(merged.record).toMatchObject({trailId:main.trailId,revision:2,name:'Main',notes:'Main notes\n\nBranch notes',geometry:{type:'MultiLineString'}});
+   expect(merged.retired).toEqual([expect.objectContaining({trailId:branch.trailId,mergedInto:main.trailId,retiredAt:expect.any(String)})]);
+   expect(await service.merge(actor,merge)).toEqual(merged);
+   // The main line gained the junction as its next revision; history keeps the original.
+   expect((await owner.query('SELECT max(revision)::int r FROM rockdev.path_segment_revisions WHERE segment_id=$1',[mainSegment])).rows[0].r).toBe(2);
+   expect((await service.list({})).records.map(r=>r.trailId)).toEqual([main.trailId]);
+   await expect(service.merge(actor,{...merge,mutationId:randomUUID()})).rejects.toMatchObject({code:'revision_conflict'});
+   await expect(service.merge(actor,{...merge,mutationId:randomUUID(),trails:[{trailId:main.trailId,expectedRevision:2},{trailId:branch.trailId,expectedRevision:2}]})).rejects.toMatchObject({code:'trail_retired'});
+   const branchSegment=(branch.sections![0] as {path:{segmentId:string}}).path.segmentId;
+   const split=await service.split(actor,main.trailId,{mutationId:randomUUID(),observedAt:at,expectedRevision:2,newTrailId:randomUUID(),segmentIds:[branchSegment]});
+   expect(split.record.geometry.type).toBe('LineString');expect(split.created.geometry).toEqual({type:'LineString',coordinates:[[-8.999999,38.001],[-8.998,38.001]]});
+   await expect(service.split(actor,main.trailId,{mutationId:randomUUID(),observedAt:at,expectedRevision:3,newTrailId:randomUUID(),segmentIds:[mainSegment]}))
+     .rejects.toMatchObject({code:'revision_conflict'});
+   const far=await draw('Far',[[-8.9,38],[-8.9,38.002]]);
+   await expect(service.merge(actor,{mutationId:randomUUID(),observedAt:at,trails:[{trailId:main.trailId,expectedRevision:3},{trailId:far.trailId,expectedRevision:1}]}))
+     .rejects.toMatchObject({code:'trail_disconnected'});
   });
  });
 });

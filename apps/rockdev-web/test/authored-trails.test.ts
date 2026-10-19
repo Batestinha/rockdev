@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
-import {createTrailRecord,TrailCreateRequestSchema,RockdevOfflineSyncBatchV12Schema,trailOperationRequest,type ApproachSection} from '@topomare/rockdev-contracts';
-import {newTrailDraft,trailAdd,trailMove,trailRemove,trailUndo,trailRedo,changeTrailDrawing,trailDrawingCoordinates} from '../src/trail-drawing.js';
+import {createTrailRecord,trailGeometryFromSections,TrailCreateRequestSchema,RockdevOfflineSyncBatchV12Schema,trailOperationRequest,type ApproachSection} from '@topomare/rockdev-contracts';
+import {newTrailDraft,trailAdd,trailMove,trailRemove,trailUndo,trailRedo,changeTrailDrawing,trailDrawingCoordinates,nearestTrailBranch,nearestTrailVertex,touchingTrails} from '../src/trail-drawing.js';
 import {trailJournalRecords,projectTrailOperation} from '../src/offline-trails.js';
 import {authoredTrailFeatures,authoredTrailHit,trailColor} from '../src/trail-map.js';
 import {googleUnsupportedReason} from '../src/map-renderer-policy.js';
@@ -55,5 +55,27 @@ describe('independent free-drawn trails',()=>{
   expect(authoredTrailHit(rendered.authoredTrail!,rendered.geometry).kind).toBe('AUTHORED_TRAIL');
   expect(googleUnsupportedReason({})).toBeUndefined();
   expect(googleUnsupportedReason({trailDraft:{data:{type:'FeatureCollection',features:[]},vertices:[],onDrag:()=>undefined}})).toMatch(/MapLibre/);
+ });
+});
+
+describe('joining and separating branches',()=>{
+ const section=(points:[number,number][]):ApproachSection=>({mode:'FREE',coordinates:points,path:{schemaVersion:1,segmentId:crypto.randomUUID(),revision:1,classification:'UNVERIFIED',sources:[{sourceId:'own-gps',edition:'original',kind:'GPS',permission:'ALLOWED',recordedAt:at}],evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]}});
+ const trail=(sections:ApproachSection[])=>createTrailRecord(actor,crypto.randomUUID(),{name:'T',notes:'',difficulty:null,sections,geometry:trailGeometryFromSections(sections)},at);
+ it('finds trails within joining distance and ignores distant ones',()=>{
+  const main=trail([section([[-9,38],[-9,38.002]])]),branch=trail([section([[-8.999999,38.001],[-8.998,38.001]])]),far=trail([section([[-8.9,38],[-8.9,38.001]])]);
+  expect(touchingTrails(main,[main,branch,far]).map(r=>r.trailId)).toEqual([branch.trailId]);
+  expect(touchingTrails(branch,[main,far]).map(r=>r.trailId)).toEqual([main.trailId]);
+ });
+ it('starts a branch on the line itself, preferring an existing vertex within 3 m',()=>{
+  const main=trail([section([[-9,38],[-9,38.002]])]);
+  const onLine=nearestTrailVertex(main,[-8.9999,38.001])!;expect(onLine[0]).toBeCloseTo(-9,9);expect(onLine[1]).toBeCloseTo(38.001,9);
+  expect(nearestTrailVertex(main,[-8.99999,38.00001])).toEqual([-9,38]);
+  expect(nearestTrailVertex(main,[-8.9,38.001])).toBeUndefined();
+ });
+ it('picks the whole branch run nearest to a tap',()=>{
+  const a=section([[-9,38],[-9,38.001]]),b=section([[-9,38.001],[-9,38.002]]),c=section([[-9,38.001],[-8.998,38.001]]),record=trail([a,b,c]);
+  const id=(s:ApproachSection)=>s.mode==='FREE'?s.path!.segmentId:'';
+  expect(nearestTrailBranch(record,[-8.9985,38.0011])).toEqual([id(c)]);
+  expect(nearestTrailBranch(record,[-9.0001,38.0005])).toEqual([id(a),id(b)]);
  });
 });

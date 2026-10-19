@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {TrailFieldsSchema,trailFields,trailGeometryFromSections,type ApproachSection,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
-import {loadTrail,loadTrailPage,saveTrail,TrailRequestError} from './trail-api.js';
+import {loadTrail,loadTrailPage,mergeTrails,saveTrail,splitTrail,TrailRequestError} from './trail-api.js';
 import {newBranchDraft,newTrailDraft,trailDrawingCoordinates,TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
 import {trailJournalRecords,type TrailJournalItem} from './offline-trails.js';
 import {authoredTrailFeatures} from './trail-map.js';
@@ -89,6 +89,11 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
     if(draft){setNotice('Finish or discard the retained drawing before drawing a branch.');return;}
     setDraft(newBranchDraft(item.record,from));setEditing(true);setOpen(true);setConflict(undefined);setError(undefined);
   };
+  /** Turn a just-started new drawing into a branch of the trail it starts on. */
+  const branchInstead=async(item:TrailJournalItem,from:[number,number])=>{
+    if(draftRef.current?.base)return;await clearDraft();
+    setDraft(newBranchDraft(item.record,from));setEditing(true);setOpen(true);setSelectedId(item.record.trailId);
+  };
   const clearDraft=async()=>{
     const id=draftRef.current?.trailId,request=++generation.current;
     if(offline.unlocked){write.current=write.current.catch(()=>undefined).then(async()=>{const retained=await offline.readTrailDraft();
@@ -148,11 +153,28 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
     try{await execute({kind:'TRAIL_RETIRE',trailId:item.record.trailId,expectedRevision:item.record.revision,base:item.record,
       operationId:crypto.randomUUID(),observedAt:new Date().toISOString()});}
     catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}};
+  // Joining and separating change several trails at once, so they need the server and are never queued offline.
+  const restructure=async(work:()=>Promise<{record:TrailRecord;changed:TrailRecord[]}>,done:string)=>{
+    if(!offline.online){setError('Reconnect to join or separate trails.');return false;}
+    if(draft){setNotice('Finish or discard the retained drawing first.');return false;}
+    setBusy(true);setError(undefined);
+    try{const {record,changed}=await work(),all=[record,...changed];
+      setRecords(current=>[...current.filter(r=>!all.some(a=>a.trailId===r.trailId)),...all]);
+      setSelectedRecord(record);setSelectedId(record.trailId);setNotice(done);refresh(value=>value+1);
+      if(offline.unlocked)void offline.saveTrailsOffline(all.filter(r=>!r.retiredAt).map(r=>r.trailId)).catch(()=>undefined);return true;}
+    catch(cause){if(cause instanceof TrailRequestError&&cause.current)setSelectedRecord(cause.current);
+      setError(cause instanceof Error?cause.message:String(cause));return false;}
+    finally{setBusy(false);}
+  };
+  const merge=(target:TrailRecord,others:readonly TrailRecord[])=>restructure(async()=>{const result=await mergeTrails([target,...others]);
+    return {record:result.record,changed:result.retired};},'Trails joined.');
+  const split=(trail:TrailRecord,segmentIds:readonly string[])=>restructure(async()=>{const result=await splitTrail(trail,segmentIds);
+    return {record:result.created,changed:[result.record]};},'Branch separated into its own trail.');
   const changeDraft=(value:TrailDraft|((previous:TrailDraft)=>TrailDraft))=>{
     setError(undefined);setDraft(previous=>{try{return TrailDraftSchema.parse(typeof value==='function'?(previous?value(previous):previous):value);}
       catch(cause){setError(cause instanceof Error?cause.message:String(cause));return previous;}});
   };
-  return {enabled,toggle,open,setOpen,editing,setEditing,draft,changeDraft,draftSaved,selected,inspect,begin,edit,branch,review,
+  return {enabled,toggle,open,setOpen,editing,setEditing,draft,changeDraft,draftSaved,selected,inspect,begin,edit,branch,review,merge,split,branchInstead,allRecords:items,
     busy,error,loadError,notice,search,setSearch,items:visibleItems,limited:limited||rendered.limited,searchLimited,
     features:rendered.features,conflict,acceptCurrentBase,
     saveSections:async(sections:ApproachSection[])=>{await save(recovery,sections);},save:async()=>{await save(recovery);},discard:async()=>{try{await clearDraft();setRecovery(undefined);}catch(cause){setError(String(cause));}},
