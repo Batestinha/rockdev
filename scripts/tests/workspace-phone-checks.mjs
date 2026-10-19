@@ -218,12 +218,14 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')"));await named('Retry');
     await eventually(()=>evaluate("!document.querySelector('.photo-upload-item')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-protected-photo-cards`);}
-    await named('Add problem');await eventually(()=>evaluate("!!document.querySelector('.ant-modal input[id$=problemName]')"));
-    await fill('.ant-modal input[id$=problemName]','Phone test problem');await fill('.ant-modal textarea[id$=description]','Phone form description');
-    await resize(320,450);await modalFit('phone-320-problem-dialog-controls');
-    await resize(390,450);await tap('.ant-modal input[id$=problemName]');await modalFit('phone-problem-dialog-with-reduced-viewport');
-    await named('Save draft');await resize(390,844);
-    await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Phone test problem')"));
+    // Add problem goes straight to drawing; the photo's problems and details sit beside the canvas.
+    await named('Add problem');
+    await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
+    await resize(320,450);await modalFit('phone-320-topo-workspace-controls');
+    await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
+    await tap('.drawpile-workflow-modal .ant-modal-close');
+    await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')"));
+    await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length>0"));
     await fit('phone-saved-problem-details');await named('Back');
   }
   // Use the real sector selection and permission-bound access tab. A synthetic

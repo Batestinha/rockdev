@@ -262,7 +262,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
   await reloadControls();
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),
-    [['objects',true],['stages',true],['characteristics',false],['rasters',false],['datasets',false],['osm',false],['rockdev',false]]);
+    [['paths',true],['environment',false],['analysis',false]]);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
   await record('fresh-mobile-session-restores-defaults-without-importing-legacy-persistent-state',true);
 }
