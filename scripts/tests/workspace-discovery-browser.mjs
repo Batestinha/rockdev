@@ -940,7 +940,8 @@ try {
   await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',clickCount:1});
   await waitSelected([cell]);
   await record('current-selection-rectangle-toggles-existing-cells',true);
-  await button('Undo');await waitSelected([neighbor]);await button('Add');
+  await button('Undo');await waitSelected([neighbor]);
+  await evaluate("[...document.querySelectorAll('.scan-cell-selection-tools button')].find(b=>b.textContent.trim()==='Add').click()");
   await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',clickCount:1});
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
   await delay(200);
