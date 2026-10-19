@@ -250,7 +250,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await cdp('Page.reload',{ignoreCache:true});
     // Page.reload returns before the old document/context is discarded. Do not
     // accept its still-mounted controls as evidence that the new page is ready.
-    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&document.querySelectorAll('[data-map-control-section]').length===7`));
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&document.querySelectorAll('[data-map-control-section]').length===3`));
   };
   const savedSections=await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])");
   await reloadControls();

@@ -606,7 +606,7 @@ try {
       picker.files=files.files;picker.dispatchEvent(new Event('change',{bubbles:true}));
     })()`);
     await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
-    await evaluate("[...document.querySelectorAll('.create-location-card button')].find(b=>b.textContent==='Create').click()");
+    await evaluate("[...document.querySelectorAll('.create-location-card button')].find(b=>b.textContent.startsWith('Create')).click()");
     await eventually(async()=>{const state=await savedWorkspaceState();return state.saved&&state.photos===2;});
     await assertSavedWorkspaceStable();
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);
@@ -1226,7 +1226,7 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length"),2);
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(200);
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth"));await record('mobile-manual-multi-photo-selection',true);
-  await button('Create');
+  await button('Create boulder');
   await eventually(async()=>{const state=await savedWorkspaceState();return state.saved&&state.photos===2;});
   await assertSavedWorkspaceStable();
   assert.equal(requests.filter(r=>r.path==='/api/v4/rockdev/places/point-proposals').length,1);

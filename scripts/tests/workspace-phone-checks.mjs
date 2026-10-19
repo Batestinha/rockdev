@@ -213,7 +213,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
       for(const name of ['phone-first.png','phone-second.png'])files.items.add(new File([blob],name,{type:'image/png'}));
       const input=document.querySelector('.create-location-card input[aria-label="Choose boulder photos"]');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
-    await fit('phone-multiple-photo-selection');await named('Create');
+    await fit('phone-multiple-photo-selection');await named('Create boulder');
     await eventually(()=>evaluate("document.querySelectorAll('.workspace-detail-panel[aria-label=\"Phone UI photo fixture\"]:not([hidden]) .photo-card').length===2"));
     await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')"));await named('Retry');
     await eventually(()=>evaluate("!document.querySelector('.photo-upload-item')"));
