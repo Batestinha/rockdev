@@ -171,14 +171,15 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   const summary=page.locator('.rockdev-map-legend > summary');
   const roadToggle=page.getByRole('switch',{name:'Show OSM roads',exact:true});
   const trailToggle=page.getByRole('switch',{name:'Show OSM trails',exact:true});
-  const overlays=page.locator('[data-map-control-section="osm"]');
+  const overlays=page.locator('[data-map-control-section="paths"]');
   if(!await overlays.evaluate(element=>element.open))await overlays.locator(':scope > summary').click();
   await roadToggle.waitFor();
   await page.waitForFunction(()=>{const toggle=document.querySelector('[role="switch"][aria-label="Show OSM roads"]');return toggle&&!toggle.disabled;});
   assert(await roadToggle.isEnabled());assert(await roadToggle.isChecked());
   const initialTrails=await trailToggle.isChecked();
-  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="osm"]').querySelectorAll('[role="switch"]')).indexOf(element));
-  assert.equal(roadIndex,0,'OSM roads must be above trails and POIs');
+  const roadIndex=await roadToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="paths"]').querySelectorAll('[role="switch"]')).indexOf(element));
+  const trailIndex=await trailToggle.evaluate(element=>Array.from(element.closest('[data-map-control-section="paths"]').querySelectorAll('[role="switch"]')).indexOf(element));
+  assert.equal(trailIndex,roadIndex+1,'OSM roads must sit directly above trails');
   const roadsVisible=async(mode,enabled)=>{
     await page.waitForFunction(({mode,enabled})=>{
       const native=window.__retentionNative?.[mode];if(!native)return false;

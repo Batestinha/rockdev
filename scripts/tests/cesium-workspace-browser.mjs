@@ -365,10 +365,10 @@ try{
   await page.waitForFunction(()=>document.documentElement.lang==='pt-PT');
   if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
   if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
-  const objects=page.locator('[data-map-control-section="objects"] > summary');
-  if(!await objects.evaluate(el=>el.parentElement.open))await objects.click();
-  assert((await objects.textContent()).includes('Objetos'));
-  assert.equal(await page.locator('[aria-label="Filtros de características"]').count(),1);
+  const paths=page.locator('[data-map-control-section="paths"] > summary');
+  if(!await paths.evaluate(el=>el.parentElement.open))await paths.click();
+  assert((await paths.textContent()).includes('Percursos e acessos'));
+  assert.equal(await page.locator('.results-filters [aria-label="Filtros de características"]').count(),1);
   if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
   await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Idioma',exact:true})}).locator('.ant-select-selector').click();
   await page.locator('.ant-select-item-option').filter({hasText:'English'}).click();

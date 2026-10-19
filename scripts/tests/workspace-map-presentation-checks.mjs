@@ -13,7 +13,7 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   };
   const open=async()=>{
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
-    if(!await evaluate("document.querySelector('[data-map-control-section=rasters]').open"))await click('[data-map-control-section=rasters] > summary');
+    if(!await evaluate("document.querySelector('[data-map-control-section=environment]').open"))await click('[data-map-control-section=environment] > summary');
   };
   const reload=async()=>{
     const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
@@ -53,7 +53,7 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   await reload();assert.deepEqual((await states()).map(state=>state.id),['ortofotos','lneg-geological-sheets']);
   assert.equal((await states())[0].opacity,.9);
   await click('[aria-label="Show Orthophotos"]');
-  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=rasters] > summary').textContent.includes('None')"));
+  await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=environment] > summary').textContent.includes('Orthophotos')"));
   await record('underlay-reorder-opacity-and-collapsed-summary-persist',true);
 
   const legacy=JSON.stringify([{id:'lneg-geological-sheets',visible:true,opacity:.4},{id:'ortofotos',visible:false,opacity:.2},

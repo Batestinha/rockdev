@@ -73,10 +73,10 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show discovery candidates\"],[aria-label=\"Show development places\"]').length"),0);
   // Scan-cell overlaps have separate coverage checks; start this hierarchy
   // traversal with that optional overlay disabled through its actual control.
-  await click('[data-map-control-section="rockdev"] > summary');
+  await click('[data-map-control-section="analysis"] > summary');
   if(await evaluate('document.querySelector(\'[aria-label="Show scan coverage"]\')?.getAttribute("aria-checked")==="true"'))
     await click('[aria-label="Show scan coverage"]');
-  await click('[data-map-control-section="rockdev"] > summary');
+  await click('[data-map-control-section="analysis"] > summary');
   await record('filter-first-controls-have-no-duplicate-master-switches',true);
   await jump([-9.091,38.441],12);
   await eventually(async()=> (await markerIds()).includes(navigationRegion.placeId));
@@ -208,11 +208,11 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await touchControl('.rockdev-map-legend > summary');
   if(process.env.ROCKDEV_TEST_TOUCH_DIAGNOSTICS==='1')console.log(JSON.stringify({navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics')}));
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
-  await touchControl('[data-map-control-section="objects"] > summary');
-  await touchControl('[data-map-control-section="rasters"] > summary');
+  await touchControl('[data-map-control-section="paths"] > summary');
+  await touchControl('[data-map-control-section="environment"] > summary');
   await touchControl('.rockdev-map-legend > summary');await touchControl('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("['stages','rasters'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&['objects','characteristics','datasets','osm','rockdev'].every(key=>!document.querySelector('[data-map-control-section=\"'+key+'\"]').open)"));
-  await record('session-controls-preserve-collapsed-objects-and-expanded-underlays-on-mobile',true);
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"environment\"]').open&&!document.querySelector('[data-map-control-section=\"paths\"]').open"));
+  await record('session-controls-preserve-collapsed-paths-and-expanded-environment-on-mobile',true);
   // Put the overlap in the narrow uncovered map strip. A genuine map tap while
   // controls are open must close that surface and open the separate drawer.
   await jump(navigationBoulder.location.coordinates,18);

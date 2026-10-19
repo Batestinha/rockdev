@@ -289,8 +289,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await tap('.rockdev-map-legend > summary');
   await record('phone-320-retained-work-notices-leave-map-controls-reachable',true,notices);
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
-  const translated=await evaluate("(()=>{const e=document.querySelector('[data-map-control-section=\"characteristics\"]'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,text:e.querySelector('summary').textContent};})()");
-  assert(translated.left>=-1&&translated.right<=321,'Portuguese characteristic filters exceed phone width');
-  assert(translated.text.includes('Características'));
+  const translated=await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,text:e.textContent};})()");
+  assert(translated.left>=-1&&translated.right<=321,'Portuguese map controls exceed phone width');
+  assert(translated.text.includes('Percursos e acessos'));
   await record('phone-320-portuguese-inline-characteristics',true);
 }

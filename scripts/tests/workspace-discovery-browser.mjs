@@ -754,7 +754,7 @@ try {
     };
     await delay(1300);assert.equal(coverageReads(),0);assert.equal(progressReads(),0);
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
-    if(!await evaluate("document.querySelector('[data-map-control-section=\"rockdev\"]').open"))await click('[data-map-control-section="rockdev"] > summary');
+    if(!await evaluate("document.querySelector('[data-map-control-section=\"analysis\"]').open"))await click('[data-map-control-section="analysis"] > summary');
     await click('[aria-label="Show scan coverage"]');
     await eventually(painted);assert(coverageReads()>0);assert.equal(progressReads(),0);
     await record('coverage-loads-and-paints-in-places',true);
@@ -792,12 +792,12 @@ try {
   await record("status-503-keeps-three-visible-candidates", true);
   const legendBounds=await evaluate("(()=>{const box=document.querySelector('.rockdev-map-legend').getBoundingClientRect(),map=document.querySelector('.site-map').getBoundingClientRect();return{width:box.width,height:box.height,mapHeight:map.height};})()");
   assert(Math.abs(legendBounds.width-236)<1&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls must be 236px wide and remain within their viewport');
-  assert(await evaluate("['objects','stages'].every(key=>document.querySelector('[data-map-control-section=\"'+key+'\"]').open)&&!document.querySelector('[data-map-control-section=characteristics]').open"));
+  await setFilters(true);
   await click('[aria-label="Show Climbing-feature candidates objects"]');await click('[aria-label="Show Scouting areas objects"]');
   await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
   await click('[aria-label="Show Potential · Machine"]');await settle(false,0);
   await click('[aria-label="Show Potential · Machine"]');await click('[aria-label="Show Climbing-feature candidates objects"]');await click('[aria-label="Show Scouting areas objects"]');
-  await settle(true,3);await record('vector-kind-and-stage-controls-compose',true);
+  await setFilters(false);await settle(true,3);await record('vector-kind-and-stage-controls-compose',true);
   await eventually(()=>evaluate("(async()=>{const s=window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage');return s&&(await s.getData()).features.length===1;})()"));
   await evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map;window.coverageClears=0;window.originalMap=m;
     const source=m.getSource('rockdev-scan-coverage'),set=source.setData.bind(source);

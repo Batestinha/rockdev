@@ -25,9 +25,9 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   assert.equal(await evaluate("document.querySelector('#workspace-context').hidden"),false);
   assert(await evaluate("(async()=>{const data=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return data.features.some(f=>f.id==='coordinate-details');})()"));
   await record('ordered-lazy-menu-and-four-coordinate-sections',true);
-  await evaluate(`(()=>{document.querySelector('.rockdev-map-legend').open=true;document.querySelector('[data-map-control-section="datasets"]').open=true;})()`);
+  await evaluate(`(()=>{document.querySelector('.rockdev-map-legend').open=true;document.querySelector('[data-map-control-section="environment"]').open=true;})()`);
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel')?.innerText.includes('Land ownership')"));
-  await evaluate(`document.querySelectorAll('[data-map-control-section]').forEach(e=>{e.open=e.dataset.mapControlSection==='datasets';})`);
+  await evaluate(`document.querySelectorAll('[data-map-control-section]').forEach(e=>{e.open=e.dataset.mapControlSection==='environment';})`);
   const controls=await evaluate("[...document.querySelectorAll('.thematic-layer-panel label')].map(e=>e.innerText)");
   assert.deepEqual(controls,['ICNF','Land classification','Land ownership']);
   assert(!await evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('READY')"));

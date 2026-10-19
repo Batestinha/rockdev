@@ -1,5 +1,5 @@
 import {Button,Checkbox,Select,Space,Tag,Typography} from 'antd';
-import type {CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
+import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type CharacteristicFilterQueryV2,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
@@ -22,7 +22,7 @@ const vectorSymbol=(kind:MapVectorKind)=>kind==='SECTOR'||kind==='AREA'||kind===
 const sameSet=(left:readonly string[],right:readonly string[])=>left.length===right.length&&left.every(value=>right.includes(value));
 
 /** The single home for what results include. Map-only visibility is a labelled subsection, not a second filter. */
-export function ResultsFilters({value,actions}:{value:ResultsFilterState;actions:ResultsFilterActions}){
+export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{value:ResultsFilterState;actions:ResultsFilterActions;containerColors?:ContainerBoundaryColors}){
   const {t}=useLanguage();
   return <Space direction="vertical" size="middle" className="results-filters" style={{width:'100%'}}>
     <section aria-label={t('Results')}>
@@ -36,7 +36,7 @@ export function ResultsFilters({value,actions}:{value:ResultsFilterState;actions
           onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>
         <Checkbox checked={value.includeArchived} onChange={event=>actions.onArchived(event.target.checked)}>{t('Include archived')}</Checkbox>
       </Space>
-      <CharacteristicFilterControl value={value.characteristics} onChange={actions.onCharacteristics}/>
+      <CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>
     </section>
     <section aria-label={t('Shown on the map')}>
       <Typography.Text strong>{t('Shown on the map')}</Typography.Text>
@@ -47,7 +47,8 @@ export function ResultsFilters({value,actions}:{value:ResultsFilterState;actions
         <Checkbox aria-label={t('Show {kind} objects',{kind:t(group.label)})} checked={group.kinds.every(kind=>value.mapKinds.includes(kind))}
           indeterminate={group.kinds.some(kind=>value.mapKinds.includes(kind))&&!group.kinds.every(kind=>value.mapKinds.includes(kind))}
           onChange={event=>actions.onMapKinds(toggleMapVectorGroup(value.mapKinds,group.kinds,event.target.checked))}/>
-        {vectorSymbol(group.id)}<span>{t(group.label)}</span></label>)}</div>
+        {vectorSymbol(group.id)}<span>{t(group.label)}{group.id in containerColors?<i className="legend-container-boundary" aria-hidden="true"
+          data-container-boundary={group.id} style={{borderColor:containerColors[group.id as keyof ContainerBoundaryColors]}}/>:null}</span></label>)}</div>
       <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
         <Checkbox aria-label={t('Show {stage}',{stage:t(item.label)})} checked={value.mapStages.includes(stage)}
           onChange={event=>actions.onMapStages(event.target.checked?[...new Set([...value.mapStages,stage])]:value.mapStages.filter(item=>item!==stage))}/>
