@@ -24,6 +24,12 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   }){
   const props=presentWorkspaceMap({...rawProps,...(rawProps.trailDraft?{approachDraft:rawProps.trailDraft}:{})}),{t}=useLanguage();
   const locationControl=useRef<HTMLDivElement>(null),privateCamera=useRef(false),lastLocate=useRef<number|undefined>(undefined);
+  const recentred=useRef<{coordinate:[number,number];mode:MapViewMode}|undefined>(undefined);
+  // Centred means the camera still shows the fix it was recentred on: no gesture, no new fix, same renderer.
+  const centredOnFix=()=>{const last=recentred.current,fix=props.locationSource?.getSnapshot().fix;if(!privateCamera.current||!last||!fix||last.mode!==shown)return false;
+    const latitude=fix.coordinate[1]*Math.PI/180;
+    return Math.hypot((fix.coordinate[0]-last.coordinate[0])*111_320*Math.cos(latitude),(fix.coordinate[1]-last.coordinate[1])*110_540)<2;};
+  const tapLocation=()=>{if(props.onLocationOff&&(props.locationStatus==='DENIED'||props.locationStatus==='READY'&&centredOnFix()))props.onLocationOff();else props.onLocate?.();};
   const navigationFollow=useRef(false);navigationFollow.current=!!props.navigation?.follow;
   const lastPointer=useRef<{x:number;y:number}|undefined>(undefined);
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
@@ -40,7 +46,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   },[viewMode,shown]);
   useLayoutEffect(()=>{
     const recenter=props.locationRecenterRequest;if(!active||!recenter||lastLocate.current===recenter.revision)return;
-    lastLocate.current=recenter.revision;privateCamera.current=true;clearTimeout(timer.current);
+    lastLocate.current=recenter.revision;privateCamera.current=true;recentred.current={coordinate:recenter.fix.coordinate,mode:shown};clearTimeout(timer.current);
     const root=locationControl.current?.parentElement,rect=root?.getBoundingClientRect();
     setRequest(bridge.current!.recenterLocation(recenter.fix,rect?.width??640,rect?.height??480,props.mapBottomInset??0));
   },[active,props.locationRecenterRequest,props.mapBottomInset]);
@@ -75,11 +81,11 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   const locationLabel=props.locationStatus==='LOADING'?'Finding your location…':props.locationStatus==='DENIED'?'Location permission denied':
     props.locationStatus==='UNSUPPORTED'?'Location is not supported':props.locationStatus==='INSECURE'?'Location requires a secure connection':
     props.locationStatus==='UNAVAILABLE'?'Location is unavailable':props.locationStatus==='STALE'?'Waiting for a fresh location':
-    props.locationStatus==='READY'?'Location active. Tap to recenter.':'Show my location';
+    props.locationStatus==='READY'?'Location active. Tap to recenter; tap again to turn it off.':'Show my location';
   return <>
     <div ref={locationControl} className="workspace-location-control" style={{bottom:Math.max(64,(props.mapBottomInset??0)+16)}} hidden={!active}>
       <button type="button" className="workspace-location-button" aria-label={t(locationLabel)} title={t(locationLabel)}
-        aria-busy={props.locationStatus==='LOADING'} data-active={props.locationStatus==='READY'} onClick={props.onLocate}>
+        aria-busy={props.locationStatus==='LOADING'} data-active={props.locationStatus==='READY'} onClick={tapLocation}>
         {props.locationStatus==='LOADING'?<LoaderCircle size={22} className="location-loading"/>:<LocateFixed size={22}/>}</button>
       <span className="sr-only" role="status" aria-live="polite">{t(locationLabel)}</span>
     </div>

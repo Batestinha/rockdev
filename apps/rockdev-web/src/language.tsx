@@ -360,7 +360,7 @@ const portuguese: Record<string, string> = {
   "Browse archive": "Arquivo da exploração",
   "Tree": "Árvore",
   "Flat": "Plana",
-  "Path": "Localização",
+  "Path": "Caminho",
   "Last edit": "Última edição",
   "Grade": "Grau",
   "Active": "Ativos",

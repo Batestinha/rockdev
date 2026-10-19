@@ -577,7 +577,7 @@ try {
     await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`(${installWorkspaceReactDiagnostics.toString()})()`});
   }
   if(mode!=="phone")await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'en'}));`});
-  if(mode==='phone'&&process.env.ROCKDEV_UI_AUDIT==='1')await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'pt'}));`});
+  if((mode==='phone'||mode==='navigation')&&process.env.ROCKDEV_UI_AUDIT==='1')await cdp("Page.addScriptToEvaluateOnNewDocument",{source:`localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'dark',language:'pt'}));`});
   await cdp("Emulation.setDeviceMetricsOverride", mode==='phone'?{width:390,height:844,deviceScaleFactor:1,mobile:true}:
     { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
@@ -590,6 +590,10 @@ try {
     const {runExplorationChecks}=await import('./workspace-exploration-checks.mjs');
     await runExplorationChecks({cdp,evaluate,click,record,eventually,delay,fixtureRole,exploration,base,entry,tapSelector:selector=>phonePage.locator(selector).tap({timeout:20000})});
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
+  }else if((mode==='phone'||mode==='navigation')&&process.env.ROCKDEV_UI_AUDIT==='1'){
+    const {runWorkspaceUiAudit}=await import('./workspace-ui-audit.mjs');
+    await runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime,query:mode==='navigation'?'?navigation&':'?phone&',tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
+    succeeded=true;
   }else if(mode==='creation'){
     await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture?.map?.loaded()"));
@@ -628,10 +632,6 @@ try {
     const {runWorkspaceUiRegressionChecks}=await import('./workspace-ui-regression-checks.mjs');
     await runWorkspaceUiRegressionChecks({cdp,evaluate,click,record,eventually,delay,requests,offlineFieldEnabled:build.offlineFieldEnabled,runtime});
     assert.deepEqual(errors,[]);assert.deepEqual((await facts()).mapErrors,[]);succeeded=true;
-  }else if(mode==='phone'&&process.env.ROCKDEV_UI_AUDIT==='1'){
-    const {runWorkspaceUiAudit}=await import('./workspace-ui-audit.mjs');
-    await runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime,tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
-    succeeded=true;
   }else if(mode==='phone'){
     const {runPhoneWorkspaceChecks}=await import('./workspace-phone-checks.mjs');
     assert(build.sharedApproachesEnabled&&build.drawpileModalEnabled,'Phone acceptance must use the deployed access/editor feature flags');
@@ -733,11 +733,13 @@ try {
     await eventually(()=>evaluate("!document.querySelector('.workspace-map-notices')?.textContent.includes('Regions are visible')"));
     assert.deepEqual(await geometry(),before,"Removing a zoom notice moved or resized the map frame");
     await record('zoom-notices-preserve-map-frame',true);
-    // The current 480px shell fits without page scrolling. A 300px desktop
-    // viewport genuinely exercises scrolling against the map's 320px minimum.
+    // The desktop map is full-bleed: even a short window never scrolls the page,
+    // and the map fills everything below the app header.
     await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:300,deviceScaleFactor:1,mobile:false});await delay(900);
     const short=await geometry();await evaluate("window.scrollTo(0,120)");await delay(200);
-    assert(await evaluate('window.scrollY>0'),'Short viewport did not exercise page scrolling');
+    assert(await evaluate('window.scrollY===0&&document.documentElement.scrollHeight<=innerHeight+1'),'Short desktop viewport must not scroll the page');
+    assert(await evaluate("Math.abs(document.querySelector('.site-map').getBoundingClientRect().bottom-innerHeight)<=1&&Math.abs(document.querySelector('.site-map').getBoundingClientRect().top-document.querySelector('.app-shell-header').getBoundingClientRect().bottom)<=1"),
+      'Full-bleed map must fill the viewport below the header');
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');await delay(700);
     assert.equal((await geometry()).height,short.height,"Page scrolling changed the map height during a control update");
     const pinned=await evaluate(`(()=>{const legend=document.querySelector('.rockdev-map-legend'),summary=legend.querySelector(':scope > summary');
@@ -747,7 +749,7 @@ try {
     await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await delay(400);
     assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned Map & layers summary did not collapse the legend');
     assert.equal((await geometry()).height,short.height,"Closing controls resized a scrolled map");
-    await record('short-viewport-scroll-keeps-map-height',true);
+    await record('short-viewport-full-bleed-map-keeps-height',true);
     assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
   }else if(mode==='coverage'){
     const coverageReads=()=>requests.filter(r=>r.path.endsWith('/detector/coverage')).length;
@@ -796,7 +798,8 @@ try {
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
   const legendBounds=await evaluate("(()=>{const box=document.querySelector('.rockdev-map-legend').getBoundingClientRect(),map=document.querySelector('.site-map').getBoundingClientRect();return{width:box.width,height:box.height,mapHeight:map.height};})()");
-  assert(Math.abs(legendBounds.width-236)<1&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls must be 236px wide and remain within their viewport');
+  // The open Layers panel spans the map-control column it shares with the Legend pill.
+  assert(legendBounds.width>=236&&legendBounds.width<=320&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls must stay 236-320px wide and within their viewport');
   await setFilters(true);
   await click('[aria-label="Show Climbing-feature candidates objects"]');await click('[aria-label="Show Scouting areas objects"]');
   await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
@@ -1185,7 +1188,8 @@ try {
   assert(await evaluate("!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await button('Open place');
   await eventually(()=>evaluate("document.querySelector('.workspace-view-tabs .section-navigation [aria-current=page]').textContent==='Map'"));
-  await eventually(()=>evaluate("Math.abs(document.querySelector('.site-map').getBoundingClientRect().bottom-(innerHeight-8))<2"));
+  // The full-bleed desktop map reaches the bottom edge of the window.
+  await eventually(()=>evaluate("Math.abs(document.querySelector('.site-map').getBoundingClientRect().bottom-innerHeight)<2"));
   await record('reviewed-evidence-links-back-to-single-place-lifecycle',true);
   // Add photos later through the same saved-place workspace, then retry a lost completion.
   const choosePhotos = async names => evaluate(`(async()=>{const canvas=document.createElement('canvas');canvas.width=32;canvas.height=32;

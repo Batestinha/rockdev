@@ -1330,11 +1330,13 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   /* Leaves room for the floating location button (44px) below the open panel. */
   max-height: max(88px, calc(100% - var(--map-legend-top) - var(--map-bottom-inset) - var(--map-native-credit-height) - var(--map-action-height) - 68px));
 }
-.rockdev-map-frame .workspace-map-controls > details {
+.rockdev-map-frame .workspace-map-controls > details,
+.rockdev-map-frame .map-panel-switches > details {
   position: static; order: 0; margin: 0; min-height: 36px; max-height: none; max-width: 100%;
   flex: 0 1 auto; overflow-y: auto; pointer-events: auto;
 }
-.rockdev-map-frame .workspace-map-controls > details:not([open]) { flex-shrink: 0; }
+.rockdev-map-frame .workspace-map-controls > details:not([open]),
+.rockdev-map-frame .map-panel-switches > details:not([open]) { flex-shrink: 0; }
 @media (max-width: 800px), (max-width: 1000px) and (max-height: 500px) {
   .rockdev-map-frame { --map-legend-top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); --map-frame-height: 100dvh; }
   .rockdev-map-frame:has(.workspace-mobile-propose-fab[data-panel-open="false"]) { --map-action-height: 60px; }

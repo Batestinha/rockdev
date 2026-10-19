@@ -53,7 +53,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
     <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null;
   return <details ref={details} open={controls?.open} className="rockdev-map-legend" aria-label={t('Map legend and controls')}
     onToggle={event=>{if(controls&&event.currentTarget.open!==controls.open)controls.onOpenChange(event.currentTarget.open);}}>
-    <summary>{t('Map & layers')}</summary><div className="map-legend-content">
+    <summary>{t(controls?'Layers':'Map & layers')}</summary><div className="map-legend-content">
       {controls?<>
         <section className="legend-control-section" aria-label={t('Map view')}><Typography.Text strong>{t('Map view')}</Typography.Text>{controls.view}</section>
         {section('paths','Paths & access',<>
@@ -62,7 +62,6 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
           {controls.trailsAvailable?<div className="map-tool-toggle"><Typography.Text>{t('Trails · OpenStreetMap')}</Typography.Text><Switch aria-label={t("Show OSM trails")} checked={controls.trailsEnabled} disabled={!controls.trailsAvailable} onChange={controls.onTrailsEnabled}/></div>:null}
           {controls.officialRoutes}
           {controls.trailsAvailable&&controls.onViaFerratasEnabled?<div className="map-tool-toggle"><Typography.Text>{t('Via ferrata · OpenStreetMap')}</Typography.Text><Switch aria-label={t('Show via ferratas')} checked={controls.viaFerratasEnabled===true} onChange={controls.onViaFerratasEnabled}/></div>:null}
-          {outdoor?<OutdoorMapKey/>:null}
         </>,[controls.approachesEnabled&&t('Approach paths'),controls.trailsEnabled&&t('Trails'),controls.roadsEnabled&&t('Roads')].filter(Boolean).join(', ')||t('None'))}
         {section('environment','Environment',<>
           <div className="map-tool-toggle"><Typography.Text>{t('OSM labels')}</Typography.Text><Switch aria-label={t('Show OSM labels')} checked={controls.namesEnabled} onChange={controls.onNamesEnabled}/></div>

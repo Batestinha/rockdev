@@ -1,12 +1,17 @@
 import type {NavigationRequest} from '@topomare/rockdev-contracts';
 import type {Route,NavigationSession,SerializableNavState,SerializableNavigationControllerConfig,UserLocation} from '@stadiamaps/ferrostar';
 import {loadFerrostar} from './ferrostar-loader.js';
+const maneuverOf=(step:Route['steps'][number]|undefined)=>{const content=step?.visualInstructions[0]?.primaryContent;
+  return content?{type:content.maneuverType,modifier:content.maneuverModifier,text:content.text}:undefined;};
 
 export interface NavigationState {
   phase:'IDLE'|'PREVIEW'|'NAVIGATING'|'ARRIVED';pending:boolean;follow:boolean;
   route?:Route|undefined;position?:[number,number]|undefined;progress?:{distanceToNextManeuver:number;distanceRemaining:number;durationRemaining:number}|undefined;
   horizontalAccuracy?:number|undefined;locationStatus?:'WAITING'|'APPROXIMATE'|'TRACKING'|undefined;
   instruction?:string|undefined;error?:string|undefined;
+  /** The upcoming maneuver, for a turn arrow beside the instruction. */
+  // A step's visual instruction describes the maneuver that ends it; its text matches the arrow.
+  maneuver?:{type?:string|undefined;modifier?:string|undefined;text?:string|undefined}|undefined;
   voiceAvailable?:boolean|undefined;
 }
 export interface NavigationProvider {route(request:NavigationRequest,signal:AbortSignal):Promise<Uint8Array>;stop():void}
@@ -58,7 +63,7 @@ export class RockdevNavigationController {
       const hidden=guiding&&document.visibilityState==='hidden';
       const location=this.location;
       const fresh=location&&Date.now()-location.timestamp.secs_since_epoch*1000-location.timestamp.nanos_since_epoch/1_000_000<=30_000;
-      this.update({route,phase:guiding?'NAVIGATING':'PREVIEW',pending:false,instruction:route.steps[0]?.instruction,
+      this.update({route,phase:guiding?'NAVIGATING':'PREVIEW',pending:false,instruction:route.steps[0]?.instruction,maneuver:maneuverOf(route.steps[0]),
         locationStatus:guiding?'WAITING':undefined,
         error:hidden?'Guidance is paused while Rockdev is in the background':guiding&&!fresh?'Waiting for a fresh location':undefined});
       if(guiding&&!hidden&&fresh)this.fix(location);
@@ -100,7 +105,7 @@ export class RockdevNavigationController {
     if('Complete' in trip){this.finish();return;}
     if(!('Navigating' in trip))return;
     const n=trip.Navigating;
-    this.update({progress:n.progress,instruction:n.remainingSteps[0]?.instruction,error:undefined});
+    this.update({progress:n.progress,instruction:n.remainingSteps[0]?.instruction,maneuver:maneuverOf(n.remainingSteps[0]),error:undefined});
     if(this.voice&&n.spokenInstruction&&!this.spoken.has(n.spokenInstruction.utteranceId)&&typeof speechSynthesis!=='undefined'){
       const voices=speechSynthesis.getVoices().filter(voice=>navigator.onLine||voice.localService);
       const voice=voices.find(voice=>voice.lang===this.request?.language)??voices.find(voice=>voice.lang.startsWith(this.request!.language.slice(0,2)));

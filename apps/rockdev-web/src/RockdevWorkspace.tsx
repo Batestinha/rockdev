@@ -5,6 +5,7 @@ import {MyWorkPanel,useRegisteredDrafts,type LiveDraft} from './MyWorkPanel.js';
 import {ExploreQuickViews,WorkFeedList,type QuickView} from './ExploreQuickViews.js';
 import {PreferencesPanel} from './PreferencesPanel.js';
 import {MapToolbar,type MapToolKey} from './MapToolbar.js';
+import {MapKey} from './MapKey.js';
 import {AppliedFilterChips,ResultsFilters,type ResultsFilterActions,type ResultsFilterState} from './ResultsFilters.js';
 import {subscribeWorkspaceOpen,type WorkspaceOpenRequest} from './workspace-open.js';
 import {offlineEntryNeedsAttention} from './offline-attention.js';
@@ -20,7 +21,7 @@ import {DistanceMeasurePanel} from './DistanceMeasurePanel.js';
 import {distanceFeatures,type MapCoordinate} from './map-distance.js';
 import './coordinate-context.css';
 import type {MapPickInput} from './workspace-map-types.js';
-import {NavigationPanel} from './NavigationPanel.js';
+import {NavigationPanel,type RoutePickTarget} from './NavigationPanel.js';
 import {useNavigation} from './use-navigation.js';
 import {useMapPreferences} from './use-map-preferences.js';
 import {offlinePlaceDrafts} from "./offline-field-journal.js";
@@ -329,7 +330,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const explorationOrigin=useRef<{view:MainView;trigger:HTMLElement|null}>({view:workspaceReturnView(window.history.state,initialLocation().view),trigger:null});
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches).open);
-  const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(mapControlSessionStorage(),{open});},[]);
+  const [mapKeyOpen,setMapKeyOpen]=useState(false);
+  const [routePick,setRoutePick]=useState<RoutePickTarget>();
+  // Layers and Legend are separate floating panels; only one is open at a time.
+  const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(mapControlSessionStorage(),{open});if(open)setMapKeyOpen(false);},[]);
+  const changeMapKeyOpen=useCallback((open:boolean)=>{setMapKeyOpen(open);if(open){setLegendOpen(false);writeMapControlPreferences(mapControlSessionStorage(),{open:false});}},[]);
   const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState(()=>initialLocation().query??'');
   const [inventoryKind,setInventoryKind]=useState<BrowseKind|undefined>(()=>initialLocation().kind);
@@ -445,7 +450,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     let frame=0;
     const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`));};
     const observer=new ResizeObserver(measure);observer.observe(element.parentElement!);measure();
-    window.addEventListener('resize',measure);return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('resize',measure);};
+    // Floating desktop chrome: map controls and the side panel start below the top bar, whose height varies with filter chips.
+    const bar=document.querySelector<HTMLElement>('.workspace-top-bar');
+    // Every renderer (2D, Cesium, Google) sizes its map from the full-bleed workspace height.
+    const inset=()=>{if(bar)element.style.setProperty('--rd-inset-top',`${Math.round(bar.offsetTop+bar.offsetHeight+12)}px`);
+      element.style.setProperty('--rd-map-height',`${element.clientHeight}px`);};
+    const barObserver=new ResizeObserver(inset);if(bar)barObserver.observe(bar);barObserver.observe(element);inset();
+    window.addEventListener('resize',measure);return()=>{cancelAnimationFrame(frame);observer.disconnect();barObserver.disconnect();window.removeEventListener('resize',measure);};
   },[]);
   // Alerts and workspace controls can move the map without resizing its parent.
   useLayoutEffect(()=>{
@@ -456,6 +467,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detailsCoordinate,setDetailsCoordinate]=useState<MapCoordinate>(),[detailsRetry,setDetailsRetry]=useState(0);
   const [distancePoints,setDistancePoints]=useState<MapCoordinate[]>([]),[measuring,setMeasuring]=useState(false);
   const [inspectingPoint,setInspectingPoint]=useState(false),[routeOpen,setRouteOpen]=useState(false);
+  // Phones have room for one floating map panel: Route, Layers and Legend replace each other.
+  // Each effect reacts only to its own panel opening, so opening one never closes both.
+  useEffect(()=>{if(routeOpen&&compactLayout){setLegendOpen(false);setMapKeyOpen(false);}},[routeOpen]);
+  useEffect(()=>{if((legendOpen||mapKeyOpen)&&compactLayout)setRouteOpen(false);},[legendOpen,mapKeyOpen]);
   useEffect(()=>{if(!inspectingPoint)return;const cancel=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setInspectingPoint(false);}};
     window.addEventListener('keydown',cancel,true);return()=>window.removeEventListener('keydown',cancel,true);},[inspectingPoint]);
   useEffect(()=>{if(!measuring)return;const finish=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setMeasuring(false);}};
@@ -475,7 +490,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>mapCatalog?workspaceDisplayCatalog(mapCatalog):undefined,[mapCatalog]);
   const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY'||'outdoorContract' in s).map(s=>s.sourceId)??[],[mapCatalog]);
-  const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
+  // POIs come from the Protomaps background or from the outdoor style's own pictograms.
+  const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&(s.vectorSchema==='PROTOMAPS'||'outdoorContract' in s))??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
 
   const [cesiumLoading, setCesiumLoading] = useState(false);
@@ -1685,7 +1701,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     filters:{kinds:visibleVectorKinds,stages:visibleVectorStages,characteristics:characteristicFilters,archived:includeArchived}};
   const mapLegendView=<><MapBasemapControl value={mapAppearance.twoD.basemap} disabled={effectiveViewMode!=='DGT_2D'}
     onChange={basemap=>setMapAppearance(current=>({...current,twoD:{...current.twoD,basemap}}))}/>
-    <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode}
+    <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={changeMapViewMode} threeDToggle={false}
     {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
     threeDLoading={cesiumLoading}/></>;
   const mapLegendRasters=<>
@@ -1821,6 +1837,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {bootstrap?.capabilities.canAdmin?<Button type="text" icon={<Settings2 size={17}/>} aria-current={destination==='administration'?'page':undefined}
           onClick={()=>openWorkspaceSection('administration')}>{t('Administration')}</Button>:null}
       </div>,accountTarget):null}
+      {/* On desktop the view switch, search and filters float over the map as one bar. */}
+      <div className="workspace-top-bar">
       <div className="workspace-view-tabs">
         <SectionNavigation label={t('Views')} active={mainView} onChange={key=>changeMainView(key as MainView)}
           items={mainViewOptions.map(({value,label})=>({key:value,label}))}/>
@@ -1858,6 +1876,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
       </Card>
       {!compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
+      </div>
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
         height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
 
@@ -1932,7 +1951,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
                   viewMode={effectiveViewMode} active={active&&mainView==='map'} locationSource={location.source}
-                  locationStatus={location.status} onLocate={location.locate} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})}
+                  locationStatus={location.status} onLocate={location.locate} onLocationOff={()=>location.toggle(false)} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})}
                   retryRevision={cesiumAttempt} onAdmissionChange={recordMapAdmission}
                   {...(cesiumConfiguration?.selectionRevision ? {cesiumSelectionRevision:cesiumConfiguration.selectionRevision} : {})}
                   {...(googleConfiguration?.selectionRevision ? {googleSelectionRevision:googleConfiguration.selectionRevision} : {})}
@@ -1980,7 +1999,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
                   terrainTool={terrainTool}
-                  coordinatePicking={editorMap?.coordinatePicking??(createOpen&&!createdInline&&!queuedInline)}
+                  coordinatePicking={!!routePick||(editorMap?.coordinatePicking??(createOpen&&!createdInline&&!queuedInline))}
                   online={offline.online}
                   markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
                   {...(editorMap?.marker?{draftMarker:editorMap.marker}:draftMarker ? { draftMarker } : {})}
@@ -1993,6 +2012,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(accessOverlay?{accessOverlay,accessFitRevision}:{})}
                   {...(editorMap?.geometryFrame?{geometryFrame:editorMap.geometryFrame}:{})}
                   onCoordinatePick={(longitude, latitude) => {
+                    if(routePick){navigation.controller.stop();(routePick==='origin'?navigation.setOrigin:navigation.setDestination)([longitude,latitude]);setRoutePick(undefined);return;}
                     if(editorMap){editorMap.onCoordinatePick(longitude,latitude);return;}
                     manualPositionChanged();
                     createForm.setFieldsValue({
@@ -2009,6 +2029,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 />
                 <div className="workspace-map-controls">
                 <MapToolbar routeAvailable={navigationAvailable}
+                  threeD={{active:effectiveViewMode!=='DGT_2D',loading:cesiumLoading,unavailableReason:cesiumUnavailableReason,
+                    onToggle:()=>changeMapViewMode(effectiveViewMode==='DGT_2D'?'CESIUM_3D':'DGT_2D')}}
                   active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
                   onTool={(tool:MapToolKey)=>{
                     if(tool==='route'){setRouteOpen(open=>!open);return;}
@@ -2016,6 +2038,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}
                     setMeasuring(false);setInspectingPoint(value=>!value);
                   }}/>
+                <div className="map-panel-switches">
+                <MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
+                  approaches:presentation.overlays.approaches===true,osmTrails:osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10,
+                  rockdevTrails:authoredTrails.enabled,roads:osm.layers.roads&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
+                  viaFerratas:osm.layers.viaFerratas&&osmTrails.length>0&&(viewport?.zoom??0)>=10,officialRoutes:officialRoutes.enabled,
+                  outdoor:Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source)),pois:osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
+                  rasters:visibleRasters,scanCoverage:scanCoverageVisible&&coverageOpacity>0}}/>
                 <MapLegend outdoor={Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source))} containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   credits={<WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
@@ -2033,8 +2062,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
                     rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>
-                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen}/>:null}
                 </div>
+                </div>
+                {/* The route planner floats on its own, outside the narrow map-control column. */}
+                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen}
+                  picking={routePick} onPick={setRoutePick}/>:null}
                 <div className="workspace-map-notices">
                   {mapInteractionNotices}
                   {connectivityAlert}

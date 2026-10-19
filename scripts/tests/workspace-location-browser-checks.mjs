@@ -51,7 +51,10 @@ export async function runWorkspaceLocationChecks(page,{functional,output,counts}
     await openMapControls(page);
     const enable=page.getByRole('switch',{name:'Enable 3D view',exact:true});if(!await enable.isChecked())await enable.click();
     if(name!=='Cesium ion'){
-      await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
+      // Renderer testing lives in Administration → Providers and diagnostics.
+      const renderer=page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})});
+      if(!await renderer.isVisible())await page.locator('.workspace-account-actions button').filter({hasText:'Administration'}).first().click();
+      await renderer.locator('.ant-select-selector').click();
       await page.locator('.ant-select-item-option').filter({hasText:name}).click();
     }
     if(name==='Cesium ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
@@ -73,13 +76,13 @@ export async function runWorkspaceLocationChecks(page,{functional,output,counts}
     await locate.click();await page.waitForTimeout(1000);assert.notDeepEqual(await camera(page,mode),before,'Tap recenters '+mode);
     assert.equal(page.url(),url);await page.screenshot({path:join(output,'location-'+mode+'.png')});
   }
-  await openMapControls(page);await page.getByRole('switch',{name:'Show my location',exact:true}).click();
-  await page.waitForFunction(()=>window.__locationFixture.active()===0);
+  // A second tap while centred on the current fix turns location off.
+  await locate.click();await page.waitForFunction(()=>window.__locationFixture.active()===0);
   const beforeDenied=await camera(page,'google-maps');await locate.click();await page.waitForFunction(()=>window.__locationFixture.active()===1);
   await page.evaluate(()=>window.__locationFixture.error(1));await page.getByRole('button',{name:'Location permission denied',exact:true}).waitFor();
   assert.deepEqual(await camera(page,'google-maps'),beforeDenied,'Denied permission cannot move the camera');
-  await page.getByRole('switch',{name:'Show my location',exact:true}).click();await page.waitForFunction(()=>window.__locationFixture.active()===0);
+  await locate.click();await page.waitForFunction(()=>window.__locationFixture.active()===0);
   const stored=await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}));
   for(const coordinate of ['-9.1497','-9.1494','-9.1492'])assert(!stored.includes(coordinate),'Sensor coordinates must remain in memory');
-  functional.push('one shared GPS watcher; first-tap and explicit recenter; movement leaves all three cameras and URL unchanged; retained 3D sessions; permission denial and legend cleanup; no persisted sensor coordinates');
+  functional.push('one shared GPS watcher; first-tap and explicit recenter; movement leaves all three cameras and URL unchanged; retained 3D sessions; permission denial and tap-to-turn-off; no persisted sensor coordinates');
 }

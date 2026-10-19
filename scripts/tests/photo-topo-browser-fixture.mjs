@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMediaResponseV4Schema,
   RockdevProblemCreateRequestV2Schema, RockdevProblemMutationResponseV2Schema, RockdevEditorLaunchResponseSchema,
   RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
-import {RockdevPlaceMediaResponseV5Schema,RockdevProblemCreateRequestV3Schema} from '@topomare/rockdev-contracts';
+import {RockdevEditorPresentationSchema,RockdevPlaceMediaResponseV5Schema,RockdevProblemCreateRequestV3Schema} from '@topomare/rockdev-contracts';
 export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
 const time = '2026-09-18T12:00:00.000Z';
 export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
@@ -84,6 +84,14 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
       photo.canDelete=false;photo.canStartTopo=false;
       await fulfill(requestId,RockdevProblemMutationResponseV2Schema.parse({problemId:id,stableCode,
         presentationName:body.problemName??`Problem ${stableCode}`,metadataRevision:1,replayed:false}));return true;
+    }
+    // The open editor refreshes problem colours every few seconds.
+    match = path.match(/^\/api\/v6\/rockdev\/editor-launches\/([^/]+)\/presentation$/u);
+    if (match && request.method === 'GET' && launches.has(match[1])) {
+      const problemId=launches.get(match[1]),doc=[...documents.values()].find(item=>item.record.lines.some(line=>line.id===problemId));
+      const line=doc?.record.lines.find(line=>line.id===problemId);if(!line)throw Error('Editor presentation names an unknown problem');
+      await fulfill(requestId,RockdevEditorPresentationSchema.parse({schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',launchId:match[1],
+        targetProblemId:problemId,layers:[{problemId,layerId:42,stableCode:line.stableCode,presentationName:line.problemName??`Problem ${line.stableCode}`}]}));return true;
     }
     match = path.match(/^\/api\/v6\/rockdev\/topo-problems\/([^/]+)\/editor-launches$/u);
     if (match && request.method === 'POST') {

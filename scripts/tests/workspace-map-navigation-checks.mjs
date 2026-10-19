@@ -29,8 +29,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   });undefined`);
   const tap=async coordinate=>{
     await settled();
-    const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect(),x=r.x+p.x,y=r.y+p.y;
-      {const top=document.elementFromPoint(x,y);if(top!==m.getCanvas())throw Error('Navigation map hit is covered by '+(top?.closest('[class]')?.className||top?.tagName));}return{x,y};})()`);
+    // Closing overlays (a drawer mask fading out) are transient; persistent cover still fails.
+    const point=await eventually(()=>evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect(),x=r.x+p.x,y=r.y+p.y;
+      {const top=document.elementFromPoint(x,y);if(top!==m.getCanvas())throw Error('Navigation map hit is covered by '+(top?.closest('[class]')?.className||top?.tagName));}return{x,y};})()`));
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   };
@@ -69,7 +70,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert.deepEqual(sections.map(section=>section.key),['basemap','paths','environment','analysis']);
   assert.equal(sections[1].open,true);assert(sections.slice(2).every(section=>!section.open));
   assert.equal(await evaluate("[...document.querySelectorAll('.rockdev-map-legend button')].filter(button=>button.textContent==='Place marker').length"),0);
-  assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width"),236);
+  // The open Layers panel spans the map-control column (Layers and Legend pills share it).
+  const layersWidth=await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width");
+  assert(layersWidth>=236&&layersWidth<=320,'Open Layers panel width '+layersWidth);
   await click('[data-map-control-section="analysis"] > summary');
   await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"analysis\"]').open"));
   await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');

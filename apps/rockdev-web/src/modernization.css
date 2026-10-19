@@ -154,7 +154,7 @@ button,input,select,textarea { font:inherit; }
   .workflow-editor .ant-modal-footer { position:sticky; bottom:0; background:var(--rd-surface); padding-top:12px; }
   .workflow-section .ant-btn,.workflow-editor .ant-btn { min-height:44px; }
   .ant-input,.ant-input-number-input,.ant-select-selection-search-input { font-size:16px; }
-  .rockdev-map-frame .workspace-map-controls > details { max-height:calc(100dvh - var(--rockdev-mobile-chrome-bottom) - var(--rd-navigation-inset) - 76px); }
+  .rockdev-map-frame .map-panel-switches > details[open] { max-height:calc(100dvh - var(--rockdev-mobile-chrome-bottom) - var(--rd-navigation-inset) - 124px); }
   .design-gallery { padding:16px; }
 }
 @media (prefers-reduced-motion:reduce) {
@@ -223,3 +223,128 @@ button,input,select,textarea { font:inherit; }
 .workspace-panel-heading-actions { min-width:0; }
 .workspace-panel-back { min-width:0; max-width:min(52vw,280px); }
 .workspace-panel-back > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Floating desktop workspace: the map fills everything below the green app bar and the
+   workspace chrome (rail, top bar, side panel, map tools) floats on it. Phones already work this way. */
+.workspace-top-bar { display:contents; }
+@media (min-width:801px) and (min-height:501px), (min-width:1001px) {
+  .ant-layout:has(> .app-shell-content .workspace-task-rail) { height:100dvh; overflow:hidden; }
+  .app-shell-content:has(.workspace-task-rail) { --rd-float:12px; position:relative!important; flex:1 1 auto; min-height:0; padding:0!important; overflow:hidden; }
+  .rockdev-map-workspace {
+    --rd-panel-width:360px;
+    --rd-inset-left:calc(var(--rd-rail-width) + 2 * var(--rd-float));
+    --rd-inset-right:calc(var(--rd-panel-width) + 2 * var(--rd-float));
+    position:absolute; inset:0; display:block; margin:0!important;
+  }
+  .rockdev-map-workspace.panel-collapsed,
+  .rockdev-map-workspace:has(> .rockdev-tool-rail[hidden]) { --rd-inset-right:var(--rd-float); }
+  .rockdev-map-workspace:has(.workspace-detail-panel[data-expanded="true"]:not([hidden])) { --rd-panel-width:58%; }
+  .rockdev-map-workspace > .rockdev-results { position:absolute; inset:0; top:0; }
+  .rockdev-map-workspace > .rockdev-results > div,
+  .rockdev-map-workspace .rockdev-map-frame,
+  .rockdev-map-frame > [data-map-renderer],.rockdev-map-frame .site-map-surface { height:100%; }
+  .rockdev-map-workspace .site-map { height:var(--rd-map-height,calc(100dvh - 58px))!important; min-height:0; border-radius:0; }
+
+  .workspace-task-rail,.workspace-top-bar,.rockdev-map-workspace > .rockdev-tool-rail,.rockdev-map-workspace > .explore-list {
+    background:var(--rd-surface); border:1px solid var(--rd-border); border-radius:var(--rd-radius); box-shadow:0 6px 20px #0b1f1630;
+  }
+  .workspace-task-rail { position:absolute; z-index:30; top:var(--rd-float); left:var(--rd-float); bottom:auto; max-height:calc(100% - 2 * var(--rd-float)); box-sizing:border-box; padding:8px; }
+  .workspace-top-bar { position:absolute; z-index:30; top:var(--rd-float); left:calc(var(--rd-rail-width) + 2 * var(--rd-float)); right:var(--rd-float);
+    display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; box-sizing:border-box; padding:4px 8px; }
+  .workspace-top-bar > .workspace-view-tabs { position:static; max-width:none; height:auto; overflow:visible; flex:0 0 auto; }
+  .workspace-top-bar > .rockdev-command-bar { flex:1 1 320px; min-width:0; margin:0; }
+  .workspace-top-bar > .applied-filter-chips { flex-basis:100%; margin:0 0 4px; }
+  /* Also in list mode, whose older sticky rule would otherwise put the panel in the flow under the rail. */
+  .rockdev-map-workspace > .rockdev-tool-rail,.rockdev-map-workspace.place-inventory-mode > .rockdev-tool-rail { position:absolute; z-index:25; top:var(--rd-inset-top,68px); right:var(--rd-float); bottom:var(--rd-float);
+    width:var(--rd-panel-width); max-width:calc(100% - var(--rd-inset-left) - var(--rd-float)); height:auto!important; max-height:none!important; box-sizing:border-box; }
+  .rockdev-map-workspace > .explore-list { position:absolute; z-index:20; top:var(--rd-inset-top,68px); left:var(--rd-inset-left); right:var(--rd-inset-right); bottom:var(--rd-float);
+    box-sizing:border-box; padding:8px; overflow:hidden; }
+  .rockdev-map-workspace > .explore-list .place-inventory { flex:1; height:auto; min-height:0; border:0; background:transparent; }
+
+  /* Map overlays keep clear of the floating chrome. */
+  .rockdev-map-frame { --map-legend-top:var(--rd-inset-top,68px); }
+  .rockdev-map-frame .maplibregl-ctrl-top-left { top:calc(var(--rd-inset-top,68px) - 10px); left:calc(var(--rd-inset-left) - 10px); }
+  .rockdev-map-frame .maplibregl-ctrl-bottom-left { left:calc(var(--rd-inset-left) - 10px); }
+  .rockdev-map-frame .maplibregl-ctrl-bottom-right { right:calc(var(--rd-inset-right) - 10px); }
+  .rockdev-map-frame .workspace-map-controls { right:var(--rd-inset-right); }
+  .rockdev-map-frame .workspace-location-control { right:var(--rd-inset-right); }
+  .rockdev-map-frame .workspace-map-notices { left:var(--rd-inset-left); }
+  .rockdev-map-frame .map-tool-hint { top:var(--rd-inset-top,68px); left:calc((100% + var(--rd-inset-left) - var(--rd-inset-right)) / 2); }
+  .rockdev-map-frame .map-distance-panel { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); }
+  .rockdev-map-frame .cesium-map-navigation { top:var(--rd-inset-top,68px); left:var(--rd-inset-left); }
+  .rockdev-map-frame .map-edge-attribution { left:var(--rd-inset-left); }
+  /* Below the top bar and the pill row, above the location button (header 58px, button 44px + gaps). */
+  .rockdev-map-frame .map-panel-switches > details[open] { max-height:calc(100dvh - 58px - var(--rd-inset-top,68px) - 46px - 76px); }
+  /* Notices stack at the bottom left of the map area, clear of the top bar, list views and side panel. */
+  .workspace-global-notices:not(:empty) { position:absolute; z-index:28; top:auto; bottom:12px; left:calc(var(--rd-rail-width) + 2 * 12px); width:min(520px,calc(100% - var(--rd-rail-width) - 420px)); max-height:40%; overflow-y:auto; margin:0; }
+}
+
+/* Layers and Legend: two floating pills; the open one becomes a full-width panel below the other. */
+.map-panel-switches { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:flex-start; gap:8px; width:100%; min-height:0; flex:0 1 auto; pointer-events:none; }
+.map-panel-switches > details { order:1; pointer-events:auto; }
+.map-panel-switches > details[open] { order:2; flex:1 1 100%; max-height:calc(100% - 46px); overflow-y:auto; }
+.rockdev-map-key { box-sizing:border-box; border:1px solid var(--rd-border); border-radius:12px; background:var(--rd-surface); box-shadow:0 4px 18px #10271b18; font-size:14px; overscroll-behavior:contain; scrollbar-width:thin; }
+.rockdev-map-key > summary { position:sticky; top:0; z-index:2; cursor:pointer; padding:8px 10px; font-weight:600; background:var(--rd-surface); border-radius:12px; }
+.rockdev-map-key[open] > summary { border-bottom:1px solid var(--rd-border); border-radius:12px 12px 0 0; }
+.map-key-content { display:grid; gap:12px; padding:10px; overflow-wrap:anywhere; }
+.map-key-section { display:grid; gap:4px; }
+.map-key-section + .map-key-section { padding-top:10px; border-top:1px solid var(--rd-border); }
+.map-key-section .ant-typography { margin-bottom:2px; }
+.map-key-section .legend-row { display:flex; align-items:center; gap:8px; }
+.map-key-section .legend-row > svg,.map-key-section .legend-row > .legend-symbol { flex-shrink:0; }
+.map-key-ramp-swatch { display:inline-block; width:22px; height:12px; border-radius:2px; flex-shrink:0; }
+.map-key-definitions > summary { cursor:pointer; color:var(--rd-primary); padding-block:4px; }
+.map-key-definitions dl { display:grid; gap:6px; margin:6px 0; }
+.map-key-definitions dt { font-weight:600; }
+.map-key-definitions dd { margin:0; color:var(--rd-secondary); font-size:13px; }
+.map-toolbar .map-toolbar-3d { font-weight:700; font-size:13px; letter-spacing:.02em; padding:0; }
+/* Route planner and guidance. */
+.rockdev-map-frame > .rockdev-navigation-panel { position:absolute; z-index:7; top:10px; left:56px; width:min(340px,calc(100% - 120px)); max-height:calc(100% - 20px); overflow-y:auto; box-sizing:border-box; }
+@media (min-width:801px) and (min-height:501px), (min-width:1001px) {
+  .rockdev-map-frame > .rockdev-navigation-panel { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); max-height:calc(100% - var(--rd-inset-top,68px) - 24px); }
+}
+@media (max-width:800px), (max-width:1000px) and (max-height:500px) {
+  /* Left-anchored and narrow enough to leave the right-hand control column clear, also in landscape. */
+  .rockdev-map-frame > .rockdev-navigation-panel { top:auto; left:8px; right:auto; width:min(420px,calc(100% - 72px)); bottom:calc(var(--map-bottom-inset) + 8px);
+    max-height:min(60dvh,calc(100dvh - var(--rockdev-mobile-chrome-bottom) - var(--map-bottom-inset) - 24px)); }
+}
+.rockdev-navigation-panel { width:min(340px,100%); background:var(--rd-surface); color:var(--rd-text); border:1px solid var(--rd-border); border-radius:12px; box-shadow:0 6px 20px #0b1f1630; font-size:14px; pointer-events:auto; }
+.rockdev-navigation-panel .navigation-panel-heading { background:var(--rd-surface); border-bottom:1px solid var(--rd-border); border-radius:12px 12px 0 0; }
+.rockdev-navigation-panel .navigation-panel-content { display:grid; gap:10px; padding:10px 12px 12px; }
+.rockdev-navigation-panel .ant-btn,.rockdev-navigation-panel .ant-select { margin:0; }
+.route-endpoints-wrap { position:relative; }
+.route-endpoints { list-style:none; margin:0; padding:0 28px 0 0; display:grid; gap:10px; position:relative; }
+.route-endpoints::before { content:""; position:absolute; left:6px; top:14px; bottom:30px; border-left:2px dotted var(--rd-secondary); }
+.route-endpoint { display:grid; grid-template-columns:14px minmax(0,1fr); gap:10px; align-items:start; }
+.route-endpoint-dot { width:14px; height:14px; margin-top:3px; border-radius:50%; border:3px solid var(--rd-surface); box-shadow:0 0 0 1px var(--rd-border); position:relative; z-index:1; }
+.route-endpoint[data-endpoint="origin"] .route-endpoint-dot { background:#2f855a; }
+.route-endpoint[data-endpoint="destination"] .route-endpoint-dot { background:#d44138; }
+.route-endpoint small { display:block; color:var(--rd-secondary); font-size:12px; }
+.route-endpoint-value { display:block; font-weight:600; font-variant-numeric:tabular-nums; }
+.route-endpoint-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.route-swap { position:absolute; right:0; top:50%; transform:translateY(-50%); }
+.route-mode { display:inline-flex; align-items:center; gap:4px; font-size:13px; }
+.rockdev-navigation-panel .ant-segmented-item-label { padding-inline:4px; overflow:visible; text-overflow:clip; }
+.route-preview { display:grid; gap:8px; padding-top:4px; border-top:1px solid var(--rd-border); }
+.route-summary { display:flex; align-items:baseline; gap:12px; }
+.route-summary strong { font-size:22px; }
+.route-summary span { display:inline-flex; align-items:center; gap:4px; color:var(--rd-secondary); }
+.route-steps > summary { cursor:pointer; color:var(--rd-primary); }
+.route-steps ol { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:6px; max-height:220px; overflow-y:auto; }
+.route-steps li { display:grid; grid-template-columns:18px minmax(0,1fr) auto; gap:8px; align-items:start; font-size:13px; }
+.route-steps li small { color:var(--rd-secondary); white-space:nowrap; }
+.route-voice { display:flex; align-items:center; gap:8px; }
+.route-guidance { display:grid; gap:8px; }
+.route-guidance-next { display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px; align-items:center; padding:10px; border-radius:10px; background:var(--rd-primary); color:var(--rd-primary-text); }
+.route-guidance-next p { margin:0; font-size:15px; font-weight:600; }
+.route-guidance-arrow { display:grid; place-items:center; }
+.route-guidance-distance { display:block; font-size:24px; line-height:1.1; }
+.route-guidance-note { margin:0; color:var(--rd-secondary); font-size:13px; }
+.route-guidance-remaining { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.route-guidance-remaining p { margin:0; font-variant-numeric:tabular-nums; }
+.route-guidance-remaining span { color:var(--rd-secondary); }
+.route-guidance-actions:empty { display:none; }
+@media (max-width:800px), (max-width:1000px) and (max-height:500px) {
+  /* Layers and Legend pills read the same size on phones. */
+  .rockdev-map-frame .map-panel-switches > details > summary { font-size:13px; padding:8px 10px; }
+}

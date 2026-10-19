@@ -164,7 +164,7 @@ export function PlaceInventory(props:Props){
       onRow={node=>({'data-node-id':node.nodeId,'aria-selected':isSelected(node)})} columns={[
         {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" aria-current={isSelected(node)?'true':undefined} onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
           {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}</Space>},
-        {title:t("Path"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")},
+        {title:t("Place path"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")},
         {title:t("Grade"),dataIndex:"grade",render:(grade:string|null)=>grade??"—"},
         {title:t("Geology"),render:(_:unknown,node:RockdevBrowseNodeV2)=>online&&node.mapPlaceId
           ?<GeologyCell placeId={node.mapPlaceId}/>:"—"},

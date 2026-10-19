@@ -45,14 +45,19 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
     const credits=page.locator('.map-data-credits');
     assert.equal(await credits.evaluate(el=>el.open),false,'Credits start collapsed');
     assert.equal(await credits.locator('.map-attribution').isVisible(),false,'No permanent credits banner');
+    // Phones have room for one floating map panel; desktop keeps Route and Layers open together.
+    const compact=viewport.width<=800||viewport.width<=1000&&viewport.height<=500;
     for(const expanded of [false,true]){
       if(await legend.evaluate(el=>el.parentElement.open)!==expanded)await legend.click();
       await page.waitForTimeout(150);
-      const a=await legend.boundingBox(),b=await panel.locator('summary').boundingBox();
-      assert(a&&b&&a.y+a.height+4<=b.y,'Map and navigation summaries must never overlap');
-      const box=await panel.boundingBox();
-      assert(box&&box.x>=0&&box.x+box.width<=viewport.width+1&&box.y+box.height<=viewport.height+1,'Navigation stays inside the viewport');
-      assert(await panel.getByRole('button',{name:'Start navigation',exact:true}).isVisible(),'Navigation actions remain reachable');
+      if(expanded&&compact)assert.equal(await panel.count(),0,'Opening Layers on a phone replaces the route card');
+      else{
+        const a=await legend.boundingBox(),box=await panel.boundingBox();
+        assert(a&&box&&(a.y+a.height<=box.y||box.y+box.height<=a.y||a.x>=box.x+box.width||a.x+a.width<=box.x),'Layers and the route card must never overlap');
+        assert(box.x>=0&&box.x+box.width<=viewport.width+1&&box.y+box.height<=viewport.height+1,'Navigation stays inside the viewport');
+        await panel.getByRole('button',{name:'Start navigation',exact:true}).scrollIntoViewIfNeeded();
+        assert(await panel.getByRole('button',{name:'Start navigation',exact:true}).isVisible(),'Navigation actions remain reachable');
+      }
       if(expanded){
         await credits.locator('summary').click();
         await credits.locator('.map-attribution').waitFor({state:'visible'});
@@ -62,6 +67,9 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
       }
     }
     if(await legend.evaluate(el=>el.parentElement.open))await legend.click();
+    // The Route tool brings back the retained preview after Layers replaced it.
+    if(!await panel.count())await routeTool.click();
+    await start.waitFor({timeout:30000});
     await page.screenshot({path:join(output,`navigation-preview-${viewport.width}x${viewport.height}.png`),timeout:60000});
   }
   await page.setViewportSize({width:390,height:844});
@@ -71,9 +79,8 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
   await calculate('en').waitFor();
   assert.equal(await panel.getByRole('button',{name:'Recenter',exact:true}).count(),0);
   for(const [mode,label] of [['walking','Walking'],['cycling','Cycling'],['car','Car']]){
-    await panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Travel mode'})}).locator('.ant-select-selector').click();
-    await page.locator('.ant-select-dropdown:visible').getByText(label,{exact:true}).click();
-    await page.locator('.ant-select-dropdown:visible').waitFor({state:'hidden',timeout:60000});
+    // Travel mode is a segmented control with icons.
+    await panel.locator('.ant-segmented-item').filter({hasText:label}).click();
     const response=await calculateRoute(calculate('en'));
     assert.equal(response.request().postDataJSON().mode,mode);
     await start.waitFor();assert.equal(await panel.locator('[role="alert"]').count(),0);
@@ -87,11 +94,11 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
       },language);
       const button=calculate(language);await button.waitFor();
       for(const [status,en,pt] of [
-        [400,'Route calculation failed. Please try again.','Não foi possível calcular o percurso. Tente novamente.'],
-        [401,'Sign in again to calculate a route.','Inicie sessão novamente para calcular um percurso.'],
-        [403,'You do not have permission to calculate routes.','Não tem permissão para calcular percursos.'],
-        [422,'No route is available. Check the selected points and travel mode.','Não há percurso disponível. Verifique os pontos e o modo de deslocação.'],
-        [503,'Online routing is unavailable and this area is not downloaded','O cálculo de percursos online está indisponível e esta área não foi descarregada'],
+        [400,'Route calculation failed. Please try again.','Não foi possível calcular o itinerário. Tente novamente.'],
+        [401,'Sign in again to calculate a route.','Inicie sessão novamente para calcular um itinerário.'],
+        [403,'You do not have permission to calculate routes.','Não tem permissão para calcular itinerários.'],
+        [422,'No route is available. Check the selected points and travel mode.','Não há itinerário disponível. Verifique os pontos e o modo de deslocação.'],
+        [503,'Online routing is unavailable and this area is not downloaded','O cálculo de itinerários online está indisponível e esta área não foi descarregada'],
       ]){
         setNavigationFailure(status);
         const response=await calculateRoute(button);assert.equal(response.status(),status);

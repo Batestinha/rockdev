@@ -18,7 +18,6 @@ export function TrailLegend({model,onOpen}:{model:AuthoredTrailsModel;onOpen:()=
   const {t}=useLanguage();return <>
     <div className="map-tool-toggle"><Typography.Text>{t('Rockdev trails')}</Typography.Text>
       <Switch aria-label={t('Show Rockdev trails')} checked={model.enabled} onChange={model.toggle}/></div>
-    <div className="legend-row"><span className="legend-line" style={{borderColor:trailColor(null),borderTopStyle:'dashed'}}/>{t('Drawn in Rockdev · colour indicates difficulty')}</div>
     <Button type="link" size="small" onClick={onOpen}>{t('Browse Rockdev trails')}</Button>
   </>;
 }

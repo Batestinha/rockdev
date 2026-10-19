@@ -58,6 +58,8 @@ export type WorkspaceMapProps = {
   locationRecenterRequest?:import('./use-map-location.js').LocationRecenterRequest;
   locationStatus?:import('./map-location-service.js').LocationStatus;
   onLocate?:()=>void;
+  /** Turns location off: a tap while already centred on the current fix, or after permission was denied. */
+  onLocationOff?:()=>void;
   navigation?:import('./navigation-controller.js').NavigationState;
   onNavigationPan?:()=>void;
   containerColors?:ContainerBoundaryColors;

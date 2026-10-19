@@ -43,7 +43,7 @@ const inspect=`(()=>{
     problems:rows.filter(r=>r.problems.length&&r.inView),duplicates,overlaps,controls:rows.filter(r=>r.inView).map(r=>r.label||r.path)};
 })()`;
 
-export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime,tapPoint}){
+export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime,tapPoint,query='?phone&'}){
   const out=join(runtime,'audit');await mkdir(out,{recursive:true});
   const report=[];
   const snap=async(name)=>{await delay(900);
@@ -58,17 +58,24 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
   const reset=async(query='')=>{await evaluate(`location.href=location.pathname+${JSON.stringify(query)}`);await delay(1500);
     await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));await delay(1200);};
   const sizes=[['phone',412,915,true],['desktop',1400,950,false]];
-  for(const [device,width,height,mobile] of sizes){
+  const only=process.env.ROCKDEV_UI_AUDIT_DEVICES?.split(',');
+  for(const [device,width,height,mobile] of sizes.filter(([device])=>!only||only.includes(device))){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
     await cdp('Emulation.setTouchEmulationEnabled',{enabled:mobile,maxTouchPoints:mobile?5:1});
-    const base='?phone&map=-9.09066,38.44043,13,0';
+    const base=`${query}map=-9.09066,38.44043,13,0`;
     await reset(base);
     await step(`${device}-01-map`,[]);
+    report.push({state:`${device}-layout`,boxes:await evaluate(`[...['.ant-layout','.app-shell-content','.rockdev-map-workspace','.rockdev-results','.rockdev-results > div','.rockdev-map-frame','[data-map-renderer=maplibre]','.site-map-surface','.site-map','.maplibregl-canvas','.workspace-task-rail','.workspace-top-bar','#workspace-context']].map(sel=>{
+      const e=document.querySelector(sel);if(!e)return {sel,missing:true};const r=e.getBoundingClientRect(),c=getComputedStyle(e);
+      return {sel,rect:[r.left,r.top,r.width,r.height].map(Math.round),position:c.position,display:c.display,height:c.height,offsetParent:e.offsetParent?.className?.toString().slice(0,60)??null,hidden:e.hidden};})`)});
     await step(`${device}-02-measure`,[()=>press('^Medir distância$','.map-toolbar')]);
     await reset(base);
     await step(`${device}-03-route`,[()=>press('^Itinerário$','.map-toolbar')]);
     await reset(base);
     await step(`${device}-04-legend`,[()=>evaluate("(()=>{const s=document.querySelector('.rockdev-map-legend > summary');s.click();return true;})()")]);
+    await reset(base);
+    await step(`${device}-04b-key`,[()=>evaluate("(()=>{const s=document.querySelector('.rockdev-map-key > summary');if(!s)return false;s.click();return true;})()")]);
+    await evaluate("(()=>{const d=document.querySelector('.rockdev-map-key');if(d?.open)d.querySelector('summary').click();return true;})()");
     await reset(base);
     await step(`${device}-05-list`,[()=>press('^Lista$')]);
     await step(`${device}-06-filters`,[()=>press('^Filtros$')]);

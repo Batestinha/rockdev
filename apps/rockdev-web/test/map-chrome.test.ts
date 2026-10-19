@@ -103,7 +103,7 @@ describe("compact map chrome", () => {
     expect(attribution).toContain("font-size: 11px;");
     expect(attribution).toContain("line-height: 1.4;");
     expect(cesiumStyles).toMatch(/\.cesium-map-credits \.cesium-widget-credits\s*\{[^}]*font-size: inherit;/u);
-    const boundedLegend=declarationBlock('.rockdev-map-frame .workspace-map-controls > details');
+    const boundedLegend=declarationBlock('.rockdev-map-frame .map-panel-switches > details');
     expect(boundedLegend).toContain('margin: 0;');
     expect(boundedLegend).toContain('position: static;');
     expect(cesiumStyles).toContain('display: flow-root;');

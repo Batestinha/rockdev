@@ -40,8 +40,9 @@ export async function runActiveNavigationChecks(page,{panel,start,output,setGeol
   await changedProgress(initial);
   assert.equal(await panel.getByRole('alert').count(),0);
   const canvas=page.locator('[data-map-renderer="maplibre"] canvas.maplibregl-canvas'),box=await canvas.boundingBox();assert(box);
-  await page.mouse.move(box.x+box.width*.45,box.y+box.height*.72);await page.mouse.down();
-  await page.mouse.move(box.x+box.width*.7,box.y+box.height*.78,{steps:12});await page.mouse.up();
+  // Pan in the open upper map: on phones the guidance card occupies the lower left.
+  await page.mouse.move(box.x+box.width*.45,box.y+box.height*.32);await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.7,box.y+box.height*.38,{steps:12});await page.mouse.up();
   await page.waitForFunction(next=>{
     const {lng,lat}=window.__retentionNative.maplibre.getCenter();
     return Math.abs(lng-next[0])+Math.abs(lat-next[1])>.0001;

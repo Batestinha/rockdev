@@ -195,6 +195,10 @@ try{
       return route.fulfill({status:204,headers});
     }
     if(path==='/api/v1/rockdev/notifications')return json({items:[],unread:0,highWater:0,nextBefore:null});
+    // Workspace surfaces that always load; empty responses keep unrelated work out of this run.
+    if(path==='/api/v1/rockdev/work-feed')return json({contract:'rockdev.work-feed.v1',generatedAt:new Date().toISOString(),items:[],limited:false});
+    if(path==='/api/v3/rockdev/trails')return json({records:[],nextCursor:null});
+    if(path==='/api/v2/rockdev/scanning/selections'&&req.method()==='GET')return json({schemaVersion:2,queueGeneration:0,queuePaused:false,items:[],nextCursor:null});
     if(path==='/api/v1/rockdev/map-appearance'){
       if(req.method()==='POST'){
         assert(retention);const input=RockdevMapAppearanceUpdateV1Schema.parse(req.postDataJSON());assert.equal(input.expectedRevision,sharedAppearance.revision);

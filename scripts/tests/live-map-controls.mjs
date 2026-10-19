@@ -7,8 +7,11 @@ export async function openMapControls(page){
   if(!await controls.evaluate(element=>element.open))await controls.locator(':scope > summary').click();
   return controls;
 }
-export async function openMapControlSection(page,section){
-  assert(['objects','stages','characteristics','underlays','overlays','tools'].includes(section));
+// Layers are grouped by purpose; older scripts' section names map onto those groups.
+const sectionAliases={underlays:'environment',overlays:'environment',rasters:'environment',datasets:'environment',osm:'paths',rockdev:'paths',tools:'analysis'};
+export async function openMapControlSection(page,requested){
+  const section=sectionAliases[requested]??requested;
+  assert(['paths','environment','analysis'].includes(section),'Unknown map control section '+requested);
   const controls=await openMapControls(page),group=controls.locator(`[data-map-control-section="${section}"]`);
   if(!await group.evaluate(element=>element.open))await group.locator(':scope > summary').click();
   return group;
