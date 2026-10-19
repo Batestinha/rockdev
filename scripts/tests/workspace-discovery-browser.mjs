@@ -333,6 +333,11 @@ async function intercept({ requestId, request }) {
       providers:['cesium-ion','google-maps'].map(provider=>({provider,selectionRevision:1,available:false,accounts:[],budget:{provider,
         verified:false,allowed:false,reason:'UNVERIFIED',monthlyLimit:0,monthlyUsed:0,monthlyRemaining:0,todayRelease:0,carriedBalance:0,availableToday:0,developmentUsed:0}}))}));
     if(path==='/api/v1/rockdev/notifications')return await fulfill(requestId,{items:[],unread:0,highWater:0,nextBefore:null});
+    if(path==='/api/v1/rockdev/work-feed')return await fulfill(requestId,{contract:'rockdev.work-feed.v1',generatedAt:new Date().toISOString(),items:[],limited:false});
+    {const publication=path.match(/^\/api\/v1\/rockdev\/places\/([0-9a-f-]{36})\/publication$/u);
+      if(publication)return await fulfill(requestId,{contract:'rockdev.place-publication.v1',placeId:publication[1],policy:'STAGE_ADVANCED',
+        readiness:{state:'NOT_ENABLED',revision:0,approvalId:null,approvedRevision:null,approvedBy:null,approvedAt:null,withdrawnBy:null,withdrawnAt:null,origin:null},
+        delivery:'NOT_ENABLED',contextFor:[],eligible:true,ineligibleReason:null,lastConfirmedAt:null,lastError:null,pendingMedia:0,rockdbItemId:null,canChange:false});}
     if(path==='/api/v1/rockdev/scanner-detectors')return await fulfill(requestId,currentScannerDetectorStatus());
     if(path==='/api/v2/rockdev/scanning/selections')return await fulfill(requestId,regressionFixtures?regressionFixtures.currentScanningStatus():ScanningSelectionListSchema.parse({schemaVersion:2,
       queueGeneration:0,queuePaused:false,items:[],nextCursor:null}));

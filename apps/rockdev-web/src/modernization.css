@@ -159,7 +159,6 @@ button,input,select,textarea { font:inherit; }
 }
 
 /* Workflow redesign: one home per control. */
-.workspace-mobile-view-switch { display:none; }
 .workspace-rail-add { padding:4px 0 8px; }
 .workspace-rail-add .ant-btn { width:100%; justify-content:center; }
 .workspace-account-actions { display:flex; align-items:center; gap:4px; }
@@ -175,6 +174,7 @@ button,input,select,textarea { font:inherit; }
 .preferences-group-content { margin-top:8px; }
 .results-filters section > .ant-typography:first-child { display:block; margin-bottom:2px; }
 @media (min-width:801px) and (min-height:501px), (min-width:1001px) {
+  .workspace-mobile-view-switch { display:none; }
   .app-shell-account-content .app-shell-mobile-workspace-actions .ant-btn { color:#e8f4ee; }
   .applied-filter-chips { margin-left:164px; }
 }

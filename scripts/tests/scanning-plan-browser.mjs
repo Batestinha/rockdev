@@ -58,6 +58,7 @@ function response(path,body){
     assert.equal(body.expectedGeneration,selectionQueueGeneration);assert.equal(body.paused,false);
     selectionQueuePaused=false;return {queueGeneration:++selectionQueueGeneration,queuePaused:selectionQueuePaused};
   }
+  if(path.pathname==='/api/v1/rockdev/work-feed')return {contract:'rockdev.work-feed.v1',generatedAt:new Date().toISOString(),items:[],limited:false};
   if(path.pathname==='/api/v1/rockdev/notifications'){
     const all=Array.from({length:highWater},(_,i)=>notification(highWater-i)),before=Number(path.searchParams.get('before')??999),items=all.filter(n=>n.sequence<before).slice(0,2);
     return {items,unread:all.filter(n=>!n.read).length,highWater,nextBefore:all.some(n=>n.sequence<items.at(-1)?.sequence)?items.at(-1).sequence:null};
