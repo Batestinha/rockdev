@@ -220,11 +220,6 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-protected-photo-cards`);}
     // Add problem goes straight to drawing; the photo's problems and details sit beside the canvas.
     await named('Add problem');
-    await new Promise(resolve=>setTimeout(resolve,4000));
-    console.log('TOPO-DIAG',JSON.stringify(await evaluate(`(()=>({buttons:[...document.querySelectorAll('button')].filter(b=>/Add problem|Open topo editor/.test(b.textContent)).map(b=>({t:b.textContent,disabled:b.disabled})),
-      modals:[...document.querySelectorAll('.ant-modal-wrap,.ant-modal-root')].map(e=>({cls:e.className,display:getComputedStyle(e).display,text:e.innerText.slice(0,200)})),
-      drawpile:!!document.querySelector('.drawpile-workflow-modal'),iframe:!!document.querySelector('.drawpile-workflow-canvas'),isolated:window.crossOriginIsolated,
-      alerts:[...document.querySelectorAll('.ant-alert')].map(e=>e.innerText.slice(0,160))}))()`)));
     await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
     await resize(320,450);await modalFit('phone-320-topo-workspace-controls');
     await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
