@@ -285,15 +285,13 @@ try{
   for(const path of ['/api/v4/rockdev/map-layers','/api/v1/rockdev/map-nodes/viewport'])
     assert(requests[path]>=24,'Navigation must continue publishing fresh viewport data: '+path);
   // Memoization must not turn current controls into stale snapshots.
-  const objectSection=page.locator('[data-map-control-section="objects"]');
-  if(!await objectSection.evaluate(el=>el.open))await objectSection.locator(':scope > summary').click();
+  // Object, stage and characteristic filters share the Filters drawer.
+  await page.locator('.workspace-filter-toggle').click();await page.locator('.ant-drawer-open .results-filters').waitFor();
   const boulder=page.getByRole('checkbox',{name:'Show Boulder objects',exact:true});
   await boulder.uncheck();assert(!await boulder.isChecked());await boulder.check();assert(await boulder.isChecked());
   const stage=page.locator('.legend-stage-filters input[type=checkbox]').first(),stageBefore=await stage.isChecked();
   await stage.setChecked(!stageBefore);assert.equal(await stage.isChecked(),!stageBefore);await stage.setChecked(stageBefore);
   functional.push('object and stage filter edits update current controls');
-  const characteristics=page.locator('[data-map-control-section="characteristics"]');
-  if(!await characteristics.evaluate(el=>el.open))await characteristics.locator(':scope > summary').click();
   const filter=page.locator('.characteristic-filter-entry input[type=checkbox]').first();
   const filtered=page.waitForResponse(response=>{const u=new URL(response.url());return u.pathname==='/api/v1/rockdev/map-nodes/viewport'&&
     JSON.parse(u.searchParams.get('characteristicFilters')??'[]').length>0;});
@@ -301,6 +299,7 @@ try{
   const cleared=page.waitForResponse(response=>{const u=new URL(response.url());return u.pathname==='/api/v1/rockdev/map-nodes/viewport'&&
     u.searchParams.get('characteristicFilters')==='[]';});
   await page.getByRole('button',{name:'Clear characteristics',exact:true}).click();await cleared;assert(!await filter.isChecked());
+  await page.locator('.ant-drawer-open .ant-drawer-close').click();await page.locator('.ant-drawer-open').waitFor({state:'detached'}).catch(()=>undefined);
   functional.push('characteristic edits and clear reach fresh map queries');
   await startAddBoulder(page);await choosePositionSource(page,'Coordinates');
   const name=page.getByLabel('Location name (optional)',{exact:true});await name.fill('Retained local regression draft');

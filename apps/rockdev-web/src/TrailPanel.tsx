@@ -33,6 +33,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   /** The place the task was opened from; Back returns there instead of switching sibling views. */
   returnTo?:{label:string;onReturn:()=>void}}){
   const {t,tm}=useLanguage(),draft=model.draft,authoring=useContext(PathAuthoringContext);
+  // OSM loads only once visited, then stays mounted so its unsaved work survives view switches.
+  const [osmVisited,setOsmVisited]=useState(view==='osm');useEffect(()=>{if(view==='osm')setOsmVisited(true);},[view]);
   const [vertex,setVertex]=useState(0),[insert,setInsert]=useState(false),[frame,setFrame]=useState<WorkspaceMapEditing['geometryFrame']>();
   const current=useRef({model,vertex,insert});current.current={model,vertex,insert};
   const editing=model.open&&visible&&view==='trails'&&model.editing&&!!draft;
@@ -53,7 +55,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
     <Segmented block aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')},{value:'osm',label:t('OSM contributions')}]} onChange={value=>onView(value as typeof view)}/>
     <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
     {/* Stay mounted so unsaved contribution work survives view switches; only the visible view drives the map. */}
-    <div hidden={view!=='osm'}><WorkspaceApproachMapContext.Provider value={view==='osm'&&model.open&&visible?onPathMap:hiddenPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider></div>
+    {osmVisited?<div hidden={view!=='osm'}><WorkspaceApproachMapContext.Provider value={view==='osm'&&model.open&&visible?onPathMap:hiddenPathMap}><OsmContributionPanel canEdit={canEdit}/></WorkspaceApproachMapContext.Provider></div>:null}
     {view==='trails'?<>
     <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:12}}>
       {model.loadError?<Alert type="warning" message={tm(model.loadError)} description={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>}/>:null}

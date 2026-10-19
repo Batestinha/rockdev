@@ -59,17 +59,17 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await click('.rockdev-map-legend > summary');
   await eventually(()=>evaluate("document.querySelector('.rockdev-map-legend').open"));
   const sections=await evaluate("[...document.querySelectorAll('.map-legend-content > details[data-map-control-section], .map-legend-content > section')].map(element=>({key:element.dataset.mapControlSection??'basemap',open:element.open}))");
-  assert.deepEqual(sections.map(section=>section.key),['objects','stages','characteristics','basemap','rasters','datasets','osm','rockdev']);
-  assert(sections.slice(0,2).every(section=>section.open));assert.equal(sections[2].open,false);
-  assert(sections.slice(4).every(section=>!section.open));
+  // Layers are grouped by purpose; what appears on the map is set in Filters, not the legend.
+  assert.deepEqual(sections.map(section=>section.key),['basemap','paths','environment','analysis']);
+  assert.equal(sections[1].open,true);assert(sections.slice(2).every(section=>!section.open));
   assert.equal(await evaluate("[...document.querySelectorAll('.rockdev-map-legend button')].filter(button=>button.textContent==='Place marker').length"),0);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width"),236);
-  await click('[data-map-control-section="characteristics"] > summary');
-  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
+  await click('[data-map-control-section="analysis"] > summary');
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"analysis\"]').open"));
   await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');
-  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"characteristics\"]').open"));
-  await click('[data-map-control-section="characteristics"] > summary');
-  await record('session-controls-preserve-characteristics-on-desktop-reopen',true);
+  await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"analysis\"]').open"));
+  await click('[data-map-control-section="analysis"] > summary');
+  await record('session-controls-preserve-sections-on-desktop-reopen',true);
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show discovery candidates\"],[aria-label=\"Show development places\"]').length"),0);
   // Scan-cell overlaps have separate coverage checks; start this hierarchy
   // traversal with that optional overlay disabled through its actual control.

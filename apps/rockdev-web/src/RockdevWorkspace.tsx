@@ -1853,7 +1853,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </Card>
       <AppliedFilterChips value={filterState} actions={filterActions}/>
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
-        height="80dvh" width={420}><ResultsFilters value={filterState} actions={filterActions}/></Drawer>
+        height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions}/></Drawer>
 
       <div className="workspace-global-notices" data-view={mainView}>
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}

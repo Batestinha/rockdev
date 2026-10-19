@@ -154,7 +154,7 @@ try{
   await button('Latest notifications');await until(()=>evaluate(`document.body.textContent.includes('Stage 3 completed')`));
   highWater=4;await button('Mark all read');await until(()=>requests.some(r=>r.path.endsWith('/read')));
   assert.equal(readThrough,3);await until(()=>evaluate(`document.querySelector('[aria-label="Activity: 1 need attention, 1 unread"]')!==null`));checks.push('mark-all-read preserves a notification arriving after the displayed watermark');
-  await button('Needs attention');assert(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent==='Open Discovery')`));
+  await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Needs attention')).click()`);assert(await evaluate(`[...document.querySelectorAll('button')].some(b=>b.textContent==='Open Discovery')`));
   assert.equal(requests.filter(r=>r.path==='/api/v1/rockdev/scanning-plan/resume').length,0);
   checks.push('Activity links the paused queue to Discovery instead of resuming it from the inbox');
   await evaluate('window.scanningFixture.setAdmin(false)');await delay(100);

@@ -692,7 +692,7 @@ try {
     await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
     await writeFile(join(runtime,'browse.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
     for(const section of ['Discovery','Administration']){
-      await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
+      await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button[data-destination],.workspace-account-actions button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
       assert.equal(await evaluate("document.querySelector('.workspace-view-tabs .section-navigation [aria-current=page]')?.textContent"),'List');
     }
     await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelector('button').click()");
@@ -818,6 +818,11 @@ try {
     await eventually(()=>evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>(b.textContent===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&['Back to map','Back to list','Previous object'].includes(b.textContent))&&b.getClientRects().length>0&&!b.disabled);if(!b)return false;b.click();return true;})()`));
   }
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
+  // Stage visibility lives in the Filters drawer; open it around each change and close it again.
+  async function setFilters(open){const current=await evaluate("!!document.querySelector('.ant-drawer-open #workspace-filters, #workspace-filters.ant-drawer-open, .ant-drawer-open .results-filters')");
+    if(current!==open)await evaluate(open?"document.querySelector('.workspace-filter-toggle').click()":"document.querySelector('.ant-drawer-open .ant-drawer-close').click()");
+    await eventually(()=>evaluate(`${open?'':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
+  async function toggleStage(){await setFilters(true);await click(switchSelector);await setFilters(false);}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
   async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};
     const tab=[...document.querySelectorAll('.workspace-view-tabs .section-navigation button')].find(t=>t.textContent===(label==='Places'?'List':'Map'));
@@ -831,11 +836,11 @@ try {
   async function toggleCoverage(){
     const wasOpen=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");
     if(!wasOpen)await setLegend(true);
-    await openLegendGroup('Rockdev data');await click('[aria-label="Show scan coverage"]');
+    await openLegendGroup('Analysis');await click('[aria-label="Show scan coverage"]');
     if(!wasOpen)await setLegend(false);
   }
   async function coverageOff(){await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,s=m?.getStyle()?.sources['rockdev-scan-coverage'];return document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='false'&&s?.data?.features.length===0&&m.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0;})()"));}
-  await setLegend(true);await openLegendGroup('OSM details');
+  await setLegend(true);await openLegendGroup('Paths & access');await openLegendGroup('Environment');
   const trails="rockdev-overlay:portugal-trails:trails",pois="rockdev-annotations:portugal-vector:poi-labels";
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${trails}']}).length>0`));
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length>0`));
@@ -851,7 +856,7 @@ try {
   await click('[aria-label="Show OSM trails"]');await click('[aria-label="Show OSM points of interest"]');
   assert(await evaluate("document.querySelector('.map-data-credits').textContent.includes('OpenStreetMap contributors')"));
   await record('independent-osm-switches-persist-with-dynamic-legend',true);
-  await openLegendGroup('Raster layers');
+  await openLegendGroup('Environment');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
   await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('.ant-collapse-header').click()");
@@ -994,8 +999,8 @@ try {
   gridScenario=false;
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:16.5,center:[-9.09066,38.44043]})");
   await settle(true,3);
-  await setLegend(true);
-  await evaluate(`document.querySelector(${JSON.stringify(switchSelector)}).click()`); await settle(false, 0);
+  await setLegend(true);await openLegendGroup('Analysis');
+  await toggleStage(); await settle(false, 0);
   assert(await evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"),'Candidate visibility disabled scan coverage');
   await record('coverage-remains-with-candidates-off',true);
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
@@ -1008,7 +1013,7 @@ try {
   await click('[aria-label="Refresh discovery candidates"]');
   await eventually(async () => statusRequests() > beforeZeroSummary && (await facts()).message === "");
   await settle(false, 0);
-  await click(switchSelector); await settle(true, 3);
+  await toggleStage(); await settle(true, 3);
   await eventually(()=>candidateRequests()>offRequests);
   assert(!(await facts()).message.includes("No candidates yet"), "Visible viewport candidates must not be described as absent by a stale zero summary");
   await record("zero-summary-still-allows-three-candidates", true);
@@ -1020,11 +1025,11 @@ try {
   await record('offline-png-values-display-provenance-and-no-data');
   await disconnect(); await record("offline-keeps-filters-usable-and-hides-online-candidates");
   await reconnect(); await settle(true, 3); await record("reconnect-restores-user-on");
-  await click(switchSelector); await settle(false, 0);
+  await toggleStage(); await settle(false, 0);
   await disconnect(); await reconnect(); await settle(false, 0); await delay(600);
   assert.equal((await facts()).checked, "false", "Reconnect must preserve the chosen stage filter");
   await record("reconnect-preserves-user-off", true);
-  await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
+  await toggleStage(); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
   await setLegend(false);
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
   await switchWorkspace('Administration');
