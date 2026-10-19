@@ -50,6 +50,8 @@ ROCKDEV_PROJECTION_CUTOVER_CONFIRMED=1 npm run cutover:catalog-projection -- cut
 
 `cutover` fences RockDB against further v1 deliveries, backfills approvals only for roots in the snapshot RockDB confirmed, retains the undelivered v1 backlog as superseded evidence, and switches the producer to v2. The first v2 snapshot records the skipped revisions. Every step can be re-run; rollback keeps the approval gate.
 
+Production cutover ran on 2026-10-19 at 09:22 UTC (cutover `db825f24-8e43-4de9-8e04-9f0e5cb00167`): RockDB fenced at confirmed v1 revision 5, two confirmed roots were backfilled as approvals, no v1 backlog was superseded, and the first v2 snapshot (revision 6) was accepted.
+
 ## Qualification
 
 Recorded in the hand-off report for this change. Native Drawpile rendering, physical devices, assistive technology and the live end-to-end scripts were not run.

@@ -24,7 +24,8 @@ try{
       (SELECT count(*) FROM rockdev.catalog_projection_outbox WHERE superseded_at IS NOT NULL)::int superseded,
       (SELECT count(*) FROM rockdev.place_publication_readiness WHERE state='APPROVED')::int approved
       FROM rockdev.catalog_projection_state WHERE singleton`)).rows[0];
-    const receiver=process.env.ROCKDEV_ROCKDB_ORIGIN?await receiverStatus(await endpoint()):null;
+    const sourceId:string=(await pool.query("SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton")).rows[0].source_id;
+    const receiver=process.env.ROCKDEV_ROCKDB_ORIGIN?await receiverStatus(await endpoint(),sourceId):null;
     process.stdout.write(`${JSON.stringify({local,receiver})}\n`);
   }else if(action==="pause"){
     process.stdout.write(`${JSON.stringify(await pauseProjection(pool))}\n`);

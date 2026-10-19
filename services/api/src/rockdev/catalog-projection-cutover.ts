@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {ProjectionCutoverReceiptV1Schema,ProjectionCutoverRequestV1Schema,ProjectionStatusV1Schema,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
+import {ProjectionCutoverReceiptV1Schema,ProjectionCutoverRequestV1Schema,ProjectionStatusV1Schema,ROCKDEV_CATALOG_PROJECTION_V1,UuidSchema,ROCKDEV_CATALOG_PROJECTION_V2,
   type ProjectionCutoverReceiptV1,type ProjectionStatusV1} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
@@ -22,7 +22,9 @@ async function call(endpoint:Endpoint,path:string,init:RequestInit={}):Promise<u
   if(!response.ok){await response.body?.cancel();throw new ProjectionCutoverError(`projection_cutover_http_${response.status}`);}
   const text=await response.text();if(text.length>65536)throw new ProjectionCutoverError('projection_cutover_response_too_large');return JSON.parse(text);
 }
-export async function receiverStatus(endpoint:Endpoint):Promise<ProjectionStatusV1>{return ProjectionStatusV1Schema.parse(await call(endpoint,'/api/v1/rockdev-projections/status'));}
+/** RockDB scopes projection status to one producer source. */
+export async function receiverStatus(endpoint:Endpoint,sourceId:string):Promise<ProjectionStatusV1>{
+  return ProjectionStatusV1Schema.parse(await call(endpoint,`/api/v1/rockdev-projections/status?sourceId=${encodeURIComponent(UuidSchema.parse(sourceId))}`));}
 
 /** Step 1 (idempotent): stop capturing and delivering v1. */
 export async function pauseProjection(pool:DatabasePool):Promise<CutoverSummary>{return tx(pool,async c=>{await fence(c);const s=await lockedState(c);
