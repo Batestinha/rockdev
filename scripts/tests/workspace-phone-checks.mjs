@@ -265,7 +265,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
       const reveal=await handle();await gesture(reveal,{x:reveal.x,y:reveal.y+300});await settledSheet('intermediate');
     }
     await tap('.workspace-bottom-navigation button[data-destination="offline"]');await settledSheet('near-full');
-    await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel[aria-label=\"Offline\"]:not([hidden])')?.innerText.includes('Import file')"));
+    await eventually(()=>evaluate("document.querySelector('.workspace-detail-panel[aria-label=\"Offline\"]:not([hidden])')?.innerText.includes('Save area offline')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-offline-and-map-download-controls`);}
     await named('Back');
     await record(`phone-sync-panel-available-with-offline-field-flag-${offlineFieldEnabled}`,true);
