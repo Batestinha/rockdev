@@ -1201,24 +1201,20 @@ try {
   assert.equal(photoFixture.writes.filter(w=>w.path.endsWith('/photo-uploads')).length,2);
   assert.equal(photoFixture.writes.filter(w=>w.path.includes('/__photo_fixture__/upload/')).length,2);
   await record('later-multi-photo-upload-and-completion-retry',true);
+  // Add problem creates a draft and goes straight to drawing, with the photo's problems beside the canvas.
   await button('Add problem');
-  await eventually(()=>evaluate("!!document.querySelector('.ant-modal input[id$=problemName]')"));
-  await fill('.ant-modal input[id$=problemName]','Fixture traverse');
-  await evaluate(`(()=>{const field=document.querySelector('.ant-modal textarea[id$=description]');
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Start low and finish right');
-    field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  await button('Save draft');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/problems')));
-  await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Fixture traverse')"));
-  await record('problem-created-on-protected-photo',true);
-  await button('Open topo editor');
   await eventually(()=>evaluate("window.crossOriginIsolated&&!!document.querySelector('.drawpile-workflow-canvas.ready')"));
   assert((await evaluate("document.querySelector('.drawpile-workflow-canvas.ready').src")).startsWith(drawpileBoundary.entry+'?workflow='));
   assert.equal(photoFixture.writes.filter(write=>write.path.endsWith('/editor-launches')).length,1);
+  await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
+  await record('add-problem-opens-drawing-with-problem-list',true);
   await record('problem-editor-negotiates-isolated-scoped-bridge',true,{nativeDrawpileRendering:false,syntheticBoundary:true});
   await click('.drawpile-workflow-modal .ant-modal-close');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
   await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
+  await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length===1"));
+  await record('problem-created-on-protected-photo',true);
   // Manual creation carries selected photos into the identical inline workspace.
   await button('Back');await contextAt();await button('Add boulder here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
