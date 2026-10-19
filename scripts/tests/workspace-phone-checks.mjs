@@ -109,7 +109,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
-  await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await named('Explore','.workspace-bottom-navigation button[data-destination]');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await browsePlace('Fixture boulder');
   await settledSheet('intermediate');
@@ -194,11 +194,11 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Exercise a user resizing the task surface before switching views.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
   await settledSheet('intermediate');
-  await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await named('Explore','.workspace-bottom-navigation button[data-destination]');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await record('phone-browse-closes-context-sheet',true);
-  await named('Map','.workspace-mobile-view-switch .ant-segmented-item-label');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
+  await named('Explore','.workspace-bottom-navigation button[data-destination]');await named('Map','.workspace-mobile-view-switch .ant-segmented-item-label');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await named('Add','.workspace-bottom-navigation .workspace-bottom-proposal button');await named('Add boulder','[role=menuitem]');
     await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -231,7 +231,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
     await tap('#workspace-context button[aria-label="Hide side panel"],#workspace-context button[aria-label="Close selection"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
-  await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await named('Explore','.workspace-bottom-navigation button[data-destination]');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));

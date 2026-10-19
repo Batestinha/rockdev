@@ -30,7 +30,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   const tap=async coordinate=>{
     await settled();
     const point=await evaluate(`(()=>{const m=${map},p=m.project(${JSON.stringify(coordinate)}),r=m.getCanvas().getBoundingClientRect(),x=r.x+p.x,y=r.y+p.y;
-      if(document.elementFromPoint(x,y)!==m.getCanvas())throw Error('Navigation map hit is covered');return{x,y};})()`);
+      {const top=document.elementFromPoint(x,y);if(top!==m.getCanvas())throw Error('Navigation map hit is covered by '+(top?.closest('[class]')?.className||top?.tagName));}return{x,y};})()`);
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   };
