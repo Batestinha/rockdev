@@ -37,10 +37,10 @@ export function WorkspaceNavigation({destination,pendingCount,draftCount,onDesti
     </nav>
     <nav className="workspace-bottom-navigation" aria-label={t('Field navigation')}>
       {tasks.slice(0,2).map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
-        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
+        data-destination={task.key} aria-label={task.short} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
       {add?<div className="workspace-bottom-proposal">{add}</div>:null}
       {tasks.slice(2).map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
-        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
+        data-destination={task.key} aria-label={task.short} aria-current={destination===task.key?'page':undefined} onClick={()=>onDestination(task.key)}>{task.short}{task.badge}</Button>)}
     </nav>
   </>;
 }

@@ -65,4 +65,5 @@ export const portugueseOsm:Record<string,string>={
   'A designated OSM curator must review and publish contributions.':'Um curador OSM designado tem de rever e publicar as contribuições.',
   'Add to OpenStreetMap':'Adicionar ao OpenStreetMap',
   'Edit in OpenStreetMap':'Editar no OpenStreetMap',
+  'Mine':'Minhas',
 };

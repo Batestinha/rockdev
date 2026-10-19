@@ -35,7 +35,7 @@ export function OsmWorkspace({canEdit,active,intent}:{canEdit:boolean;active:boo
       if(item)setFocus({kind:item.kind,id});else{setFocus(undefined);setError('This contribution was not found.');}}).catch(e=>setError(e instanceof Error?e.message:String(e)));},[focus,offline.online]);
   const refresh=useCallback(()=>setVersion(v=>v+1),[]);
   const open=(next:{kind:OsmContributionSummary['kind'];id:string})=>{setFocus(next);refresh();};
-  const views=[{value:'mine',label:t('My contributions')},...(cap.canReview?[{value:'review',label:t('Review')}]:[]),{value:'new',label:t('New')},{value:'published',label:t('Published')}];
+  const views=[{value:'mine',label:t('Mine')},...(cap.canReview?[{value:'review',label:t('Review')}]:[]),{value:'new',label:t('New')},{value:'published',label:t('Published')}];
   return <Space direction="vertical" size="middle" style={{width:'100%'}} className="osm-workspace">
     <Typography.Text type="secondary">{t('Contribute surveyed paths and points to OpenStreetMap, and correct existing OSM data. Every change is reviewed before it is published.')}</Typography.Text>
     <OsmStatusAlerts cap={cap} account={account} online={offline.online}/>

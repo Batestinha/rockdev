@@ -115,6 +115,12 @@ button,input,select,textarea { font:inherit; }
   .workspace-bottom-proposal .ant-btn .ant-btn-icon { display:grid; place-items:center; width:30px; height:30px; margin:-4px 0 0; border-radius:50%; color:var(--rd-primary-text); background:var(--rd-primary); }
   .workspace-bottom-proposal .proposal-chevron { display:none; }
   .workspace-bottom-navigation .workspace-queue-count { position:absolute; top:0; right:8px; }
+  /* Six destinations plus Add: labels shrink with an ellipsis, and the narrowest phones show icons only (names stay as aria-labels). */
+  .workspace-bottom-navigation .ant-btn > span:not(.ant-btn-icon):not(.workspace-queue-count) { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  @media (max-width: 380px) {
+    .workspace-bottom-navigation .ant-btn > span:not(.ant-btn-icon):not(.workspace-queue-count) { display:none; }
+    .workspace-bottom-navigation .ant-btn { gap:0; }
+  }
   .workspace-mobile-sync,.workspace-mobile-propose-fab { display:none!important; }
   .workspace-mobile-view-switch { display:inline-flex; flex:0 1 auto; }
   .rockdev-command-bar .applied-filter-chips { flex-basis:100%; }
