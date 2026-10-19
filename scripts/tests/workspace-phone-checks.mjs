@@ -51,7 +51,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     if(await evaluate('window.phoneClickCount')===point.clicksBefore){point=await ready();await tapPoint(point);await delay(350);}
     assert(await evaluate('window.phoneTargetClickCount>0'),'Trusted touch missed its intended control: '+selector);
   };
-  const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>(e.textContent.trim()===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&['Back to map','Back to list','Previous object'].includes(e.textContent.trim()))&&e.getClientRects().length>0&&!e.disabled)`);
+  const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>(e.textContent.trim()===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(e.textContent.trim())||e.textContent.trim().startsWith('Back to ')))&&e.getClientRects().length>0&&!e.disabled)`);
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
     const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
     return [...(row?.querySelectorAll(':scope > div > button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
