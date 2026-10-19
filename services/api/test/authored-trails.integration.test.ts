@@ -19,7 +19,8 @@ describe.skipIf(!file)('authored trail persistence and offline replay',()=>{
    const update={...trailFields(created.record),name:'Revised trail',expectedRevision:1,mutationId:randomUUID(),observedAt:request.observedAt};
    const revised=await service.update(actor,trailId,update);expect(revised.record.revision).toBe(2);
    await expect(service.update(actor,trailId,{...update,mutationId:randomUUID()})).rejects.toMatchObject({code:'revision_conflict',current:revised.record});
-   expect((await service.snapshot([trailId])).records).toEqual([revised.record]);
+   // Read paths add the derived OpenStreetMap status; it is never part of the stored record.
+   expect((await service.snapshot([trailId])).records).toEqual([{...revised.record,osm:expect.objectContaining({status:'ROCKDEV'})}]);
    const retired=await service.retire(actor,trailId,{mutationId:randomUUID(),observedAt:request.observedAt,expectedRevision:2});
    expect(retired.record.retiredAt).toBeTruthy();expect((await service.list({})).records).toHaveLength(0);
    expect((await owner.query('SELECT count(*) FROM rockdev.authored_trail_revisions WHERE trail_id=$1',[trailId])).rows[0].count).toBe('3');

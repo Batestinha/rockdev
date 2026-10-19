@@ -8,9 +8,36 @@ export const MAXIMUM_TRAIL_VERTICES=16_384;
 export const TrailCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
 export type TrailCoordinate=z.infer<typeof TrailCoordinateSchema>;
 export const TrailDifficultySchema=z.enum(['T1','T2','T3','T4','T5','T6']);
-export const TrailGeometrySchema=z.object({type:z.literal('LineString'),coordinates:z.array(TrailCoordinateSchema)
-  .min(2).max(MAXIMUM_TRAIL_VERTICES)}).strict().refine(geometry=>geometry.coordinates.some(point=>
-    point[0]!==geometry.coordinates[0]![0]||point[1]!==geometry.coordinates[0]![1]),'Draw a trail with at least two different points.');
+const distinct=(points:readonly TrailCoordinate[])=>points.some(point=>point[0]!==points[0]![0]||point[1]!==points[0]![1]);
+const TrailLineSchema=z.object({type:z.literal('LineString'),coordinates:z.array(TrailCoordinateSchema)
+  .min(2).max(MAXIMUM_TRAIL_VERTICES)}).strict().refine(geometry=>distinct(geometry.coordinates),'Draw a trail with at least two different points.');
+/** A branching trail: one line per continuous run of its sections, joined at shared points. */
+const TrailBranchesSchema=z.object({type:z.literal('MultiLineString'),coordinates:z.array(z.array(TrailCoordinateSchema).min(2)).min(2).max(512)}).strict()
+  .refine(geometry=>geometry.coordinates.every(distinct),'Every branch needs at least two different points.')
+  .refine(geometry=>geometry.coordinates.reduce((n,line)=>n+line.length,0)<=MAXIMUM_TRAIL_VERTICES,'This trail has too many points.');
+export const TrailGeometrySchema=z.union([TrailLineSchema,TrailBranchesSchema]);
+export type TrailGeometry=z.infer<typeof TrailGeometrySchema>;
+/** Each line of a trail: one for a simple trail, one per branch run otherwise. */
+export function trailLines(geometry:TrailGeometry):TrailCoordinate[][]{return geometry.type==='LineString'?[geometry.coordinates]:geometry.coordinates;}
+/** A representative point for naming: the middle of the first line. */
+export function trailMidpoint(geometry:TrailGeometry):TrailCoordinate{const line=trailLines(geometry)[0]!;return line[Math.floor(line.length/2)]!;}
+export function trailLength(geometry:TrailGeometry){return trailLines(geometry).reduce((n,line)=>n+approachLength(line),0);}
+/** Consecutive sections that continue each other form one line; a gap starts a new branch line. */
+export function trailGeometryFromSections(sections:readonly ApproachSection[]):TrailGeometry{
+  const lines:TrailCoordinate[][]=[];
+  for(const section of sections){const last=lines.at(-1),start=section.coordinates[0]!;
+    if(last&&last.at(-1)![0]===start[0]&&last.at(-1)![1]===start[1])last.push(...section.coordinates.slice(1));else lines.push([...section.coordinates]);}
+  return lines.length===1?{type:'LineString',coordinates:lines[0]!}:{type:'MultiLineString',coordinates:lines};
+}
+/** Sections are one trail only when every one is reachable from the first through shared points. */
+export function trailSectionsConnected(sections:readonly ApproachSection[]):boolean{
+  if(sections.length<2)return true;
+  const key=(p:readonly number[])=>`${p[0]},${p[1]}`,reached=new Set([0]),points=new Set(sections[0]!.coordinates.map(key));
+  for(let grew=true;grew;){grew=false;
+    sections.forEach((section,index)=>{if(reached.has(index)||!section.coordinates.some(p=>points.has(key(p))))return;
+      reached.add(index);for(const p of section.coordinates)points.add(key(p));grew=true;});}
+  return reached.size===sections.length;
+}
 export const TrailFieldsSchema=z.object({name:OptionalPathNameSchema,notes:z.string().max(10_000),
   sections:z.array(ApproachSectionSchema).min(1).max(128).optional(),difficulty:TrailDifficultySchema.nullable(),geometry:TrailGeometrySchema}).strict();
 export type TrailFields=z.infer<typeof TrailFieldsSchema>;
@@ -22,7 +49,8 @@ export const TrailOsmStatusSchema=z.object({status:z.enum(['ROCKDEV','IN_CONTRIB
 export type TrailOsmStatus=z.infer<typeof TrailOsmStatusSchema>;
 export const TrailRecordSchema=TrailFieldsSchema.extend({osm:TrailOsmStatusSchema.optional(),trailId:UuidSchema,revision:z.number().int().positive().safe(),
   distanceMetres:z.number().finite().positive(),createdBy:UuidSchema,updatedBy:UuidSchema,createdAt:IsoDateTimeSchema,
-  updatedAt:IsoDateTimeSchema,retiredAt:IsoDateTimeSchema.nullable()}).strict();
+  updatedAt:IsoDateTimeSchema,retiredAt:IsoDateTimeSchema.nullable(),
+  /** Set when this trail was retired by merging it into another. */mergedInto:UuidSchema.optional()}).strict();
 export type TrailRecord=z.infer<typeof TrailRecordSchema>;
 const Mutation={mutationId:UuidSchema,observedAt:IsoDateTimeSchema};
 export const TrailCreateRequestSchema=TrailFieldsSchema.extend({...Mutation,trailId:UuidSchema}).strict();
@@ -44,12 +72,12 @@ export const OfflineTrailContextSchema=z.object({selectedIds:OfflineTrailSelecti
 export type OfflineTrailContext=z.infer<typeof OfflineTrailContextSchema>;
 
 export class RockdevTrailError extends Error{
-  constructor(readonly code:'trail_not_found'|'trail_retired'|'revision_conflict'|'idempotency_conflict'|'trail_limit',message:string,
+  constructor(readonly code:'trail_not_found'|'trail_retired'|'revision_conflict'|'idempotency_conflict'|'trail_limit'|'trail_disconnected',message:string,
     readonly current?:TrailRecord){super(message);}
 }
 export function createTrailRecord(actor:string,trailId:string,fields:TrailFields,at:string):TrailRecord{
   const value=TrailFieldsSchema.parse(trailFields(fields));
-  return TrailRecordSchema.parse({...value,trailId,revision:1,distanceMetres:approachLength(value.geometry.coordinates),
+  return TrailRecordSchema.parse({...value,trailId,revision:1,distanceMetres:trailLength(value.geometry),
     createdBy:actor,updatedBy:actor,createdAt:at,updatedAt:at,retiredAt:null});
 }
 export function updateTrailRecord(current:TrailRecord,actor:string,revision:number,fields:TrailFields|null,at:string):TrailRecord{
@@ -57,7 +85,7 @@ export function updateTrailRecord(current:TrailRecord,actor:string,revision:numb
   if(current.revision!==revision)throw new RockdevTrailError('revision_conflict','This trail changed. Compare your draft with the current trail before saving.',current);
   const value=TrailFieldsSchema.parse(trailFields(fields??current));
   return TrailRecordSchema.parse({...current,...value,revision:current.revision+1,updatedBy:actor,updatedAt:at,
-    distanceMetres:approachLength(value.geometry.coordinates),retiredAt:fields===null?at:null});
+    distanceMetres:trailLength(value.geometry),retiredAt:fields===null?at:null});
 }
 
 /** Section-by-section OSM state of a trail: mapped (FOLLOW) and verified sections are OSM; the rest are RockDev's,

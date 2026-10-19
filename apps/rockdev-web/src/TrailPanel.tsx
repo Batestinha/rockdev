@@ -5,11 +5,11 @@ import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button,Card,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
-import {Pencil,Undo2,Redo2,Trash2,Download,Route} from 'lucide-react';
-import {OUTDOOR_DIFFICULTIES,approachLength,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
+import {GitBranch,Pencil,Undo2,Redo2,Trash2,Download,Route} from 'lucide-react';
+import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,type TrailCoordinate,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
-import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates} from './trail-drawing.js';
+import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,trailRedo,trailDrawingCoordinates,nearestTrailVertex} from './trail-drawing.js';
 import {trailColor} from './trail-map.js';
 import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
@@ -43,9 +43,14 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
     const coordinates=[...history.present.sections.flatMap(s=>s.coordinates),...history.present.anchors];
     m.changeDraft(d=>({...d,pathHistory:history,history:{...d.history,present:{coordinates,closed:false}}}));
   },[]);
-  useEffect(()=>{if(!editing)onMapChange(model.open&&visible&&frame?{coordinatePicking:false,onCoordinatePick:()=>undefined,geometryFrame:frame}:undefined);},[editing,model.open,visible,frame,onMapChange]);
+  // While choosing where a branch starts, the next map tap picks the nearest point of the selected trail.
+  const [branchPicking,setBranchPicking]=useState(false);
+  useEffect(()=>{if(editing||branchPicking)return;onMapChange(model.open&&visible&&frame?{coordinatePicking:false,onCoordinatePick:()=>undefined,geometryFrame:frame}:undefined);},[editing,branchPicking,model.open,visible,frame,onMapChange]);
+  useEffect(()=>{const selected=model.selected;if(!branchPicking||!selected)return;
+    onMapChange({coordinatePicking:true,onCoordinatePick:(longitude,latitude)=>{const from=nearestTrailVertex(selected.record,[longitude,latitude]);
+      if(!from)return;setBranchPicking(false);model.branch(selected,from);}});},[branchPicking,model.selected,onMapChange]);
   useEffect(()=>()=>onMapChange(undefined),[onMapChange]);
-  const locate=(record?:TrailRecord)=>{const coordinates=record?.geometry.coordinates??(draft?trailDrawingCoordinates(draft.history.present):[]);
+  const locate=(record?:TrailRecord)=>{const coordinates=record?trailLines(record.geometry).flat():draft?trailDrawingCoordinates(draft.history.present):[];
     if(coordinates.length)setFrame({key:Date.now(),coordinates});};
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
   const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
@@ -68,7 +73,8 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
             {...(authoring.catalog?{catalog:authoring.catalog}:{})} disabled={!canEdit||!!model.conflict}
             {...(draft.pathHistory?{initialHistory:draft.pathHistory}:draft.history.present.coordinates.length?{
               initialHistory:{past:[],future:[],present:{sections:[],anchors:trailDrawingCoordinates(draft.history.present),mode:'FREE' as const}}}:{})}
-            initialSections={draft.base?.sections??[]} onHistory={onHistory} onSave={model.saveSections}/>
+            {...(draft.branchFrom?{start:draft.branchFrom}:{})}
+            initialSections={draft.branchFrom?[]:draft.base?.sections??[]} onHistory={onHistory} onSave={model.saveSections}/>
         </WorkspaceApproachMapContext.Provider>
         <Tag>{t(model.draftSaved?'Draft saved on this device':'Draft')}</Tag>
         {!model.unlocked?<Alert type="info" message={t('Unlock offline storage to retain unfinished drawings on this device.')}
@@ -92,12 +98,16 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
         <Input.Search aria-label={t('Search trails')} placeholder={t(model.online?'Search trails':'Search saved trails')} value={model.search} onChange={event=>model.setSearch(event.target.value)}/>
         {model.limited||model.searchLimited?<Alert type="info" message={t('More trails are available. Zoom in or narrow the search.')}/>:null}
         {model.selected?<Card size="small" title={model.selected.record.name||t('Unnamed trail')}>
-          <p>{t('Drawn in Rockdev')} · {model.selected.record.difficulty??t('Difficulty unknown')} · {Math.round(model.selected.record.distanceMetres)} m</p>
+          <p>{t('Drawn in Rockdev')} · {model.selected.record.difficulty??t('Difficulty unknown')} · {Math.round(model.selected.record.distanceMetres)} m
+            {model.selected.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:model.selected.record.geometry.coordinates.length})}</>:null}</p>
+          {branchPicking?<Alert type="info" role="status" message={t('Tap the trail where the new branch starts.')}/>:null}
           <Typography.Paragraph>{model.selected.record.notes}</Typography.Paragraph>
           <Tag>{t(model.selected.status==='LOCAL'?'Saved on this device':model.selected.status==='REVIEW'?'Needs review':'Synced')}</Tag>
           {model.selected.record.retiredAt?<Tag>{t('Retired')}</Tag>:null}
           <Space wrap><Button onClick={()=>locate(model.selected!.record)}>{t('Locate trail')}</Button>
             {canEdit&&!model.selected.record.retiredAt?<Button icon={<Pencil size={14}/>} onClick={()=>model.edit(model.selected!)}>{t('Edit trail')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections?<Button icon={<GitBranch size={14}/>} type={branchPicking?'primary':'default'}
+              onClick={()=>setBranchPicking(value=>!value)}>{t(branchPicking?'Cancel branch':'Draw branch')}</Button>:null}
             {model.selected.status==='REVIEW'?<Button onClick={()=>attempt(()=>model.review(model.selected!))}>{t('Review changes')}</Button>:null}
             <Button disabled={!model.online||!model.unlocked} onClick={()=>attempt(()=>model.download([model.selected!.record.trailId]))}>{t('Save trail offline')}</Button>
             {canEdit&&!model.selected.record.retiredAt?<Button danger disabled={model.busy} onClick={()=>Modal.confirm({title:t('Retire this trail?'),

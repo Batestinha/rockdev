@@ -23,7 +23,8 @@ export async function pathNetworkLeaves(db:Db,id:string,seen=new Set<string>()):
   if(!head.children.length)return [head.record];
   const result:C.PathNetworkSection[]=[];for(const child of head.children)result.push(...await pathNetworkLeaves(db,child,seen));return result;
 }
-export async function resolveNetworkSections(db:Db,sections:C.ApproachSection[]):Promise<C.ApproachSection[]>{
+/** Approaches are ordered routes and must stay connected end to end; trails may branch (`ordered=false`). */
+export async function resolveNetworkSections(db:Db,sections:C.ApproachSection[],ordered=true):Promise<C.ApproachSection[]>{
   const resolved:C.ApproachSection[]=[];
   for(const section of sections){
     if(section.mode==='FOLLOW'){resolved.push({...section,connectors:(await resolveNetworkSections(db,section.connectors)).filter((s):s is Extract<C.ApproachSection,{mode:'FREE'}>=>s.mode==='FREE')});continue;}
@@ -32,7 +33,7 @@ export async function resolveNetworkSections(db:Db,sections:C.ApproachSection[])
     if(!leaves.length){resolved.push(section);continue;}
     resolved.push(...C.resolvePathTraversal(section,leaves));
   }
-  C.joinApproachCoordinates(resolved.map(s=>s.coordinates));return resolved;
+  if(ordered)C.joinApproachCoordinates(resolved.map(s=>s.coordinates));return resolved;
 }
 /** Called in the owner's transaction. Immutable path metadata stays independent
  * of the node projection; a topology-only migration never rewrites receipts. */
@@ -93,9 +94,9 @@ export async function refreshPathOwners(db:Db,actor:string,mutationId:string,ids
   for(const owner of owners){if(skip?.kind===owner.owner_kind&&skip.id===owner.owner_id)continue;
     if(owner.owner_kind==='TRAIL'){
       const row=(await db.query<{payload:C.TrailRecord}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1 AND retired_at IS NULL FOR UPDATE',[owner.owner_id])).rows[0];if(!row?.payload.sections)continue;
-      const sections=await resolveNetworkSections(db,row.payload.sections);if(C.canonicalJson(sections)===C.canonicalJson(row.payload.sections))continue;
-      const current=C.TrailRecordSchema.parse(row.payload),coordinates=C.joinApproachCoordinates(sections.map(s=>s.coordinates));
-      const record=C.updateTrailRecord(current,actor,current.revision,{...C.trailFields(current),sections,difficulty:C.pathDifficulty(sections).difficulty,geometry:{type:'LineString',coordinates}},new Date().toISOString());
+      const sections=await resolveNetworkSections(db,row.payload.sections,false);if(C.canonicalJson(sections)===C.canonicalJson(row.payload.sections))continue;
+      const current=C.TrailRecordSchema.parse(row.payload);
+      const record=C.updateTrailRecord(current,actor,current.revision,{...C.trailFields(current),sections,difficulty:C.pathDifficulty(sections).difficulty,geometry:C.trailGeometryFromSections(sections)},new Date().toISOString());
       await db.query(`UPDATE rockdev.authored_trails SET revision=$2,payload=$3::jsonb,geometry=ST_SetSRID(ST_GeomFromGeoJSON($4),4326) WHERE id=$1`,[record.trailId,record.revision,C.canonicalJson(record),JSON.stringify(record.geometry)]);
       await db.query('INSERT INTO rockdev.authored_trail_revisions(trail_id,revision,actor_user_id,mutation_id,payload,payload_sha256) VALUES($1,$2,$3,$4,$5::jsonb,$6)',[record.trailId,record.revision,actor,mutationId,C.canonicalJson(record),sha(record)]);
       await retainOwnerUses(db,'TRAIL',record.trailId,record.revision,sections);

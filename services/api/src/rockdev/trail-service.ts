@@ -65,7 +65,8 @@ export class RockdevTrailService{
       const sections='sections' in request?request.sections:undefined;
       if(sections)await normalizePathTopology(client,sections);
       if(sections){const geometry='geometry' in request?request.geometry:undefined;
-        if(!geometry||C.canonicalJson(C.joinApproachCoordinates(sections.map(s=>s.coordinates)))!==C.canonicalJson(geometry.coordinates))throw Error('Trail sections must match its complete geometry.');
+        if(!geometry||C.canonicalJson(C.trailGeometryFromSections(sections))!==C.canonicalJson(geometry))throw Error('Trail sections must match its complete geometry.');
+        if(!C.trailSectionsConnected(sections))throw new C.RockdevTrailError('trail_disconnected','Every branch of a trail must connect to the rest of it. Save separate pieces as separate trails.');
         for(const section of sections)if(section.mode==='FOLLOW'){if(!this.network)throw Error('Mapped path validation is unavailable.');await this.network.validate(section);}}
       const at=new Date().toISOString();let record:C.TrailRecord;
       if(action==='CREATE'){
@@ -73,7 +74,7 @@ export class RockdevTrailService{
         if(existing)throw new C.RockdevTrailError('idempotency_conflict',
           'This trail was already saved. Compare your drawing with the saved trail before applying further changes.',C.TrailRecordSchema.parse(existing.payload));
         const fields=C.TrailCreateRequestSchema.parse(request);if(fields.sections)fields.difficulty=C.pathDifficulty(fields.sections).difficulty;
-        fields.name??=await automaticPathName(client,'TRAIL',trailId,[],fields.geometry.coordinates[Math.floor(fields.geometry.coordinates.length/2)]);
+        fields.name??=await automaticPathName(client,'TRAIL',trailId,[],C.trailMidpoint(fields.geometry));
         record=C.createTrailRecord(actor,trailId,fields,at);
         await client.query(`INSERT INTO rockdev.authored_trails(id,revision,geometry,payload) VALUES($1,1,ST_SetSRID(ST_GeomFromGeoJSON($2),4326),$3::jsonb)`,
           [trailId,JSON.stringify(record.geometry),C.canonicalJson(record)]);
@@ -85,7 +86,7 @@ export class RockdevTrailService{
           patch.sections=structuredClone(current.sections);
         }
         if(patch?.sections)patch.difficulty=C.pathDifficulty(patch.sections).difficulty;
-        if(patch&&(patch.name===null||patch.name===undefined&&current.name===null))patch.name=await automaticPathName(client,'TRAIL',trailId,[],patch.geometry.coordinates[Math.floor(patch.geometry.coordinates.length/2)]);
+        if(patch&&(patch.name===null||patch.name===undefined&&current.name===null))patch.name=await automaticPathName(client,'TRAIL',trailId,[],C.trailMidpoint(patch.geometry));
         if(patch&&current.sections&&!patch.sections){
           if(C.canonicalJson(patch.geometry)!==C.canonicalJson(current.geometry))throw new C.RockdevTrailError('revision_conflict','Update RockDev before editing this shared path. Its section and source evidence must be preserved.',current);
           patch.sections=current.sections;

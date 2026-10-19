@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,TrailRecordSchema,pathDifficulty,type TrailRecord,type TrailCoordinate} from '@topomare/rockdev-contracts';
+import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,TrailRecordSchema,pathDifficulty,trailLines,type TrailRecord,type TrailCoordinate} from '@topomare/rockdev-contracts';
 import type {ThematicFeature} from './thematic-features.js';
 import type {MapHit} from './map-hits.js';
 export const TrailMapInfoSchema=TrailRecordSchema.pick({trailId:true,name:true,revision:true,difficulty:true});
@@ -29,7 +29,7 @@ export function simplifyTrail(points:TrailCoordinate[],zoom:number):TrailCoordin
 export function authoredTrailFeatures(records:readonly TrailRecord[],zoom:number){
   const features:ThematicFeature[]=[];let vertices=0,limited=false;
   for(const record of records){if(record.retiredAt)continue;
-   const parts=record.sections?.length?record.sections.flatMap((section,index)=>section.mode==='FREE'&&section.backing!=='OSM'?[{index,coordinates:section.coordinates,difficulty:pathDifficulty([section]).difficulty}]:[]):[{index:0,coordinates:record.geometry.coordinates,difficulty:record.difficulty}];
+   const parts=record.sections?.length?record.sections.flatMap((section,index)=>section.mode==='FREE'&&section.backing!=='OSM'?[{index,coordinates:section.coordinates,difficulty:pathDifficulty([section]).difficulty}]:[]):trailLines(record.geometry).map((coordinates,index)=>({index,coordinates,difficulty:record.difficulty}));
    for(const part of parts){const coordinates=simplifyTrail(part.coordinates,zoom);
     if(vertices+coordinates.length>100_000){limited=true;continue;}vertices+=coordinates.length;
     features.push({key:'rockdev-trail:'+record.trailId+':'+part.index,name:record.name??'Unnamed trail',geometry:{type:'LineString',coordinates},

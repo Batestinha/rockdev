@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {trailOsmStatus} from '../src/rockdev-trails.js';
+import {trailGeometryFromSections,trailLength,trailOsmStatus,trailSectionsConnected} from '../src/rockdev-trails.js';
 import type {ApproachSection} from '../src/approach-network.js';
 import type {PathSectionMetadata} from '../src/path-evidence.js';
 
@@ -29,5 +29,19 @@ describe('trail OpenStreetMap status',()=>{
   it('ignores off-path connectors and reused sections when judging readiness',()=>{
     const offPath:ApproachSection={mode:'FREE',coordinates,path:{...metadata(ids[1]!,false),classification:'OFF_PATH'}};
     expect(trailOsmStatus([free(ids[0]!,true),offPath],[])).toMatchObject({status:'ROCKDEV',ready:true});
+  });
+});
+
+describe('branching trail geometry',()=>{
+  const line=(...points:[number,number][]):ApproachSection=>({mode:'FREE',coordinates:points});
+  it('keeps a continuous run as one line and branches as separate lines',()=>{
+    expect(trailGeometryFromSections([line([0,0],[0,0.001]),line([0,0.001],[0,0.002])])).toEqual({type:'LineString',coordinates:[[0,0],[0,0.001],[0,0.002]]});
+    const branched=trailGeometryFromSections([line([0,0],[0,0.001]),line([0,0.001],[0,0.002]),line([0,0.001],[0.001,0.001])]);
+    expect(branched).toEqual({type:'MultiLineString',coordinates:[[[0,0],[0,0.001],[0,0.002]],[[0,0.001],[0.001,0.001]]]});
+    expect(Math.round(trailLength(branched))).toBe(Math.round(trailLength({type:'LineString',coordinates:[[0,0],[0,0.002]]})+trailLength({type:'LineString',coordinates:[[0,0.001],[0.001,0.001]]})));
+  });
+  it('accepts only sections that form one connected group',()=>{
+    expect(trailSectionsConnected([line([0,0],[0,0.001]),line([0,0.001],[0.001,0.001]),line([0.001,0.001],[0.002,0.001])])).toBe(true);
+    expect(trailSectionsConnected([line([0,0],[0,0.001]),line([1,1],[1,1.001])])).toBe(false);
   });
 });

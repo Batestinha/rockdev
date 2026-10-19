@@ -1,8 +1,8 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {TrailFieldsSchema,trailFields,joinApproachCoordinates,type ApproachSection,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
+import {TrailFieldsSchema,trailFields,trailGeometryFromSections,type ApproachSection,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {loadTrail,loadTrailPage,saveTrail,TrailRequestError} from './trail-api.js';
-import {newTrailDraft,trailDrawingCoordinates,TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
+import {newBranchDraft,newTrailDraft,trailDrawingCoordinates,TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
 import {trailJournalRecords,type TrailJournalItem} from './offline-trails.js';
 import {authoredTrailFeatures} from './trail-map.js';
 import type {OsmViewport} from './osm-overlay-features.js';
@@ -85,6 +85,10 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
     if(item.status==='REVIEW'){void review(item);return;}
     setDraft(value=>value??newTrailDraft(item.record));setEditing(true);setOpen(true);setConflict(undefined);setError(undefined);
   };
+  const branch=(item:TrailJournalItem,from:[number,number])=>{
+    if(draft){setNotice('Finish or discard the retained drawing before drawing a branch.');return;}
+    setDraft(newBranchDraft(item.record,from));setEditing(true);setOpen(true);setConflict(undefined);setError(undefined);
+  };
   const clearDraft=async()=>{
     const id=draftRef.current?.trailId,request=++generation.current;
     if(offline.unlocked){write.current=write.current.catch(()=>undefined).then(async()=>{const retained=await offline.readTrailDraft();
@@ -103,8 +107,10 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
   };
   const save=async(recovery?:{batchId:string;operationId:string;revisionKey:string},sections?:ApproachSection[])=>{
     if(!draft)return;setBusy(true);setError(undefined);
+    // A branch keeps every existing section of the trail and adds the newly drawn ones.
+    const all=sections&&draft.branchFrom&&draft.base?.sections?[...draft.base.sections,...sections]:sections;
     try{const fields=TrailFieldsSchema.parse({name:draft.name,notes:draft.notes,difficulty:draft.difficulty,
-        ...(sections?{sections}:{}),geometry:{type:'LineString',coordinates:sections?joinApproachCoordinates(sections.map(s=>s.coordinates)):trailDrawingCoordinates(draft.history.present)}});
+        ...(all?{sections:all}:{}),geometry:all?trailGeometryFromSections(all):{type:'LineString',coordinates:trailDrawingCoordinates(draft.history.present)}});
       const signature=JSON.stringify([draft.trailId,draft.base?.revision,fields,recovery]);
       const operation=retry.current?.signature===signature?retry.current.operation:(!draft.base?
         {kind:'TRAIL_CREATE' as const,...fields,trailId:draft.trailId,operationId:crypto.randomUUID(),observedAt:new Date().toISOString()}:
@@ -146,7 +152,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
     setError(undefined);setDraft(previous=>{try{return TrailDraftSchema.parse(typeof value==='function'?(previous?value(previous):previous):value);}
       catch(cause){setError(cause instanceof Error?cause.message:String(cause));return previous;}});
   };
-  return {enabled,toggle,open,setOpen,editing,setEditing,draft,changeDraft,draftSaved,selected,inspect,begin,edit,review,
+  return {enabled,toggle,open,setOpen,editing,setEditing,draft,changeDraft,draftSaved,selected,inspect,begin,edit,branch,review,
     busy,error,loadError,notice,search,setSearch,items:visibleItems,limited:limited||rendered.limited,searchLimited,
     features:rendered.features,conflict,acceptCurrentBase,
     saveSections:async(sections:ApproachSection[])=>{await save(recovery,sections);},save:async()=>{await save(recovery);},discard:async()=>{try{await clearDraft();setRecovery(undefined);}catch(cause){setError(String(cause));}},
