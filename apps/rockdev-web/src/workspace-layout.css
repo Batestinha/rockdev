@@ -1262,6 +1262,12 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   bottom: calc(var(--map-location-bottom) + var(--map-location-size) + 12px);
 }
 .workspace-map-controls > .map-toolbar { flex-shrink: 0; }
+/* Short maps cannot fit an open panel above the location button: the open panel takes the space and the
+   button returns when the panel closes. */
+@media (max-height: 560px) {
+  .rockdev-map-frame:has(.map-panel-switches > details[open]) .workspace-location-control { display: none; }
+  .rockdev-map-frame:has(.map-panel-switches > details[open]) .workspace-map-controls { bottom: calc(var(--map-bottom-inset) + var(--map-native-credit-height) + 12px); }
+}
 .rockdev-map-frame .workspace-map-controls > details,
 .rockdev-map-frame .map-panel-switches > details {
   position: static; order: 0; margin: 0; min-height: 36px; max-height: none; max-width: 100%;

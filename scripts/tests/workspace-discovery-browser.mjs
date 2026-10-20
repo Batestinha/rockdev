@@ -1144,12 +1144,14 @@ try {
   const beforeCandidateChoice=await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())');
   await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...await screen(reviewCandidate.location.coordinates),button:'none'});
   await mapClick(reviewCandidate.location.coordinates);
-  await eventually(()=>evaluate("document.querySelector('.map-hit-chooser')?.textContent.includes('3 objects at this location')"));
+  // The tapped place and candidate markers win over the scan cell beneath them; the cell stays reachable off the markers.
+  await eventually(()=>evaluate("document.querySelector('.map-hit-chooser')?.textContent.includes('2 objects at this location')"));
   assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice').length"),1,'Only Rockdev places expand by default');
-  for(const kind of ['CANDIDATE','SCAN_CELL'])await click(`.ant-collapse-item:has([data-map-hit-category="${kind}"]) > .ant-collapse-header`);
-  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===3"));
+  assert.equal(await evaluate("document.querySelectorAll('[data-map-hit-category=\"SCAN_CELL\"]').length"),0,'An area beneath tapped markers is not offered');
+  await click(`.ant-collapse-item:has([data-map-hit-category="CANDIDATE"]) > .ant-collapse-header`);
+  await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===2"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-hit-choice strong')].map(e=>e.textContent).sort()"),
-    ['512:-164:-266','Boulder candidate · earlier scanner','Fixture boulder']);
+    ['Boulder candidate · earlier scanner','Fixture boulder']);
   assert.equal(await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())'),beforeCandidateChoice);
   await evaluate("[...document.querySelectorAll('.map-hit-choice')].find(e=>e.querySelector('strong').textContent==='Boulder candidate · earlier scanner').dataset.reviewChoice='true'");
   await click('[data-review-choice]');
