@@ -1,4 +1,3 @@
-.coordinate-details-open > :not(.coordinate-details-panel):not(.workspace-panel-chrome):not(.mobile-panel-resize-handle) { display:none; }
 .coordinate-detail-section { padding:12px 0; border-bottom:1px solid var(--workspace-c5d0c9); }
 .coordinate-detail-section article { margin:10px 0; padding:12px; color:var(--workspace-17382d); background:var(--workspace-eef4f0); border:1px solid var(--workspace-c5d0c9); border-radius:6px; overflow-wrap:anywhere; }
 .coordinate-detail-section article p { margin:4px 0 10px; }

@@ -1,5 +1,5 @@
 import {useLanguage} from './language.js';
-import {useEffect,useState,useRef,type ReactNode} from 'react';
+import {createContext,useContext,useEffect,useState,useRef,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Button,Typography} from 'antd';
 import {X,Maximize2,Minimize2} from 'lucide-react';
@@ -10,25 +10,20 @@ export function PlaceDetailContent({children}:{children:ReactNode}){
   return <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:16}}>{children}</div>;
 }
 
+/** Back for every panel when something sits beneath it in the panel stack; a panel's own Back takes precedence. */
+export const PanelBackContext=createContext<{label:string;onBack:()=>void}|undefined>(undefined);
+
 /** One contextual surface alongside the persistent map; a bottom sheet on phones. */
-export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',historyKey,children}:{
-  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;historyKey?:string;children:ReactNode;
+export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,compact=false,className='',children}:{
+  open:boolean;title:ReactNode;summary?:ReactNode;onClose:()=>void;onBack?:()=>void;backLabel?:string;compact?:boolean;className?:string;children:ReactNode;
 }) {
   const {t}=useLanguage();
   const [expanded,setExpanded]=useState(false);
   const [target,setTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setTarget(document.getElementById('workspace-context')),[]);
   const panel=useRef<HTMLElement>(null);
-  const closeRef=useRef(onClose);closeRef.current=onClose;
-  useEffect(()=>{
-    if(!open||!historyKey)return;
-    window.history.pushState({...window.history.state,discoveryPanel:historyKey},'');
-    const pop=()=>{if(window.history.state?.discoveryPanel!==historyKey)closeRef.current();};
-    window.addEventListener('popstate',pop);
-    return()=>{window.removeEventListener('popstate',pop);
-      if(window.history.state?.discoveryPanel===historyKey){const {discoveryPanel:_panel,...rest}=window.history.state;window.history.replaceState(rest,'');}};
-  },[open,historyKey]);
-  const close=()=>{if(historyKey&&window.history.state?.discoveryPanel===historyKey)window.history.back();else onClose();};
+  const stacked=useContext(PanelBackContext);
+  const back=onBack??stacked?.onBack,label=backLabel??(onBack?undefined:stacked?.label);
   useEffect(()=>{
     if(!open||!target)return;
     const origin=document.activeElement instanceof HTMLElement?document.activeElement:null,scroll=target.scrollTop;
@@ -42,10 +37,10 @@ export function WorkspacePanel({open,title,summary,onClose,onBack,backLabel,comp
       <div className="workspace-panel-title"><Typography.Title level={4}>{title}</Typography.Title>{compact&&summary?summary:null}</div>
       <div className="workspace-panel-heading-actions">
         {/* Back only when it leads somewhere other than Close does. */}
-        {onBack||backLabel?<Button className="workspace-panel-back" title={backLabel??t("Back")} onClick={historyKey?close:onBack??onClose}><span>{backLabel??t("Back")}</span></Button>:null}
+        {back?<Button className="workspace-panel-back" title={label??t("Back")} onClick={back}><span>{label??t("Back")}</span></Button>:null}
         <Button className="workspace-panel-expand" type="text" icon={expanded?<Minimize2 size={18}/>:<Maximize2 size={18}/>}
           aria-label={t(expanded?'Reduce workspace':'Expand workspace')} aria-pressed={expanded} onClick={()=>setExpanded(value=>!value)}/>
-        <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={close}/>
+        <Button type="text" icon={<X size={20}/>} aria-label={t("Close selection")} title={t("Close selection")} onClick={onClose}/>
       </div>
     </div>
     <div className="workspace-detail-content">{children}</div>

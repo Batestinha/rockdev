@@ -5,7 +5,7 @@ import { Cloud, CloudOff, LockKeyhole, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { MapLayerDescriptor, RockdevCurrentMapCatalog } from "@topomare/rockdev-contracts";
 import type { MountedNationalMapPack } from "./offline-pmtiles.js";
-import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
+import { RockdevOfflineQueueButton } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { offlineEntryNeedsAttention } from "./offline-attention.js";
 import {useLanguage} from "./language.js";
@@ -22,7 +22,7 @@ export function RockdevOfflinePanel({
   mapCatalog,
   activeSourceIds,layerIds,layers,mapRevision,sourceSha256,basemap='PLAIN',
   viewport,
-  onPortablePackMounted,
+  onPortablePackMounted,onOpenQueue,
 }: {
   mapCatalog?: RockdevCurrentMapCatalog;
   activeSourceIds: string[];layerIds:string[];layers:MapLayerDescriptor[];
@@ -30,6 +30,7 @@ export function RockdevOfflinePanel({
   basemap?:'TOPOGRAPHIC'|'PLAIN';
   viewport?: RockdevMapViewport;
   onPortablePackMounted: (pack: MountedNationalMapPack) => void;
+  onOpenQueue: () => void;
 }) {
   const offline = useRockdevOffline();
   const {t,tm}=useLanguage();
@@ -76,7 +77,7 @@ export function RockdevOfflinePanel({
         </div>
         {offline.unlocked?<Space wrap style={{marginTop:12}}>
           <Button type="primary" icon={<RefreshCw size={16}/>} loading={offline.syncing} disabled={!offline.online||!offline.pendingCount} onClick={()=>void offline.sync()}>{t("Sync now")}</Button>
-          <RockdevOfflineQueue/>
+          <RockdevOfflineQueueButton onOpen={onOpenQueue}/>
         </Space>:null}
         {offline.status?<Typography.Paragraph type="secondary" role="status">{tm(offline.status)}</Typography.Paragraph>:null}
         {error?<Alert type="error" showIcon message={tm(error)}/>:null}

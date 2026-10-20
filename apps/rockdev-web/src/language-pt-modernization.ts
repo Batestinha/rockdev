@@ -1,6 +1,6 @@
 export const portugueseModernization:Record<string,string>={
   'Explore':'Explorar','Workspace':'Espaço de trabalho','Workspaces':'Espaços de trabalho',
-  'More':'Mais','Close Discovery':'Fechar Descoberta','Close Administration':'Fechar Administração','Menu, {count} items need attention':'Menu, {count} itens precisam de atenção',
+  'More':'Mais','Back to coordinate details':'Voltar aos detalhes da coordenada','Back to draft':'Voltar ao rascunho','Back to queue':'Voltar à fila','Back to map place':'Voltar ao local do mapa','Back to Paths':'Voltar a Percursos','Back to My work':'Voltar a O meu trabalho','Back to OpenStreetMap':'Voltar a OpenStreetMap','Back to Preferences':'Voltar a Preferências','Back to Offline':'Voltar a Offline','Back to Discovery':'Voltar a Descoberta','Back to Administration':'Voltar a Administração','Back to results':'Voltar aos resultados','Close Discovery':'Fechar Descoberta','Close Administration':'Fechar Administração','Menu, {count} items need attention':'Menu, {count} itens precisam de atenção',
   'Skip to workspace':'Saltar para o espaço de trabalho',
   'Expand workspace':'Expandir espaço de trabalho','Reduce workspace':'Reduzir espaço de trabalho',
   'This workspace could not load.':'Não foi possível carregar este espaço de trabalho.',

@@ -30,15 +30,19 @@ function recovery(status:string,t:(english:string)=>string):string{
   return t("The field is being edited. Rockdev will retry when it is available.");
 }
 
-export function RockdevOfflineQueue() {
+/** Opens the queue as its own panel; Back returns to Offline. */
+export function RockdevOfflineQueueButton({onOpen}:{onOpen:()=>void}) {
+  const {t}=useLanguage();
+  return <Button icon={<ListChecks size={16} />} onClick={onOpen}>{t("Queue and receipts")}</Button>;
+}
+
+export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>void}) {
   const offline = useRockdevOffline();
   const {t,dateLocale,tm}=useLanguage();
-  const [open, setOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [approachReview,setApproachReview]=useState<{batchId:string;operationId:string}>();
   return <>
-    <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>{t("Queue and receipts")}</Button>
-    <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={() => setOpen(false)}>
+    <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={onClose}>
       <Typography.Paragraph>{t("Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.")}</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
       <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
