@@ -30,8 +30,9 @@ export function ScannerDetectorsPanel({online,canAdmin}:{online:boolean;canAdmin
   const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError(undefined);try{await fn();await refresh();}catch(e){setError(e instanceof Error?e.message:'Could not update detector');}finally{setBusy(false);}};
   const enabled=status?.detectors.filter(d=>d.enabled).length;
   return <section aria-label={t('Detector readiness')} className="scanner-detectors-panel"><Space direction="vertical" style={{width:'100%'}}>
-    <Space wrap><Typography.Title level={5}>{t('LiDAR climbing discovery')}</Typography.Title><Button size="small" disabled={!online||busy} onClick={()=>void run(async()=>{})}>{t('Refresh')}</Button></Space>
+    <Space wrap><Typography.Title level={5}>{t('LiDAR detectors')}</Typography.Title><Button size="small" disabled={!online||busy} onClick={()=>void run(async()=>{})}>{t('Refresh')}</Button></Space>
     <Typography.Paragraph>{t('Four direct detectors find observable geometry. Two environment detectors add scouting prospects where individual features are unresolved. The paths are independent and can overlap.')}</Typography.Paragraph>
+    <Typography.Paragraph>{t('These detectors are the LiDAR pipeline. espeleoPT and OpenStreetMap are separate imported pipelines. An imported record names its source and shows that source\'s attribution. It is a lead, not measured geometry.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={t('Detector readiness unavailable')} description={tm(error)} action={<Button disabled={!online||busy} onClick={()=>void run(async()=>{})}>{t('Retry')}</Button>}/>:null}
     {!online?<Alert type="info" message={t('Connect to check which detectors are enabled.')}/>:!status&&!error?<Typography.Text role="status">{t('Checking detector readiness…')}</Typography.Text>:null}
     {status?<Alert type={enabled?'success':'info'} message={enabled?t('{count} of 6 detectors enabled',{count:enabled}):t('No new detector is enabled')}

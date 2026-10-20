@@ -66,17 +66,17 @@ export function artworkBox(width:number,height:number) {
   return {x:box.cx-w/2,y:box.cy-h/2,width:w,height:h};
 }
 
-/** Marker bitmaps are drawn at three times the 40-unit geometry and registered at pixel ratio 2 (60 CSS px), so they stay sharp up to the largest selected size. */
-export const MARKER_IMAGE_PIXELS=120;
+/** Marker bitmaps are drawn at six times the 40-unit geometry and registered at pixel ratio 2 (120 CSS px), so they stay sharp up to the largest selected size. */
+export const MARKER_IMAGE_PIXELS=240;
 export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
 export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
 /** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
-export const LEGEND_SYMBOL_SIZE=32;
+export const LEGEND_SYMBOL_SIZE=48;
 /**
- * Displayed marker size in CSS px: about 40 at region zoom, where dense clusters would collide,
- * growing to 52 from zoom 15, where individual boulders are read. Selected markers are 20% larger.
+ * Displayed marker size in CSS px: 44 at region zoom, where dense clusters would collide,
+ * growing through zoom 18, where a single boulder is read up close. Selected markers are 20% larger.
  */
-export const MARKER_SIZE={regionZoom:11,region:40,detailZoom:15,detail:52,selectedScale:1.2} as const;
+export const MARKER_SIZE={regionZoom:11,region:44,detailZoom:18,detail:96,selectedScale:1.2} as const;
 /** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
 export function markerDisplaySize(zoom:number,selected=false) {
   const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;

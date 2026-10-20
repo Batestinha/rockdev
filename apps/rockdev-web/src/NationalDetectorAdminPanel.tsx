@@ -23,8 +23,9 @@ export function NationalDetectorAdminPanel({online=true}:{online?:boolean}) {
   };void load();const timer=setInterval(()=>void load(),30000);return()=>{c.abort();clearInterval(timer);};},[revision]);
   const action=async(path:string,body:unknown)=>{setBusy(true);try{await discoveryPost(`/v5/rockdev/detector/${path}`,body);setRevision(n=>n+1);}
     catch(e){setError(e instanceof Error?e.message:"Discovery action failed");}finally{setBusy(false);}};
-  return <Card title={t("LiDAR discovery and qualification")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
+  return <Card title={t("Discovery pipelines and qualification")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
+      <Typography.Paragraph>{t("LiDAR detectors are qualified and enabled here. espeleoPT and OpenStreetMap are imported pipelines. Their records show the published fields and the attribution required by that source.")}</Typography.Paragraph>
       <ScannerDetectorsPanel online={online} canAdmin/>
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status} {...(evidence?{evidence}:{})}/>:null}

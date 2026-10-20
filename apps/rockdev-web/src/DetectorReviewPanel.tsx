@@ -13,6 +13,12 @@ import { candidateDisplay, candidateGroupPresentation, candidatePresentation, ca
 import { CandidateOriginSummary } from "./CandidateOriginSummary.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
+function pipelineName(pipeline?:string){return pipeline==="ESPELEO_PT"?"espeleoPT":pipeline==="OSM_FEATURES"?"OpenStreetMap":undefined;}
+function modalityLabel(modality:string,pipeline?:string){
+  if(modality==="LIDAR")return "LiDAR";
+  if(modality==="EXTERNAL")return pipelineName(pipeline)??"Imported record";
+  return "Imagery";
+}
 export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{status:DiscoveryStatus;evidence?:DiscoveryLearningEvidenceV1}) {
   const {t,tm}=useLanguage();
   const [loadedEvidence,setLoadedEvidence]=useState<DiscoveryLearningEvidenceV1>();
@@ -53,9 +59,9 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
       <Space wrap><AccessibleTag color={candidateDisplay(candidate).color}>{t(candidateDisplay(candidate).label)}</AccessibleTag>
         <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</AccessibleTag>
-        {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : m==="EXTERNAL" ? t("Imported record") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
+        {candidate.modalities.map(m=><Tag key={m}>{t(modalityLabel(m,candidate.origin?.pipeline??candidate.pipeline))}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
-      {candidate.origin?<CandidateOriginSummary origin={candidate.origin}/>:null}
+      {candidate.origin?<CandidateOriginSummary origin={candidate.origin} candidateId={candidate.candidateId} online={online}/>:null}
       {!candidate.detectionEvidence&&!candidate.origin? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
       {candidate.detectionEvidence?<Alert type={candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'info':'success'}
         message={t(candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'Environment prospect':'Observed climbing geometry')}
@@ -100,8 +106,8 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <Typography.Text>{t("Behaviour: {value1}", {value1: candidate.geology.behavior.map(b=>`${human(b.attribute)}: ${human(b.value)}`).join(" · ")||"Unmeasured"})}</Typography.Text>
         <Typography.Text type="secondary">{t("{value1} · {value2}. No veto contributes zero confidence.", {value1: human(candidate.geology.coverage), value2: human(candidate.geology.composition)})}</Typography.Text>
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
-      </Space>},{key:"evidence",label:t("Detection evidence"),children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId}{t(" · score ")}{e.score.toFixed(2)}<br/>
-        <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR' ? t("Locate this LiDAR detection") : t("Inspect source image")}</Button></Typography.Paragraph>)}]}/>
+      </Space>},{key:"evidence",label:t("Detection evidence"),children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality==="EXTERNAL"?t(modalityLabel(e.modality,e.pipeline??e.engine)):`${e.modality} · ${human(e.engine)}`} · {e.sourceId}{t(" · score ")}{e.score.toFixed(2)}<br/>
+        <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR' ? t("Locate this LiDAR detection") : e.modality==='EXTERNAL' ? t("Locate this imported record") : t("Inspect source image")}</Button></Typography.Paragraph>)}]}/>
       <CatalogScoutingContextPanel candidate={candidate} online={online} onLocate={onInspect}/>
       <CandidatePlaceReview key={candidate.objectId} candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
         canAddPhoto={canAddPhoto}

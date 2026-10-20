@@ -28,6 +28,14 @@ export const CandidateOriginSchema = z.object({
   details: z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()])).refine(v => Object.keys(v).length <= 24),
 }).strict();
 export type CandidateOrigin = z.infer<typeof CandidateOriginSchema>;
+/** Fields copied from a published source record so the panel can show them without leaving Rockdev. */
+export const CandidateSourceRecordSchema = z.object({
+  fields: z.array(z.object({
+    label: z.string().min(1).max(80),
+    value: z.string().min(1).max(2000),
+  }).strict()).max(40),
+}).strict();
+export type CandidateSourceRecord = z.infer<typeof CandidateSourceRecordSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
 export const DiscoveryPointMeasurementStatusSchema=z.object({
   contract:z.literal('topomare.rockdev.point-measurement-status.v2'),

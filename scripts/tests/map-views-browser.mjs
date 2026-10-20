@@ -148,8 +148,9 @@ try {
     ["Test boulder · Potential · Human",true,true,"REQUIRED_AND_HIDES_OPTIONAL"],
     ["3 discovery candidates",true,true,"REQUIRED_AND_HIDES_OPTIONAL"],
   ]);
-  assert.deepEqual(await evaluate("Promise.all([...document.querySelectorAll('test-google-3d-marker')].map(marker=>new Promise(resolve=>{const image=new Image();image.onload=()=>resolve([image.naturalWidth,image.naturalHeight]);image.src=marker.firstElementChild.content.firstElementChild.src;})))"),[[36,36],[32,32]],
-    'Google must rasterize markers at their intended screen size');
+  const zoomedOutMarkers=await evaluate("Promise.all([...document.querySelectorAll('test-google-3d-marker')].map(marker=>new Promise(resolve=>{const image=new Image();image.onload=()=>resolve([image.naturalWidth,image.naturalHeight]);image.src=marker.firstElementChild.content.firstElementChild.src;})))");
+  assert.deepEqual(zoomedOutMarkers[1],[32,32],'Candidate clusters keep a fixed screen size');
+  assert.ok(zoomedOutMarkers[0][0]>=70&&zoomedOutMarkers[0][0]===zoomedOutMarkers[0][1],`Place markers must stay readable when zoomed out, got ${zoomedOutMarkers[0][0]}px`);
   await evaluate("[...document.querySelectorAll('test-google-3d-marker')].find(marker=>marker.title==='3 discovery candidates').dispatchEvent(new Event('gmp-click'))");
   await eventually(()=>evaluate("document.querySelector('.discovery-map-choices')?.innerText.includes('3 nearby candidates')"));
   assert.equal(await evaluate("!!document.querySelector('#workspace-context .discovery-map-choices')"),true,'Cluster summaries belong in the shared side panel');
@@ -179,9 +180,10 @@ try {
     "Short cliff · gentle base · Direct boulder detection · Potential · Machine",
     "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine",
   ]);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-3d-marker')].slice(1).map(marker=>[marker.firstElementChild.content.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.width,marker.firstElementChild.content.firstElementChild.height])"), [
-    ["IMG",44,44],["IMG",36,36],["IMG",36,36],
-  ]);
+  const closeMarkers=await evaluate("[...document.querySelectorAll('test-google-3d-marker')].slice(1).map(marker=>{const image=marker.firstElementChild.content.firstElementChild;return [image.tagName,image.width,image.height];})");
+  assert.deepEqual(closeMarkers.map(marker=>marker[0]),['IMG','IMG','IMG']);
+  assert.ok(closeMarkers[0][1]>closeMarkers[1][1]&&closeMarkers[1][1]===closeMarkers[2][1], 'The selected candidate is larger than the others');
+  assert.ok(closeMarkers[1][1]>zoomedOutMarkers[0][0], `Zooming in must enlarge markers (${zoomedOutMarkers[0][0]}px -> ${closeMarkers[1][1]}px)`);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-3d-marker')].slice(1).map(marker=>[marker.sizePreserved,marker.drawsWhenOccluded,marker.collisionBehavior])"),[
     [true,true,'REQUIRED_AND_HIDES_OPTIONAL'],[true,true,'REQUIRED_AND_HIDES_OPTIONAL'],[true,true,'REQUIRED_AND_HIDES_OPTIONAL'],
   ],'Individual custom candidates must retain their fixed-size visible screen-space artwork');

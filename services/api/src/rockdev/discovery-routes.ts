@@ -12,6 +12,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   UuidSchema,
+  CandidateOriginSchema, CandidateSourceRecordSchema,
   DiscoverySourceRegistrationSchema,
   RockdevGeoJsonPolygonSchema, Sha256Schema,
   DiscoveryWorkerProgressSchema,
@@ -28,6 +29,7 @@ import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./dis
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import {discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
 import { discoveryFail,discoveryTransaction } from "./discovery-support.js";
+import { readEspeleoPtCaveRecord } from "./espeleopt-page.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
 import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
@@ -249,6 +251,15 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
     if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
     const {detectionEvidence:_e,scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
+  });
+  route('get','/v6/rockdev/detector/candidates/:id/source-record','rockdev.view',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    const row=(await pool.query<{origin:unknown}>('SELECT payload->\'origin\' origin FROM rockdev.discovery_candidates WHERE id=$1',[Id.parse(request.params).id])).rows[0];
+    if(!row)return reply.code(404).send({error:'candidate_missing'});
+    const origin=CandidateOriginSchema.safeParse(row.origin);
+    if(!origin.success||!origin.data.recordUrl)return CandidateSourceRecordSchema.parse({fields:[]});
+    try{return CandidateSourceRecordSchema.parse({fields:await readEspeleoPtCaveRecord(origin.data.recordUrl)});}
+    catch{return CandidateSourceRecordSchema.parse({fields:[]});}
   });
   route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
     const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);

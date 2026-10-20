@@ -32,6 +32,7 @@ if ("caches" in globalThis) void caches.keys().then(names => Promise.all(names
 function LocalizedApplication() {
   const { theme, language } = useWorkspacePreferences();
   return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
+    getPopupContainer={() => document.body}
     theme={applicationTheme(theme)}>
     <AntdApp component={false}><ThemedFeedbackBridge /><App /></AntdApp>
   </ConfigProvider>;

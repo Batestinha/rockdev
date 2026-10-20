@@ -21,7 +21,8 @@
   color:var(--rd-text); background:var(--rd-canvas);
 }
 button,input,select,textarea { font:inherit; }
-/* Select lists match their control's width by default, so a select in a narrow row opened a list too narrow to read. Keep a readable minimum, within the viewport. */
+/* Select lists match their control's width by default, so a select in a narrow row opened a list too narrow to read. Keep a readable minimum, within the viewport. The topo editor modal sits at z-index 2000, above antd's default popup (1050), which hid every menu opened from inside it. */
+.ant-select-dropdown,.ant-dropdown,.ant-picker-dropdown,.ant-cascader-dropdown,.ant-tree-select-dropdown,.ant-mentions-dropdown,.ant-tooltip,.ant-popover { z-index:2100 !important; }
 .ant-select-dropdown { min-width:min(16rem,calc(100vw - 32px)) !important; }
 :where(button,a,input,select,textarea,summary,[tabindex]):focus-visible {
   outline:3px solid var(--rd-focus); outline-offset:3px;
