@@ -1,0 +1,77 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { z } from "zod";
+import type { DatabasePool } from "../services/api/src/database.js";
+import { candidatePipelineSettings, publishCandidateImport, updateCandidatePipeline } from "../services/api/src/rockdev/candidate-import-service.js";
+import { ESPELEO_PT_KML_URL, ESPELEO_PT_MAX_BYTES, parseEspeleoPtKml } from "../services/api/src/rockdev/espeleopt-import.js";
+import { osmCandidateRecords } from "../services/api/src/rockdev/osm-candidate-import.js";
+
+const usage = `Usage:
+  import-candidate-pipeline status
+  import-candidate-pipeline enable|disable ESPELEO_PT|OSM_FEATURES --actor <uuid>
+  import-candidate-pipeline espeleopt [--file caves.kml] [--actor <uuid>]
+  import-candidate-pipeline osm --features candidates.geojsonl --receipt receipt.json [--actor <uuid>]`;
+const OsmReceipt = z.object({ contract: z.literal("topomare.rockdev.osm-candidate-extraction.v1"), sourceUrl: z.string().url(),
+  snapshotAt: z.string().datetime(), featureSha256: z.string().regex(/^[a-f0-9]{64}$/u) }).passthrough();
+
+async function readBounded(url: string, limit: number) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(120_000), headers: { "user-agent": "Topomare-Rockdev candidate import" } });
+  if (!response.ok || !response.body) throw new Error(`Source returned HTTP ${response.status}`);
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength; if (size > limit) throw new Error("Source exceeds its import bound");
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2);
+  const option = (flag: string) => { const index = args.indexOf(flag); return index >= 0 ? args[index + 1] : undefined; };
+  const actor = option("--actor") ?? null;
+  const connectionString = process.env.ROCKDEV_CANDIDATE_IMPORT_DATABASE_URL;
+  if (!command) throw new Error(usage);
+  if (!connectionString) throw new Error("Set ROCKDEV_CANDIDATE_IMPORT_DATABASE_URL for the owned Rockdev database");
+  const pool = new pg.Pool({ connectionString, max: 1, statement_timeout: 900_000 }) as unknown as DatabasePool;
+  try {
+    if (command === "status") return console.info(JSON.stringify(await candidatePipelineSettings(pool), null, 2));
+    if (command === "enable" || command === "disable") {
+      const key = z.enum(["ESPELEO_PT", "OSM_FEATURES"]).parse(args[0]);
+      if (!actor) throw new Error("Pipeline changes are audited; pass --actor <uuid>");
+      const current = (await candidatePipelineSettings(pool)).pipelines.find(pipeline => pipeline.key === key)!;
+      return console.info(JSON.stringify(await updateCandidatePipeline(pool, actor, { key, expectedRevision: current.revision, enabled: command === "enable" }), null, 2));
+    }
+    if (command === "espeleopt") {
+      const file = option("--file");
+      const bytes = file ? await readFile(resolve(file)) : await readBounded(ESPELEO_PT_KML_URL, ESPELEO_PT_MAX_BYTES);
+      if (bytes.byteLength > ESPELEO_PT_MAX_BYTES) throw new Error("espeleoPT export exceeds its import bound");
+      const { records, skipped } = parseEspeleoPtKml(bytes.toString("utf8"));
+      const result = await publishCandidateImport(pool, { contract: "topomare.rockdev.candidate-import.v1", pipeline: "ESPELEO_PT",
+        sourceSha256: createHash("sha256").update(bytes).digest("hex"), sourceUrl: ESPELEO_PT_KML_URL, fetchedAt: new Date().toISOString(), records }, actor);
+      return console.info(JSON.stringify({ ...result, skipped }));
+    }
+    if (command === "osm") {
+      const featuresPath = option("--features"), receiptPath = option("--receipt");
+      if (!featuresPath || !receiptPath) throw new Error(usage);
+      const receipt = OsmReceipt.parse(JSON.parse(await readFile(resolve(receiptPath), "utf8")));
+      const digest = createHash("sha256"), lines: string[] = [];
+      for await (const line of createInterface({ input: createReadStream(resolve(featuresPath)), crlfDelay: Infinity })) {
+        digest.update(`${line}\n`); lines.push(line);
+      }
+      if (digest.digest("hex") !== receipt.featureSha256) throw new Error("OSM candidate features do not match their extraction receipt");
+      const { records, skipped } = osmCandidateRecords(lines);
+      const result = await publishCandidateImport(pool, { contract: "topomare.rockdev.candidate-import.v1", pipeline: "OSM_FEATURES",
+        sourceSha256: receipt.featureSha256, sourceUrl: receipt.sourceUrl, fetchedAt: receipt.snapshotAt, records }, actor);
+      return console.info(JSON.stringify({ ...result, skipped }));
+    }
+    throw new Error(usage);
+  } finally { await (pool as unknown as pg.Pool).end(); }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  void main().catch(error => { console.error(error instanceof Error ? error.message : "Candidate import failed"); process.exitCode = 1; });
