@@ -101,10 +101,14 @@ async function renderedOfflineMap(){
  }
  throw Error('Cold offline map did not render saved map pixels');
 }
+// There is no Hide panel: on phones close the open sheet (a mode from its chrome, a tool or selection from its X) to reach the map controls.
+async function closeMobilePanel(){
+ const close=page.locator('#workspace-context .workspace-mode-close:visible, .workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]:visible').first();
+ if(!options.mobile||!await close.isVisible())return false;
+ await close.click();await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);return true;
+}
 async function savedOrthophotosPaint(){
- const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
- const restorePanel=!!options.mobile&&await hidePanel.isVisible();
- if(restorePanel)await hidePanel.click();
+ const mobilePanelClosed=await closeMobilePanel();
  const summary=page.locator('.rockdev-map-legend > summary');await summary.waitFor();
  if(!await summary.evaluate(e=>e.parentElement.open))await summary.click();
  const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Imagery & geology$/u});await rasters.waitFor();
@@ -120,15 +124,13 @@ async function savedOrthophotosPaint(){
   assert.deepEqual(painted.info,baseline.info);let changed=0;
   for(let i=0;i<painted.data.length;i+=3)if(Math.abs(painted.data[i]-baseline.data[i])+Math.abs(painted.data[i+1]-baseline.data[i+1])+Math.abs(painted.data[i+2]-baseline.data[i+2])>48)changed++;
   if(changed>10000){await writeFile(join(options.output,'offline-orthophotos-pixels.png'),bytes,{mode:0o600});
-   if(restorePanel)await page.getByRole('button',{name:'Show side panel',exact:true}).click();
-   return {networkDisabled:true,changedPixels:changed,savedImageryEnabled:true,...(restorePanel?{mobilePanelRestored:true}:{})};}
+   return {networkDisabled:true,changedPixels:changed,savedImageryEnabled:true,...(mobilePanelClosed?{mobilePanelClosed:true}:{})};}
   await page.waitForTimeout(1000);
  }
  throw Error('Saved orthophotos did not paint with the network disabled');
 }
 async function savedRockTypesPaint(){
- const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
- const restorePanel=!!options.mobile&&await hidePanel.isVisible();if(restorePanel)await hidePanel.click();
+ await closeMobilePanel();
  const legend=page.locator('.rockdev-map-legend'),summary=legend.locator(':scope > summary');
  if(!await legend.evaluate(e=>e.open))await summary.click();
  const rasters=page.locator('.legend-control-group > summary').filter({hasText:/^Imagery & geology$/u});
@@ -151,7 +153,7 @@ async function savedRockTypesPaint(){
  await summary.click();await page.getByRole('button',{name:'Inspect layer',exact:true}).click();await summary.click();
  await canvas.click({position:{x:frame.width/2,y:frame.height/2}});await summary.click();
  const inspection=page.getByLabel('Layer inspection',{exact:true});await inspection.waitFor();assert.match(await inspection.innerText(),/1:[\d,.]+/u);
- await summary.click();if(restorePanel)await page.getByRole('button',{name:'Show side panel',exact:true}).click();
+ await summary.click();
  return {networkDisabled:true,changedPixels:changed,frozenOriginalScaleVisible:true,mapFrameAndCameraStable:true};
 }
 try{

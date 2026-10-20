@@ -61,7 +61,7 @@ function TrailOsmSection({record,canEdit,online,onContribute,onOpenContribution,
       onClick={()=>onContribute(record)}>{t('Contribute to OpenStreetMap')}</Button>:null}
   </Space>}]}/>;
 }
-export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,returnTo,onContribute,onOpenContribution}:{model:AuthoredTrailsModel;canEdit:boolean;
+export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,returnTo,onContribute,onOpenContribution}:{model:AuthoredTrailsModel;canEdit:boolean;onClosed?:()=>void;
   onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean;
   view:'trails'|'approaches';onView:(view:'trails'|'approaches')=>void;approaches?:ReactNode;sectorName?:string;approachSelector?:ReactNode;
   /** Open the OpenStreetMap destination with this trail's sections selected. */onContribute?:(record:TrailRecord)=>void;onOpenContribution?:(id:string)=>void;
@@ -105,7 +105,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
   const confirmDiscard=()=>themedConfirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
-  return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} {...(model.editing||returnTo?{onBack:()=>{if(model.editing)model.setEditing(false);else returnTo?.onReturn();}}:{})} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
+  return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} {...(model.editing||returnTo?{onBack:()=>{if(model.editing)model.setEditing(false);else returnTo?.onReturn();}}:{})} onClose={()=>{model.setOpen(false);model.setEditing(false);onClosed?.();}}>
     <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')}]} onChange={value=>onView(value as typeof view)}/>
     <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
     {view==='trails'?<>

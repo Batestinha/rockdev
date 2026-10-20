@@ -87,7 +87,8 @@ export async function assertWorkspaceCredits(page){
 // production interface. Google remains an SDK fixture, not live acceptance.
 export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
   const closeRetainedPanel=async()=>{
-    const close=page.getByRole('button',{name:'Hide side panel',exact:true});
+    // Modes (Administration, Discovery) close from the panel chrome; tool and selection panels from their X.
+    const close=page.locator('#workspace-context .workspace-mode-close:visible, .workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]:visible').first();
     if(await close.isVisible()){
       await close.click();
       await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);
@@ -309,7 +310,8 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
   await page.getByRole('button',{name:'Save container colors',exact:true}).click();
   await page.getByText('Container colors saved for everyone.',{exact:true}).waitFor();
   assert.equal(await page.locator('[data-container-boundary="SECTOR"]').evaluate(element=>element.style.borderColor),'rgb(18, 171, 52)');
-  await page.getByRole('button',{name:'Hide side panel',exact:true}).click();
+  await page.getByRole('button',{name:'Close Administration',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);
   assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);
   await select('google-maps');assert((await nativeMapSnapshot(page,'google-maps')).sameNative);
   await select('cesium-ion');assert((await nativeMapSnapshot(page,'cesium-ion')).sameNative);

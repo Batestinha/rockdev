@@ -72,6 +72,13 @@ try{
     },{text,selector}));await clickNative('[data-native-test-action="1"]');
   };
   const bodyText=()=>page.evaluate(()=>document.body.innerText);
+  // There is no Hide panel: a mode closes from its chrome, a tool or selection panel from its X.
+  const closeOpenPanel=async()=>{
+    const found=await page.evaluate(()=>{document.querySelectorAll('[data-native-test-action]').forEach(e=>e.removeAttribute('data-native-test-action'));
+      const e=[...document.querySelectorAll('#workspace-context .workspace-mode-close,.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]')].find(e=>e.getClientRects().length);
+      if(!e)return false;e.setAttribute('data-native-test-action','1');return true;});
+    if(found){await clickNative('[data-native-test-action="1"]');await until(()=>page.evaluate(()=>document.querySelector('#workspace-context').hidden));}
+  };
   stage='workspace-ready';await page.goto(base+'/test/browser-workspace-discovery.html?creation=1&map=-9.15,38.75,17,0');
   await until(()=>page.evaluate(()=>!!window.workspaceDiscoveryFixture?.map?.isStyleLoaded()));record(stage);
   assert(!(await bodyText()).includes('This page cannot read the current Rockdev data'),'The owned catalog must satisfy the current contract');
@@ -80,7 +87,7 @@ try{
     // Return to the map before using its proposal button, as a person would.
     const addButton=()=>page.evaluate(()=>{const button=[...document.querySelectorAll('button')].find(e=>e.getClientRects().length&&['Add','Add boulder'].includes(e.textContent.trim()));
       return button?{label:button.textContent.trim(),menu:button.getAttribute('aria-haspopup')==='menu'}:undefined;});
-    if(android&&!await addButton())await clickText('Hide panel');
+    if(android&&!await addButton())await closeOpenPanel();
     const add=await addButton();assert(add,'Add is visible');
     await clickText(add.label);if(add.menu)await clickText('Add boulder','[role="menuitem"]');
     await page.locator('.create-location-card .ant-segmented').getByText('Coordinates',{exact:true}).click();
@@ -113,7 +120,7 @@ try{
   stage='discard-ends-coordinate-picking';await clickText('Discard draft');assert.notEqual(await cursor(),'crosshair');
   assert(!(await bodyText()).includes('Unfinished new place'));assert.equal(fixture.created.size,1);record(stage);
   stage='cesium-creation';
-  if(android)await clickText('Hide panel');
+  if(android)await closeOpenPanel();
   const summary='.rockdev-map-legend > summary';
   const opened=await page.evaluate(()=>document.querySelector('.rockdev-map-legend').open);if(!opened)await clickNative(summary);
   await clickNative('[role="switch"][aria-label="Enable 3D view"]');

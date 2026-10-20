@@ -315,7 +315,9 @@ try{
   assert.equal(Number(await page.getByLabel('Latitude',{exact:true}).inputValue()),38.75);
   functional.push('proposal opens with working fields and survives close/reopen');
   await page.locator('.workspace-detail-panel:not([hidden])').getByRole('button',{name:'Close selection',exact:true}).click();
-  await page.getByRole('button',{name:'Hide side panel',exact:true}).click();
+  // Closing the draft can leave the panel it was resumed from (My work); close that too so the panel hides.
+  {const close=page.locator('#workspace-context .workspace-mode-close:visible, .workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]:visible').first();
+    if(await close.isVisible())await close.click();await page.waitForFunction(()=>document.querySelector('#workspace-context')?.hidden===true);}
   // Closing the side panel changes aspect ratio. Recenter within the finite
   // owned city before the extra pair; input measurement itself stays native.
   await restoreInitialView();await setMapPitch(page,15);

@@ -182,15 +182,17 @@ try{
       assert.deepEqual(await viewOptions.allTextContents(),['Map','List']);
       assert.equal(await viewOptions.locator('svg[aria-hidden="true"]').count(),2);
       const activate=locator=>name.startsWith('mobile')?locator.tap():locator.click();
+      // There is no Hide panel: a mode closes from its chrome, a tool or selection panel from its X.
+      const panelClose=()=>page.locator('#workspace-context .workspace-mode-close:visible, .workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]:visible').first();
       async function chooseMethod(method){
         const propose=page.getByRole('button',{name:/^(Add|Add boulder)$/}).filter({visible:true}).first();
         if(!await propose.isVisible()){
-          // Back retains the draft; Hide panel then reveals the floating button.
+          // Closing retains the draft; closing whatever panel remains then reveals the floating button.
           if(await page.locator('.create-location-card:visible').count()){
             await activate(page.getByRole('button',{name:'Close selection',exact:true}));
             await page.locator('.create-location-card:visible').waitFor({state:'hidden'});
           }
-          await activate(page.getByRole('button',{name:'Hide side panel',exact:true}));
+          if(await panelClose().isVisible())await activate(panelClose());
           await propose.waitFor({state:'visible'});
         }
         if(!await page.locator('.create-location-card:visible').count()){
@@ -247,8 +249,7 @@ try{
       await page.getByText('slow-gps.jpg',{exact:true}).waitFor();
       await activate(page.getByRole('button',{name:'Discard draft',exact:true}));
       await page.locator('.create-location-card:visible').waitFor({state:'hidden'});
-      const hidePanel=page.getByRole('button',{name:'Hide side panel',exact:true});
-      if(await hidePanel.isVisible())await activate(hidePanel);
+      if(await panelClose().isVisible())await activate(panelClose());
       await page.locator('.maplibregl-canvas').click({button:'right',position:{x:110,y:210}});
       await page.getByRole('menuitem',{name:'Add boulder here',exact:true}).click();
       await page.locator('[data-proposal-method="map"]').waitFor();

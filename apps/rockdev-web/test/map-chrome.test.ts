@@ -84,7 +84,10 @@ describe("compact map chrome", () => {
     expect(workspace).toContain("setWorkspace(section);openPanelFull();");
     expect(workspace).toContain('canAdmin={bootstrap?.capabilities.canAdmin===true}');
     expect(panel).toContain('className="workspace-panel-chrome"');
-    expect(panel).toContain('aria-label={t("Hide side panel")}');
+    // No Hide panel: Discovery and Administration close from the panel chrome and return to place browsing.
+    expect(panel).not.toContain('Hide side panel');
+    expect(panel).toContain('className="workspace-mode-close"');
+    expect(panel).toContain("'Close Discovery'");
   });
 
   it("keeps the compact scan key visible and bounds expanded legend content", () => {

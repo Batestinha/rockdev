@@ -54,6 +54,14 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const named=(text,tag='button')=>tap(text,`[...document.querySelectorAll(${JSON.stringify(tag)})].find(e=>(e.textContent.trim()===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(e.textContent.trim())||e.textContent.trim().startsWith('Back to ')))&&e.getClientRects().length>0&&!e.disabled)`);
   // Destinations live in the drawer opened from the app bar's menu button.
   const destination=async key=>{await tap('.workspace-mobile-menu-toggle');await tap(`#workspace-menu [data-destination="${key}"]`);};
+  // Home is place browsing: close whatever tool or mode is open. Modes close from the panel chrome, tool and selection panels from their X.
+  const mapListSwitchVisible=()=>evaluate("(()=>{const e=document.querySelector('.workspace-mobile-view-switch');return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';})()");
+  const closeOpenPanel=()=>tap('open panel close',`(()=>{const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
+    return [...document.querySelectorAll('#workspace-context .workspace-mode-close')].find(visible)??[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]')].find(visible);})()`);
+  const home=async()=>{
+    for(let attempt=0;attempt<4;attempt++){if(await mapListSwitchVisible())return;await closeOpenPanel();}
+    assert(await mapListSwitchVisible(),'Closing the open tool must return to place browsing');
+  };
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
     const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
     return [...(row?.querySelectorAll(':scope > div .browse-row-actions button')??[])].find(e=>e.getAttribute('aria-label')==='Show on map');})()`);
@@ -120,7 +128,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
-  await destination('explore');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await browsePlace('Fixture boulder');
   await settledSheet('intermediate');
@@ -205,11 +213,11 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Exercise a user resizing the task surface before switching views.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
   await settledSheet('intermediate');
-  await destination('explore');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await record('phone-browse-closes-context-sheet',true);
-  await destination('explore');await named('Map','.workspace-mobile-view-switch .ant-segmented-item-label');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
+  await home();await named('Map','.workspace-mobile-view-switch .ant-segmented-item-label');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await tap('.workspace-mobile-menu-toggle');await named('Add','#workspace-menu .workspace-rail-add button');await named('Add boulder','[role=menuitem]');
     await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -243,9 +251,9 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Use the real sector selection and permission-bound access tab. A synthetic
   // sibling portal can render inside a hidden drawer and bypass capability checks.
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
-    await tap('#workspace-context button[aria-label="Hide side panel"],#workspace-context button[aria-label="Close selection"]');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+    await closeOpenPanel();await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
-  await destination('explore');await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
   await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));

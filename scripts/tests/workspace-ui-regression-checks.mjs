@@ -19,14 +19,15 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     }else await click('[data-ui-regression-target]');
   };
   const hidePanel=async()=>{
-    // Closing an overlay restores the underlying task. Hide that task as a
+    // Closing an overlay restores the underlying task. Close that task as a
     // second explicit action; neither action may silently count for the other.
+    // Modes (Discovery, Administration) close from the panel chrome; tool and selection panels from their X.
     for(let attempt=0;attempt<2&&!await hidden();attempt++){
-      await evaluate(`(()=>{document.querySelectorAll('[data-regression-close]').forEach(e=>e.removeAttribute('data-regression-close'));const button=[...document.querySelectorAll('#workspace-context button[aria-label="Hide side panel"],#workspace-context button[aria-label="Close selection"]')].find(e=>e.getClientRects().length);if(!button)throw Error('No visible close control');button.dataset.regressionClose='true';window.regressionClosingControl=button;})()`);
+      await evaluate(`(()=>{document.querySelectorAll('[data-regression-close]').forEach(e=>e.removeAttribute('data-regression-close'));const visible=e=>e.getClientRects().length;const button=[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions button[aria-label="Close selection"]')].find(visible)??[...document.querySelectorAll('#workspace-context .workspace-mode-close')].find(visible);if(!button)throw Error('No visible close control');button.dataset.regressionClose='true';window.regressionClosingControl=button;})()`);
       await click('[data-regression-close]');
       await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden||!window.regressionClosingControl.getClientRects().length"));
     }
-    assert(await hidden(),'Closing the overlay and hiding its underlying task must hide the rail');
+    assert(await hidden(),'Closing the overlay and its underlying task must hide the rail');
   };
   const hidden=()=>evaluate("document.querySelector('#workspace-context').hidden");
   // Desktop destinations live in the left drawer behind the top bar's menu button.
@@ -60,9 +61,11 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   const chrome=await evaluate(`(()=>{const p=document.querySelector('#workspace-context'),nav=document.querySelector('.workspace-task-rail');return {
     labels:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.getBoundingClientRect().height),
     beside:nav.getBoundingClientRect().right<p.getBoundingClientRect().left,embedded:p.querySelectorAll('.workspace-panel-launcher').length,
-    toolbarHide:document.querySelectorAll('.rockdev-command-bar [aria-label="Hide side panel"]').length,panelHide:p.querySelectorAll('[aria-label="Hide side panel"]').length};})()`);
-  assert.deepEqual(chrome.labels,['Explore','My work','Paths','OpenStreetMap','Discovery','Offline']);
-  assert(chrome.heights.every(height=>height>=44));assert(chrome.beside);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.panelHide,1);
+    toolbarHide:document.querySelectorAll('.rockdev-command-bar [aria-label="Hide side panel"]').length,anyHide:document.querySelectorAll('[aria-label="Hide side panel"]').length,
+    modeClose:p.querySelectorAll('.workspace-mode-close').length};})()`);
+  // Explore is gone: home is place browsing, reached by closing the open tool or mode.
+  assert.deepEqual(chrome.labels,['My work','Paths','OpenStreetMap','Discovery','Offline']);
+  assert(chrome.heights.every(height=>height>=44));assert(chrome.beside);assert.equal(chrome.embedded,0);assert.equal(chrome.toolbarHide,0);assert.equal(chrome.anyHide,0);assert.equal(chrome.modeClose,1);
   await record('task-rail-actions-and-hide-in-panel',true);
   for(const section of ['Administration','Offline','Discovery']){
     await hidePanel();await eventually(hidden);await launch(section);await eventually(async()=>!await hidden());

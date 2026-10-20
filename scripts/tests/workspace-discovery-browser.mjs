@@ -1069,7 +1069,8 @@ try {
   await delay(300);
   assert(await evaluate("(()=>{const panel=document.querySelector('#workspace-context'),r=panel.getBoundingClientRect();return panel.dataset.sheetDetent==='near-full'&&r.top>=76&&Math.abs(r.bottom-innerHeight)<=2&&r.height>=innerHeight-77&&document.documentElement.scrollWidth<=innerWidth;})()"),'The near-full scanning panel must preserve the phone header and fit the viewport');
   await record('mobile-workspace-bottom-panel',true);
-  await click('[aria-label="Hide side panel"]');
+  // Closing Discovery hides the sheet and returns to place browsing; the desktop step below reopens it.
+  await click('#workspace-context .workspace-mode-close');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.6"));
   await record('mobile-expanded-map',true);
   await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
@@ -1084,7 +1085,8 @@ try {
   await setLegend(true);await settle(true,3);
   await record('unified-layer-controls',true);
   await setLegend(false);
-  await click('[aria-label="Hide side panel"]');
+  // Closing Discovery hides the panel and returns to place browsing; Discovery is reopened below before its next checks.
+  await click('#workspace-context .workspace-mode-close');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().width>document.querySelector('.rockdev-map-workspace').getBoundingClientRect().width*.95"));
   assert(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.75"));
   const contextAt=async(coordinate=[-9.091,38.441])=>{

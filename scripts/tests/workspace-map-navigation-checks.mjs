@@ -194,11 +194,10 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await click(`${detail} .workspace-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
   await record('clusters-use-shared-panel-chooser-and-back-restores-it',true);
   await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
-  // The traversal started in Discovery. Dismiss its independent task panel
-  // before switching to the phone viewport; its near-full drawer deliberately
-  // covers the floating map controls until the user hides it.
+  // The traversal started in Discovery. Close the mode before switching to the
+  // phone viewport: closing it hides the panel and returns to place browsing.
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
-    await click('#workspace-context [aria-label="Hide side panel"]');
+    await click('#workspace-context .workspace-mode-close');
     await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
   if(await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
@@ -225,10 +224,11 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
       if(!e.contains(document.elementFromPoint(x,y)))return null;return{x,y};})()`));
     await touch(point);
   };
-  // Switching into the compact layout restores an active Discovery workspace
-  // as its near-full task drawer. Close it through the phone control itself.
+  // Discovery opened from the phone drawer is a near-full task drawer. Close it
+  // through the phone control itself, which also returns to place browsing.
+  await touchControl('.workspace-mobile-menu-toggle');await touchControl('#workspace-menu [data-destination="discovery"]');
   await eventually(()=>evaluate("(()=>{const panel=document.querySelector('#workspace-context');return !panel.hidden&&panel.dataset.sheetDetent==='near-full';})()"));
-  await touchControl('#workspace-context [aria-label="Hide side panel"]');
+  await touchControl('#workspace-context .workspace-mode-close');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await touchControl('.rockdev-map-legend > summary');
   if(process.env.ROCKDEV_TEST_TOUCH_DIAGNOSTICS==='1')console.log(JSON.stringify({navigationTouch:await evaluate('window.workspaceNavigationTouchDiagnostics')}));

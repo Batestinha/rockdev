@@ -126,7 +126,6 @@ import {
   MoreVertical,
   Play,
   Pencil,
-  PanelBottomClose,
   RefreshCw,
   Replace,
   Search,
@@ -718,11 +717,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
       setCreateOpen(false);setCanvasTool('BROWSE');
       if(hasSheetSelection)dismissMobileSheet();
-      else{setPanelOpen(false);setSheetDetent('closed');}
+      // A closed sheet never leaves a mode running behind it: swiping Discovery away returns to place browsing.
+      else{setPanelOpen(false);setSheetDetent('closed');if(workspace!=='places')setWorkspace('places');}
       return;
     }
     setPanelOpen(true);setSheetDetent(next);
-  },[createForm,createOpen,createdInline,dismissMobileSheet,hasSheetSelection,manualPhotos,queuedInline,t]);
+  },[createForm,createOpen,createdInline,dismissMobileSheet,hasSheetSelection,manualPhotos,queuedInline,t,workspace]);
   useEffect(()=>{
     if(!compactLayout){
       setPanelOpen(Boolean(authoredTrails.open||createOpen||geometryOpen||positionOpen||offlinePanelOpen||scanDetailsOpen||workspace!=='places'||hasSheetSelection));
@@ -2158,13 +2158,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <Button type="primary" onClick={()=>{setSelectingScanCells(false);setPickingObjects(false);}}>{t('Done')}</Button>
             <Button onClick={()=>{if(scanMapSession.current)prioritySelection.replace(scanMapSession.current.cells);setSelectingScanCells(false);setPickingObjects(false);setObjectPreview(undefined);}}>{t('Cancel')}</Button>
           </div>:null}
-          <div className="workspace-panel-chrome">
-            <Button type="text" size="small" icon={<PanelBottomClose size={17}/>} aria-label={t("Hide side panel")}
-              onClick={()=>compactLayout?changeMobileSheet('closed'):setPanelOpen(false)}>{t("Hide panel")}</Button>
-            {/* Discovery and Administration are modes, not panels: closing them returns to place browsing. */}
-            {workspace!=='places'?<Button type="text" size="small" className="workspace-mode-close" icon={<X size={17}/>}
-              aria-label={t(workspace==='discovery'?'Close Discovery':'Close Administration')} onClick={()=>changeMainView(mainView)}>{t('Close')}</Button>:null}
-          </div>
+          {/* Discovery and Administration are modes, not panels: closing them closes the panel and returns to place browsing. */}
+          {workspace!=='places'?<div className="workspace-panel-chrome">
+            <Button type="text" size="small" className="workspace-mode-close" icon={<X size={17}/>}
+              aria-label={t(workspace==='discovery'?'Close Discovery':'Close Administration')} onClick={()=>changeMainView(mainView)}>{t('Close')}</Button>
+          </div>:null}
           <WorkspacePanel open={taskPanel==='offline'} title={t("Offline")} onClose={()=>changeMainView(mainView)}>
             <Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
               {t(offline.syncing?"Sending":offline.pendingCount?"Saved on device":offline.snapshot?"Ready offline":"Online only")}
@@ -2506,7 +2504,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </div>
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
-      <TrailPanel model={authoredTrails} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
+      <TrailPanel model={authoredTrails} onClosed={()=>changeMainView(mainView)} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
         approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
         view={pathWorkspaceView} onView={setPathWorkspaceView}
         onContribute={record=>{setOsmIntent({key:crypto.randomUUID(),view:'new',paths:{segmentIds:record.sections?.flatMap(s=>s.mode==='FREE'&&s.path&&!s.traversal&&s.backing!=='OSM'&&s.path.classification!=='OFF_PATH'?[s.path.segmentId]:[])??[],...(record.name?{trailName:record.name}:{})}});openTaskPanel('osm');}}
