@@ -37,20 +37,17 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
   await toggle('Land classification');
   await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#a6a052');})()"));
-  assert(await evaluate("window.workspaceDiscoveryFixture.map.getZoom()>=12"));
-  assert(await evaluate("Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lng+9.09)<1e-8&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lat-38.44)<1e-8"));
+  // Land overlays render at every zoom from their detail levels, so a toggle never moves the camera.
+  const unmoved="window.workspaceDiscoveryFixture.map.getZoom()===9&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lng+9.09)<1e-8&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lat-38.44)<1e-8";
+  assert(await evaluate(unmoved),'Turning on land classification must not move the map');
   await toggle('Land classification');
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:9})");
   await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
   await toggle('Land ownership');
   await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787')&&!d.features.some(f=>f.properties.color==='#a6a052');})()"));
-  assert(await evaluate("window.workspaceDiscoveryFixture.map.getZoom()>=10"));
-  assert(landTileReads.some(r=>r.kind==='classification')&&landTileReads.some(r=>r.kind==='ownership'));
-  await record('land-toggles-zoom-from-overview-and-render-around-current-centre',true,{tileReads:landTileReads.slice()});
-  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:9})");
-  await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('Show on map')"));
-  await evaluate("[...document.querySelectorAll('.thematic-layer-panel button')].find(b=>b.innerText==='Show on map').click()");
-  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787');})()"));
+  assert(await evaluate(unmoved),'Turning on land ownership must not move the map');
+  assert(landTileReads.some(r=>r.kind==='classification'&&r.zoom<=9)&&landTileReads.some(r=>r.kind==='ownership'&&r.zoom<=9),'Land tiles must load at the overview zoom');
+  await record('land-toggles-render-at-overview-without-moving-the-map',true,{tileReads:landTileReads.slice()});
   await toggle('Land ownership');landTileModes.ownership='empty';await toggle('Land ownership');
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('No ownership evidence in this area.')"));
   await toggle('Land ownership');landTileModes.ownership='error';await toggle('Land ownership');
@@ -62,6 +59,8 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   for(const theme of ['dark','light']){
     await evaluate(`(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:${JSON.stringify(theme)},language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()`);
     await evaluate("new Promise(resolve=>setTimeout(resolve,500))");
+    // Links fade their colour; a background tab does not advance transitions, so settle them before measuring.
+    await evaluate("document.getAnimations().forEach(animation=>animation.finish())");
     const contrast=await evaluate(`(()=>{
       const luminance=rgb=>rgb.match(/[0-9.]+/g).slice(0,3).map(Number).map(c=>{const v=c/255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
       return [...document.querySelectorAll('.coordinate-detail-section article')].flatMap(article=>{
@@ -107,7 +106,8 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   // The panel is a stack: Discovery opened over coordinate details covers them, Back returns, Close forgets both.
   const visible=selector=>evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`);
   const backLabel=()=>evaluate("[...document.querySelectorAll('#workspace-context .workspace-panel-back')].find(b=>b.getClientRects().length)?.textContent??null");
-  const openDiscovery=async()=>{await click('.workspace-menu-toggle');await eventually(()=>visible('#workspace-menu [data-destination="discovery"]'));
+  // This phase runs at phone size from the mobile-sheet step on, where the menu button lives in the app bar.
+  const openDiscovery=async()=>{await click(await visible('.workspace-mobile-menu-toggle')?'.workspace-mobile-menu-toggle':'.workspace-menu-toggle');await eventually(()=>visible('#workspace-menu [data-destination="discovery"]'));
     await click('#workspace-menu [data-destination="discovery"]');await eventually(()=>visible('#workspace-context .discovery-navigation'));};
   await context(-9.1,38.43);await action('Open details');
   await eventually(()=>evaluate("document.querySelector('.coordinate-details-panel')?.innerText.includes('38.430000')"));

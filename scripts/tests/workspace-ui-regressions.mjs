@@ -44,7 +44,8 @@ try{
     // Finish all phases so one stale assertion cannot hide other regressions.
     for(const mode of enabled?['navigation','presentation']:['run','navigation','smoke','presentation','coverage','layout'])add(mode);
     add('regressions');
-    if(!enabled)add('role','admin');
+    // Coordinate details, land overlays and place creation rotted while outside the suite; run them once per suite.
+    if(!enabled){add('role','admin');add('coordinates');add('creation');}
     add('phone','admin');
     for(const role of ['viewer','operator','admin'])add('journey',role);
     for(const role of ['viewer','operator','admin']){

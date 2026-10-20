@@ -1,5 +1,5 @@
 import Pbf from 'pbf';
-import {LAND_OVERLAYS,LandDatasetStatusV2Schema,DatasetRefreshStatusSchema} from '@topomare/rockdev-contracts';
+import {LAND_OVERLAYS,LandDatasetStatusV2Schema,DatasetRefreshStatusSchema,OverlayCatalogV2Schema} from '@topomare/rockdev-contracts';
 const id='10000000-0000-5000-8000-000000000321',snapshot='20000000-0000-5000-8000-000000000321';
 const record={source:'cos2025',featureId:'fixture-class',releaseId:snapshot,acquiredAt:'2026-10-12T12:00:00Z',sourceUrl:'https://example.org/cos',
   properties:{cos25v1_n1_c:'6',cos25v1_n1_l:'Matos',cos25v1_n2_c:'6.1',cos25v1_n2_l:'Matos',cos25v1_n3_c:'6.1.1',cos25v1_n3_l:'Matos',cos25v1_n4_c:'6.1.1.1',cos25v1_n4_l:'Matos'}};
@@ -9,6 +9,14 @@ const source={sourceId:id,snapshotId:snapshot,key:'icnf.rnap',title:'RNAP fixtur
 const landLayers=Object.values(LAND_OVERLAYS).map(definition=>({...layer,id:definition.id,key:definition.key,title:definition.title,
   tiles:`/v1/rockdev/overlays/${definition.id}/${snapshot}/tiles/{z}/{x}/{y}.mvt`}));
 const unavailable={...layer,id:'30000000-0000-5000-8000-000000000321',key:'icnf.zif',title:'Unavailable ZIF',status:'RIGHTS_REVIEW',tiles:null};
+// The map reads the v2 display catalogue; land layers carry their source binding and a display release for tiles.
+const display='50000000-0000-5000-8000-000000000321';
+const v2=(item,bindings)=>({...item,displayReleaseId:item.tiles?display:null,sourceBindings:bindings,geologyRevision:null,
+  tiles:item.tiles?`/v2/rockdev/overlays/${item.id}/${display}/tiles/{z}/{x}/{y}.mvt`:null});
+const displayCatalog=OverlayCatalogV2Schema.parse({schemaVersion:2,layers:[
+  v2(layer,[{kind:'SOURCE',sourceId:id,snapshotId:snapshot}]),
+  ...landLayers.map(item=>v2(item,[{kind:'LAND',key:item.key==='land.ownership'?'ifap-baldios2025':'cos2025',releaseId:snapshot}])),
+  v2(unavailable,[])]});
 const legacy={...layer,id:'40000000-0000-5000-8000-000000000321',key:'legacy.ARRABIDA',title:'Parque Natural da Arrábida'};
 function landTile(category){
   const p=new Pbf();p.writeMessage(3,(_,l)=>{
@@ -27,7 +35,9 @@ export async function coordinateRequestFixture(requestId,request,fulfill){
   const body=readsBody&&request.postData?JSON.parse(request.postData):undefined;
   if(path==='/api/v1/rockdev/icnf-overlay')return await fulfill(requestId,{schemaVersion:1,processingVersion:2,expectedSources:15,sources:[source],layer})??true;
   if(path.startsWith('/api/v1/rockdev/icnf-overlay/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
-  if(path.startsWith('/api/v1/rockdev/overlays/')&&path.endsWith('.mvt')){
+  if(path==='/api/v2/rockdev/overlays')return await fulfill(requestId,displayCatalog)??true;
+  if(path.startsWith('/api/v2/rockdev/overlays/'+id+'/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
+  if(/^\/api\/v[12]\/rockdev\/overlays\/.+\.mvt$/u.test(path)&&Object.values(LAND_OVERLAYS).some(definition=>path.includes(definition.id))){
     const kind=path.includes(LAND_OVERLAYS.classification.id)?'classification':'ownership',zoom=Number(path.split('/tiles/')[1].split('/')[0]);
     landTileReads.push({kind,zoom});
     if(zoom<LAND_OVERLAYS[kind].minimumZoom)throw Error('Land tile requested below available detail');
