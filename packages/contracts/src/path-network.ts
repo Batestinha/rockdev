@@ -20,7 +20,19 @@ export const PathNetworkEditSchema=z.object({mutationId:UuidSchema,observedAt:Is
     children:z.array(UuidSchema).min(2).max(128)}).strict()).max(128),
 }).strict().refine(v=>v.upserts.length>0&&new Set(v.upserts.map(s=>s.metadata.segmentId)).size===v.upserts.length,'Choose unique path sections');
 export type PathNetworkEdit=z.infer<typeof PathNetworkEditSchema>;
-export const PathNetworkPageSchema=z.object({sections:z.array(PathNetworkSectionSchema).max(200),nextCursor:UuidSchema.nullable()}).strict();
+/** A live trail or approach that uses a section, with its name or retained automatic name. Display only, never OSM name evidence. */
+export const PathNetworkOwnerSchema=z.object({kind:z.enum(['TRAIL','APPROACH']),id:UuidSchema,name:z.string().max(240).nullable()}).strict();
+export type PathNetworkOwner=z.infer<typeof PathNetworkOwnerSchema>;
+export const PathNetworkOwnersSchema=z.record(UuidSchema,z.array(PathNetworkOwnerSchema).max(16));
+export type PathNetworkOwners=z.infer<typeof PathNetworkOwnersSchema>;
+export const PathNetworkPageSchema=z.object({sections:z.array(PathNetworkSectionSchema).max(200),owners:PathNetworkOwnersSchema.optional(),nextCursor:UuidSchema.nullable()}).strict();
+/** Ground or OSM name first, then the first trail's name, then the first approach's; undefined when nothing names the section. */
+export function pathSectionName(metadata:PathSectionMetadata,owners:readonly PathNetworkOwner[]=[]):string|undefined{
+  const named=pathTags(metadata).name;if(named)return named;
+  const owner=owners.find(o=>o.kind==='TRAIL'&&o.name)??owners.find(o=>o.name);
+  if(!owner?.name)return undefined;
+  const others=owners.filter(o=>o.name&&o!==owner).length;return others?`${owner.name} +${others}`:owner.name;
+}
 export const PathNetworkQuerySchema=z.object({bbox:z.preprocess(v=>typeof v==='string'?v.split(',').map(Number):v,
   z.tuple([z.number().min(-180).max(180),z.number().min(-85).max(85),z.number().min(-180).max(180),z.number().min(-85).max(85)]).optional()),
   search:z.string().max(240).optional(),cursor:UuidSchema.optional(),limit:z.coerce.number().int().min(1).max(200).default(100)}).strict();

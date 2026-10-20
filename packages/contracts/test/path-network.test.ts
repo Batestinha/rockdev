@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {defaultPathTopology,networkSectionTraversal,resolvePathTraversal,splitPathSection,insertPathJunction,validatePathReplacement,pathDifficulty,type PathNetworkSection} from '../src/path-network.js';
+import {defaultPathTopology,networkSectionTraversal,resolvePathTraversal,splitPathSection,insertPathJunction,validatePathReplacement,pathDifficulty,pathSectionName,PathNetworkPageSchema,type PathNetworkSection} from '../src/path-network.js';
 import {osmPathChanges} from '../src/osm-path-bundles.js';
 import {verifyPathPromotion} from '../src/path-promotion.js';
 import type {ApproachCoordinate} from '../src/approach-network.js';
@@ -88,4 +88,22 @@ describe('promotion verification',()=>{
   expect(verifyPathPromotion({...input,snapshot:{...snapshot,tags:{highway:'path'}}}).state).toBe('CHANGED');
   expect(verifyPathPromotion({...input,snapshot:{...snapshot,nodeIds:[1,2,8,4]}}).state).toBe('CHANGED');
  });
+});
+
+describe('section display names',()=>{
+  const trail={kind:'TRAIL' as const,id:second,name:'Sintra trail 3'},approach={kind:'APPROACH' as const,id,name:'Sector A approach 1'};
+  it('prefers the ground or OSM name, then a trail, then an approach',()=>{
+    const named=section();named.metadata.attributes={...named.metadata.attributes,realName:'Caminho do Pico'};
+    expect(pathSectionName(named.metadata,[trail])).toBe('Caminho do Pico');
+    expect(pathSectionName(section().metadata,[approach,trail])).toBe('Sintra trail 3 +1');
+    expect(pathSectionName(section().metadata,[approach])).toBe('Sector A approach 1');
+    expect(pathSectionName(section().metadata,[{...trail,name:null}])).toBeUndefined();
+    expect(pathSectionName(section().metadata)).toBeUndefined();
+  });
+  it('carries owners beside the sections without changing the stored section',()=>{
+    const page=PathNetworkPageSchema.parse({sections:[section()],owners:{[id]:[trail]},nextCursor:null});
+    expect(page.owners?.[id]).toEqual([trail]);
+    expect(PathNetworkPageSchema.parse({sections:[section()],nextCursor:null}).owners).toBeUndefined();
+    expect(()=>PathNetworkPageSchema.parse({sections:[{...section(),owners:[trail]}],nextCursor:null})).toThrow();
+  });
 });

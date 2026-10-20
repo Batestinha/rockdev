@@ -1,8 +1,8 @@
 import {useCallback,useEffect,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Collapse,Input,Modal,Select,Space,Steps,Table,Tag,Typography} from 'antd';
 import {z} from 'zod';
-import {OsmPathBundleSchema,pathTags,type OsmPathBundle,type PathNetworkSection} from '@topomare/rockdev-contracts';
-import {listSharedPaths,loadSharedPath,saveSharedFacts} from './path-network-api.js';
+import {OsmPathBundleSchema,pathSectionName,pathTags,type OsmPathBundle,type PathNetworkOwners,type PathNetworkSection} from '@topomare/rockdev-contracts';
+import {listSharedPaths,loadSharedPathEntry,saveSharedFacts} from './path-network-api.js';
 import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {osmRequest} from './osm-api.js';
 import {osmReviewDisplay} from './osm-review-display.js';
@@ -16,11 +16,11 @@ type Registry=Array<{sourceId:string;edition:string;revision:number}>;
 const RegistrySchema=z.array(z.object({sourceId:z.string(),edition:z.string(),revision:z.number()}));
 
 /** Facts of the selected sections, editable in place, with source permission review for curators. */
-function SectionFacts({paths,cap,canEdit,busy,dirty,onChange,onSave,attempt}:{paths:PathNetworkSection[];cap:OsmCapabilities;canEdit:boolean;busy:boolean;dirty:string[];
+function SectionFacts({paths,owners,cap,canEdit,busy,dirty,onChange,onSave,attempt}:{paths:PathNetworkSection[];owners:PathNetworkOwners;cap:OsmCapabilities;canEdit:boolean;busy:boolean;dirty:string[];
  onChange:(path:PathNetworkSection)=>void;onSave:(path:PathNetworkSection)=>void;attempt:(action:()=>Promise<unknown>)=>void}){
  const {t,tm}=useLanguage(),[sources,setSources]=useState<Registry>([]),[sourceReference,setSourceReference]=useState('');
  useEffect(()=>{if(cap.canReview)attempt(async()=>setSources(RegistrySchema.parse(await osmRequest('osm/sources'))));},[cap.canReview]);
- return <Collapse items={paths.map(path=>({key:path.metadata.segmentId,label:`${t('Section facts')} · ${pathTags(path.metadata).name??path.metadata.segmentId.slice(0,8)}`,children:<Space direction="vertical" style={{width:'100%'}}>
+ return <Collapse items={paths.map(path=>({key:path.metadata.segmentId,label:`${t('Section facts')} · ${pathSectionName(path.metadata,owners[path.metadata.segmentId])??path.metadata.segmentId.slice(0,8)}`,children:<Space direction="vertical" style={{width:'100%'}}>
   <fieldset disabled={!canEdit||busy} style={{border:0,padding:0,width:'100%'}}><PathEvidenceForm value={path.metadata} onChange={metadata=>onChange({...path,metadata})}/></fieldset>
   <Button type="primary" disabled={!canEdit||busy||!dirty.includes(path.metadata.segmentId)} onClick={()=>onSave(path)}>{t('Save shared section facts')}</Button>
   {cap.canReview?<><Input aria-label={t('Source permission reference')} placeholder={t('Permission or licence reference')} value={sourceReference} onChange={e=>setSourceReference(e.target.value)}/>
@@ -33,19 +33,20 @@ function SectionFacts({paths,cap,canEdit,busy,dirty,onChange,onSave,attempt}:{pa
 
 /** Choose RockDev path sections and ask for one connected OSM review. A trail's sections can be preselected. */
 export function OsmPathBundleCreate({cap,canEdit,initialSegmentIds,onCreated}:{cap:OsmCapabilities;canEdit:boolean;initialSegmentIds?:readonly string[]|undefined;onCreated:(bundle:OsmPathBundle)=>void}){
- const {t,tm}=useLanguage(),[paths,setPaths]=useState<PathNetworkSection[]>([]),[ids,setIds]=useState<string[]>([]),[dirty,setDirty]=useState<string[]>([]),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
+ const {t,tm}=useLanguage(),[paths,setPaths]=useState<PathNetworkSection[]>([]),[owners,setOwners]=useState<PathNetworkOwners>({}),[ids,setIds]=useState<string[]>([]),[dirty,setDirty]=useState<string[]>([]),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
  const attempt=(action:()=>Promise<unknown>)=>{setError(undefined);setBusy(true);void action().catch(e=>setError(e instanceof Error?e.message:String(e))).finally(()=>setBusy(false));};
  const initialKey=JSON.stringify(initialSegmentIds??[]);
- useEffect(()=>{attempt(async()=>{const listed=(await listSharedPaths()).sections,wanted=initialSegmentIds??[];
-  const missing=await Promise.all(wanted.filter(id=>!listed.some(p=>p.metadata.segmentId===id)).map(loadSharedPath));
-  setPaths([...missing,...listed]);setIds([...wanted]);});},[initialKey]);
+ useEffect(()=>{attempt(async()=>{const page=await listSharedPaths(),listed=page.sections,wanted=initialSegmentIds??[];
+  const missing=await Promise.all(wanted.filter(id=>!listed.some(p=>p.metadata.segmentId===id)).map(loadSharedPathEntry));
+  setOwners({...page.owners,...Object.fromEntries(missing.map(m=>[m.section.metadata.segmentId,m.owners]))});
+  setPaths([...missing.map(m=>m.section),...listed]);setIds([...wanted]);});},[initialKey]);
  const selectedPaths=paths.filter(p=>ids.includes(p.metadata.segmentId));
  return <Card size="small" title={t('Paths from RockDev trails')}><Space direction="vertical" style={{width:'100%'}}>
   {error?<Alert type="warning" message={tm(error)}/>:null}
   <Typography.Text>{t('Select the sections you surveyed. Connected OSM ways, shared nodes and affected hiking routes are reviewed together.')}</Typography.Text>
   <Select mode="multiple" showSearch optionFilterProp="label" aria-label={t('Path sections to contribute')} placeholder={t('Choose physical sections')} style={{width:'100%'}} value={ids} onChange={setIds}
-   options={paths.map(p=>({value:p.metadata.segmentId,label:`${pathTags(p.metadata).name??t('Unnamed trail')} · ${p.metadata.segmentId.slice(0,8)} · r${p.metadata.revision}`}))}/>
-  {selectedPaths.length?<SectionFacts paths={selectedPaths} cap={cap} canEdit={canEdit} busy={busy} dirty={dirty} attempt={attempt}
+   options={paths.map(p=>({value:p.metadata.segmentId,label:`${pathSectionName(p.metadata,owners[p.metadata.segmentId])??t('Unnamed trail')} · ${p.metadata.segmentId.slice(0,8)} · r${p.metadata.revision}`}))}/>
+  {selectedPaths.length?<SectionFacts paths={selectedPaths} owners={owners} cap={cap} canEdit={canEdit} busy={busy} dirty={dirty} attempt={attempt}
    onChange={path=>{setPaths(all=>all.map(p=>p.metadata.segmentId===path.metadata.segmentId?path:p));setDirty(all=>[...new Set([...all,path.metadata.segmentId])]);}}
    onSave={path=>attempt(async()=>{const saved=await saveSharedFacts(path);setPaths(all=>all.map(p=>p.metadata.segmentId===saved.metadata.segmentId?saved:p));setDirty(all=>all.filter(id=>id!==saved.metadata.segmentId));})}/>:null}
   {selectedPaths.length?<details><summary>{t('Continue in an OSM editor')}</summary><Typography.Paragraph>{t('For complex relations, load the existing OSM objects in your editor and compare this geometry there. The file contains path geometry and public tags.')}</Typography.Paragraph>
@@ -59,10 +60,11 @@ export function OsmPathBundleCreate({cap,canEdit,initialSegmentIds,onCreated}:{c
 
 /** Review, approval and publishing of one connected path contribution. */
 export function OsmPathBundleReview({id,cap,account,canEdit,onChanged}:{id:string;cap:OsmCapabilities;account:OsmAccount|undefined;canEdit:boolean;onChanged?:()=>void}){
- const {t,tm}=useLanguage(),[current,setCurrent]=useState<OsmPathBundle>(),[paths,setPaths]=useState<PathNetworkSection[]>([]),[dirty,setDirty]=useState<string[]>([]);
+ const {t,tm}=useLanguage(),[current,setCurrent]=useState<OsmPathBundle>(),[paths,setPaths]=useState<PathNetworkSection[]>([]),[owners,setOwners]=useState<PathNetworkOwners>({}),[dirty,setDirty]=useState<string[]>([]);
  const [comment,setComment]=useState(''),[release,setRelease]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
  const reload=useCallback(async()=>{const value=OsmPathBundleSchema.parse(await request('/'+id));setCurrent(value);setComment(c=>c||value.review?.comment||'');
-  setPaths(await Promise.all(value.sections.map(s=>loadSharedPath(s.segmentId))));},[id]);
+  const entries=await Promise.all(value.sections.map(s=>loadSharedPathEntry(s.segmentId)));
+  setPaths(entries.map(e=>e.section));setOwners(Object.fromEntries(entries.map(e=>[e.section.metadata.segmentId,e.owners])));},[id]);
  const attempt=(action:()=>Promise<unknown>)=>{setError(undefined);setBusy(true);void action().then(()=>onChanged?.()).catch(e=>setError(e instanceof Error?e.message:String(e))).finally(()=>setBusy(false));};
  useEffect(()=>{setCurrent(undefined);attempt(reload);},[id]);
  const update=(raw:unknown)=>setCurrent(OsmPathBundleSchema.parse(raw));
@@ -74,7 +76,7 @@ export function OsmPathBundleReview({id,cap,account,canEdit,onChanged}:{id:strin
    status={['CHANGES_REQUESTED','NEEDS_EVIDENCE','UNCERTAIN'].includes(current.state)?'error':'process'} items={[
    {title:t('Saved in Rockdev')},{title:t('Exact changes reviewed')},{title:t('Approved')},{title:t('Published to OSM')}]}/>
   <Tag>{t(current.state)}</Tag>{current.issues.map((issue,i)=><Alert key={i} type="info" message={tm(issue)}/>)}
-  {editable&&paths.length?<SectionFacts paths={paths} cap={cap} canEdit={canEdit} busy={busy} dirty={dirty} attempt={attempt}
+  {editable&&paths.length?<SectionFacts paths={paths} owners={owners} cap={cap} canEdit={canEdit} busy={busy} dirty={dirty} attempt={attempt}
    onChange={path=>{setPaths(all=>all.map(p=>p.metadata.segmentId===path.metadata.segmentId?path:p));setDirty(all=>[...new Set([...all,path.metadata.segmentId])]);}}
    onSave={path=>attempt(async()=>{const saved=await saveSharedFacts(path);setPaths(all=>all.map(p=>p.metadata.segmentId===saved.metadata.segmentId?saved:p));setDirty(all=>all.filter(i=>i!==saved.metadata.segmentId));})}/>:null}
   {dirty.length?<Alert type="info" message={t('Saved facts make a new section revision. Request a new connected review that includes it.')}/>:null}

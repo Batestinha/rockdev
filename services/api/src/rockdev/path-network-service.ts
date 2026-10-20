@@ -127,9 +127,26 @@ export async function refreshPathOwners(db:Db,actor:string,mutationId:string,ids
     }
   }
 }
+/** Live trails and approaches using each section, named by their own name or retained automatic name; trails first. */
+async function pathNetworkOwners(db:DatabasePool,ids:readonly string[]):Promise<C.PathNetworkOwners>{
+ if(!ids.length)return {};
+ const rows=(await db.query<{segment_id:string;kind:'TRAIL'|'APPROACH';id:string;name:string|null}>(`SELECT DISTINCT used.segment_id,used.owner_kind kind,used.owner_id id,
+   coalesce(nullif(btrim(coalesce(trail.payload->>'name',approach.payload->>'name')),''),automatic.generated_name) name
+  FROM rockdev.path_segment_uses used
+  LEFT JOIN rockdev.authored_trails trail ON used.owner_kind='TRAIL' AND trail.id=used.owner_id AND trail.revision=used.owner_revision AND trail.retired_at IS NULL
+  LEFT JOIN rockdev.shared_approaches approach ON used.owner_kind='APPROACH' AND approach.id=used.owner_id AND approach.record_revision=used.owner_revision AND approach.retired_at IS NULL
+  LEFT JOIN rockdev.automatic_path_names automatic ON automatic.kind=used.owner_kind AND automatic.record_id=used.owner_id
+  WHERE used.segment_id=ANY($1::uuid[]) AND (trail.id IS NOT NULL OR approach.id IS NOT NULL)
+  ORDER BY used.segment_id,kind DESC,name`,[ids])).rows;
+ const owners:C.PathNetworkOwners={};
+ for(const row of rows){const list=owners[row.segment_id]??=[];if(list.length<16)list.push({kind:row.kind,id:row.id,name:row.name});}
+ return owners;
+}
+
 export class PathNetworkService{
  constructor(private pool:DatabasePool,private osm:OsmClient){}
- async get(id:string){const record=await pathNetworkHead(this.pool,id);if(!record)throw Error('Shared path not found');return {...record.record,children:record.children};}
+ async get(id:string){const record=await pathNetworkHead(this.pool,id);if(!record)throw Error('Shared path not found');
+  return {...record.record,children:record.children,owners:(await pathNetworkOwners(this.pool,[id]))[id]??[]};}
  async list(raw:unknown={}){
   // Keep unowned imports and sections with a current live owner available.
   // Retired-only sections retain their history but leave nearby join choices.
@@ -144,7 +161,8 @@ export class PathNetworkService{
      WHERE used.segment_id=network.segment_id AND (trail.id IS NOT NULL OR approach.id IS NOT NULL)))
    AND ($1::uuid IS NULL OR segment_id>$1) AND ($2::text IS NULL OR strpos(lower(coalesce(payload->'metadata'->'attributes'->>'realName',payload->'metadata'->'attributes'->'tags'->>'name','')),lower($2))>0)
    AND ($3::float8 IS NULL OR ST_Intersects(geometry,ST_MakeEnvelope($3,$4,$5,$6,4326))) ORDER BY segment_id LIMIT $7`,[q.cursor??null,q.search??null,...b,q.limit+1])).rows;
-  const values=rows.map(r=>C.PathNetworkSectionSchema.parse(r.payload));return {sections:values.slice(0,q.limit),nextCursor:values.length>q.limit?values[q.limit-1]!.metadata.segmentId:null};
+  const values=rows.map(r=>C.PathNetworkSectionSchema.parse(r.payload)),sections=values.slice(0,q.limit);
+  return {sections,owners:await pathNetworkOwners(this.pool,sections.map(s=>s.metadata.segmentId)),nextCursor:values.length>q.limit?values[q.limit-1]!.metadata.segmentId:null};
  }
  async edit(actor:string,raw:unknown){const input=C.PathNetworkEditSchema.parse(raw),db=await this.pool.connect();
   try{await db.query('BEGIN');await db.query("SET LOCAL statement_timeout='30s'");await lockPathNetwork(db);

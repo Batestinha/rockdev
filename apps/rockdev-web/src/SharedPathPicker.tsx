@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Alert,Button,Checkbox,Collapse,Select,Space,Typography} from 'antd';
-import {networkSectionTraversal,splitPathSection,insertPathJunction,approachMetres,pathTags,type PathNetworkSection,type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
+import {networkSectionTraversal,splitPathSection,insertPathJunction,approachMetres,pathSectionName,type PathNetworkOwners,type PathNetworkSection,type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {listSharedPaths,editSharedPaths,saveSharedFacts,nearbyOsmPaths,importOsmPath} from './path-network-api.js';
@@ -8,10 +8,10 @@ import {PathEvidenceForm} from './PathEvidenceForm.js';
 export function SharedPathPicker({online,near,onUse,onConnect}:{online:boolean;near?:ApproachCoordinate;
  onUse:(section:ApproachSection,connect:boolean)=>void;onConnect?:(coordinate:ApproachCoordinate,nodeId:string)=>void}){
  const {t}=useLanguage(),offline=useRockdevOffline(),[paths,setPaths]=useState<PathNetworkSection[]>([]),[id,setId]=useState<string>(),[from,setFrom]=useState(0),[to,setTo]=useState(1),[reverse,setReverse]=useState(false),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[editing,setEditing]=useState(false),[limited,setLimited]=useState(false);
- const [osm,setOsm]=useState<Awaited<ReturnType<typeof nearbyOsmPaths>>>(),[wayId,setWayId]=useState<number>();
+ const [osm,setOsm]=useState<Awaited<ReturnType<typeof nearbyOsmPaths>>>(),[wayId,setWayId]=useState<number>(),[owners,setOwners]=useState<PathNetworkOwners>({});
  const put=(path:PathNetworkSection)=>{setPaths(v=>[path,...v.filter(p=>p.metadata.segmentId!==path.metadata.segmentId)]);setId(path.metadata.segmentId);setFrom(0);setTo(path.coordinates.length-1);return path;};
  const attempt=(action:()=>Promise<unknown>)=>{setBusy(true);setError(undefined);void action().catch(e=>setError(e instanceof Error?e.message:String(e))).finally(()=>setBusy(false));};
- const reload=async()=>{const page=await listSharedPaths(near);setPaths(page.sections);setLimited(!!page.nextCursor);};
+ const reload=async()=>{const page=await listSharedPaths(near);setPaths(page.sections);setOwners(page.owners??{});setLimited(!!page.nextCursor);};
  useEffect(()=>{if(online)attempt(reload);},[online]);
  useEffect(()=>{if(online||!offline.snapshot)return;const workspace=offline.snapshot.workspace,sections:ApproachSection[]=[];
   if('trails' in workspace)for(const trail of workspace.trails.records)sections.push(...trail.sections??[]);
@@ -29,7 +29,7 @@ export function SharedPathPicker({online,near,onUse,onConnect}:{online:boolean;n
   {osm?<Space direction="vertical" style={{width:'100%'}}><Select showSearch optionFilterProp="label" aria-label={t('Nearby OSM path')} placeholder={t('Choose an OSM path')} style={{width:'100%'}} value={wayId} onChange={setWayId}
    options={osm.ways.map(w=>({value:w.id,label:`${w.tags.name??w.tags.highway??t('Unnamed trail')} · OSM ${w.id}`}))}/><Button disabled={!wayId||busy} onClick={()=>attempt(async()=>{if(wayId)put(await importOsmPath(osm.origin,wayId));})}>{t('Use this OSM path')}</Button></Space>:null}
   <Select showSearch optionFilterProp="label" aria-label={t('Shared trail section')} placeholder={t('Choose a shared path')} style={{width:'100%'}} value={id} onChange={value=>{const p=paths.find(s=>s.metadata.segmentId===value)!;setId(value);setFrom(0);setTo(p.coordinates.length-1);setEditing(false);}}
-   options={paths.map(p=>({value:p.metadata.segmentId,label:`${pathTags(p.metadata).name??t('Unnamed trail')} · ${p.topology.osm?'OSM':'RockDev'} · ${p.metadata.segmentId.slice(0,8)}`}))}/>
+   options={paths.map(p=>({value:p.metadata.segmentId,label:`${pathSectionName(p.metadata,owners[p.metadata.segmentId])??t('Unnamed trail')} · ${p.topology.osm?'OSM':'RockDev'} · ${p.metadata.segmentId.slice(0,8)}`}))}/>
   {path?<><label>{t('Entry point')}<Select style={{width:'100%'}} aria-label={t('Entry point')} value={from} options={pointOptions} onChange={setFrom}/></label>
    <label>{t('Exit point')}<Select style={{width:'100%'}} aria-label={t('Exit point')} value={to} options={pointOptions} onChange={setTo}/></label>
    <Checkbox checked={reverse} onChange={e=>setReverse(e.target.checked)}>{t('Reverse direction')}</Checkbox>
