@@ -2161,6 +2161,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <div className="workspace-panel-chrome">
             <Button type="text" size="small" icon={<PanelBottomClose size={17}/>} aria-label={t("Hide side panel")}
               onClick={()=>compactLayout?changeMobileSheet('closed'):setPanelOpen(false)}>{t("Hide panel")}</Button>
+            {/* Discovery and Administration are modes, not panels: closing them returns to place browsing. */}
+            {workspace!=='places'?<Button type="text" size="small" className="workspace-mode-close" icon={<X size={17}/>}
+              aria-label={t(workspace==='discovery'?'Close Discovery':'Close Administration')} onClick={()=>changeMainView(mainView)}>{t('Close')}</Button>:null}
           </div>
           <WorkspacePanel open={taskPanel==='offline'} title={t("Offline")} onClose={()=>changeMainView(mainView)}>
             <Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>

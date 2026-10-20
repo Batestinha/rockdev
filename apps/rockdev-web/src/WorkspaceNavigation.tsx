@@ -1,9 +1,10 @@
 import {Button} from 'antd';
-import {ClipboardList,Compass,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
+import {ClipboardList,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
 import {useEffect,useRef,type ReactNode} from 'react';
 import {useLanguage} from './language.js';
 
-/** Primary destinations. Administration and preferences live in the account area; Add is an action, not a destination. */
+/** Tools opened over the map. Home ('explore') is place browsing: closing any tool returns there, so it has no menu item.
+    Administration and preferences live in the account area; Add is an action, not a destination. */
 export type TaskDestination='explore'|'work'|'paths'|'osm'|'discovery'|'offline'|'administration'|'preferences';
 type Props={destination:TaskDestination;pendingCount:number;draftCount:number;
   onDestination:(destination:TaskDestination)=>void;add?:ReactNode;
@@ -22,7 +23,6 @@ export function WorkspaceNavigation({destination,pendingCount,draftCount,onDesti
   },[menuOpen]);
   const count=(value:number)=>value>0?<span className="workspace-queue-count" aria-hidden="true">{value}</span>:null;
   const tasks=[
-    {key:'explore' as const,label:t('Explore'),icon:<Compass size={20} aria-hidden="true"/>,badge:null},
     {key:'work' as const,label:t('My work'),icon:<ClipboardList size={20} aria-hidden="true"/>,badge:count(draftCount),
       ...(draftCount?{description:t('{count} drafts',{count:draftCount})}:{})},
     {key:'paths' as const,label:t('Paths'),icon:<Route size={20} aria-hidden="true"/>,badge:null},
