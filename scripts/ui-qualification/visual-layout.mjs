@@ -60,6 +60,13 @@ try{
         await page.locator('.map-panel-switches > details[open] > summary').first().click();await page.waitForTimeout(200);
       }
       await open('/?view=map&panel=discovery');await shot('discovery');
+      // With the side panel open, the Inspect hint must stay clear of the tool row and the zoom control.
+      const inspect=page.locator('.map-toolbar .ant-btn[aria-label="Inspecionar um ponto"]');
+      const compact=await page.evaluate(()=>matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches);
+      if(!compact&&await inspect.count()){ // Phones cover the tool row with the Discovery sheet.await inspect.click();await page.mouse.move(Math.round(width/3),Math.round(height*.7));await page.waitForTimeout(300);await shot('inspect-hint');
+        for(const hint of await boxes(page,'.map-tool-hint'))for(const [name,selector] of Object.entries({toolbar:'.map-toolbar',zoom:'.maplibregl-ctrl-group'}))
+          for(const box of await boxes(page,selector))if(overlap(hint,box)>4)fail(`Inspect hint overlaps the ${name}`);
+        await inspect.click();}
       const discovery=await page.evaluate(()=>{const nav=document.querySelector('.discovery-navigation');if(!nav)return null;
         const surface=nav.closest('.rockdev-tool-rail');
         return {background:getComputedStyle(nav).backgroundColor,surface:surface?getComputedStyle(surface).backgroundColor:null,

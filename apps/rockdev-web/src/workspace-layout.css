@@ -1052,7 +1052,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     top: calc(var(--rockdev-mobile-chrome-bottom) + 6px);
     left: max(8px, env(safe-area-inset-left));
     right: max(8px, env(safe-area-inset-right));
-    z-index: 44;
+    z-index: 65; /* Opened on demand, so it sits above every sheet detent (near-full is 60) but below the header. */
     display: block;
     max-height: calc(100dvh - var(--rockdev-mobile-chrome-bottom) - 16px);
     overflow: auto;

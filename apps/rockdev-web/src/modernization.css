@@ -277,7 +277,9 @@ button,input,select,textarea { font:inherit; }
   .rockdev-map-frame .workspace-map-controls { right:var(--rd-inset-right); }
   .rockdev-map-frame .workspace-location-control { right:var(--rd-inset-right); }
   .rockdev-map-frame .workspace-map-notices { left:var(--rd-inset-left); }
-  .rockdev-map-frame .map-tool-hint { top:var(--rd-inset-top,68px); left:calc((100% + var(--rd-inset-left) - var(--rd-inset-right)) / 2); }
+  /* Where the Measure panel sits: right of the zoom control and short of the tool row (about 140px). */
+  .rockdev-map-frame .map-tool-hint { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); transform:none;
+    max-width:min(420px,calc(100% - var(--rd-inset-left) - 48px - var(--rd-inset-right) - 156px)); }
   .rockdev-map-frame .map-distance-panel { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); }
   .rockdev-map-frame .cesium-map-navigation,.rockdev-map-frame .google-map-navigation { top:var(--rd-inset-top,68px); left:var(--rd-inset-left); }
   .rockdev-map-frame .cesium-map-status { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); right:calc(var(--rd-inset-right) + 150px); }
