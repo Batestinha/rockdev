@@ -1785,6 +1785,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const mobileSearchVisible=mobileSearchOpen||filtersOpen;
   const closeMobileSearch=()=>{setMobileSearchOpen(false);setFiltersOpen(false);};
   const closeMobileAccountMenu=()=>window.dispatchEvent(new Event('topomare:close-account-menu'));
+  // After an editor closes, show what it covered; with nothing beneath, close the panel instead of leaving it empty.
+  const revealAfterEditor=()=>{
+    setCanvasTool('BROWSE');
+    if(workspace!=='places'||taskPanel||authoredTrails.open)return;
+    if(selectedPlaceId||selectedDetectorCandidateId||mapHits||mapHitDetail||detailsCoordinate||mainView==='map'&&hasSearch){
+      if(selectedPlaceId)setDetailsOpen(true);if(selectedDetectorCandidateId)setDetectorDetailsOpen(true);openSelectionCard();}
+    else{setPanelOpen(false);setSheetDetent('closed');}
+  };
   const openWorkspaceSection=(section:'discovery'|'administration')=>{
     authoredTrails.setOpen(false);authoredTrails.setEditing(false);
     setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
@@ -2192,7 +2200,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Checkbox checked={mapAppearance.twoD.approaches} onChange={event=>setMapAppearance(current=>({...current,twoD:{...current.twoD,approaches:event.target.checked}}))}>{t('Show approach paths')}</Checkbox>
               <Typography.Text type="secondary">{t('Map choices are remembered on this device.')}</Typography.Text></Space>}/>
           </WorkspacePanel>
-          {workspace==='places'?<Typography.Text type="secondary">{t("Choose a section, or select a place or candidate.")}</Typography.Text>:null}
           {mainView==='map'&&hasSearch&&(!query.trim()||useRecordSearch)?<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
             {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} includeBusted={includeBusted} filters={characteristicFilters}
             online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onPlace={showBrowsePlaceOnMap}
@@ -2343,7 +2350,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
           {/* No form exists before a proposal starts. Once started, keep it
               mounted when closed so draft fields and photo state survive. */}
-          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add boulder')} onClose={()=>{setCreateOpen(false);setCanvasTool('BROWSE');}}>
+          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add boulder')} onClose={()=>{setCreateOpen(false);revealAfterEditor();}}>
             {createdInline?<>
               <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setCanvasTool('BROWSE');setPlaceTab('media');selectMapPlace(createdInline.placeId);
@@ -2636,13 +2643,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
 
       {positionTarget?<BoulderPositionEditor key={positionTarget.placeId} place={positionTarget} open={positionOpen&&!offlinePanelOpen} mapMarker={draftMarker} onMapChange={setPositionMap}
-        onClose={()=>setPositionOpen(false)} onDone={notice=>{
+        onClose={()=>{setPositionOpen(false);revealAfterEditor();}} onDone={notice=>{
           setPositionOpen(false);setPositionTarget(undefined);
           if(notice){setActionStatus(notice);refreshPlaces();}
         }}/>:null}
       {geometryIntent?<ContainerGeometryEditor intent={geometryIntent} open={geometryOpen&&!offlinePanelOpen} online={offline.online}
         onMapChange={setGeometryMap}
-        onClose={()=>setGeometryOpen(false)} onDone={result=>{
+        onClose={()=>{setGeometryOpen(false);revealAfterEditor();}} onDone={result=>{
           setGeometryOpen(false);setGeometryIntent(undefined);
           if(result){setActionStatus(result.notice);refreshPlaces();
             if(result.place){setSelectedPlaceId(result.place.placeId);setSelectedPlaceRecord(RockdevPlaceV5Schema.parse({
