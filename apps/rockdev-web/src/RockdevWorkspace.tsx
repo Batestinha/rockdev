@@ -223,6 +223,7 @@ import {
   mapViewportNeedsUpdate,
 } from "./site-map-policy.js";
 import {themedConfirm} from './antd-feedback.js';
+import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 
 const states: RockdevPlaceLifecycle[] = [
   "POTENTIAL_UNVISITED",
@@ -243,7 +244,7 @@ const scanCoverageStorageKey='rockdev-scan-coverage-visible-v1';
 // signed permit, v9 sync, and disconnected live journeys are complete.
 const offlineFieldEnabled=import.meta.env.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true';
 const EMPTY_OFFLINE_PLACES:RockdevPlaceV5[]=[];
-const compactWorkspaceQuery='(max-width: 800px), (max-width: 1000px) and (max-height: 500px)';
+const compactWorkspaceQuery=COMPACT_WORKSPACE_QUERY;
 
 function isCompactWorkspace(){return typeof window!=="undefined"&&window.matchMedia(compactWorkspaceQuery).matches;}
 
@@ -333,7 +334,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(mainView==='browse')setBrowseVisited(true);},[mainView]);
   const explorationOrigin=useRef<{view:MainView;trigger:HTMLElement|null}>({view:workspaceReturnView(window.history.state,initialLocation().view),trigger:null});
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
-  const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches).open);
+  const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia(COMPACT_WORKSPACE_QUERY).matches).open);
   const [mapKeyOpen,setMapKeyOpen]=useState(false);
   const [routePick,setRoutePick]=useState<RoutePickTarget>();
   // Layers and Legend are separate floating panels; only one is open at a time.
@@ -1744,7 +1745,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
       t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
     action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
-  const mapBottomInset=compactLayout?64+(panelOpen?sheetHeight(sheetDetent,window.innerHeight):0):0;
+  // The bottom navigation's rendered height includes env(safe-area-inset-bottom), which a fixed 64px missed on notched phones.
+  const bottomNavigationHeight=compactLayout?document.querySelector('.workspace-bottom-navigation')?.getBoundingClientRect().height||64:0;
+  const mapBottomInset=compactLayout?bottomNavigationHeight+(panelOpen?sheetHeight(sheetDetent,window.innerHeight):0):0;
   const changeMainView=(next:MainView)=>{
     setWorkspace('places');setTaskPanel(undefined);authoredTrails.setOpen(false);authoredTrails.setEditing(false);
     setMainView(next);if(compactLayout)setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
@@ -1914,8 +1917,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
         height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
 
-      {/* Desktop shows these inside the map notice stack or at the top of the list, so they never cover either. */}
-      <div className="workspace-global-notices" data-view={mainView}>{compactLayout?globalNotices:null}</div>
+      {/* List view shows these at the top of the list and desktop maps inside the map notice stack, so they never cover either;
+          only the phone map floats them above the sheet. */}
+      <div className="workspace-global-notices" data-view={mainView}>{compactLayout&&mainView==='map'?globalNotices:null}</div>
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
         {label:t('Add boulder here'),disabled:!creatableKinds.includes('BOULDER'),reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
         {label:t('Mark scouting area here'),disabled:!creatableKinds.includes('SEARCH_AREA'),reason:t('Place creation is not available for this account'),run:()=>openCreate('SEARCH_AREA',undefined,mapContext.coordinate)},
@@ -1943,7 +1947,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
         {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
           <ExploreQuickViews value={quickView} onChange={chooseQuickView}/>
-          {!compactLayout&&mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
+          {mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
           <div className="explore-list-body" hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
@@ -2462,7 +2466,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       </Button>)}</div>
                       {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
                       {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
-                      {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
+                      {detectorError ? <Alert type="warning" showIcon message={tm(detectorError)} /> : null}
                     </Space></>:null}
         </aside>
       </div>

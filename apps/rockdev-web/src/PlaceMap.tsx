@@ -90,6 +90,7 @@ import {
 
 export type {TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
 import type {WorkspaceMapProps,TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
+import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 const EMPTY_SELECTED_NODE_IDS:readonly string[]=[];
 
 function sourceName(_catalog: RockdevMapCatalog, source: RockdevMapSource): string {
@@ -1172,7 +1173,8 @@ export function PlaceMap({
         'line-width':['case',['boolean',['get','preferred'],false],5,3]}});
       instance.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:'rockdev-access-overlay',layout:{
         'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
-        'text-font':[MAP_FONT],'text-allow-overlap':true,'text-ignore-placement':true},paint:{
+        // Labels collide normally: where several paths meet at a parking, overlapping names were drawn as an unreadable pile.
+        'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{
         'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
       source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
     source?.setData(data);
@@ -1387,7 +1389,7 @@ export function PlaceMap({
     if(!active||!instance||!node||node.nextExpansionZoom===null||lastNodeExplore.current===exploreNode?.revision)return;
     lastNodeExplore.current=exploreNode?.revision;
     const [[west,south],[east,north]]=node.bounds;
-    const mobile=window.matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches;
+    const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
     if(west===east&&south===north){
       const canvas=instance.getCanvas();
       const offset: [number,number]=mobile?[0,-Math.min(Math.max(mapBottomInset/2,48),canvas.clientHeight*.3)]:

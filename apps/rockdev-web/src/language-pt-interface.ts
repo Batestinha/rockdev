@@ -1,5 +1,7 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  'Zoom into a bounded area to load discovery candidates.':'Aproxime-se de uma área delimitada para carregar candidatos de descoberta.',
+  'Discovery candidates need an online connection.':'Os candidatos de descoberta precisam de ligação à internet.',
   'OSM test server: contributions here only change the sandbox map.':'Servidor de testes de OSM: as contribuições aqui alteram apenas o mapa de testes.',
   'This advanced place is included in RockDB automatically.':'Este local em desenvolvimento avançado é incluído automaticamente em RockDB.',
   'Advanced places appear in RockDB automatically.':'Os locais em desenvolvimento avançado aparecem automaticamente em RockDB.',

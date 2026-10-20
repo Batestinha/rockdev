@@ -28,7 +28,7 @@ button,input,select,textarea { font:inherit; }
 .app-shell-header { min-height:56px!important; background:#17382d!important; }
 .app-shell-brand h3 { font-size:20px!important; letter-spacing:-.02em; }
 .app-shell-content { background:var(--rd-canvas); }
-.workspace-task-rail { display:flex; flex-direction:column; align-items:stretch; gap:6px; }
+.workspace-task-rail { display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:6px; overflow-y:auto; }
 .workspace-task-rail .ant-btn { height:auto; min-height:48px; padding:12px; justify-content:flex-start; white-space:normal; text-align:left; font-weight:500; }
 .workspace-task-rail .ant-btn > .ant-btn-icon { flex-shrink:0; }
 .workspace-task-rail .ant-btn[aria-current="page"] { background:var(--rd-selected); color:var(--rd-primary); font-weight:650; }
@@ -91,9 +91,7 @@ button,input,select,textarea { font:inherit; }
   .workspace-view-tabs .section-navigation { margin:0; }
   .rockdev-command-bar { margin-left:196px; border:0; background:transparent; box-shadow:none; }
   .rockdev-command-bar .ant-card-body { padding:4px 0; min-height:44px; box-sizing:border-box; flex-wrap:nowrap; }
-  .workspace-command-filters { display:none; }
   .workspace-filter-toggle { display:inline-flex; }
-  .workspace-command-filters[data-open="true"] { display:flex; position:absolute; right:12px; top:56px; z-index:35; gap:8px; padding:12px; background:var(--rd-raised); border:1px solid var(--rd-border); border-radius:12px; box-shadow:0 8px 24px #10271b20; }
   .rockdev-map-workspace { margin-top:8px; gap:12px; }
   .rockdev-map-workspace.place-inventory-mode .rockdev-tool-rail { top:8px; height:auto; max-height:calc(100dvh - var(--workspace-map-top,112px) - 8px); }
   .rockdev-map-workspace:has(> .rockdev-tool-rail:not([hidden]) > .workspace-administration:not([hidden])):not(:has(> .rockdev-tool-rail > .workspace-detail-panel:not([hidden]))),
@@ -121,7 +119,7 @@ button,input,select,textarea { font:inherit; }
     .workspace-bottom-navigation .ant-btn > span:not(.ant-btn-icon):not(.workspace-queue-count) { display:none; }
     .workspace-bottom-navigation .ant-btn { gap:0; }
   }
-  .workspace-mobile-sync,.workspace-mobile-propose-fab { display:none!important; }
+  .workspace-mobile-sync{ display:none!important; }
   .workspace-mobile-view-switch { display:inline-flex; flex:0 1 auto; }
   .rockdev-command-bar .applied-filter-chips { flex-basis:100%; }
   .workspace-mobile-navigation { justify-content:flex-end; }
@@ -143,12 +141,12 @@ button,input,select,textarea { font:inherit; }
   .workspace-panel-heading-actions > .ant-btn { min-height:44px; }
   .workspace-panel-title h4 { font-size:18px; }
   .workspace-bottom-navigation + * { scroll-margin-bottom:var(--rd-navigation-inset); }
-  .rockdev-map-frame { --map-bottom-inset:calc(var(--rd-navigation-inset) + 4px); --map-action-height:0px; }
+  .rockdev-map-frame { --map-bottom-inset:calc(var(--rd-navigation-inset) + 4px); }
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="peek"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset:calc(var(--rockdev-mobile-peek-height) + var(--rd-navigation-inset) + 4px); }
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset:calc(var(--rockdev-mobile-intermediate-height) + var(--rd-navigation-inset) + 4px); }
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) .rockdev-map-frame { --map-bottom-inset:calc(var(--rockdev-mobile-near-full-height) + var(--rd-navigation-inset) + 4px); }
   .workspace-global-notices { bottom:calc(var(--rd-navigation-inset) + 12px); }
-  .workspace-global-notices[data-view="browse"] { position:static; margin:8px 12px; max-height:25dvh; }
+  .explore-list > .workspace-inline-notices { margin:0 12px; max-height:25dvh; overflow-y:auto; }
   .workflow-heading { margin-bottom:16px; }
   .workflow-heading h3 { font-size:20px; }
   .workflow-section { padding-block:16px; }
@@ -223,7 +221,7 @@ button,input,select,textarea { font:inherit; }
 }
 /* Long return targets ("Back to <place>") truncate instead of pushing Close off-screen. */
 .workspace-panel-heading-actions { min-width:0; }
-.workspace-panel-back { min-width:0; max-width:min(52vw,280px); }
+.workspace-panel-back { min-width:0; max-width:min(38vw,240px); } /* leaves the place name at least half the heading */
 .workspace-panel-back > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* Floating desktop workspace: the map fills everything below the green app bar and the
@@ -283,7 +281,6 @@ button,input,select,textarea { font:inherit; }
   .rockdev-map-frame .map-distance-panel { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); }
   .rockdev-map-frame .cesium-map-navigation,.rockdev-map-frame .google-map-navigation { top:var(--rd-inset-top,68px); left:var(--rd-inset-left); }
   .rockdev-map-frame .cesium-map-status { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); right:calc(var(--rd-inset-right) + 150px); }
-  .rockdev-map-frame .map-edge-attribution { left:var(--rd-inset-left); }
 }
 
 /* Layers and Legend: two floating pills; the open one becomes a full-width panel below the other.

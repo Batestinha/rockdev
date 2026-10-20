@@ -34,6 +34,7 @@ import {attachCesiumCameraAnchor} from './cesium-camera-anchor.js';
 import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
 import {AdmittedRootResource} from './cesium-admitted-root.js';
+import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;admittedRoot?:object;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -201,7 +202,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         }));
         resize=new ResizeObserver(()=>{if(v&&!v.isDestroyed()&&latest.current.active){v.resize();report();}});
         resize.observe(host.current!);document.addEventListener('visibilitychange',suspend);suspend();
-        const mobile=window.matchMedia('(max-width: 800px)').matches;
+        const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
         // Resource supports credits in pinned Cesium 1.146 (as used by
         // IonResource); its ConstructorOptions declaration omits that field.
         const retries=new WeakMap<Resource,number>();

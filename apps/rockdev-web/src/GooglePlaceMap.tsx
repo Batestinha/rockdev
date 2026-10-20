@@ -41,6 +41,7 @@ import {googleHitHighlight} from './google-hit-highlight.js';
 import {preserveGoogleGroundTarget} from './google-camera-anchor.js';
 import {attachGoogleOrbitInput} from './google-orbit-input.js';
 import {attachGoogleTouchInput} from './google-touch-input.js';
+import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -543,7 +544,7 @@ export function GooglePlaceMap(props: Props) {
     if(!props.active||!map.current||!node||node.nextExpansionZoom===null||focused.current.explore===props.exploreNode?.revision)return;
     focused.current.explore=props.exploreNode?.revision;
     const height=container.current?.clientHeight||700;
-    const mobile=window.matchMedia('(max-width: 800px)').matches;
+    const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
     const width=container.current?.clientWidth||1000;
     const [[west,south],[east,north]]=node.bounds;
     const usableWidth=Math.max(100,width-(mobile?48:Math.min(440,width*.4)+48));
