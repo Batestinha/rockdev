@@ -23,6 +23,7 @@
     "test:integration": "npm run test:integration:isolated",
     "test:drawpile-browser": "node apps/rockdev-web/test/drawpile-workflow-browser.mjs",
     "test:main-map-access-browser": "node apps/rockdev-web/test/main-map-access-browser.mjs",
+    "test:ui-visual-layout": "node scripts/ui-qualification/visual-layout.mjs",
     "test:access-v3-upgrade": "node --test scripts/tests/access-v3-retired-upgrade.mjs",
     "test:workspace-ui-regressions": "node scripts/tests/workspace-ui-regressions.mjs",
     "test:cesium-full-workspace": "node --import tsx scripts/tests/cesium-workspace-browser.mjs",

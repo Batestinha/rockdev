@@ -108,10 +108,11 @@ describe("compact map chrome", () => {
     expect(boundedLegend).toContain('position: static;');
     expect(cesiumStyles).toContain('display: flow-root;');
     expect(cesiumStyles).not.toContain('flex: 1 1 200px');
-    const action=declarationBlock('.rockdev-map-frame .workspace-mobile-propose-fab');
-    expect(action).toContain('position: absolute;');
-    expect(action).toContain('var(--map-bottom-inset)');
-    expect(action).toContain('var(--map-native-credit-height)');
+    // The phone propose action lives in the bottom navigation (add={mobilePropose}); the floating
+    // location button and the control column share one bottom offset so open panels end above it.
+    expect(styles).toMatch(/--map-location-bottom:\s*min\(max\(64px, calc\(var\(--map-bottom-inset\) \+ var\(--map-native-credit-height\)/u);
+    expect(styles).toMatch(/\.workspace-location-control\{[^}]*bottom:var\(--map-location-bottom\)/u);
+    expect(declarationBlock('.workspace-map-controls')).toContain('bottom: calc(var(--map-location-bottom) + var(--map-location-size) + 12px);');
     expect(workspace).toContain("add={mobilePropose}");
     expect(styles).toContain("--rd-navigation-inset");
   });

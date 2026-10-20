@@ -138,6 +138,9 @@ jobs:
         run: |
           node scripts/ui-qualification/design-system.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/design-system"
           node --import tsx scripts/ui-qualification/modernization.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/modernization"
+      - name: Rendered layout, stacking and theme consistency
+        if: matrix.engine == 'chromium'
+        run: node scripts/ui-qualification/visual-layout.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/visual-layout"
       - name: Current-schema browser and API integration
         run: |
           node scripts/ui-qualification/with-database.mjs "$RUNNER_TEMP/rockdev-ui-database" \
