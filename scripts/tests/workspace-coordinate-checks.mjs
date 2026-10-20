@@ -104,5 +104,25 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await click('.coordinate-details-panel [aria-label="Close selection"]');
   assert.equal(await evaluate("document.querySelector('.create-location-card input[id$=name]').value"),'Retained coordinate draft');
   await record('coordinate-panel-preserves-place-draft',true);
+  // The panel is a stack: Discovery opened over coordinate details covers them, Back returns, Close forgets both.
+  const visible=selector=>evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`);
+  const backLabel=()=>evaluate("[...document.querySelectorAll('#workspace-context .workspace-panel-back')].find(b=>b.getClientRects().length)?.textContent??null");
+  const openDiscovery=async()=>{await click('.workspace-menu-toggle');await eventually(()=>visible('#workspace-menu [data-destination="discovery"]'));
+    await click('#workspace-menu [data-destination="discovery"]');await eventually(()=>visible('#workspace-context .discovery-navigation'));};
+  await context(-9.1,38.43);await action('Open details');
+  await eventually(()=>evaluate("document.querySelector('.coordinate-details-panel')?.innerText.includes('38.430000')"));
+  await openDiscovery();
+  assert.equal(await visible('.coordinate-details-panel'),false,'Discovery must cover the coordinate details it was opened over');
+  assert.equal(await backLabel(),'Back to coordinate details');
+  await evaluate("[...document.querySelectorAll('#workspace-context .workspace-panel-back')].find(b=>b.getClientRects().length).dataset.stackBack='true'");
+  await click('[data-stack-back]');
+  await eventually(async()=>await visible('.coordinate-details-panel')&&!await visible('#workspace-context .discovery-navigation'));
+  assert.equal(new URL(await evaluate('location.href')).searchParams.get('panel'),null,'Back must leave Discovery');
+  await click('.coordinate-details-panel [aria-label="Close selection"]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  await openDiscovery();
+  assert.equal(await backLabel(),null,'Close must clear the panel Back history');
+  await click('#workspace-context .workspace-mode-close');await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  await record('panel-stack-coordinate-discovery-back-and-close',true);
 
 }

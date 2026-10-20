@@ -823,7 +823,7 @@ try {
       try{await click(selector);}finally{await evaluate("document.querySelector('[data-fixture-control=trusted-click]')?.removeAttribute('data-fixture-control')");}
       return;
     }
-    await eventually(()=>evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>(b.textContent===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&['Back to map','Back to list','Previous object'].includes(b.textContent))&&b.getClientRects().length>0&&!b.disabled);if(!b)return false;b.click();return true;})()`));
+    await eventually(()=>evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>(b.textContent===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(b.textContent)||b.textContent.startsWith('Back to ')))&&b.getClientRects().length>0&&!b.disabled);if(!b)return false;b.click();return true;})()`));
   }
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   // Stage visibility lives in the Filters drawer; open it around each change and close it again.
