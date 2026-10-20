@@ -7,9 +7,9 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "../services/api/src/database.js";
-import { candidatePipelineSettings, publishCandidateImport, updateCandidatePipeline } from "../services/api/src/rockdev/candidate-import-service.js";
+import { candidatePipelineSettings, importCandidateSnapshot, publishCandidateImport, updateCandidatePipeline } from "../services/api/src/rockdev/candidate-import-service.js";
 import { ESPELEO_PT_KML_URL, ESPELEO_PT_MAX_BYTES, parseEspeleoPtKml } from "../services/api/src/rockdev/espeleopt-import.js";
-import { osmCandidateRecords } from "../services/api/src/rockdev/osm-candidate-import.js";
+import { osmCandidateRecordStream } from "../services/api/src/rockdev/osm-candidate-import.js";
 
 const usage = `Usage:
   import-candidate-pipeline status
@@ -53,21 +53,25 @@ async function main() {
       const { records, skipped } = parseEspeleoPtKml(bytes.toString("utf8"));
       const result = await publishCandidateImport(pool, { contract: "topomare.rockdev.candidate-import.v1", pipeline: "ESPELEO_PT",
         sourceSha256: createHash("sha256").update(bytes).digest("hex"), sourceUrl: ESPELEO_PT_KML_URL, fetchedAt: new Date().toISOString(), records }, actor);
-      return console.info(JSON.stringify({ ...result, skipped }));
+      return console.info(JSON.stringify({ ...result, skipped, geometrySkipped: result.skipped, geometrySkippedRecords: result.skippedRecords }));
     }
     if (command === "osm") {
       const featuresPath = option("--features"), receiptPath = option("--receipt");
       if (!featuresPath || !receiptPath) throw new Error(usage);
       const receipt = OsmReceipt.parse(JSON.parse(await readFile(resolve(receiptPath), "utf8")));
-      const digest = createHash("sha256"), lines: string[] = [];
-      for await (const line of createInterface({ input: createReadStream(resolve(featuresPath)), crlfDelay: Infinity })) {
-        digest.update(`${line}\n`); lines.push(line);
-      }
+      // Two streaming passes keep memory flat: verify and count, then stage. The file is not held in memory.
+      const lines = () => createInterface({ input: createReadStream(resolve(featuresPath)), crlfDelay: Infinity });
+      const digest = createHash("sha256"), counted = osmCandidateRecordStream((async function* () {
+        for await (const line of lines()) { digest.update(`${line}\n`); yield line; }
+      })());
+      let recordCount = 0;
+      for await (const _ of counted.records) recordCount++;
       if (digest.digest("hex") !== receipt.featureSha256) throw new Error("OSM candidate features do not match their extraction receipt");
-      const { records, skipped } = osmCandidateRecords(lines);
-      const result = await publishCandidateImport(pool, { contract: "topomare.rockdev.candidate-import.v1", pipeline: "OSM_FEATURES",
-        sourceSha256: receipt.featureSha256, sourceUrl: receipt.sourceUrl, fetchedAt: receipt.snapshotAt, records }, actor);
-      return console.info(JSON.stringify({ ...result, skipped }));
+      const { records, skipped } = osmCandidateRecordStream(lines());
+      const result = await importCandidateSnapshot(pool, { contract: "topomare.rockdev.candidate-import.v1", pipeline: "OSM_FEATURES",
+        sourceSha256: receipt.featureSha256, sourceUrl: receipt.sourceUrl, fetchedAt: receipt.snapshotAt, recordCount }, records, actor,
+        { onProgress: (done, total) => { if (done % 2000 === 0 || done === total) console.error(`staged ${done}/${total}`); } });
+      return console.info(JSON.stringify({ ...result, skipped, geometrySkipped: result.skipped, geometrySkippedRecords: result.skippedRecords }));
     }
     throw new Error(usage);
   } finally { await (pool as unknown as pg.Pool).end(); }

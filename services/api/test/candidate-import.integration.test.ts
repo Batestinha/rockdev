@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {describe,it,expect} from 'vitest';
-import type {PoolClient} from 'pg';
+import pg, {type PoolClient} from 'pg';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {applyUseFeedback} from '../src/rockdev/discovery-use-feedback.js';
-import {candidatePipelineSettings,publishCandidateImport,updateCandidatePipeline} from '../src/rockdev/candidate-import-service.js';
+import {candidatePipelineSettings,importCandidateSnapshot,publishCandidateImport,updateCandidatePipeline} from '../src/rockdev/candidate-import-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function point(c:PoolClient,x:number,y:number){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326),8)::jsonb g',[x,y])).rows[0].g;}
@@ -34,8 +35,9 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
 describe.skipIf(!file)('imported candidate pipelines',()=>{
   it('publishes immutable snapshots that are visible only while the pipeline is enabled',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
-    const first=await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',1,[await f.cave('101',30800,-24790),await f.cave('102',31800,-24790)]),f.actor);
-    expect(first).toMatchObject({created:true,candidates:2,newObjects:2});
+    const original=[await f.cave('101',30800,-24790),await f.cave('102',31800,-24790)];
+    const first=await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',1,original),f.actor);
+    expect(first).toMatchObject({created:true,resumed:false,candidates:2,newObjects:2,skipped:0});
     expect(await f.current()).toEqual([]);
     await f.enable('ESPELEO_PT');
     const rows=await f.current();
@@ -45,7 +47,7 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
     expect(rows[0]!.payload).not.toHaveProperty('scannerRevision');
     expect(rows[0]!.payload.exclusionReasons).not.toContain('BOULDER_HEIGHT_UNVERIFIED');
     // The same source bytes do not create a second snapshot.
-    expect(await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',1,[await f.cave('101',30800,-24790)]),f.actor)).toMatchObject({created:false});
+    expect(await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',1,original),f.actor)).toMatchObject({created:false,resumed:false,candidates:2});
     // A later snapshot replaces the current set and keeps identity for records that stay in place.
     await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',2,[await f.cave('101',30810,-24790)]),f.actor);
     const replaced=await f.current();
@@ -81,12 +83,72 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       .toEqual([{kind:'SCOUTING_AREA',type:'EXPOSED_BEDROCK'}]);
   }));
 
-  it('rejects geometry that is invalid or too large for its scope',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  it('skips geometry that is invalid or too large and keeps the other records',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
     const huge=await polygon(c,[0,0,5000,5000]);
-    await expect(publishCandidateImport(pool,f.snapshot('OSM_FEATURES',6,[{scope:'AREA',recordKey:'way/8',areaType:'EXPOSED_BEDROCK',
-      location:await point(c,2500,2500),footprint:huge,label:'Too big',recordUrl:null,scoreAdjustment:0,details:{}}]),f.actor))
-      .rejects.toMatchObject({code:'candidate_import_geometry'});
+    const result=await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',6,[
+      {scope:'AREA',recordKey:'way/8',areaType:'EXPOSED_BEDROCK',location:await point(c,2500,2500),footprint:huge,
+        label:'Too big',recordUrl:null,scoreAdjustment:0,details:{}},
+      await f.cave('node/8',30800,-24790),
+    ]),f.actor);
+    expect(result).toMatchObject({created:true,candidates:1,skipped:1,skippedRecords:['way/8']});
+    expect((await c.query('SELECT source_record_key FROM rockdev.discovery_candidates WHERE import_snapshot_id=$1',[result.snapshotId])).rows)
+      .toEqual([{source_record_key:'node/8'}]);
+  }));
+
+  it('stages without the place lock, then holds that lock only while activating',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);
+    // Advisory locks survive the fixture's savepoint commits, so a lock taken
+    // while staging would still be held here. A second session must be able to
+    // take the place lock between batches, and must not be able to after activation.
+    const placeLockFree=async()=>{
+      const other=new pg.Client({connectionString:(await readFile(file!,'utf8')).trim()});
+      await other.connect();
+      try {
+        await other.query('BEGIN');
+        return (await other.query<{ok:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0)) ok")).rows[0]!.ok;
+      } finally { await other.query('ROLLBACK').catch(()=>undefined); await other.end(); }
+    };
+    const first=await f.cave('501',30800,-24790),second=await f.cave('502',31800,-24790);
+    let duringStaging:boolean|undefined;
+    const result=await importCandidateSnapshot(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'ESPELEO_PT',sourceSha256:sha(9),
+      sourceUrl:'https://example.test/source',fetchedAt:new Date().toISOString(),recordCount:2},(async function*(){
+      yield first; duringStaging=await placeLockFree(); yield second;
+    })(),f.actor,{batchSize:1});
+    expect(duringStaging).toBe(true);
+    expect(await placeLockFree()).toBe(false);
+    expect(result).toMatchObject({created:true,candidates:2});
+  }));
+
+  it('requeues covered places on activation and again when the pipeline is saved',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);
+    const covered=(await f.places.createBoulder(f.actor,{mutationId:randomUUID(),name:'Covered boulder',parentPlaceId:null,expectedParentAggregateRevision:null,
+      featureKind:'BOULDER',location:await point(c,30800,-24790),positionSource:'MANUAL'})).place;
+    const outside=(await f.places.createBoulder(f.actor,{mutationId:randomUUID(),name:'Outside boulder',parentPlaceId:null,expectedParentAggregateRevision:null,
+      featureKind:'BOULDER',location:await point(c,40000,-24790),positionSource:'MANUAL'})).place;
+    await c.query("UPDATE rockdev.discovery_place_match_queue SET state='MATCHED' WHERE boulder_id=ANY($1::uuid[])",[[covered.placeId,outside.placeId]]);
+    await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',8,[await f.cave('801',30800,-24790)]),f.actor);
+    const state=async(id:string)=>(await c.query<{state:string}>('SELECT state FROM rockdev.discovery_place_match_queue WHERE boulder_id=$1',[id])).rows[0]!.state;
+    expect(await state(covered.placeId)).toBe('QUEUED');
+    expect(await state(outside.placeId)).toBe('MATCHED');
+    await c.query("UPDATE rockdev.discovery_place_match_queue SET state='MATCHED' WHERE boulder_id=$1",[covered.placeId]);
+    await f.enable('ESPELEO_PT');
+    expect(await state(covered.placeId)).toBe('QUEUED');
+    expect(await state(outside.placeId)).toBe('MATCHED');
+  }));
+
+  it('resumes an interrupted import without duplicating staged records',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);
+    const records=[await f.cave('901',30800,-24790),await f.cave('902',31800,-24790)];
+    const source={contract:'topomare.rockdev.candidate-import.v1',pipeline:'ESPELEO_PT' as const,sourceSha256:sha(10),
+      sourceUrl:'https://example.test/source',fetchedAt:new Date().toISOString(),recordCount:2};
+    await expect(importCandidateSnapshot(pool,source,(async function*(){yield records[0]; throw Error('interrupted');})(),f.actor,{batchSize:1}))
+      .rejects.toThrow('interrupted');
+    const resumed=await importCandidateSnapshot(pool,source,records,f.actor,{batchSize:1});
+    expect(resumed).toMatchObject({created:false,resumed:true,candidates:2,newObjects:1,skipped:0});
+    expect((await c.query<{n:number}>('SELECT count(*)::int n FROM rockdev.candidate_import_snapshots WHERE pipeline=$1',['ESPELEO_PT'])).rows[0]!.n).toBe(1);
+    expect((await c.query("SELECT source_record_key FROM rockdev.discovery_candidates WHERE pipeline='ESPELEO_PT' ORDER BY source_record_key")).rows)
+      .toEqual([{source_record_key:'901'},{source_record_key:'902'}]);
   }));
 
   it('does not turn decisions about imported-only leads into scanner training labels',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{

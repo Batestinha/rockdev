@@ -43,38 +43,64 @@ function labelPoint(polygon:readonly (readonly Point[])[]):Point {
 }
 
 export type OsmCandidateConversion={records:CandidateImportRecord[];skipped:Record<'territory'|'size'|'tag'|'invalid',number>};
+type Skip=keyof OsmCandidateConversion['skipped'];
 
-/** Convert extracted OSM features into candidate records. Unnamed features are kept; OSM identity is the record key. */
+/** Convert one extracted OSM feature line into a candidate record, or say why it is not one. */
+function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
+  if(!line.trim())return null;
+  let json:unknown;try{json=JSON.parse(line);}catch{return 'invalid';}
+  const parsed=Feature.safeParse(json);
+  if(!parsed.success)return 'invalid';
+  const feature=parsed.data,tags=feature.properties,natural=tags.natural??'';
+  if(!LABELS[natural])return 'tag';
+  const details=Object.fromEntries(KEPT_TAGS.flatMap(key=>tags[key]?[[key,tags[key]!.slice(0,300)]]:[]));
+  const common={recordKey:feature.id,label:(tags.name??LABELS[natural]!).slice(0,200),recordUrl:`https://www.openstreetmap.org/${feature.id}`,scoreAdjustment:0,details};
+  if(feature.geometry.type==='Point'){
+    if(natural==='bare_rock')return 'tag';
+    if(!inPortugal(feature.geometry.coordinates))return 'territory';
+    return CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:feature.geometry,footprint:null,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
+  }
+  if(natural==='cave_entrance')return 'tag';
+  const polygons=feature.geometry.coordinates as Point[][][];
+  const polygon=polygons.reduce((best,next)=>polygonArea(next)>polygonArea(best)?next:best);
+  const area=polygonArea(polygon),location=labelPoint(polygon);
+  if(!inPortugal(location))return 'territory';
+  const footprint={type:'Polygon',coordinates:polygon};
+  if(natural==='bare_rock'){
+    if(area<BEDROCK_AREA_SQUARE_METRES.minimum||area>BEDROCK_AREA_SQUARE_METRES.maximum)return 'size';
+    return CandidateImportRecordSchema.parse({...common,scope:'AREA',areaType:'EXPOSED_BEDROCK',location:{type:'Point',coordinates:location},footprint});
+  }
+  if(area<1||area>MAX_DIRECT_AREA_SQUARE_METRES)return 'size';
+  return CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:{type:'Point',coordinates:location},footprint,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
+}
+
+/**
+ * Stream extracted OSM features as candidate records. Unnamed features are kept; OSM identity is the record key,
+ * and a repeated identity keeps its first record. `skipped` fills in as the stream is read.
+ */
+export function osmCandidateRecordStream(lines:Iterable<string>|AsyncIterable<string>) {
+  const skipped:OsmCandidateConversion['skipped']={territory:0,size:0,tag:0,invalid:0},keys=new Set<string>();
+  async function* records(){
+    for await(const line of lines){
+      const result=osmCandidateRecord(line);
+      if(result===null)continue;
+      if(typeof result==='string'){skipped[result]++;continue;}
+      if(keys.has(result.recordKey)){skipped.invalid++;continue;}
+      keys.add(result.recordKey);yield result;
+    }
+  }
+  return {records:records(),skipped};
+}
+
+/** Convert extracted OSM features held in memory. */
 export function osmCandidateRecords(lines:Iterable<string>):OsmCandidateConversion {
   const records:CandidateImportRecord[]=[],skipped={territory:0,size:0,tag:0,invalid:0},keys=new Set<string>();
   for(const line of lines){
-    if(!line.trim())continue;
-    const parsed=Feature.safeParse(JSON.parse(line));
-    if(!parsed.success){skipped.invalid++;continue;}
-    const feature=parsed.data,tags=feature.properties,natural=tags.natural??'';
-    if(!LABELS[natural]){skipped.tag++;continue;}
-    const details=Object.fromEntries(KEPT_TAGS.flatMap(key=>tags[key]?[[key,tags[key]!.slice(0,300)]]:[]));
-    const common={recordKey:feature.id,label:(tags.name??LABELS[natural]!).slice(0,200),recordUrl:`https://www.openstreetmap.org/${feature.id}`,scoreAdjustment:0,details};
-    if(feature.geometry.type==='Point'){
-      if(natural==='bare_rock'){skipped.tag++;continue;}
-      if(!inPortugal(feature.geometry.coordinates)){skipped.territory++;continue;}
-      records.push(CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:feature.geometry,footprint:null,uncertaintyMetres:POINT_UNCERTAINTY_METRES}));
-    }else{
-      if(natural==='cave_entrance'){skipped.tag++;continue;}
-      const polygons=feature.geometry.coordinates as Point[][][];
-      const polygon=polygons.reduce((best,next)=>polygonArea(next)>polygonArea(best)?next:best);
-      const area=polygonArea(polygon),location=labelPoint(polygon);
-      if(!inPortugal(location)){skipped.territory++;continue;}
-      const footprint={type:'Polygon',coordinates:polygon};
-      if(natural==='bare_rock'){
-        if(area<BEDROCK_AREA_SQUARE_METRES.minimum||area>BEDROCK_AREA_SQUARE_METRES.maximum){skipped.size++;continue;}
-        records.push(CandidateImportRecordSchema.parse({...common,scope:'AREA',areaType:'EXPOSED_BEDROCK',location:{type:'Point',coordinates:location},footprint}));
-      }else{
-        if(area<1||area>MAX_DIRECT_AREA_SQUARE_METRES){skipped.size++;continue;}
-        records.push(CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:{type:'Point',coordinates:location},footprint,uncertaintyMetres:POINT_UNCERTAINTY_METRES}));
-      }
-    }
-    if(keys.has(feature.id)){records.pop();skipped.invalid++;}else keys.add(feature.id);
+    const result=osmCandidateRecord(line);
+    if(result===null)continue;
+    if(typeof result==='string'){skipped[result]++;continue;}
+    if(keys.has(result.recordKey)){skipped.invalid++;continue;}
+    keys.add(result.recordKey);records.push(result);
   }
   return {records,skipped};
 }

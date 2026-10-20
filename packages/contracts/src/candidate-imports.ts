@@ -37,6 +37,14 @@ export const CandidateImportSnapshotSchema = z.object({
 }).strict().refine(s => new Set(s.records.map(r => r.recordKey)).size === s.records.length, "record keys must be unique");
 export type CandidateImportSnapshot = z.infer<typeof CandidateImportSnapshotSchema>;
 
+/** A snapshot's identity and size, for imports that stream their records instead of holding them in memory. */
+export const CandidateImportSourceSchema = z.object({
+  contract: z.literal("topomare.rockdev.candidate-import.v1"), pipeline: ImportedCandidatePipelineSchema,
+  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500), fetchedAt: IsoDateTimeSchema,
+  recordCount: z.number().int().nonnegative().max(200_000),
+}).strict();
+export type CandidateImportSource = z.infer<typeof CandidateImportSourceSchema>;
+
 export const CandidatePipelineSettingsSchema = z.object({
   pipelines: z.array(z.object({
     key: CandidatePipelineSchema, label: z.string(), labelPolicy: z.enum(["SCANNER", "PRESENCE_VIA_SCANNER", "NONE"]),

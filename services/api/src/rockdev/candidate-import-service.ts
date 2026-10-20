@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {CandidateImportSnapshotSchema,CandidatePipelineSettingsSchema,CandidatePipelineUpdateSchema,
+import {CandidateImportRecordSchema,CandidateImportSnapshotSchema,CandidateImportSourceSchema,CandidatePipelineSettingsSchema,CandidatePipelineUpdateSchema,
   type CandidateImportRecord,type ImportedCandidatePipeline} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
@@ -13,40 +13,106 @@ const RECORD_MOVE_METRES=50;
 const MAX_DIRECT_AREA_SQUARE_METRES=100_000;
 const MAX_AREA_SQUARE_METRES=2_000_000;
 
+/** Records written per staging transaction. Each batch commits on its own and never blocks place editing. */
+const STAGING_BATCH=200;
+const importLock=(pipeline:ImportedCandidatePipeline)=>`SELECT pg_advisory_xact_lock(hashtextextended('rockdev:candidate-import:${pipeline}',0))`;
+
+export type CandidateImportResult={snapshotId:string;created:boolean;resumed:boolean;candidates:number;newObjects:number;excluded:number;
+  skipped:number;skippedRecords:string[]};
+
 /**
- * Publish one immutable snapshot of an external dataset as candidates and
- * make it current. Re-publishing the same source bytes is idempotent.
+ * Publish one immutable snapshot of an external dataset as candidates and make it current.
+ *
+ * Staging writes the snapshot in short batches under a per-pipeline lock. Staged
+ * candidates stay invisible, because readers only see a pipeline's activated
+ * snapshot, so staging never takes the physical-place lock that place creation
+ * and editing share. An interrupted import resumes from its committed batches.
+ * Activation is one short transaction under that lock: it makes the snapshot
+ * current and queues the places its footprints cover for matching, as a
+ * completed scan does. Re-publishing the same source bytes is idempotent.
  */
-export async function publishCandidateImport(pool:DatabasePool,raw:unknown,actor:string|null=null,client?:PoolClient) {
-  const snapshot=CandidateImportSnapshotSchema.parse(raw);
-  return discoveryTransaction(pool,async c=>{
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknown,records:Iterable<unknown>|AsyncIterable<unknown>,
+  actor:string|null=null,options:{batchSize?:number;onProgress?:(processed:number,total:number)=>void}={}):Promise<CandidateImportResult> {
+  const source=CandidateImportSourceSchema.parse(rawSource),batchSize=options.batchSize??STAGING_BATCH;
+  const opened=await discoveryTransaction(pool,async c=>{
+    await c.query(importLock(source.pipeline));
     const pipeline=(await c.query<{default_score:number;label:string;attribution:string|null}>(
-      'SELECT default_score,label,attribution FROM rockdev.candidate_pipelines WHERE key=$1 FOR UPDATE',[snapshot.pipeline])).rows[0];
+      'SELECT default_score,label,attribution FROM rockdev.candidate_pipelines WHERE key=$1',[source.pipeline])).rows[0];
     if(!pipeline)discoveryFail('candidate_pipeline_missing','Unknown candidate pipeline');
-    const existing=(await c.query<{id:string}>('SELECT id FROM rockdev.candidate_import_snapshots WHERE pipeline=$1 AND source_sha256=$2',
-      [snapshot.pipeline,snapshot.sourceSha256])).rows[0];
-    if(existing){await activate(c,snapshot.pipeline,existing.id);return {snapshotId:existing.id,created:false,candidates:0,newObjects:0,excluded:0};}
+    const existing=(await c.query<{id:string;feature_count:number;activated:boolean}>(`SELECT s.id,s.feature_count,
+        EXISTS(SELECT 1 FROM rockdev.candidate_import_activations a WHERE a.snapshot_id=s.id) activated
+      FROM rockdev.candidate_import_snapshots s WHERE s.pipeline=$1 AND s.source_sha256=$2`,[source.pipeline,source.sourceSha256])).rows[0];
+    if(existing&&existing.feature_count!==source.recordCount)discoveryFail('candidate_import_count','The same source bytes were staged with a different record count');
     const previous=(await c.query<{snapshot_id:string}>(`SELECT snapshot_id FROM rockdev.candidate_import_activations
-      WHERE pipeline=$1 ORDER BY id DESC LIMIT 1`,[snapshot.pipeline])).rows[0]?.snapshot_id??null;
+      WHERE pipeline=$1 AND snapshot_id<>coalesce($2::uuid,'00000000-0000-0000-0000-000000000000') ORDER BY id DESC LIMIT 1`,
+      [source.pipeline,existing?.id??null])).rows[0]?.snapshot_id??null;
+    if(existing)return {pipeline,previous,snapshotId:existing.id,created:false,activated:existing.activated};
     const snapshotId=randomUUID();
     await c.query(`INSERT INTO rockdev.candidate_import_snapshots(id,pipeline,source_sha256,feature_count,receipt,created_by)
-      VALUES($1,$2,$3,$4,$5,$6)`,[snapshotId,snapshot.pipeline,snapshot.sourceSha256,snapshot.records.length,
-      JSON.stringify({contract:snapshot.contract,sourceUrl:snapshot.sourceUrl,fetchedAt:snapshot.fetchedAt}),actor]);
-    let newObjects=0,excluded=0;
-    for(const record of snapshot.records){
-      const result=await publishRecord(c,{pipeline:snapshot.pipeline,snapshotId,previous,sourceSha256:snapshot.sourceSha256,
-        defaultScore:pipeline.default_score,attribution:pipeline.attribution??pipeline.label,record});
-      newObjects+=Number(result.newObject);excluded+=Number(result.excluded);
+      VALUES($1,$2,$3,$4,$5,$6)`,[snapshotId,source.pipeline,source.sourceSha256,source.recordCount,
+      JSON.stringify({contract:source.contract,sourceUrl:source.sourceUrl,fetchedAt:source.fetchedAt}),actor]);
+    return {pipeline,previous,snapshotId,created:true,activated:false};
+  });
+  const {snapshotId}=opened;
+  let newObjects=0,skipped=0,processed=0;const skippedRecords:string[]=[],keys=new Set<string>();
+  // A snapshot that was activated before is complete; making it current again needs no staging.
+  if(!opened.activated){
+    let batch:CandidateImportRecord[]=[];
+    const flush=async()=>{
+      if(!batch.length)return;
+      const records=batch;batch=[];
+      await discoveryTransaction(pool,async c=>{
+        await c.query(importLock(source.pipeline));
+        const staged=new Set((await c.query<{key:string}>(`SELECT source_record_key key FROM rockdev.discovery_candidates
+          WHERE import_snapshot_id=$1 AND source_record_key=ANY($2::text[])`,[snapshotId,records.map(r=>r.recordKey)])).rows.map(r=>r.key));
+        for(const record of records){
+          if(staged.has(record.recordKey))continue;
+          const result=await publishRecord(c,{pipeline:source.pipeline,snapshotId,previous:opened.previous,sourceSha256:source.sourceSha256,
+            defaultScore:opened.pipeline.default_score,attribution:opened.pipeline.attribution??opened.pipeline.label,record});
+          if(result.skipped){skipped++;if(skippedRecords.length<20)skippedRecords.push(record.recordKey);}
+          else newObjects+=Number(result.newObject);
+        }
+      });
+      options.onProgress?.(processed,source.recordCount);
+    };
+    for await(const raw of records){
+      const record=CandidateImportRecordSchema.parse(raw);
+      if(keys.has(record.recordKey))discoveryFail('candidate_import_duplicate',`Record key ${record.recordKey} appears twice`);
+      keys.add(record.recordKey);processed++;
+      if(processed>source.recordCount)discoveryFail('candidate_import_count','The source supplied more records than it declared');
+      batch.push(record);if(batch.length>=batchSize)await flush();
     }
-    await activate(c,snapshot.pipeline,snapshotId);
-    return {snapshotId,created:true,candidates:snapshot.records.length,newObjects,excluded};
-  },client);
+    await flush();
+    if(processed!==source.recordCount)discoveryFail('candidate_import_count','The source supplied fewer records than it declared');
+  }
+  return discoveryTransaction(pool,async c=>{
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+    await activate(c,source.pipeline,snapshotId);
+    await queueCoveredPlaces(c,snapshotId);
+    const counts=(await c.query<{candidates:number;excluded:number}>(`SELECT count(*)::int candidates,count(*) FILTER(WHERE excluded)::int excluded
+      FROM rockdev.discovery_candidates WHERE import_snapshot_id=$1`,[snapshotId])).rows[0]!;
+    return {snapshotId,created:opened.created,resumed:!opened.created&&!opened.activated,...counts,newObjects,skipped,skippedRecords};
+  });
+}
+
+/** Publish a snapshot held in memory. Large datasets stream through importCandidateSnapshot instead. */
+export async function publishCandidateImport(pool:DatabasePool,raw:unknown,actor:string|null=null) {
+  const {records,...source}=CandidateImportSnapshotSchema.parse(raw);
+  return importCandidateSnapshot(pool,{...source,recordCount:records.length},records,actor);
 }
 
 async function activate(c:PoolClient,pipeline:ImportedCandidatePipeline,snapshotId:string) {
   const current=(await c.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.candidate_import_activations WHERE pipeline=$1 ORDER BY id DESC LIMIT 1',[pipeline])).rows[0];
   if(current?.snapshot_id!==snapshotId)await c.query('INSERT INTO rockdev.candidate_import_activations(pipeline,snapshot_id) VALUES($1,$2)',[pipeline,snapshotId]);
+}
+
+/** Queue every place a snapshot's footprints cover for matching, as completing a scan does. Callers hold the physical-place lock. */
+async function queueCoveredPlaces(c:PoolClient,snapshotId:string) {
+  await c.query(`INSERT INTO rockdev.discovery_place_match_queue(boulder_id)
+    SELECT DISTINCT b.id FROM rockdev.discovery_candidates c JOIN rockdev.boulders b ON b.location && c.footprint AND ST_Covers(c.footprint,b.location)
+    WHERE c.import_snapshot_id=$1 AND c.kind=b.feature_kind AND b.place_epoch=2 AND b.tombstoned_at IS NULL
+      AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
+    ON CONFLICT(boulder_id) DO UPDATE SET state='QUEUED',updated_at=clock_timestamp()`,[snapshotId]);
 }
 
 async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipeline;snapshotId:string;previous:string|null;sourceSha256:string;
@@ -59,7 +125,8 @@ async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipel
       AND ST_Area(g::geography) BETWEEN 1 AND $4 valid FROM input`,
     [point,record.footprint?JSON.stringify(record.footprint):null,record.scope==='DIRECT'?record.uncertaintyMetres:1,
       record.scope==='AREA'?MAX_AREA_SQUARE_METRES:MAX_DIRECT_AREA_SQUARE_METRES])).rows[0]!;
-  if(!shape.valid)discoveryFail('candidate_import_geometry',`Record ${record.recordKey} has invalid or oversized geometry`);
+  // One malformed record of a national dataset is reported, not allowed to abort the rest.
+  if(!shape.valid)return {skipped:true as const,newObject:false,excluded:false};
   // A record keeps its physical identity across snapshots unless it moved.
   const kept=input.previous?(await c.query<{object_id:string}>(`SELECT c.object_id FROM rockdev.discovery_candidates c
     WHERE c.import_snapshot_id=$1 AND c.source_record_key=$2 AND ST_DWithin(c.location::geography,ST_GeomFromGeoJSON($3)::geography,$4)`,
@@ -82,7 +149,7 @@ async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipel
     VALUES($1,$2,NULL,$3,$4,'EXTERNAL',$5,$6,$7,ST_GeomFromGeoJSON($8),ST_GeomFromGeoJSON($9),$10,$11,$12,$5,$13,$3)`,
     [candidateId,objectId,record.recordKey,kind,input.pipeline,record.recordUrl??record.recordKey,input.sourceSha256,point,shape.footprint,
       score,JSON.stringify(payload),exclusions.length>0,input.snapshotId]);
-  return {newObject:!match,excluded:exclusions.length>0};
+  return {skipped:false as const,newObject:!match,excluded:exclusions.length>0};
 }
 
 export async function candidatePipelineSettings(db:DiscoveryDatabase) {
@@ -102,6 +169,10 @@ export async function updateCandidatePipeline(pool:DatabasePool,actor:string,raw
     const result=await c.query(`UPDATE rockdev.candidate_pipelines SET enabled=$3,revision=revision+1,updated_by=$4,updated_at=clock_timestamp()
       WHERE key=$1 AND revision=$2`,[request.key,request.expectedRevision,request.enabled,actor]);
     if(!result.rowCount)discoveryFail('candidate_pipeline_revision','Pipeline settings changed; reload before saving');
+    // Showing or hiding a pipeline changes which footprints places can match.
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+    const active=(await c.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.candidate_import_activations WHERE pipeline=$1 ORDER BY id DESC LIMIT 1',[request.key])).rows[0];
+    if(active)await queueCoveredPlaces(c,active.snapshot_id);
     await c.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
       VALUES($1,'rockdev.discovery.pipeline.configured','rockdev.discovery',$2,$3)`,[actor,randomUUID(),JSON.stringify(request)]);
     return candidatePipelineSettings(c);
