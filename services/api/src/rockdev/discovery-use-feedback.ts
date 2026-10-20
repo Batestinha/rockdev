@@ -92,7 +92,14 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
       (await nearbyDirectCandidates(c,truth.observation.location,policy.manualMatchDistanceMetres,truth.observation.kind,row.object_id)).length) {
       await finish('NEAR_CANDIDATE','Nearby direct evidence needs an explicit object association; no duplicate missed-positive label');continue;
     }
-    if(pointCloud){const outcome=await capturePointFeedback(c,row.object_id,row.observation_id);await finish(outcome.state,outcome.detail);continue;}
+    // Imported leads teach the scanner only through co-located scanner evidence,
+    // and never as absence or as a missed detection.
+    const labels=(await c.query<{policy:'SCANNER'|'PRESENCE_VIA_SCANNER'|'NONE'}>('SELECT rockdev.discovery_object_label_policy($1) policy',[row.object_id])).rows[0]!.policy;
+    if(labels==='NONE'||(labels==='PRESENCE_VIA_SCANNER'&&truth.presence!=='PRESENT')){
+      await finish('UNUSABLE','Imported lead decisions do not teach the scanner without its own positive scanner evidence');continue;
+    }
+    if(labels==='PRESENCE_VIA_SCANNER'&&!pointCloud){await finish('UNUSABLE','Imported lead presence is used only with point-cloud scanner evidence');continue;}
+    if(pointCloud){const outcome=await capturePointFeedback(c,row.object_id,row.observation_id,{missedDetections:labels==='SCANNER'});await finish(outcome.state,outcome.detail);continue;}
     const scenes=await c.query<{id:string}>(`SELECT id FROM rockdev.discovery_scenes WHERE ST_Covers(bounds,ST_GeomFromGeoJSON($1))
       ORDER BY (partition='TRAIN') DESC,created_at DESC,id LIMIT 16`,[JSON.stringify(truth.observation.location)]);
     let applied=0,heldOut=false;

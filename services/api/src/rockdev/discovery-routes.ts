@@ -15,7 +15,7 @@ import {
   DiscoverySourceRegistrationSchema,
   RockdevGeoJsonPolygonSchema, Sha256Schema,
   DiscoveryWorkerProgressSchema,
-  type RockdevPermissionKey,
+  type RockdevPermissionKey, type DiscoveryCandidate,
 } from "@topomare/rockdev-contracts";
 import type { RockdevActor, PlatformCredential } from "../platform-rockdev-authorization-provider.js";
 import type { DatabasePool } from "../database.js";
@@ -43,6 +43,14 @@ import {commandScanningSelection,completeScanningSourceRefresh,configureScanning
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
   operation:(actor:RockdevActor,credential:PlatformCredential)=>Promise<T>)=>Promise<T|FastifyReply>;
 const Id=z.object({id:UuidSchema}).strict();
+/** Contract 9 and earlier describe scanner evidence only. Imported-only
+ * candidates require contract 10; scanner candidates drop the new fields. */
+function scannerCompatibleCandidate(candidate:DiscoveryCandidate) {
+  if((candidate.pipeline??'LIDAR_SCANNER')!=='LIDAR_SCANNER'||!candidate.metrics||candidate.evidence.some(e=>e.jobId===null&&e.candidateId===candidate.candidateId))return undefined;
+  const {pipeline:_p,areaType:_a,origin:_o,areaFeedback:_f,...scanner}=candidate;
+  return {...scanner,metrics:candidate.metrics,modalities:candidate.modalities.filter(m=>m!=='EXTERNAL'),
+    evidence:candidate.evidence.filter(e=>e.jobId!==null).map(({pipeline:_e,...e})=>e)};
+}
 const Modality=z.literal("LIDAR");
 
 export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;places:RockdevPlaceService;
@@ -204,21 +212,27 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
     // Negotiate the expanded response on the existing independently authorized
     // read operation, just as place details negotiate their detail contract.
-    const {detailContract,...query}=z.object({detailContract:z.enum(['8','9']).optional()}).passthrough().parse(request.query);
-    const page=await service.map(query,signal);if(detailContract==='9')return page;
-    const compatible={...page,candidates:page.candidates.filter(c=>!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(c.candidateKind)).map(({detectionEvidence:_e,...c})=>c)};
+    const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
+    const page=await service.map(query,signal,{footprints:detailContract==='10'&&geometry==='footprint'});if(detailContract==='10')return page;
+    const scanner={...page,candidates:page.candidates.filter(c=>(c.pipeline??'LIDAR_SCANNER')==='LIDAR_SCANNER')
+      .map(({pipeline:_p,areaType:_a,origin:_o,footprint:_f,...c})=>({...c,modalities:c.modalities.filter(m=>m!=='EXTERNAL')}))};
+    if(detailContract==='9')return scanner;
+    const compatible={...scanner,candidates:scanner.candidates.filter(c=>!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(c.candidateKind)).map(({detectionEvidence:_e,...c})=>c)};
     if(detailContract==='8')return compatible;
     return {...compatible,candidates:compatible.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
   }));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>{
     const query=z.union([
       z.object({detail:z.literal('point-excerpt'),sha256:Sha256Schema}).strict(),
-      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.enum(['8','9']).optional()}).strict(),
+      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.enum(['8','9','10']).optional()}).strict(),
     ]).parse(request.query);
     reply.header('cache-control','private, no-store');
     if('detail' in query)return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
-    const candidate=await service.candidate(Id.parse(request.params).id,['8','9'].includes(query.detailContract??''));
-    if(!candidate)return reply.code(404).send({error:'candidate_missing'});
+    const current=await service.candidate(Id.parse(request.params).id,['8','9','10'].includes(query.detailContract??''));
+    if(!current)return reply.code(404).send({error:'candidate_missing'});
+    if(query.detailContract==='10')return current;
+    const candidate=scannerCompatibleCandidate(current);
+    if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
     if(query.detailContract==='9')return candidate;
     if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
     const {detectionEvidence:_e,...previous}=candidate;
@@ -229,8 +243,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     const {rockfallFeedback:_,...legacy}=compatible;return legacy;
   });
   route('get','/v7/rockdev/detector/candidates/:id','rockdev.view',async(request,reply)=>{
-    const candidate=await service.candidate(Id.parse(request.params).id,true);
-    if(!candidate)return reply.code(404).send({error:'candidate_missing'});
+    const current=await service.candidate(Id.parse(request.params).id,true);
+    if(!current)return reply.code(404).send({error:'candidate_missing'});
+    const candidate=scannerCompatibleCandidate(current);
+    if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
     if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
     const {detectionEvidence:_e,scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
   });

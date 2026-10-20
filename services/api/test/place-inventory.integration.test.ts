@@ -33,14 +33,14 @@ describe.skipIf(!file)('written place inventory against PostGIS',()=>{
       ]);
       expect((await service.inventory(actor,{})).entries).toMatchObject([
         {recordType:'PLACE',placeId:region},
-        {recordType:'CANDIDATE',candidateId:candidate,kind:'LOW_CLIFF',name:'Potential climbing feature',parentPlaceId:region,jobId:job,
+        {recordType:'CANDIDATE',candidateId:candidate,kind:'LOW_CLIFF',name:'Potential boulder',parentPlaceId:region,jobId:job,
           breadcrumbs:[{placeId:region,name:'Inventory region'}]},
       ]);
       expect((await service.inventory(actor,{kind:'LOW_CLIFF',lifecycle:'UNREVIEWED'})).entries).toMatchObject([
         {recordType:'CANDIDATE',candidateId:candidate},
       ]);
-      expect((await service.inventory(actor,{q:'climbing feature',lifecycle:'UNREVIEWED'})).entries)
-        .toMatchObject([{recordType:'CANDIDATE',candidateId:candidate,name:'Potential climbing feature'}]);
+      expect((await service.inventory(actor,{q:'potential boulder',lifecycle:'UNREVIEWED'})).entries)
+        .toMatchObject([{recordType:'CANDIDATE',candidateId:candidate,name:'Potential boulder'}]);
       expect((await service.inventory(actor,{q:'nonexistent',includeCandidates:false})).entries).toEqual([]);
       expect((await service.inventory(actor,{q:'Inventory region',includeCandidates:false})).entries)
         .toMatchObject([{recordType:'PLACE',placeId:region}]);

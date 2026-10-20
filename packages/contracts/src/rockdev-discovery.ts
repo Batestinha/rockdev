@@ -2,9 +2,10 @@ import {ScannerDetectionEvidenceV1Schema} from './scanner-detectors.js';
 import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import {ImageryOverviewPayloadSchema,ImageryOverviewReceiptSchema} from './rockdev-imagery-overviews.js';
 import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
-import {DiscoveryRockfallFeedbackSchema} from './rockdev-discovery-feedback.js';
+import {DiscoveryAreaFeedbackSchema,DiscoveryRockfallFeedbackSchema} from './rockdev-discovery-feedback.js';
 import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
 import { z } from "zod";
+import { DiscoveryAreaTypeSchema } from "./discovery-area-types.js";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { GeologicalAssessmentSchema, GeologicalGateDecisionSchema } from "./rockdev-geology.js";
@@ -17,6 +18,16 @@ import {
 
 export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
+export const CandidatePipelineSchema = z.enum(["LIDAR_SCANNER", "ESPELEO_PT", "OSM_FEATURES"]);
+export type CandidatePipeline = z.infer<typeof CandidatePipelineSchema>;
+/** Evidence modality of a candidate; imported records are EXTERNAL. */
+export const CandidateModalitySchema = z.enum(["LIDAR", "VISUAL", "EXTERNAL"]);
+export const CandidateOriginSchema = z.object({
+  pipeline: CandidatePipelineSchema.exclude(["LIDAR_SCANNER"]), label: z.string().min(1).max(200),
+  recordUrl: z.string().url().max(500).nullable(), attribution: z.string().min(1).max(200),
+  details: z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()])).refine(v => Object.keys(v).length <= 24),
+}).strict();
+export type CandidateOrigin = z.infer<typeof CandidateOriginSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
 export const DiscoveryPointMeasurementStatusSchema=z.object({
   contract:z.literal('topomare.rockdev.point-measurement-status.v2'),
@@ -173,7 +184,9 @@ export const DiscoveryMapMarkerSchema = z.object({
   detectionEvidence:ScannerDetectionEvidenceV1Schema.optional(),
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
-  modalities: z.array(DiscoveryModalitySchema).min(1).max(2), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
+  modalities: z.array(CandidateModalitySchema).min(1).max(3), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
+  pipeline: CandidatePipelineSchema.optional(), areaType: DiscoveryAreaTypeSchema.optional(),
+  origin: CandidateOriginSchema.optional(), footprint: RockdevGeoJsonPolygonSchema.optional(),
 }).strict();
 export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
 export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
@@ -182,13 +195,14 @@ export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
   pointExcerpt:DiscoveryPointExcerptSchema.optional(),
   pointExcerptOmission:z.enum(['CELL_BYTE_LIMIT','INSUFFICIENT_POINTS']).optional(),
   rockfallFeedback:DiscoveryRockfallFeedbackSchema.optional(),
+  areaFeedback:DiscoveryAreaFeedbackSchema.optional(),
   reviewedPlaceId: UuidSchema.nullable(),
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
-  metrics: DiscoveryMetricsSchema, reasonCodes: z.array(z.string()).max(128), reviewFlags: z.array(z.string()).max(128),
+  metrics: DiscoveryMetricsSchema.nullable(), reasonCodes: z.array(z.string()).max(128), reviewFlags: z.array(z.string()).max(128),
   geology: GeologicalAssessmentSchema, geologicalGate: GeologicalGateDecisionSchema,
   excluded: z.boolean(), exclusionReasons: z.array(z.string()).max(64),
-  evidence: z.array(z.object({ candidateId: UuidSchema, jobId: UuidSchema, modality: DiscoveryModalitySchema,
-    engine: z.string(), sourceId: z.string(), sourceSha256: Sha256Schema, score: z.number().min(0).max(1),
+  evidence: z.array(z.object({ candidateId: UuidSchema, jobId: UuidSchema.nullable(), modality: CandidateModalitySchema,
+    pipeline: CandidatePipelineSchema.optional(), engine: z.string(), sourceId: z.string(), sourceSha256: Sha256Schema, score: z.number().min(0).max(1),
     createdAt: IsoDateTimeSchema,
   }).strict()).max(100),
   observationRevision: z.number().int().nonnegative(), createdAt: IsoDateTimeSchema,

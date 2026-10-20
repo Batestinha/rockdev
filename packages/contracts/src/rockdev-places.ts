@@ -1,3 +1,4 @@
+import { SearchAreaProspectSchema } from "./discovery-area-types.js";
 import { z } from "zod";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 import {
@@ -240,7 +241,9 @@ export const RockdevPlaceV5Schema = z.union([
   RockdevPlaceV4Schema.options[0].innerType().extend({
     footprint:RockdevGeoJsonPolygonSchema,
     characteristics: z.array(CharacteristicReadValueSchema).max(32),
+    prospect: SearchAreaProspectSchema.optional(),
   }).superRefine((place, context) => {
+    if (place.prospect && place.kind !== "SEARCH_AREA") context.addIssue({code:"custom", message:"only search areas describe a prospect"});
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
     if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
     if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});

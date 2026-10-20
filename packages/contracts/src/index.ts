@@ -75,6 +75,8 @@ export * from "./lneg-sheet-legend.js";
 export * from "./rockdev-discovery-learning.js";
 export * from "./rockdev-discovery-learning-evidence.js";
 export * from "./rockdev-discovery.js";
+export * from "./candidate-imports.js";
+export * from "./discovery-area-types.js";
 export * from "./rockdev-search.js";
 export * from "./rockdev-discovery-progress.js";
 export * from "./rockdev-discovery-priority.js";

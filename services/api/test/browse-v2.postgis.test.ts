@@ -48,9 +48,9 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
       expect(all.nodes.filter(node=>node.kind==="PHOTO")).toHaveLength(1);
       expect(all.nodes.filter(node=>node.kind==="PROBLEM")).toHaveLength(2);
       expect(all.nodes.find(node=>node.nodeId===`candidate:${object}`)?.path.map(part=>part.name))
-        .toEqual(["Candidate review","Potential climbing feature"]);
-      expect((await browse.page({q:"climbing feature",mode:"FLAT",characteristicFilters:[]})).nodes)
-        .toMatchObject([{candidateId:candidate,name:"Potential climbing feature"}]);
+        .toEqual(["Candidate review","Potential boulder"]);
+      expect((await browse.page({q:"potential boulder",mode:"FLAT",characteristicFilters:[]})).nodes)
+        .toMatchObject([{candidateId:candidate,name:"Potential boulder"}]);
       expect((await browse.page({kind:"LOW_CLIFF",stage:"UNREVIEWED",mode:"FLAT",characteristicFilters:[]})).nodes)
         .toMatchObject([{candidateId:candidate}]);
       expect(all.nodes.find(node=>node.problemId===landing.lineId)?.path.map(part=>part.kind)).toEqual(["REGION","AREA","SECTOR","BOULDER","PHOTO","PROBLEM"]);

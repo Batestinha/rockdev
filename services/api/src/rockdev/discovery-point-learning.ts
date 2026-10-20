@@ -26,7 +26,7 @@ export function pointFeedbackPartition(x:number,y:number) {
 
 /** Uses the existing ordinary-place observation queue for every contributor.
  * Predictions, passive views and incomplete windows cannot create labels. */
-export async function capturePointFeedback(c:PoolClient,objectId:string,observationId:string) {
+export async function capturePointFeedback(c:PoolClient,objectId:string,observationId:string,options:{missedDetections?:boolean}={}) {
   const found=(await c.query<{candidate_id:string;source_sha256:string;kind:'BOULDER'|'LOW_CLIFF';presence:boolean;
     features:number[];feature_schema:'point-measurements-v1'|'point-measurements-v2';baseline_score:number;x:number;y:number}>(`SELECT candidate.id candidate_id,candidate.source_sha256,
       CASE WHEN candidate.payload#>>'{measurementStatus,contract}'='topomare.rockdev.point-measurement-status.v2' THEN 'point-measurements-v2' ELSE 'point-measurements-v1' END feature_schema,
@@ -43,7 +43,9 @@ export async function capturePointFeedback(c:PoolClient,objectId:string,observat
     WHERE o.id=$2 AND o.object_id=$1 AND o.presence IN ('PRESENT','ABSENT')
       AND candidate.kind IN ('BOULDER','LOW_CLIFF')
       AND NOT rockdev.discovery_object_is_product_quarantined(o.object_id)`,[objectId,observationId])).rows[0];
-  if(!found||!found.features)return capturePointProposalFeedback(c,objectId,observationId);
+  if(!found||!found.features)return options.missedDetections===false
+    ?{state:'UNUSABLE',detail:'Imported lead has no co-located point-cloud scanner evidence'}
+    :capturePointProposalFeedback(c,objectId,observationId);
   const {group,partition}=pointFeedbackPartition(found.x,found.y);
   const previous=(await c.query<{spatial_group:string}>('SELECT spatial_group FROM rockdev.discovery_point_examples WHERE object_id=$1 ORDER BY created_at,id LIMIT 1',[objectId])).rows[0];
   if(previous&&previous.spatial_group!==group)return {state:'UNUSABLE',detail:'Relocated object crosses a fixed geographic learning group'};

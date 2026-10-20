@@ -23,7 +23,7 @@ import {
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
-import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
+import {assessDiscoveryCandidate,candidateProvenance,matchDiscoveryObject,scannerAreaType} from "./discovery-candidate-support.js";
 import {scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
 import {pendingPolygonReplacements,queuePolygonReplacements,polygonCandidateExclusions} from './discovery-polygon-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
@@ -44,8 +44,8 @@ import {applyUseFeedback,pendingUseFeedback,discoveryFeedbackPolicy,admitRockfal
 const CELL=512,HALO=256;
 type JobRow={id:string;job_key:string;kind:DiscoveryWork["kind"];payload:DiscoveryWork["payload"];
   work_sha256:string;checkpoint:unknown;state:string;lease_id:string|null;lease_until:Date|null};
-type CandidateRow={reviewed_place_id?:string|null;place_lifecycle?:DiscoveryCandidate["status"]|null;id:string;object_id:string;job_id:string;kind:DiscoveryCandidate["candidateKind"];
-  modality:"LIDAR"|"VISUAL";engine:string;source_id:string;source_sha256:string;score:number;payload:Record<string,unknown>;
+type CandidateRow={reviewed_place_id?:string|null;place_lifecycle?:DiscoveryCandidate["status"]|null;id:string;object_id:string;job_id:string|null;kind:DiscoveryCandidate["candidateKind"];
+  modality:"LIDAR"|"VISUAL"|"EXTERNAL";pipeline?:string;engine:string;source_id:string;source_sha256:string;score:number;payload:Record<string,unknown>;
   location:unknown;footprint:unknown;excluded:boolean;created_at:Date;presence?:string;revision?:number;modalities?:string[];geology?:unknown;geological_gate?:unknown;exclusion_reasons?:unknown};
 
 /** Bounded scheduler probe; maintenance may independently require a worker. */
@@ -494,22 +494,10 @@ export class DiscoveryService {
       if(!valid?.valid)discoveryFail("candidate_geometry","candidate geometry is invalid or outside its owned native cell");
       if(candidate.kind==='CLIFF_TO_APRON'&&!candidate.measurementStatus&&!await admitRockfallArea(c,candidate.location,jobId,policy))continue;
       // Intersection and shape agreement retain adjacent separate boulders. No radius-wide suppression.
-      const matches=(await c.query<{id:string;physical_place_id:string|null}>(`SELECT o.id,b.id physical_place_id FROM rockdev.discovery_objects o
-        LEFT JOIN rockdev.discovery_effective_observations h ON h.object_id=o.id
-        LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=o.id
-        LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=o.id AND review.place_kind='BOULDER'
-        LEFT JOIN rockdev.boulders b ON b.id=coalesce(o.boulder_id,link.boulder_id,review.place_id) AND b.tombstoned_at IS NULL
-        CROSS JOIN (SELECT ST_GeomFromGeoJSON($1) g) q
-        CROSS JOIN LATERAL(SELECT coalesce(ST_GeomFromGeoJSON(h.observation->'footprint'),ST_Buffer(b.location::geography,2)::geometry,o.footprint) g) shape
-        WHERE coalesce(h.observation->>'kind',o.initial_kind)=$2 AND ST_Intersects(shape.g,q.g)
-          AND (ST_Area(ST_Intersection(shape.g,q.g)::geography)/greatest(ST_Area(ST_Union(shape.g,q.g)::geography),.01)>=.35
-            OR (b.id IS NOT NULL AND ST_Covers(q.g,coalesce(ST_GeomFromGeoJSON(h.observation->'location'),b.location))))
-        ORDER BY ST_Area(ST_Intersection(shape.g,q.g)::geography) DESC,o.id LIMIT 65`,[geo,candidate.kind])).rows;
-      const match=matches.length<65&&new Set(matches.map(m=>m.physical_place_id??m.id)).size===1?matches[0]:undefined;
+      const match=await matchDiscoveryObject(c,{kind:candidate.kind,areaType:scannerAreaType(candidate),footprint:geo,location:point});
       const candidateId=discoveryUuid(`${jobId}:${run.modality}:${run.engine}:${candidate.stableKey}`),objectId=match?.id??discoveryUuid(`object:${candidateId}`);
       if(!match)await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,$2,ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4))`,[objectId,candidate.kind,point,geo]);
-      const geology=await discoveryGeology(c,candidate.sourceFace??candidate.footprint,candidate.kind);
-      const exclusions=await discoveryArtificialExclusions(c,candidate.footprint,candidate.kind,candidate.sourceFace,candidate.base,candidate.location);
+      const {geology,exclusions}=await assessDiscoveryCandidate(c,{kind:candidate.kind,footprint:candidate.footprint,sourceFace:candidate.sourceFace,base:candidate.base,location:candidate.location});
       exclusions.push(...await polygonCandidateExclusions(c,candidate.sourceFace??candidate.footprint,run.sourceEvidence.crs));
       if(!candidate.measurementStatus&&candidate.reviewFlags.includes("OBJECT_EXTENT_UNRESOLVED"))exclusions.push("OBJECT_EXTENT_UNRESOLVED");
       const excluded=exclusions.length>0;
@@ -551,7 +539,7 @@ export class DiscoveryService {
         firstSeenAt:r.first_seen_at.toISOString(),current:r.id===current,candidates:r.candidates,superseded:r.superseded}))});
     });
   }
-  async map(raw:unknown,signal?:AbortSignal) {
+  async map(raw:unknown,signal?:AbortSignal,options:{footprints?:boolean}={}) {
     const q=DiscoveryMapQuerySchema.parse(raw);
     return budgetMapRead(this.pool,()=>discoveryTransaction(this.pool,async client=>{
     await client.query('SET LOCAL statement_timeout=8000');
@@ -564,22 +552,28 @@ export class DiscoveryService {
     // A page can be empty after filtering; its cursor still advances over the
     // examined identities. Fusion always sees all evidence for each object.
     const batch=(await client.query<{id:string;object_id:string}>(`SELECT id,object_id FROM rockdev.discovery_candidates
-      WHERE EXISTS(SELECT 1 FROM rockdev.discovery_scan_revision_bindings binding WHERE binding.job_id=discovery_candidates.job_id AND rockdev.discovery_visible_scanner_revision(binding.revision_id)) AND modality='LIDAR' AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+      WHERE (EXISTS(SELECT 1 FROM rockdev.discovery_scan_revision_bindings binding WHERE binding.job_id=discovery_candidates.job_id AND rockdev.discovery_visible_scanner_revision(binding.revision_id)) AND modality='LIDAR'
+          OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
+            JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
+        AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
       ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
-    const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
+    const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
       SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
+        CASE WHEN $12 AND c.payload ? 'areaType' THEN (SELECT ST_AsGeoJSON(CASE WHEN ST_IsEmpty(simple) OR GeometryType(simple)<>'POLYGON' THEN c.footprint ELSE simple END,7)::jsonb
+          FROM ST_SimplifyPreserveTopology(c.footprint,0.00001) simple) END footprint,
         c.payload,c.geological_gate->>'decision' geological_decision FROM rockdev.discovery_effective_candidate_read($11::uuid[]) c
       WHERE c.location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND c.score >= $5 AND ($6::text IS NULL OR c.kind=$6) AND ($7 OR NOT c.excluded)
         AND c.id=ANY($8::uuid[]) AND ($9::text IS NULL OR
           'UNREVIEWED'=$9)
-      ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))]]):{rows:[]};
+      ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
-      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{})}));
+      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{}),
+      ...candidateProvenance(r.payload),...(r.footprint?{footprint:r.footprint}:{})}));
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
     }),signal);
@@ -599,7 +593,8 @@ export class DiscoveryService {
       WHERE requested.id=$1 AND c.id=requested.id`,[id])).rows[0];
     if(!row)return;
     const evidence=(await client.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
-    const rockfallFeedback=row.kind==='CLIFF_TO_APRON'?(await client.query('SELECT rockdev.discovery_rockfall_feedback($1) feedback',[row.object_id])).rows[0]?.feedback:undefined;
+    const areaFeedback=row.payload.areaType?(await client.query<{feedback:Record<string,number|string>|null}>('SELECT rockdev.discovery_area_feedback($1) feedback',[row.object_id])).rows[0]?.feedback??undefined:undefined;
+    const rockfallFeedback=row.kind==='CLIFF_TO_APRON'&&areaFeedback?{radiusMetres:areaFeedback.radiusMetres,boulderCount:areaFeedback.boulderCount,scoreContribution:areaFeedback.scoreContribution}:undefined;
     const point=pointCloud&&row.engine==='POINT_CLOUD_V1'?(await client.query<{excerpt:unknown;omission:'CELL_BYTE_LIMIT'|'INSUFFICIENT_POINTS'|null}>(`SELECT
       (SELECT e FROM jsonb_array_elements(r.receipt->'pointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) excerpt,
       (SELECT e->>'reason' FROM jsonb_array_elements(r.receipt->'omittedPointExcerpts') e WHERE e->>'stableKey'=c.stable_key LIMIT 1) omission
@@ -607,14 +602,15 @@ export class DiscoveryService {
       WHERE c.id=$1 AND r.receipt->>'status'='COMPLETED' LIMIT 1`,[row.id])).rows[0]:undefined;
     return DiscoveryCandidateSchema.parse({candidateId:id,...(row.payload.detectionEvidence?{detectionEvidence:row.payload.detectionEvidence}:{}),scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(row.payload.measurementStatus?{measurementStatus:row.payload.measurementStatus}:{}),...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
       ...(row.payload.scanFreshness?{scanFreshness:row.payload.scanFreshness}:{}),
-      ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
+      ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),...(areaFeedback?{areaFeedback}:{}),
       status:row.place_lifecycle??"UNREVIEWED",reviewedPlaceId:row.reviewed_place_id??null,
       score:row.score,modalities:row.modalities,
       geologicalDecision:(row.geological_gate as {decision:string}).decision,
-      footprint:row.footprint,base:row.payload.base,sourceFace:row.payload.sourceFace,metrics:row.payload.metrics,
+      ...candidateProvenance(row.payload),
+      footprint:row.footprint,base:row.payload.base??null,sourceFace:row.payload.sourceFace??null,metrics:row.payload.metrics??null,
       reasonCodes:row.payload.reasonCodes,reviewFlags:row.payload.reviewFlags,geology:row.geology,geologicalGate:row.geological_gate,
       excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&!["GEOMETRY","POINT_CLOUD_V1"].includes(row.engine)?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
-      evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
+      evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,pipeline:e.pipeline,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
     });
   }
   async pointExcerpt(id:string,sha:string){

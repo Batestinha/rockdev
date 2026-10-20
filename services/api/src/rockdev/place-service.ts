@@ -1,4 +1,4 @@
-import {RockdevPlaceGroupingRequestSchema,RockdevPlaceGroupingResponseSchema} from "@topomare/rockdev-contracts";
+import {RockdevPlaceGroupingRequestSchema,RockdevPlaceGroupingResponseSchema,SearchAreaProspectSchema,type SearchAreaProspect} from "@topomare/rockdev-contracts";
 import { recordPhysicalStage, linkedPhysicalPlace, correctedPhysicalStage } from "./physical-place-stage.js";
 import { reconcilePlaceGroups, refreshGroupFootprints } from "./place-grouping.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -82,6 +82,16 @@ interface ContainerRow {
   has_promotion_work: boolean;
   has_catalog_submission: boolean;
   characteristics: unknown;
+  prospect?: SearchAreaProspect|null;
+}
+
+/** Saved search areas state whether a person drew them or reviewed them from
+ * a candidate, the candidate's area type, and the boulders found inside. */
+function prospectColumn(place:string) {
+  return `CASE WHEN ${place}.kind='SEARCH_AREA' THEN (SELECT jsonb_build_object('origin',CASE WHEN review.candidate_id IS NULL THEN 'MANUAL' ELSE 'CANDIDATE' END,
+      'areaType',rockdev.discovery_area_type(candidate.kind,candidate.payload),'foundBoulders',coalesce(rockdev.search_area_found_boulders(${place}.id),0))
+    FROM (SELECT 1) one LEFT JOIN rockdev.discovery_place_reviews review ON review.place_id=${place}.id
+    LEFT JOIN rockdev.discovery_candidates candidate ON candidate.id=review.candidate_id) END AS prospect`;
 }
 
 interface BoulderRow {
@@ -435,9 +445,10 @@ export class RockdevPlaceService {
         entries.push(...saved.rows.slice(0,input.limit).map(row=>row.entry));
         if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
       }
-      const candidateNames={CLIMBING_FEATURE:'Potential climbing feature',SCOUTING_AREA:'Potential scouting area',BOULDER:'Potential boulder',LOW_CLIFF:'Potential climbing feature',CLIFF_TO_APRON:'Potential scouting area'} as const;
-      const candidateNameMatches=Object.entries(candidateNames).some(([kind,name])=>(!input.kind||input.kind===kind)
-        &&normalizeSearchText(name).includes(input.q))&&tideFilter===undefined;
+      const areaNames=['Potential rock cluster','Potential rockfall receiving area','Potential exposed bedrock','Potential scouting area'];
+      const candidateNames={CLIMBING_FEATURE:['Potential boulder'],SCOUTING_AREA:areaNames,BOULDER:['Potential boulder'],LOW_CLIFF:['Potential boulder'],CLIFF_TO_APRON:areaNames} as const;
+      const candidateNameMatches=Object.entries(candidateNames).some(([kind,names])=>(!input.kind||input.kind===kind)
+        &&names.some(name=>normalizeSearchText(name).includes(input.q)))&&tideFilter===undefined;
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
         if(entries.length===input.limit)nextCursor='C:';
         else {
@@ -456,9 +467,7 @@ export class RockdevPlaceService {
           ), effective AS MATERIALIZED (
             SELECT candidate.id,candidate.object_id,candidate.kind,candidate.location,candidate.score,candidate.modalities,
               candidate.created_at,candidate.job_id,candidate.source_id,
-              CASE WHEN candidate.kind='BOULDER' THEN 'Potential boulder'
-                WHEN candidate.kind IN ('LOW_CLIFF','CLIMBING_FEATURE') THEN 'Potential climbing feature'
-                ELSE 'Potential scouting area' END name
+              rockdev.discovery_candidate_display_name(candidate.kind,candidate.payload) name
             FROM rockdev.discovery_effective_candidate_read(ARRAY(SELECT object_id FROM candidate_identities)) candidate
             WHERE NOT candidate.excluded AND ($3::text IS NULL OR candidate.kind=$3)
           ), picked AS MATERIALIZED (
@@ -1563,8 +1572,8 @@ export class RockdevPlaceService {
       if((await client.query<{superseded:boolean}>('SELECT rockdev.discovery_candidate_is_superseded($1) superseded',[candidateId])).rows[0]!.superseded)
         throw new RockdevPlaceError('revision_conflict','This candidate has been superseded. Inspect its history or use the current result.');
       await client.query("SELECT set_config('rockdev.scanner_revisions',jsonb_build_array(revision_id)::text,true),set_config('rockdev.scanner_history','true',true),set_config('rockdev.scanner_candidate',$1::uuid::text,true) FROM rockdev.discovery_candidates c JOIN rockdev.discovery_scan_revision_bindings r ON r.job_id=c.job_id WHERE c.id=$1",[candidateId]);
-      const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number;footprint:unknown}>(
-        `SELECT kind,ST_AsGeoJSON(location)::jsonb location,ST_AsGeoJSON(footprint)::jsonb footprint,coalesce(revision,0)::int revision
+      const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number;footprint:unknown;area_type:string|null}>(
+        `SELECT kind,ST_AsGeoJSON(location)::jsonb location,ST_AsGeoJSON(footprint)::jsonb footprint,coalesce(revision,0)::int revision,payload->>'areaType' area_type
          FROM rockdev.discovery_effective_candidate_read(ARRAY[$1::uuid])`,[identity.object_id])).rows[0];
       if(!candidate||candidate.revision!==request.expectedObservationRevision)throw new RockdevPlaceError("revision_conflict","Candidate evidence changed. Reload before reviewing it.");
       const oldLink=await client.query(`SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=$1
@@ -1577,6 +1586,8 @@ export class RockdevPlaceService {
         ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',featureKind:'BOULDER',parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
         :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle,candidate.kind==='SCOUTING_AREA'?candidate.footprint:undefined);
       result.place.management.deletion={status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']};
+      if(result.place.kind==='SEARCH_AREA')result.place.prospect=SearchAreaProspectSchema.parse({origin:'CANDIDATE',
+        areaType:candidate.area_type,foundBoulders:result.place.prospect?.foundBoulders??0});
       await client.query(`INSERT INTO rockdev.discovery_place_reviews(object_id,candidate_id,place_id,place_kind,request_id,request_sha256,actor_user_id,reason,response_snapshot)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[identity.object_id,candidateId,result.place.placeId,result.place.kind,request.requestId,sha,actorUserId,request.reason??"",JSON.stringify(result.place)]);
       if(result.place.kind==='BOULDER')await recordPhysicalStage(client,this.pool,actorUserId,result.place.placeId,request.requestId,identity.object_id);
@@ -2097,7 +2108,8 @@ export class RockdevPlaceService {
         'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',place.id),
         'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
         FROM rockdev.subject_characteristics characteristic
-        WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics
+        WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics,
+      ${prospectColumn('place')}
       FROM rockdev.development_place_containers place
       JOIN LATERAL (SELECT 1 WHERE NOT rockdev.product_place_is_quarantined(place.id,NULL)) product_visible ON true`;
   }
@@ -2113,7 +2125,8 @@ export class RockdevPlaceService {
         'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',development_place_containers.id),
         'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
         FROM rockdev.subject_characteristics characteristic
-        WHERE characteristic.container_place_id=development_place_containers.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics`;
+        WHERE characteristic.container_place_id=development_place_containers.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics,
+      ${prospectColumn('development_place_containers')}`;
   }
 
   private boulderSelect(): string {
@@ -2318,6 +2331,7 @@ export class RockdevPlaceService {
       ...(row.footprint_mode === "PROVISIONAL"
         ? { provisionalReason: "NO_LOCATED_DESCENDANT_BOULDERS" as const }
         : {}),
+      ...(row.kind === "SEARCH_AREA" && row.prospect ? { prospect: SearchAreaProspectSchema.parse(row.prospect) } : {}),
     };
   }
 

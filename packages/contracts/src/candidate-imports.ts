@@ -1,0 +1,50 @@
+import { z } from "zod";
+import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema } from "./common.js";
+import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
+import { CandidatePipelineSchema } from "./rockdev-discovery.js";
+import { DiscoveryAreaTypeSchema } from "./discovery-area-types.js";
+
+export const ImportedCandidatePipelineSchema = CandidatePipelineSchema.exclude(["LIDAR_SCANNER"]);
+export type ImportedCandidatePipeline = z.infer<typeof ImportedCandidatePipelineSchema>;
+
+const Details = z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()]))
+  .refine(v => Object.keys(v).length <= 24, "too many detail fields");
+
+/**
+ * One record of an external dataset. Direct records are presented as boulders;
+ * area records name their search-area type and must supply a measured polygon.
+ */
+export const CandidateImportRecordSchema = z.discriminatedUnion("scope", [
+  z.object({
+    scope: z.literal("DIRECT"), recordKey: z.string().min(1).max(160), location: GeoJsonPointSchema,
+    footprint: RockdevGeoJsonPolygonSchema.nullable(), uncertaintyMetres: z.number().min(1).max(250),
+    label: z.string().min(1).max(200), recordUrl: z.string().url().max(500).nullable(),
+    scoreAdjustment: z.number().min(-0.5).max(0.5).default(0), details: Details,
+  }).strict(),
+  z.object({
+    scope: z.literal("AREA"), recordKey: z.string().min(1).max(160), areaType: DiscoveryAreaTypeSchema,
+    location: GeoJsonPointSchema, footprint: RockdevGeoJsonPolygonSchema,
+    label: z.string().min(1).max(200), recordUrl: z.string().url().max(500).nullable(),
+    scoreAdjustment: z.number().min(-0.5).max(0.5).default(0), details: Details,
+  }).strict(),
+]);
+export type CandidateImportRecord = z.infer<typeof CandidateImportRecordSchema>;
+
+export const CandidateImportSnapshotSchema = z.object({
+  contract: z.literal("topomare.rockdev.candidate-import.v1"), pipeline: ImportedCandidatePipelineSchema,
+  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500), fetchedAt: IsoDateTimeSchema,
+  records: z.array(CandidateImportRecordSchema).max(200_000),
+}).strict().refine(s => new Set(s.records.map(r => r.recordKey)).size === s.records.length, "record keys must be unique");
+export type CandidateImportSnapshot = z.infer<typeof CandidateImportSnapshotSchema>;
+
+export const CandidatePipelineSettingsSchema = z.object({
+  pipelines: z.array(z.object({
+    key: CandidatePipelineSchema, label: z.string(), labelPolicy: z.enum(["SCANNER", "PRESENCE_VIA_SCANNER", "NONE"]),
+    defaultScore: z.number().min(0).max(1), attribution: z.string().nullable(), enabled: z.boolean(), revision: z.number().int().positive(),
+    activeSnapshot: z.object({ id: z.string().uuid(), sourceSha256: Sha256Schema, featureCount: z.number().int().nonnegative(), activatedAt: IsoDateTimeSchema }).strict().nullable(),
+  }).strict()),
+}).strict();
+export type CandidatePipelineSettings = z.infer<typeof CandidatePipelineSettingsSchema>;
+export const CandidatePipelineUpdateSchema = z.object({
+  key: ImportedCandidatePipelineSchema, expectedRevision: z.number().int().positive(), enabled: z.boolean(),
+}).strict();
