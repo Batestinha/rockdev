@@ -23,6 +23,7 @@ import {CharacteristicTags,characteristicStarOptions} from "./TopoProblemDetails
 import {sharedApproachesEnabled} from './combined-features.js';
 import {SharedApproachPanel} from './SharedApproachPanel.js';
 import {formatCoordinateLines,parseCoordinateLines} from './coordinate-text.js';
+import {themedConfirm} from './antd-feedback.js';
 
 type AccessData=Awaited<ReturnType<typeof loadPlaceAccess>>;
 type Parking=AccessData["parkings"][number];
@@ -166,7 +167,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
   };
 
   const retire=(kind:"parkings"|"sector-points"|"routes",id:string,revision:number,label:string)=>{
-    Modal.confirm({title:`Retire ${label}?`,content:"The retained record remains in audit history.",okText:"Retire",okButtonProps:{danger:true},
+    themedConfirm({title:`Retire ${label}?`,content:"The retained record remains in audit history.",okText:"Retire",okButtonProps:{danger:true},
       async onOk(){setBusy(true);setError(undefined);try{await retireAccessResource(kind,id,{mutationId:crypto.randomUUID(),
         expectedRevision:revision,observedAt:new Date().toISOString(),reason:`Retired ${label} from the Rockdev access editor`});
         await reload();onChanged();}catch(caught){setError(caught instanceof Error?caught.message:`Could not retire ${label}`);}finally{setBusy(false);}}});

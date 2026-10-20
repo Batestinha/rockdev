@@ -9,6 +9,7 @@ import {osmReviewDisplay} from './osm-review-display.js';
 import {ApproachMap} from './ApproachMap.js';
 import {useLanguage} from './language.js';
 import type {OsmAccount,OsmCapabilities} from './OsmContributionPanel.js';
+import {themedConfirm} from './antd-feedback.js';
 const request=(path:string,body?:unknown)=>osmRequest('osm/contributions'+path,body,body===undefined?'GET':'POST',2);
 const download=(name:string,text:string,type:string)=>{const url=URL.createObjectURL(new Blob([text],{type})),link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 type Registry=Array<{sourceId:string;edition:string;revision:number}>;
@@ -89,7 +90,7 @@ export function OsmPathBundleReview({id,cap,account,canEdit,onChanged}:{id:strin
    {review?<Button disabled={busy||!release||comment!==review.comment||current.state!=='READY'} onClick={()=>attempt(async()=>update(await request('/'+current.id+'/approve',{expectedRevision:current.revision,approvalSha256:review.approvalSha256})))}>{t('Approve connected changes')}</Button>:null}
    <Input placeholder={t('Changes requested')} value={message} onChange={e=>setMessage(e.target.value)}/><Button disabled={busy||!message.trim()} onClick={()=>attempt(async()=>update(await request('/'+current.id+'/request-changes',{expectedRevision:current.revision,message})))}>{t('Request changes')}</Button>
   </>:null}
-  {review&&cap.canPublish&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!account?.connected||!cap.publishingEnabled} onClick={()=>Modal.confirm({title:t('Publish these connected paths to OSM?'),content:`${account?.displayName??''} · ${cap.origin}`,onOk:async()=>{update(await request('/'+current.id+'/publish',{expectedRevision:current.revision,approvalSha256:review.approvalSha256}));onChanged?.();}})}>{t('Publish connected paths')}</Button>:null}
+  {review&&cap.canPublish&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!account?.connected||!cap.publishingEnabled} onClick={()=>themedConfirm({title:t('Publish these connected paths to OSM?'),content:`${account?.displayName??''} · ${cap.origin}`,onOk:async()=>{update(await request('/'+current.id+'/publish',{expectedRevision:current.revision,approvalSha256:review.approvalSha256}));onChanged?.();}})}>{t('Publish connected paths')}</Button>:null}
   {review&&cap.canPublish&&['PUBLISHING','UNCERTAIN'].includes(current.state)?<Button disabled={busy} onClick={()=>attempt(async()=>update(await request('/'+current.id+'/reconcile',{expectedRevision:current.revision,approvalSha256:review.approvalSha256})))}>{t('Reconcile upload outcome')}</Button>:null}
   {current.changesetId?<a target="_blank" rel="noreferrer" href={`${current.origin}/changeset/${current.changesetId}`}>{t('View OSM changeset')} {current.changesetId}</a>:null}
   {current.state==='PUBLISHED'?<Typography.Text>{t('Awaiting verification in a successful OSM map refresh. Approaches retain their shared section references.')}</Typography.Text>:null}

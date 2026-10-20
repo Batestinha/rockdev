@@ -5,7 +5,8 @@ import { initializePreferences } from "./workspace-preferences.js";
 import "antd/dist/reset.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { ConfigProvider } from "antd";
+import { App as AntdApp, ConfigProvider } from "antd";
+import { ThemedFeedbackBridge } from "./antd-feedback.js";
 import enUS from "antd/locale/en_US.js";
 import ptPT from "antd/locale/pt_PT.js";
 import { App } from "./App.js";
@@ -29,7 +30,7 @@ function LocalizedApplication() {
   const { theme, language } = useWorkspacePreferences();
   return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
     theme={applicationTheme(theme)}>
-    <App />
+    <AntdApp component={false}><ThemedFeedbackBridge /><App /></AntdApp>
   </ConfigProvider>;
 }
 

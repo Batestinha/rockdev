@@ -64,7 +64,7 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
       description={<><time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleString(dateLocale)}</time> · {t('{value1} / {value2} resolved · {value3} skipped · {value4} unavailable',
         {value1:item.counts.resolved,value2:item.counts.total,value3:item.counts.skipped,value4:item.counts.unavailable})}{item.paused?` · ${t('Progression paused at completion')}`:''}</>}/></List.Item>;
   return <>
-    <Badge count={badge} {...(attentionCount?{color:'#cf1322'}:{})}><Button aria-label={t('Activity: {count} need attention, {unread} unread',{count:attentionCount,unread})}
+    <Badge count={badge}><Button aria-label={t('Activity: {count} need attention, {unread} unread',{count:attentionCount,unread})}
       icon={<Activity size={19}/>} onClick={()=>{setBucket(attentionCount?'attention':queueRunning.length||workBy('RUNNING').length||offline.syncing?'running':'recent');setOpen(true);}}/></Badge>
     <Drawer title={t('Activity')} open={open} onClose={()=>setOpen(false)} width={460}>
       <Space direction="vertical" style={{width:'100%'}}>

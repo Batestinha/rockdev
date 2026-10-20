@@ -1,3 +1,4 @@
+import {Minus,Navigation2,Plus} from 'lucide-react';
 import {attachCesiumLocation} from './cesium-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {startTransition,useEffect,useRef,useState} from 'react';
@@ -427,9 +428,9 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     onPointerCancel={touch.onPointerCancel} onContextMenu={event=>event.preventDefault()}>
     <div ref={host} className="cesium-map-host"/><div ref={handles} className="cesium-edit-handles"/>
     <div className="cesium-map-navigation maplibregl-ctrl-group" aria-label={t('Map navigation')}>
-      <button type="button" aria-label={t('Zoom in')} onClick={()=>navigate(MAP_3D_ZOOM_STEP)}>+</button>
-      <button type="button" aria-label={t('Zoom out')} onClick={()=>navigate(-MAP_3D_ZOOM_STEP)}>−</button>
-      <button type="button" aria-label={t('Reset bearing to north')} onClick={()=>navigate(0,true)}>▲</button>
+      <button type="button" aria-label={t('Zoom in')} onClick={()=>navigate(MAP_3D_ZOOM_STEP)}><Plus size={18} aria-hidden="true"/></button>
+      <button type="button" aria-label={t('Zoom out')} onClick={()=>navigate(-MAP_3D_ZOOM_STEP)}><Minus size={18} aria-hidden="true"/></button>
+      <button type="button" aria-label={t('Reset bearing to north')} onClick={()=>navigate(0,true)}><Navigation2 size={16} aria-hidden="true"/></button>
     </div>
     {message||osmMessage||streamMessage?<div className="cesium-map-status" role="status">{t(message??osmMessage??streamMessage!)}
       {streamMessage&&props.onRetry&&<button type="button" onClick={props.onRetry}>{t('Retry 3D')}</button>}</div>:null}

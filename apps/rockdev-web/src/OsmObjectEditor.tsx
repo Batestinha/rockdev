@@ -8,6 +8,7 @@ import {ApproachMap} from './ApproachMap.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {useLanguage} from './language.js';
 import type {OsmAccount,OsmCapabilities} from './OsmContributionPanel.js';
+import {themedConfirm} from './antd-feedback.js';
 
 const ObjectSchema=z.object({origin:z.string(),element:OsmElementSchema,title:z.string(),nodes:z.array(z.object({id:z.number(),coordinate:z.tuple([z.number(),z.number()]),tagged:z.boolean()})),
   relations:z.number(),ways:z.number(),pending:z.array(z.string())});
@@ -128,7 +129,7 @@ export function OsmEditReview({id,cap,account,onChanged}:{id:string;cap:OsmCapab
       <Button disabled={busy||!release||comment.trim().length<10} onClick={()=>attempt(async()=>update(await request('/prepare',{expectedRevision:current.revision,comment,publicRelease:true})))}>{t(review?'Refresh exact changes':'Prepare exact changes')}</Button>
       {review?<Button disabled={busy||!release||comment!==review.comment||current.state!=='READY'} onClick={()=>attempt(async()=>update(await request('/approve',{expectedRevision:current.revision,approvalSha256:review.approvalSha256})))}>{t('Approve reviewed changes')}</Button>:null}
       <Input placeholder={t('Changes requested')} value={message} onChange={e=>setMessage(e.target.value)}/><Button disabled={busy||!message.trim()} onClick={()=>attempt(async()=>update(await request('/request-changes',{expectedRevision:current.revision,message})))}>{t('Request changes')}</Button></>:null}
-    {review&&cap.canPublish&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!account?.connected||!cap.publishingEnabled} onClick={()=>Modal.confirm({title:t('Publish these reviewed changes to OpenStreetMap?'),content:`${account?.displayName??''} · ${cap.origin}`,
+    {review&&cap.canPublish&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!account?.connected||!cap.publishingEnabled} onClick={()=>themedConfirm({title:t('Publish these reviewed changes to OpenStreetMap?'),content:`${account?.displayName??''} · ${cap.origin}`,
       onOk:async()=>{update(await request('/publish',{expectedRevision:current.revision,approvalSha256:review.approvalSha256}));onChanged?.();}})}>{t('Publish to OSM')}</Button>:null}
     {review&&cap.canPublish&&['PUBLISHING','UNCERTAIN'].includes(current.state)?<Button disabled={busy} onClick={()=>attempt(async()=>update(await request('/reconcile',{expectedRevision:current.revision,approvalSha256:review.approvalSha256})))}>{t('Reconcile upload outcome')}</Button>:null}
     {current.changesetId?<a target="_blank" rel="noreferrer" href={`${current.origin}/changeset/${current.changesetId}`}>{t('View OSM changeset')} {current.changesetId}</a>:null}

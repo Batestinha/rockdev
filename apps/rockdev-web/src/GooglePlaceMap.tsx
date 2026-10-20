@@ -1,3 +1,4 @@
+import {Minus,Navigation2,Plus} from 'lucide-react';
 import {authoredTrailHit} from './trail-map.js';
 import {authorityRouteHit} from './map-hits.js';
 import {attachGoogleLocation} from './google-location-overlay.js';
@@ -729,10 +730,10 @@ export function GooglePlaceMap(props: Props) {
     onContextMenu={openContextMenu}>
     <div ref={mapHost} className="google-map-host"/>
     <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label={t("Map navigation")}>
-      <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>changeZoom(MAP_3D_ZOOM_STEP)}>+</button>
-      <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>changeZoom(-MAP_3D_ZOOM_STEP)}>−</button>
+      <button type="button" aria-label={t("Zoom in")} title={t("Zoom in")} onClick={()=>changeZoom(MAP_3D_ZOOM_STEP)}><Plus size={18} aria-hidden="true"/></button>
+      <button type="button" aria-label={t("Zoom out")} title={t("Zoom out")} onClick={()=>changeZoom(-MAP_3D_ZOOM_STEP)}><Minus size={18} aria-hidden="true"/></button>
       <button type="button" aria-label={t("Reset bearing to north")} title={t("Reset bearing to north")}
-        onClick={()=>moveCamera({...camera.current,bearing:0})}><span aria-hidden="true">▲</span></button>
+        onClick={()=>moveCamera({...camera.current,bearing:0})}><Navigation2 size={16} aria-hidden="true"/></button>
     </div>
     {osmMessage||coverageMessage?<div className="google-map-error" role="status">{[osmMessage,coverageMessage].filter((value):value is string=>Boolean(value)).map(value=>t(value)).join(' ')}</div>:null}
   </div>;

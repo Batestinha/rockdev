@@ -10,6 +10,7 @@ import {PathAuthoringContext} from './path-authoring-context.js';
 import {ApproachMap} from './ApproachMap.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft} from './workspace-draft-registry.js';
+import {themedConfirm} from './antd-feedback.js';
 
 export type OsmCapabilities={canReview:boolean;canPublish:boolean;publishingEnabled:boolean;origin:string};
 export type OsmAccount={connected:boolean;configured:boolean;accountMode?:'SHARED'|undefined;displayName?:string|undefined};
@@ -52,7 +53,7 @@ export function OsmPointCreator({canEdit,seed,onSaved}:{canEdit:boolean;seed?:Os
    if(draft?.payload)setPoint(current=>current??draft.payload);setPointStored('saved');}).catch(()=>setPointStored('failed'));},[actorId]);
  useEffect(()=>{if(!seed||seeded.current===seed.key||pointStored==='restoring')return;seeded.current=seed.key;
   const start=()=>setPoint({id:crypto.randomUUID(),preset:seed.preset,metadata:pointMetadata(seed.name),...(seed.coordinate?{coordinate:seed.coordinate}:{}),...(seed.subject?{subject:seed.subject}:{})});
-  if(point)Modal.confirm({title:t('Replace the unsaved OSM point?'),okText:t('Start the new point'),cancelText:t('Keep editing'),onOk:start});else start();},[seed,pointStored]);
+  if(point)themedConfirm({title:t('Replace the unsaved OSM point?'),okText:t('Start the new point'),cancelText:t('Keep editing'),onOk:start});else start();},[seed,pointStored]);
  useEffect(()=>{if(!actorId||pointStored==='restoring')return;
   if(!point){void discardWorkspaceDraft(actorId,POINT_DRAFT_ID).catch(()=>undefined);return;}
   setPointStored('unsaved');const timer=window.setTimeout(()=>void saveWorkspaceDraft({id:POINT_DRAFT_ID,actorId,kind:'OSM_POINT',
@@ -66,7 +67,7 @@ export function OsmPointCreator({canEdit,seed,onSaved}:{canEdit:boolean;seed?:Os
    .then(value=>{const candidate=OsmCandidateSchema.parse(value);setPoint(undefined);onSaved(candidate);}).catch(e=>setError(e instanceof Error?e.message:String(e))).finally(()=>setBusy(false));};
  if(!point)return <Button disabled={!canEdit} onClick={()=>setPoint({id:crypto.randomUUID(),preset:'PARKING',metadata:pointMetadata()})}>{t('Contribute a surveyed access or climbing point')}</Button>;
  return <Card size="small" title={t('Surveyed physical feature')} extra={<Space><Tag>{t(pointStored==='saved'?'Draft saved on this device':pointStored==='failed'?'Not saved on this device':'Draft')}</Tag>
-   <Button size="small" danger onClick={()=>Modal.confirm({title:t('Discard this surveyed point?'),okText:t('Discard draft'),cancelText:t('Keep editing'),onOk:()=>setPoint(undefined)})}>{t('Discard draft')}</Button></Space>}>
+   <Button size="small" danger onClick={()=>themedConfirm({title:t('Discard this surveyed point?'),okText:t('Discard draft'),cancelText:t('Keep editing'),onOk:()=>setPoint(undefined)})}>{t('Discard draft')}</Button></Space>}>
   <Space direction="vertical" style={{width:'100%'}}>
    {error?<Alert type="error" message={error}/>:null}
    {pointStored==='failed'?<Alert type="warning" message={t('This draft could not be saved on this device. Keep this tab open until you save the contribution candidate.')}/>:null}
@@ -128,10 +129,10 @@ export function OsmCandidateReview({id,cap,account,onChanged}:{id:string;cap:Osm
    <Button loading={busy} disabled={!release||comment.trim().length<10} onClick={()=>attempt(async()=>{const [type,objectId]=target.split(':');update(await osmRequest(`osm/candidates/${current.id}/prepare`,{expectedRevision:current.revision,comment,publicRelease:true,target:target==='NEW'?null:{type,id:Number(objectId)},junctions:Object.entries(junctions).map(([vertex,nodeId])=>({vertex:Number(vertex),nodeId})),tagChanges:{}}));})}>{t(prepared?'Refresh exact changes':'Prepare exact changes')}</Button>
    {prepared?<><Typography.Text>{t('Review includes current OSM versions, retained tags, connections and source permissions. Any subsequent change requires a new review.')}</Typography.Text>
     <Table size="small" pagination={{pageSize:5}} rowKey={e=>e.type+e.id} columns={[{title:t('Affected context'),render:(_v,e)=>e.type+' '+e.id},{title:t('Version'),dataIndex:'version'}]} dataSource={prepared.baseline}/>
-    <Button disabled={busy||pendingReview||current.state==='APPROVED'} onClick={()=>Modal.confirm({title:t('Approve these exact public changes?'),content:t('This approves the retained review. Publishing remains a separate action.'),onOk:()=>osmRequest(`osm/candidates/${current.id}/approve`,{expectedRevision:current.revision,approvalSha256:prepared.approvalSha256}).then(update).then(()=>onChanged?.())})}>{t('Approve reviewed changes')}</Button></>:null}
+    <Button disabled={busy||pendingReview||current.state==='APPROVED'} onClick={()=>themedConfirm({title:t('Approve these exact public changes?'),content:t('This approves the retained review. Publishing remains a separate action.'),onOk:()=>osmRequest(`osm/candidates/${current.id}/approve`,{expectedRevision:current.revision,approvalSha256:prepared.approvalSha256}).then(update).then(()=>onChanged?.())})}>{t('Approve reviewed changes')}</Button></>:null}
    <Input placeholder={t('Changes requested')} value={message} onChange={e=>setMessage(e.target.value)}/><Button disabled={!message.trim()} onClick={()=>attempt(async()=>update(await osmRequest(`osm/candidates/${current.id}/request-changes`,{expectedRevision:current.revision,message})))}>{t('Request changes')}</Button>
   </>:null}
-  {cap.canPublish&&prepared&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!cap.publishingEnabled||!account?.connected} onClick={()=>Modal.confirm({title:t('Publish these reviewed changes to OpenStreetMap?'),content:`${account?.displayName??''} · ${cap.origin}`,onOk:()=>osmRequest(`osm/candidates/${current.id}/publish`,{expectedRevision:current.revision,approvalSha256:prepared.approvalSha256}).then(update).then(()=>onChanged?.())})}>{t('Publish to OSM')}</Button>:null}
+  {cap.canPublish&&prepared&&current.state==='APPROVED'?<Button type="primary" disabled={busy||!cap.publishingEnabled||!account?.connected} onClick={()=>themedConfirm({title:t('Publish these reviewed changes to OpenStreetMap?'),content:`${account?.displayName??''} · ${cap.origin}`,onOk:()=>osmRequest(`osm/candidates/${current.id}/publish`,{expectedRevision:current.revision,approvalSha256:prepared.approvalSha256}).then(update).then(()=>onChanged?.())})}>{t('Publish to OSM')}</Button>:null}
   {cap.canPublish&&prepared&&['UNCERTAIN','PUBLISHING'].includes(current.state)?<Button loading={busy} onClick={()=>attempt(async()=>update(await osmRequest(`osm/candidates/${current.id}/reconcile`,{expectedRevision:current.revision,approvalSha256:prepared.approvalSha256})))}>{t('Reconcile upload outcome')}</Button>:null}
   {current.publishedObject?<Space direction="vertical"><a href={`${current.publishedObject.origin}/${current.publishedObject.type}/${current.publishedObject.id}`} target="_blank" rel="noreferrer">{t('Linked OSM object')} · {current.publishedObject.type} {current.publishedObject.id}</a><Button onClick={()=>attempt(async()=>{const status=z.object({changed:z.boolean(),currentVersion:z.number()}).parse(await osmRequest(`osm/candidates/${current.id}/upstream`));setUpstream(status.changed?'The OSM object has changed since publication. Prepare a fresh review before editing it.':'The OSM object still matches the published version.');})}>{t('Check upstream version')}</Button>{upstream?<Typography.Text>{tm(upstream)}</Typography.Text>:null}</Space>:null}
   {current.changesetId?<a href={`${current.origin}/changeset/${current.changesetId}`} target="_blank" rel="noreferrer">{t('View OSM changeset')} {current.changesetId}</a>:null}

@@ -11,6 +11,7 @@ import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 import {useLanguage} from "./language.js";
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {sharedApproachesEnabled} from './combined-features.js';
+import {themedConfirm} from './antd-feedback.js';
 
 /** One retained request moves through these phases; a reload resumes the same request without duplicate jobs. */
 type FlowPhase='PREPARING'|'DOWNLOADING'|'PHOTOS'|'DONE'|'FAILED';
@@ -108,7 +109,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
           if(estimate?.quota!==undefined&&estimate.usage!==undefined&&estimate.quota-estimate.usage<status.byteSize){
             save({...next,phase:'FAILED',error:'There is not enough browser storage to save this area. Free space or choose a smaller area.'});return;}
           if(onCellular()&&offline.mobileDataAllowed!==true&&!confirmedCellular){
-            Modal.confirm({title:t('Download on mobile data?'),content:t('This area is {size} MB. Large downloads on mobile data are turned off in Preferences.',{size:megabytes(status.byteSize)}),
+            themedConfirm({title:t('Download on mobile data?'),content:t('This area is {size} MB. Large downloads on mobile data are turned off in Preferences.',{size:megabytes(status.byteSize)}),
               okText:t('Download now'),cancelText:t('Wait for Wi-Fi'),onOk:()=>{running.current=false;void advance(next,true);}});
             return;
           }

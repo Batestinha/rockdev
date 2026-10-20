@@ -160,7 +160,6 @@ button,input,select,textarea { font:inherit; }
   .workflow-editor .ant-modal-footer { position:sticky; bottom:0; background:var(--rd-surface); padding-top:12px; }
   .workflow-section .ant-btn,.workflow-editor .ant-btn { min-height:44px; }
   .ant-input,.ant-input-number-input,.ant-select-selection-search-input { font-size:16px; }
-  .rockdev-map-frame .map-panel-switches > details[open] { max-height:calc(100dvh - var(--rockdev-mobile-chrome-bottom) - var(--rd-navigation-inset) - 124px); }
   .design-gallery { padding:16px; }
 }
 @media (prefers-reduced-motion:reduce) {
@@ -285,18 +284,21 @@ button,input,select,textarea { font:inherit; }
   .rockdev-map-frame .workspace-map-notices { left:var(--rd-inset-left); }
   .rockdev-map-frame .map-tool-hint { top:var(--rd-inset-top,68px); left:calc((100% + var(--rd-inset-left) - var(--rd-inset-right)) / 2); }
   .rockdev-map-frame .map-distance-panel { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); }
-  .rockdev-map-frame .cesium-map-navigation { top:var(--rd-inset-top,68px); left:var(--rd-inset-left); }
+  .rockdev-map-frame .cesium-map-navigation,.rockdev-map-frame .google-map-navigation { top:var(--rd-inset-top,68px); left:var(--rd-inset-left); }
+  .rockdev-map-frame .cesium-map-status { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); right:calc(var(--rd-inset-right) + 150px); }
   .rockdev-map-frame .map-edge-attribution { left:var(--rd-inset-left); }
-  /* Below the top bar and the pill row, above the location button (header 58px, button 44px + gaps). */
-  .rockdev-map-frame .map-panel-switches > details[open] { max-height:calc(100dvh - 58px - var(--rd-inset-top,68px) - 46px - 76px); }
-  /* Notices stack at the bottom left of the map area, clear of the top bar, list views and side panel. */
-  .workspace-global-notices:not(:empty) { position:absolute; z-index:28; top:auto; bottom:12px; left:12px; width:min(520px,calc(100% - 420px)); max-height:40%; overflow-y:auto; margin:0; }
 }
 
-/* Layers and Legend: two floating pills; the open one becomes a full-width panel below the other. */
-.map-panel-switches { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:flex-start; gap:8px; width:100%; min-height:0; flex:0 1 auto; pointer-events:none; }
-.map-panel-switches > details { order:1; pointer-events:auto; }
-.map-panel-switches > details[open] { order:2; flex:1 1 100%; max-height:calc(100% - 46px); overflow-y:auto; }
+/* Layers and Legend: two floating pills; the open one becomes a full-width panel below the other.
+   The column above bounds this grid, so the open panel scrolls instead of running under the location button or sheet. */
+.workspace-inline-notices { display:grid; gap:8px; margin:0 0 8px; }
+.workspace-inline-notices:empty { display:none; }
+.workspace-inline-notices > .rockdev-alert { margin:0; }
+.map-panel-switches { display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto minmax(0,1fr); gap:8px; width:100%; min-height:0; flex:0 1 auto; pointer-events:none; }
+.map-panel-switches > details { grid-row:1; pointer-events:auto; }
+.map-panel-switches > details:nth-of-type(1) { grid-column:2; }
+.map-panel-switches > details:nth-of-type(2) { grid-column:3; }
+.rockdev-map-frame .map-panel-switches > details[open] { grid-column:1 / -1; grid-row:2; min-height:0; max-height:none; overflow-y:auto; }
 .rockdev-map-key { box-sizing:border-box; border:1px solid var(--rd-border); border-radius:12px; background:var(--rd-surface); box-shadow:0 4px 18px #10271b18; font-size:14px; overscroll-behavior:contain; scrollbar-width:thin; }
 .rockdev-map-key > summary { position:sticky; top:0; z-index:2; cursor:pointer; padding:8px 10px; font-weight:600; background:var(--rd-surface); border-radius:12px; }
 .rockdev-map-key[open] > summary { border-bottom:1px solid var(--rd-border); border-radius:12px 12px 0 0; }

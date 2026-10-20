@@ -1,3 +1,4 @@
+import {Button} from 'antd';
 import {LocateFixed,LoaderCircle} from 'lucide-react';
 import {useLanguage} from './language.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
@@ -83,10 +84,11 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
     props.locationStatus==='UNAVAILABLE'?'Location is unavailable':props.locationStatus==='STALE'?'Waiting for a fresh location':
     props.locationStatus==='READY'?'Location active. Tap to recenter; tap again to turn it off.':'Show my location';
   return <>
-    <div ref={locationControl} className="workspace-location-control" style={{bottom:Math.max(64,(props.mapBottomInset??0)+16)}} hidden={!active}>
-      <button type="button" className="workspace-location-button" aria-label={t(locationLabel)} title={t(locationLabel)}
-        aria-busy={props.locationStatus==='LOADING'} data-active={props.locationStatus==='READY'} onClick={tapLocation}>
-        {props.locationStatus==='LOADING'?<LoaderCircle size={22} className="location-loading"/>:<LocateFixed size={22}/>}</button>
+    {/* Its offset comes from the map frame's --map-location-bottom, which the Legend and Layers column also keeps clear of. */}
+    <div ref={locationControl} className="workspace-location-control" hidden={!active}>
+      <Button className="workspace-location-button" aria-label={t(locationLabel)} title={t(locationLabel)}
+        aria-busy={props.locationStatus==='LOADING'} aria-pressed={props.locationStatus==='READY'} type={props.locationStatus==='READY'?'primary':'default'} onClick={tapLocation}
+        icon={props.locationStatus==='LOADING'?<LoaderCircle size={20} className="location-loading" aria-hidden="true"/>:<LocateFixed size={20} aria-hidden="true"/>}/>
       <span className="sr-only" role="status" aria-live="polite">{t(locationLabel)}</span>
     </div>
     <div hidden={shown!=='DGT_2D'} data-map-renderer="maplibre">

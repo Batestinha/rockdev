@@ -5,6 +5,7 @@ import {useLanguage} from './language.js';
 import {loadWorkFeed} from './publication-api.js';
 import {discardWorkspaceDraft,listWorkspaceDrafts,subscribeWorkspaceDrafts,type DraftDescriptor,type DraftTaskKind} from './workspace-draft-registry.js';
 import {requestWorkspaceOpen,workItemOpenRequest} from './workspace-open.js';
+import {themedConfirm} from './antd-feedback.js';
 
 /** A draft held by a live editor in this tab; it resumes through the owning editor. */
 export interface LiveDraft {id:string;kind:DraftTaskKind;title:string;detail?:string;onResume:()=>void;onDiscard?:()=>void}
@@ -52,10 +53,10 @@ export function MyWorkPanel({actorId,online,active,liveDrafts,queueAttention,onO
       {registered.damaged?<Alert type="warning" message={t('{count} saved drafts could not be read. They are kept on this device for recovery.',{count:registered.damaged})}/>:null}
       {draftCount?<List size="small" dataSource={[...liveDrafts.map(draft=>({live:draft})),...stored.map(draft=>({stored:draft}))]} renderItem={entry=>'live' in entry&&entry.live?
         <List.Item key={entry.live.id} actions={[<Button key="resume" size="small" type="primary" onClick={entry.live.onResume}>{t('Resume')}</Button>,
-          ...(entry.live.onDiscard?[<Button key="discard" size="small" danger onClick={()=>Modal.confirm({title:t('Discard this draft?'),okText:t('Discard draft'),cancelText:t('Keep draft'),onOk:()=>entry.live!.onDiscard?.()})}>{t('Discard')}</Button>]:[])]}>
+          ...(entry.live.onDiscard?[<Button key="discard" size="small" danger onClick={()=>themedConfirm({title:t('Discard this draft?'),okText:t('Discard draft'),cancelText:t('Keep draft'),onOk:()=>entry.live!.onDiscard?.()})}>{t('Discard')}</Button>]:[])]}>
           <List.Item.Meta title={<Space wrap><span>{t(entry.live.title)}</span><Tag>{t(draftKindLabel[entry.live.kind])}</Tag></Space>} description={entry.live.detail?t(entry.live.detail):t('Open in this tab')}/></List.Item>
         :'stored' in entry&&entry.stored?<List.Item key={entry.stored.id} actions={[<Button key="resume" size="small" type="primary" onClick={()=>requestWorkspaceOpen(entry.stored!.resume)}>{t('Resume')}</Button>,
-          <Button key="discard" size="small" danger onClick={()=>Modal.confirm({title:t('Discard this draft?'),okText:t('Discard draft'),cancelText:t('Keep draft'),
+          <Button key="discard" size="small" danger onClick={()=>themedConfirm({title:t('Discard this draft?'),okText:t('Discard draft'),cancelText:t('Keep draft'),
             onOk:()=>actorId?discardWorkspaceDraft(actorId,entry.stored!.id):undefined})}>{t('Discard')}</Button>]}>
           <List.Item.Meta title={<Space wrap><span>{t(entry.stored.title)}</span><Tag>{t(draftKindLabel[entry.stored.kind])}</Tag></Space>}
             description={<>{t('Saved on this device')} · <time dateTime={entry.stored.updatedAt}>{new Date(entry.stored.updatedAt).toLocaleString(dateLocale)}</time></>}/></List.Item>:null}/>

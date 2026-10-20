@@ -45,52 +45,55 @@
   --workspace-e8f2ec: #e8f2ec;
   --workspace-e3e7e4: #e3e7e4;
   --workspace-276c48: #276c48;
+  --workspace-aabbb1: #aabbb1;
 }
 :root[data-theme="dark"] {
-  --workspace-17382d: #dce9e2;
-  --workspace-f5f5f0: #101b17;
-  --workspace-ffffff: #16231e;
-  --workspace-e5ebe7: #101b17;
-  --workspace-edf1ee: #101b17;
-  --workspace-dce4de: #101b17;
-  --workspace-52645b: #dce9e2;
-  --workspace-5d6b65: #dce9e2;
-  --workspace-eef6f1: #101b17;
-  --workspace-c5d0c9: #354b40;
-  --workspace-102a43: #72cba4;
-  --workspace-dddddd: #101b17;
-  --workspace-263238: #dce9e2;
-  --workspace-f2f2f2: #101b17;
-  --workspace-d9d9d9: #101b17;
-  --workspace-e8ede9: #101b17;
-  --workspace-4b5f56: #dce9e2;
-  --workspace-00000033: #dce9e233;
-  --workspace-eef4f0: #101b17;
-  --workspace-cdd8d1: #354b40;
-  --workspace-edf0ed: #101b17;
-  --workspace-dce3e0: #101b17;
-  --workspace-e6f4ff: #101b17;
-  --workspace-17382d26: #dce9e226;
-  --workspace-173d30: #dce9e2;
-  --workspace-00000022: #dce9e222;
-  --workspace-f0f5f1: #101b17;
-  --workspace-f8faf9: #16231e;
-  --workspace-183329: #dce9e2;
-  --workspace-d8ddd8: #101b17;
-  --workspace-dce4ec: #101b17;
-  --workspace-e07000: #72cba4;
-  --workspace-d7e0e8: #101b17;
-  --workspace-cbd5e1: #354b40;
-  --workspace-526579: #dce9e2;
-  --workspace-ffffff80: #16231e80;
-  --workspace-c8d5cd: #354b40;
-  --workspace-17382d33: #dce9e233;
-  --workspace-e4ebe6: #101b17;
-  --workspace-f1f6f2: #101b17;
-  --workspace-8a5200: #72cba4;
-  --workspace-e8f2ec: #101b17;
-  --workspace-e3e7e4: #101b17;
-  --workspace-276c48: #dce9e2;
+  /* Dark values follow each token's role: borders, muted fills, secondary text and status hues. */
+  --workspace-17382d: var(--rd-text);
+  --workspace-f5f5f0: var(--rd-canvas);
+  --workspace-ffffff: var(--rd-surface);
+  --workspace-e5ebe7: var(--rd-border);
+  --workspace-edf1ee: var(--rd-muted);
+  --workspace-dce4de: var(--rd-border);
+  --workspace-52645b: var(--rd-secondary);
+  --workspace-5d6b65: var(--rd-secondary);
+  --workspace-eef6f1: var(--rd-muted);
+  --workspace-c5d0c9: var(--rd-border);
+  --workspace-102a43: var(--rd-primary);
+  --workspace-dddddd: var(--rd-border);
+  --workspace-263238: var(--rd-text);
+  --workspace-f2f2f2: var(--rd-muted);
+  --workspace-d9d9d9: var(--rd-border);
+  --workspace-e8ede9: var(--rd-muted);
+  --workspace-4b5f56: var(--rd-secondary);
+  --workspace-00000033: #0008;
+  --workspace-eef4f0: var(--rd-muted);
+  --workspace-cdd8d1: var(--rd-border);
+  --workspace-edf0ed: var(--rd-border);
+  --workspace-dce3e0: var(--rd-border);
+  --workspace-e6f4ff: var(--rd-selected);
+  --workspace-17382d26: #00000059;
+  --workspace-173d30: var(--rd-primary);
+  --workspace-00000022: #0006;
+  --workspace-f0f5f1: var(--rd-muted);
+  --workspace-f8faf9: var(--rd-raised);
+  --workspace-183329: var(--rd-text);
+  --workspace-d8ddd8: var(--rd-border);
+  --workspace-dce4ec: var(--rd-border);
+  --workspace-e07000: #f59e0b;
+  --workspace-d7e0e8: var(--rd-border);
+  --workspace-cbd5e1: var(--rd-border);
+  --workspace-526579: var(--rd-secondary);
+  --workspace-ffffff80: #ffffff80;
+  --workspace-c8d5cd: var(--rd-border);
+  --workspace-17382d33: #00000066;
+  --workspace-e4ebe6: var(--rd-border);
+  --workspace-f1f6f2: var(--rd-muted);
+  --workspace-8a5200: #f2b45c;
+  --workspace-e8f2ec: var(--rd-selected);
+  --workspace-e3e7e4: var(--rd-border);
+  --workspace-276c48: #276c48;
+  --workspace-aabbb1: var(--rd-border);
 }
 :root {
   color: var(--workspace-17382d);
@@ -351,10 +354,13 @@ body {
 .grouping-distances th:first-child { text-align: left; }
 .google-map-host { position: absolute; inset: 0; }
 .google-map-navigation { position: absolute; z-index: 5; top: 10px; left: 10px; }
-.google-map-navigation button { display: block; width: 29px; height: 29px; border: 0; border-bottom: 1px solid var(--workspace-dddddd);
-  padding: 0; background: var(--workspace-ffffff); color: var(--workspace-263238); font: 700 20px/29px sans-serif; cursor: pointer; }
-.google-map-navigation button:last-child { border-bottom: 0; font-size: 14px; }
-.google-map-navigation button:hover, .google-map-navigation button:focus-visible { background: var(--workspace-f2f2f2); outline: 2px solid #1677ff; outline-offset: -2px; }
+/* All map control groups (MapLibre 2D and both 3D renderers) share one box, icon size and theme. */
+.maplibregl-ctrl-group:not(:empty) { background: var(--rd-surface); border-radius: 8px; box-shadow: 0 0 0 1px var(--rd-border), 0 2px 8px #10271b30; }
+.maplibregl-ctrl-group button + button { border-top: 1px solid var(--rd-border); }
+.maplibregl-ctrl-group button:not(:disabled):hover { background-color: var(--rd-muted); }
+.maplibregl-ctrl-group button:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
+:root[data-theme="dark"] .maplibregl-ctrl-group .maplibregl-ctrl-icon { filter: invert(1) hue-rotate(180deg); }
+.google-map-navigation button, .cesium-map-navigation button { display: grid; place-items: center; width: 29px; height: 29px; padding: 0; border: 0; background: transparent; color: var(--rd-text); cursor: pointer; }
 
 .rockdev-boundary-map .site-map {
   height: clamp(320px, 48dvh, 520px);
@@ -470,7 +476,7 @@ body {
 .discovery-choice-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .discovery-map-choices p { margin: 6px 0; color: var(--workspace-4b5f56); }
 .discovery-map-choices button { cursor: pointer; font: inherit; color: var(--workspace-17382d); background: var(--workspace-ffffff); border: 1px solid var(--workspace-c5d0c9); border-radius: 5px; padding: 6px; }
-.discovery-map-choices button:focus-visible { outline: 3px solid #1677ff; outline-offset: 1px; }
+.discovery-map-choices button:focus-visible { outline: 3px solid var(--rd-focus); outline-offset: 1px; }
 .discovery-map-choices button:hover { background: var(--workspace-eef4f0); }
 .discovery-map-choices ul { list-style: none; margin: 8px 0 0; padding: 0; }
 .discovery-map-choices li + li { margin-top: 5px; }
@@ -494,9 +500,9 @@ body {
   height: 18px;
   flex: 0 0 18px;
   align-items: center;
-  border: 1px solid var(--workspace-ffffff);
+  border: 1px solid #fff;
   border-radius: 50%;
-  color: var(--workspace-ffffff);
+  color: #fff;
   font-size: 10px;
   font-weight: 700;
   place-items: center;
@@ -707,10 +713,10 @@ body {
 .photo-file-input { display: none; }
 .photo-source-picker {
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
-  padding: 14px; border: 1px dashed var(--workspace-aabbb1, #aabbb1); border-radius: 10px;
+  padding: 14px; border: 1px dashed var(--workspace-aabbb1); border-radius: 10px;
   background: var(--workspace-ffffff); transition: border-color 120ms, background-color 120ms;
 }
-.photo-source-picker[data-dragging="true"] { border-color: #1677ff; background: rgb(22 119 255 / 10%); }
+.photo-source-picker[data-dragging="true"] { border-color: var(--rd-primary); background: var(--rd-selected); }
 .photo-source-picker[aria-disabled="true"] { opacity: .65; }
 .photo-source-actions .ant-btn { white-space: normal; height: auto; min-height: 32px; }
 .photo-source-mobile, .photo-source-actions .photo-source-camera { display: none; }
@@ -750,7 +756,7 @@ body {
   .rockdev-tool-rail { position: fixed; bottom: 0; left: 0; right: 0; height: var(--rockdev-mobile-panel-height, var(--rockdev-initial-panel-height, 28dvh)); max-height: 90dvh; min-height: 18dvh; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); z-index: 20; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 20px var(--workspace-17382d26); overscroll-behavior: contain; }
   .mobile-panel-resize-handle { display: flex; align-items: center; justify-content: center; position: sticky; top: -16px; z-index: 3; height: 40px; min-height: 40px; margin: -16px -16px 8px; background: var(--workspace-ffffff); border-radius: 18px 18px 0 0; touch-action: none; cursor: ns-resize; }
   .mobile-panel-resize-handle > span { width: 44px; height: 5px; border-radius: 99px; background: #97a9a0; }
-  .mobile-panel-resize-handle:focus-visible { outline: 2px solid #1677ff; outline-offset: -2px; }
+  .mobile-panel-resize-handle:focus-visible { outline: 2px solid var(--rd-focus); outline-offset: -2px; }
   .mobile-panel-resize-handle { flex-shrink: 0; }
   .workspace-panel-heading { top: 24px; }
   .rockdev-command-bar .ant-card-body { gap: 6px; }
@@ -863,7 +869,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .legend-filter-row > svg { width: 27px; height: 27px; }
 .legend-filter-row .legend-symbol { justify-self: center; }
 .legend-filter-row .ant-checkbox-wrapper { margin: 0; }
-.legend-container-boundary { display: inline-block; width: 14px; height: 10px; margin-left: 8px; border: 2px solid; box-shadow: 0 0 0 1px #172b36, inset 0 0 0 1px #172b36; vertical-align: middle; }
+.legend-container-boundary { display: inline-block; width: 14px; height: 10px; margin-left: 8px; border: 2px solid; box-shadow: 0 0 0 1px var(--rd-text), inset 0 0 0 1px var(--rd-text); vertical-align: middle; }
 .legend-layer-message { margin-top: 5px; color: var(--workspace-52645b); }
 .legend-layer-message .ant-btn { height: auto; padding: 0 3px; font-size: inherit; }
 .legend-coverage-controls { display: grid; gap: 2px; }
@@ -906,7 +912,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .map-context-units > div { display: grid; gap: 2px; padding: 5px; background: var(--workspace-f1f6f2); border-radius: 4px; }
 .map-context-fallback { color: var(--workspace-8a5200); font-weight: 600; }
 .map-context-menu button { display: block; width: 100%; border: 0; padding: 9px; border-radius: 4px; text-align: left; color: var(--workspace-17382d); font: inherit; background: none; cursor: pointer; }
-.map-context-menu button:hover, .map-context-menu button:focus-visible { background: var(--workspace-e8f2ec); outline: 2px solid #1677ff; outline-offset: -2px; }
+.map-context-menu button:hover, .map-context-menu button:focus-visible { background: var(--workspace-e8f2ec); outline: 2px solid var(--rd-focus); outline-offset: -2px; }
 .map-context-menu button:disabled { color: #88968e; cursor: default; }
 @media (max-width: 800px), (max-width: 1000px) and (max-height: 500px) {
   .app-shell-header { display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px !important; }
@@ -945,8 +951,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .rockdev-map-workspace:not(.panel-collapsed) .rockdev-map-legend {
     max-height: min(calc(100% - 45px), max(64px, calc(100dvh - var(--workspace-map-top, 180px) - var(--rockdev-mobile-panel-height, var(--rockdev-initial-panel-height, 28dvh)) - 20px)));
   }
-  .rockdev-map-workspace:not(.panel-collapsed) .map-edge-attribution { bottom: max(2px, calc(var(--rockdev-mobile-panel-height, var(--rockdev-initial-panel-height, 28dvh)) - 6px)); }
-  .rockdev-map-workspace:not(.panel-collapsed) .workspace-map-notices { bottom: calc(var(--rockdev-mobile-panel-height, var(--rockdev-initial-panel-height, 28dvh)) + 16px); }
   .rockdev-command-actions { width: auto; }
 }
 
@@ -972,11 +976,11 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .proposal-chevron::after { content: '▾'; }
 .approach-map { width: 100%; height: min(52vh, 520px); min-height: 300px; border: 1px solid var(--workspace-c5d0c9); border-radius: 6px; }
 .approach-map-group { display: flex; flex-direction: column; gap: 8px; }
-.approach-map-vertex { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--workspace-ffffff); color: var(--workspace-ffffff); background: var(--workspace-276c48); cursor: grab; }
+.approach-map-vertex { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; color: #fff; background: #276c48; cursor: grab; }
 .approach-map-vertex:focus-visible { outline: 3px solid #e6a43b; outline-offset: 2px; }
 .trail-map-point { min-width: 28px; width: auto; height: 28px; padding: 0 4px; font: 600 12px/1 sans-serif; border: 2px solid #15803d; background: #fff; color: #14532d; }
 .trail-map-point.is-selected { background: #facc15; border-color: #14532d; box-shadow: 0 0 0 2px #fff; }
-.approach-parking-marker { position: relative; width: 30px; height: 30px; border: 2px solid var(--workspace-ffffff); border-radius: 50%; background: #1f2937; color: #fff; font-weight: 800; box-shadow: 0 2px 7px #0008; cursor: pointer; display: grid; place-items: center; }
+.approach-parking-marker { width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; background: #1f2937; color: #fff; font-weight: 800; box-shadow: 0 2px 7px #0008; cursor: pointer; display: grid; place-items: center; }
 .approach-parking-label { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 5px; padding: 2px 5px; border-radius: 3px; background: #ffffffed; color: #172b36; font: 13px sans-serif; white-space: nowrap; pointer-events: none; }
 .approach-parking-marker:hover,.approach-parking-marker:focus-visible { background: #b45309; outline: 3px solid #fbbf24; outline-offset: 2px; }
 .approach-preference-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 8px 0; }
@@ -1133,12 +1137,13 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-global-notices .ant-alert-action { margin-inline-start: 0; max-width: 100%; }
   .workspace-global-notices .ant-btn { min-height: 44px; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="peek"]:not([hidden])) > .workspace-global-notices {
-    bottom: calc(var(--rockdev-mobile-peek-height) + 8px);
-    max-height: min(35dvh, calc(100dvh - var(--rockdev-mobile-peek-height) - var(--rockdev-mobile-chrome-bottom) - 16px));
+    /* The sheet sits on top of the bottom navigation, so notices clear both. */
+    bottom: calc(var(--rockdev-mobile-peek-height) + var(--rd-navigation-inset, 0px) + 8px);
+    max-height: min(35dvh, calc(100dvh - var(--rockdev-mobile-peek-height) - var(--rd-navigation-inset, 0px) - var(--rockdev-mobile-chrome-bottom) - 16px));
   }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) > .workspace-global-notices {
-    bottom: calc(var(--rockdev-mobile-intermediate-height) + 8px);
-    max-height: max(0px, calc(100dvh - var(--rockdev-mobile-intermediate-height) - var(--rockdev-mobile-chrome-bottom) - 16px));
+    bottom: calc(var(--rockdev-mobile-intermediate-height) + var(--rd-navigation-inset, 0px) + 8px);
+    max-height: max(0px, calc(100dvh - var(--rockdev-mobile-intermediate-height) - var(--rd-navigation-inset, 0px) - var(--rockdev-mobile-chrome-bottom) - 16px));
   }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) > .workspace-global-notices { visibility: hidden; }
   .rockdev-map-workspace,
@@ -1209,7 +1214,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     touch-action: none;
   }
   .mobile-panel-resize-handle > span { width: 40px; height: 5px; border-radius: 99px; background: #7f9388; }
-  .mobile-panel-resize-handle:focus-visible { outline: 3px solid #1677ff; outline-offset: -3px; }
+  .mobile-panel-resize-handle:focus-visible { outline: 3px solid var(--rd-focus); outline-offset: -3px; }
   .workspace-panel-heading { top: 44px; min-height: 44px; padding: 2px 0 10px; align-items: center; }
   .workspace-panel-heading h4 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .workspace-panel-title { min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
@@ -1218,24 +1223,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-detail-panel--compact .workspace-detail-content { display: none; }
   .workspace-detail-panel--compact .workspace-panel-heading { padding-bottom: 0; }
 
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="peek"]) .map-edge-attribution {
-    bottom: calc(var(--rockdev-mobile-peek-height) + 4px);
-  }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]) .map-edge-attribution {
-    bottom: calc(var(--rockdev-mobile-intermediate-height) + 4px);
-  }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]) .map-edge-attribution {
-    bottom: calc(var(--rockdev-mobile-near-full-height) + 4px);
-  }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="peek"]) .workspace-map-notices {
-    bottom: calc(var(--rockdev-mobile-peek-height) + 12px);
-  }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]) .workspace-map-notices {
-    bottom: calc(var(--rockdev-mobile-intermediate-height) + 12px);
-  }
-  .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]) .workspace-map-notices {
-    bottom: calc(var(--rockdev-mobile-near-full-height) + 12px);
-  }
+  /* --map-bottom-inset already includes the sheet, the bottom navigation and the safe area. */
+  .rockdev-map-frame .workspace-map-notices { bottom: calc(var(--map-bottom-inset) + 8px); max-height: calc(100% - var(--map-bottom-inset) - var(--map-legend-top) - 16px); }
   .site-map .maplibregl-ctrl-top-left { top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); }
   .site-map .maplibregl-ctrl-top-right { top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); }
   .rockdev-map-legend { top: calc(var(--rockdev-mobile-chrome-bottom) + 8px); right: 8px; max-height: calc(100% - var(--rockdev-mobile-chrome-bottom) - 16px); }
@@ -1308,6 +1297,11 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-frame {
   --map-bottom-inset: 2px; --map-legend-top: 10px; --map-native-credit-height: 0px; --map-action-height: 0px;
   --map-frame-height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px));
+  /* One bottom offset for the location button; the control column ends above it. On short maps it
+     stays just below the tool row instead of climbing over it (100% is the frame's height where used). */
+  --map-location-size: 44px;
+  --map-location-bottom: min(max(64px, calc(var(--map-bottom-inset) + var(--map-native-credit-height) + 16px)),
+    calc(100% - var(--map-legend-top) - 48px - var(--map-location-size)));
 }
 /* Keep the native Google SDK canvas clear of the mobile sheet. */
 .rockdev-map-frame:has([data-map-renderer="google-maps"]:not([hidden])) { --map-native-credit-height: 48px; }
@@ -1327,9 +1321,9 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   position: absolute; top: var(--map-legend-top); right: 10px; z-index: 6;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   width: min(300px, calc(100% - 70px)); pointer-events: none;
-  /* Leaves room for the floating location button (44px) below the open panel. */
-  max-height: max(88px, calc(100% - var(--map-legend-top) - var(--map-bottom-inset) - var(--map-native-credit-height) - var(--map-action-height) - 68px));
+  bottom: calc(var(--map-location-bottom) + var(--map-location-size) + 12px);
 }
+.workspace-map-controls > .map-toolbar { flex-shrink: 0; }
 .rockdev-map-frame .workspace-map-controls > details,
 .rockdev-map-frame .map-panel-switches > details {
   position: static; order: 0; margin: 0; min-height: 36px; max-height: none; max-width: 100%;
@@ -1358,7 +1352,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .overlay-object-picker dt{font-weight:600}.overlay-object-picker dd{margin:0 0 5px;overflow-wrap:anywhere}
 
 /* Discovery tasks retain their editor state while inactive. */
-.discovery-navigation{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;position:sticky;top:0;z-index:2;background:var(--surface,#fff);padding:8px 0}
+.discovery-navigation{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:4px;position:sticky;top:0;z-index:2;background:var(--rd-surface);padding:8px 0}
 .discovery-navigation .ant-btn{padding-inline:4px;font-size:14px}
 .discovery-overview{display:grid;gap:8px;padding:12px 0}
 .discovery-overview p{margin:0}
@@ -1369,7 +1363,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .discovery-bounds{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 0}
 .discovery-bounds .ant-input-number{width:100%}
 .discovery-candidate-list{display:grid;gap:6px;max-height:50vh;overflow:auto}
-[data-theme="dark"] .discovery-navigation{background:#141414}
 
 .discovery-selection-summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:52px;font-size:14px}
 .scan-cell-selection-tools{display:flex;flex-wrap:wrap;gap:8px}
@@ -1379,7 +1372,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .discovery-selection-summary .ant-btn{min-height:44px}
 .rockdev-scan-picking>*:not(.discovery-selection-summary):not(.mobile-panel-resize-handle){display:none!important}
 .manual-selection-editor .ant-input,.manual-selection-editor .ant-select-selector,.discovery-bounds .ant-input-number{min-height:44px}
-.discovery-navigation .ant-btn:focus-visible,.discovery-work-row .ant-btn:focus-visible{outline:3px solid #1677ff;outline-offset:2px}
+.discovery-navigation .ant-btn:focus-visible,.discovery-work-row .ant-btn:focus-visible{outline:3px solid var(--rd-focus);outline-offset:2px}
 @media (max-width:800px), (max-width:1000px) and (max-height:500px){
   .discovery-navigation{top:44px}
   .rockdev-tool-rail:has(.discovery-navigation){scroll-padding-block:112px 16px}
@@ -1396,13 +1389,13 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   cursor: pointer;
 }
 .discovery-scan-history > summary:focus-visible {
-  outline: 2px solid var(--ant-color-primary, #1677ff);
+  outline: 2px solid var(--rd-focus);
   outline-offset: 2px;
 }
 
-.workspace-location-control{position:absolute;right:12px;z-index:8;pointer-events:auto}
-.workspace-location-button{width:44px;height:44px;border:1px solid #b7c1ca;border-radius:50%;background:#fff;color:#34495e;display:grid;place-items:center;box-shadow:0 2px 8px #0003;cursor:pointer}
-.workspace-location-button[data-active=true]{color:#1677ff}.workspace-location-button:focus-visible{outline:3px solid #1677ff;outline-offset:3px}
+.workspace-location-control{position:absolute;right:12px;bottom:var(--map-location-bottom);z-index:6;pointer-events:auto}
+/* Same antd button, radius and shadow as the map toolbar; 44px because it is the main field action. */
+.workspace-location-control .workspace-location-button.ant-btn{width:var(--map-location-size);height:var(--map-location-size);box-shadow:0 2px 8px #10271b30}
 .location-loading{animation:location-spin 1s linear infinite}@keyframes location-spin{to{transform:rotate(360deg)}}
 
 .workspace-location-control .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}

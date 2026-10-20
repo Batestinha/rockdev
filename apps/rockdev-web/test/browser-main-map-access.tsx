@@ -40,7 +40,9 @@ function Fixture(){
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>sector==='none'?undefined:{
     sectorId:`sector-${sector}`,
     parkings:sector==='a'?[{parkingId:'parking-a',name:'North lay-by',coordinate:[-9.0903,38.4402]}]:
-      [{parkingId:'parking-b',name:'South lay-by',coordinate:[-9.0802,38.432]}],
+      // Several markers: each later DOM marker would drift if its CSS overrode MapLibre's absolute positioning.
+      [{parkingId:'parking-b',name:'South lay-by',coordinate:[-9.0802,38.432]},{parkingId:'parking-c',name:'East lay-by',coordinate:[-9.0751,38.4335]},
+        {parkingId:'parking-d',name:'Quarry lay-by',coordinate:[-9.0846,38.4291]}],
     lines:sector==='a'?[{lineId:'shared-line',coordinates:[[-9.0903,38.4402],[-9.075,38.448],[-9.05,38.46]],preferred:true,
       choices:[
         {approachId:'approach-a',pathId:'path-a',name:'Ridge path',preferred:true,preferenceTier:1},

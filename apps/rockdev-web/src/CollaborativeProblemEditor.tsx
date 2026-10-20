@@ -289,7 +289,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
           title={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`}
           onClick={()=>change("LINE_COLOR",color)} style={{width:44,height:44,padding:7,
             outline:fields.LINE_COLOR.value===color?"2px solid currentColor":undefined,outlineOffset:2}}>
-          <span aria-hidden="true" style={{display:"block",width:26,height:26,background:color,border:"1px solid #fff",borderRadius:"50%"}}/>
+          <span aria-hidden="true" style={{display:"block",width:26,height:26,background:color,boxShadow:"0 0 0 1px var(--rd-border)",borderRadius:"50%"}}/>
         </Button>)}
       </div>
       <Typography.Text type="secondary">{t("Changes the existing line without redrawing.")}</Typography.Text>

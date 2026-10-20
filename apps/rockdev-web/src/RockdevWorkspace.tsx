@@ -222,6 +222,7 @@ import {
   isValidDraftMarkerCoordinate,
   mapViewportNeedsUpdate,
 } from "./site-map-policy.js";
+import {themedConfirm} from './antd-feedback.js';
 
 const states: RockdevPlaceLifecycle[] = [
   "POTENTIAL_UNVISITED",
@@ -474,6 +475,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // Each effect reacts only to its own panel opening, so opening one never closes both.
   useEffect(()=>{if(routeOpen&&compactLayout){setLegendOpen(false);setMapKeyOpen(false);}},[routeOpen]);
   useEffect(()=>{if((legendOpen||mapKeyOpen)&&compactLayout)setRouteOpen(false);},[legendOpen,mapKeyOpen]);
+  // Measure, Inspect and the route planner share the top-left map corner; only active guidance stays beside a tool.
+  useEffect(()=>{if((measuring||inspectingPoint)&&navigation.state.phase!=='NAVIGATING')setRouteOpen(false);},[measuring,inspectingPoint]);
+  useEffect(()=>{if(routeOpen){setMeasuring(false);setInspectingPoint(false);}},[routeOpen]);
   useEffect(()=>{if(!inspectingPoint)return;const cancel=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setInspectingPoint(false);}};
     window.addEventListener('keydown',cancel,true);return()=>window.removeEventListener('keydown',cancel,true);},[inspectingPoint]);
   useEffect(()=>{if(!measuring)return;const finish=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setMeasuring(false);}};
@@ -702,7 +706,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const changeMobileSheet=useCallback((next:SheetDetent)=>{
     if(next==='closed'){
       if(createOpen&&!createdInline&&!queuedInline&&(createForm.isFieldsTouched()||pendingPhotos(manualPhotos).length>0)){
-        Modal.confirm({title:t("Close this place draft?"),content:t("Your unfinished draft will be kept so you can resume it later."),
+        themedConfirm({title:t("Close this place draft?"),content:t("Your unfinished draft will be kept so you can resume it later."),
           okText:t("Close draft"),cancelText:t("Keep editing"),onOk:()=>{
             setCreateOpen(false);setCanvasTool('BROWSE');setPanelOpen(false);setSheetDetent('closed');
           }});
@@ -1824,6 +1828,25 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {value:'browse',label:<span className="workspace-view-label"><GitFork size={18} className="workspace-list-icon" aria-hidden="true"/>{t('List')}</span>},
   ];
 
+  const globalNotices=<>
+      {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
+      {mainView==='browse'?connectivityAlert:null}
+      {queuedInline&&!createOpen?<Alert className="rockdev-alert" type="info" message={t("Boulder creation is queued for sync")} action={<Button onClick={()=>setCreateOpen(true)}>{t("View queued boulder")}</Button>}/>:null}
+      {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
+        ? <Alert className="rockdev-alert" type="info" showIcon message={t("Workspace update in progress")}
+            description={t("Editing will become available when the update finishes.")} /> : null}
+      {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
+        <Alert className="rockdev-alert" type="warning" showIcon message={t("Update Rockdev")}
+          description={applicationUpdateError ? tm(applicationUpdateError) : offline.online
+            ? t(applicationUpdateAvailable ? "An update is ready for this page. Save any unfinished edits, then update. Protected field drafts will be kept." : "This page cannot read the current Rockdev data. Save any unfinished edits, then update. Protected field drafts will be kept.")
+            : t("Go online to update this page. Protected field drafts will be kept.")}
+          action={<Button disabled={!offline.online} loading={applicationUpdating}
+            onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
+      ) : null}
+      {error&&!(createOpen&&!createdInline&&!queuedInline) ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
+        action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
+  </>;
   return (
     <>
       <WorkspaceNavigation destination={destination} pendingCount={offline.pendingCount} draftCount={draftCount}
@@ -1891,25 +1914,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
         height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
 
-      <div className="workspace-global-notices" data-view={mainView}>
-      {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
-      {mainView==='browse'?connectivityAlert:null}
-      {queuedInline&&!createOpen?<Alert className="rockdev-alert" type="info" message={t("Boulder creation is queued for sync")} action={<Button onClick={()=>setCreateOpen(true)}>{t("View queued boulder")}</Button>}/>:null}
-      {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
-        ? <Alert className="rockdev-alert" type="info" showIcon message={t("Workspace update in progress")}
-            description={t("Editing will become available when the update finishes.")} /> : null}
-      {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message={t("Update Rockdev")}
-          description={applicationUpdateError ? tm(applicationUpdateError) : offline.online
-            ? t(applicationUpdateAvailable ? "An update is ready for this page. Save any unfinished edits, then update. Protected field drafts will be kept." : "This page cannot read the current Rockdev data. Save any unfinished edits, then update. Protected field drafts will be kept.")
-            : t("Go online to update this page. Protected field drafts will be kept.")}
-          action={<Button disabled={!offline.online} loading={applicationUpdating}
-            onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
-      ) : null}
-      {error&&!(createOpen&&!createdInline&&!queuedInline) ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
-      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
-        action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
-      </div>
+      {/* Desktop shows these inside the map notice stack or at the top of the list, so they never cover either. */}
+      <div className="workspace-global-notices" data-view={mainView}>{compactLayout?globalNotices:null}</div>
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
         {label:t('Add boulder here'),disabled:!creatableKinds.includes('BOULDER'),reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
         {label:t('Mark scouting area here'),disabled:!creatableKinds.includes('SEARCH_AREA'),reason:t('Place creation is not available for this account'),run:()=>openCreate('SEARCH_AREA',undefined,mapContext.coordinate)},
@@ -1937,6 +1943,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
         {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
           <ExploreQuickViews value={quickView} onChange={chooseQuickView}/>
+          {!compactLayout&&mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
           <div className="explore-list-body" hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
@@ -2079,6 +2086,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen}
                   picking={routePick} onPick={setRoutePick}/>:null}
                 <div className="workspace-map-notices">
+                  {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}
                   {connectivityAlert}
                   {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}

@@ -14,6 +14,7 @@ import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,
 import {trailColor} from './trail-map.js';
 import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
+import {themedConfirm} from './antd-feedback.js';
 
 export function TrailLegend({model,onOpen}:{model:AuthoredTrailsModel;onOpen:()=>void}){
   const {t,tm}=useLanguage();return <>
@@ -82,7 +83,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
     if(m.draft.base||m.draft.branchFrom||asked.current===m.draft.trailId||!placed||history.present.sections.length||history.present.anchors.length!==1||!first)return;
     for(const item of m.allRecords){const from=item.record.sections&&!item.record.retiredAt?nearestTrailVertex(item.record,first,15):undefined;if(!from)continue;
       asked.current=m.draft.trailId;const name=item.record.name||t('Unnamed trail');
-      Modal.confirm({title:t('Branch of «{name}» or a new trail?',{name}),content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}),
+      themedConfirm({title:t('Branch of «{name}» or a new trail?',{name}),content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}),
         okText:t('Draw a branch'),cancelText:t('New trail'),onOk:()=>m.branchInstead(item,from)});
       return;}
   },[t]);
@@ -94,7 +95,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
       if(!from)return;setBranchPicking(false);model.branch(selected,from);}});},[branchPicking,model.selected,onMapChange]);
   useEffect(()=>{const selected=model.selected;if(!separating||!selected)return;
     onMapChange({coordinatePicking:true,onCoordinatePick:(longitude,latitude)=>{const ids=nearestTrailBranch(selected.record,[longitude,latitude]);
-      if(!ids)return;setSeparating(false);Modal.confirm({title:t('Separate this branch into its own trail?'),content:t('The branch gets its own automatic name. Both trails keep their history.'),
+      if(!ids)return;setSeparating(false);themedConfirm({title:t('Separate this branch into its own trail?'),content:t('The branch gets its own automatic name. Both trails keep their history.'),
         okText:t('Separate branch'),cancelText:t('Cancel'),onOk:()=>model.split(selected.record,ids)});}});},[separating,model.selected,onMapChange,t]);
   useEffect(()=>{setSeparating(false);setJoining(undefined);setBranchPicking(false);},[model.selected?.record.trailId]);
   const touching=useMemo(()=>model.selected&&joining?touchingTrails(model.selected.record,model.allRecords.map(item=>item.record)):[],[model.selected,joining,model.allRecords]);
@@ -102,7 +103,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
   const locate=(record?:TrailRecord)=>{const coordinates=record?trailLines(record.geometry).flat():draft?trailDrawingCoordinates(draft.history.present):[];
     if(coordinates.length)setFrame({key:Date.now(),coordinates});};
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
-  const confirmDiscard=()=>Modal.confirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
+  const confirmDiscard=()=>themedConfirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
     okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
   return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(!model.editing&&returnTo?{backLabel:returnTo.label}:{})} {...(model.editing||returnTo?{onBack:()=>{if(model.editing)model.setEditing(false);else returnTo?.onReturn();}}:{})} onClose={()=>{model.setOpen(false);model.setEditing(false);}}>
     <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')}]} onChange={value=>onView(value as typeof view)}/>
@@ -173,7 +174,7 @@ export function TrailPanel({model,canEdit,onMapChange,onOpenOffline,visible=true
               onClick={()=>setSeparating(value=>!value)}>{t(separating?'Cancel':'Separate branch')}</Button>:null}
             {model.selected.status==='REVIEW'?<Button onClick={()=>attempt(()=>model.review(model.selected!))}>{t('Review changes')}</Button>:null}
             <Button disabled={!model.online||!model.unlocked} onClick={()=>attempt(()=>model.download([model.selected!.record.trailId]))}>{t('Save trail offline')}</Button>
-            {canEdit&&!model.selected.record.retiredAt?<Button danger disabled={model.busy} onClick={()=>Modal.confirm({title:t('Retire this trail?'),
+            {canEdit&&!model.selected.record.retiredAt?<Button danger disabled={model.busy} onClick={()=>themedConfirm({title:t('Retire this trail?'),
               content:t('Its revisions and sync receipts remain in history.'),okText:t('Retire'),onOk:()=>model.retire(model.selected!)})}>{t('Retire')}</Button>:null}</Space>
         </Card>:null}
         {model.items.map(item=><Button key={item.record.trailId} className="map-hit-choice" onClick={()=>model.inspect(item.record.trailId)} icon={<Route size={16} color={trailColor(item.record.difficulty)}/>}>

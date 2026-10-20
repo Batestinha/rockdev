@@ -24,6 +24,7 @@ import {loadMapCatalog} from './map-catalog-api.js';
 import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproachFile} from './approach-export.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
 import {ApproachMetrics} from './ApproachMetrics.js';
+import {themedConfirm} from './antd-feedback.js';
 
 type Owner=z.infer<typeof SectorApproachV3Schema>;
 type Alternative={approach:ApproachRecordV3;owner:Owner;path:ApproachPathRecordV3};
@@ -218,7 +219,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         initialRadius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??saved?.access.snapRadiusMetres??25}
         {...(editing?.history??newPath?.history?{initialHistory:(editing?.history??newPath?.history)!}:{})} onHistory={editHistory}
         onRadiusSave={offline.rememberApproachSnapRadius} onSave={saveDrawing}/>:null}
-      <Button danger onClick={()=>Modal.confirm({title:t('Discard this approach drawing?'),okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:()=>{setOpenDrawing(false);setEditing(undefined);setNewPath(undefined);}})}>{t('Discard drawing')}</Button>
+      <Button danger onClick={()=>themedConfirm({title:t('Discard this approach drawing?'),okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:()=>{setOpenDrawing(false);setEditing(undefined);setNewPath(undefined);}})}>{t('Discard drawing')}</Button>
     </ApproachEditorSurface>
     <ApproachEditorSurface open={openPoint} title={point?.revision?t('Edit parking'):t('Place parking')} width="min(900px, 96vw)" onCancel={()=>setOpenPoint(false)}
       onOk={()=>attempt(savePoint)} confirmLoading={busy} okButtonProps={{disabled:busy||!point?.coordinate||pointLoading||online&&Boolean(point?.revision)&&!parkingContext}}>

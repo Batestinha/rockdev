@@ -8,6 +8,7 @@ import {AdmittedMapProbe} from './AdmittedMapProbe.js';
 import {Map3DBudgetPanel} from './Map3DBudgetPanel.js';
 import {validateDgtCredential,loadDgtCredentialValidation} from './dgt-acquisition-api.js';
 import {useLanguage} from './language.js';
+import {themedConfirm} from './antd-feedback.js';
 
 function AccountPool({provider,title,active}:{provider:ProviderKey;title:string;active:boolean}){
   const {t,tm}=useLanguage();
@@ -94,7 +95,7 @@ function AccountPool({provider,title,active}:{provider:ProviderKey;title:string;
             <Button size="small" disabled={busy} onClick={()=>void test(account)}>{t('Test')}</Button>
             <Button size="small" aria-label={`Move ${account.label} up`} disabled={busy||index===0} onClick={()=>void move(index,-1)}>↑</Button>
             <Button size="small" aria-label={`Move ${account.label} down`} disabled={busy||index===(pool?.accounts.length??0)-1} onClick={()=>void move(index,1)}>↓</Button>
-            <Button size="small" danger disabled={busy} onClick={()=>Modal.confirm({title:t('Delete this provider account?'),
+            <Button size="small" danger disabled={busy} onClick={()=>themedConfirm({title:t('Delete this provider account?'),
               content:t('Existing acquisition evidence is retained. The credential will be removed.'),okText:t('Delete'),cancelText:t('Cancel'),
               onOk:()=>perform(async()=>setPool(await providerAccounts(provider,'DELETE','/'+account.accountId,{expectedRevision:account.revision})))}
             )}>{t('Delete')}</Button>

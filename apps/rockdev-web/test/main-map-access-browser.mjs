@@ -59,7 +59,18 @@ try{
       await page.waitForFunction(()=>!window.accessFixture.map.isMoving()&&window.accessFixture.map.loaded());
       await page.getByRole('button',{name:'Open Sector B',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.overlaySector==='sector-b');
       await page.waitForFunction(()=>document.querySelector('.approach-parking-marker')?.getAttribute('title')==='South lay-by');
-      assert.equal(await page.locator('.approach-parking-marker').count(),1);checks.push('Rapid Sector switching replaces markers without retaining the previous Sector');
+      assert.equal(await page.locator('.approach-parking-marker').count(),3);
+      assert.equal(await page.locator('.approach-parking-marker[title="North lay-by"]').count(),0);checks.push('Rapid Sector switching replaces markers without retaining the previous Sector');
+      const markerDrift=()=>page.evaluate(()=>{const map=window.accessFixture.map,coordinates={'South lay-by':[-9.0802,38.432],'East lay-by':[-9.0751,38.4335],'Quarry lay-by':[-9.0846,38.4291]};
+        const canvas=map.getCanvas().getBoundingClientRect();
+        return [...document.querySelectorAll('.approach-parking-marker')].map(marker=>{const box=marker.getBoundingClientRect(),point=map.project(coordinates[marker.title]);
+          return Math.hypot(box.x+box.width/2-canvas.x-point.x,box.y+box.height/2-canvas.y-point.y);});});
+      for(const zoomChange of [0,-2]){
+        if(zoomChange){await page.evaluate(change=>window.accessFixture.map.jumpTo({zoom:window.accessFixture.map.getZoom()+change}),zoomChange);
+          await page.waitForFunction(()=>!window.accessFixture.map.isMoving());}
+        for(const drift of await markerDrift())assert(drift<2,`parking marker is ${drift.toFixed(1)}px from its coordinate`);
+      }
+      checks.push('Every parking marker stays on its coordinate at different zoom levels');
       await page.getByRole('button',{name:'Close selection',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.overlaySector==='sector-none');
       await page.waitForFunction(()=>document.querySelectorAll('.approach-parking-marker').length===0);
       await page.waitForFunction(()=>window.accessFixture.map.querySourceFeatures('rockdev-access-overlay').length===0);
